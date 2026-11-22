@@ -11,7 +11,6 @@ import type {
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
-import {stageLocalFile, stagePendingPage} from '../canvas/preview';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
@@ -221,7 +220,7 @@ function pathScore(query: string, path: string): number {
  * folders, and anything outside them is refused: the transcript shows agent output, which can't be trusted.
  */
 export function fileHandlers(
-  ctx: Pick<AppContext, 'store' | 'cloud' | 'env'> &
+  ctx: Pick<AppContext, 'store' | 'cloud' | 'env' | 'previewStage'> &
     Partial<Pick<AppContext, 'userEdits'>>,
 ): Pick<
   Handlers,
@@ -400,7 +399,7 @@ export function fileHandlers(
         view?.kind === 'video' ||
         view?.kind === 'audio'
       ) {
-        const url = stageLocalFile(file.absolute);
+        const url = ctx.previewStage.localFile(file.absolute);
         if (url) return {...where, type: view.kind, url};
       }
 
@@ -433,7 +432,7 @@ export function fileHandlers(
 
       // Pages are served sandboxed with no network, like an attached HTML file, so the file can't reach the app.
       if (ext === '.html' || ext === '.htm')
-        return {...where, type: 'html', url: stagePendingPage(text)};
+        return {...where, type: 'html', url: ctx.previewStage.page(text)};
 
       return {...where, type: 'text', text};
     },

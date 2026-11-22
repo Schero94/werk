@@ -130,9 +130,10 @@ export class MemoryWatch {
   private stopped = false;
 
   constructor(private readonly deps: MemoryWatchDeps) {
-    this.ledger = new Ledger(deps.dataDir, () => this.now());
-    this.evidence = new Evidence(deps.dataDir, () => this.now());
-    this.words = new MomentWordStats(deps.dataDir);
+    const where = deps.storage ?? deps.dataDir;
+    this.ledger = new Ledger(where, () => this.now());
+    this.evidence = new Evidence(where, () => this.now());
+    this.words = new MomentWordStats(where);
   }
 
   /** Words so common in threads' messages and commands that recall doesn't take them as a reason on their own. */

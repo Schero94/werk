@@ -8,9 +8,11 @@ import {
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 import type {MemoryWatch} from '../memory-watch';
 import {normalize} from '../memory-watch/text';
-import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';
 import type {JsonMemoryStore} from '../stores/memory-store';
 
@@ -95,14 +97,21 @@ function legacyEntry(raw: unknown): MemoryEntry | undefined {
 export async function importLegacyMemory(opts: {
   legacyDir: string;
   dataDir: string;
+  /** Where the note of what was imported is kept; files in the data folder when absent. */
+  storage?: DocumentStorage;
   memory: JsonMemoryStore;
   watch: Pick<MemoryWatch, 'importRejections'>;
   /** The folders of today's projects that are checkouts, with their remotes. */
   remotes: readonly FolderRemote[];
 }): Promise<LegacyImport | undefined> {
   const {legacyDir, memory} = opts;
-  const marker = join(opts.dataDir, 'memory', 'imported.json');
-  const done = (readJson(marker) ?? {}) as Record<string, unknown>;
+  const marker = new JsonDoc<Record<string, unknown>>(
+    documentStorage(opts.storage ?? opts.dataDir).documents,
+    'memory/imported.json',
+    () => ({}),
+  );
+
+  const done = marker.read();
   const stored = readJson(join(legacyDir, 'memory', 'memory.json')) as
     | {entries?: unknown}
     | undefined;
@@ -187,10 +196,7 @@ export async function importLegacyMemory(opts: {
   opts.watch.importRejections(rejections);
 
   const result = {entries: taken.length, moved, rejections: rejections.length};
-  writeFileAtomic(
-    marker,
-    JSON.stringify({...done, [legacyDir]: {at: Date.now(), ...result}}),
-  );
+  marker.write({...done, [legacyDir]: {at: Date.now(), ...result}});
 
   return result;
 }

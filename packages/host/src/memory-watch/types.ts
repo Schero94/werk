@@ -9,6 +9,7 @@ import type {
   PermissionRule,
 } from '@n8n-loop/protocol';
 
+import type {DocumentStorage} from '../data/storage';
 import type {ProjectMemoryScopes} from '../memory/long-term-memory';
 
 export type WatchMode = 'on' | 'shadow' | 'off';
@@ -143,6 +144,8 @@ export type ClassifyFn = typeof import('@n8n-loop/core').classifyCandidates;
 
 export interface MemoryWatchDeps {
   dataDir: string;
+  /** Where the watch keeps its state; files in the data folder when absent. */
+  storage?: DocumentStorage;
   memory: MemoryStore;
   mode(): WatchMode;
   memoryOn(projectId: string): boolean;

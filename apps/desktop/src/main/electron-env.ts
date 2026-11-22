@@ -33,9 +33,12 @@ function fit(image: NativeImage, edge: number): NativeImage {
     : image.resize({height: edge, quality: 'good'});
 }
 
-/** Electron's image library, which also sniffs pasted images stored without an extension. */
-const electronImages: ImageCodec = {
-  downscale(bytes, mediaType, edge) {
+/**
+ * Electron's image library, which also sniffs pasted images stored without an extension. Only main has `nativeImage`,
+ * so the server process calls these over the bridge.
+ */
+export const electronImages: ImageCodec = {
+  async downscale(bytes, mediaType, edge) {
     const image = nativeImage.createFromBuffer(bytes);
     const {width, height} = image.getSize();
     if (image.isEmpty() || Math.max(width, height) <= edge) return bytes;
@@ -43,7 +46,7 @@ const electronImages: ImageCodec = {
 
     return mediaType === 'image/png' ? small.toPNG() : small.toJPEG(85);
   },
-  dataUrl(file, edge) {
+  async dataUrl(file, edge) {
     const image = nativeImage.createFromPath(file);
     if (image.isEmpty()) return null;
 
@@ -53,9 +56,11 @@ const electronImages: ImageCodec = {
 
 const exec = promisify(execFile);
 
-function desktopShell(
+/** What main does for the host that needs Electron; `onNotificationClick` tells the host which thread to open. */
+export function desktopShell(
   window: MainWindow,
-  browser?: DesktopShell['browser'],
+  browser: DesktopShell['browser'] | undefined,
+  onNotificationClick: (threadId: string) => void,
 ): DesktopShell {
   return {
     ...(browser ? {browser} : {}),
@@ -96,8 +101,7 @@ function desktopShell(
 
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
-    isFocused: () => window.browserWindow?.isFocused() ?? false,
-    notify({title, body, onClick}) {
+    notify({title, body, threadId}) {
       if (!Notification.isSupported()) return;
       const note = new Notification({title, body});
 
@@ -108,7 +112,7 @@ function desktopShell(
         if (win?.isMinimized()) win.restore();
         win?.show();
         win?.focus();
-        onClick?.();
+        if (threadId) onNotificationClick(threadId);
       });
 
       note.show();
@@ -137,19 +141,17 @@ function appSkillsDir(): string {
     : join(app.getAppPath(), '..', '..', 'packages', 'host', 'skills');
 }
 
-/** The host environment of the desktop app, on the current userData folder (which the dev build can switch). */
-export function electronEnv(
-  window: MainWindow,
-  browser?: DesktopShell['browser'],
-): HostEnv {
+/**
+ * What the host is told about where it runs that plain values can carry, so the server process gets the same as an
+ * in-process host: the current userData folder (which the dev build can switch), the app, its skills, flag defaults.
+ */
+export function hostBasics(): Pick<
+  HostEnv,
+  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir' | 'featureFlags'
+> & {app: NonNullable<HostEnv['app']>; appSkillsDir: string} {
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
-    // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
-    cipher: plainCipher,
-    images: electronImages,
-    sandboxes: localSandboxes('auto'),
-    desktop: desktopShell(window, browser),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
     // The dev build starts with every feature still being built on; Settings → Feature flags can still turn one off.
@@ -158,5 +160,21 @@ export function electronEnv(
         FeatureFlagId.options.map(id => [id, true]),
       ),
     }),
+  };
+}
+
+/** The host environment of the desktop app when the host runs in main. */
+export function electronEnv(
+  window: MainWindow,
+  browser: DesktopShell['browser'] | undefined,
+  onNotificationClick: (threadId: string) => void,
+): HostEnv {
+  return {
+    ...hostBasics(),
+    // Secrets live in auth.json, readable only by the user; the OS keychain is never used.
+    cipher: plainCipher,
+    images: electronImages,
+    sandboxes: localSandboxes('auto'),
+    desktop: desktopShell(window, browser, onNotificationClick),
   };
 }

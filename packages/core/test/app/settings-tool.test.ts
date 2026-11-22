@@ -169,7 +169,7 @@ function memoryHost() {
     memoryAskFirst: false,
     autoWorktrees: false,
     autoThreads: false,
-    featureFlags: {cloud: false},
+    featureFlags: {cloud: false, server: false},
     turnHistoryMB: 50,
     maxSteps: 200,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},

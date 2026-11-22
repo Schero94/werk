@@ -7,7 +7,11 @@ import {
 } from 'node:http';
 import {extname, join, normalize, sep} from 'node:path';
 
-import type {Dispatcher, HostEvents} from '@n8n-loop/host';
+import {
+  type Dispatcher,
+  type HostEvents,
+  subscribeBatched,
+} from '@n8n-loop/host';
 import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
 import {
   API_VERSION_HEADER,
@@ -115,13 +119,23 @@ export function createHttpServer({
 
     res.write(': connected\n\n');
 
-    const unsubscribe = events.subscribe((name, payload) => {
-      // Terminals and tabs live on the desktop; a remote client has nothing to show them in.
-      if (pushCapability(name) === 'local-only') return;
+    const write = (name: string, payload: unknown) =>
       res.write(
         `data: ${JSON.stringify({name, payload: encodeWire(payload)})}\n\n`,
       );
-    });
+
+    // Session events go out a frame at a time, as an array, rather than one message per token.
+    const unsubscribe = subscribeBatched(
+      events,
+      {
+        events: batch => write('event', batch),
+        push: (name, payload) => {
+          // Terminals and tabs live on the desktop; a remote client has nothing to show them in.
+          if (pushCapability(name) !== 'local-only') write(name, payload);
+        },
+      },
+      // No open-thread filter: each device may be showing a different thread, so none of them is dropped.
+    );
 
     const beat = setInterval(() => {
       // A revoked device loses its stream at the next beat, not just its next call.

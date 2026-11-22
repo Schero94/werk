@@ -39,7 +39,10 @@ export function catalogPrice(
  * its calls end.
  */
 export function composeUsage(
-  ctx: Pick<AppContext, 'env' | 'settings' | 'store' | 'catalog'> & {
+  ctx: Pick<
+    AppContext,
+    'env' | 'settings' | 'store' | 'catalog' | 'storage'
+  > & {
     events: HostEvents;
   },
   later: () => {
@@ -63,6 +66,7 @@ export function composeUsage(
       );
     },
     () => botOwner(later().bots?.all() ?? [], id => ctx.store.thread(id)),
+    ctx.storage,
   );
 
   // Read the catalog when each call ends, as it's refreshed from models.dev after launch.
@@ -162,7 +166,10 @@ export function legacyRecords(
     const [y, m, day] = d.day.split('-').map(Number);
     records.push(
       importedRecord(
-        {at: new Date(y!, m! - 1, day!, 12).getTime(), feature: 'memory.dream'},
+        {
+          at: new Date(y!, m! - 1, day!, 12).getTime(),
+          feature: 'memory.dream',
+        },
         byId(d.model),
         d.usage,
         d.calls,

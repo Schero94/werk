@@ -109,6 +109,7 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from './types.ts';
+import type {WorkspaceChanges, WorkspaceUpdate} from './workspace-delta.ts';
 
 /**
  * The renderer <-> main contract. Each entry is one `ipcRenderer.invoke` call on the channel of
@@ -165,6 +166,14 @@ export const invokes = {
   /** Any settings change, as every client sends it, e.g. a proposal card saving the API key the user typed. */
   settings: returns<AppSettings>()(z.tuple([SettingsRequest])),
   getWorkspace: returns<Workspace>()(none),
+  /** The way from a workspace a window has (null for none) to now; see workspace-delta.ts. Transports call it, not views. */
+  getWorkspaceChanges: returns<WorkspaceChanges>()(
+    z.tuple([
+      z
+        .object({epoch: z.string().max(100), seq: z.number().int().min(0)})
+        .nullable(),
+    ]),
+  ),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
   /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
@@ -702,7 +711,8 @@ export const invokes = {
 export interface Pushes {
   event: CoreEvent;
   sessionChanged: SessionInfo;
-  workspaceChanged: Workspace;
+  /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
+  workspaceChanged: WorkspaceUpdate;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
@@ -846,8 +856,13 @@ export type N8nLoopApi = {
   ) => Promise<InvokeResult<K>>;
 } & {
   [K in PushName as `on${Capitalize<K>}`]: (
-    listener: (payload: Pushes[K]) => void,
+    listener: (payload: ViewPushes[K]) => void,
   ) => () => void;
+};
+
+/** Pushes as views get them: transports turn the workspace's changes back into the whole workspace. */
+export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
+  workspaceChanged: Workspace;
 };
 
 /** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */

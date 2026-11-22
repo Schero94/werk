@@ -76,11 +76,19 @@ function inPdfViewer(frame: Electron.WebFrameMain | null): boolean {
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
-  /** Called whenever the window comes to the front. */
-  onFocus: (() => void) | null = null;
+
+  /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
+  constructor(private readonly preloadArgs: string[] = []) {}
+  /** Called whenever the window comes to the front (true) or goes to the back or closes (false). */
+  onFocusChange: ((focused: boolean) => void) | null = null;
 
   get browserWindow(): BrowserWindow | null {
     return this.win;
+  }
+
+  /** Whether the window is at the front now, for a host that starts after it last changed. */
+  get focused(): boolean {
+    return !!this.win && !this.win.isDestroyed() && this.win.isFocused();
   }
 
   open(): void {
@@ -113,6 +121,7 @@ export class MainWindow {
         : {}),
       webPreferences: {
         preload: PRELOAD,
+        additionalArguments: this.preloadArgs,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -156,11 +165,13 @@ export class MainWindow {
 
     win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
 
-    win.on('focus', () => this.onFocus?.());
+    win.on('focus', () => this.onFocusChange?.(true));
+    win.on('blur', () => this.onFocusChange?.(false));
     win.on('enter-full-screen', () => this.push('fullscreenChanged', true));
     win.on('leave-full-screen', () => this.push('fullscreenChanged', false));
     win.on('closed', () => {
       this.win = null;
+      this.onFocusChange?.(false);
     });
 
     this.win = win;

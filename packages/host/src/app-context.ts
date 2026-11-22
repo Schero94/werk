@@ -7,7 +7,15 @@ import {
   type SettingsHost,
   snapshotCatalog,
 } from '@n8n-loop/core';
-import {type McpProject, McpRegistry, McpService} from '@n8n-loop/mcp';
+import {
+  FileMcpConfig,
+  globalMcpFile,
+  type McpConfigStore,
+  type McpProject,
+  McpRegistry,
+  McpService,
+  SplitMcpConfig,
+} from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
@@ -18,6 +26,7 @@ import type {
 import {botGate} from './bots/bot-gate';
 import type {Bots} from './bots/bots';
 import {ThemeChoices} from './canvas/canvas-theme';
+import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
 import {
   botQuickReply,
@@ -27,6 +36,8 @@ import {
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
 import {composeUsage} from './composition/usage';
+import {fileStorage} from './data/file-storage';
+import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {GitLocks} from './git/git-locks';
@@ -62,6 +73,7 @@ import {
   threadPricing,
   workspaceView,
 } from './views/workspace';
+import {WorkspaceFeed} from './workspace-feed';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
@@ -123,6 +135,13 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** Pages and files shown before they're part of a thread, served on the preview scheme. */
+  readonly previewStage: PreviewStage;
+  /** The workspace as windows were last told it: pushes carry only what changed since. */
+  readonly workspaceFeed: WorkspaceFeed = new WorkspaceFeed(
+    () => this.workspace(),
+    update => this.events.push('workspaceChanged', update),
+  );
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -148,6 +167,8 @@ export class AppContext {
     readonly env: HostEnv,
     /** Pushes to every connected client: the window, and later remote ones. */
     readonly events: HostEvents,
+    /** Where everything the host saves is kept, apart from blobs. */
+    readonly storage: Storage = fileStorage(env.dataDir),
   ) {
     const push = events.push.bind(events);
     // First, so every model call from here on is recorded.
@@ -156,13 +177,15 @@ export class AppContext {
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.attention = new ThreadAttention(store, env);
+    this.attention = new ThreadAttention(store, () => this.focused);
+    this.previewStage = new PreviewStage(stagedDir(env.dataDir));
 
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
       push('cloudProgress', {threadId, message}),
     );
 
     this.mcp = new McpService({
+      ...(storage.accountMcp && {config: splitMcpConfig(storage)}),
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
       openUrl: url => {
@@ -184,6 +207,7 @@ export class AppContext {
       memoryWatch: this.memoryWatch,
     } = composeMemory({
       env,
+      storage,
       settings,
       store,
       events,
@@ -517,7 +541,7 @@ export class AppContext {
   }
 
   broadcastWorkspace(): void {
-    this.events.push('workspaceChanged', this.workspace());
+    this.workspaceFeed.changed();
   }
 
   /**
@@ -597,9 +621,48 @@ export class AppContext {
     return true;
   }
 
-  /** The window came to the front: the open thread's finished turn is now seen. */
-  windowFocused(): void {
-    if (this.attention.seen(this.store.activeThreadId))
+  /** Whether the app's window is focused, as the app last said with `windowFocus`; false until it says. */
+  focused = false;
+
+  /**
+   * The app's window came to the front or went to the back. Pushed by the app rather than asked for, so the host can
+   * run in another process. Coming to the front makes the open thread's finished turn seen.
+   */
+  windowFocus(focused: boolean): void {
+    this.focused = focused;
+    if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
   }
+
+  /** The user clicked a notification about a thread: open it. */
+  notificationClicked(threadId: string): void {
+    const meta = this.store.thread(threadId);
+    if (meta) this.activate(meta.projectId, threadId);
+  }
+
+  /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
+  placeFolders(place: Place): {name: string; path: string}[] {
+    const project = this.store.project(place.projectId);
+    if (!project) throw new Error('Project not found.');
+    const worktree = place.worktreeId
+      ? project.worktrees?.find(w => w.id === place.worktreeId)
+      : undefined;
+
+    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+
+    return sandboxMounts(project.sources, worktree);
+  }
+}
+
+/** Remote servers in the account's documents, the ones that run a command in this computer's `mcp.json`. */
+function splitMcpConfig(storage: Storage): McpConfigStore {
+  const name = 'mcp/servers.json';
+
+  return new SplitMcpConfig(
+    {
+      read: () => storage.documents.read(name),
+      write: text => storage.documents.write(name, text),
+    },
+    new FileMcpConfig(globalMcpFile()),
+  );
 }

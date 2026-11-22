@@ -1,17 +1,9 @@
-import {mkdirSync, readdirSync} from 'node:fs';
-import {join} from 'node:path';
-
 import {addCosts, type UsageMeter} from '@n8n-loop/core';
 import type {CallCost, ModelPrice, UsageRecord} from '@n8n-loop/protocol';
 import type {ThreadSpend, UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
-import {
-  appendLineDurable,
-  appendLinesDurable,
-  readLines,
-  writeFileAtomic,
-} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
+import {FileDocuments, FileEntryLog} from './data/file-documents';
+import type {DocumentStore, EntryLog} from './data/storage';
 import {addUsage, dayKey, emptyUsage} from './usage';
 
 /** Work no thread owns: it's shown on its own, not under whichever project's model it happened to run on. */
@@ -24,6 +16,18 @@ export type BotOf = (
 
 /** Bump to import threads' logs again, e.g. after fixing how they're read. */
 const IMPORT_VERSION = 1;
+/** Notes that the import from before the ledger was done, and which version of it. */
+const IMPORTED = 'usage/imported.json';
+
+function importMarker(text: string | undefined): {version?: number} | null {
+  if (text === undefined) return null;
+
+  try {
+    return JSON.parse(text) as {version?: number} | null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Every model call the app makes, one line each in `usage/YYYY-MM.jsonl`, written once when the call ends with the
@@ -34,7 +38,8 @@ const IMPORT_VERSION = 1;
  * one line per model call.
  */
 export class UsageLedger {
-  private readonly dir: string;
+  private readonly docs: DocumentStore;
+  private readonly logs: EntryLog;
   private loaded = false;
   private readonly entries = new Map<string, UsageEntry>();
   private readonly spends = new Map<string, ThreadSpend>();
@@ -49,9 +54,11 @@ export class UsageLedger {
      * before calls were stamped with their bot.
      */
     private readonly bots?: () => BotOf,
+    /** Where the ledger is kept; files in the data folder when absent. */
+    storage?: {documents: DocumentStore; logs: EntryLog},
   ) {
-    this.dir = join(dataDir, 'usage');
-    mkdirSync(this.dir, {recursive: true});
+    this.docs = storage?.documents ?? new FileDocuments(dataDir);
+    this.logs = storage?.logs ?? new FileEntryLog(dataDir);
   }
 
   /** Called with a thread's spend whenever a call of its is recorded. */
@@ -67,7 +74,7 @@ export class UsageLedger {
       // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
       this.load();
       const r = this.withBot(normalized(record), this.bots?.());
-      appendLineDurable(this.fileFor(r.at), JSON.stringify(r));
+      this.logs.append(this.streamFor(r.at), [r]);
       this.add(r);
       if (r.threadId) this.emit(r.threadId);
     } catch (err) {
@@ -94,8 +101,8 @@ export class UsageLedger {
     return {priceOf, record: r => this.record(r)};
   }
 
-  private fileFor(at: number): string {
-    return join(this.dir, `${dayKey(at).slice(0, 7)}.jsonl`);
+  private streamFor(at: number): string {
+    return `usage/${dayKey(at).slice(0, 7)}.jsonl`;
   }
 
   private load(): void {
@@ -103,9 +110,9 @@ export class UsageLedger {
     this.importLegacy();
     const botOf = this.bots?.();
 
-    for (const name of readdirSync(this.dir).sort()) {
-      if (!/^\d{4}-\d{2}\.jsonl$/.test(name)) continue;
-      for (const r of readLines<UsageRecord>(join(this.dir, name)))
+    for (const stream of this.logs.streams('usage/')) {
+      if (!/^usage\/\d{4}-\d{2}\.jsonl$/.test(stream)) continue;
+      for (const r of this.logs.read<UsageRecord>(stream))
         if (r && r.v === 1) this.add(this.withBot(r, botOf));
     }
 
@@ -117,8 +124,7 @@ export class UsageLedger {
    * rates their thread's model has now, and marked approximate. Calls made since are recorded as they end.
    */
   private importLegacy(): void {
-    const marker = join(this.dir, 'imported.json');
-    const done = readJsonFile<{version?: number} | null>(marker, null);
+    const done = importMarker(this.docs.read(IMPORTED));
     if (done?.version !== undefined && done.version >= IMPORT_VERSION) return;
 
     if (done?.version === undefined && this.legacy) {
@@ -133,20 +139,21 @@ export class UsageLedger {
       }
 
       // Written a month's file at a time: one flush each, rather than one per record.
-      const byFile = new Map<string, string[]>();
+      const byStream = new Map<string, UsageRecord[]>();
 
       for (const r of records) {
-        const file = this.fileFor(r.at);
-        const lines = byFile.get(file) ?? [];
-        lines.push(JSON.stringify(normalized({...r, approximate: true})));
-        byFile.set(file, lines);
+        const stream = this.streamFor(r.at);
+        const entries = byStream.get(stream) ?? [];
+        entries.push(normalized({...r, approximate: true}));
+        byStream.set(stream, entries);
       }
 
-      for (const [file, lines] of byFile) appendLinesDurable(file, lines);
+      for (const [stream, entries] of byStream)
+        this.logs.append(stream, entries);
     }
 
-    writeFileAtomic(
-      marker,
+    this.docs.write(
+      IMPORTED,
       JSON.stringify({version: IMPORT_VERSION, at: Date.now()}),
     );
   }

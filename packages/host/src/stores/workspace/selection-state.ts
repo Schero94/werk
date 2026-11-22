@@ -1,11 +1,11 @@
-import type {WorkspaceFile} from './workspace-file';
+import type {WorkspaceRecords} from './workspace-records';
 
 /**
  * What's open: the project, and a thread in it or the blank one with where it will work. Kept in workspace.json, but
- * each running copy of the app keeps its own across another copy's saves (see WorkspaceFile.refresh).
+ * each running copy of the app keeps its own across another copy's saves (see WorkspaceRecords.refresh).
  */
 export class SelectionState {
-  constructor(private readonly file: WorkspaceFile) {}
+  constructor(private readonly file: WorkspaceRecords) {}
 
   get projectId(): string | null {
     return this.file.data.activeProjectId;

@@ -1,6 +1,3 @@
-import {mkdirSync} from 'node:fs';
-import {join} from 'node:path';
-
 import {
   dream,
   type LearnedSkills,
@@ -15,9 +12,10 @@ import {
 } from '@n8n-loop/protocol';
 import type {StepUsage} from '@n8n-loop/protocol';
 
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 import type {HostEnv} from '../env';
-import {writeFileAtomic} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
 
 /** What a day's dreaming used, as kept before the usage ledger recorded each call; read only to import it there. */
 export interface LegacyDreamUsage {
@@ -63,6 +61,8 @@ interface DreamState {
 
 export interface DreamerDeps {
   env: Pick<HostEnv, 'dataDir'>;
+  /** Where dreaming keeps its state; files in the data folder when absent. */
+  storage?: DocumentStorage;
   memory: MemoryStore;
   /** Every scope worth tidying: the user's, each project's and each outside system's. */
   scopes(): MemoryScope[] | Promise<MemoryScope[]>;
@@ -109,16 +109,18 @@ export interface DreamReport {
  * a lease on it, so only one dreams at a time. A server would call `runOnce` from a cron instead.
  */
 export class Dreamer {
-  private readonly file: string;
+  private readonly doc: JsonDoc<DreamState>;
   /** `<pid>-<start>`: the pid lets a later copy see that the lease's holder has exited. */
   private readonly owner = `${process.pid}-${Date.now()}`;
   private timer: NodeJS.Timeout | undefined;
   private running = false;
 
   constructor(private readonly deps: DreamerDeps) {
-    const dir = join(deps.env.dataDir, 'memory');
-    mkdirSync(dir, {recursive: true});
-    this.file = join(dir, 'dreaming.json');
+    this.doc = new JsonDoc<DreamState>(
+      documentStorage(deps.storage ?? deps.env.dataDir).documents,
+      'memory/dreaming.json',
+      () => ({}),
+    );
   }
 
   start(): void {
@@ -133,7 +135,7 @@ export class Dreamer {
   }
 
   private read(): DreamState {
-    return readJsonFile<DreamState>(this.file, () => ({}));
+    return this.doc.read();
   }
 
   /** Dreaming's model calls from before the usage ledger, per day and model, to import there. */
@@ -180,13 +182,10 @@ export class Dreamer {
     if (!model) return none;
 
     this.running = true;
-    writeFileAtomic(
-      this.file,
-      JSON.stringify({
-        ...state,
-        lease: {owner: this.owner, until: now + LEASE_MS},
-      }),
-    );
+    this.doc.write({
+      ...state,
+      lease: {owner: this.owner, until: now + LEASE_MS},
+    });
 
     let proposed = 0;
     let applied = 0;
@@ -252,16 +251,13 @@ export class Dreamer {
       this.running = false;
       // Its model calls are in the usage ledger, each recorded as it ends, whether or not the run gets this far.
       const usage = this.read().usage;
-      writeFileAtomic(
-        this.file,
-        JSON.stringify({
-          // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
-          ...(only
-            ? state.lastRun !== undefined && {lastRun: state.lastRun}
-            : {lastRun: now}),
-          ...(usage?.length && {usage}),
-        }),
-      );
+      this.doc.write({
+        // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
+        ...(only
+          ? state.lastRun !== undefined && {lastRun: state.lastRun}
+          : {lastRun: now}),
+        ...(usage?.length && {usage}),
+      });
     }
 
     if (proposed || applied || checked)

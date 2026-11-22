@@ -1,4 +1,6 @@
 import {AppContext} from './app-context';
+import {fileStorage} from './data/file-storage';
+import type {Storage} from './data/storage';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
@@ -16,8 +18,10 @@ import {skillHandlers} from './handlers/skill-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
+import {hostId} from './host-id';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
+import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {reviewHandlers} from './threads/review';
 
 function hostHandlers(ctx: AppContext) {
@@ -54,6 +58,8 @@ export interface HostOptions {
   events?: HostEvents;
   /** Load the models.dev catalog in the background (default true; tests turn it off to stay offline). */
   loadCatalog?: boolean;
+  /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
+  storage?: Partial<Storage>;
 }
 
 export interface Host {
@@ -80,10 +86,20 @@ export function createHost({
   env,
   events = new HostEvents(),
   loadCatalog: fetchCatalog = true,
+  storage,
 }: HostOptions): Host {
-  const settings = new SettingsStore(env);
-  const store = new WorkspaceStore(settings.takeLegacyWorkspace(), env.dataDir);
-  const context = new AppContext(settings, store, env, events);
+  const kept: Storage = {...fileStorage(env.dataDir), ...storage};
+  const settings = new SettingsStore(env, kept.documents);
+  const store = new WorkspaceStore(
+    settings.takeLegacyWorkspace(),
+    env.dataDir,
+    {
+      records: new WorkspaceRecords(kept.workspace, hostId(env.dataDir)),
+      threadLog: kept.threadLog,
+    },
+  );
+
+  const context = new AppContext(settings, store, env, events, kept);
   context.catalogFetchEnabled = fetchCatalog;
   // Cloud may have been turned off since the app last ran with a thread open there.
   context.cloudChanged();
@@ -116,6 +132,7 @@ export function createHost({
       ]);
 
       await context.mcp.close();
+      await kept.close();
     },
   };
 }

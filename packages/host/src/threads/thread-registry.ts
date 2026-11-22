@@ -253,7 +253,7 @@ export class ThreadRegistry {
       ),
       // Kept out of the thread's attachment list: only the tool result refers to it.
       saveImage: async ({data, mediaType}) => {
-        const saved = saveAttachment(
+        const saved = await saveAttachment(
           this.deps.store.attachmentsDir(threadId),
           {
             name: `tool-image.${mediaType.split('/')[1] ?? 'png'}`,

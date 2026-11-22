@@ -22,7 +22,17 @@ export default defineConfig({
   main: {
     // Minified: main parses its whole bundle before the window can open, so a smaller one is a faster start.
     // (V8 bytecode via `bytecode: true` fails on core's arrow-function class fields.)
-    build: {externalizeDeps: {exclude: bundled}, minify: true},
+    build: {
+      externalizeDeps: {exclude: bundled},
+      minify: true,
+      rollupOptions: {
+        input: {
+          index: path.resolve(root, 'src/main/index.ts'),
+          // The local server, run as a utility process when the `server` flag is on (src/server/index.ts).
+          server: path.resolve(root, 'src/server/index.ts'),
+        },
+      },
+    },
   },
   // The preload runs sandboxed, where `require` only reaches Electron's own modules, so bundle everything.
   preload: {

@@ -2,9 +2,8 @@ import {randomUUID} from 'node:crypto';
 
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 
-import {hostId} from '../../host-id';
 import type {ThreadMeta, ThreadRunOptions} from './types';
-import type {WorkspaceFile} from './workspace-file';
+import type {WorkspaceRecords} from './workspace-records';
 
 const MAX_TITLE = 60;
 
@@ -41,7 +40,7 @@ export interface ImportedMeta {
 
 /** The threads listed in workspace.json: their metadata, not their conversations (see ThreadFiles). */
 export class ThreadIndex {
-  constructor(private readonly file: WorkspaceFile) {}
+  constructor(private readonly file: WorkspaceRecords) {}
 
   get all(): readonly ThreadMeta[] {
     return this.file.data.threads;
@@ -243,6 +242,6 @@ export class ThreadIndex {
   }
 
   private owner(now: number): ThreadMeta['owner'] {
-    return {hostId: hostId(this.file.dataDir), since: now};
+    return {hostId: this.file.hostId, since: now};
   }
 }

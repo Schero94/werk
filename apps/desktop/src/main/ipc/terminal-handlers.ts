@@ -1,9 +1,4 @@
-import {
-  type AppContext,
-  type Handlers,
-  type Place,
-  sandboxMounts,
-} from '@n8n-loop/host';
+import type {Handlers, Place} from '@n8n-loop/host';
 
 import type {Tabs} from '../tabs';
 import type {Terminals} from '../terminals';
@@ -22,34 +17,23 @@ type TabHandlers = Pick<
   | 'terminalClear'
 >;
 
-/** The tabs beside threads, and the shells of their terminal tabs: only on the computer running the host. */
+/**
+ * The tabs beside threads, and the shells of their terminal tabs: only on the computer running the host. `folders`
+ * asks the host for a checkout's folders (`AppContext.placeFolders`); the only thing these need from it, and asked
+ * for rather than read, so the host can run in another process.
+ */
 export function terminalHandlers(
-  ctx: AppContext,
+  folders: (place: Place) => Promise<{name: string; path: string}[]>,
   tabs: Tabs,
   terminals: Terminals,
 ): TabHandlers {
-  const {store} = ctx;
-
-  /** The checkout's folders: the worktree's copies of git folders, if it is one. */
-  function folders(place: Place) {
-    const project = store.project(place.projectId);
-    if (!project) throw new Error('Project not found.');
-    const worktree = place.worktreeId
-      ? project.worktrees?.find(w => w.id === place.worktreeId)
-      : undefined;
-
-    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
-
-    return sandboxMounts(project.sources, worktree);
-  }
-
   return {
     getTabs(place) {
       return tabs.list(place);
     },
 
-    openTerminalTab(place, owner, index = 0) {
-      const folder = folders(place)[index];
+    async openTerminalTab(place, owner, index = 0) {
+      const folder = (await folders(place))[index];
       if (!folder)
         throw new Error("That folder isn't in this project anymore.");
 

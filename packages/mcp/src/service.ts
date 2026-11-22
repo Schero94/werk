@@ -19,6 +19,7 @@ import {
   type McpCatalogOptions,
   McpCatalogSource,
 } from './catalog.ts';
+import {FileMcpConfig, type McpConfigStore} from './config-store.ts';
 import {
   expandConfig,
   fileServers,
@@ -26,8 +27,6 @@ import {
   hash,
   type McpFile,
   type ResolvedServer,
-  readMcpFile,
-  updateMcpFile,
 } from './config.ts';
 import {IconFinder} from './icons.ts';
 import {
@@ -57,6 +56,8 @@ export interface McpProject {
 
 export interface McpServiceOptions {
   globalFile?: string;
+  /** Where the servers' configs are kept; the global file when absent. */
+  config?: McpConfigStore;
   secrets?: SecretStore;
   /** Start servers as soon as they're configured, so clients can show their status. Otherwise they start with a session. */
   autoStart?: boolean;
@@ -127,6 +128,7 @@ type Plan = {server: ResolvedServer; key: string} & (
  */
 export class McpService {
   readonly globalFile: string;
+  private readonly config: McpConfigStore;
   private readonly secrets: SecretStore;
   private readonly manager: McpManager;
   private readonly autoStart: boolean;
@@ -142,7 +144,10 @@ export class McpService {
 
   constructor(opts: McpServiceOptions = {}) {
     this.connectBudgetMs = opts.connectBudgetMs ?? CONNECT_BUDGET_MS;
-    this.globalFile = opts.globalFile ?? globalMcpFile();
+    this.config =
+      opts.config ?? new FileMcpConfig(opts.globalFile ?? globalMcpFile());
+
+    this.globalFile = this.config.location;
     this.secrets = opts.secrets ?? noSecrets;
     this.autoStart = opts.autoStart ?? false;
     this.auth = opts.auth ?? new FileAuthStore();
@@ -219,7 +224,7 @@ export class McpService {
         return;
 
       case 'mcp.save': {
-        updateMcpFile(this.globalFile, servers => {
+        this.config.update(servers => {
           servers[req.name] = req.config;
         });
 
@@ -228,7 +233,7 @@ export class McpService {
       }
 
       case 'mcp.remove': {
-        updateMcpFile(this.globalFile, servers => {
+        this.config.update(servers => {
           delete servers[req.name];
         });
 
@@ -236,7 +241,7 @@ export class McpService {
       }
 
       case 'mcp.setDisabled': {
-        updateMcpFile(this.globalFile, servers => {
+        this.config.update(servers => {
           const entry = servers[req.name];
           if (!entry || typeof entry !== 'object')
             throw new Error(`No server named "${req.name}".`);
@@ -552,7 +557,7 @@ export class McpService {
   }
 
   private file(): McpFile {
-    return readMcpFile(this.globalFile);
+    return this.config.read();
   }
 
   /** Each server, and how it would launch or why it can't. */

@@ -35,10 +35,13 @@ export interface DesktopShell {
     name: string;
     extensions: string[];
   }): Promise<string | null>;
-  /** Whether the user is looking at the app right now, so a finished turn counts as seen. */
-  isFocused(): boolean;
-  /** Shows a system notification; `onClick` runs when the user clicks it, after the window comes to the front. */
-  notify?(note: {title: string; body: string; onClick?: () => void}): void;
+  /**
+   * Shows a system notification. Clicking it brings the window to the front and, with `threadId`, tells the host
+   * (`AppContext.notificationClicked`) so it opens that thread: a plain value rather than a callback, so it can cross
+   * from the server process to main and back. Whether the window is focused is pushed to the host the same way
+   * (`AppContext.windowFocus`) instead of asked for.
+   */
+  notify?(note: {title: string; body: string; threadId?: string}): void;
   /** Opens a file in the default web browser, whatever app its type would normally open in. */
   openInBrowser(path: string): Promise<void>;
   /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */
@@ -72,22 +75,25 @@ export interface BrowserControl {
   screenshot(): Promise<Buffer | null>;
 }
 
-/** Image work for attachments. The desktop app uses Electron's; `passthroughImages` does none. */
+/**
+ * Image work for attachments. The desktop app uses Electron's `nativeImage`, which only main has, so in the server
+ * process each call goes to main over the bridge; `passthroughImages` does none.
+ */
 export interface ImageCodec {
   /** The image no larger than `edge` on its longest side, in the same format; the bytes as they were when it can't. */
   downscale(
     bytes: Buffer,
     mediaType: 'image/png' | 'image/jpeg',
     edge: number,
-  ): Buffer;
+  ): Promise<Buffer>;
   /** A data URL of the image at a file, fitted within `edge` when given, or null when it isn't an image it can read. */
-  dataUrl(file: string, edge?: number): string | null;
+  dataUrl(file: string, edge?: number): Promise<string | null>;
 }
 
 /** No resizing or sniffing: images are kept as they are, and files without a known image type aren't previewed. */
 export const passthroughImages: ImageCodec = {
-  downscale: bytes => bytes,
-  dataUrl: () => null,
+  downscale: async bytes => bytes,
+  dataUrl: async () => null,
 };
 
 /** What a host needs from where it runs, so nothing below the edge depends on Electron. */

@@ -12,7 +12,6 @@ import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
-import {stagePendingFile, stagePendingPage} from '../canvas/preview';
 import {CloudOffError} from '../cloud/cloud';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
@@ -27,8 +26,10 @@ import {
   attachmentPreview,
   attachmentText,
   openAttachment,
-  saveAttachment,
+  type PreparedAttachment,
+  prepareAttachment,
   saveImage,
+  writeAttachment,
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
 import {threadAfterArchive} from '../threads/sidebar-order';
@@ -219,12 +220,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async sendMessage({text, attachments, intent}) {
+      // Read before waiting on images, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
+      const projectId = store.activeProjectId;
+      const prepared = await prepareAttachments(attachments);
       const created = !threadId;
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
-        const projectId = store.activeProjectId;
         if (!projectId) throw new Error('Create a project to start.');
         ctx.runtime(projectId, null);
         const title =
@@ -250,7 +253,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       let saved: Attachment[];
 
       try {
-        saved = saveAttachments(threadId, attachments);
+        saved = saveAttachments(threadId, prepared);
       } catch (err) {
         if (created) {
           ctx.threads.discard(threadId);
@@ -260,7 +263,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         throw err;
       }
 
-      if (created) ctx.activate(store.activeProjectId, threadId);
+      if (created) ctx.activate(projectId, threadId);
       else claim(threadId);
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
@@ -272,12 +275,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return true;
     },
 
-    queueMessage({text, attachments, intent}) {
+    async queueMessage({text, attachments, intent}) {
       const threadId = store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
         throw new Error('There is no thread to queue the message in.');
-      const saved = saveAttachments(threadId, attachments);
+      const saved = saveAttachments(
+        threadId,
+        await prepareAttachments(attachments),
+      );
+
       const id = ctx.queue.add(threadId, {
         text,
         attachments: saved,
@@ -311,13 +318,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       run(ctx.threads.session(threadId).handle(msg));
     },
 
-    messageThread(threadId, {text, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent}) {
+      const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,
-        attachments: saveAttachments(threadId, attachments),
+        attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
       };
 
@@ -416,7 +424,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(threadId).diffs(paths);
     },
 
-    attachmentPreview(threadId, id) {
+    async attachmentPreview(threadId, id) {
       if (!store.thread(threadId)) return null;
 
       return attachmentPreview(
@@ -446,11 +454,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     stagePendingPage(html) {
-      return stagePendingPage(html);
+      return ctx.previewStage.page(html);
     },
 
     stagePendingFile(name, data) {
-      return stagePendingFile(name, data);
+      return ctx.previewStage.file(name, data);
     },
 
     saveImage(name, data) {
@@ -508,13 +516,22 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     }
   }
 
+  /** Reads and downscales what was attached; resolves at once when nothing was. */
+  async function prepareAttachments(
+    inputs: AttachmentInput[],
+  ): Promise<PreparedAttachment[]> {
+    return inputs.length
+      ? Promise.all(inputs.map(a => prepareAttachment(a, ctx.env.images)))
+      : [];
+  }
+
   function saveAttachments(
     threadId: string,
-    inputs: AttachmentInput[],
+    prepared: PreparedAttachment[],
   ): Attachment[] {
     const dir = store.attachmentsDir(threadId);
 
-    return inputs.map(a => saveAttachment(dir, a, ctx.env.images));
+    return prepared.map(a => writeAttachment(dir, a));
   }
 
   /** The other threads working in the same checkout, archived ones aside. */

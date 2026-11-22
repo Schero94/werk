@@ -1,25 +1,30 @@
 import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
+import type {Batch, DataBackend} from '../../data/backend';
 import {writeFileAtomic} from '../durable-file';
 import {fileVersion} from '../file-version';
 import {fromPortable, mapWorktreePaths, toPortable} from '../portable-paths';
 import {
   migrateWorkspace,
   type StoredWorkspace,
+  threadFromDisk,
+  threadToDisk,
   WORKSPACE_VERSION,
-  workspaceFromDisk,
-  workspaceToDisk,
 } from './migrations';
-import type {WorkspaceData} from './types';
+import type {Selection, StoredProject, ThreadMeta} from './types';
+
+/** The selection's one record. */
+export const SELECTION_ID = 'selection';
+export type SelectionRecord = Selection & {id: typeof SELECTION_ID};
 
 /**
- * workspace.json: projects, thread metadata and what's open, in one file every part of the store reads and writes.
- * Parts read `data` afresh each time, as `refresh` replaces it when another copy of the app saved.
+ * workspace.json as a backend: projects, thread metadata and what's open, in one file. It keeps the file's contents,
+ * applies each write to them and rewrites the file, in the same format older copies of the app read.
  */
-export class WorkspaceFile {
+export class WorkspaceFile implements DataBackend {
   readonly path: string;
-  data: WorkspaceData = {
+  private stored: StoredWorkspace = {
     version: WORKSPACE_VERSION,
     projects: [],
     threads: [],
@@ -30,49 +35,72 @@ export class WorkspaceFile {
   /** The version of the file this copy last read or wrote. */
   private version = 0;
 
-  /** Called after `refresh` took in another copy's save, to check what's open still exists. */
-  onReload: () => void = () => {};
-
   constructor(
     /** The host's data folder. */
     readonly dataDir: string,
   ) {
     this.path = join(dataDir, 'workspace.json');
+    if (this.exists) this.read();
   }
 
   get exists(): boolean {
     return existsSync(this.path);
   }
 
-  /** Reads the file, migrating what an older copy wrote. */
-  load(): void {
-    const parsed = this.read();
-    if (parsed) this.take(parsed, {});
+  /** Whether another running copy of the app saved since this one last read or wrote; reads it in when it did. */
+  changedOnDisk(): boolean {
+    if (fileVersion(this.path) === this.version) return false;
+
+    return this.read();
   }
 
-  /**
-   * Picks up what another running copy of the app saved, such as a stable build beside the dev server.
-   * This copy keeps its own open project and thread while they still exist.
-   */
-  refresh(): void {
-    if (fileVersion(this.path) === this.version) return;
-    const parsed = this.read();
-    if (!parsed) return;
-    const {activeProjectId, activeThreadId, draftWorktreeId, draftPlacement} =
-      this.data;
+  load(kind: string): unknown[] {
+    const s = this.stored;
+    if (kind === 'projects') return structuredClone(s.projects);
+    if (kind === 'threads') return s.threads.map(t => threadFromDisk({...t}));
+    if (kind !== 'selection') throw new Error(`Not in workspace.json: ${kind}`);
 
-    this.take(parsed, {
-      activeProjectId,
-      activeThreadId,
-      draftWorktreeId,
-      draftPlacement,
-    });
+    const selection: SelectionRecord = {
+      id: SELECTION_ID,
+      activeProjectId: s.activeProjectId,
+      activeThreadId: s.activeThreadId,
+      ...(s.draftWorktreeId !== undefined && {
+        draftWorktreeId: s.draftWorktreeId,
+      }),
+      ...(s.draftPlacement !== undefined && {draftPlacement: s.draftPlacement}),
+    };
 
-    this.onReload();
+    return [selection];
   }
 
+  write(batch: Batch): void {
+    const s = this.stored;
+    const projects = batch.projects;
+    if (projects)
+      s.projects = apply(s.projects, projects, p => p as StoredProject);
+    const threads = batch.threads;
+
+    if (threads)
+      s.threads = apply(s.threads, threads, t => threadToDisk(t as ThreadMeta));
+    const selection = batch.selection?.put[0] as SelectionRecord | undefined;
+
+    if (selection) {
+      const {id: _, ...rest} = selection;
+      delete s.draftWorktreeId;
+      delete s.draftPlacement;
+      Object.assign(s, rest);
+    }
+
+    this.save();
+  }
+
+  flush(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  /** Writes the file as it stands, e.g. once a migration ran. */
   save(): void {
-    const portable = mapWorktreePaths(workspaceToDisk(this.data), p =>
+    const portable = mapWorktreePaths(this.stored, p =>
       toPortable(p, this.dataDir),
     );
 
@@ -82,33 +110,47 @@ export class WorkspaceFile {
     this.version = fileVersion(this.path);
   }
 
-  private take(
-    parsed: Partial<StoredWorkspace>,
-    keep: Partial<WorkspaceData>,
-  ): void {
-    let stored: StoredWorkspace = {
-      ...workspaceToDisk(this.data),
-      version: 1,
-      ...parsed,
-    };
-
-    const old = stored.version < WORKSPACE_VERSION;
-    if (old) stored = migrateWorkspace(stored);
-    this.data = {...workspaceFromDisk(stored), ...keep};
-    if (old) this.save();
-  }
-
-  private read(): Partial<StoredWorkspace> | undefined {
+  /** Reads the file, migrating what an older copy wrote; false when it can't be read. */
+  private read(): boolean {
     this.version = fileVersion(this.path);
+    let parsed: Partial<StoredWorkspace>;
 
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.path, 'utf8'),
-      ) as Partial<StoredWorkspace>;
-
-      return mapWorktreePaths(parsed, p => fromPortable(p, this.dataDir));
+      parsed = mapWorktreePaths(
+        JSON.parse(readFileSync(this.path, 'utf8')) as Partial<StoredWorkspace>,
+        p => fromPortable(p, this.dataDir),
+      );
     } catch {
-      return undefined;
+      return false;
     }
+
+    let stored: StoredWorkspace = {...this.stored, version: 1, ...parsed};
+    const old = stored.version < WORKSPACE_VERSION;
+    if (old) stored = migrateWorkspace(stored);
+    this.stored = stored;
+    if (old) this.save();
+
+    return true;
   }
+}
+
+/** The rows after a write: deletions dropped, puts replaced or added, in the write's order when it gives one. */
+function apply<T extends {id: string}>(
+  rows: readonly T[],
+  write: Batch[string],
+  toDisk: (row: unknown) => T,
+): T[] {
+  const deleted = new Set(write.delete);
+  const byId = new Map(
+    rows.filter(r => !deleted.has(r.id)).map(r => [r.id, r]),
+  );
+
+  for (const row of write.put) byId.set((row as T).id, toDisk(row));
+  if (!write.order) return [...byId.values()];
+
+  return write.order.flatMap(id => {
+    const row = byId.get(id);
+
+    return row ? [row] : [];
+  });
 }

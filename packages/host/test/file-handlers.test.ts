@@ -42,8 +42,12 @@ function setup() {
     store,
     cloud: {},
     env: {},
+    previewStage: {},
     userEdits,
-  } as unknown as Pick<AppContext, 'store' | 'cloud' | 'env' | 'userEdits'>);
+  } as unknown as Pick<
+    AppContext,
+    'store' | 'cloud' | 'env' | 'previewStage' | 'userEdits'
+  >);
 
   // Handlers may answer synchronously; these always do it as a promise, for assert.rejects.
   const handlers = {

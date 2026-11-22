@@ -20,6 +20,7 @@ import {
   ThreadIndex,
   type ThreadPatch,
 } from './workspace/thread-index';
+import type {ThreadLog} from './workspace/thread-log';
 import type {
   History,
   StoredCloud,
@@ -28,7 +29,7 @@ import type {
   ThreadMeta,
   ThreadRunOptions,
 } from './workspace/types';
-import {WorkspaceFile} from './workspace/workspace-file';
+import {WorkspaceRecords} from './workspace/workspace-records';
 
 export type {
   History,
@@ -44,7 +45,7 @@ export type {
  * together in workspace.json, and each thread's own files (ThreadFiles). Its methods are the operations that span them.
  */
 export class WorkspaceStore {
-  readonly file: WorkspaceFile;
+  readonly file: WorkspaceRecords;
   readonly projectRepo: ProjectRepo;
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
@@ -54,15 +55,16 @@ export class WorkspaceStore {
     legacyWorkspace: string | null,
     /** The host's data folder. */
     readonly dataDir: string,
+    /** Where records and conversations are kept; files in the data folder for what's absent. */
+    backends: {records?: WorkspaceRecords; threadLog?: ThreadLog} = {},
   ) {
-    this.file = new WorkspaceFile(dataDir);
+    this.file = backends.records ?? WorkspaceRecords.inFolder(dataDir);
     this.projectRepo = new ProjectRepo(this.file);
     this.threadIndex = new ThreadIndex(this.file);
     this.selection = new SelectionState(this.file);
     this.file.onReload = () => this.selection.check();
 
-    if (this.file.exists) this.file.load();
-    else if (legacyWorkspace) {
+    if (!this.file.exists && legacyWorkspace) {
       this.projectRepo.create({
         name: basename(legacyWorkspace),
         sources: [{kind: 'folder', path: legacyWorkspace}],
@@ -70,7 +72,7 @@ export class WorkspaceStore {
     }
 
     this.selection.check();
-    this.files = new ThreadFiles(join(dataDir, 'threads'));
+    this.files = new ThreadFiles(join(dataDir, 'threads'), backends.threadLog);
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
     this.threadIndex.markInterrupted(id => this.files.interrupted(id));
   }
@@ -203,6 +205,17 @@ export class WorkspaceStore {
 
   createProject(input: ProjectInput): StoredProject {
     return this.projectRepo.create(input);
+  }
+
+  /** An account project's folder for `remote` that has no place on this host yet. */
+  unboundFolder(
+    remote: string,
+  ): {projectId: string; sourceId: string} | undefined {
+    return this.projectRepo.unboundFolder(remote);
+  }
+
+  bindFolder(projectId: string, sourceId: string, path: string): void {
+    this.projectRepo.bindFolder(projectId, sourceId, path);
   }
 
   updateProject(id: string, input: ProjectInput): boolean {

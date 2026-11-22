@@ -1,0 +1,114 @@
+import {McpServerConfig} from '@n8n-loop/protocol';
+
+import {
+  type McpFile,
+  parseMcpFile,
+  readMcpFile,
+  updateMcpFile,
+} from './config.ts';
+
+/**
+ * Where the MCP servers' configs are kept. The service reads every server through it and changes them with `update`,
+ * so the file everything started in and a split between the account and this computer look the same to it.
+ */
+export interface McpConfigStore {
+  /** What the user is shown as where servers are configured. */
+  readonly location: string;
+  read(): McpFile;
+  /** Changes `mcpServers` (by name) and saves; throws when what's saved can't be read. */
+  update(change: (servers: Record<string, unknown>) => void): void;
+}
+
+/** One JSON file, `~/.n8n-loop/mcp.json`: every server, as it has always been kept. */
+export class FileMcpConfig implements McpConfigStore {
+  constructor(readonly location: string) {}
+
+  read(): McpFile {
+    return readMcpFile(this.location);
+  }
+
+  update(change: (servers: Record<string, unknown>) => void): void {
+    updateMcpFile(this.location, change);
+  }
+}
+
+/** A whole text document, such as a row of the account's documents. */
+export interface McpDocument {
+  read(): string | undefined;
+  write(text: string): void;
+}
+
+/** A server that runs on a computer (a command) only means something there; one reached by URL works anywhere. */
+export function isHostServer(config: unknown): boolean {
+  const parsed = McpServerConfig.safeParse(config);
+
+  return parsed.success
+    ? Boolean(parsed.data.command)
+    : !(config as {url?: unknown})?.url;
+}
+
+/**
+ * Remote servers follow the account; servers that run a command on this computer stay in its own file. Reads join the
+ * two (this computer's server wins a name both have); a change saves each server where it belongs, so a server that
+ * turns from a command into a URL moves to the account and back.
+ */
+export class SplitMcpConfig implements McpConfigStore {
+  constructor(
+    private readonly account: McpDocument,
+    private readonly host: McpConfigStore,
+  ) {}
+
+  get location(): string {
+    return this.host.location;
+  }
+
+  read(): McpFile {
+    const account = parseMcpFile(this.location, this.account.read());
+    const host = this.host.read();
+    const error = [account.error, host.error].filter(Boolean).join('; ');
+
+    return {
+      file: this.location,
+      servers: {...account.servers, ...host.servers},
+      ...(error && {error}),
+    };
+  }
+
+  update(change: (servers: Record<string, unknown>) => void): void {
+    const account = this.accountServers();
+    let hostBefore: Record<string, unknown> = {};
+
+    this.host.update(hostServers => {
+      hostBefore = {...hostServers};
+      const all: Record<string, unknown> = {...account, ...hostServers};
+      change(all);
+
+      for (const name of Object.keys(hostServers)) delete hostServers[name];
+      for (const name of Object.keys(account)) delete account[name];
+
+      for (const [name, config] of Object.entries(all))
+        if (isHostServer(config)) hostServers[name] = config;
+        else account[name] = config;
+    });
+
+    try {
+      this.account.write(`${JSON.stringify({mcpServers: account}, null, 2)}\n`);
+    } catch (error) {
+      // Neither half changes without the other.
+      this.host.update(hostServers => {
+        for (const name of Object.keys(hostServers)) delete hostServers[name];
+        Object.assign(hostServers, hostBefore);
+      });
+
+      throw error;
+    }
+  }
+
+  private accountServers(): Record<string, unknown> {
+    const text = this.account.read();
+    if (text === undefined) return {};
+    const data = JSON.parse(text) as {mcpServers?: Record<string, unknown>};
+
+    return {...data.mcpServers};
+  }
+}

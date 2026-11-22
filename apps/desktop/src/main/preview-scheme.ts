@@ -24,7 +24,10 @@ export function registerPreviewScheme(): void {
 }
 
 /** Serves saved previews, attachments and pending pages on the preview scheme, with thumbnails from a hidden window. */
-export function handlePreviews(threadDir: (threadId: string) => string): void {
+export function handlePreviews(
+  threadDir: (threadId: string) => string,
+  stageDir: () => string | undefined,
+): void {
   // An installed app has the design kit's files beside it (electron-builder's extraResources); a dev build reads
   // them from the packages instead.
   const kitDir = process.resourcesPath
@@ -33,6 +36,6 @@ export function handlePreviews(threadDir: (threadId: string) => string): void {
 
   protocol.handle(
     PREVIEW_SCHEME,
-    previewHandler(threadDir, pageThumbnail, kitDir),
+    previewHandler(threadDir, pageThumbnail, kitDir, stageDir),
   );
 }

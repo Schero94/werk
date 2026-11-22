@@ -2,6 +2,7 @@ import {scanSkills} from '@n8n-loop/core';
 import {memoryScopeKey} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
+import type {Storage} from '../data/storage';
 import type {HostEnv} from '../env';
 import type {HostEvents} from '../events';
 import {MemoryWatch} from '../memory-watch';
@@ -23,6 +24,7 @@ const WORD_COUNT_THREADS = 150;
 /** What memory's parts ask of the host, all asked later than they're made. */
 export interface MemoryDeps {
   env: HostEnv;
+  storage: Storage;
   settings: SettingsStore;
   store: WorkspaceStore;
   events: HostEvents;
@@ -52,8 +54,13 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
   const {env, settings, store} = deps;
   const push = deps.events.push.bind(deps.events);
 
-  const memoryCalls = new MemoryCallLog(env.dataDir);
-  const memory = new JsonMemoryStore(env, () => settings.secretValues());
+  const memoryCalls = new MemoryCallLog(deps.storage);
+  const memory = new JsonMemoryStore(
+    env,
+    () => settings.secretValues(),
+    deps.storage,
+  );
+
   const learnedSkills = new SkillStores(env.dataDir, () =>
     settings.secretValues(),
   );
@@ -70,6 +77,7 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
 
   const memoryWatch = new MemoryWatch({
     dataDir: env.dataDir,
+    storage: deps.storage,
     memory,
     mode: () => settings.memoryWatch,
     memoryOn: projectId => memoryOn(store, projectId),
@@ -89,6 +97,7 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
 
   const dreamer = new Dreamer({
     env,
+    storage: deps.storage,
     memory,
     scopes: async () => [
       {kind: 'user'},
@@ -165,7 +174,14 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
   countWords(store, memoryWatch);
   importLegacy(deps, memory, memoryWatch);
 
-  return {memory, memoryCalls, learnedSkills, skillWatch, dreamer, memoryWatch};
+  return {
+    memory,
+    memoryCalls,
+    learnedSkills,
+    skillWatch,
+    dreamer,
+    memoryWatch,
+  };
 }
 
 /** Fills the counts of everyday words from recent threads, once, a thread at a time so the app stays responsive. */
@@ -193,7 +209,7 @@ function countWords(store: WorkspaceStore, memoryWatch: MemoryWatch): void {
 
 /** Memory an earlier copy of the app's data left behind, taken in once. */
 function importLegacy(
-  {env, store}: Pick<MemoryDeps, 'env' | 'store'>,
+  {env, store, storage}: Pick<MemoryDeps, 'env' | 'store' | 'storage'>,
   memory: JsonMemoryStore,
   watch: MemoryWatch,
 ): void {
@@ -201,6 +217,7 @@ function importLegacy(
     void importLegacyMemory({
       legacyDir,
       dataDir: env.dataDir,
+      storage,
       memory,
       watch,
       remotes: store.projects.flatMap(p =>

@@ -51,12 +51,22 @@ function mediaTypeOf(name: string): string {
   return MEDIA_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** Copies an attachment into a thread's folder, so the thread keeps it if the original moves. */
-export function saveAttachment(
-  dir: string,
+/** An attachment read and downscaled, ready to be written into a folder with `writeAttachment`. */
+export interface PreparedAttachment {
+  name: string;
+  mediaType: string;
+  bytes: Buffer;
+  path?: string;
+}
+
+/**
+ * Reads an attachment and fits images to what the model takes. The only part that waits (on the image codec, which in the
+ * server process is a call to Electron main), so callers do it before anything that must happen in one go.
+ */
+export async function prepareAttachment(
   input: AttachmentInput,
   images: ImageCodec,
-): Attachment {
+): Promise<PreparedAttachment> {
   let name: string;
   let mediaType: string;
   let bytes: Buffer;
@@ -80,8 +90,21 @@ export function saveAttachment(
   }
 
   if (mediaType === 'image/png' || mediaType === 'image/jpeg')
-    bytes = images.downscale(bytes, mediaType, MAX_IMAGE_EDGE);
+    bytes = await images.downscale(bytes, mediaType, MAX_IMAGE_EDGE);
 
+  return {
+    name,
+    mediaType,
+    bytes,
+    ...('path' in input ? {path: input.path} : {}),
+  };
+}
+
+/** Writes a prepared attachment into a thread's (or automation's) folder under a new id. */
+export function writeAttachment(
+  dir: string,
+  {name, mediaType, bytes, path}: PreparedAttachment,
+): Attachment {
   const ext = extname(name).toLowerCase();
   const id = `${randomUUID()}${/^\.\w{1,10}$/.test(ext) ? ext : ''}`;
   mkdirSync(dir, {recursive: true});
@@ -92,8 +115,17 @@ export function saveAttachment(
     name,
     mediaType,
     size: bytes.length,
-    ...('path' in input ? {path: input.path} : {}),
+    ...(path !== undefined ? {path} : {}),
   };
+}
+
+/** Copies an attachment into a thread's folder, so the thread keeps it if the original moves. */
+export async function saveAttachment(
+  dir: string,
+  input: AttachmentInput,
+  images: ImageCodec,
+): Promise<Attachment> {
+  return writeAttachment(dir, await prepareAttachment(input, images));
 }
 
 export function attachmentReader(dir: string): AttachmentReader {
@@ -104,7 +136,7 @@ export function attachmentPreview(
   dir: string,
   id: string,
   images: ImageCodec,
-): string | null {
+): Promise<string | null> {
   return images.dataUrl(storedFile(dir, id), PREVIEW_EDGE);
 }
 

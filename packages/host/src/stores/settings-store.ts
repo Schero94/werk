@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, readFileSync, renameSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync} from 'node:fs';
 
 import {
   baseURLProblem,
@@ -42,9 +41,9 @@ import type {
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {FileDocuments} from '../data/file-documents';
+import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
-import {writeFileAtomic} from './durable-file';
-import {fileVersion} from './file-version';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
@@ -139,9 +138,12 @@ const DEFAULTS: StoredSettings = {
   defaultModelId: null,
 };
 
+/** The documents settings are kept in. */
+const SETTINGS = 'settings.json';
+const AUTH = 'auth.json';
+
 export class SettingsStore {
-  private readonly file: string;
-  private readonly authFile: string;
+  private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
   private data: StoredSettings;
@@ -150,35 +152,38 @@ export class SettingsStore {
   private version = 0;
   private authVersion = 0;
 
-  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>) {
-    this.file = join(env.dataDir, 'settings.json');
-    this.authFile = join(env.dataDir, 'auth.json');
+  /** `docs` keeps settings.json and auth.json; files in the data folder when absent. */
+  constructor(
+    env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
+    docs?: DocumentStore,
+  ) {
+    this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
     this.data = {...DEFAULTS, credentials: [], models: []};
     this.loadAuth();
-    if (existsSync(this.file)) this.load();
+    if (this.docs.version(SETTINGS) !== 0) this.load();
   }
 
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
   refresh(): boolean {
     let changed = false;
 
-    if (fileVersion(this.authFile) !== this.authVersion) {
+    if (this.docs.version(AUTH) !== this.authVersion) {
       this.loadAuth();
       changed = true;
     }
 
-    if (fileVersion(this.file) !== this.version)
+    if (this.docs.version(SETTINGS) !== this.version)
       changed = this.load() || changed;
 
     return changed;
   }
 
   private loadAuth(): void {
-    this.authVersion = fileVersion(this.authFile);
+    this.authVersion = this.docs.version(AUTH);
 
-    const text = readIfThere(this.authFile);
+    const text = this.docs.read(AUTH);
 
     if (text === undefined) {
       this.auth = {};
@@ -189,15 +194,15 @@ export class SettingsStore {
     try {
       this.auth = JSON.parse(text) ?? {};
     } catch (err) {
-      setAside(this.authFile, err);
+      this.docs.setAside(AUTH, (err as Error).message);
       this.authVersion = 0;
       this.auth = {};
     }
   }
 
   private load(): boolean {
-    this.version = fileVersion(this.file);
-    const text = readIfThere(this.file);
+    this.version = this.docs.version(SETTINGS);
+    const text = this.docs.read(SETTINGS);
     if (text === undefined) return false;
 
     try {
@@ -210,7 +215,7 @@ export class SettingsStore {
       };
     } catch (err) {
       // What's already loaded stays; the unreadable file is kept for rescue rather than overwritten by the next save.
-      setAside(this.file, err);
+      this.docs.setAside(SETTINGS, (err as Error).message);
       this.version = 0;
 
       return false;
@@ -1105,10 +1110,10 @@ export class SettingsStore {
 
   private save(): void {
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
-    writeFileAtomic(this.authFile, JSON.stringify(this.auth, null, 2));
-    this.authVersion = fileVersion(this.authFile);
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
-    this.version = fileVersion(this.file);
+    this.docs.write(AUTH, JSON.stringify(this.auth, null, 2));
+    this.authVersion = this.docs.version(AUTH);
+    this.docs.write(SETTINGS, JSON.stringify(this.data, null, 2));
+    this.version = this.docs.version(SETTINGS);
   }
 
   private encrypt(value: string): string | undefined {
@@ -1126,25 +1131,4 @@ export class SettingsStore {
       return undefined;
     }
   }
-}
-
-/** A file's text, or undefined when there's none to read. */
-function readIfThere(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-/** Moves a file that won't parse beside itself, so the next save can't overwrite what it held. */
-function setAside(path: string, err: unknown): void {
-  const aside = `${path}.corrupt-${Date.now()}`;
-  console.error(
-    `${path} couldn't be read (${(err as Error).message}); moved it to ${aside}.`,
-  );
-
-  try {
-    renameSync(path, aside);
-  } catch {}
 }

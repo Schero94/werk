@@ -1,4 +1,13 @@
-import {createReadStream, existsSync} from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import {readFile, stat} from 'node:fs/promises';
 import {basename, extname, join, normalize} from 'node:path';
 import {Readable} from 'node:stream';
@@ -222,55 +231,107 @@ async function serveAttachment(
 }
 
 /**
- * Files shown before they're part of a thread, each under a random name: HTML pages and other files the user is about
- * to send, held in memory, and project files opened in a tab, read from disk when they're asked for.
+ * How a staged file is served: a page, a file whose bytes were written beside this, or a project file read from where
+ * it is when it's asked for.
  */
-type Staged =
-  | {html: string}
-  | {type: string; bytes: Uint8Array}
-  | {type: string; path: string};
+type StagedMeta = {html: true} | {type: string} | {type: string; path: string};
 
-const staged = new Map<string, Staged>();
 const MAX_STAGED = 30;
 const PENDING_HOST = `pending.${ATTACHMENT_KEY}`;
+const KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-function stage(file: Staged): string {
-  const key = crypto.randomUUID();
-  staged.set(key, file);
-  while (staged.size > MAX_STAGED) staged.delete(staged.keys().next().value!);
+/** Where staged files are kept: inside the data folder, so the host and whatever serves the preview scheme agree. */
+export const stagedDir = (dataDir: string): string => join(dataDir, 'staged');
 
-  return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
+/**
+ * Files shown before they're part of a thread, each under a random name: HTML pages and other files the user is about
+ * to send, and project files opened in a tab. Kept on disk rather than in memory, so the process that serves the
+ * preview scheme (Electron's main) needn't be the one running the host. Only the last few are kept, and none survive
+ * the host restarting.
+ */
+export class PreviewStage {
+  constructor(readonly dir: string) {
+    rmSync(dir, {recursive: true, force: true});
+  }
+
+  /** Holds a not-yet-sent HTML file and returns where it's served, sandboxed like an attachment. */
+  page(html: string): string {
+    return this.stage({html: true}, html);
+  }
+
+  /** Holds a not-yet-sent PDF, video or audio file and returns where it's served; null for any other kind of file. */
+  file(name: string, bytes: Uint8Array): string | null {
+    const view = fileView(name);
+    if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+
+    return this.stage({type: view.type}, bytes);
+  }
+
+  /** Serves a project file (a PDF, video or audio file) from disk, and returns where; null for any other kind of file. */
+  localFile(path: string): string | null {
+    const view = fileView(path);
+    if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+
+    return this.stage({type: view.type, path});
+  }
+
+  private stage(meta: StagedMeta, body?: string | Uint8Array): string {
+    const key = crypto.randomUUID();
+    mkdirSync(this.dir, {recursive: true});
+    if (body !== undefined) writeFileSync(join(this.dir, key), body);
+    // Written last: a request finds the file once its description is there.
+    writeFileSync(join(this.dir, `${key}.json`), JSON.stringify(meta));
+    this.prune();
+
+    return `${PREVIEW_SCHEME}://${PENDING_HOST}/${key}`;
+  }
+
+  /** Drops the oldest past `MAX_STAGED`. */
+  private prune(): void {
+    const metas = readdirSync(this.dir).filter(n => n.endsWith('.json'));
+    if (metas.length <= MAX_STAGED) return;
+    const byAge = metas
+      .map(n => ({n, at: statSync(join(this.dir, n)).mtimeMs}))
+      .sort((a, b) => a.at - b.at);
+
+    for (const {n} of byAge.slice(0, metas.length - MAX_STAGED)) {
+      rmSync(join(this.dir, n), {force: true});
+      rmSync(join(this.dir, n.slice(0, -'.json'.length)), {force: true});
+    }
+  }
 }
 
-/** Holds a not-yet-sent HTML file and returns where it's served, sandboxed like an attachment. */
-export const stagePendingPage = (html: string): string => stage({html});
+function serveStaged(
+  req: Request,
+  url: URL,
+  dir: string | undefined,
+): Promise<Response> | Response {
+  const key = url.pathname.slice(1);
+  const gone = () =>
+    new Response('This file is no longer there.', {status: 404});
 
-/** Holds a not-yet-sent PDF, video or audio file and returns where it's served; null for any other kind of file. */
-export function stagePendingFile(
-  name: string,
-  bytes: Uint8Array,
-): string | null {
-  const view = fileView(name);
-  if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+  if (!dir || !KEY.test(key)) return gone();
+  let meta: StagedMeta;
 
-  return stage({type: view.type, bytes});
-}
+  try {
+    meta = JSON.parse(readFileSync(join(dir, `${key}.json`), 'utf8'));
+  } catch {
+    return gone();
+  }
 
-/** Serves a project file (a PDF, video or audio file) from disk, and returns where; null for any other kind of file. */
-export function stageLocalFile(path: string): string | null {
-  const view = fileView(path);
-  if (!view || !['pdf', 'video', 'audio'].includes(view.kind)) return null;
+  const body = join(dir, key);
 
-  return stage({type: view.type, path});
-}
+  if ('html' in meta) {
+    if (!existsSync(body)) return gone();
 
-function serveStaged(req: Request, url: URL): Promise<Response> | Response {
-  const file = staged.get(url.pathname.slice(1));
-  if (!file)
-    return new Response('This file is no longer there.', {status: 404});
-  if ('html' in file) return pageResponse(file.html);
+    return pageResponse(readFileSync(body, 'utf8'));
+  }
 
-  return fileResponse(req, file, file.type);
+  return fileResponse(
+    req,
+    {path: 'path' in meta ? meta.path : body},
+    meta.type,
+  );
 }
 
 /** The kit's shared files, the same for every page; cacheable, and readable by fonts and scripts on opaque origins. */
@@ -290,17 +351,20 @@ async function serveKit(url: URL, kitDir?: string): Promise<Response> {
 /**
  * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests. A plain fetch handler, so
  * the desktop app serves it through Electron's protocol and a headless host could serve it over HTTP. `kitDir` is
- * where an installed app ships the design kit's files (canvas-assets.ts).
+ * where an installed app ships the design kit's files (canvas-assets.ts); `stageDir` is the host's `PreviewStage`
+ * folder, read on every request since the dev build can switch data folders.
  */
 export function previewHandler(
   threadDir: (threadId: string) => string,
   thumbnail?: PageThumbnailer,
   kitDir?: string,
+  stageDir?: () => string | undefined,
 ): (req: Request) => Promise<Response> {
   return async req => {
     const url = new URL(req.url);
     if (url.hostname === KIT_HOST) return serveKit(url, kitDir);
-    if (url.hostname === PENDING_HOST) return serveStaged(req, url);
+    if (url.hostname === PENDING_HOST)
+      return serveStaged(req, url, stageDir?.());
     const attached = ATTACHMENT_HOST.exec(url.hostname);
     if (attached) return serveAttachment(req, threadDir(attached[1]!), url);
     const host = HOST.exec(url.hostname);

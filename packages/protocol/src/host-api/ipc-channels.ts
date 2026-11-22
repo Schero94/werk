@@ -19,6 +19,7 @@ export const invokeChannels = {
   selectModel: 'model:select',
   settings: 'settings:request',
   getWorkspace: 'workspace:get',
+  getWorkspaceChanges: 'workspace:changes',
   pickFolders: 'dialog:pick-folders',
   createProject: 'project:create',
   createPersonalProject: 'project:create-personal',

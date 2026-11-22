@@ -1,4 +1,3 @@
-import type {HostEnv} from '../env';
 import type {WorkspaceStore} from '../stores/workspace-store';
 
 /**
@@ -11,15 +10,13 @@ export class ThreadAttention {
       WorkspaceStore,
       'activeThreadId' | 'thread' | 'updateThread'
     >,
-    private readonly env: Pick<HostEnv, 'desktop'>,
+    /** Whether a window is focused, as the app last told the host. */
+    private readonly focused: () => boolean,
   ) {}
 
   /** Whether the thread is open in the focused window, so the user sees its turn finish. */
   isWatching(threadId: string): boolean {
-    return (
-      this.store.activeThreadId === threadId &&
-      (this.env.desktop?.isFocused() ?? false)
-    );
+    return this.store.activeThreadId === threadId && this.focused();
   }
 
   /**

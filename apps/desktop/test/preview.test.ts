@@ -389,7 +389,11 @@ test('a built page is loaded out of sight, and what broke comes back with its te
 test("a preview is copied to the thread's data and served from its own host", async () => {
   const {data, run, build} = await setup();
   const {handlePreviews} = await load();
-  handlePreviews(id => path.join(data, id));
+  handlePreviews(
+    id => path.join(data, id),
+    () => undefined,
+  );
+
   const dir = build('sidebar', {
     'now.html':
       '<!doctype html><html><head><title>Now</title></head><body></body></html>',

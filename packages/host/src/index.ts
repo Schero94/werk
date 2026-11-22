@@ -16,7 +16,8 @@ export {
 export {
   type PageThumbnailer,
   previewHandler,
-  stagePendingPage,
+  PreviewStage,
+  stagedDir,
 } from './canvas/preview.ts';
 export {pageTools} from './canvas/page.ts';
 export {
@@ -41,6 +42,13 @@ export {
 } from './env.ts';
 export {type DataLock, lockDataDir, tryLockDataDir} from './data-lock.ts';
 export {HostEvents, type PushListener, type PushName} from './events.ts';
+export {
+  type BatchedClient,
+  EventBatcher,
+  subscribeBatched,
+} from './event-batcher.ts';
+export {type PortClient, servePort} from './port-server.ts';
+export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
 export {KeyCipher, plainCipher} from './key-cipher.ts';

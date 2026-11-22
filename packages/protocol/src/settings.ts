@@ -130,7 +130,7 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
  * build turns them all on); the user's choice always wins. Adding an id here is all it takes to ship something
  * unfinished without showing it.
  */
-export const FeatureFlagId = z.enum(['cloud']);
+export const FeatureFlagId = z.enum(['cloud', 'server']);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
 export const FEATURE_FLAGS: Record<
@@ -141,6 +141,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Cloud',
     description:
       'Run threads on a cloud machine, with its own copy of the code. Adds Cloud to the sidebar and Settings.',
+  },
+  server: {
+    label: 'Local server',
+    description:
+      'Run threads, settings and storage in a process of their own, so the window stays responsive while they work. Takes effect the next time the app starts.',
   },
 };
 

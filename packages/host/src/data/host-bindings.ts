@@ -1,0 +1,172 @@
+import type {Batch, CollectionWrite, DataBackend} from './backend';
+
+/** Where one project's folders are on one host: the paths its account record leaves out. */
+export interface HostBinding {
+  /** `${hostId}:${projectId}`. */
+  id: string;
+  hostId: string;
+  projectId: string;
+  /** Folder sources' paths, by source id. */
+  sources: Record<string, string>;
+  /** Local worktrees' checkouts, by worktree id, one per repository in the worktree's order. */
+  worktrees: Record<string, {repoRoot: string; path: string}[]>;
+}
+
+export const BINDINGS = 'hostBindings';
+
+/** A project as far as its paths go; account records have the same shape with the paths left out. */
+interface PathedProject {
+  id: string;
+  sources: {id: string; kind: string; path?: string}[];
+  worktrees?: {
+    id: string;
+    placement?: string;
+    repos: {repoRoot?: string; path?: string}[];
+  }[];
+}
+
+/** The project without this host's paths, and the binding that holds them. */
+export function splitProject(
+  project: PathedProject,
+  hostId: string,
+): {project: PathedProject; binding: HostBinding} {
+  const binding: HostBinding = {
+    id: `${hostId}:${project.id}`,
+    hostId,
+    projectId: project.id,
+    sources: {},
+    worktrees: {},
+  };
+
+  const sources = project.sources.map(s => {
+    if (s.kind !== 'folder' || s.path === undefined) return s;
+    binding.sources[s.id] = s.path;
+    const {path: _, ...rest} = s;
+
+    return rest;
+  });
+
+  const worktrees = project.worktrees?.map(w => {
+    // A cloud worktree's paths are inside its machine, the same for every host.
+    if (w.placement === 'cloud') return w;
+    binding.worktrees[w.id] = w.repos.map(r => ({
+      repoRoot: r.repoRoot ?? '',
+      path: r.path ?? '',
+    }));
+
+    return {
+      ...w,
+      repos: w.repos.map(({repoRoot: _r, path: _p, ...rest}) => rest),
+    };
+  });
+
+  return {
+    project: {...project, sources, ...(worktrees && {worktrees})},
+    binding,
+  };
+}
+
+/** The project with this host's paths put back; folders this host has no binding for get an empty path. */
+export function joinProject(
+  project: PathedProject,
+  binding: HostBinding | undefined,
+): PathedProject {
+  const sources = project.sources.map(s =>
+    s.kind === 'folder' ? {...s, path: binding?.sources[s.id] ?? ''} : s,
+  );
+
+  const worktrees = project.worktrees?.map(w => {
+    if (w.placement === 'cloud') return w;
+    const paths = binding?.worktrees[w.id] ?? [];
+
+    return {
+      ...w,
+      repos: w.repos.map((r, i) => ({
+        ...r,
+        repoRoot: paths[i]?.repoRoot ?? '',
+        path: paths[i]?.path ?? '',
+      })),
+    };
+  });
+
+  return {...project, sources, ...(worktrees && {worktrees})};
+}
+
+/**
+ * Saves projects as account records without paths, and the paths as this host's bindings, the way the database keeps
+ * them; loads them joined again. Host kinds (what's open) are kept per host the same way: each host sees only its own.
+ * The file backend doesn't need it: workspace.json is this host's own file.
+ */
+export class BindingBackend implements DataBackend {
+  constructor(
+    private readonly inner: DataBackend,
+    private readonly hostId: string,
+    private readonly projectsKind = 'projects',
+    private readonly hostKinds: readonly string[] = ['selection'],
+  ) {}
+
+  load(kind: string): unknown[] {
+    const rows = this.inner.load(kind);
+
+    if (this.hostKinds.includes(kind)) {
+      const prefix = `${this.hostId}:`;
+
+      return (rows as {id: string}[])
+        .filter(r => r.id.startsWith(prefix))
+        .map(r => ({...r, id: r.id.slice(prefix.length)}));
+    }
+
+    if (kind !== this.projectsKind) return rows;
+
+    const bindings = new Map(
+      (this.inner.load(BINDINGS) as HostBinding[])
+        .filter(b => b.hostId === this.hostId)
+        .map(b => [b.projectId, b]),
+    );
+
+    return (rows as PathedProject[]).map(p =>
+      joinProject(p, bindings.get(p.id)),
+    );
+  }
+
+  write(given: Batch): void {
+    const batch: Record<string, CollectionWrite> = {...given};
+    for (const kind of this.hostKinds)
+      if (batch[kind]) batch[kind] = this.ownRows(batch[kind]);
+    const projects = batch[this.projectsKind];
+    if (!projects) return this.inner.write(batch);
+    const split = (projects.put as PathedProject[]).map(p =>
+      splitProject(p, this.hostId),
+    );
+
+    const bindings: CollectionWrite = {
+      put: split.map(s => s.binding),
+      delete: projects.delete.map(id => `${this.hostId}:${id}`),
+    };
+
+    this.inner.write({
+      ...batch,
+      [this.projectsKind]: {...projects, put: split.map(s => s.project)},
+      [BINDINGS]: bindings,
+    });
+  }
+
+  flush(): Promise<void> {
+    return this.inner.flush();
+  }
+
+  /** A host kind's write with its ids made this host's own. */
+  private ownRows(write: CollectionWrite): CollectionWrite {
+    const own = (id: string) => `${this.hostId}:${id}`;
+
+    return {
+      put: (write.put as {id: string}[]).map(r => ({...r, id: own(r.id)})),
+      delete: write.delete.map(own),
+      ...(write.order && {order: write.order.map(own)}),
+    };
+  }
+
+  close(): Promise<void> {
+    return this.inner.close?.() ?? this.inner.flush();
+  }
+}

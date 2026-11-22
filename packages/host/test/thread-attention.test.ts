@@ -16,9 +16,7 @@ function setup(focused: boolean) {
       void threads.set(id, {...threads.get(id), ...patch}),
   };
 
-  const env = {desktop: {isFocused: () => focused} as never};
-
-  return {threads, store, attention: new ThreadAttention(store, env)};
+  return {threads, store, attention: new ThreadAttention(store, () => focused)};
 }
 
 test('a thread the user is looking at stays read; another turns unread', () => {

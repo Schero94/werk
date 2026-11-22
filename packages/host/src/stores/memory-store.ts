@@ -1,6 +1,4 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, mkdirSync} from 'node:fs';
-import {join} from 'node:path';
 
 import {rankBM25, searchWords} from '@n8n-loop/core';
 import {
@@ -22,11 +20,10 @@ import {
   PROPOSAL_TTL_MS,
 } from '@n8n-loop/protocol';
 
+import {FileDocuments, FileEntryLog} from '../data/file-documents';
+import type {DocumentStore, EntryLog} from '../data/storage';
 import type {HostEnv} from '../env';
 import {findSecrets} from '../secret-scan';
-import {appendLineDurable, readLines, writeFileAtomic} from './durable-file';
-import {fileVersion} from './file-version';
-import {readJsonFile} from './json-file';
 
 interface StoredMemory {
   version: number;
@@ -42,6 +39,23 @@ const VERSION = 2;
 /** Decided proposals kept, newest first, so the Memory view can show what was recently approved or turned down. */
 const KEEP_DECIDED = 200;
 const DEFAULT_LIMIT = 100;
+/** Where memory is kept, by name in the data folder. */
+const MEMORY = 'memory/memory.json';
+const HISTORY = 'memory/history.jsonl';
+const READS = 'memory/reads.json';
+
+/** A document's JSON, or `fallback` when there's none or it won't parse. */
+function parseOr<T>(text: string | undefined, fallback: T): T {
+  if (text === undefined) return fallback;
+
+  try {
+    return (JSON.parse(text) as T | null) ?? fallback;
+  } catch (err) {
+    console.warn('[memory] unreadable document:', err);
+
+    return fallback;
+  }
+}
 
 const empty = (): StoredMemory => ({
   version: VERSION,
@@ -55,9 +69,8 @@ const empty = (): StoredMemory => ({
  * writes are picked up before every call. A cloud host implements the same `MemoryStore` on a database.
  */
 export class JsonMemoryStore implements MemoryStore {
-  private readonly file: string;
-  private readonly historyFile: string;
-  private readonly readsFile: string;
+  private readonly docs: DocumentStore;
+  private readonly logs: EntryLog;
   private data: StoredMemory = empty();
   private version = 0;
   private readonly listeners = new Set<() => void>();
@@ -66,13 +79,12 @@ export class JsonMemoryStore implements MemoryStore {
     env: Pick<HostEnv, 'dataDir'>,
     /** Values the host keeps secret, such as saved API keys, refused wherever they appear. */
     private readonly knownSecrets: () => Iterable<string> = () => [],
+    /** Where memory is kept; files in the data folder when absent. */
+    storage?: {documents: DocumentStore; logs: EntryLog},
   ) {
-    const dir = join(env.dataDir, 'memory');
-    mkdirSync(dir, {recursive: true, mode: 0o700});
-    this.file = join(dir, 'memory.json');
-    this.historyFile = join(dir, 'history.jsonl');
-    this.readsFile = join(dir, 'reads.json');
-    if (existsSync(this.file)) this.load();
+    this.docs = storage?.documents ?? new FileDocuments(env.dataDir);
+    this.logs = storage?.logs ?? new FileEntryLog(env.dataDir);
+    if (this.docs.version(MEMORY) !== 0) this.load();
   }
 
   async find(query: MemoryQuery): Promise<MemoryEntry[]> {
@@ -101,7 +113,9 @@ export class JsonMemoryStore implements MemoryStore {
             {text: e.topic, weight: 2},
             {text: e.text},
             {text: memoryDetailsText(e.details)},
-            {text: e.artifact ? `${e.artifact.name}\n${e.artifact.body}` : ''},
+            {
+              text: e.artifact ? `${e.artifact.name}\n${e.artifact.body}` : '',
+            },
           ])
         : entries;
 
@@ -125,7 +139,7 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
-    return readJsonFile(this.readsFile, () => ({}));
+    return parseOr(this.docs.read(READS), {});
   }
 
   async noteReads(entryIds: readonly string[]): Promise<void> {
@@ -138,7 +152,7 @@ export class JsonMemoryStore implements MemoryStore {
       reads[id] = {count: r.count + 1, lastAt: now};
     }
 
-    writeFileAtomic(this.readsFile, JSON.stringify(reads));
+    this.docs.write(READS, JSON.stringify(reads));
   }
 
   async get(entryId: string): Promise<MemoryEntry | undefined> {
@@ -231,16 +245,17 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
-    return readLines<MemoryRevision>(this.historyFile).filter(
-      r => r.entryId === entryId,
-    );
+    return this.logs
+      .read<MemoryRevision>(HISTORY)
+      .filter(r => r.entryId === entryId);
   }
 
   async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
     const keys = query.scopes && new Set(query.scopes.map(memoryScopeKey));
     const since = query.since ?? 0;
 
-    return readLines<MemoryRevision>(this.historyFile)
+    return this.logs
+      .read<MemoryRevision>(HISTORY)
       .filter(r => r.at >= since)
       .filter(r => !query.actor || r.actor === query.actor)
       .filter(r => {
@@ -468,7 +483,7 @@ export class JsonMemoryStore implements MemoryStore {
       at: Date.now(),
     };
 
-    appendLineDurable(this.historyFile, JSON.stringify(revision));
+    this.logs.append(HISTORY, [revision]);
   }
 
   private scan(
@@ -501,15 +516,15 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   private refresh(): void {
-    if (fileVersion(this.file) !== this.version) this.load();
+    if (this.docs.version(MEMORY) !== this.version) this.load();
   }
 
   private load(): void {
-    this.version = fileVersion(this.file);
+    this.version = this.docs.version(MEMORY);
 
     this.data = {
       ...empty(),
-      ...readJsonFile<Partial<ReturnType<typeof empty>>>(this.file, {}),
+      ...parseOr<Partial<StoredMemory>>(this.docs.read(MEMORY), {}),
     };
 
     if (this.data.version < VERSION) {
@@ -549,8 +564,8 @@ export class JsonMemoryStore implements MemoryStore {
       .slice(0, KEEP_DECIDED);
 
     this.data.proposals = [...pending, ...decided];
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
-    this.version = fileVersion(this.file);
+    this.docs.write(MEMORY, JSON.stringify(this.data, null, 2));
+    this.version = this.docs.version(MEMORY);
 
     for (const listener of this.listeners) {
       try {
