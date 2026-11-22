@@ -147,6 +147,116 @@ test("won't send a request back to a bot already on it", async () => {
   assert.match(text(r), /already working on this request/);
 });
 
+test('an answer to what a bot asked in an earlier turn goes back as its answer, not a new request', async () => {
+  const asked = {
+    type: 'turn.started',
+    at: 0,
+    intent: {
+      kind: 'bot',
+      fromId: MIRA.id,
+      fromName: 'Mira',
+      chain: [MIRA.id],
+    },
+  } as unknown as CoreEvent;
+
+  // Scout finished Mira's request earlier; now a thread it started reports back.
+  const {deps, sent} = world({
+    self: SCOUT,
+    start: {
+      type: 'turn.started',
+      at: 5,
+      intent: {kind: 'task-reply', threadId: 't1', title: 'Flights'},
+    } as unknown as CoreEvent,
+  });
+
+  const events = deps.events;
+  deps.events = id =>
+    id === SCOUT.threadId ? [asked, ...events(id)] : events(id);
+
+  const r = await call(deps, {
+    bot: 'Mira',
+    message: 'Here are the rest of the flights.',
+    answering: true,
+  } as never);
+
+  assert.equal(r.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.threadId, MIRA.threadId);
+  assert.match(sent[0]!.message.text, /^\[Answer from Scout\] Here are/);
+  assert.deepEqual(sent[0]!.message.intent, {
+    kind: 'bot-reply',
+    fromId: SCOUT.id,
+    fromName: 'Scout',
+    chain: [],
+    round: 1,
+  });
+});
+
+test('reporting back to a bot that asked, when work came back, is an answer even without saying so', async () => {
+  const asked = {
+    type: 'turn.started',
+    at: 0,
+    intent: {kind: 'bot', fromId: MIRA.id, fromName: 'Mira', chain: [MIRA.id]},
+  } as unknown as CoreEvent;
+
+  const {deps, sent} = world({
+    self: SCOUT,
+    start: {
+      type: 'turn.started',
+      at: 5,
+      intent: {kind: 'task-reply', threadId: 't1', title: 'Flights'},
+    } as unknown as CoreEvent,
+  });
+
+  const events = deps.events;
+  deps.events = id =>
+    id === SCOUT.threadId ? [asked, ...events(id)] : events(id);
+
+  const r = await call(deps, {
+    bot: 'Mira',
+    message: 'Here are the rest of the flights.',
+  } as never);
+
+  assert.equal(r.ok, true);
+  assert.match(sent[0]!.message.text, /^\[Answer from Scout\]/);
+  assert.equal(sent[0]!.message.intent?.kind, 'bot-reply');
+});
+
+test('answering refuses a bot that never asked, and one asking in this very turn', async () => {
+  const never = world({self: SCOUT});
+  const r1 = await call(never.deps, {
+    bot: 'Mira',
+    message: 'x',
+    answering: true,
+  } as never);
+
+  assert.equal(never.sent.length, 0);
+  assert.match(text(r1), /never asked you/);
+
+  const now = world({
+    self: SCOUT,
+    start: {
+      type: 'turn.started',
+      at: 1,
+      intent: {
+        kind: 'bot',
+        fromId: MIRA.id,
+        fromName: 'Mira',
+        chain: [MIRA.id],
+      },
+    } as unknown as CoreEvent,
+  });
+
+  const r2 = await call(now.deps, {
+    bot: 'Mira',
+    message: 'x',
+    answering: true,
+  } as never);
+
+  assert.equal(now.sent.length, 0);
+  assert.match(text(r2), /goes back to it on its own/);
+});
+
 test('stops a request that already passed through the most bots', async () => {
   const fourth = bot('d', 'Ledger');
   const {deps, sent} = world({

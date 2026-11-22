@@ -45,7 +45,13 @@ export type Grouped =
       items: {approval: ApprovalItem; call?: ToolItem}[];
     }
   /** In a bot's conversation: another bot it handed work to, shown as who it asked (see `bot-turns.ts`). */
-  | {kind: 'asked-bot'; id: string; call: ToolItem; answered?: true}
+  | {
+      kind: 'asked-bot';
+      id: string;
+      call: ToolItem;
+      answered?: true;
+      reply?: true;
+    }
   /** A change to Rokura the agent proposed, with the tool call applying it. */
   | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
@@ -521,7 +527,16 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
         }),
       );
 
-      return {text: `asked ${[...names].join(', ') || 'another bot'}`};
+      const answers = items.every(
+        i =>
+          i.kind === 'tool' &&
+          i.tool === tool &&
+          (i.input as {answering?: unknown})?.answering === true,
+      );
+
+      return {
+        text: `${answers ? 'replied to' : 'asked'} ${[...names].join(', ') || 'another bot'}`,
+      };
     }
 
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];

@@ -14,7 +14,6 @@ import {cn} from '@/lib/utils';
 
 import {BotAskCard} from './bot-ask-card';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
-import {isAnswer} from './bot-turns';
 import type {ToolItem} from './group-items';
 import {answerIn, useOtherThread} from './other-thread';
 import {UserMessageText} from './user-message-text';
@@ -175,13 +174,15 @@ function AskPreview({
 export function AskedBotRow({
   call,
   answered,
+  reply,
 }: {
   call: ToolItem;
+  /** It reports back to a bot that had asked this one something, rather than asking it. */
+  reply?: boolean;
   /** Its answer already came back, so how the other bot is getting on now is about something else. */
   answered?: boolean;
 }): ReactElement {
   const asked = (call.input ?? {}) as {bot?: string; message?: string};
-  const reply = isAnswer(call);
   const peer = usePeer({name: asked.bot});
   const threads = useContext(ThreadsContext);
   const thread =

@@ -28,16 +28,17 @@ export function groupBotItems(items: Item[], finishedBefore = 0): Grouped[] {
   let turn: Item[] = [];
   let turnsLeft = items.filter(startsTurn).length;
   let finished = finishedBefore;
-  const answered = answeredAsks(items);
+  const replies = replyCalls(items);
+  const answered = answeredAsks(items, replies);
 
   for (const item of items) {
     if (startsTurn(item)) {
       turnsLeft--;
-      out.push(...workingTurn(turn, answered), item as Grouped);
+      out.push(...workingTurn(turn, answered, replies), item as Grouped);
       turn = [];
     } else if (item.kind === 'turn-end') {
       finished++;
-      out.push(...finishedTurn(turn, item, turnsLeft, answered), {
+      out.push(...finishedTurn(turn, item, turnsLeft, answered, replies), {
         kind: 'fork-point',
         id: `fork-${item.id}`,
         turns: finished,
@@ -49,7 +50,41 @@ export function groupBotItems(items: Item[], finishedBefore = 0): Grouped[] {
     } else turn.push(item);
   }
 
-  out.push(...workingTurn(turn, answered));
+  out.push(...workingTurn(turn, answered, replies));
+
+  return out;
+}
+
+/**
+ * The messages to other bots that report back rather than ask: said so outright (`answering`), or sent in a turn that
+ * work came back in (a thread this bot started reported, another bot answered) to a bot that had asked this one
+ * something, as the host reads it too (see `bot-handoff.ts`).
+ */
+function replyCalls(items: Item[]): Set<Item> {
+  const out = new Set<Item>();
+  const askedBy = new Set<string>();
+  let start: Item | undefined;
+  const nameOf = (s: unknown): string =>
+    typeof s === 'string' ? s.trim().toLowerCase() : '';
+
+  for (const i of items) {
+    if (i.kind === 'user' && !i.steered) start = i;
+    if (i.kind === 'user' && i.intent?.kind === 'bot')
+      askedBy.add(nameOf(i.intent.fromName));
+    if (!isAsk(i)) continue;
+    const to = nameOf((i.input as {bot?: unknown} | undefined)?.bot);
+    const intent = start?.kind === 'user' ? start.intent : undefined;
+    const reportingBack =
+      (intent?.kind === 'task-reply' ||
+        (intent?.kind === 'bot-reply' && nameOf(intent.fromName) !== to)) &&
+      askedBy.has(to);
+
+    if (
+      (i.input as {answering?: unknown} | undefined)?.answering === true ||
+      reportingBack
+    )
+      out.add(i);
+  }
 
   return out;
 }
@@ -58,14 +93,16 @@ export function groupBotItems(items: Item[], finishedBefore = 0): Grouped[] {
  * The handoffs whose answer already came back, each answer settling the earliest open request to the bot it came from, so
  * only a request still open shows how the other bot is getting on; and of several open to one bot, only the latest.
  */
-function answeredAsks(items: Item[]): Set<Item> {
+function answeredAsks(items: Item[], replies: Set<Item>): Set<Item> {
   const open: ToolItem[] = [];
   const answered = new Set<Item>();
   const nameOf = (s: unknown): string =>
     typeof s === 'string' ? s.trim().toLowerCase() : '';
 
   for (const i of items) {
-    if (isAsk(i)) open.push(i);
+    // An answer sent back to a bot that asked earlier waits on nothing.
+    if (replies.has(i)) answered.add(i);
+    else if (isAsk(i)) open.push(i);
     else if (i.kind === 'user' && i.intent?.kind === 'bot-reply') {
       const from = nameOf(i.intent.fromName);
       const at = open.findIndex(
@@ -130,7 +167,11 @@ function firstWords(turn: Item[]): Item[] {
  * A turn still running: its first words, and the reply it's writing now if it's writing one; the rest shows as the
  * status line under the transcript.
  */
-function workingTurn(turn: Item[], answered: Set<Item>): Grouped[] {
+function workingTurn(
+  turn: Item[],
+  answered: Set<Item>,
+  replies: Set<Item>,
+): Grouped[] {
   if (turn.length === 0) return [];
   const kept = alwaysShown(turn);
   for (const i of firstWords(turn)) kept.add(i);
@@ -140,6 +181,7 @@ function workingTurn(turn: Item[], answered: Set<Item>): Grouped[] {
   return groupShown(
     turn.filter(i => kept.has(i)),
     answered,
+    replies,
   );
 }
 
@@ -148,7 +190,11 @@ const isAsk = (i: Item): i is ToolItem =>
   i.kind === 'tool' && i.tool === MESSAGE_BOT && i.status === 'ok';
 
 /** Groups what stays in view, each handoff to another bot a row of its own. */
-function groupShown(items: Item[], answered: Set<Item>): Grouped[] {
+function groupShown(
+  items: Item[],
+  answered: Set<Item>,
+  replies: Set<Item>,
+): Grouped[] {
   const out: Grouped[] = [];
   let run: Item[] = [];
 
@@ -163,6 +209,7 @@ function groupShown(items: Item[], answered: Set<Item>): Grouped[] {
       id: i.id,
       call: i,
       ...(answered.has(i) && {answered: true as const}),
+      ...(replies.has(i) && {reply: true as const}),
     });
 
     run = [];
@@ -177,6 +224,7 @@ function finishedTurn(
   end: Extract<Item, {kind: 'turn-end'}>,
   turnsAfter: number,
   answered: Set<Item>,
+  replies: Set<Item>,
 ): Grouped[] {
   const kept = alwaysShown(turn);
   const lastReply = end.stopped
@@ -190,10 +238,10 @@ function finishedTurn(
   const shown = turn.filter(i => kept.has(i));
   const work = turn.filter(i => !kept.has(i));
 
-  if (work.length === 0) return groupShown(shown, answered);
+  if (work.length === 0) return groupShown(shown, answered, replies);
 
   return [
-    ...groupShown(shown, answered),
+    ...groupShown(shown, answered, replies),
     {
       kind: 'worked',
       id: `worked-${end.id}`,

@@ -19,7 +19,7 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - While a bot you asked hasn't answered, a note says how it's getting on. When it's waiting on the user's go-ahead in its own chat, that's why nothing came back: tell the user plainly what it's waiting for and that they can answer it in that bot's chat, rather than "no answer yet".
 - Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
-- A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back.`;
+- A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.`;
 
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(bot: StoredBot | undefined): string {

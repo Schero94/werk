@@ -37,6 +37,12 @@ const Input = z.object({
     .describe(
       'What you need from it, complete on its own: it sees this message, not your conversation.',
     ),
+  answering: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when this passes on the result of work that bot asked you for in an earlier turn (e.g. a thread you started for it reported back). It arrives as your answer to its request, not a new request.',
+    ),
 });
 
 type Handoff = Extract<MessageIntent, {kind: 'bot' | 'bot-reply'}>;
@@ -62,6 +68,24 @@ function startedBy(events: readonly CoreEvent[]): Handoff | undefined {
   return intent?.kind === 'bot' || intent?.kind === 'bot-reply'
     ? intent
     : undefined;
+}
+
+/** The latest request `fromId` handed this conversation, as it arrived. */
+function lastRequestFrom(
+  events: readonly CoreEvent[],
+  fromId: string,
+): Extract<Handoff, {kind: 'bot'}> | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (
+      e?.type === 'turn.started' &&
+      e.intent?.kind === 'bot' &&
+      e.intent.fromId === fromId
+    )
+      return e.intent;
+  }
+
+  return undefined;
 }
 
 function handoffsThisTurn(events: readonly CoreEvent[]): number {
@@ -106,7 +130,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
     ],
     tools: {
       [MESSAGE_BOT]: toolFromDef({
-        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
+        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
         schema: Input,
         async run(input) {
           const me = deps.self();
@@ -129,6 +153,50 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
 
           const mine = deps.events(me.threadId);
           const by = startedBy(mine);
+
+          // An answer, late, to what the other bot asked earlier: it goes back as an answer, as if the turn it asked in
+          // had ended with it, so that bot picks its work back up instead of taking it as a new request to answer. Said
+          // outright with `answering`, or plain from the turn: work came back (a thread it started reported, another bot
+          // answered) and this goes to a bot that had asked it, which is reporting back, whatever the bot remembered to say.
+          const start = workStart(mine)?.intent;
+          const reportingBack =
+            (start?.kind === 'task-reply' ||
+              (start?.kind === 'bot-reply' && start.fromId !== target.id)) &&
+            lastRequestFrom(mine, target.id) !== undefined;
+
+          if (input.answering || reportingBack) {
+            if (by?.kind === 'bot' && by.fromId === target.id)
+              return fail(
+                `${target.name} asked you in this turn: your last message goes back to it on its own. End your turn with the answer instead.`,
+              );
+            const request = lastRequestFrom(mine, target.id);
+            if (!request)
+              return fail(
+                `${target.name} never asked you anything, so there's nothing to answer. Leave answering out to ask it.`,
+              );
+            if (handoffsThisTurn(mine) > MAX_PER_TURN)
+              return fail(
+                `You've messaged other bots ${MAX_PER_TURN} times this turn. Carry on with what you have.`,
+              );
+
+            deps.send(target.threadId, {
+              text: replyText(me.name, input.message),
+              attachments: [],
+              intent: {
+                kind: 'bot-reply',
+                fromId: me.id,
+                fromName: me.name,
+                chain: request.chain.slice(0, -1),
+                round: (request.round ?? 0) + 1,
+              },
+            });
+
+            return ok(
+              `Sent to ${target.name} as your answer to what it asked. Tell the user in a few words.`,
+              `Answered ${target.name}`,
+            );
+          }
+
           const round = by?.round ?? 0;
           const chain = [...(by?.chain ?? []), me.id];
           if (chain.includes(target.id))

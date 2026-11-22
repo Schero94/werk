@@ -1419,7 +1419,13 @@ function GroupedItemBody({
     case 'agents':
       return <AgentsCard calls={item.calls} pricing={pricing} />;
     case 'asked-bot':
-      return <AskedBotRow call={item.call} answered={item.answered} />;
+      return (
+        <AskedBotRow
+          call={item.call}
+          answered={item.answered}
+          reply={item.reply}
+        />
+      );
 
     case 'user': {
       if (item.intent?.kind === 'resume') {
