@@ -8,6 +8,7 @@ import {
   useRef,
 } from 'react';
 
+import {BOT_ROW} from '@/components/bot-row';
 import {ThreadsContext} from '@/features/threads/threads-context';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -277,7 +278,7 @@ export function PeerMessage({
   if (kind === 'asked')
     return (
       <>
-        <div className="flex max-w-[80%] items-start gap-2.5 self-start pl-1">
+        <div className={BOT_ROW}>
           <span className="flex size-[22px] shrink-0">{avatar}</span>
           <span className="flex h-[22px] min-w-0 items-center gap-1.5 pl-4 type-small whitespace-nowrap text-muted-soft">
             <span className="shrink-0">I got a request from</span>
@@ -294,7 +295,7 @@ export function PeerMessage({
     );
 
   return (
-    <div className="flex max-w-[80%] items-start gap-2.5 self-start pl-1">
+    <div className={BOT_ROW}>
       <span className="flex size-[22px] shrink-0">{avatar}</span>
       {
         <span

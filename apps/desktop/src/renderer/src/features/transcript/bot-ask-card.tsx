@@ -1,8 +1,10 @@
 import {type ReactElement, type ReactNode, useState} from 'react';
 
+import {BOT_ROW} from '@/components/bot-row';
 import {CodePre} from '@/components/code-block';
 import {ChevronRightIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
 
 import type {PendingItem} from './other-thread';
 import {PendingCard} from './pending-card';
@@ -37,10 +39,7 @@ export function BotAskCard({
   // The asking bot's face on the left, as beside its bubbles; then a card laid out like the approval and subagents
   // cards: a header line, the request itself in an inset panel, then the decision.
   return (
-    <div
-      data-bot-ask
-      className="flex w-full max-w-[80%] items-start gap-2.5 self-start pl-1"
-    >
+    <div data-bot-ask className={cn(BOT_ROW, 'w-full')}>
       {/* At the size and drop of a bot's face beside its bubbles, in line with the card's first line. */}
       <span className="mt-2.5 flex size-[22px] shrink-0">{avatar}</span>
       <div className="min-w-0 flex-1 overflow-hidden rounded-[16px] border border-hairline bg-surface-card">

@@ -6,6 +6,7 @@ import {
   AttachmentChip,
   type AttachmentView,
 } from '@/components/attachment-chip';
+import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
@@ -19,15 +20,21 @@ import type {Attachments, PendingAttachment} from './use-attachments';
 /** The strip under the transcript that holds the composer, or an error in its place. */
 export function ComposerDock({
   className,
+  bot,
   ...props
-}: React.ComponentProps<'div'>) {
+}: React.ComponentProps<'div'> & {
+  /** In a bot's conversation: its sides match the transcript's, which leave room for the bot's face (BOT_GUTTER). */
+  bot?: boolean;
+}) {
   // The page above always reserves its scrollbar's width on both sides (so its left and right insets match), so the
   // dock reserves it too and both centre alike.
   return (
-    <div className="w-full shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
+    <div className="@container/chat w-full shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
-          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 px-6 pt-2 pb-4',
+          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4',
+          COLUMN_GUTTER,
+          bot && BOT_GUTTER,
           className,
         )}
         {...props}
@@ -138,7 +145,10 @@ export function Composer({
   skills,
   placeholder = 'Describe a task…',
   sameHint = false,
+  bot = false,
 }: {
+  /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
+  bot?: boolean;
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
   placeholder?: string;
   /** Keep that hint while the agent works too, as a chat does, instead of saying what sending would do to the run. */
@@ -258,7 +268,7 @@ export function Composer({
   const Stack = docked ? ComposerDock : 'div';
 
   return (
-    <Stack className={docked ? undefined : 'flex flex-col gap-2.5'}>
+    <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
       {above}
       <div
         className={cn(

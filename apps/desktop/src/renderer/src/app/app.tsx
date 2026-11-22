@@ -1171,6 +1171,7 @@ export function App() {
       placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
       // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
       sameHint={Boolean(openBotOf)}
+      bot={Boolean(openBotOf)}
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
@@ -2015,7 +2016,7 @@ export function App() {
                     project &&
                     session.error &&
                     hasItems && (
-                      <ComposerDock>
+                      <ComposerDock bot={Boolean(openBotOf)}>
                         {session.errorSource === 'settings' &&
                         isAuthError(session.error) ? (
                           <KeyFixContext.Provider value={sessionKeyFix}>

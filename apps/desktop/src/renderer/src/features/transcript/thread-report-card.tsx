@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 
+import {BOT_ROW} from '@/components/bot-row';
 import {ChevronRightIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {RunCard, RunMark} from '@/features/threads/started-card';
@@ -58,7 +59,7 @@ export function ThreadReportCard({
   if (!avatar) return <div className="my-1">{card}</div>;
 
   return (
-    <div className="flex w-full max-w-[80%] items-start gap-2.5 self-start pl-1">
+    <div className={cn(BOT_ROW, 'w-full')}>
       {/* At the size and drop of a bot's face beside its bubbles, in line with the card's first line. */}
       <span className="mt-2.5 flex size-[22px] shrink-0">{avatar}</span>
       <div className="min-w-0 flex-1">{card}</div>
