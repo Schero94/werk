@@ -14,6 +14,7 @@ import {cn} from '@/lib/utils';
 
 import {BotAskCard} from './bot-ask-card';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
+import {isAnswer} from './bot-turns';
 import type {ToolItem} from './group-items';
 import {answerIn, useOtherThread} from './other-thread';
 import {UserMessageText} from './user-message-text';
@@ -168,7 +169,8 @@ function AskPreview({
 /**
  * A bot this one handed work to, among its bubbles and under its icon, in its own words, on one line: "I asked
  * [face] Chief of Staff", how that's going in its own conversation (so a request stuck on the user's go-ahead there
- * is plain here), and the start of what it asked, with "View" to see it there.
+ * is plain here), and the start of what it asked, with "View" to see it there. An answer to what that bot asked in an
+ * earlier turn reads "I replied to [face] Chief of Staff" instead, with nothing to wait on.
  */
 export function AskedBotRow({
   call,
@@ -179,10 +181,13 @@ export function AskedBotRow({
   answered?: boolean;
 }): ReactElement {
   const asked = (call.input ?? {}) as {bot?: string; message?: string};
+  const reply = isAnswer(call);
   const peer = usePeer({name: asked.bot});
   const threads = useContext(ThreadsContext);
   const thread =
-    peer && !answered ? threads.find(t => t.id === peer.threadId) : undefined;
+    peer && !answered && !reply
+      ? threads.find(t => t.id === peer.threadId)
+      : undefined;
 
   const status = thread?.status;
 
@@ -201,7 +206,7 @@ export function AskedBotRow({
       data-asked-bot={peer?.id ?? ''}
       className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[8px] pr-3 pl-4 type-small whitespace-nowrap text-muted-soft"
     >
-      <span className="shrink-0">I asked</span>
+      <span className="shrink-0">{reply ? 'I replied to' : 'I asked'}</span>
       <PeerTag peer={peer} name={asked.bot} />
       {how && (
         <span

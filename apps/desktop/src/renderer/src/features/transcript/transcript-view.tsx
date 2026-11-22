@@ -1631,7 +1631,7 @@ function GroupedItemBody({
     case 'threads':
       return (
         <StartedThreadsCard
-          chat={inBot}
+          avatar={inBot ? botAvatar : undefined}
           started={item.items.flatMap(i =>
             i.approval.action.kind === 'app' &&
             i.approval.action.proposal.domain === 'thread'
