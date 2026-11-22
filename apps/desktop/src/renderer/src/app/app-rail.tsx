@@ -43,9 +43,9 @@ export interface RailBot {
 
 /**
  * The app's first layer, left of the column: Projects, Bots and Find, then every project as its icon with a button to
- * add one, then Memory and Settings at the foot. Picking Projects, a project or Bots sets what the column lists; under
- * Bots the column lists the bots, so the rail leaves the projects out, and lists the bots' faces itself only while the
- * column is hidden. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
+ * add one, then Memory and Settings at the foot. Picking Projects, a project or Bots sets what the column lists. The
+ * project icons show only under Projects; under Bots the column lists the bots, and the rail lists the bots' faces
+ * itself only while the column is hidden. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -95,6 +95,15 @@ export function AppRail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const showingBots = view.kind === 'bots';
+  // The project icons belong to Projects: listed on its home, a project, or a page opened from them (usage, the project
+  // editor), and left out under Bots, Memory and Settings.
+  const showingProjects =
+    view.kind === 'home' || view.kind === 'project' || view.kind === 'none';
+
+  // Every project's threads together, for the Projects button's dot, only while the icons and their own dots are out.
+  const projectsNeed = showingProjects
+    ? null
+    : sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []));
 
   return (
     // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
@@ -108,9 +117,10 @@ export function AppRail({
       </span>
       <div className="flex flex-col items-center gap-1">
         <RailButton
-          label="Projects"
+          label={projectsNeed ? `Projects · ${projectsNeed.text}` : 'Projects'}
           active={view.kind === 'home'}
           onClick={onHome}
+          dot={projectsNeed?.dot ?? null}
         >
           <FoldersIcon size={17} />
         </RailButton>
@@ -160,7 +170,7 @@ export function AppRail({
             <PlusIcon size={16} />
           </RailButton>
         </div>
-      ) : showingBots ? (
+      ) : !showingProjects ? (
         <div className="flex-1" />
       ) : (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
