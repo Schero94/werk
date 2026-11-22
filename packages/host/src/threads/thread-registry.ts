@@ -9,6 +9,7 @@ import {
   modelView,
   requestPreamble,
   Session,
+  type SessionOptions,
 } from '@n8n-loop/core';
 import {
   type CoreEvent,
@@ -90,6 +91,8 @@ export interface ThreadRegistryDeps {
   } | null;
   /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
   middleware?(projectId: string, threadId: string): Middleware[];
+  /** Answers messages sent while the agent works at once, e.g. in a bot's chat; see `SessionOptions.quickReply`. */
+  quickReply?(threadId: string): SessionOptions['quickReply'];
   onEvent(event: CoreEvent): void;
   /** Every event with the thread it belongs to, for background watchers such as memory watch. */
   onThreadEvent?(threadId: string, event: CoreEvent): void;
@@ -269,6 +272,7 @@ export class ThreadRegistry {
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       maxSteps: this.deps.settings.maxSteps,
       ...(middleware?.length && {middleware}),
+      quickReply: this.deps.quickReply?.(threadId),
       permissions: {
         rules: () => [
           ...(own?.rules() ?? []),

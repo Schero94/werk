@@ -40,9 +40,13 @@ export const handoffText = (fromName: string, message: string) =>
 export const replyText = (fromName: string, answer: string) =>
   `[Answer from ${fromName}] ${answer}`;
 
-/** The message without its "[From …]" or "[Answer from …]" mark. */
+/** How a task's answer starts, when a thread a bot handed work to comes back with it. */
+export const taskReplyText = (title: string, answer: string) =>
+  `[Message from ${title.replace(/[\]\n]/g, ' ').slice(0, 200)}] ${answer}`;
+
+/** The message without its "[From …]", "[Answer from …]" or "[Message from …]" mark. */
 export const stripHandoff = (text: string) =>
-  text.replace(/^\[(?:From|Answer from) [^\]\n]{1,200}\]\s*/, '');
+  text.replace(/^\[(?:From|Answer from|Message from) [^\]\n]{1,200}\]\s*/, '');
 
 /** What the user says about a bot when they make or change it. */
 export const BotInput = z.object({
@@ -67,6 +71,11 @@ export const BotInput = z.object({
   folders: z.array(z.string().min(1).max(4096)).max(20).optional(),
   /** What it may do without asking outside its apps: files and commands in its folder. */
   policy: ApprovalPolicy,
+  /**
+   * The model it answers with, by id. Absent on a new bot starts it on the subagent model (quick, still good with
+   * tools), else the default; absent on an edit keeps the one it has.
+   */
+  model: z.string().min(1).max(200).optional(),
   routines: z.array(BotRoutineInput).max(20),
 });
 export type BotInput = z.infer<typeof BotInput>;
@@ -134,6 +143,20 @@ export interface BotActivity {
   from?: string;
 }
 
+/** How long a bot takes to answer the user, over its recent answers, so it's plain whether it's quick enough for a chat. */
+export interface BotPace {
+  /** How many answers it's from. */
+  answers: number;
+  medianMs: number;
+  /** One answer in ten took longer than this. */
+  slowMs: number;
+}
+
 export interface BotsView {
   bots: Bot[];
+  /**
+   * What each bot that's working is doing, in a few words ("Checking Friday's work"), by bot id: shown under its name
+   * while the turn runs. Absent while the words are still being written, and once the turn ends.
+   */
+  status?: Record<string, string>;
 }

@@ -10,6 +10,9 @@ import {
   botHandoffTools,
   handoffReply,
   type HandoffDeps,
+  openRequests,
+  openRequestsNote,
+  taskReply,
 } from '../src/bots/bot-handoff.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
@@ -207,12 +210,14 @@ test('when the other bot finishes, its answer goes back to the sender as a new m
     [handoff([MIRA.id]), ...rest],
     [MIRA, SCOUT],
   );
+
   assert.ok(reply);
   assert.equal(reply.threadId, MIRA.threadId);
   assert.match(
     reply.message.text,
     /^\[Answer from Scout\] Three flights under €300\./,
   );
+
   assert.deepEqual(reply.message.intent, {
     kind: 'bot-reply',
     fromId: SCOUT.id,
@@ -262,6 +267,47 @@ test('says so when the other bot failed, and stays quiet when the user stopped i
   assert.equal(handoffReply(SCOUT, finished('hi'), [MIRA, SCOUT]), null);
 });
 
+test('a request cut off by the app closing still answers the sender once the resumed turn finishes', () => {
+  const cut = [
+    handoff([MIRA.id]),
+    {
+      type: 'approval.request',
+      requestId: 'r1',
+      action: {kind: 'mcp', server: 'browser', tool: 'browser_open'},
+    },
+    {type: 'turn.finished', status: 'interrupted', at: 3},
+  ] as unknown as CoreEvent[];
+
+  // Cut off: nothing goes back yet.
+  assert.equal(handoffReply(SCOUT, cut, [MIRA, SCOUT]), null);
+
+  const resumed = [
+    ...cut,
+    {type: 'turn.started', at: 4, intent: {kind: 'resume'}},
+  ] as unknown as CoreEvent[];
+
+  const ev = () => resumed;
+  // While the resumed turn runs, the sender still sees the request open.
+  assert.deepEqual(openRequests(MIRA, [MIRA, SCOUT], ev), [{name: 'Scout'}]);
+
+  resumed.push(
+    {
+      type: 'assistant.delta',
+      text: 'Two flights on Monday.',
+    } as unknown as CoreEvent,
+    {type: 'turn.finished', status: 'completed', at: 5} as unknown as CoreEvent,
+  );
+
+  const reply = handoffReply(SCOUT, resumed, [MIRA, SCOUT]);
+  assert.equal(reply?.threadId, MIRA.threadId);
+  assert.match(
+    reply!.message.text,
+    /^\[Answer from Scout\] Two flights on Monday\./,
+  );
+
+  assert.deepEqual(openRequests(MIRA, [MIRA, SCOUT], ev), []);
+});
+
 test('with the answer back, the sender can ask again, but only so many rounds', async () => {
   const back = (round: number): CoreEvent =>
     ({
@@ -291,4 +337,115 @@ test('with the answer back, the sender can ask again, but only so many rounds', 
   const r = await call(done.deps, {bot: 'Scout', message: 'and June?'});
   assert.equal(done.sent.length, 0);
   assert.match(text(r), /back and forth/);
+});
+
+const TASK = {id: 'task-1', title: 'Explore sidebar designs'};
+
+const briefed = {
+  type: 'turn.started',
+  at: 2,
+  intent: {kind: 'task', fromId: MIRA.id, fromName: 'Mira'},
+} as unknown as CoreEvent;
+
+test("a thread a bot started sends its answer back to the bot, titled, once it's done", () => {
+  const [, ...rest] = finished('Three options, in pages/sidebar.');
+  const reply = taskReply(TASK, [briefed, ...rest], MIRA);
+  assert.ok(reply);
+  assert.equal(reply.threadId, MIRA.threadId);
+  assert.equal(
+    reply.message.text,
+    '[Message from Explore sidebar designs] Three options, in pages/sidebar.',
+  );
+
+  assert.deepEqual(reply.message.intent, {
+    kind: 'task-reply',
+    threadId: TASK.id,
+    title: TASK.title,
+  });
+});
+
+test('a resumed task still answers; a later turn the user started there, or a stopped one, does not', () => {
+  const resumed = [
+    briefed,
+    {type: 'turn.finished', status: 'interrupted', at: 3},
+    {type: 'turn.started', at: 4, intent: {kind: 'resume'}},
+    {type: 'assistant.delta', text: 'Done.'},
+    {type: 'turn.finished', status: 'completed', at: 5},
+  ] as unknown as CoreEvent[];
+
+  assert.match(taskReply(TASK, resumed, MIRA)!.message.text, /Done\.$/);
+
+  const [, ...rest] = finished('ok');
+  assert.equal(
+    taskReply(TASK, [briefed, ...rest, ...finished('more')], MIRA),
+    null,
+  );
+
+  const stopped = [
+    briefed,
+    {type: 'turn.finished', status: 'cancelled', at: 3},
+  ] as unknown as CoreEvent[];
+
+  assert.equal(taskReply(TASK, stopped, MIRA), null);
+  // Started by another bot than the one whose thread started it: not sent.
+  assert.equal(taskReply(TASK, [briefed, ...rest], SCOUT), null);
+});
+
+test("a bot learns that a bot it asked is stuck on the user's go-ahead, and on what, until it answers", () => {
+  const asked = {
+    type: 'turn.started',
+    at: 5,
+    text: '[From Mira] Find flights',
+    intent: {kind: 'bot', fromId: MIRA.id, fromName: 'Mira', chain: [MIRA.id]},
+  };
+
+  const card = {
+    type: 'approval.request',
+    requestId: 'r1',
+    action: {
+      kind: 'mcp',
+      server: 'browser',
+      tool: 'browser_open',
+      summary: 'open Google Flights for Berlin to Chennai',
+    },
+  };
+
+  const scout: CoreEvent[] = [asked, card] as unknown as CoreEvent[];
+  const watch: CoreEvent[] = [{...asked, at: 6}] as unknown as CoreEvent[];
+  const threads = new Map([
+    [SCOUT.threadId, scout],
+    [WATCH.threadId, watch],
+  ]);
+
+  const ev = (id: string) => threads.get(id) ?? [];
+
+  const open = openRequests(MIRA, [MIRA, SCOUT, WATCH], ev);
+  assert.deepEqual(open, [
+    {
+      name: 'Scout',
+      waitingFor: 'open Google Flights for Berlin to Chennai',
+    },
+    {name: 'Watch'},
+  ]);
+
+  const note = openRequestsNote(open)!;
+  assert.match(note, /Scout is waiting on the user's go-ahead.*Google Flights/);
+  assert.match(note, /Watch is still working on it/);
+
+  // Approved: working again. Answered: no longer open. Another bot's request: not this one's.
+  scout.push({
+    type: 'approval.resolved',
+    requestId: 'r1',
+    approved: true,
+  } as unknown as CoreEvent);
+
+  assert.deepEqual(openRequests(MIRA, [MIRA, SCOUT], ev), [{name: 'Scout'}]);
+  scout.push({
+    type: 'turn.finished',
+    status: 'completed',
+  } as unknown as CoreEvent);
+
+  assert.deepEqual(openRequests(MIRA, [MIRA, SCOUT], ev), []);
+  assert.deepEqual(openRequests(SCOUT, [SCOUT, WATCH], ev), []);
+  assert.equal(openRequestsNote([]), undefined);
 });

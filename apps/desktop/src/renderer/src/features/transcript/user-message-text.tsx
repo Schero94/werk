@@ -54,10 +54,14 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
 export function UserMessageText({
   text,
   renderImage,
+  tone,
 }: {
   text: string;
   renderImage?: RenderImageChip;
+  /** `accent`: the app's accent colour, as in a bot's conversation, where the bot's bubbles are the grey ones. */
+  tone?: 'accent';
 }) {
+  const accent = tone === 'accent';
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
   const [open, setOpen] = useState(false);
@@ -83,7 +87,10 @@ export function UserMessageText({
       <div
         ref={ref}
         className={cn(
-          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card dark:bg-surface-strong px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
+          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] px-4 py-2.5 whitespace-pre-wrap wrap-anywhere',
+          accent
+            ? 'bg-cta text-on-cta'
+            : 'bg-surface-card text-ink dark:bg-surface-strong',
           overflows && 'pb-10',
         )}
         style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
@@ -97,9 +104,17 @@ export function UserMessageText({
             aria-expanded={open}
             onClick={() => setOpen(!open)}
             className={cn(
-              'absolute inset-x-0 bottom-0 flex cursor-pointer items-end justify-end px-4 pb-2.5 type-small font-medium text-muted-ink transition-[color] duration-(--duration-fast) hover:text-ink',
+              'absolute inset-x-0 bottom-0 flex cursor-pointer items-end justify-end px-4 pb-2.5 type-small font-medium transition-[color] duration-(--duration-fast)',
+              accent
+                ? 'text-on-cta/80 hover:text-on-cta'
+                : 'text-muted-ink hover:text-ink',
               collapsed
-                ? 'h-20 bg-gradient-to-t from-surface-card dark:from-surface-strong from-40% to-transparent'
+                ? cn(
+                    'h-20 bg-gradient-to-t from-40% to-transparent',
+                    accent
+                      ? 'from-cta'
+                      : 'from-surface-card dark:from-surface-strong',
+                  )
                 : 'h-10',
             )}
           >

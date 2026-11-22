@@ -19,7 +19,11 @@ import {botGate} from './bots/bot-gate';
 import type {Bots} from './bots/bots';
 import {ThemeChoices} from './canvas/canvas-theme';
 import {CloudThreads} from './cloud/cloud';
-import {composeBots, moveOldAutomations} from './composition/bots';
+import {
+  botQuickReply,
+  composeBots,
+  moveOldAutomations,
+} from './composition/bots';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
 import {composeUsage} from './composition/usage';
@@ -223,6 +227,7 @@ export class AppContext {
         this.bots.ofProject(projectId)
           ? [botGate(this, () => this.bots.ofProject(projectId))]
           : [],
+      quickReply: threadId => botQuickReply(this, threadId),
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
@@ -237,6 +242,7 @@ export class AppContext {
 
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
+        this.bots.onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);

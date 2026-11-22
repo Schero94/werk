@@ -142,6 +142,27 @@ export function createFakeModel({log} = {}) {
     if (system.includes('what an assistant is about to do'))
       return 'Fake summary: do this in the app?';
 
+    // The line under a working bot's name: names each day asked about, so a rewrite after a new message shows.
+    if (system.includes('under an assistant')) {
+      const asked = JSON.stringify(body.messages?.at(-1)?.content ?? '');
+      const days = ['Friday', 'Monday', 'Tuesday'].filter(d =>
+        asked.toLowerCase().includes(d.toLowerCase()),
+      );
+
+      return days.length > 1
+        ? `Checking ${days.slice(0, -1).join(', ')} and ${days.at(-1)}`
+        : "Checking Friday's work";
+    }
+
+    // A bot's quick reply to a message sent while it works: echoes the message, so the run shows which it answered.
+    if (system.includes('in the middle of some work')) {
+      const message = /<message>\\n([\s\S]*?)\\n<\/message>/.exec(
+        JSON.stringify(body.messages?.at(-1)?.content ?? ''),
+      )?.[1];
+
+      return message ? `On it, adding "${message.trim()}" too.` : 'SKIP';
+    }
+
     return 'Fake title';
   }
 

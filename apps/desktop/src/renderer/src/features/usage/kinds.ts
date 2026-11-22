@@ -29,6 +29,8 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   title: 'title',
   'bot-draft': 'other',
   'action-summary': 'other',
+  'bot-status': 'other',
+  'bot-reply': 'other',
   'connection-test': 'other',
   other: 'other',
   'memory.observer': 'observer',

@@ -52,6 +52,7 @@ export const invokeChannels = {
   runBotRoutine: 'bot:run-routine',
   draftBot: 'bot:draft',
   botActivity: 'bot:activity',
+  botPace: 'bot:pace',
   attachmentPreview: 'attachment:preview',
   attachmentImage: 'attachment:image',
   openAttachment: 'attachment:open',

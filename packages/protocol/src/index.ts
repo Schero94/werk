@@ -175,6 +175,8 @@ export const UsageFeature = z.enum([
   'review-guide',
   'bot-draft',
   'action-summary',
+  'bot-status',
+  'bot-reply',
   'connection-test',
   'other',
 ]);
@@ -274,6 +276,20 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     chain: z.array(z.string().max(200)).max(20),
     round: z.number().int().min(0).max(100).optional(),
     /** It couldn't finish: what the sender reads is why, not an answer. */
+    failed: z.boolean().optional(),
+  }),
+  /** A bot handed this thread work too long for its conversation; the thread's answer goes back to it when done. */
+  z.object({
+    kind: z.literal('task'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+  }),
+  /** A thread this bot handed work to is done: its answer, as a message of its own. */
+  z.object({
+    kind: z.literal('task-reply'),
+    threadId: z.string().max(200),
+    title: z.string().max(200),
+    /** It couldn't finish: what the bot reads is why, not an answer. */
     failed: z.boolean().optional(),
   }),
 ]);
@@ -391,6 +407,17 @@ export const CoreEvent = z.discriminatedUnion('type', [
     at: z.number().int().nonnegative(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
+  }),
+  /**
+   * A chat's quick answer to a message the user sent while the agent was busy, written by a quick model so the reply
+   * comes at once rather than when the agent's current step ends (see SessionOptions.quickReply). Shown as the agent's
+   * own message; the agent is told it was sent when it reads the message it answers.
+   */
+  z.object({
+    ...base,
+    type: z.literal('turn.replied'),
+    at: z.number().int().nonnegative(),
+    text: z.string(),
   }),
   /**
    * Observational memory changed what the agent's context is made of: the Observer started or finished writing

@@ -26,7 +26,13 @@ import type {
   FileArtifact,
   ThreadArtifact,
 } from './artifacts.ts';
-import {type Bot, type BotActivity, BotInput, type BotsView} from './bots.ts';
+import {
+  type Bot,
+  type BotActivity,
+  BotInput,
+  type BotPace,
+  type BotsView,
+} from './bots.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -241,6 +247,8 @@ export const invokes = {
   draftBot: returns<BotInput>()(z.tuple([z.string().trim().min(1).max(4000)])),
   /** What a bot did in its conversation, newest first: each thing it did or tried in an app, a file or a command. */
   botActivity: returns<BotActivity[]>()(z.tuple([Id])),
+  /** How long a bot takes to answer the user, over its recent answers; null before it has answered any. */
+  botPace: returns<BotPace | null>()(z.tuple([Id])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),

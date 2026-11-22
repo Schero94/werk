@@ -3,6 +3,7 @@ import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
+  QueuedMessage,
   SessionInfo,
   ThreadSummary,
   Workspace,
@@ -11,6 +12,7 @@ import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
+import {botLook} from '@/features/bots/bot-look';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {ConflictsPage} from '@/features/conflicts';
@@ -102,6 +104,8 @@ interface Props {
   onMemoryView(view: MemoryView): void;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  /** Messages the open thread's running turn hasn't taken yet. */
+  queued: QueuedMessage[];
   hub: HubView | null;
   mcpIcons: Record<string, string>;
   place: ReturnType<typeof usePlace>;
@@ -531,6 +535,7 @@ function Transcript({
   mcpIcons,
   nav,
   bots,
+  queued,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
 
@@ -567,6 +572,7 @@ function Transcript({
           keyFix={keyFix}
           onEditWorkingWords={() => nav.openSettings('editor')}
           onAnswer={answer}
+          bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
           header={
             bot ? (
               <BotHeader

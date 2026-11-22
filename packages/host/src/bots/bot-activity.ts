@@ -1,5 +1,9 @@
 import {type CoreEvent, parseMcpToolName} from '@n8n-loop/protocol';
-import {type BotActivity, MESSAGE_BOT} from '@n8n-loop/protocol/host-api/bots';
+import {
+  type BotActivity,
+  type BotPace,
+  MESSAGE_BOT,
+} from '@n8n-loop/protocol/host-api/bots';
 
 /** Looking around rather than doing: left out of what a bot did. */
 const QUIET = new Set([
@@ -59,7 +63,7 @@ export function botActivity(
         at = e.at;
 
         // Work picked back up from another bot's answer is still for whoever, or whatever, started it.
-        if (e.intent?.kind !== 'bot-reply') {
+        if (e.intent?.kind !== 'bot-reply' && e.intent?.kind !== 'task-reply') {
           by = e.intent?.kind === 'routine' ? 'routine' : 'user';
           from = e.intent?.kind === 'bot' ? e.intent.fromName : undefined;
         }
@@ -107,4 +111,34 @@ export function botActivity(
   }
 
   return out.reverse().slice(0, limit);
+}
+
+/**
+ * How long a bot takes to answer the user, from its conversation's last `limit` turns the user started: routines and
+ * other bots' messages are left out, as nobody sat waiting on them, and so are stopped turns. Null before any.
+ */
+export function botPace(
+  events: readonly CoreEvent[],
+  limit = 50,
+): BotPace | null {
+  const times: number[] = [];
+  let byUser = false;
+
+  for (const e of events) {
+    if (e.type === 'turn.started') byUser = !e.intent;
+    else if (
+      e.type === 'turn.finished' &&
+      byUser &&
+      e.status === 'completed' &&
+      e.durationMs !== undefined
+    )
+      times.push(e.durationMs);
+  }
+
+  const last = times.slice(-limit).toSorted((a, b) => a - b);
+  if (last.length === 0) return null;
+  const at = (q: number) =>
+    last[Math.min(last.length - 1, Math.floor(q * last.length))]!;
+
+  return {answers: last.length, medianMs: at(0.5), slowMs: at(0.9)};
 }

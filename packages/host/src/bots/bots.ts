@@ -9,13 +9,14 @@ import {
   type BotRoutine,
   type BotsView,
   MAX_BOT_RULES,
+  stripHandoff,
 } from '@n8n-loop/protocol/host-api/bots';
 import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 
 import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';
 import type {OutgoingMessage} from '../threads/message-queue';
-import {handoffReply} from './bot-handoff';
+import {handoffReply, taskReply} from './bot-handoff';
 
 /** How often the scheduler looks for routines that are due. */
 const TICK_MS = 30_000;
@@ -36,6 +37,8 @@ export interface BotsDeps {
     threadId: string;
     /** The icon its place got, picked for it when the input had none. */
     icon?: Bot['icon'];
+    /** The model its conversation started on, picked for it when the input had none. */
+    model?: string;
   };
   /** Brings the place and conversation in line with the bot: name, icon, apps and what it may do. */
   syncPlace(bot: StoredBot): void;
@@ -49,8 +52,12 @@ export interface BotsDeps {
   post(threadId: string, message: OutgoingMessage): void;
   /** The conversation's history. */
   events(threadId: string): readonly CoreEvent[];
+  /** A thread's title, and the thread that started it, if one did. */
+  thread(threadId: string): {title: string; startedBy?: string} | undefined;
   /** Tells clients the bots changed. */
   changed(): void;
+  /** A few words on what a message asks for ("Checking Friday's work"), for the line under the bot while it works. */
+  describeWork?(message: string, signal: AbortSignal): Promise<string | null>;
   now?(): number;
 }
 
@@ -63,6 +70,12 @@ export class Bots {
   readonly file: string;
   private timer: NodeJS.Timeout | undefined;
   private ticking = false;
+  /** What each working bot is doing, by bot id; kept in memory only, as it lasts one turn. */
+  private readonly status = new Map<string, string>();
+  /** The status being written for each working bot's turn, to drop when the turn ends first. */
+  private readonly describing = new Map<string, AbortController>();
+  /** The messages each working bot's turn is about: the one that started it and those sent while it works. */
+  private readonly asked = new Map<string, string[]>();
 
   constructor(private readonly deps: BotsDeps) {
     this.file = join(deps.dataDir, 'bots.json');
@@ -100,7 +113,84 @@ export class Bots {
   view(): BotsView {
     return {
       bots: this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt),
+      ...(this.status.size > 0 && {status: Object.fromEntries(this.status)}),
     };
+  }
+
+  /**
+   * Follows bots' conversations to say what each is doing: a turn starting gets a few words written for it, shown under
+   * the bot's name until the turn ends.
+   */
+  onThreadEvent(threadId: string, event: CoreEvent): void {
+    if (
+      event.type !== 'turn.started' &&
+      event.type !== 'turn.steered' &&
+      event.type !== 'turn.finished'
+    )
+      return;
+    const bot = this.ofThread(threadId);
+    if (!bot) return;
+
+    this.describing.get(bot.id)?.abort();
+    this.describing.delete(bot.id);
+
+    // A message sent while the bot works joins its turn: the line is written again for everything the turn is now
+    // about, and the old one stays up until the new one comes.
+    if (event.type === 'turn.steered') {
+      const asked = [
+        ...(this.asked.get(bot.id) ?? []),
+        stripHandoff(event.text),
+      ];
+
+      this.asked.set(bot.id, asked);
+      this.describe(bot.id, asked);
+
+      return;
+    }
+
+    const had = this.status.delete(bot.id);
+    this.asked.delete(bot.id);
+
+    if (event.type === 'turn.finished' || !this.deps.describeWork) {
+      if (had) this.deps.changed();
+
+      return;
+    }
+
+    const asked = [stripHandoff(event.text)];
+    this.asked.set(bot.id, asked);
+    if (had) this.deps.changed();
+    this.describe(bot.id, asked);
+  }
+
+  /** What the bot of this conversation is doing, as its status line says, while it works. */
+  statusOf(threadId: string): string | undefined {
+    const bot = this.ofThread(threadId);
+
+    return bot && this.status.get(bot.id);
+  }
+
+  /** Writes the line under a working bot for the messages its turn is about. */
+  private describe(botId: string, asked: readonly string[]): void {
+    if (!this.deps.describeWork) return;
+    const abort = new AbortController();
+    this.describing.set(botId, abort);
+    const message =
+      asked.length === 1
+        ? asked[0]!
+        : asked.map((m, i) => `Message ${i + 1}: ${m}`).join('\n\n');
+
+    this.deps
+      .describeWork(message, abort.signal)
+      .then(text => {
+        if (abort.signal.aborted || !text) return;
+        this.status.set(botId, text);
+        this.deps.changed();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.describing.get(botId) === abort) this.describing.delete(botId);
+      });
   }
 
   /** The bot whose conversation this is, if any. */
@@ -121,19 +211,41 @@ export class Bots {
     this.deps.changed();
   }
 
-  /** A turn ended in some conversation: if it was a bot doing work another bot handed it, the answer goes back. */
+  /**
+   * A turn ended in some conversation: if it was a bot doing work another bot handed it, or a thread doing work a bot
+   * handed it, the answer goes back to the bot that asked.
+   */
   onTurnFinished(threadId: string): void {
     const bots = this.read().bots;
     const me = bots.find(b => b.threadId === threadId);
-    if (!me) return;
-    const reply = handoffReply(me, this.deps.events(threadId), bots);
+    const reply = me
+      ? handoffReply(me, this.deps.events(threadId), bots)
+      : this.taskAnswer(threadId, bots);
+
     if (!reply) return;
 
     try {
       this.deliver(reply.threadId, reply.message);
     } catch (err) {
-      console.error(`[bots] ${me.name}'s answer couldn't be sent back:`, err);
+      console.error(
+        `[bots] the answer from ${me?.name ?? `thread ${threadId}`} couldn't be sent back:`,
+        err,
+      );
     }
+  }
+
+  /** The answer of a thread a bot started, for that bot. */
+  private taskAnswer(threadId: string, bots: readonly StoredBot[]) {
+    const task = this.deps.thread(threadId);
+    if (!task?.startedBy) return null;
+    const bot = bots.find(b => b.threadId === task.startedBy);
+    if (!bot) return null;
+
+    return taskReply(
+      {id: threadId, title: task.title},
+      this.deps.events(threadId),
+      bot,
+    );
   }
 
   /** The bot that lives in this project, if any. */
@@ -170,10 +282,13 @@ export class Bots {
       };
     });
 
-    const {icon, routines: _, ...rest} = input;
+    const {icon, routines: _, model: __, ...rest} = input;
+    // An edit without one keeps its model; a new bot records the one its conversation started on.
+    const model = input.model ?? place.model;
     const bot: StoredBot = {
       ...rest,
       ...((icon ?? place.icon) && {icon: icon ?? place.icon}),
+      ...(model && {model}),
       id: botId,
       projectId: place.projectId,
       threadId: place.threadId,

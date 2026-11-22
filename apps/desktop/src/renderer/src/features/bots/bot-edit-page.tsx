@@ -35,6 +35,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
 import {ProjectIconPicker} from '@/features/projects/project-icon';
 import {POLICIES} from '@/features/settings/policies';
+import {useSettings} from '@/features/settings/use-settings';
 
 import {BotActivityList} from './bot-activity';
 import {BotEarlierRuns} from './bot-earlier-runs';
@@ -107,6 +108,8 @@ interface Draft {
   rules: PermissionRule[];
   folders: string[];
   policy: ApprovalPolicy;
+  /** Null until picked here: a new bot then starts on the quick model the host picks. */
+  model: string | null;
   routines: BotRoutineInput[];
 }
 
@@ -121,6 +124,7 @@ function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
       rules: start.rules ?? [],
       folders: start.folders ?? [],
       policy: start.policy,
+      model: start.model ?? null,
       routines: start.routines,
     };
   if (!bot)
@@ -133,6 +137,7 @@ function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
       rules: [],
       folders: [],
       policy: 'ask',
+      model: null,
       routines: [],
     };
 
@@ -145,6 +150,7 @@ function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
     rules: bot.rules ?? [],
     folders: bot.folders ?? [],
     policy: bot.policy,
+    model: bot.model ?? null,
     routines: bot.routines.map(({id, prompt, schedule, enabled}) => ({
       id,
       prompt,
@@ -289,6 +295,15 @@ export function BotEditPage({
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
   const isNew = !existing;
   const policy = POLICIES.find(p => p.value === d.policy)!;
+  const settings = useSettings();
+  const models = settings?.models ?? [];
+  // Before one is picked, the model a new bot would start on: the subagent one, else the default.
+  const shownModel = models.find(
+    m =>
+      m.id ===
+      (d.model ?? settings?.subagentModelId ?? settings?.defaultModelId),
+  );
+
   const canSave =
     d.name.trim() !== '' && d.routines.every(r => r.prompt.trim() !== '');
 
@@ -307,6 +322,7 @@ export function BotEditPage({
         rules: d.rules,
         folders: d.folders,
         policy: d.policy,
+        ...(d.model && {model: d.model}),
         routines: d.routines,
       });
     } finally {
@@ -371,6 +387,24 @@ export function BotEditPage({
                 }))}
               />
             </SettingsRow>
+            {models.length > 0 && (
+              <SettingsRow
+                title="Model"
+                description="What it thinks with. A quick one keeps answers fast."
+              >
+                <SettingsSelect
+                  aria-label="Model"
+                  label={shownModel?.name ?? 'Pick a model'}
+                  value={shownModel?.id ?? ''}
+                  onValueChange={v => set({model: v})}
+                  options={models.map(m => ({
+                    value: m.id,
+                    label: m.name,
+                    description: m.providerName,
+                  }))}
+                />
+              </SettingsRow>
+            )}
             {d.folders.map(f => (
               <SettingsRow key={f} title="Also works in" description={f}>
                 <Button

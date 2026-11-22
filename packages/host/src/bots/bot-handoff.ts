@@ -1,9 +1,10 @@
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
-import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
+import type {CoreEvent, MessageIntent, PendingAction} from '@n8n-loop/protocol';
 import {
   MESSAGE_BOT,
   handoffText,
   replyText,
+  taskReplyText,
 } from '@n8n-loop/protocol/host-api/bots';
 import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
@@ -40,10 +41,23 @@ const Input = z.object({
 
 type Handoff = Extract<MessageIntent, {kind: 'bot' | 'bot-reply'}>;
 
+/**
+ * The message that started the current piece of work: the latest turn's, or, when that turn resumed one cut off by the
+ * app closing, the turn it picks up from. A resumed turn carries no intent of its own, so without this a request
+ * another bot made would lose its way back once the app restarted mid-way.
+ */
+function workStart(events: readonly CoreEvent[]) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e?.type === 'turn.started' && e.intent?.kind !== 'resume') return e;
+  }
+
+  return undefined;
+}
+
 /** The handoff or answer that started the current turn, if one did. */
 function startedBy(events: readonly CoreEvent[]): Handoff | undefined {
-  const start = events.findLast(e => e.type === 'turn.started');
-  const intent = start?.type === 'turn.started' ? start.intent : undefined;
+  const intent = workStart(events)?.intent;
 
   return intent?.kind === 'bot' || intent?.kind === 'bot-reply'
     ? intent
@@ -71,6 +85,25 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
   if (others.length === 0) return {tools: {}};
 
   return {
+    // A request stuck on the user's go-ahead in the other bot's chat is invisible from here; the bot is told at each
+    // turn, so "and?" gets "Chief of Staff is waiting on you" rather than "no answer yet".
+    notes: [
+      {
+        id: 'bot-open-requests',
+        at: ['turn'],
+        check({last}) {
+          const me = deps.self();
+          if (!me) return undefined;
+          const open = openRequests(me, deps.bots(), deps.events);
+          const text = openRequestsNote(open);
+          // Told again only when something changed: a new request, or one now waiting on a different card.
+          const key = JSON.stringify(open);
+          if (!text || key === last) return undefined;
+
+          return {key, text};
+        },
+      },
+    ],
     tools: {
       [MESSAGE_BOT]: toolFromDef({
         description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
@@ -137,6 +170,91 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
   };
 }
 
+/** What an approval card asks the user, in a few words, for a bot telling the user what another bot is stuck on. */
+function cardAsks(action: PendingAction): string {
+  switch (action.kind) {
+    case 'exec':
+      return `run \`${action.command.slice(0, 120)}\``;
+    case 'mcp':
+      return action.summary ?? `use ${action.server}: ${action.tool}`;
+    case 'write':
+      return `write ${action.path}`;
+    case 'external':
+      return `reach ${action.path}`;
+    case 'question':
+      return `answer "${action.questions[0]!.prompt.slice(0, 200)}"`;
+    case 'app':
+      return 'change n8n Loop’s setup';
+  }
+}
+
+export interface OpenRequest {
+  /** The bot asked. */
+  name: string;
+  /** What the card it's waiting on asks the user, when it's waiting on one. */
+  waitingFor?: string;
+}
+
+/**
+ * How each request this bot handed another bot, and has no answer to yet, is getting on there: still working, or
+ * waiting on the user's go-ahead (and for what). Only the request the other bot is on now; one queued behind other work
+ * there, or already answered, isn't listed.
+ */
+export function openRequests(
+  me: StoredBot,
+  bots: readonly StoredBot[],
+  events: (threadId: string) => readonly CoreEvent[],
+): OpenRequest[] {
+  const out: OpenRequest[] = [];
+
+  for (const b of bots) {
+    if (b.id === me.id) continue;
+    const ev = events(b.threadId);
+    const start = workStart(ev);
+    if (start?.intent?.kind !== 'bot' || start.intent.fromId !== me.id)
+      continue;
+    // Only the latest turn counts as open or done; one cut off by a restart is followed by the turn resuming it.
+    const since = ev.slice(
+      ev.findLastIndex(e => e.type === 'turn.started') + 1,
+    );
+
+    if (since.some(e => e.type === 'turn.finished')) continue;
+
+    const resolved = new Set(
+      since.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
+    );
+
+    const card = since.findLast(
+      e => e.type === 'approval.request' && !resolved.has(e.requestId),
+    );
+
+    out.push({
+      name: b.name,
+      ...(card?.type === 'approval.request' && {
+        waitingFor: cardAsks(card.action),
+      }),
+    });
+  }
+
+  return out;
+}
+
+/** The note a bot's turn gets while requests it handed other bots are open, so it can say where they're stuck. */
+export function openRequestsNote(
+  open: readonly OpenRequest[],
+): string | undefined {
+  if (open.length === 0) return undefined;
+
+  return [
+    "Requests you handed other bots, with no answer yet (their answers still arrive as messages here; don't ask again):",
+    ...open.map(o =>
+      o.waitingFor
+        ? `- ${o.name} is waiting on the user's go-ahead in its own conversation, to ${o.waitingFor}. It can't go on until the user answers there; if the user asks how it's going, say that plainly and that they can approve it in ${o.name}'s chat.`
+        : `- ${o.name} is still working on it.`,
+    ),
+  ].join('\n');
+}
+
 /**
  * When a bot finishes work another bot handed it, the answer to send back into the sender's conversation, as a new
  * message there. Null when the turn wasn't a handoff, the sender is gone, or the user stopped it.
@@ -146,8 +264,7 @@ export function handoffReply(
   events: readonly CoreEvent[],
   bots: readonly StoredBot[],
 ): {threadId: string; message: OutgoingMessage} | null {
-  const start = events.findLast(e => e.type === 'turn.started');
-  const intent = start?.type === 'turn.started' ? start.intent : undefined;
+  const intent = workStart(events)?.intent;
   if (intent?.kind !== 'bot') return null;
   const sender = bots.find(b => b.id === intent.fromId);
   if (!sender || sender.id === me.id) return null;
@@ -177,6 +294,47 @@ export function handoffReply(
         // The sender's place in the request, as it was when it asked.
         chain: intent.chain.slice(0, -1),
         round: (intent.round ?? 0) + 1,
+        ...(failed && {failed: true}),
+      },
+    },
+  };
+}
+
+/**
+ * When a thread a bot handed work to finishes the turn the bot started (or its resumption), the answer to send back
+ * into the bot's conversation, as "[Message from <title>] …". Null for later turns the user started there themselves,
+ * when the bot is gone, or when the user stopped it.
+ */
+export function taskReply(
+  task: {id: string; title: string},
+  events: readonly CoreEvent[],
+  bot: StoredBot | undefined,
+): {threadId: string; message: OutgoingMessage} | null {
+  // The turn this one picks up from, when it resumed one that was cut off or failed.
+  const intent = workStart(events)?.intent;
+  if (intent?.kind !== 'task' || !bot || bot.id !== intent.fromId) return null;
+
+  const digest = runDigest(events);
+  if (
+    digest.status === null ||
+    digest.status === 'cancelled' ||
+    digest.status === 'interrupted'
+  )
+    return null;
+  const failed = digest.status !== 'completed';
+  const body = failed
+    ? `I couldn't finish this${digest.error ? `: ${digest.error}` : '.'}`
+    : digest.answer || '(no answer)';
+
+  return {
+    threadId: bot.threadId,
+    message: {
+      text: taskReplyText(task.title, body),
+      attachments: [],
+      intent: {
+        kind: 'task-reply',
+        threadId: task.id,
+        title: task.title.slice(0, 200),
         ...(failed && {failed: true}),
       },
     },

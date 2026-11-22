@@ -62,6 +62,7 @@ function makeBots(now: {t: number}) {
     send: (threadId, message) => sent.push({threadId, message}),
     post: (threadId, message) => sent.push({threadId, message}),
     events: () => [],
+    thread: () => undefined,
     changed: () => {},
     now: () => now.t,
   });
@@ -105,6 +106,7 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
     send: threadId => sent.push(threadId),
     post: threadId => sent.push(threadId),
     events: () => [],
+    thread: () => undefined,
     changed: () => {},
     now: () => now.t,
   });
@@ -396,4 +398,123 @@ test("a bot's activity lists what it did with the app behind catalog calls, and 
       by: 'routine',
     },
   ]);
+});
+
+test("a working bot says what it's doing until its turn ends, and a newer turn replaces an older status", async () => {
+  let changes = 0;
+  const pending: ((text: string | null) => void)[] = [];
+  const bots = new Bots({
+    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => changes++,
+    describeWork: message => {
+      assert.equal(message, 'what did I do on friday?');
+
+      return new Promise(resolve => pending.push(resolve));
+    },
+  });
+
+  const bot = bots.save(null, input);
+  const e = (x: object) => ({sessionId: 's', seq: 0, ...x}) as CoreEvent;
+  const started = e({
+    type: 'turn.started',
+    text: '[From Scout] what did I do on friday?',
+  });
+
+  const finished = e({
+    type: 'turn.finished',
+    status: 'completed',
+    usage: {inputTokens: 0, outputTokens: 0},
+  });
+
+  // Not a bot's conversation: nothing to say.
+  bots.onThreadEvent('other', started);
+  assert.equal(pending.length, 0);
+
+  bots.onThreadEvent(bot.threadId, started);
+  assert.equal(bots.view().status, undefined);
+  pending[0]!("Checking Friday's work");
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(bots.view().status, {[bot.id]: "Checking Friday's work"});
+  assert.ok(changes > 0);
+
+  bots.onThreadEvent(bot.threadId, finished);
+  assert.equal(bots.view().status, undefined);
+
+  // Words written after the turn ended are dropped.
+  bots.onThreadEvent(bot.threadId, started);
+  bots.onThreadEvent(bot.threadId, finished);
+  pending[1]!('Too late');
+  await new Promise(r => setImmediate(r));
+  assert.equal(bots.view().status, undefined);
+});
+
+test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', () => {
+  const synced: StoredBot[] = [];
+  const bots = new Bots({
+    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    makePlace: () => ({projectId: 'p', threadId: 't', model: 'quick'}),
+    syncPlace: bot => synced.push(bot),
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+  });
+
+  const bot = bots.save(null, input);
+  assert.equal(bot.model, 'quick');
+  assert.equal(bots.save(bot.id, {...input, name: 'Mia'}).model, 'quick');
+  assert.equal(bots.save(bot.id, {...input, model: 'big'}).model, 'big');
+  assert.equal(synced.at(-1)?.model, 'big', 'the conversation follows');
+});
+
+test('a thread a bot started posts its answer into the bot conversation when its turn ends; other threads post nothing', () => {
+  const posted: {threadId: string; message: OutgoingMessage}[] = [];
+  let botId = '';
+  const bots: Bots = new Bots({
+    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    makePlace: () => ({projectId: 'p', threadId: 'bot-thread'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => true,
+    send: () => assert.fail('a busy bot gets it queued, not sent'),
+    post: (threadId, message) => posted.push({threadId, message}),
+    events: (): CoreEvent[] =>
+      [
+        {
+          type: 'turn.started',
+          at: 1,
+          intent: {kind: 'task', fromId: botId, fromName: 'Mira'},
+        },
+        {type: 'assistant.delta', text: 'Three designs are ready.'},
+        {type: 'turn.finished', status: 'completed', at: 2},
+      ] as unknown as CoreEvent[],
+    thread: id =>
+      id === 'task'
+        ? {title: 'Explore sidebar designs', startedBy: 'bot-thread'}
+        : {title: 'Other'},
+    changed: () => {},
+  });
+
+  botId = bots.save(null, input).id;
+  bots.onTurnFinished('other');
+  assert.equal(posted.length, 0);
+
+  bots.onTurnFinished('task');
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.threadId, 'bot-thread');
+  assert.equal(
+    posted[0]!.message.text,
+    '[Message from Explore sidebar designs] Three designs are ready.',
+  );
 });

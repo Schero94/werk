@@ -69,7 +69,13 @@ export type Item =
       /** The model and effort this turn switched to, when they differ from the thread's previous stamped turn. */
       switchedTo?: {model: string; effort: string | null};
     }
-  | {kind: 'assistant'; id: string; text: string}
+  | {
+      kind: 'assistant';
+      id: string;
+      text: string;
+      /** A quick reply to a message sent while the agent was busy (`turn.replied`); the agent's next words start anew. */
+      quick?: true;
+    }
   | {
       kind: 'tool';
       id: string;
@@ -438,6 +444,18 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
+    // A chat's quick answer to that message, written while the agent was busy: the agent's own words.
+    case 'turn.replied':
+      return {
+        ...state,
+        items: append(state.items, {
+          kind: 'assistant',
+          id: localId(),
+          text: e.text,
+          quick: true,
+        }),
+      };
+
     // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
     // it did.
     case 'memory.recalled':
@@ -518,7 +536,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
     case 'assistant.delta': {
       const last = state.items.at(-1);
 
-      if (last?.kind === 'assistant') {
+      if (last?.kind === 'assistant' && !last.quick) {
         const items = own(state.items);
         items[items.length - 1] = {...last, text: last.text + e.text};
 

@@ -2,7 +2,7 @@ import {generateBotDraft} from '@n8n-loop/core';
 import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
-import {botActivity} from '../bots/bot-activity';
+import {botActivity, botPace} from '../bots/bot-activity';
 import {smallModel} from '../bots/bot-gate';
 import {usableApps} from '../composition/bots';
 import type {Handlers} from '../dispatcher';
@@ -15,6 +15,7 @@ type BotHandlers = Pick<
   | 'runBotRoutine'
   | 'draftBot'
   | 'botActivity'
+  | 'botPace'
 >;
 
 export function botHandlers(
@@ -31,6 +32,12 @@ export function botHandlers(
       if (!bot) throw new Error('Bot not found.');
 
       return botActivity(ctx.threads.peekEvents(bot.threadId));
+    },
+    botPace: id => {
+      const bot = ctx.bots.view().bots.find(b => b.id === id);
+      if (!bot) throw new Error('Bot not found.');
+
+      return botPace(ctx.threads.peekEvents(bot.threadId));
     },
   };
 }

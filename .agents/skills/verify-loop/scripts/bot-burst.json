@@ -1,0 +1,24 @@
+{
+  "turns": [
+    {
+      "expect": "what did I do on friday",
+      "say": "Checking your notes for Friday, 20 Nov.",
+      "tools": [{"name": "list_files", "args": {}}]
+    },
+    {
+      "say": "Found the folder, reading it.",
+      "firstTokenDelayMs": 10000,
+      "tools": [{"name": "list_files", "args": {}}]
+    },
+    {
+      "expect": "and monday?",
+      "firstTokenDelayMs": 8000,
+      "tools": [{"name": "list_files", "args": {}}]
+    },
+    {
+      "expect": "tuesday too",
+      "say": "Friday you closed three tickets, Monday you shipped the sidebar, and Tuesday was the release.\n\n- AGENT-1484, Shorten skills\n- AGENT-1490, Sidebar contact list\n- Release 0.42",
+      "firstTokenDelayMs": 3000
+    }
+  ]
+}

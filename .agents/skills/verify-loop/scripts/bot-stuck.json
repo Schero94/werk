@@ -1,0 +1,46 @@
+{
+  "turns": [
+    {
+      "expect": "flights to Lisbon",
+      "say": "I'll ask Scout.",
+      "tools": [
+        {
+          "name": "message_bot",
+          "args": {
+            "bot": "Scout",
+            "message": "Find flights to Lisbon next Friday under €300."
+          }
+        }
+      ]
+    },
+    {
+      "expect": "Sent to Scout",
+      "say": "Asked Scout to look. I'll come back with what they find."
+    },
+    {
+      "expect": "/\\[From Mira\\]/",
+      "say": "Checking the fares.",
+      "tools": [
+        {
+          "name": "run_command",
+          "args": {
+            "command": "touch fares.txt",
+            "description": "Save the fares"
+          }
+        }
+      ]
+    },
+    {
+      "expect": "/Scout is waiting on the user's go-ahead[^\\n]*Save the fares|Scout is waiting on the user's go-ahead[^\\n]*touch fares/",
+      "say": "Scout is waiting on you: it wants to save the fares to a file. Approve it in Scout's chat and the flights come straight back here."
+    },
+    {
+      "expect": "/fares|Command/",
+      "say": "TAP 08:10 for €212, Lufthansa 13:40 for €246."
+    },
+    {
+      "expect": "/\\[Answer from Scout\\]/",
+      "say": "Scout found two: TAP at 08:10 for €212 and Lufthansa at 13:40 for €246."
+    }
+  ]
+}

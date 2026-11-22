@@ -84,7 +84,15 @@ const DESCRIPTION = `Starts a new thread that works on its own, alongside this o
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, or a follow-up worth its own thread. For research whose answer you need here, use spawn_agent instead.`;
 
+/** For a bot's conversation: the thread it starts is its task, and comes back with the answer. */
+const BOT_DESCRIPTION = `Hands work to a new thread that works on its own, as if the user had sent it a first message; and checks on the threads you started.
+- start: starts a new thread with title and prompt, in your own folder, or with project in one of the user's projects, or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, shows in the sidebar like any thread, and asks the user itself when it needs to. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+- check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
+Use it for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
+
 export interface ThreadToolOptions {
+  /** A bot's conversation: threads it starts report back to it, and it describes them so. */
+  reportsBack?: boolean;
   /** Whether the user lets new threads start without a card, where they were proposed. */
   autoApprove?: () => boolean;
   /** Whether the user lets worktrees be made without a card; a thread proposed in a new worktree needs this too. */
@@ -97,7 +105,7 @@ export function threadAppTool(
 ) {
   return appTool({
     domain: 'thread',
-    description: DESCRIPTION,
+    description: opts.reportsBack ? BOT_DESCRIPTION : DESCRIPTION,
     schema: Input,
     autoApprove: p =>
       Boolean(opts.autoApprove?.()) &&

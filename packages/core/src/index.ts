@@ -79,6 +79,11 @@ export {
   generateBotDraft,
 } from './intelligence/models/bot-draft.ts';
 export {summarizeAction} from './intelligence/models/action-summary.ts';
+export {summarizeWork} from './intelligence/models/work-status.ts';
+export {
+  chatTranscript,
+  writeQuickReply,
+} from './intelligence/models/quick-reply.ts';
 export {
   generateThreadTitle,
   minimalReasoning,

@@ -394,6 +394,92 @@ test('steering during the final reply makes the agent answer it before the turn 
   );
 });
 
+function quickSetup(
+  steps: ReturnType<typeof textStep>[],
+  quickReply: (message: string) => Promise<string | null>,
+) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const model = new MockLanguageModelV4({doStream: steps});
+  const events: CoreEvent[] = [];
+  const session: Session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    quickReply: ({message}) => quickReply(message),
+    onEvent: e => events.push(e),
+  });
+
+  return {model, events, session};
+}
+
+test('a message sent while a command runs is answered at once, in order, and the agent is told what was said', async () => {
+  const {model, events, session} = quickSetup(
+    [
+      toolCallStep('run_command', {command: 'sleep 1'}),
+      textStep('Friday and Monday: done.'),
+    ],
+    async message => `On it, adding ${message}.`,
+  );
+
+  let sent = false;
+  const push = events.push.bind(events);
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started' && !sent) {
+        sent = true;
+        session.steer('monday');
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'friday'});
+
+  const types = events.map(e => e.type);
+  const steered = types.indexOf('turn.steered');
+  // Shown with its reply while the command still runs, and only once.
+  assert.ok(steered > -1 && steered < types.indexOf('tool.finished'));
+  assert.equal(types[steered + 1], 'turn.replied');
+  assert.equal(types.filter(t => t === 'turn.steered').length, 1);
+  const replied = events.find(e => e.type === 'turn.replied');
+  assert.equal(
+    replied?.type === 'turn.replied' && replied.text,
+    'On it, adding monday.',
+  );
+
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(prompt, /monday/);
+  assert.match(prompt, /answered at once on your behalf/);
+  assert.match(prompt, /On it, adding monday/);
+});
+
+test('a message whose quick reply is skipped is shown when the agent reads it', async () => {
+  const {events, session} = quickSetup(
+    [toolCallStep('run_command', {command: 'sleep 0.3'}), textStep('Done.')],
+    async () => null,
+  );
+
+  const push = events.push.bind(events);
+  let sent = false;
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started' && !sent) {
+        sent = true;
+        session.steer('also this');
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'go'});
+
+  const types = events.map(e => e.type);
+  assert.ok(!types.includes('turn.replied'));
+  assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
+});
+
 test('steering an idle session does nothing', () => {
   const {session} = setup([], 'approve');
   assert.equal(session.steer('hello'), false);

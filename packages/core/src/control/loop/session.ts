@@ -114,9 +114,14 @@ export class Session {
   private toolsStale = false;
   private abort: AbortController | undefined;
   /** Messages the user steered the running turn with, waiting for the agent's next step. */
-  private readonly steers: {text: string; attachments: Attachment[]}[] = [];
+  private readonly steers: Steer[] = [];
   /** The first steered message is being read into the conversation, so it can no longer be withdrawn. */
   private takingSteer = false;
+  /**
+   * The agent is writing its reply: a quick reply waits until it's done, so it doesn't land in the middle of the agent's
+   * own words.
+   */
+  private writing = false;
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
@@ -384,7 +389,9 @@ export class Session {
     if (!this.running) return false;
     if (attachments.length && !this.opts.readAttachment)
       throw new Error("This session can't receive attachments");
-    this.steers.push({text, attachments});
+    const steer: Steer = {text, attachments};
+    this.steers.push(steer);
+    this.replyQuickly(steer);
     // An agent waiting on a command gets the message now rather than when the wait ends.
     this.jobs?.wake();
     this.approvals.repliedInstead();
@@ -393,13 +400,93 @@ export class Session {
   }
 
   /**
+   * Asks for a quick reply to a steered message, when the session gives them (bots' chats), so the user isn't left
+   * waiting for the agent's current step to end. It sees the conversation and the quick replies already shown.
+   */
+  private replyQuickly(steer: Steer): void {
+    const quickReply = this.opts.quickReply;
+    if (!quickReply) return;
+    const asking = new AbortController();
+    steer.asking = asking;
+    const shown = this.steers.flatMap((s): ModelMessage[] =>
+      s.shown && s.reply
+        ? [
+            {role: ROLE.user, content: s.text},
+            {role: ROLE.assistant, content: s.reply},
+          ]
+        : [],
+    );
+
+    void quickReply({
+      history: [...this.messages, ...shown],
+      message: steer.text,
+      signal: asking.signal,
+    })
+      .catch(() => null)
+      .then(reply => {
+        if (asking.signal.aborted || !this.steers.includes(steer)) return;
+        steer.asking = undefined;
+        if (!reply) return;
+        steer.reply = reply;
+        this.showReplies();
+      });
+  }
+
+  /**
+   * Shows the steered messages that have a quick reply, each followed by its reply, in the order they were sent: a
+   * message whose reply is ready waits for the ones before it, so the conversation reads in order and the host's queue,
+   * which takes them off in that order, stays in step. A message being read into the conversation isn't shown here;
+   * the agent answers it itself.
+   */
+  private showReplies(): void {
+    if (this.writing) return;
+
+    for (const [i, steer] of this.steers.entries()) {
+      if (steer.shown) continue;
+      if (!steer.reply || (i === 0 && this.takingSteer)) return;
+      steer.shown = true;
+      this.emit({
+        type: 'turn.steered',
+        at: Date.now(),
+        text: steer.text,
+        ...(steer.attachments.length ? {attachments: steer.attachments} : {}),
+      });
+
+      this.emit({type: 'turn.replied', at: Date.now(), text: steer.reply});
+    }
+  }
+
+  /**
+   * Steered messages already shown with a quick reply that a turn ended before reading (stopped or failed): they go
+   * into the conversation anyway, as the user saw them answered and won't send them again.
+   */
+  private keepShownSteers(): void {
+    for (const steer of this.steers.splice(0)) {
+      steer.asking?.abort();
+      if (!steer.shown) continue;
+      this.messages.push(
+        withTime(
+          {
+            role: ROLE.user,
+            content: `${steer.text}${repliedNote(steer.reply)}`,
+            providerOptions: STEERED,
+          },
+          Date.now(),
+        ),
+      );
+    }
+  }
+
+  /**
    * Withdraws a steered message the turn hasn't taken yet, by its place among those waiting. False when it's already
    * been taken or is being taken.
    */
   unsteer(index: number): boolean {
-    if (index < 0 || index >= this.steers.length) return false;
-    if (index === 0 && this.takingSteer) return false;
-    this.steers.splice(index, 1);
+    // Messages shown with a quick reply left the user's queue; the index counts the ones still in it.
+    const at = index + this.steers.filter(s => s.shown).length;
+    if (index < 0 || at >= this.steers.length) return false;
+    if (at === 0 && this.takingSteer) return false;
+    this.steers.splice(at, 1)[0]?.asking?.abort();
 
     return true;
   }
@@ -574,18 +661,23 @@ export class Session {
         let answered = false;
         let empty = false;
         let finishReason: string | undefined;
-        await chain(
-          this.opts.middleware ?? [],
-          m => m.model,
-          {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
-          async () => {
-            ({calls, answered, empty, finishReason} = await this.modelStep(
-              abort.signal,
-              usage,
-              step,
-            ));
-          },
-        );
+
+        try {
+          await chain(
+            this.opts.middleware ?? [],
+            m => m.model,
+            {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
+            async () => {
+              ({calls, answered, empty, finishReason} = await this.modelStep(
+                abort.signal,
+                usage,
+                step,
+              ));
+            },
+          );
+        } finally {
+          this.writing = false;
+        }
 
         this.checkpoint();
 
@@ -614,6 +706,8 @@ export class Session {
           return finish('completed');
         }
 
+        // Quick replies that came in while the agent was writing show now, before its calls run.
+        this.showReplies();
         await this.watch?.beforeTools();
         await this.runner.runTools(calls, abort.signal, usage, pending);
         await this.watch?.afterTools();
@@ -667,6 +761,8 @@ export class Session {
         abort.signal.aborted ? 'cancelled' : 'interrupted',
       );
 
+      this.keepShownSteers();
+
       this.checkpoint();
 
       return abort.signal.aborted
@@ -674,7 +770,7 @@ export class Session {
         : finish('failed', turnErrorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
-      this.steers.length = 0;
+      for (const steer of this.steers.splice(0)) steer.asking?.abort();
     }
   }
 
@@ -799,7 +895,8 @@ export class Session {
     const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
 
     while (this.steers.length) {
-      const {text, attachments} = this.steers[0]!;
+      const steer = this.steers[0]!;
+      const {text, attachments} = steer;
       this.takingSteer = true;
       let content: Awaited<ReturnType<typeof userContent>> | string;
 
@@ -812,12 +909,23 @@ export class Session {
       }
 
       this.steers.shift();
-      this.emit({
-        type: 'turn.steered',
-        at: Date.now(),
-        text,
-        ...(attachments.length ? {attachments} : {}),
-      });
+      // The agent answers it itself now: a quick reply still on its way would only repeat it.
+      steer.asking?.abort();
+
+      if (steer.shown) {
+        const note = repliedNote(steer.reply);
+        content =
+          typeof content === 'string'
+            ? `${content}${note}`
+            : [...content, {type: 'text', text: note}];
+      } else {
+        this.emit({
+          type: 'turn.steered',
+          at: Date.now(),
+          text,
+          ...(attachments.length ? {attachments} : {}),
+        });
+      }
 
       this.messages.push(
         withTime(
@@ -932,6 +1040,7 @@ export class Session {
         switch (part.type) {
           case 'text-delta':
             written += part.text;
+            this.writing = true;
             this.emit({type: 'assistant.delta', text: part.text});
             break;
           // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
@@ -1064,6 +1173,25 @@ export class Session {
       finishReason,
     };
   }
+}
+
+/** A message the user steered the running turn with, waiting for the agent's next step. */
+interface Steer {
+  text: string;
+  attachments: Attachment[];
+  /** The quick reply being written for it, if any (see `SessionOptions.quickReply`). */
+  asking?: AbortController;
+  /** Its quick reply, once written. */
+  reply?: string;
+  /** It and its reply are in the conversation the user sees, before the agent has read it. */
+  shown?: boolean;
+}
+
+/** Tells the agent what it already said to a message while it was busy, so it carries on rather than repeating it. */
+function repliedNote(reply: string | undefined): string {
+  return reply
+    ? `\n\n<system_reminder>You were busy when this came in, so it was answered at once on your behalf: "${reply}". The user has read that; don't repeat it. Do what it says you'd do, and fold anything still open into your answer.</system_reminder>`
+    : '';
 }
 
 /** Why a turn failed when the model kept ending its reply with nothing in it. */

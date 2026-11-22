@@ -28,6 +28,8 @@ export type Grouped =
       /** How many turns come after this one, to find it where turns are counted differently. */
       turnsAfter: number;
       items: Grouped[];
+      /** A bot's turn: its work sits under the answer, out of sight until asked for (see `bot-turns.ts`). */
+      bot?: true;
     }
   | {kind: 'activity'; id: string; items: ActivityItem[]}
   /**
@@ -41,6 +43,8 @@ export type Grouped =
       id: string;
       items: {approval: ApprovalItem; call?: ToolItem}[];
     }
+  /** In a bot's conversation: another bot it handed work to, shown as who it asked (see `bot-turns.ts`). */
+  | {kind: 'asked-bot'; id: string; call: ToolItem; answered?: true}
   /** A change to Rokura the agent proposed, with the tool call applying it. */
   | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
@@ -109,13 +113,14 @@ export interface GroupCache {
 export function groupItemsCached(
   items: Item[],
   cache: {current: GroupCache | null},
+  group: (items: Item[], finishedBefore?: number) => Grouped[] = groupItems,
 ): Grouped[] {
   const start = items.findLastIndex(startsTurn);
 
   if (start <= 0) {
     cache.current = null;
 
-    return groupItems(items);
+    return group(items);
   }
 
   const prev = cache.current;
@@ -128,7 +133,7 @@ export function groupItemsCached(
     cache.current = {
       prefix,
       // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
-      grouped: groupItems(prefix).map(g =>
+      grouped: group(prefix).map(g =>
         g.kind === 'worked' ? {...g, turnsAfter: g.turnsAfter + 1} : g,
       ),
       finished: prefix.filter(i => i.kind === 'turn-end').length,
@@ -137,7 +142,7 @@ export function groupItemsCached(
 
   const c = cache.current!;
 
-  return [...c.grouped, ...groupItems(items.slice(start), c.finished)];
+  return [...c.grouped, ...group(items.slice(start), c.finished)];
 }
 
 function foldTurn(
@@ -184,7 +189,7 @@ function foldTurn(
  * What a finished turn leaves out of its "Worked for…" block: previews it showed, and threads it started or moved into
  * another checkout, each with the tool call applying it. One that was declined or failed folds like any other work.
  */
-function keptInView(items: Item[]): Set<Item> {
+export function keptInView(items: Item[]): Set<Item> {
   const calls = new Map(
     items.flatMap(i => (i.kind === 'tool' ? [[i.id, i] as const] : [])),
   );
@@ -227,7 +232,7 @@ export function formatDuration(ms: number): string {
  * Folds runs of tool calls (and already-answered approvals) into one collapsible line; pending approvals stay
  * prominent, and proposals stay as cards that stand in for their tool call.
  */
-function groupActivity(items: Item[]): Grouped[] {
+export function groupActivity(items: Item[]): Grouped[] {
   // Calls drawn by their approval's card instead of a tool row.
   const proposalCalls = new Set(
     items.flatMap(i =>

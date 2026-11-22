@@ -61,6 +61,11 @@ export function eventsTranscript(events: readonly CoreEvent[]): string {
       case 'turn.steered':
         lines.push(`[turn ${turn}] User (redirected): ${event.text.trim()}`);
         break;
+      case 'turn.replied':
+        lines.push(
+          `[turn ${turn}] Assistant (quick reply): ${event.text.trim()}`,
+        );
+        break;
       case 'assistant.delta':
         assistant = (assistant + event.text).slice(-1500);
         break;

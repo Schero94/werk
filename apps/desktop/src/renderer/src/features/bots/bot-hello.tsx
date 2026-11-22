@@ -5,9 +5,7 @@ import type {ReactNode} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {PixelDither} from '@/features/home/home';
-import {McpLogo} from '@/features/mcp/mcp-icons';
 import {ProjectGlyph} from '@/features/projects/project-icon';
-import {POLICIES} from '@/features/settings';
 
 /** The job's first line, for places with room for one. */
 function jobLine(bot: Bot): string {
@@ -91,29 +89,6 @@ export function BotHello({
       </div>
       {composer}
     </div>
-  );
-}
-
-/** Under the box in a bot's conversation: who the message goes to and what it works with, in place of folders and branches. */
-export function BotLine({bot}: {bot: Bot}) {
-  const policy = POLICIES.find(p => p.value === bot.policy);
-
-  return (
-    <span className="inline-flex min-w-0 items-center gap-[5px]">
-      <ProjectGlyph icon={bot.icon} size={11} />
-      <span className="truncate">{bot.name}</span>
-      {bot.mcpServers.length > 0 && (
-        <span
-          className="inline-flex items-center gap-1 pl-2"
-          title={`Uses ${bot.mcpServers.join(', ')}`}
-        >
-          {bot.mcpServers.slice(0, 5).map(s => (
-            <McpLogo key={s} server={s} size={11} />
-          ))}
-        </span>
-      )}
-      {policy && <span className="pl-2 dark:opacity-70">{policy.label}</span>}
-    </span>
   );
 }
 

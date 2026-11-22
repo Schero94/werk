@@ -260,8 +260,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ...(intent ? {intent} : {}),
       });
 
-      // What a message sent mid-turn does is the user's choice; plain queueing is the add above.
-      const mode = settings.messageWhileRunning;
+      // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
+      // a chat: what's sent goes to the bot at once, which answers it while it works.
+      const mode = ctx.bots.ofThread(threadId)
+        ? 'steer'
+        : settings.messageWhileRunning;
+
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
       else if (id && mode === 'interrupt') ctx.queue.sendNow(threadId, id);
     },

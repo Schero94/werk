@@ -1,10 +1,18 @@
 import {mkdirSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
 
+import {
+  type SessionOptions,
+  summarizeWork,
+  writeQuickReply,
+} from '@n8n-loop/core';
+import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+
 import type {AppContext} from '../app-context';
+import {smallModel} from '../bots/bot-gate';
 import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
-import {threadOwnSettings} from '../threads/thread-defaults';
+import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
 export const botFolder = (dataDir: string, botId: string) =>
@@ -36,7 +44,12 @@ export function composeBots(ctx: AppContext): Bots {
         ...(input.icon && {icon: input.icon}),
       });
 
-      const model = settings.modelFor(null);
+      // Bots answer quick questions, so they start on the subagent model when there is one, not the big default.
+      const model =
+        settings.model(input.model) ??
+        settings.subagentModel ??
+        settings.modelFor(null);
+
       const thread = store.createThread(
         project.id,
         name,
@@ -57,6 +70,7 @@ export function composeBots(ctx: AppContext): Bots {
         projectId: project.id,
         threadId: thread.id,
         ...(project.icon && {icon: project.icon}),
+        ...(model && {model: model.id}),
       };
     },
     syncPlace: bot => {
@@ -82,11 +96,19 @@ export function composeBots(ctx: AppContext): Bots {
         });
       }
 
-      if (store.thread(bot.threadId)) {
+      const thread = store.thread(bot.threadId);
+
+      if (thread) {
+        // A model picked in its settings that's still enabled; a switch brings that model's own effort and context.
+        const model = settings.model(bot.model);
+        const switched =
+          model && settings.modelFor(thread.modelId)?.id !== model.id;
+
         store.updateThread(bot.threadId, {
           title: bot.name,
           policy: bot.policy,
           mcpServers: bot.mcpServers,
+          ...(switched && {modelId: model.id, ...modelOwnSettings(model)}),
         });
 
         // Its apps and job are read when the session is built: rebuilt, they apply from its next message.
@@ -117,8 +139,53 @@ export function composeBots(ctx: AppContext): Bots {
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     events: threadId => ctx.threads.peekEvents(threadId),
+    thread: threadId => {
+      const t = store.thread(threadId);
+
+      return (
+        t && {title: t.title, ...(t.startedBy && {startedBy: t.startedBy})}
+      );
+    },
     changed: () => ctx.events.push('botsChanged', null),
+    describeWork: async (message, signal) => {
+      const small = smallModel(ctx);
+
+      return small
+        ? summarizeWork({
+            model: small.model,
+            providerOptions: small.providerOptions,
+            message,
+            abortSignal: signal,
+          })
+        : null;
+    },
   });
+}
+
+/**
+ * A bot's chat answers a message sent while the bot works at once, from what's been said, rather than when its current
+ * step ends; the bot is told what was said when it reads the message. Other threads, its task threads included, don't.
+ */
+export function botQuickReply(
+  ctx: Pick<AppContext, 'settings' | 'catalog' | 'bots'>,
+  threadId: string,
+): SessionOptions['quickReply'] {
+  if (!ctx.bots.ofThread(threadId)) return undefined;
+
+  return async ({history, message, signal}) => {
+    const small = smallModel(ctx);
+
+    return small
+      ? writeQuickReply({
+          model: small.model,
+          providerOptions: small.providerOptions,
+          history,
+          message: stripHandoff(message),
+          working: ctx.bots.statusOf(threadId),
+          abortSignal: signal,
+        })
+      : null;
+  };
 }
 
 /** Apps that are on and signed in: one that's off or failing would leave a bot without it. */

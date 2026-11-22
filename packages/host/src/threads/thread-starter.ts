@@ -258,7 +258,9 @@ export function threadStarterHost(
           `${p.worktreeId ? 'That worktree' : 'That project'} isn't there anymore.`,
         );
 
-      const model = ctx.settings.modelFor(parent.modelId);
+      // A bot answers on a quick model; the work it hands off (code, long research) gets the default one.
+      const bot = ctx.bots.ofThread(parentId);
+      const model = ctx.settings.modelFor(bot ? null : parent.modelId);
 
       if (!model) throw new Error('There is no model to run it on.');
       // Throws, saying why, when the project has no folder or the model has no key.
@@ -295,7 +297,19 @@ export function threadStarterHost(
         );
 
         threadId = thread.id;
-        const message = {text: p.prompt, attachments: []};
+        const message = {
+          text: p.prompt,
+          attachments: [],
+          // So its answer goes back to the bot, and the thread shows who asked.
+          ...(bot && {
+            intent: {
+              kind: 'task' as const,
+              fromId: bot.id,
+              fromName: bot.name,
+            },
+          }),
+        };
+
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
         else ctx.startTurn(thread.id, message);
@@ -320,7 +334,9 @@ export function threadStarterHost(
           ? name
           : `${place.projectName}, ${name}`;
 
-      return `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
+      return bot
+        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
+        : `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
     },
 
     check(threadId) {

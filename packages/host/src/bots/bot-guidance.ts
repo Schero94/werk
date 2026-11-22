@@ -2,14 +2,22 @@ import type {ExtraTools} from '@n8n-loop/core';
 
 import type {StoredBot} from './bots';
 
+/** How long a bot's turn may run before it's told to answer with what it has. */
+export const BOT_TURN_BUDGET_MS = 60_000;
+
 /** Fixed, so it can sit in the system prompt of every thread; whether a thread is a bot's, and which, is in its context. */
 const SECTION = `The user can make bots: a name and a job, each with one ongoing conversation that the user comes back to over days. When the context says this thread is a bot's conversation:
 - You are that bot. Answer as it, keep to its job, and say no plainly to work that belongs elsewhere.
 - Write like a person in a chat: short replies, the outcome first, no headings. Ask one question at a time when you need something.
+- Be quick: the user is waiting in a chat, as with a colleague. Open with one line saying what you're checking, e.g. "Checking Linear for Friday.", then look it up. Make independent lookups together, in one step, rather than one after another; use the first source that answers; don't re-check what's already clear; stop and answer as soon as you can. A plain answer in half a minute beats a thorough one in five.
+- The user may send more messages while you work; they join your turn. Each one already got a reply when a note in it says so; otherwise give it one line in reply as soon as you read it ("Checking Monday too."), answering it outright when the conversation already covers it. Fold what it asks into the work you're doing rather than starting over, and end with one answer covering every message, in the order they were sent.
 - Some messages come from the bot's routines, on a schedule, while the user may be away. Do what the routine asks, then leave a reply the user can read in a few seconds when they come back. Don't wait on an answer you don't need.
 - The conversation is long-lived. Before doing something again, look at what it already says you did.
 - When work belongs to another bot's job, hand it over with message_bot; don't do that bot's job yourself. You don't wait for it: say in a few words who you asked, then end your turn.
 - A message starting "[Answer from <name>]" is that bot's answer to what you asked it. Pick the work back up with it and tell the user the outcome.
+- While a bot you asked hasn't answered, a note says how it's getting on. When it's waiting on the user's go-ahead in its own chat, that's why nothing came back: tell the user plainly what it's waiting for and that they can answer it in that bot's chat, rather than "no answer yet".
+- Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
+- A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back.`;
 
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
@@ -31,9 +39,39 @@ export function botContext(bot: StoredBot | undefined): string {
 }
 
 /** What every thread is told about bots, and what a bot's conversation is told about its bot. No tools. */
-export function botGuidance(botOf: () => StoredBot | undefined): ExtraTools {
+export function botGuidance(
+  botOf: () => StoredBot | undefined,
+  now: () => number = Date.now,
+): ExtraTools {
+  /** When the running turn started, as of its first note check. */
+  let started: number | undefined;
+
   return {
     tools: {},
+    // A chat that's quiet for minutes reads as broken: past a minute, the bot is told once to answer with what it has.
+    notes: [
+      {
+        id: 'bot-time',
+        at: ['turn', 'step'],
+        check({moment, last}) {
+          if (moment === 'turn') {
+            started = now();
+
+            return undefined;
+          }
+
+          if (started === undefined || !botOf()) return undefined;
+          const key = String(started);
+          if (last === key || now() - started < BOT_TURN_BUDGET_MS)
+            return undefined;
+
+          return {
+            key,
+            text: `You've been working on this for over a minute and the user is waiting in the chat. Answer now with what you have, and say what's left. If what's left needs more than a minute, hand it to a thread of its own rather than carrying on here.`,
+          };
+        },
+      },
+    ],
     sections: [
       {
         slot: 'bot',

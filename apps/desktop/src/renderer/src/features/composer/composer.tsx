@@ -137,9 +137,12 @@ export function Composer({
   whileRunning = 'steer',
   skills,
   placeholder = 'Describe a task…',
+  sameHint = false,
 }: {
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
   placeholder?: string;
+  /** Keep that hint while the agent works too, as a chat does, instead of saying what sending would do to the run. */
+  sameHint?: boolean;
   /** What a message sent while the agent works does, so the hints say so. */
   whileRunning?: MessageWhileRunning;
   /** Skills offered when the user types `/`. */
@@ -284,11 +287,13 @@ export function Composer({
           placeholder={
             disabled
               ? 'Starting the agent…'
-              : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                : queueing
-                  ? mode.placeholder
-                  : placeholder
+              : sameHint
+                ? placeholder
+                : queueing && awaiting
+                  ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                  : queueing
+                    ? mode.placeholder
+                    : placeholder
           }
           onChange={onInputChange}
           onSubmit={submit}

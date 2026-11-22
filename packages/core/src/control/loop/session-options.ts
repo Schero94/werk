@@ -74,6 +74,16 @@ export interface SessionOptions {
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
   /**
+   * Answers a message the user steers the running turn with at once, as a chat does, rather than when the agent's
+   * current step ends: a quick model's few lines from the conversation so far, or null to say nothing. The reply shows
+   * as the agent's own (`turn.replied`), and the agent is told what it said when it reads the message. Bots' chats only.
+   */
+  quickReply?: (input: {
+    history: readonly ModelMessage[];
+    message: string;
+    signal: AbortSignal;
+  }) => Promise<string | null>;
+  /**
    * Tell the agent which files changed between its turns, and during a turn between its steps, which the user or
    * another program did. On by default for sessions with extra tools (the main agent's), off for subagents.
    * `intervalMs` is the least time between checks during a turn.

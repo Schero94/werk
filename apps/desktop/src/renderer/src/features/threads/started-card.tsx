@@ -164,7 +164,14 @@ function projectOf(p: ThreadProposal): string | undefined {
  * following the thread live from the sidebar's threads. The project is named once in the header when they share one,
  * else on each row.
  */
-export function StartedThreadsCard({started}: {started: readonly Started[]}) {
+export function StartedThreadsCard({
+  started,
+  chat,
+}: {
+  started: readonly Started[];
+  /** In a bot's conversation: each thread a small card among its bubbles, "Messaged <title>", not a run card. */
+  chat?: boolean;
+}) {
   const threads = useContext(ThreadsContext);
   const rows = started.map(s => {
     const thread = threads.find(t => t.id === s.proposal.threadId);
@@ -183,6 +190,21 @@ export function StartedThreadsCard({started}: {started: readonly Started[]}) {
 
     return [rows.length === 1 ? word : `${n} ${word}`];
   }).join(', ');
+
+  if (chat)
+    return (
+      <>
+        {rows.map(r => (
+          <MessagedRow
+            key={r.proposal.threadId}
+            proposal={r.proposal}
+            thread={r.thread}
+            state={r.state}
+            starting={r.starting}
+          />
+        ))}
+      </>
+    );
 
   const projects = new Set(rows.map(r => projectOf(r.proposal)));
   const shared = projects.size === 1 ? [...projects][0] : undefined;
@@ -293,6 +315,65 @@ function StartedRow({
         <ChevronRightIcon
           size={14}
           className="mt-[3px] shrink-0 text-muted-ink transition-colors duration-(--duration-fast) group-hover:text-ink"
+        />
+      )}
+    </button>
+  );
+}
+
+/** A thread a bot handed work to, among its bubbles: who it messaged and how that's going. A click opens it. */
+function MessagedRow({
+  proposal,
+  thread,
+  state,
+  starting,
+}: {
+  proposal: ThreadProposal;
+  thread: ThreadSummary | undefined;
+  state: RunState;
+  starting?: boolean;
+}) {
+  const how = starting
+    ? 'Starting'
+    : state === 'running'
+      ? 'Working on it'
+      : state === 'waiting'
+        ? 'Needs approval'
+        : state === 'stopped'
+          ? 'Interrupted'
+          : 'Done';
+
+  return (
+    <button
+      type="button"
+      disabled={starting || !thread}
+      onClick={() => void host.openThread(proposal.threadId)}
+      className="group flex max-w-[80%] min-w-0 cursor-pointer items-center gap-2.5 self-start rounded-[20px] rounded-bl-[6px] border border-hairline px-3.5 py-2 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover disabled:cursor-default disabled:hover:bg-transparent"
+    >
+      <MessageSquareIcon size={14} className="shrink-0 text-muted-ink" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate type-small text-ink">
+          <span className="text-muted-ink">Messaged </span>
+          {thread?.title ?? proposal.title}
+        </span>
+        <span
+          className={cn(
+            'type-caption',
+            state === 'waiting'
+              ? 'text-ink'
+              : state === 'stopped'
+                ? 'text-warning-ink'
+                : 'text-muted-soft',
+            (starting || state === 'running') && 'animate-thinking',
+          )}
+        >
+          {how}
+        </span>
+      </span>
+      {thread && !starting && (
+        <ChevronRightIcon
+          size={14}
+          className="shrink-0 text-muted-ink transition-colors duration-(--duration-fast) group-hover:text-ink"
         />
       )}
     </button>
