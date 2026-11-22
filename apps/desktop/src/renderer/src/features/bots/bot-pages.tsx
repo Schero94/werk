@@ -1,5 +1,4 @@
 import type {Bot, BotInput, BotsView} from '@n8n-loop/protocol/host-api/bots';
-import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -11,18 +10,14 @@ import {BotEditPage} from './bot-edit-page';
 export function BotPages({
   page,
   view,
-  workspace,
   onLeave,
   onOpenBot,
-  onOpenThread,
 }: {
   page: {page: 'bot'; id: string | null; draft?: BotInput};
   view: BotsView | null;
-  workspace: Workspace;
   /** Leaves the page for a bot's conversation, never the one `gone` names (just deleted). */
   onLeave: (gone?: string) => void;
   onOpenBot: (bot: Bot) => void;
-  onOpenThread: (id: string) => void;
 }) {
   const existing = page.id ? view?.bots.find(b => b.id === page.id) : undefined;
 
@@ -34,8 +29,7 @@ export function BotPages({
       key={page.id ?? `new:${page.draft?.name ?? ''}`}
       existing={existing}
       start={page.draft}
-      threads={workspace.threads}
-      onOpenThread={onOpenThread}
+      taken={(view?.bots ?? []).filter(b => b.id !== page.id).map(b => b.face)}
       // A bot's settings go back to its conversation.
       onCancel={() => (existing ? onOpenBot(existing) : onLeave())}
       onSave={async input => {

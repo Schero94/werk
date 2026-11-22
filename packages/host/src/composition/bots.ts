@@ -222,7 +222,7 @@ export function moveOldAutomations(ctx: AppContext): void {
       },
       enabledApps: () => usableApps(ctx),
       botFolder: id => botFolder(env.dataDir, id),
-      saveBot: (input, earlier) => ctx.bots.save(null, input, earlier),
+      saveBot: input => ctx.bots.save(null, input),
       now: () => Date.now(),
     });
 

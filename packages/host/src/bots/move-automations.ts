@@ -2,13 +2,7 @@ import {copyFileSync, existsSync, mkdirSync, renameSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
 import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import type {
-  Bot,
-  BotAccess,
-  BotEarlierRun,
-  BotInput,
-  EarlierRunOutcome,
-} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotAccess, BotInput} from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 
 import {writeFileAtomic} from '../stores/durable-file';
@@ -31,18 +25,8 @@ export interface OldAutomation {
   enabled: boolean;
 }
 
-/** A run of an old automation, as `automations.json` kept it. */
-export interface OldAutomationRun {
-  automationId: string;
-  threadId: string | null;
-  startedAt: number;
-  outcome: EarlierRunOutcome | null;
-  summary: string | null;
-}
-
 interface OldFile {
   automations?: OldAutomation[];
-  runs?: OldAutomationRun[];
 }
 
 /** What an automation's policy meant for its apps, now that a bot's apps have limits of their own. */
@@ -90,26 +74,6 @@ export function botFromAutomation(
   };
 }
 
-/** At most this many of an automation's runs go with it; it kept no more than that anyway. */
-const KEEP_EARLIER = 50;
-
-/** An automation's runs that had a thread, newest first, as its bot keeps them. */
-export function earlierRuns(
-  automationId: string,
-  runs: readonly OldAutomationRun[],
-): BotEarlierRun[] {
-  return runs
-    .filter(r => r.automationId === automationId && r.threadId)
-    .toSorted((a, b) => b.startedAt - a.startedAt)
-    .slice(0, KEEP_EARLIER)
-    .map(r => ({
-      threadId: r.threadId!,
-      startedAt: r.startedAt,
-      outcome: r.outcome,
-      summary: r.summary ?? null,
-    }));
-}
-
 export interface MoveDeps {
   dataDir: string;
   /** The automation's project, with its folders on this machine; undefined when it's gone. */
@@ -117,7 +81,7 @@ export interface MoveDeps {
   enabledApps(): readonly string[];
   /** A bot's own folder. */
   botFolder(botId: string): string;
-  saveBot(input: BotInput, earlier: BotEarlierRun[]): Bot;
+  saveBot(input: BotInput): Bot;
   now(): number;
 }
 
@@ -150,7 +114,6 @@ export function moveAutomationsToBots(deps: MoveDeps): Bot[] {
   // Left where it is, so a file mid-write by another copy of the app isn't moved aside before it was read.
   if (broken) return [];
 
-  const runs = data.runs ?? [];
   const made: Bot[] = [];
   const left: OldAutomation[] = [];
 
@@ -160,7 +123,6 @@ export function moveAutomationsToBots(deps: MoveDeps): Bot[] {
     try {
       bot = deps.saveBot(
         botFromAutomation(a, deps.projectOf(a.projectId), deps.enabledApps()),
-        earlierRuns(a.id, runs),
       );
     } catch (err) {
       console.error(`[bots] couldn't move automation "${a.name}":`, err);
@@ -180,7 +142,7 @@ export function moveAutomationsToBots(deps: MoveDeps): Bot[] {
   renameSync(file, join(deps.dataDir, `automations.moved-${deps.now()}.json`));
 
   if (left.length)
-    writeFileAtomic(file, JSON.stringify({automations: left, runs}, null, 2));
+    writeFileAtomic(file, JSON.stringify({automations: left}, null, 2));
 
   return made;
 }

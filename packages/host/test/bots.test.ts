@@ -12,11 +12,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
-import type {
-  Bot,
-  BotEarlierRun,
-  BotInput,
-} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
 
 import {botActivity} from '../src/bots/bot-activity.ts';
 import {botGate} from '../src/bots/bot-gate.ts';
@@ -146,38 +142,17 @@ const automation = {
   attachments: [{id: 'f1.md', name: 'how.md'}],
 } as const satisfies OldAutomation;
 
-test('at launch, saved automations become bots with their routine, folders, apps and runs; the old file is set aside', () => {
+test('at launch, saved automations become bots with their routine, folders and apps; the old file is set aside', () => {
   const dir = mkdtempSync(join(tmpdir(), 'move-'));
   const file = join(dir, 'automations.json');
   mkdirSync(join(dir, 'automations', 'a1'), {recursive: true});
   writeFileSync(join(dir, 'automations', 'a1', 'f1.md'), 'hi!');
   const saved: BotInput[] = [];
-  const earlier: BotEarlierRun[][] = [];
-  const run = (
-    id: string,
-    automationId: string,
-    startedAt: number,
-    threadId: string | null,
-  ) => ({
-    id,
-    automationId,
-    threadId,
-    startedAt,
-    finishedAt: startedAt + 1,
-    outcome: 'done',
-    summary: `run ${id}`,
-  });
 
   writeFileSync(
     file,
     JSON.stringify({
       automations: [automation, {...automation, id: 'a2', name: 'Other'}],
-      runs: [
-        run('r1', 'a1', 1, 't1'),
-        run('r2', 'a1', 2, 't2'),
-        run('r3', 'a1', 3, null),
-        run('r4', 'a2', 4, 't4'),
-      ],
     }),
   );
 
@@ -186,10 +161,9 @@ test('at launch, saved automations become bots with their routine, folders, apps
     projectOf: () => ({name: 'api', folders: ['/code/api']}),
     enabledApps: () => ['sentry', 'linear'],
     botFolder: (id: string) => join(dir, 'bots', id),
-    saveBot: (input: BotInput, runs: BotEarlierRun[]) => {
+    saveBot: (input: BotInput) => {
       if (input.name === 'Other') throw new Error('disk full');
       saved.push(input);
-      earlier.push(runs);
 
       return {
         ...input,
@@ -236,12 +210,6 @@ test('at launch, saved automations become bots with their routine, folders, apps
   );
 
   assert.deepEqual(
-    earlier[0]!.map(r => r.threadId),
-    ['t2', 't1'],
-    'its own runs that had a thread go with it, newest first',
-  );
-
-  assert.deepEqual(
     JSON.parse(readFileSync(file, 'utf8')).automations.map(
       (a: OldAutomation) => a.id,
     ),
@@ -251,26 +219,6 @@ test('at launch, saved automations become bots with their routine, folders, apps
 
   rmSync(file);
   assert.deepEqual(moveAutomationsToBots(deps), [], 'no file: nothing to do');
-});
-
-test('a bot keeps the runs it took over through later edits', () => {
-  const {bots} = makeBots({t: NINE});
-  const runs = [
-    {threadId: 't1', startedAt: 1, outcome: 'done', summary: 'ok'},
-  ] as const;
-
-  const bot = bots.save(null, input, [...runs]);
-  assert.deepEqual(bot.earlierRuns, runs);
-  assert.deepEqual(
-    bots.save(bot.id, {...input, name: 'Renamed'}).earlierRuns,
-    runs,
-  );
-
-  assert.equal(
-    bots.save(null, input).earlierRuns,
-    undefined,
-    'a new bot has none',
-  );
 });
 
 test('a read-only automation becomes a bot that only reads its apps', () => {

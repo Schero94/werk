@@ -4,7 +4,6 @@ import {join} from 'node:path';
 import type {CoreEvent, PermissionRule} from '@n8n-loop/protocol';
 import {
   type Bot,
-  type BotEarlierRun,
   type BotInput,
   type BotRoutine,
   type BotsView,
@@ -251,8 +250,7 @@ export class Bots {
     return this.read().bots.find(b => b.projectId === projectId);
   }
 
-  /** `earlierRuns` only when a bot takes over an automation; an edit keeps the ones it has. */
-  save(id: string | null, input: BotInput, earlierRuns?: BotEarlierRun[]): Bot {
+  save(id: string | null, input: BotInput): Bot {
     const now = this.now();
     const old = id ? this.read().bots.find(b => b.id === id) : undefined;
     if (id && !old) throw new Error('Bot not found.');
@@ -291,9 +289,6 @@ export class Bots {
       projectId: place.projectId,
       threadId: place.threadId,
       routines,
-      ...((earlierRuns ?? old?.earlierRuns)?.length && {
-        earlierRuns: earlierRuns ?? old?.earlierRuns,
-      }),
       createdAt: old?.createdAt ?? now,
       updatedAt: now,
     };

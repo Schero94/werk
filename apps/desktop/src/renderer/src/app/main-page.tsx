@@ -236,10 +236,8 @@ export function MainPage(props: Props): ReactNode {
             <HubPages
               hub={props.hub}
               onLeave={nav.leaveBotPage}
-              workspace={workspace}
               bots={props.bots}
               onOpenBot={nav.openBot}
-              onOpenThread={nav.openThread}
             />
           </McpIconsContext.Provider>
         )

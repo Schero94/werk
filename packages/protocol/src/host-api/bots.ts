@@ -95,30 +95,8 @@ export interface Bot extends Omit<BotInput, 'icon' | 'routines'> {
   threadId: string;
   icon?: ProjectIcon;
   routines: BotRoutine[];
-  /** For a bot that took over an automation: that automation's runs, newest first, each still a thread of its own. */
-  earlierRuns?: BotEarlierRun[];
   createdAt: number;
   updatedAt: number;
-}
-
-/**
- * How a run of an old automation ended. `interrupted`: the app closed while it ran. `skipped`: it was due while the
- * last run was still going.
- */
-export type EarlierRunOutcome =
-  | 'done'
-  | 'failed'
-  | 'stopped'
-  | 'interrupted'
-  | 'skipped';
-
-/** A run of the automation a bot took over, kept so its history isn't lost in the move. */
-export interface BotEarlierRun {
-  threadId: string;
-  startedAt: number;
-  /** Null when it was still going at the move. */
-  outcome: EarlierRunOutcome | null;
-  summary: string | null;
 }
 
 /** One thing a bot did or tried, from its conversation. */

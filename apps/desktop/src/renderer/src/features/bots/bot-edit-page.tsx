@@ -3,17 +3,15 @@ import {
   describeRule,
   type PermissionRule,
 } from '@n8n-loop/protocol';
-import type {
-  Bot,
-  BotAccess,
-  BotInput,
-  BotRoutineInput,
+import {
+  type Bot,
+  type BotAccess,
+  type BotFace,
+  type BotInput,
+  type BotRoutineInput,
+  randomBotFace,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
-import type {
-  ProjectIcon,
-  ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
 import {Trash2Icon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -21,11 +19,9 @@ import {PlusIcon} from '@/components/icons';
 import {Page, PageActions, PageBody} from '@/components/page';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
@@ -33,12 +29,11 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
 import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
-import {ProjectIconPicker} from '@/features/projects/project-icon';
 import {POLICIES} from '@/features/settings/policies';
 import {useSettings} from '@/features/settings/use-settings';
 
 import {BotActivityList} from './bot-activity';
-import {BotEarlierRuns} from './bot-earlier-runs';
+import {BotFacePicker} from './bot-face';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -102,7 +97,7 @@ function withFreq(s: Schedule, freq: Freq): Schedule {
 interface Draft {
   name: string;
   job: string;
-  icon: ProjectIcon | null;
+  face: BotFace;
   mcpServers: string[];
   access: Record<string, BotAccess>;
   rules: PermissionRule[];
@@ -113,12 +108,17 @@ interface Draft {
   routines: BotRoutineInput[];
 }
 
-function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
+/** `taken`: the other bots' faces, so a new bot starts on a colour they use least. */
+function toDraft(
+  bot: Bot | undefined,
+  taken: readonly (BotFace | undefined)[],
+  start?: BotInput,
+): Draft {
   if (!bot && start)
     return {
       name: start.name,
       job: start.job,
-      icon: null,
+      face: start.face ?? randomBotFace(taken),
       mcpServers: start.mcpServers,
       access: start.access ?? {},
       rules: start.rules ?? [],
@@ -131,7 +131,7 @@ function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
     return {
       name: '',
       job: '',
-      icon: null,
+      face: randomBotFace(taken),
       mcpServers: [],
       access: {},
       rules: [],
@@ -144,7 +144,7 @@ function toDraft(bot: Bot | undefined, start?: BotInput): Draft {
   return {
     name: bot.name,
     job: bot.job,
-    icon: bot.icon ?? null,
+    face: bot.face ?? randomBotFace(taken),
     mcpServers: bot.mcpServers,
     access: bot.access ?? {},
     rules: bot.rules ?? [],
@@ -267,28 +267,26 @@ function AccessPicker({
   );
 }
 
-/** Makes a bot or changes one: its name and icon, its job, the apps it can use, how freely it acts, and its routines. */
+/** Makes a bot or changes one: its name and face, its job, the apps it can use, how freely it acts, and its routines. */
 export function BotEditPage({
   existing,
   start,
   onSave,
   onDelete,
   onCancel,
-  threads,
-  onOpenThread,
+  taken,
 }: {
   /** The bot being changed; undefined for a new one. */
   existing: Bot | undefined;
-  /** Every thread, to open the runs of an automation it took over. */
-  threads: readonly ThreadSummary[];
-  onOpenThread: (id: string) => void;
+  /** The other bots' faces, so a new bot starts on a colour they use least. */
+  taken: readonly (BotFace | undefined)[];
   /** What a new bot starts from: the draft Loop proposed from the user's description. */
   start?: BotInput;
   onSave: (input: BotInput) => Promise<void>;
   onDelete: (bot: Bot) => void;
   onCancel: () => void;
 }) {
-  const [d, setD] = useState(() => toDraft(existing, start));
+  const [d, setD] = useState(() => toDraft(existing, taken, start));
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<Draft>) => setD(prev => ({...prev, ...patch}));
   const {view: mcp, run} = useMcpView();
@@ -314,7 +312,7 @@ export function BotEditPage({
       await onSave({
         name: d.name,
         job: d.job,
-        ...(d.icon ? {icon: d.icon} : {}),
+        face: d.face,
         mcpServers: d.mcpServers.filter(n => servers.some(s => s.name === n)),
         access: Object.fromEntries(
           d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
@@ -331,45 +329,52 @@ export function BotEditPage({
   };
 
   return (
-    <Page wide className="flex min-h-full flex-col pb-0">
-      <PageBody className="flex-1">
+    // Laid out like Settings: each section's title in a rail beside its controls, stacking when the window is narrow.
+    <Page
+      wide
+      className="@container/settings flex min-h-full max-w-[1040px] flex-col px-10 pb-0"
+    >
+      <PageBody className="flex-1 gap-0">
         <SettingsHeader
           onBack={onCancel}
           title={isNew ? 'New bot' : `${existing.name}'s settings`}
           description={
             start && isNew
               ? 'Here is how it would work. Change anything, then add it.'
-              : 'Give it a name and describe its job like you would to a new teammate. It reads this before every message.'
+              : isNew
+                ? 'A teammate with a job of its own, the apps it needs, and things it does on a schedule.'
+                : 'Its job, what it may do, and what it did.'
           }
         />
 
-        <div className="flex items-center gap-2">
-          <ProjectIconPicker value={d.icon} onChange={icon => set({icon})} />
-          <Input
-            value={d.name}
-            onChange={e => set({name: e.target.value})}
-            placeholder="Name, e.g. Mira"
-            className="h-10 flex-1 type-body font-medium"
-            autoFocus={isNew}
-          />
-        </div>
-
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>What's its job?</SettingsGroupTitle>
-          </SettingsGroupHead>
+        <SettingsSection
+          title="Name and job"
+          hint="Describe its job like you would to a new teammate. It reads this before every message."
+        >
+          <div className="flex items-center gap-2">
+            <BotFacePicker value={d.face} onChange={face => set({face})} />
+            <Input
+              value={d.name}
+              onChange={e => set({name: e.target.value})}
+              placeholder="Name, e.g. Mira"
+              aria-label="Name"
+              className="h-10 flex-1 type-body font-medium"
+              autoFocus={isNew}
+            />
+          </div>
           <Textarea
             value={d.job}
             onChange={e => set({job: e.target.value})}
+            aria-label="Its job"
             placeholder="e.g. You're my chief of staff. Keep my calendar sane, draft replies to mail that needs me, and brief me every morning. Keep messages short."
             className="min-h-32"
           />
-        </SettingsGroup>
+        </SettingsSection>
 
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>How it acts</SettingsGroupTitle>
-          </SettingsGroupHead>
+        <SettingsSection
+          title="How it acts"
+          hint="What it may do in its own folder without asking, and the model it answers with."
+        >
           <SettingsCard>
             <SettingsRow
               title="Its files and commands"
@@ -418,38 +423,18 @@ export function BotEditPage({
               </SettingsRow>
             ))}
           </SettingsCard>
-        </SettingsGroup>
+        </SettingsSection>
 
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle className="flex-1">
-              On its own
-            </SettingsGroupTitle>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() =>
-                set({
-                  routines: [
-                    ...d.routines,
-                    {
-                      prompt: '',
-                      schedule: {kind: 'weekdays', time: '08:00'},
-                      enabled: true,
-                    },
-                  ],
-                })
-              }
-            >
-              <PlusIcon size={12} /> Add routine
-            </Button>
-          </SettingsGroupHead>
+        <SettingsSection
+          title="On its own"
+          hint="Routines message the bot on a schedule, and it answers in its conversation. Runs need n8n Loop open."
+        >
           <SettingsCard>
             {d.routines.length === 0 && (
-              <p className="py-4 type-small text-muted-ink">
-                Routines message the bot on a schedule, and it answers in its
-                conversation. Runs need n8n Loop open.
-              </p>
+              <SettingsRow
+                title="No routines yet"
+                description="Add one to have it brief you or check on things by itself."
+              />
             )}
             {d.routines.map((r, i) => (
               <RoutineRow
@@ -466,17 +451,37 @@ export function BotEditPage({
               />
             ))}
           </SettingsCard>
-        </SettingsGroup>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="self-start"
+            onClick={() =>
+              set({
+                routines: [
+                  ...d.routines,
+                  {
+                    prompt: '',
+                    schedule: {kind: 'weekdays', time: '08:00'},
+                    enabled: true,
+                  },
+                ],
+              })
+            }
+          >
+            <PlusIcon size={12} /> Add routine
+          </Button>
+        </SettingsSection>
 
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>Apps it can use</SettingsGroupTitle>
-          </SettingsGroupHead>
+        <SettingsSection
+          title="Apps it can use"
+          hint="The connected apps it may use, and how far it may go in each."
+        >
           <SettingsCard>
             {servers.length === 0 && (
-              <p className="py-4 type-small text-muted-ink">
-                No apps connected yet. Connect them in Settings → MCP servers.
-              </p>
+              <SettingsRow
+                title="No apps connected yet"
+                description="Connect them in Settings → MCP servers."
+              />
             )}
             {servers.map(s => (
               <ServerRow
@@ -514,20 +519,19 @@ export function BotEditPage({
               />
             ))}
           </SettingsCard>
-        </SettingsGroup>
+        </SettingsSection>
 
         {!isNew && (
-          <SettingsGroup>
-            <SettingsGroupHead>
-              <SettingsGroupTitle>Standing answers</SettingsGroupTitle>
-            </SettingsGroupHead>
+          <SettingsSection
+            title="Standing answers"
+            hint={`Actions ${existing.name} may always take, or never, without asking. For ${existing.name} only.`}
+          >
             <SettingsCard>
               {d.rules.length === 0 && (
-                <p className="py-4 type-small text-muted-ink">
-                  When you tick “Always allow” on one of {existing.name}'s
-                  questions, it lands here, for {existing.name} only. Change it
-                  to Never to stop it trying.
-                </p>
+                <SettingsRow
+                  title="None yet"
+                  description={`Tick “Always allow” when ${existing.name} asks to add one.`}
+                />
               )}
               {d.rules.map((r, i) => (
                 <SettingsRow
@@ -567,34 +571,21 @@ export function BotEditPage({
                 </SettingsRow>
               ))}
             </SettingsCard>
-          </SettingsGroup>
+          </SettingsSection>
         )}
 
         {existing && (
-          <SettingsGroup>
-            <SettingsGroupHead>
-              <SettingsGroupTitle>What it did</SettingsGroupTitle>
-            </SettingsGroupHead>
+          <SettingsSection
+            title="What it did"
+            hint="What it did and tried in its conversation, newest first."
+          >
             <BotActivityList bot={existing} />
-          </SettingsGroup>
+          </SettingsSection>
         )}
-
-        {existing?.earlierRuns?.length ? (
-          <SettingsGroup>
-            <SettingsGroupHead>
-              <SettingsGroupTitle>Runs before it was a bot</SettingsGroupTitle>
-            </SettingsGroupHead>
-            <BotEarlierRuns
-              runs={existing.earlierRuns}
-              threads={threads}
-              onOpenThread={onOpenThread}
-            />
-          </SettingsGroup>
-        ) : null}
 
         <PageActions
           data-sticky-footer
-          className="sticky bottom-0 z-10 -mx-6 mt-auto bg-surface px-6 py-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-surface"
+          className="sticky bottom-0 z-10 -mx-10 mt-auto bg-surface px-10 py-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-surface"
         >
           {existing && (
             <Button
