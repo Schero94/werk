@@ -36,6 +36,8 @@ interface LiveThread {
   history: History;
   events: CoreEvent[];
   status: ThreadStatus;
+  /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
+  asking: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
@@ -499,6 +501,7 @@ export class ThreadRegistry {
         history: data.history,
         events: data.events,
         status: 'idle',
+        asking: new Set(),
         stale: false,
         // Loading may have recovered an interrupted turn and saved it, changing the file.
         version: Math.max(version, this.deps.store.threadVersion(id)),
@@ -567,10 +570,17 @@ export class ThreadRegistry {
       return;
     }
 
+    if (event.type === 'approval.request') t.asking.add(event.requestId);
+    else if (event.type === 'approval.resolved')
+      t.asking.delete(event.requestId);
+    else if (event.type === 'turn.finished') t.asking.clear();
+
+    // Still waiting while any card is open, whatever else the turn does meanwhile (a background command's output, a
+    // parallel call finishing, a subagent working).
     const status: ThreadStatus =
       event.type === 'turn.finished'
         ? 'idle'
-        : event.type === 'approval.request'
+        : t.asking.size
           ? 'waiting'
           : 'running';
 

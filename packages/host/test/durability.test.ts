@@ -188,6 +188,84 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   await turn;
 });
 
+test('a thread stays waiting while its card is open, whatever else the turn emits', async () => {
+  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
+  const {askUserTools} = await import('@n8n-loop/core');
+  const store = new WorkspaceStore(null, dir);
+  const project =
+    store.projects[0] ??
+    store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
+
+  const thread = store.createThread(project.id, 'ask');
+  const question = {type: 'confirm', prompt: 'Go on?'};
+  const model = fakeModel([
+    [call('ask_user', {questions: [question]}, 'q1'), finish('tool-calls')],
+    [
+      {type: 'text-start', id: 't'},
+      {type: 'text-end', id: 't'},
+      finish('stop'),
+    ],
+    // Background calls after the turn (e.g. the title) get a plain reply.
+    [finish('stop')],
+    [finish('stop')],
+  ]);
+
+  let asked!: (requestId: string) => void;
+  const request = new Promise<string>(r => {
+    asked = r;
+  });
+
+  const registry = new ThreadRegistry({
+    settings: new SettingsStore(env),
+    store,
+    runtime: () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never,
+    extraTools: async () => ({tools: askUserTools().tools}),
+    onEvent: e => {
+      if (e.type === 'approval.request') asked(e.requestId);
+    },
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+
+  const session = registry.session(thread.id);
+  const turn = session.handle({type: 'session.message', text: 'ask me'});
+  const requestId = await request;
+  assert.equal(registry.status(thread.id), 'waiting');
+
+  // A background command's output arrives while the card is open, as from a dev server started earlier.
+  (
+    registry as unknown as {
+      onSessionEvent(id: string, e: CoreEvent): void;
+    }
+  ).onSessionEvent(thread.id, {
+    type: 'tool.output',
+    callId: 'bg',
+    chunk: 'listening\n',
+    sessionId: thread.id,
+    seq: 999,
+  } as CoreEvent);
+
+  assert.equal(registry.status(thread.id), 'waiting');
+
+  await session.handle({
+    type: 'approval.respond',
+    requestId,
+    decision: 'approve',
+    revised: {kind: 'question', questions: [question], answers: [{yes: true}]},
+  } as never);
+
+  await turn;
+  assert.equal(registry.status(thread.id), 'idle');
+  registry.shutdown();
+});
+
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
   const store = new WorkspaceStore(null, dir);
