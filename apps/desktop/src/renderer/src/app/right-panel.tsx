@@ -45,17 +45,7 @@ export function RightPanel({
   changes: ReactNode;
 }) {
   return (
-    <aside
-      style={{width: size.width}}
-      className="relative flex shrink-0 flex-col border-l border-hairline-soft pt-3 [background:var(--color-canvas)]"
-    >
-      <SidebarResizeHandle
-        edge="left"
-        label="Resize right panel"
-        width={size.width}
-        onWidth={size.setWidth}
-        onResizing={size.setResizing}
-      />
+    <PanelAside size={size}>
       <div
         className={cn(
           'flex min-h-0 flex-1 flex-col',
@@ -72,6 +62,31 @@ export function RightPanel({
       >
         {changes}
       </div>
+    </PanelAside>
+  );
+}
+
+/** The right panel's frame, its left edge dragging to resize it: the files and changes, or a bot's requests. */
+export function PanelAside({
+  size,
+  children,
+}: {
+  size: ReturnType<typeof usePanelWidth>;
+  children: ReactNode;
+}) {
+  return (
+    <aside
+      style={{width: size.width}}
+      className="relative flex shrink-0 flex-col border-l border-hairline-soft pt-3 [background:var(--color-canvas)]"
+    >
+      <SidebarResizeHandle
+        edge="left"
+        label="Resize right panel"
+        width={size.width}
+        onWidth={size.setWidth}
+        onResizing={size.setResizing}
+      />
+      {children}
     </aside>
   );
 }

@@ -10,7 +10,10 @@ import {
   botHandoffTools,
   handoffReply,
   type HandoffDeps,
-  openRequests,
+  botRequests,
+  currentRequests,
+  ENDED_FOR_MS,
+  isOpenRequest,
   openRequestsNote,
   refusalsNote,
   refusedForAnswer,
@@ -35,6 +38,20 @@ function bot(id: string, name: string): StoredBot {
     createdAt: 0,
     updatedAt: 0,
   } as unknown as StoredBot;
+}
+
+/** The requests `me` handed that are still open, by bot and what they wait on. */
+function openRequests(
+  me: StoredBot,
+  bots: StoredBot[],
+  events: (threadId: string) => readonly CoreEvent[],
+) {
+  return botRequests(me, bots, {events})
+    .filter(isOpenRequest)
+    .map(r => ({
+      name: r.toName,
+      ...(r.waitingFor && {waitingFor: r.waitingFor}),
+    }));
 }
 
 const MIRA = bot('a', 'Mira');
@@ -541,9 +558,16 @@ test("a bot learns that a bot it asked is stuck on the user's go-ahead, and on w
     {name: 'Watch'},
   ]);
 
-  const note = openRequestsNote(open)!;
-  assert.match(note, /Scout is waiting on the user's go-ahead.*Google Flights/);
-  assert.match(note, /Watch is still working on it/);
+  const note = openRequestsNote(
+    botRequests(MIRA, [MIRA, SCOUT, WATCH], {events: ev}),
+  )!;
+
+  assert.match(
+    note,
+    /Scout \("Find flights"\) is waiting on the user's go-ahead.*Google Flights/,
+  );
+
+  assert.match(note, /Watch \("Find flights"\) is still working on it/);
 
   // Approved: working again. Answered: no longer open. Another bot's request: not this one's.
   scout.push({
@@ -636,4 +660,133 @@ test("an answer loses the asker's name it opens with, and nothing else", () => {
     withoutAddress('I asked Mira, then left.', 'Mira'),
     'I asked Mira, then left.',
   );
+});
+
+test('every request a bot handed out has a state read from the other conversation: stopped, failed, done, queued', () => {
+  const ask = (seq: number, text: string, at: number) =>
+    ({
+      type: 'turn.started',
+      seq,
+      at,
+      text: `[From Mira] ${text}`,
+      intent: {
+        kind: 'bot',
+        fromId: MIRA.id,
+        fromName: 'Mira',
+        chain: [MIRA.id],
+      },
+    }) as unknown as CoreEvent;
+
+  const end = (status: string) =>
+    ({type: 'turn.finished', status}) as unknown as CoreEvent;
+
+  const scout = [
+    ask(1, 'Fix the totals', 100),
+    end('completed'),
+    ask(3, 'Add MAX_QTY', 200),
+    end('cancelled'),
+    ask(5, 'Run the tests', 300),
+    end('failed'),
+    // The user's own message: not a request.
+    {type: 'turn.started', seq: 7, at: 400, text: 'hi'} as unknown as CoreEvent,
+  ];
+
+  const queued: OutgoingMessage[] = [
+    {
+      text: '[From Mira] Check VAT',
+      attachments: [],
+      intent: {
+        kind: 'bot',
+        fromId: MIRA.id,
+        fromName: 'Mira',
+        chain: [MIRA.id],
+      },
+    },
+    {text: 'From the user', attachments: []},
+  ];
+
+  const all = botRequests(MIRA, [MIRA, SCOUT], {
+    events: id => (id === SCOUT.threadId ? scout : []),
+    queued: id => (id === SCOUT.threadId ? queued : []),
+  });
+
+  assert.deepEqual(
+    all.map(r => [r.text, r.state]),
+    [
+      ['Fix the totals', 'done'],
+      ['Add MAX_QTY', 'stopped'],
+      ['Run the tests', 'failed'],
+      ['Check VAT', 'queued'],
+    ],
+  );
+
+  // Answered ones drop out; ended ones stay a day.
+  assert.deepEqual(
+    currentRequests(all, 1000).map(r => r.state),
+    ['stopped', 'failed', 'queued'],
+  );
+
+  assert.deepEqual(
+    currentRequests(all, 300 + ENDED_FOR_MS).map(r => r.state),
+    ['queued'],
+  );
+
+  // The asking bot learns the stopped one won't answer, and the queued one hasn't started.
+  const note = openRequestsNote(currentRequests(all, 1000))!;
+  assert.match(note, /Scout \("Check VAT"\) hasn't started it yet/);
+  assert.match(
+    note,
+    /stopped before they were answered[^]*Scout \("Add MAX_QTY"\)/,
+  );
+
+  assert.doesNotMatch(note, /Run the tests/);
+});
+
+test('a request cut off and never picked up counts as stopped once other work starts there', () => {
+  const scout = [
+    {
+      type: 'turn.started',
+      seq: 1,
+      at: 1,
+      text: '[From Mira] Fix it',
+      intent: {
+        kind: 'bot',
+        fromId: MIRA.id,
+        fromName: 'Mira',
+        chain: [MIRA.id],
+      },
+    },
+    {type: 'turn.started', seq: 2, at: 2, text: 'something else'},
+  ] as unknown as CoreEvent[];
+
+  assert.deepEqual(
+    botRequests(MIRA, [MIRA, SCOUT], {events: () => scout}).map(r => r.state),
+    ['stopped'],
+  );
+});
+
+test("a working request carries the other bot's status line", () => {
+  const scout = [
+    {
+      type: 'turn.started',
+      seq: 1,
+      at: 1,
+      text: '[From Mira] Fix it',
+      intent: {
+        kind: 'bot',
+        fromId: MIRA.id,
+        fromName: 'Mira',
+        chain: [MIRA.id],
+      },
+    },
+  ] as unknown as CoreEvent[];
+
+  const [r] = botRequests(MIRA, [MIRA, SCOUT], {
+    events: id => (id === SCOUT.threadId ? scout : []),
+    status: id => (id === SCOUT.id ? 'Reading cart.js' : undefined),
+  });
+
+  assert.equal(r?.state, 'working');
+  assert.equal(r?.status, 'Reading cart.js');
+  assert.equal(r?.id, `${SCOUT.id}:1`);
 });

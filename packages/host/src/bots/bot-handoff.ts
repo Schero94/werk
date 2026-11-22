@@ -1,9 +1,17 @@
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
-import type {CoreEvent, MessageIntent, PendingAction} from '@n8n-loop/protocol';
+import type {
+  CoreEvent,
+  MessageIntent,
+  PendingAction,
+  TurnStatus,
+} from '@n8n-loop/protocol';
 import {
+  type BotRequest,
+  type BotRequestState,
   MESSAGE_BOT,
   handoffText,
   replyText,
+  stripHandoff,
   taskReplyText,
 } from '@n8n-loop/protocol/host-api/bots';
 import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
@@ -26,6 +34,9 @@ export interface HandoffDeps {
   events(threadId: string): readonly CoreEvent[];
   /** Sends the message as the conversation's next turn: at once when it's idle, after its current turn when not. */
   send(threadId: string, message: OutgoingMessage): void;
+  /** Messages waiting to go into a conversation once its current turn ends. */
+  queued?(threadId: string): readonly OutgoingMessage[];
+  now?(): number;
 }
 
 const Input = z.object({
@@ -118,10 +129,25 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
         check({last}) {
           const me = deps.self();
           if (!me) return undefined;
-          const open = openRequests(me, deps.bots(), deps.events);
-          const text = openRequestsNote(open);
-          // Told again only when something changed: a new request, or one now waiting on a different card.
-          const key = JSON.stringify(open);
+          const requests = currentRequests(
+            botRequests(me, deps.bots(), {
+              events: deps.events,
+              ...(deps.queued && {queued: deps.queued}),
+            }),
+            deps.now?.() ?? Date.now(),
+          );
+
+          const text = openRequestsNote(requests);
+          // Told again only when something changed: a new request, one now waiting on a different card, or one ended.
+          // Not on the live status line, which changes as the other bot works.
+          const key = JSON.stringify(
+            requests.map(({id, state, waitingFor}) => ({
+              id,
+              state,
+              waitingFor,
+            })),
+          );
+
           if (!text || key === last) return undefined;
 
           return {key, text};
@@ -272,70 +298,174 @@ function cardAsks(action: PendingAction): string {
   }
 }
 
-export interface OpenRequest {
-  /** The bot asked. */
-  name: string;
-  /** What the card it's waiting on asks the user, when it's waiting on one. */
-  waitingFor?: string;
+/** How a request's last turn ending leaves it: answered, stopped by the user or a restart, or failed. */
+function endedState(status: TurnStatus): BotRequestState {
+  if (status === 'completed') return 'done';
+  if (status === 'cancelled' || status === 'interrupted') return 'stopped';
+
+  return 'failed';
+}
+
+/** How long a request that ended without an answer stays listed: the user may still want to know it didn't happen. */
+export const ENDED_FOR_MS = 24 * 60 * 60 * 1000;
+
+const OPEN_STATES: ReadonlySet<BotRequestState> = new Set([
+  'queued',
+  'working',
+  'needs-you',
+]);
+
+export const isOpenRequest = (r: Pick<BotRequest, 'state'>) =>
+  OPEN_STATES.has(r.state);
+
+export interface RequestSources {
+  events(threadId: string): readonly CoreEvent[];
+  /** Messages waiting to go into a conversation once its current turn ends. */
+  queued?(threadId: string): readonly OutgoingMessage[];
+  /** What a bot is doing now, in a few words, while it works. */
+  status?(botId: string): string | undefined;
+  now?(): number;
 }
 
 /**
- * How each request this bot handed another bot, and has no answer to yet, is getting on there: still working, or
- * waiting on the user's go-ahead (and for what). Only the request the other bot is on now; one queued behind other work
- * there, or already answered, isn't listed.
+ * Every request this bot handed other bots, and where each stands there, read from their conversations and queues: not
+ * from what any bot said. One is open while it waits in the queue, runs, or waits on a card; it's `done` once the other
+ * bot answered, `stopped` when the user stopped it there (or the app closed on it) and `failed` when it ended without an
+ * answer. Oldest first.
  */
-export function openRequests(
+export function botRequests(
   me: StoredBot,
   bots: readonly StoredBot[],
-  events: (threadId: string) => readonly CoreEvent[],
-): OpenRequest[] {
-  const out: OpenRequest[] = [];
+  src: RequestSources,
+): BotRequest[] {
+  const out: BotRequest[] = [];
 
   for (const b of bots) {
     if (b.id === me.id) continue;
-    const ev = events(b.threadId);
-    const start = workStart(ev);
-    if (start?.intent?.kind !== 'bot' || start.intent.fromId !== me.id)
-      continue;
-    // Only the latest turn counts as open or done; one cut off by a restart is followed by the turn resuming it.
-    const since = ev.slice(
-      ev.findLastIndex(e => e.type === 'turn.started') + 1,
+    const ev = src.events(b.threadId);
+    // Where each piece of work starts: a turn that isn't picking up one cut off before it.
+    const starts = ev.flatMap((e, i) =>
+      e.type === 'turn.started' && e.intent?.kind !== 'resume' ? [i] : [],
     );
 
-    if (since.some(e => e.type === 'turn.finished')) continue;
+    starts.forEach((s, n) => {
+      const start = ev[s];
+      if (
+        start?.type !== 'turn.started' ||
+        start.intent?.kind !== 'bot' ||
+        start.intent.fromId !== me.id
+      )
+        return;
+      const latest = n === starts.length - 1;
+      const work = ev.slice(s, starts[n + 1] ?? ev.length);
+      // Its last turn decides: one cut off by a restart is followed by the turn resuming it.
+      const since = work.slice(
+        work.findLastIndex(e => e.type === 'turn.started') + 1,
+      );
 
-    const resolved = new Set(
-      since.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
-    );
+      const finished = since.findLast(e => e.type === 'turn.finished');
+      const base = {
+        id: `${b.id}:${start.seq}`,
+        toId: b.id,
+        toName: b.name,
+        text: stripHandoff(start.text ?? ''),
+        ...(start.at !== undefined && {at: start.at}),
+      };
 
-    const card = since.findLast(
-      e => e.type === 'approval.request' && !resolved.has(e.requestId),
-    );
+      if (finished?.type === 'turn.finished') {
+        out.push({...base, state: endedState(finished.status)});
 
-    out.push({
-      name: b.name,
-      ...(card?.type === 'approval.request' && {
-        waitingFor: cardAsks(card.action),
-      }),
+        return;
+      }
+
+      // Never finished, and other work started after it: it was cut off and not picked up.
+      if (!latest) {
+        out.push({...base, state: 'stopped'});
+
+        return;
+      }
+
+      const resolved = new Set(
+        since.flatMap(e =>
+          e.type === 'approval.resolved' ? [e.requestId] : [],
+        ),
+      );
+
+      const card = since.findLast(
+        e => e.type === 'approval.request' && !resolved.has(e.requestId),
+      );
+
+      const status = src.status?.(b.id);
+      out.push(
+        card?.type === 'approval.request'
+          ? {...base, state: 'needs-you', waitingFor: cardAsks(card.action)}
+          : {...base, state: 'working', ...(status && {status})},
+      );
     });
+
+    for (const [i, m] of (src.queued?.(b.threadId) ?? []).entries()) {
+      if (m.intent?.kind !== 'bot' || m.intent.fromId !== me.id) continue;
+      out.push({
+        id: `${b.id}:queued:${i}:${m.text.length}`,
+        toId: b.id,
+        toName: b.name,
+        text: stripHandoff(m.text),
+        state: 'queued',
+      });
+    }
   }
 
   return out;
 }
 
-/** The note a bot's turn gets while requests it handed other bots are open, so it can say where they're stuck. */
+/**
+ * The requests worth showing and telling the bot about: the open ones, and the ones that ended without an answer in the
+ * last `ENDED_FOR_MS`. Answered ones are left out: the answer is in the conversation.
+ */
+export function currentRequests(
+  all: readonly BotRequest[],
+  now: number,
+): BotRequest[] {
+  return all.filter(
+    r =>
+      isOpenRequest(r) ||
+      (r.state !== 'done' && r.at !== undefined && now - r.at < ENDED_FOR_MS),
+  );
+}
+
+/**
+ * The note a bot's turn gets while requests it handed other bots are open or ended without an answer, so it can say
+ * where they're stuck, and knows that one the user stopped will never answer.
+ */
 export function openRequestsNote(
-  open: readonly OpenRequest[],
+  requests: readonly BotRequest[],
 ): string | undefined {
-  if (open.length === 0) return undefined;
+  const open = requests.filter(isOpenRequest);
+  const stopped = requests.filter(r => r.state === 'stopped');
+  if (open.length === 0 && stopped.length === 0) return undefined;
+  const what = (r: BotRequest) =>
+    `("${r.text.replace(/\s+/g, ' ').trim().slice(0, 80)}")`;
 
   return [
-    "Requests you handed other bots, with no answer yet (their answers still arrive as messages here; don't ask again):",
-    ...open.map(o =>
-      o.waitingFor
-        ? `- ${o.name} is waiting on the user's go-ahead, to ${o.waitingFor}. It can't go on until the user answers, in ${o.name}'s chat or on the card at the foot of yours; if the user asks how it's going, say that plainly.`
-        : `- ${o.name} is still working on it.`,
-    ),
+    ...(open.length
+      ? [
+          "Requests you handed other bots, with no answer yet (their answers still arrive as messages here; don't ask again):",
+          ...open.map(r => {
+            if (r.state === 'needs-you')
+              return `- ${r.toName} ${what(r)} is waiting on the user's go-ahead, to ${r.waitingFor}. It can't go on until the user answers, in ${r.toName}'s chat or on the card at the foot of yours; if the user asks how it's going, say that plainly.`;
+            if (r.state === 'queued')
+              return `- ${r.toName} ${what(r)} hasn't started it yet: it's finishing other work first.`;
+
+            return `- ${r.toName} ${what(r)} is still working on it.`;
+          }),
+        ]
+      : []),
+    ...(stopped.length
+      ? [
+          "Requests that were stopped before they were answered, so no answer will come (the user stopped them, or the app closed on them). Don't ask again unless the user asks; if it matters to what you're doing, say in a sentence that it wasn't done:",
+          ...stopped.map(r => `- ${r.toName} ${what(r)}`),
+        ]
+      : []),
   ].join('\n');
 }
 

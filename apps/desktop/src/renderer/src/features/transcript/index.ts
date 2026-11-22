@@ -1,4 +1,7 @@
 export {multiEditStrings} from './edit-input';
+export {answerIn, useOtherThread} from './other-thread';
+export {BotAskCard} from './bot-ask-card';
+export {type BotPeer, BotPeersContext} from './bot-peers-context';
 export {JobBar} from './job-bar';
 export {QuestionCard} from './question-card';
 export {runningJobs} from './running-jobs';

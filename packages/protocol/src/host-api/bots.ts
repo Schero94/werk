@@ -225,8 +225,43 @@ export interface BotPace {
   slowMs: number;
 }
 
+/**
+ * Where a request one bot handed another stands, read from the other bot's conversation and message queue, never from
+ * what either bot says about it. `done` means the other bot answered; `stopped` that the user stopped it there (nothing
+ * goes back then), `failed` that it ended without an answer.
+ */
+export type BotRequestState =
+  | 'queued'
+  | 'working'
+  | 'needs-you'
+  | 'done'
+  | 'stopped'
+  | 'failed';
+
+export interface BotRequest {
+  /** Stable while the request lasts: the bot asked, and where the request sits in its conversation or queue. */
+  id: string;
+  /** The bot asked. */
+  toId: string;
+  toName: string;
+  /** What was asked, without the handoff's marker. */
+  text: string;
+  state: BotRequestState;
+  /** When it was asked (queued) or started there, in ms since the epoch. */
+  at?: number;
+  /** What the card it's waiting on asks the user, in a few words, while it `needs-you`. */
+  waitingFor?: string;
+  /** What it's doing, in a few words, while it's `working` and that's been written. */
+  status?: string;
+}
+
 export interface BotsView {
   bots: Bot[];
+  /**
+   * The requests each bot handed other bots that are still open, and those that ended without an answer lately, by the
+   * asking bot's id; absent for a bot with none. Answered ones aren't listed: the answer is in its conversation.
+   */
+  requests?: Record<string, BotRequest[]>;
   /**
    * What each bot that's working is doing, in a few words ("Checking Friday's work"), by bot id: shown under its name
    * while the turn runs. Absent while the words are still being written, and once the turn ends.

@@ -28,9 +28,12 @@ import {
   versionAt,
 } from '@/features/artifacts';
 import {
+  BotRequestsScope,
   BotsNav,
   confirmDeleteBot,
   lastBot,
+  RequestsLine,
+  RequestsPanel,
   rememberBot,
   useBotProjectIds,
   useBots,
@@ -134,7 +137,7 @@ import {AppRail, type RailView} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
 import {PANEL_TABS, type PanelTab, usePanelWidth} from './panel-state';
 import {useRecentStops} from './recent-stops';
-import {PanelTabs, RightPanel} from './right-panel';
+import {PanelAside, PanelTabs, RightPanel} from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
@@ -262,6 +265,12 @@ export function App() {
   );
 
   const panelWidth = usePanelWidth();
+  // In a bot's conversation the right panel holds the requests it handed other bots, opened apart from the files panel.
+  const [requestsOpen, setRequestsOpen] = useStoredState(
+    'rokura.bot.requests',
+    false,
+    isBoolean,
+  );
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
   // back the way the user had it.
@@ -907,6 +916,14 @@ export function App() {
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
   const panelAllowed = showingThreadArea && !openBotOf;
+  // Its panel lists the requests it handed other bots instead.
+  const requestsAllowed = showingThreadArea && Boolean(openBotOf);
+  const botRequests = openBotOf
+    ? botsView?.requests?.[openBotOf.id]
+    : undefined;
+
+  const rightOpen =
+    (panelOpen && panelAllowed) || (requestsOpen && requestsAllowed);
 
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
@@ -1203,12 +1220,25 @@ export function App() {
         openBotOf ? (
           // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
           // show in the conversation, as sent.
-          <QueueBar
-            queued={queued.filter(m => !m.steering)}
-            running={transcript.running}
-            held={false}
-            onAction={(id, action) => void actOnQueued(id, action)}
-          />
+          <>
+            <BotRequestsScope
+              bot={openBotOf}
+              view={botsView}
+              threads={workspace.threads}
+            >
+              <RequestsLine
+                requests={botRequests}
+                open={requestsOpen}
+                onOpen={() => setRequestsOpen(open => !open)}
+              />
+            </BotRequestsScope>
+            <QueueBar
+              queued={queued.filter(m => !m.steering)}
+              running={transcript.running}
+              held={false}
+              onAction={(id, action) => void actOnQueued(id, action)}
+            />
+          </>
         ) : (
           <>
             {/* First, so the commands stack above the queue and changes like the other tabs. */}
@@ -1622,11 +1652,21 @@ export function App() {
           canGoForward={history.canGoForward}
           onBack={history.back}
           onForward={history.forward}
-          panelOpen={panelOpen && panelAllowed}
+          panelOpen={rightOpen}
           onTogglePanel={
-            panelAllowed ? () => setPanelOpen(open => !open) : undefined
+            panelAllowed
+              ? () => setPanelOpen(open => !open)
+              : requestsAllowed
+                ? () => setRequestsOpen(open => !open)
+                : undefined
           }
-          panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
+          panelTabs={
+            requestsAllowed ? (
+              <span className="px-2 type-small text-ink">Requests</span>
+            ) : (
+              <PanelTabs tab={panelTab} onTab={setPanelTab} />
+            )
+          }
         >
           <Titlebar
             settingsTab={showSettings && !showingMemory ? settingsTab : null}
@@ -2194,6 +2234,17 @@ export function App() {
                 )}
               </div>
             </div>
+            {requestsOpen && requestsAllowed && openBotOf && (
+              <PanelAside size={panelWidth}>
+                <BotRequestsScope
+                  bot={openBotOf}
+                  view={botsView}
+                  threads={workspace.threads}
+                >
+                  <RequestsPanel requests={botRequests} />
+                </BotRequestsScope>
+              </PanelAside>
+            )}
             {panelOpen && panelAllowed && (
               <RightPanel
                 tab={panelTab}
