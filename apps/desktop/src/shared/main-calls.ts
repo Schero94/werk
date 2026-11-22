@@ -42,6 +42,8 @@ export type MainCall = (typeof MAIN_CALLS)[number];
 
 /** Passed to the window's preload when the host runs in the server process. */
 export const SERVER_ARG = '--n8n-loop-server';
+/** With `SERVER_ARG`: the server copies the files into its database before it answers, so the page says why it waits. */
+export const MOVING_DATA_ARG = '--n8n-loop-moving-data';
 
 /** Main hands the window its port to the server on this channel; the preload asks for one on `HOST_PORT_REQUEST`. */
 export const HOST_PORT_CHANNEL = 'n8n-loop:host-port';

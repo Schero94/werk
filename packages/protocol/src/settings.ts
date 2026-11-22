@@ -126,8 +126,8 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
 
 /**
  * Features still being built, kept by the host so it can refuse what's turned off rather than only hiding it. Each is
- * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on (the dev
- * build turns them all on); the user's choice always wins. Adding an id here is all it takes to ship something
+ * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on (the desktop
+ * starts with `server` on and `cloud` off); the user's choice always wins. Adding an id here is all it takes to ship something
  * unfinished without showing it.
  */
 export const FeatureFlagId = z.enum(['cloud', 'server']);

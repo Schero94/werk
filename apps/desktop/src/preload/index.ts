@@ -19,6 +19,7 @@ import {
   HOST_PORT_CHANNEL,
   HOST_PORT_REQUEST,
   MAIN_CALLS,
+  MOVING_DATA_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
 
@@ -27,6 +28,7 @@ const api: Record<string, unknown> = {
   // The desktop app's host runs on the user's machine: in main, or in the local server main started.
   capabilities: {local: true},
   pathForFile: (file: File) => webUtils.getPathForFile(file),
+  movingData: process.argv.includes(MOVING_DATA_ARG),
 };
 
 type Listener = (payload: unknown) => void;

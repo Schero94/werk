@@ -5,6 +5,8 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,9 +15,11 @@ import {test} from 'node:test';
 import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
+import {fileStorage} from '../src/data/file-storage.ts';
 import {
   DATABASE_DIR,
   databaseInUse,
+  dataState,
   openStorage,
 } from '../src/data/pg/open-storage.ts';
 import type {Storage} from '../src/data/storage.ts';
@@ -202,6 +206,74 @@ test('the database flag copies files in, keeps them, and copies the newer data b
     (await said(dataDir, back.storage, before.threadId)).text,
     /re: first on files/,
   );
+});
+
+// An older version of the app knows nothing of the database and keeps writing files; those are then the newest data.
+test('files written after the database took over win, and the old database is set aside', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-newer-')));
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const first = await openStorage(dataDir, true);
+  const inDb = await turn(dataDir, first.storage, work, 'in the database');
+  assert.equal(dataState(dataDir), 'database');
+
+  // An app on files (as an older version would) runs a turn without copying the database back.
+  const older = await turn(dataDir, fileStorage(dataDir), work, 'older app');
+  assert.equal(dataState(dataDir), 'files-newer');
+  assert.ok(
+    !databaseInUse(dataDir),
+    'main must not copy the database over them',
+  );
+
+  const on = await openStorage(dataDir, true);
+  assert.equal(on.copied?.direction, 'files → database');
+  assert.ok(existsSync(join(dataDir, DATABASE_DIR, 'pg-set-aside')));
+  assert.match(
+    (await said(dataDir, on.storage, older.threadId)).text,
+    /re: older app/,
+  );
+  const reopened = await openStorage(dataDir, true);
+  const host = createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    storage: reopened.storage,
+  });
+  const has = host.context.store.threads.some(t => t.id === inDb.threadId);
+  await host.dispose(1000);
+  assert.equal(has, false, 'only what the files had');
+  assert.equal(dataState(dataDir), 'database');
+
+  // Off while the files are newer: they're kept, not overwritten.
+  await turn(dataDir, fileStorage(dataDir), work, 'older again');
+  const off = await openStorage(dataDir, false);
+  assert.equal(off.copied, undefined);
+  assert.equal(dataState(dataDir), 'files');
+});
+
+// Marks written before they noted the files held only the time of the copy.
+test('an old in-use mark counts files changed after its time as newer', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'rokura-pg-oldmark-')),
+  );
+  mkdirSync(join(dataDir, DATABASE_DIR));
+  writeFileSync(join(dataDir, 'workspace.json'), '{}');
+  writeFileSync(
+    join(dataDir, DATABASE_DIR, 'in-use'),
+    '2026-11-22T20:53:23.086Z\n',
+  );
+  utimesSync(
+    join(dataDir, 'workspace.json'),
+    new Date('2026-11-22T20:00:00Z'),
+    new Date('2026-11-22T20:00:00Z'),
+  );
+  assert.equal(dataState(dataDir), 'database');
+  utimesSync(
+    join(dataDir, 'workspace.json'),
+    new Date('2026-11-22T21:08:00Z'),
+    new Date('2026-11-22T21:08:00Z'),
+  );
+  assert.equal(dataState(dataDir), 'files-newer');
 });
 
 // The files are the data while the flag is off, so turning it on again starts from them, not the database's old copy.

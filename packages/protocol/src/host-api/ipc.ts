@@ -861,6 +861,8 @@ export type N8nLoopApi = {
   capabilities: HostCapabilities;
   /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */
   pathForFile(file: File): string;
+  /** The host is copying the data into its database before it answers, which can take a while on first start. */
+  movingData?: boolean;
 } & {
   [K in InvokeName]: (
     ...args: z.input<Invokes[K]['args']>

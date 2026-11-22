@@ -10,7 +10,6 @@ import {
   type ImageCodec,
   plainCipher,
 } from '@n8n-loop/host';
-import {FeatureFlagId} from '@n8n-loop/protocol';
 import {localSandboxes} from '@n8n-loop/sandbox';
 import {
   app,
@@ -22,6 +21,7 @@ import {
 } from 'electron';
 
 import {inspectPage} from './page-inspector';
+import {DESKTOP_FLAG_DEFAULTS} from './server-flag';
 import type {MainWindow} from './window';
 
 function fit(image: NativeImage, edge: number): NativeImage {
@@ -154,12 +154,8 @@ export function hostBasics(): Pick<
     homeDir: homedir(),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
-    // The dev build starts with every feature still being built on; Settings → Feature flags can still turn one off.
-    ...(!app.isPackaged && {
-      featureFlags: Object.fromEntries(
-        FeatureFlagId.options.map(id => [id, true]),
-      ),
-    }),
+    // What the desktop starts with, the dev build included; Settings → Feature flags can change either.
+    featureFlags: DESKTOP_FLAG_DEFAULTS,
   };
 }
 

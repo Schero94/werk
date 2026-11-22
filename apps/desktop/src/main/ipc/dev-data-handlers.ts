@@ -32,9 +32,8 @@ export function devDataHandlers(
     async devDataUse(id) {
       if (id === 'stable') {
         // A manual takeover: only for this session, and only while the stable app is closed.
-        dev.useStable(true);
-
         try {
+          dev.useStable(true);
           await restart();
         } catch (error) {
           dev.useStable(false);

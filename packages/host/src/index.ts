@@ -93,6 +93,7 @@ export {fileStorage} from './data/file-storage.ts';
 export {
   DATABASE_DIR,
   databaseInUse,
+  dataState,
   type OpenedStorage,
   openDatabase,
   openStorage,

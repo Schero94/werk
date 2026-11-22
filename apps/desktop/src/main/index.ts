@@ -9,6 +9,7 @@ import {
   createHost,
   databaseInUse,
   type DataLock,
+  dataState,
   Dispatcher,
   type Handlers,
   type Host,
@@ -24,6 +25,7 @@ import {app, BrowserWindow, dialog, ipcMain} from 'electron';
 import {
   HOST_PORT_REQUEST,
   type MainCall,
+  MOVING_DATA_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
 import {AppBrowser} from './browser';
@@ -99,7 +101,7 @@ registerPreviewScheme();
  * main on files as it always has. Decided once per launch: the dev build's data-folder switch keeps the mode it started
  * with.
  */
-const useServer = serverFlag(app.getPath('userData'), !app.isPackaged);
+const useServer = serverFlag(app.getPath('userData'));
 
 /**
  * With the host in main, data is always files: if the database was on last time, its data is copied back first. Only
@@ -115,7 +117,19 @@ async function filesBack(): Promise<void> {
     );
 }
 
-const window = new MainWindow(useServer ? [SERVER_ARG] : []);
+/** The server's first start on a folder of files copies them all into its database, which can take seconds. */
+function movingData(): boolean {
+  const dir = app.getPath('userData');
+
+  return (
+    existsSync(join(dir, 'workspace.json')) && dataState(dir) !== 'database'
+  );
+}
+
+const window = new MainWindow(
+  useServer ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])] : [],
+);
+
 // Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
 const browser = new AppBrowser(window);
 // Find in page (Cmd+F), over the window or a browser tab; lives as long as the browser does.

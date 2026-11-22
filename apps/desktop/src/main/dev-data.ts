@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -15,6 +16,23 @@ import {app} from 'electron';
 export class DataInUseError extends Error {
   constructor() {
     super('Another copy of the app has that data open.');
+  }
+}
+
+/**
+ * Whether a packaged copy of the app is running. Matched on its helper processes, named after the product; the dev
+ * build's are "Electron Helper". (macOS's pgrep doesn't list the app's own main process.)
+ */
+export function stableAppRunning(product = 'n8n Loop'): boolean {
+  if (process.platform === 'win32') return false;
+
+  try {
+    execFileSync('pgrep', ['-f', `${product} Helper`], {stdio: 'ignore'});
+
+    return true;
+  } catch {
+    // pgrep exits 1 when nothing matches.
+    return false;
   }
 }
 
@@ -70,8 +88,12 @@ export class DevData {
     app.setPath('userData', this.target());
   }
 
-  /** Takes over the stable app's folder for this session (true), or gives it back (false). */
+  /**
+   * Takes over the stable app's folder for this session (true), or gives it back (false). Refused while an installed
+   * copy of the app runs: versions from before the data folder's lock write none, so the lock alone can't tell.
+   */
   useStable(on: boolean): void {
+    if (on && stableAppRunning()) throw new DataInUseError();
     this.onStable = on;
   }
 
