@@ -220,8 +220,9 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
   // A subagent stopped before it started has nothing to show when opened.
   const expandable = Boolean(agent || a.call.output);
   // Finished rows are just their title; the line under it is for live work, or why it stopped.
+  // While the model is still writing the call there's no title yet; the title says it's spinning up, so no line under it.
   const subtitle = running ? (
-    latest ? (
+    !a.description ? null : latest ? (
       <CallText call={latest} ongoing={latest.status === 'running'} />
     ) : (
       <span className="animate-thinking">Starting…</span>
@@ -257,6 +258,10 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
           {a.description ? (
             <span className="truncate type-small font-medium text-ink">
               {a.description}
+            </span>
+          ) : running ? (
+            <span className="truncate type-small text-muted-ink">
+              <span className="animate-thinking">Spinning up…</span>
             </span>
           ) : (
             <span className="truncate type-small text-muted-ink">
