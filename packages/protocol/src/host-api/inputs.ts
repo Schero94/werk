@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {
   ApprovalPolicy,
+  FeatureFlagId,
   MAX_ATTACHMENTS,
   MessageIntent,
   MessageWhileRunning,
@@ -60,10 +61,10 @@ export const SettingsUpdate = z.strictObject({
   memoryAskFirst: z.boolean().optional(),
   autoWorktrees: z.boolean().optional(),
   autoThreads: z.boolean().optional(),
-  /** Every flag the user has on, replacing the list. */
-  featureFlags: z.array(z.string().max(100)).max(100).optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
+  /** Turns the named feature flags on or off; flags left out keep their state. */
+  featureFlags: z.partialRecord(FeatureFlagId, z.boolean()).optional(),
   /** Empty or null clears the saved value. */
   daytonaApiKey: text(4096).nullable().optional(),
   daytonaApiUrl: text(2048).nullable().optional(),

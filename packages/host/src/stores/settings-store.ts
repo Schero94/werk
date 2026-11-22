@@ -20,6 +20,8 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  FeatureFlagId,
+  type FeatureFlags,
   type MessageWhileRunning,
   type NetworkAccess,
   PermissionRule,
@@ -94,14 +96,14 @@ interface StoredSettings {
   autoWorktrees?: boolean;
   /** The agent starts new threads without a card; off when absent. */
   autoThreads?: boolean;
-  /** Features still being built that the user turned on, by id; none when absent. */
-  featureFlags?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
   /** Model calls the agent may make per turn; 200 when absent. */
   maxSteps?: number;
+  /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
+  featureFlags?: Partial<Record<string, boolean>>;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
@@ -141,20 +143,18 @@ export class SettingsStore {
   private readonly file: string;
   private readonly authFile: string;
   private readonly cipher: HostEnv['cipher'];
+  private readonly flagDefaults: HostEnv['featureFlags'];
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
   private version = 0;
   private authVersion = 0;
 
-  /** A dev build: every feature flag is on, whatever the user turned on. */
-  private readonly allFlags: boolean;
-
-  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher' | 'allFeatureFlags'>) {
-    this.allFlags = env.allFeatureFlags ?? false;
+  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>) {
     this.file = join(env.dataDir, 'settings.json');
     this.authFile = join(env.dataDir, 'auth.json');
     this.cipher = env.cipher;
+    this.flagDefaults = env.featureFlags;
     this.data = {...DEFAULTS, credentials: [], models: []};
     this.loadAuth();
     if (existsSync(this.file)) this.load();
@@ -215,6 +215,13 @@ export class SettingsStore {
 
       return false;
     }
+
+    // Builds that kept flags as a list of the ids turned on: each listed id was on.
+    const flags: unknown = this.data.featureFlags;
+    if (Array.isArray(flags))
+      this.data.featureFlags = Object.fromEntries(
+        flags.filter(id => typeof id === 'string').map(id => [id, true]),
+      );
 
     if (this.data.version < VERSION) this.migrate();
 
@@ -322,17 +329,23 @@ export class SettingsStore {
     return this.data.autoThreads ?? false;
   }
 
-  /** Whether a feature still behind a flag is on: always in a dev build, else when the user turned it on. */
-  flagOn(id: string): boolean {
-    return this.allFlags || (this.data.featureFlags ?? []).includes(id);
-  }
-
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
   }
 
   get maxSteps(): number {
     return this.data.maxSteps ?? 200;
+  }
+
+  /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
+  featureFlag(id: FeatureFlagId): boolean {
+    return this.data.featureFlags?.[id] ?? this.flagDefaults?.[id] ?? false;
+  }
+
+  get featureFlags(): FeatureFlags {
+    return Object.fromEntries(
+      FeatureFlagId.options.map(id => [id, this.featureFlag(id)]),
+    ) as FeatureFlags;
   }
 
   get turnHistoryBytes(): number {
@@ -454,13 +467,11 @@ export class SettingsStore {
     if (u.autoWorktrees !== undefined)
       this.data.autoWorktrees = u.autoWorktrees;
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
-    if (u.featureFlags !== undefined)
-      this.data.featureFlags = u.featureFlags.length
-        ? [...new Set(u.featureFlags)]
-        : undefined;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
+    if (u.featureFlags)
+      this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
 
     if (
       u.daytonaApiKey !== undefined ||
@@ -873,10 +884,9 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
-      featureFlags: this.data.featureFlags ?? [],
-      allFeatureFlags: this.allFlags,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
+      featureFlags: this.featureFlags,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,

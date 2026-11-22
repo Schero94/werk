@@ -545,6 +545,58 @@ export class AppContext {
     this.broadcastSession();
   }
 
+  /**
+   * Whether a thread or worktree is out of sight because it's in Cloud and the `cloud` flag is off. Its data stays, and
+   * it comes back when the flag does. A disconnected Cloud hides nothing: its threads show, with the error, until the
+   * user reconnects.
+   */
+  cloudHidden(item: {placement?: 'local' | 'cloud'}): boolean {
+    return item.placement === 'cloud' && !this.cloud.enabled;
+  }
+
+  /**
+   * Brings the app in line with whether Cloud can run threads now, after settings change and at startup.
+   *
+   * - A blank thread being started in Cloud (its main checkout or a cloud worktree) moves back to this computer when
+   *   Cloud is turned off or disconnected; otherwise its first message would make a thread there.
+   * - With the flag off, Cloud goes away entirely: an open cloud thread gives way to a blank one on this computer, cloud
+   *   turns and their commands stop, and the project machines are stopped rather than left running until they idle out.
+   *
+   * Returns whether the open thread changed, so the caller sends the session again.
+   */
+  cloudChanged(): boolean {
+    const {store} = this;
+    let moved = false;
+
+    if (!this.cloud.enabled) {
+      for (const t of store.threads.filter(x => x.placement === 'cloud')) {
+        if (this.threads.running(t.id))
+          void this.threads.session(t.id).cancel();
+        this.threads.stopJobs(t.id);
+      }
+
+      void this.cloud.stopAll();
+      const open = store.thread(store.activeThreadId);
+
+      if (open && this.cloudHidden(open)) {
+        store.setActive(open.projectId, null, null, 'local');
+        moved = true;
+      }
+    }
+
+    if (store.activeThreadId || this.placements().includes('cloud'))
+      return moved;
+    const worktree = store
+      .project(store.activeProjectId)
+      ?.worktrees?.find(w => w.id === store.draftWorktreeId);
+
+    if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
+      return moved;
+    store.setActive(store.activeProjectId, null, null, 'local');
+
+    return true;
+  }
+
   /** The window came to the front: the open thread's finished turn is now seen. */
   windowFocused(): void {
     if (this.attention.seen(this.store.activeThreadId))

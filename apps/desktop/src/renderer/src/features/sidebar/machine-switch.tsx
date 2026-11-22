@@ -2,14 +2,13 @@ import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 import {sideNeed} from './thread-needs';
 
 /**
- * Switches a project between this computer's places and Cloud's: two icons in the project's row, the one shown in
- * ink. It sits at the row's right edge; the row's hover actions appear to its left.
+ * Switches a project between this computer's places and Cloud's: two icons beside the Worktrees heading, the one
+ * shown in ink. Shown only while the `cloud` feature flag is on.
  */
 export function MachineSwitch({
   value,
@@ -40,28 +39,6 @@ export function MachineSwitch({
                   : t.placement !== 'cloud',
               ),
             );
-
-        // Cloud is coming soon: its icon is disabled and says so on hover.
-        if (side === 'cloud')
-          return (
-            <Tooltip key={side}>
-              <TooltipTrigger render={<span className="flex shrink-0" />}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={false}
-                  aria-disabled
-                  disabled
-                  aria-label="Cloud, coming soon"
-                  onPointerDown={e => e.stopPropagation()}
-                  className="relative flex size-5 cursor-not-allowed items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-40"
-                >
-                  <Icon size={12} />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>Coming soon</TooltipContent>
-            </Tooltip>
-          );
 
         return (
           <button

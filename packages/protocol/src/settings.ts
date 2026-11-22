@@ -124,6 +124,30 @@ export type MessageWhileRunning = z.infer<typeof MessageWhileRunning>;
 export const SubagentAccess = z.enum(['read-only', 'thread']);
 export type SubagentAccess = z.infer<typeof SubagentAccess>;
 
+/**
+ * Features still being built, kept by the host so it can refuse what's turned off rather than only hiding it. Each is
+ * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on (the dev
+ * build turns them all on); the user's choice always wins. Adding an id here is all it takes to ship something
+ * unfinished without showing it.
+ */
+export const FeatureFlagId = z.enum(['cloud']);
+export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
+
+export const FEATURE_FLAGS: Record<
+  FeatureFlagId,
+  {label: string; description: string}
+> = {
+  cloud: {
+    label: 'Cloud',
+    description:
+      'Run threads on a cloud machine, with its own copy of the code. Adds Cloud to the sidebar and Settings.',
+  },
+};
+
+/** Which feature flags are on, as the host resolves them; every flag is listed. */
+export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
+export type FeatureFlags = z.infer<typeof FeatureFlags>;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -161,14 +185,12 @@ export const SettingsView = z.object({
   autoWorktrees: z.boolean(),
   /** The agent starts new threads without a card, where it proposed them. Off by default. */
   autoThreads: z.boolean(),
-  /** Features still being built that the user turned on, by id. */
-  featureFlags: z.array(z.string()),
-  /** A dev build: every feature flag is on, whatever `featureFlags` says. */
-  allFeatureFlags: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */
   maxSteps: z.number(),
+  /** Which features still being built are on. */
+  featureFlags: FeatureFlags,
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),

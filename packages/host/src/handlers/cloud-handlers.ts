@@ -8,6 +8,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {CloudOffError} from '../cloud/cloud';
 import {
   type Carried,
   fetchCheckout,
@@ -130,6 +131,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
 
     setupCloud(projectId, secretFiles) {
       const p = project(projectId);
+      if (!ctx.cloud.enabled) throw new CloudOffError();
       if (!ctx.cloud.available)
         throw new Error('Connect Daytona in Settings → Cloud first.');
       if (!folderOf(p) && !p.sources.some(s => s.kind === 'repo'))

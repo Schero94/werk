@@ -85,6 +85,8 @@ export function createHost({
   const store = new WorkspaceStore(settings.takeLegacyWorkspace(), env.dataDir);
   const context = new AppContext(settings, store, env, events);
   context.catalogFetchEnabled = fetchCatalog;
+  // Cloud may have been turned off since the app last ran with a thread open there.
+  context.cloudChanged();
   const handlers = hostHandlers(context);
 
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
@@ -107,8 +109,9 @@ export function createHost({
 
       context.bots.stop();
       context.threads.shutdown();
+      // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([
-        context.snapshots.flush(busy),
+        Promise.all([context.snapshots.flush(busy), context.cloud.stopAll()]),
         new Promise(resolve => setTimeout(resolve, snapshotMs).unref()),
       ]);
 

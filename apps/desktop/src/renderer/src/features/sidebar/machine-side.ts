@@ -11,9 +11,6 @@ const switchable = new Map<string, boolean>();
 // Listeners per project, so one project's change doesn't make every project's hooks check again.
 const listeners = new Map<string, Set<() => void>>();
 
-/** Cloud isn't open yet: the sidebar stays on this computer whatever was saved, and Cloud's switch is disabled. */
-const CLOUD_COMING_SOON = true;
-
 const keyOf = (projectId: string) => `rokura.machineSide.${projectId}`;
 const emit = (projectId: string) => listeners.get(projectId)?.forEach(l => l());
 
@@ -40,9 +37,8 @@ function subscribeTo(projectId: string) {
   return subscribe;
 }
 
+/** The side remembered for the project. Whether Cloud is shown at all is the `cloud` feature flag's call, not this. */
 function getSide(projectId: string): Placement {
-  if (CLOUD_COMING_SOON) return 'local';
-
   let side = sides.get(projectId);
 
   if (!side) {
@@ -60,7 +56,6 @@ function getSide(projectId: string): Placement {
 }
 
 function setSide(projectId: string, side: Placement) {
-  if (CLOUD_COMING_SOON && side === 'cloud') return;
   if (getSide(projectId) === side) return;
   sides.set(projectId, side);
 

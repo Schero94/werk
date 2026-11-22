@@ -1,3 +1,4 @@
+import type {FeatureFlagId} from '@n8n-loop/protocol';
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
 
 import type {PageInspector} from './canvas/canvas-check';
@@ -111,6 +112,11 @@ export interface HostEnv {
    * offer threads.
    */
   cloudOnly?: boolean;
+  /**
+   * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
+   * choice in Settings → Feature flags wins. Absent flags start off.
+   */
+  featureFlags?: Partial<Record<FeatureFlagId, boolean>>;
   /** Absent on a headless host. */
   desktop?: DesktopShell;
   /**
@@ -118,8 +124,6 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
-  /** A dev build: every feature still behind a flag is on. */
-  allFeatureFlags?: boolean;
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
 }

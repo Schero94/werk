@@ -8,12 +8,15 @@ import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {useGlide} from '@/lib/use-glide';
 
+import {useMachineSide, useSwitchable} from './machine-side';
+import {MachineSwitch} from './machine-switch';
 import {requestNewWorktree} from './new-worktree-request';
 import {
   isPlainProject,
@@ -128,6 +131,11 @@ export function ProjectColumn({
 
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
 
+  // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
+  const [side, setSide] = useMachineSide(project.id);
+  const switchable = useSwitchable(project.id);
+  const cloudOn = useFeatureFlag('cloud');
+
   return (
     <>
       <SidebarTop
@@ -183,14 +191,23 @@ export function ProjectColumn({
             <SidebarSection
               className="mt-2"
               action={
-                // The worktrees below register their dialog once they've read git.
-                <SidebarAction
-                  aria-label="New worktree"
-                  title="New worktree"
-                  onClick={() => requestNewWorktree(project.id)}
-                >
-                  <PlusIcon size={14} />
-                </SidebarAction>
+                <span className="flex items-center gap-1">
+                  {cloudOn && switchable && (
+                    <MachineSwitch
+                      value={side}
+                      onChange={setSide}
+                      threads={own}
+                    />
+                  )}
+                  {/* The worktrees below register their dialog once they've read git. */}
+                  <SidebarAction
+                    aria-label="New worktree"
+                    title="New worktree"
+                    onClick={() => requestNewWorktree(project.id)}
+                  >
+                    <PlusIcon size={14} />
+                  </SidebarAction>
+                </span>
               }
             >
               Worktrees

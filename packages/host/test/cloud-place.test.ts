@@ -39,7 +39,11 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = createHost({
-    env: {...testEnv(join(dir, 'data')), cloudProvider: boxes},
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: boxes,
+      featureFlags: {cloud: true},
+    },
     loadCatalog: false,
   });
 

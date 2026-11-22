@@ -80,7 +80,12 @@ import {useMcpIcons} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
 import type {ProjectTabId} from '@/features/projects';
-import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {
+  SETTINGS_TABS,
+  type SettingsTabId,
+  useSettingsTabs,
+} from '@/features/settings';
+import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   cachedWorktreeStatus,
   sideNeed,
@@ -188,10 +193,17 @@ export function App() {
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
 
-  const [settingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
+  const [storedSettingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
     'rokura.settingsTab',
     'models',
     oneOf(SETTINGS_TABS.map(t => t.id)),
+  );
+
+  // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
+  const settingsTab = tabToOpen<SettingsTabId>(
+    storedSettingsTab,
+    useSettingsTabs(),
+    'flags',
   );
 
   // The provider page open under Models, by credential id.

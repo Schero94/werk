@@ -4,7 +4,7 @@ import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
-import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import type {Place} from '@/lib/places';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
@@ -109,6 +109,8 @@ export function Sidebar({
     [workspace.projects, workspace.threads],
   );
 
+  const settingsTabs = useSettingsTabs();
+
   if (changesView) {
     return (
       <SidebarFrame>
@@ -212,7 +214,7 @@ export function Sidebar({
         <SidebarTop title="Settings" />
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
-            {SETTINGS_TABS.map(t => (
+            {settingsTabs.map(t => (
               <SidebarNav
                 key={t.id}
                 active={settingsTab === t.id}

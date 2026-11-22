@@ -10,6 +10,7 @@ import {
   type ImageCodec,
   plainCipher,
 } from '@n8n-loop/host';
+import {FeatureFlagId} from '@n8n-loop/protocol';
 import {localSandboxes} from '@n8n-loop/sandbox';
 import {
   app,
@@ -151,7 +152,11 @@ export function electronEnv(
     desktop: desktopShell(window, browser),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
-    // Dev builds have every flag on; N8N_LOOP_FLAGS=user makes one honour the user's switches, to try a flag off.
-    allFeatureFlags: !app.isPackaged && process.env.N8N_LOOP_FLAGS !== 'user',
+    // The dev build starts with every feature still being built on; Settings → Feature flags can still turn one off.
+    ...(!app.isPackaged && {
+      featureFlags: Object.fromEntries(
+        FeatureFlagId.options.map(id => [id, true]),
+      ),
+    }),
   };
 }

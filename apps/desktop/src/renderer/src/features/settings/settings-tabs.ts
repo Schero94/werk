@@ -7,8 +7,14 @@ import {
 } from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
+import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
 
-/** Each tab of Settings; `keywords` are the words someone might type in the palette (Cmd+K) to find it. */
+import {shownTabs} from './shown-tabs';
+
+/**
+ * Each tab of Settings; `keywords` are the words someone might type in the palette (Cmd+K) to find it. A tab with a
+ * `flag` only shows while that feature flag is on.
+ */
 export const SETTINGS_TABS = [
   {
     id: 'editor',
@@ -49,6 +55,7 @@ export const SETTINGS_TABS = [
     blurb:
       'Run threads in cloud sandboxes, each with its own copy of the code.',
     keywords: 'sandbox remote api key git token',
+    flag: 'cloud' satisfies FeatureFlagId,
   },
   {
     id: 'updates',
@@ -67,3 +74,10 @@ export const SETTINGS_TABS = [
 ] as const;
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
+
+/** The tabs to offer now: those behind a feature flag that's off are left out. */
+export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
+  const flags = useFeatureFlags();
+
+  return shownTabs(SETTINGS_TABS, flags.enabled);
+}

@@ -13,6 +13,7 @@ import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {stagePendingFile, stagePendingPage} from '../canvas/preview';
+import {CloudOffError} from '../cloud/cloud';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
@@ -99,6 +100,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ? (worktree.placement ?? 'local')
         : (placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local'));
 
+      if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       if (!ctx.placements().includes(where))
         throw new Error(
           where === 'cloud'
@@ -111,6 +113,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
     },
 
@@ -178,7 +181,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         const open =
           named && !named.archivedAt
             ? named
-            : threadAfterArchive(store.threads, leftActive);
+            : threadAfterArchive(
+                store.threads.filter(t => !ctx.cloudHidden(t)),
+                leftActive,
+              );
 
         if (open) ctx.activate(open.projectId, open.id);
         else

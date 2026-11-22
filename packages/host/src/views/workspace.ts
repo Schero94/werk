@@ -18,13 +18,26 @@ export function placements(
 
 /** The projects and threads as clients show them, newest thread first. */
 export function workspaceView(
-  ctx: Pick<AppContext, 'store' | 'threads' | 'env' | 'cloud' | 'gitQueue'>,
+  ctx: Pick<
+    AppContext,
+    'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden'
+  >,
 ): Workspace {
   const {store} = ctx;
+  const where = placements(ctx);
 
   return {
-    projects: store.projects.map(p => store.toPublicProject(p)),
+    // With the cloud flag off, Cloud's worktrees and threads aren't sent at all, so no list can offer them.
+    projects: store.projects.map(p => {
+      const pub = store.toPublicProject(p);
+
+      return {
+        ...pub,
+        worktrees: pub.worktrees.filter(w => !ctx.cloudHidden(w)),
+      };
+    }),
     threads: store.threads
+      .filter(t => !ctx.cloudHidden(t))
       // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
       .filter(t => !t.reviewOf || t.id === store.activeThreadId)
       .map(t => ({
@@ -38,9 +51,14 @@ export function workspaceView(
     activeProjectId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
     activeWorktreeId: store.draftWorktreeId,
-    // A cloud-only host has nowhere else to run threads, whatever was saved.
-    activePlacement: ctx.env.cloudOnly ? 'cloud' : store.draftPlacement,
-    placements: placements(ctx),
+    // A cloud-only host has nowhere else to run threads, whatever was saved; elsewhere a saved Cloud that's since been
+    // turned off (or disconnected) falls back to this computer.
+    activePlacement: ctx.env.cloudOnly
+      ? 'cloud'
+      : where.includes(store.draftPlacement)
+        ? store.draftPlacement
+        : 'local',
+    placements: where,
     gitJobs: ctx.gitQueue.list(),
   };
 }

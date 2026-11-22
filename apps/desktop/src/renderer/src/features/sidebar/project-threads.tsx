@@ -8,6 +8,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useState} from 'react';
 
+import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -114,6 +115,8 @@ export function ProjectThreads({
   const [creating, setCreating] = useState<Creating[]>([]);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
+  // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
+  const cloudOn = useFeatureFlag('cloud');
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
   const activeSide: Placement | null = active
@@ -315,7 +318,8 @@ export function ProjectThreads({
       />
     );
 
-  const nodes = !switchable || side === 'local' ? tree('local') : cloudNodes;
+  const nodes =
+    !switchable || !cloudOn || side === 'local' ? tree('local') : cloudNodes;
 
   return (
     <div className="space-y-1">

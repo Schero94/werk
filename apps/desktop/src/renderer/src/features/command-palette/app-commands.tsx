@@ -24,6 +24,7 @@ import {
   SETTINGS_TABS,
   type SettingsTabId,
 } from '@/features/settings/settings-tabs';
+import {shownTabs} from '@/features/settings/shown-tabs';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {capitalize} from '@/lib/model-format';
 
@@ -508,17 +509,21 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   ];
 
   // Each settings tab, found by what someone wants to change ("slack", "dark mode", "api key") once they type.
-  const settingsTabs = SETTINGS_TABS.map((tab): PaletteCommand => ({
-    id: `settings:${tab.id}`,
-    group: 'Settings',
-    label: tab.label,
-    icon: <tab.icon />,
-    keywords: `settings ${tab.keywords}`,
-    meta: 'Settings',
-    searchOnly: true,
-    wholeWords: true,
-    run: () => a.openSettings(tab.id),
-  }));
+  // A tab behind a feature flag that's off isn't offered.
+  const flags = a.settings?.featureFlags;
+  const settingsTabs = shownTabs(SETTINGS_TABS, id => flags?.[id] ?? false).map(
+    (tab): PaletteCommand => ({
+      id: `settings:${tab.id}`,
+      group: 'Settings',
+      label: tab.label,
+      icon: <tab.icon />,
+      keywords: `settings ${tab.keywords}`,
+      meta: 'Settings',
+      searchOnly: true,
+      wholeWords: true,
+      run: () => a.openSettings(tab.id),
+    }),
+  );
 
   return [
     ...(a.files ? explorerCommands(a.files) : []),

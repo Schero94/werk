@@ -43,7 +43,12 @@ export {HostEvents, type PushListener, type PushName} from './events.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
 export {KeyCipher, plainCipher} from './key-cipher.ts';
-export {cloudBranch, cloudRepos, CloudThreads} from './cloud/cloud.ts';
+export {
+  cloudBranch,
+  CloudOffError,
+  cloudRepos,
+  CloudThreads,
+} from './cloud/cloud.ts';
 export {adoptLoginShellPath} from './platform.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';

@@ -14,7 +14,7 @@ import {
 import {allowedFolders} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
-import type {CloudThreads} from './cloud/cloud';
+import {CloudOffError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
@@ -46,7 +46,8 @@ export function resolveRuntime(
 
   if (placement === 'cloud') {
     if (!cloud) throw new Error('This host has no cloud sandboxes.');
-    // A missing key is a settings problem, not the project's: thrown plainly so the page offers Settings.
+    // Turned off and a missing key are settings problems, not the project's: thrown so the page offers Settings.
+    if (!cloud.enabled) throw new CloudSetupError(new CloudOffError().message);
     if (!cloud.available)
       throw new CloudSetupError(
         'Cloud sandboxes need a Daytona API key. Add one in Settings → Cloud.',

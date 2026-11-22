@@ -35,7 +35,11 @@ type SettingsHandlers = Pick<
 >;
 
 export function settingsHandlers(
-  ctx: SettingsDeps & Pick<AppContext, 'syncFromDisk' | 'refreshCatalog'>,
+  ctx: SettingsDeps &
+    Pick<
+      AppContext,
+      'syncFromDisk' | 'refreshCatalog' | 'cloudChanged' | 'broadcastWorkspace'
+    >,
 ): SettingsHandlers {
   const {settings, store} = ctx;
   const publicSettings = () => settings.toPublic(ctx.catalog);
@@ -86,7 +90,10 @@ export function settingsHandlers(
 
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
-        ctx.broadcastSession(false);
+        // Where threads can run follows the cloud flag and its connection: the sidebar and composer read it.
+        if (ctx.cloudChanged()) ctx.broadcastSession();
+        else ctx.broadcastSession(false);
+        ctx.broadcastWorkspace();
         ctx.broadcastSettings();
       }
 
