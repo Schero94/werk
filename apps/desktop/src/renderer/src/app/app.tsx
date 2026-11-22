@@ -914,13 +914,28 @@ export function App() {
         !showingUsage &&
         editingProject === undefined));
 
+  // The bot the Bots column belongs to: the one whose settings or conversation are open. None on the overview.
+  const pickedBot = !botsColumn
+    ? undefined
+    : hubPage?.page === 'bot'
+      ? hubPage.id
+        ? botsView?.bots.find(b => b.id === hubPage.id)
+        : undefined
+      : hubPage
+        ? undefined
+        : openBotOf;
+
   // What the rail marks: the page in front, else what the column lists.
   const railView: RailView = showingMemory
     ? {kind: 'memory'}
     : showSettings
       ? {kind: 'settings'}
       : botsColumn
-        ? {kind: 'bots'}
+        ? {
+            kind: 'bots',
+            botId: pickedBot?.id ?? null,
+            creating: hubPage?.page === 'bot' && hubPage.id === null,
+          }
         : showingUsage || editingProject !== undefined
           ? {kind: 'none'}
           : column.section.kind === 'home'
@@ -1636,6 +1651,19 @@ export function App() {
             onHome={() => {
               column.openHome();
               dispatch({type: 'leave'});
+              if (!openBotOf) return;
+
+              // Leaving a bot's conversation for Threads opens the latest thread, so the page matches the column.
+              let latest: ThreadSummary | null = null;
+
+              for (const t of listedWorkspace.threads) {
+                if (t.archivedAt || t.automationId || t.reviewOf) continue;
+                if (!latest || t.updatedAt > latest.updatedAt) latest = t;
+              }
+
+              const first = listedWorkspace.projects[0];
+              if (latest) void host.openThread(latest.id);
+              else if (first) void host.newThread(first.id);
             }}
             onProject={id => {
               column.openProject(id);
@@ -1645,6 +1673,19 @@ export function App() {
             onNewProject={() => openProject(null)}
             onBots={() => openHub({page: 'bots'})}
             botsNeed={sideNeed(botThreads)}
+            bots={(botsView?.bots ?? []).map(b => ({
+              id: b.id,
+              name: b.name,
+              icon:
+                b.icon ??
+                workspace.projects.find(p => p.id === b.projectId)?.icon,
+              thread: botThreads.find(t => t.id === b.threadId),
+            }))}
+            onBot={id => {
+              const bot = botsView?.bots.find(b => b.id === id);
+              if (bot) openBot(bot);
+            }}
+            onNewBot={() => openHub({page: 'bot', id: null})}
             onMemory={openMemory}
             onSettings={() => openSettings()}
           />
@@ -1687,7 +1728,7 @@ export function App() {
                 botsColumn ? (
                   <BotsNav
                     view={botsView}
-                    projects={workspace.projects}
+                    bot={pickedBot ?? null}
                     threads={workspace.threads}
                     hub={hubPage}
                     threadId={hubPage ? null : (thread?.id ?? null)}
