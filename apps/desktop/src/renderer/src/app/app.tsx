@@ -246,7 +246,7 @@ export function App() {
     new Map<string, {behind: boolean; mode: ReviewMode}>(),
   );
 
-  const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   // The editor-style panel on the page's right: the project's files, and the thread's changes.
   const [panelOpen, setPanelOpen] = useStoredState(
@@ -937,7 +937,10 @@ export function App() {
         !showingUsage &&
         editingProject === undefined));
 
-  const columnShown = sidebarOpen;
+  // Bots remember whether the sidebar is shown apart from the rest of the app.
+  const sidebarScope = botsColumn ? 'bots' : 'main';
+  const columnShown = isSidebarOpen(sidebarScope);
+  const toggleSidebar = () => toggleSidebarIn(sidebarScope);
 
   // The bot Bots is on: the one whose settings or conversation are open. None on a new bot.
   const pickedBot = !botsColumn
