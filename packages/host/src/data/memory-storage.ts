@@ -21,6 +21,10 @@ export class MemoryDocuments implements DocumentStore {
     return this.docs.get(name)?.version ?? 0;
   }
 
+  names(): string[] {
+    return [...this.docs.keys()].filter(n => !n.includes('.corrupt-')).sort();
+  }
+
   setAside(name: string, reason: string): void {
     const doc = this.docs.get(name);
     if (!doc) return;
@@ -60,7 +64,10 @@ export class MemoryEntryLog implements EntryLog {
 /** Threads' conversations in memory only. */
 export class MemoryThreadLog implements ThreadLog {
   private readonly threads = new Map<string, {data: string; version: number}>();
-  private readonly journals = new Map<string, string[]>();
+  private readonly journals = new Map<
+    string,
+    {lines: string[]; version: number}
+  >();
   private next = 1;
 
   read(id: string): ThreadData {
@@ -76,20 +83,19 @@ export class MemoryThreadLog implements ThreadLog {
   }
 
   journal(id: string): JournalEntry[] {
-    return (this.journals.get(id) ?? []).map(
+    return (this.journals.get(id)?.lines ?? []).map(
       l => JSON.parse(l) as JournalEntry,
     );
   }
 
   appendJournal(id: string, entry: JournalEntry): void {
-    const lines = this.journals.get(id) ?? [];
+    const lines = this.journals.get(id)?.lines ?? [];
     lines.push(JSON.stringify(entry));
-    this.journals.set(id, lines);
-    this.next++;
+    this.journals.set(id, {lines, version: this.next++});
   }
 
   clearJournal(id: string): void {
-    this.journals.delete(id);
+    this.journals.set(id, {lines: [], version: this.next++});
   }
 
   writtenElsewhere(): boolean {
@@ -101,11 +107,17 @@ export class MemoryThreadLog implements ThreadLog {
   }
 
   eventsVersion(id: string): string {
-    return `${this.version(id)}:${this.journals.get(id)?.length ?? 0}`;
+    return `${this.version(id)}:${this.journals.get(id)?.version ?? 0}`;
   }
 
   size(id: string): number {
     return this.threads.get(id)?.data.length ?? 0;
+  }
+
+  ids(): string[] {
+    return [
+      ...new Set([...this.threads.keys(), ...this.journals.keys()]),
+    ].sort();
   }
 
   remove(id: string): void {

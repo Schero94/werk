@@ -145,7 +145,7 @@ export const FEATURE_FLAGS: Record<
   server: {
     label: 'Local server',
     description:
-      'Run threads, settings and storage in a process of their own, so the window stays responsive while they work. Takes effect the next time the app starts.',
+      'Run threads, settings and storage in a process of their own, with the data in a database inside the data folder, as the cloud will. Turning it on copies the files in and leaves them; turning it off copies everything back. Takes effect the next time the app starts.',
   },
 };
 

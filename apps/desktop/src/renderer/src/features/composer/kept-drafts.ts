@@ -1,7 +1,9 @@
+import {viewState} from '@/lib/view-state';
+
 import type {Segment} from './segments';
 
-/** Where unsent text is kept between runs of the app. */
-const KEY = 'rokura.drafts';
+/** Where unsent text is kept between runs of the app, in the host's view state. */
+const KEY = 'drafts';
 
 /** How many threads' drafts are kept; the ones typed in longest ago drop out first. */
 const MAX_DRAFTS = 100;
@@ -17,54 +19,47 @@ const isKept = (s: unknown): s is Segment =>
     typeof (s as {url?: unknown}).url === 'string');
 
 function read(): Map<string, Segment[]> {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    if (typeof parsed !== 'object' || parsed === null) return new Map();
+  const parsed = viewState.get(KEY);
+  if (typeof parsed !== 'object' || parsed === null) return new Map();
 
-    return new Map(
-      Object.entries(parsed).flatMap(([k, list]) => {
-        const kept = Array.isArray(list) ? list.filter(isKept) : [];
+  return new Map(
+    Object.entries(parsed).flatMap(([k, list]) => {
+      const kept = Array.isArray(list) ? list.filter(isKept) : [];
 
-        return kept.length ? [[k, kept] as const] : [];
-      }),
-    );
-  } catch {
-    return new Map();
-  }
+      return kept.length ? [[k, kept] as const] : [];
+    }),
+  );
 }
 
-const drafts = read();
-let timer: ReturnType<typeof setTimeout> | undefined;
+/** Read once view state has loaded, which is before anything renders. */
+let loaded: Map<string, Segment[]> | undefined;
+const drafts = () => (loaded ??= read());
 
-function write() {
-  clearTimeout(timer);
-  timer = undefined;
-  const kept = [...drafts]
+function keep() {
+  const kept = [...drafts()]
     .map(([k, list]) => [k, list.filter(isKept)] as const)
     .filter(([, list]) => list.length > 0)
     .slice(-MAX_DRAFTS);
 
-  try {
-    if (kept.length === 0) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));
-  } catch {
-    // Storage full or unavailable: drafts still last until the app closes.
-  }
+  viewState.set(
+    KEY,
+    kept.length ? Object.fromEntries(kept) : undefined,
+    WRITE_DELAY,
+  );
 }
 
-// Typing just before quitting still makes it to disk.
-window.addEventListener('beforeunload', () => {
-  if (timer !== undefined) write();
+// Another window or device typed: its drafts show up on threads opened after.
+viewState.subscribe(KEY, () => {
+  loaded = undefined;
 });
 
 /** Unsent text per thread (with its link chips), kept across switching threads and restarts. */
 export const keptDrafts = {
-  get: (key: string): Segment[] | undefined => drafts.get(key),
+  get: (key: string): Segment[] | undefined => drafts().get(key),
   set(key: string, segments: Segment[]): void {
     // Newest last, so the oldest drop out first.
-    drafts.delete(key);
-    if (segments.length) drafts.set(key, segments);
-    clearTimeout(timer);
-    timer = setTimeout(write, WRITE_DELAY);
+    drafts().delete(key);
+    if (segments.length) drafts().set(key, segments);
+    keep();
   },
 };

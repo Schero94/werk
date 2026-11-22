@@ -65,11 +65,10 @@ export interface ThreadMeta {
   inheritedTurns?: number;
   /** Where it came from, when it was imported from someone's export; its first `imported.turns` turns ran there. */
   imported?: ImportedFrom;
-  /** How many of its events have been sent to a sync store. Nothing syncs yet; the cursor is kept for when it does. */
-  lastSyncedSeq?: number;
   /**
-   * The host allowed to run the thread's turns, so a sync store can keep a single writer. Every thread is owned by the
-   * host that made it; absent on threads from before this was recorded, which this host owns.
+   * The host allowed to run the thread's turns: only it writes the conversation, so one shared store keeps a single
+   * writer. Every thread is owned by the host that made (or forked, or imported) it; absent on threads from before this
+   * was recorded, which whoever has them owns.
    */
   owner?: {hostId: string; since: number};
   /** The automation that started it, for runs of the automations Loop had before Bots. */

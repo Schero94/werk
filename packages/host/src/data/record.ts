@@ -32,3 +32,14 @@ export class RevConflict extends Error {
     this.name = 'RevConflict';
   }
 }
+
+/** A thread's conversation was written by a host that doesn't own it; its owner runs its turns. */
+export class NotThreadOwner extends Error {
+  constructor(
+    readonly threadId: string,
+    readonly owner: string,
+  ) {
+    super(`Thread ${threadId} runs on another computer (${owner}).`);
+    this.name = 'NotThreadOwner';
+  }
+}

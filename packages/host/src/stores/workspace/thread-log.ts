@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -42,6 +43,8 @@ export interface ThreadLog {
   /** Roughly how many bytes the saved thread takes; 0 when it has none. */
   size(id: string): number;
   remove(id: string): void;
+  /** Every thread with a saved conversation or journal, for copying everything out. */
+  ids?(): string[];
 }
 
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
@@ -137,6 +140,25 @@ export class FileThreadLog implements ThreadLog {
     }
   }
 
+  ids(): string[] {
+    let names: string[];
+
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return [];
+    }
+
+    const ids = names.flatMap(n => {
+      if (n.includes('.corrupt-')) return [];
+      const m = /^(.+?)(?:\.journal\.jsonl|\.json)$/.exec(n);
+
+      return m ? [m[1]!] : [];
+    });
+
+    return [...new Set(ids)].sort();
+  }
+
   remove(id: string): void {
     rmSync(this.threadFile(id), {force: true});
     rmSync(this.journalFile(id), {force: true});
@@ -149,66 +171,6 @@ export class FileThreadLog implements ThreadLog {
   /** A running turn's steps, one line each, until the turn finishes and the thread's file takes them in. */
   private journalFile(id: string): string {
     return join(this.dir, `${id}.journal.jsonl`);
-  }
-}
-
-/**
- * Keeps each thread's log in memory, copied in and out as a database would; for tests, and the reference the other
- * backends are checked against.
- */
-export class MemoryThreadLog implements ThreadLog {
-  private readonly saved = new Map<string, {data: ThreadData; rev: number}>();
-  private readonly journals = new Map<string, JournalEntry[]>();
-  private journalRevs = new Map<string, number>();
-
-  read(id: string): ThreadData {
-    const saved = this.saved.get(id);
-
-    return saved ? structuredClone(saved.data) : {history: [], events: []};
-  }
-
-  write(id: string, data: ThreadData): void {
-    const rev = (this.saved.get(id)?.rev ?? 0) + 1;
-    this.saved.set(id, {data: structuredClone(data), rev});
-  }
-
-  journal(id: string): JournalEntry[] {
-    return structuredClone(this.journals.get(id) ?? []);
-  }
-
-  appendJournal(id: string, entry: JournalEntry): void {
-    const journal = this.journals.get(id) ?? [];
-    journal.push(structuredClone(entry));
-    this.journals.set(id, journal);
-    this.journalRevs.set(id, (this.journalRevs.get(id) ?? 0) + 1);
-  }
-
-  clearJournal(id: string): void {
-    this.journals.delete(id);
-    this.journalRevs.set(id, (this.journalRevs.get(id) ?? 0) + 1);
-  }
-
-  writtenElsewhere(): boolean {
-    return false;
-  }
-
-  version(id: string): number {
-    return this.saved.get(id)?.rev ?? 0;
-  }
-
-  eventsVersion(id: string): string {
-    return `${this.version(id)}:${this.journalRevs.get(id) ?? 0}`;
-  }
-
-  size(id: string): number {
-    const saved = this.saved.get(id);
-
-    return saved ? JSON.stringify(saved.data).length : 0;
-  }
-
-  remove(id: string): void {
-    this.saved.delete(id);
-    this.journals.delete(id);
   }
 }
 

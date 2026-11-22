@@ -17,6 +17,7 @@ import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
+import {viewStateHandlers} from './handlers/view-state-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {SettingsStore} from './stores/settings-store';
@@ -39,6 +40,7 @@ function hostHandlers(ctx: AppContext) {
     ...memoryHandlers(ctx),
     ...fileHandlers(ctx),
     ...usageHandlers(ctx),
+    ...viewStateHandlers(ctx),
     ...worktreeHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
@@ -132,6 +134,9 @@ export function createHost({
       ]);
 
       await context.mcp.close();
+      // Whatever waits on a timer to save writes now, before storage closes: a database can't take it afterwards.
+      context.dreamer.stop();
+      context.memoryWatch.stop();
       await kept.close();
     },
   };

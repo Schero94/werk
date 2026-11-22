@@ -1,5 +1,4 @@
 import {randomUUID} from 'node:crypto';
-import {join} from 'node:path';
 
 import type {CoreEvent, PermissionRule} from '@n8n-loop/protocol';
 import {
@@ -14,8 +13,8 @@ import {
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 
-import {writeFileAtomic} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStore} from '../data/storage';
 import type {OutgoingMessage} from '../threads/message-queue';
 import {handoffReply, taskAsker, taskReply} from './bot-handoff';
 
@@ -31,7 +30,8 @@ export type StoredBot = Bot;
 
 /** What the bots need from the rest of the host. */
 export interface BotsDeps {
-  dataDir: string;
+  /** Where `bots.json` is kept: the data folder's files, or a database. */
+  documents: DocumentStore;
   /** Makes the bot's place (a project on a folder of its own) and its conversation; returns their ids. */
   makePlace(bot: {id: string; name: string; input: BotInput}): {
     projectId: string;
@@ -67,13 +67,14 @@ export interface BotsDeps {
 }
 
 /**
- * Bots, in `bots.json` in the data folder. A bot is a name, a job and one ongoing conversation in a place of its own; its
+ * Bots, in the `bots.json` document. A bot is a name, a job and one ongoing conversation in a place of its own; its
  * routines post into that conversation on their schedules, so what it did on its own reads in line with what it was
- * asked. Read from disk on every call, so two copies of the app on one folder agree.
+ * asked. Read afresh on every call, so two copies of the app on one folder agree.
  */
 export class Bots {
-  readonly file: string;
+  private readonly doc: JsonDoc<Partial<BotsFile>>;
   private timer: NodeJS.Timeout | undefined;
+  private first: NodeJS.Timeout | undefined;
   private ticking = false;
   /** What each working bot is doing, by bot id; kept in memory only, as it lasts one turn. */
   private readonly status = new Map<string, string>();
@@ -85,7 +86,12 @@ export class Bots {
   private readonly lastLines = new Map<string, string | null>();
 
   constructor(private readonly deps: BotsDeps) {
-    this.file = join(deps.dataDir, 'bots.json');
+    this.doc = new JsonDoc<Partial<BotsFile>>(
+      deps.documents,
+      'bots.json',
+      {},
+      {onError: err => deps.documents.setAside('bots.json', String(err))},
+    );
   }
 
   private now(): number {
@@ -93,7 +99,7 @@ export class Bots {
   }
 
   private read(): BotsFile {
-    const data = readJsonFile<Partial<BotsFile>>(this.file, {});
+    const data = this.doc.read();
     const file = {bots: Array.isArray(data.bots) ? data.bots : []};
 
     // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
@@ -102,7 +108,7 @@ export class Bots {
         bot.face ??= randomBotFace(file.bots.map(b => b.face));
       }
 
-      writeFileAtomic(this.file, JSON.stringify(file, null, 2));
+      this.doc.write(file, 2);
     }
 
     return file;
@@ -111,7 +117,7 @@ export class Bots {
   private update<T>(change: (data: BotsFile) => T): T {
     const data = this.read();
     const result = change(data);
-    writeFileAtomic(this.file, JSON.stringify(data, null, 2));
+    this.doc.write(data, 2);
 
     return result;
   }
@@ -119,12 +125,15 @@ export class Bots {
   start(): void {
     this.timer = setInterval(() => this.tick(), TICK_MS);
     this.timer.unref();
-    setTimeout(() => this.tick(), 5_000).unref();
+    this.first = setTimeout(() => this.tick(), 5_000);
+    this.first.unref();
   }
 
   stop(): void {
     clearInterval(this.timer);
+    clearTimeout(this.first);
     this.timer = undefined;
+    this.first = undefined;
   }
 
   view(): BotsView {

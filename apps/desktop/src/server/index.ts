@@ -13,6 +13,7 @@ import {
   type DesktopShell,
   type Host,
   type ImageCodec,
+  openStorage,
   type PageInspector,
   type Place,
   plainCipher,
@@ -99,14 +100,29 @@ const desktop: DesktopShell = {
   browser: {forThread: browserFor},
 };
 
-function start(config: ServerStart): void {
-  if (host) return;
+let starting = false;
+
+async function start(config: ServerStart): Promise<void> {
+  if (host || starting) return;
+  starting = true;
   focused = config.focused;
   // Packaged, the server starts from launchd's bare PATH like main does; the last launch's PATH is used meanwhile.
   if (config.shellPathCache)
     adoptLoginShellPath(process.env, config.shellPathCache);
 
+  // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
+  // first and left in place, so turning the flag off again finds them.
+  const opened = await openStorage(config.dataDir, true);
+
+  if (opened.copied) {
+    const {direction, count, ms} = opened.copied;
+    console.error(
+      `[server] copied data ${direction} in ${Math.round(ms)} ms: ${JSON.stringify(count)}`,
+    );
+  }
+
   const built = createHost({
+    storage: opened.storage,
     env: {
       dataDir: config.dataDir,
       homeDir: config.homeDir,
@@ -135,7 +151,12 @@ function start(config: ServerStart): void {
 }
 
 function onPush(name: string, payload: unknown): void {
-  if (name === 'start') start(payload as ServerStart);
+  if (name === 'start')
+    start(payload as ServerStart).catch((err: unknown) => {
+      // Main restarts the server after a while; the data stays where it was, so nothing is lost meanwhile.
+      console.error('[server] could not start:', err);
+      process.exit(1);
+    });
   else if (name === 'windowFocus') {
     focused = payload as boolean;
     host?.context.windowFocus(focused);

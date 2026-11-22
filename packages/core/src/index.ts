@@ -136,6 +136,7 @@ export {
   type MemoryModel,
   memoryLimits,
   modelView,
+  observe,
   type Observation,
   type Resume,
   trackedCall,

@@ -1,6 +1,8 @@
 import type {Placement} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useSyncExternalStore} from 'react';
 
+import {viewState} from '@/lib/view-state';
+
 /**
  * Which machine each project shows in the sidebar, this computer's places or Cloud's, and whether it has a Cloud to
  * switch to. Shared by the project's row, where the switch is, and its places below, which know whether Cloud exists.
@@ -11,7 +13,17 @@ const switchable = new Map<string, boolean>();
 // Listeners per project, so one project's change doesn't make every project's hooks check again.
 const listeners = new Map<string, Set<() => void>>();
 
-const keyOf = (projectId: string) => `rokura.machineSide.${projectId}`;
+/** Each project's side, in the host's view state. */
+const KEY = 'machineSides';
+
+const stored = (): Record<string, Placement> => {
+  const value = viewState.get(KEY);
+
+  return typeof value === 'object' && value !== null
+    ? {...(value as Record<string, Placement>)}
+    : {};
+};
+
 const emit = (projectId: string) => listeners.get(projectId)?.forEach(l => l());
 
 const subscribers = new Map<string, (l: () => void) => () => void>();
@@ -42,13 +54,7 @@ function getSide(projectId: string): Placement {
   let side = sides.get(projectId);
 
   if (!side) {
-    try {
-      side =
-        localStorage.getItem(keyOf(projectId)) === 'cloud' ? 'cloud' : 'local';
-    } catch {
-      side = 'local';
-    }
-
+    side = stored()[projectId] === 'cloud' ? 'cloud' : 'local';
     sides.set(projectId, side);
   }
 
@@ -58,15 +64,16 @@ function getSide(projectId: string): Placement {
 function setSide(projectId: string, side: Placement) {
   if (getSide(projectId) === side) return;
   sides.set(projectId, side);
-
-  try {
-    localStorage.setItem(keyOf(projectId), side);
-  } catch {
-    // Only costs remembering the choice.
-  }
-
+  viewState.set(KEY, {...stored(), [projectId]: side});
   emit(projectId);
 }
+
+// Another window or device switched a side: projects read theirs again.
+viewState.subscribe(KEY, () => {
+  const ids = [...sides.keys()];
+  sides.clear();
+  for (const id of ids) emit(id);
+});
 
 /** Called by the project's places once they know whether it has a Cloud (it needs a git repository). */
 export function setSwitchable(projectId: string, value: boolean): void {

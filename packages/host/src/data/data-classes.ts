@@ -134,12 +134,21 @@ export const DATA_KINDS: readonly DataKind[] = [
     note: 'Folders the agent runs scripts from, so they stay files where the agent runs.',
   },
 
+  // What the app was left showing that matters: drafts, each place's last view, each project's place and side
+  {
+    file: 'view-state.json',
+    class: 'account',
+    target: 'document',
+    storage: 'documents',
+    note: 'Was the window’s localStorage; copied in once. Pure looks (theme, widths) stay in the window.',
+  },
+
   // Bots (they replaced automations, whose automations.json is moved into bots once and set aside)
   {
     file: 'bots.json',
     class: 'account',
-    target: 'row',
-    note: 'Not behind Storage yet: still written straight to the data folder.',
+    target: 'document',
+    storage: 'documents',
   },
   {
     file: 'bots/<id>/ (attached files)',

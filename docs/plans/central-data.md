@@ -39,13 +39,12 @@ A phone can't run the agent and isn't always online, so a mobile app needs a ser
 
 ## Feature flags
 
-Flags already live in host settings (`FeatureFlagId` in `packages/protocol/src/settings.ts:133`), and the dev build turns all of them on (`electron-env.ts:155`). Three flags, each requiring the one before:
+Flags already live in host settings (`FeatureFlagId` in `packages/protocol/src/settings.ts:133`), and the dev build turns all of them on (`electron-env.ts:155`). Two flags:
 
-- **`server`**: run the host in the local server process instead of in Electron main.
-- **`database`**: store records in PGlite instead of JSON files. Requires `server`: PGlite runs on the thread that calls it, and running queries on Electron's main thread would freeze the window.
+- **`server`**: run the host in the local server process, with its data in PGlite, as the cloud will. One flag rather than two: the point of both is to make desktop run like the cloud, and a server on files (or a database without the server) is a combination nobody ships. PGlite also has to live in the server, since its queries run on the thread that calls them and would freeze Electron's main thread.
 - **`cloud`** (exists): cloud machines today; later the central store.
 
-Main has to know `server` before it starts the host, so it reads the flag from `settings.json` at launch. Changing `server` or `database` in Settings → Feature flags says "Restart to apply" and applies on the next launch, never mid-session.
+Main has to know `server` before it starts the host, so it reads the flag from `settings.json` at launch. Changing `server` in Settings → Feature flags says "Restart to apply" and applies on the next launch, never mid-session.
 
 With all flags off, Electron main builds the host in-process exactly as `apps/desktop/src/main/index.ts:122` does today. That path stays until the flags graduate, and both run in CI.
 
@@ -59,7 +58,7 @@ Each phase ends with `pnpm check` green, and with its flag off the app behaves a
 - **Dev has its own data, and takes over stable's only by hand** (done). Dev starts on its own folder (`n8n Loop Dev`), or a saved or fresh database picked from the DEV menu. "Stable app's data (this session)" in that menu switches dev onto stable's folder, which works only while the stable app is closed (the lock refuses otherwise) and is never remembered: the next launch is back on dev's own (`apps/desktop/src/main/dev-data.ts`). Nothing is copied, so dev never archives a thread or deletes a worktree of stable's by itself. In Phase 3 the same switch points at stable's database.
 - **Binary-safe contract.** Encode `Uint8Array` arguments for JSON transports (base64 with a type tag, decoded before the schema runs), and add a JSON round-trip case to the memory-transport tests (`packages/host/src/memory/memory-transport.ts`). This fixes attachments from the web build today.
 - **Contract version.** The first message from a client carries the `HostApi` version and the host answers with its own, refusing clients that are too old with "update the app". There is none today. It costs nothing locally and is what the cloud will rely on.
-- `server` and `database` join `FeatureFlagId` in the phases that first read them, so no switch in Settings does nothing.
+- `server` joins `FeatureFlagId` in the phase that first reads it, so no switch in Settings does nothing. (Phase 3 first added a separate `database` flag; it was folded into `server`.)
 
 ### Phase 1: Local server (flag `server`, about two weeks)
 
@@ -103,14 +102,47 @@ A refactor with no behaviour change, so it needs no flag. Every step keeps the J
 - **Renderer state that matters** (drafts, place views, machine side) moves into the host. Pure view state stays in `localStorage`.
 - **Done when:** an in-memory backend passes the same repository contract suite as the file backend, a full turn runs on it in the host test, and a test finds no absolute paths in saved records outside host bindings.
 
-### Phase 3: Local Postgres (flag `database`, one to two weeks, after Phases 1 and 2)
+**Where it stands (done; evidence for view state in `.n8n-loop/evidence/phase2-view-state/`).**
+
+- `Storage` (`packages/host/src/data/storage.ts`) has four parts: `workspace` (projects, threads and selection as records with `rev`, through `DataStore`), `threadLog` (each thread's conversation and journal), `documents` (settings, auth, memory, bots, MCP, view state) and `logs` (usage, memory history). `fileStorage` keeps today's files; `memoryStorage` keeps nothing on disk. The contract suite runs on both, a turn runs on the memory one, and `no-fs.test.ts` fails any host module that reaches the disk outside the file backend and host-class code.
+- Projects are known by their remote; a second computer's checkout joins the project and keeps its folder in a host binding. Selection is per host. Remote MCP servers are account documents; command servers stay in `~/.n8n-loop/mcp.json`.
+- A thread's `owner` is enforced: `saveThread` and `appendJournal` throw `NotThreadOwner` on any other host, and forks belong to whoever forked. `lastSyncedSeq` is gone.
+- Ids: events point at attachments by id, and an event's `(threadId, seq)` is stable (a thread's seq carries on after a restart), so it can be the event table's key.
+- Deltas: the workspace push carries changes since a cursor and windows catch up with `getWorkspaceChanges` (API version 2). Settings, memory, MCP and bots keep their whole-or-"fetch again" pushes: each is one small document, so a delta would save nothing until the cloud, where `DataStore.changesSince` is already there to use.
+- View state: drafts, each place's last view, each project's place and its Local/Cloud side live in the host's `view-state.json` (`packages/host/src/view-state.ts`), loaded before the window renders and pushed to other windows. The old localStorage keys are copied in once and left where they were, so an older build still finds them. Theme, widths and open panels stay in the window.
+
+### Phase 3: Local Postgres (flag `server`, one to two weeks, after Phases 1 and 2)
 
 - **A PGlite backend** for the record repositories, in the server process only. Blobs stay files in the data folder behind `BlobStore`. Thread events go in a table keyed by `(thread_id, seq)`.
 - **One query layer, two drivers.** Repositories talk to a small `Sql` interface (query, transaction) with a PGlite driver and a `pg` driver. In CI, the repository contract suite runs against both PGlite and a real Postgres container on the same major version, including a concurrency case (two writers, `rev` conflicts, serialization retries) that PGlite's single connection can't produce. Only extensions available in both PGlite and Cloud SQL may be used.
 - **Plain SQL migrations**, numbered and each run in a transaction, written once for both PGlite and Cloud SQL. From the start they follow the add-first, remove-later rule (new columns are added before old ones are dropped), so an older server can still run against a newer schema. That keeps rollback possible in the cloud, and costs nothing now.
-- **Turning it on and off.** Turning `database` on copies files into the database at the next launch with `copyStorage(files → pglite)`, and leaves the files as they were. Turning it off copies back with `copyStorage(pglite → files)`. The round trip is tested in both directions with no loss.
-- **Known limit while it's a flag:** an older app version installed over a newer one reads the files as they were when the flag was turned on. That's acceptable for dogfooding; before `database` graduates, the release that makes it the default must keep the files readable for one version.
-- **Done when:** the repository contract suite passes on PGlite. `verify-loop` with `database` on matches the file backend, including killing the server mid-turn. The on → off → on round trip leaves identical data. A benchmark on a copy of a real data folder (hundreds of threads, the largest ones in MBs) is no slower than the file backend at startup, opening the largest thread, finishing a long turn and listing threads, and the server's memory stays within an agreed budget after a day of use.
+- **Turning it on and off.** Turning `server` on copies files into the database at the next launch with `copyStorage(files → pglite)`, and leaves the files as they were. Turning it off copies back with `copyStorage(pglite → files)`. The round trip is tested in both directions with no loss.
+- **Known limit while it's a flag:** an older app version installed over a newer one reads the files as they were when the flag was turned on. That's acceptable for dogfooding; before `server` graduates, the release that makes it the default must keep the files readable for one version.
+- **Done when:** the repository contract suite passes on PGlite. `verify-loop` with `server` on matches the file backend, including killing the server mid-turn. The on → off → on round trip leaves identical data. A benchmark on a copy of a real data folder (hundreds of threads, the largest ones in MBs) is no slower than the file backend at startup, opening the largest thread, finishing a long turn and listing threads, and the server's memory stays within an agreed budget after a day of use.
+
+**Where it stands (built and checked; evidence in `.n8n-loop/evidence/phase3-database/` and `phase3-kill/`). Not ready to graduate: it misses the speed and memory bar.**
+
+- `packages/host/src/data/pg/`: a synchronous query layer over PGlite's `execProtocolRawSync` (`sql.ts`), one migration (`migrations.ts`) and `pgStorage` with all four `Storage` parts (`pg-storage.ts`). Threads are `thread_messages`, `thread_events` and `thread_journal` rows keyed by `(thread_id, index)`. Reads aggregate rows into one JSON string in Postgres, which halved large-thread reads.
+- The contract suite runs on files, memory and PGlite. `pg-database.test.ts` covers on → off → on, keeping the newer data each way.
+- `copyStorage` moves records, documents, logs and threads either way; files are never deleted, and the database folder stays when the flag goes off. The server copies at start when the flag changed. If `server` goes off while the database holds the newest data, main copies it back before its in-process host starts (`filesBack`).
+- Reads are cached in `PgThreadLog`, which is safe because the data folder's lock makes it the only writer. Every thread's version and size is held, so the open-thread list's version check on each access never reaches the database. The last conversations read or written are kept as JSON text, up to 48 MB, with the least recently used dropped first. A hit only parses the text, so each read gets its own copy. Tests: `pg-thread-cache.test.ts`.
+- The server always runs with `--liftoff-only`. V8's optimizing tier added about 400 MB to compile PGlite's WebAssembly and made no query faster.
+- Driven in the dev build: the first copy in, a turn on the database with no JSON written, a restart with no copy, flag off copying back, server off with main copying back, and killing the server mid-turn (Turn interrupted with Continue, as on files).
+- **Not driven yet:** a CI run against a real Postgres container. The concurrency case needs the async `pg` driver from Phase 4.
+
+Benchmark on a copy of the real data folder (497 threads, the largest 14.5 MB with 8,629 events), with `packages/host/scripts/bench-storage.ts`:
+
+|                         | files  | database (warm) |
+| ----------------------- | ------ | --------------- |
+| open                    | 0.8 ms | 136 ms          |
+| list threads            | 0.2 ms | 5 ms            |
+| open the largest thread | 31 ms  | 98 ms           |
+| open it again           | 29 ms  | 17 ms           |
+| save a step             | 4 ms   | 0.2 ms          |
+| end of a turn           | 95 ms  | 70 ms           |
+| server memory           | 333 MB | 580–660 MB      |
+
+The first copy in took 14.6 s and copying back 12–13 s. Saves are about 20× faster. With the read cache, opening a thread again is faster than on files. The first open of a thread after launch is still about 3× slower, and the app takes 136 ms to start the database. Memory is still about twice as high. The cache didn't measurably add to that, since it holds text the open-thread list mostly holds anyway. Memory is accepted as the cost of running like the cloud: desktop is preparing for the cloud release, so the shipped path is the server with Postgres, not files (decided Nov 22). Files stay as the fallback while the flag is off.
 
 ### Phase 4: Cloud (flag `cloud`, later; listed so the phases above aim at it)
 
@@ -152,7 +184,7 @@ Not checked yet; each is the first task of its phase:
 - **Phase 0**, groundwork: no flag, a few days.
 - **Phase 1**, local server: flag `server`, about two weeks, after 0.
 - **Phase 2**, storage behind interfaces: no flag, about three weeks, after 0 and alongside 1.
-- **Phase 3**, local Postgres: flag `database`, one to two weeks, after 1 and 2.
+- **Phase 3**, local Postgres: flag `server`, one to two weeks, after 1 and 2.
 - **Phase 4**, cloud: flag `cloud`, later, after 3 and cloud-ready.
 
 About seven to eight weeks to reach Phase 3. Phases 1 and 2 touch different code (main and transport versus stores) and can run side by side. Cloud-ready step 2 (`ThreadWorkspace`) overlaps with Phase 2's file access work and should be sequenced with it.
@@ -161,4 +193,4 @@ About seven to eight weeks to reach Phase 3. Phases 1 and 2 touch different code
 
 - Do learned skills and memory follow the account across projects as they do today, or become per project once shared?
 - What default approval policy should threads started from the phone and by automations get?
-- When `database` graduates, how many releases keep the JSON files as a fallback?
+- When `server` graduates, how many releases keep the JSON files as a fallback?

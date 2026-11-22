@@ -134,6 +134,7 @@ export class ThreadIndex {
           turns: Math.min(turns, source.imported.turns),
         },
       }),
+      owner: this.owner(now),
     };
 
     this.file.data.threads.push(thread);

@@ -606,6 +606,15 @@ export const invokes = {
   ),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
+  /**
+   * What the app was left showing that's worth keeping across restarts and devices: unsent drafts, what each place
+   * last showed, each project's place and side. Keyed by name; each value is the client's own JSON.
+   */
+  getViewState: returns<Record<string, unknown>>()(none),
+  /** Keeps one view-state value; null forgets it. */
+  setViewState: returns()(
+    z.tuple([z.string().regex(/^[\w.-]{1,100}$/), z.unknown()]),
+  ),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
   getTabs: returns<ToolTab[]>()(z.tuple([Place])),
   /**
@@ -727,6 +736,8 @@ export interface Pushes {
   mcpChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
+  /** A view-state value changed from another window or device. */
+  viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */

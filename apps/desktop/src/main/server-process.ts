@@ -73,6 +73,9 @@ export class ServerProcess {
       serviceName: 'n8n Loop Server',
       stdio: 'inherit',
       env: process.env,
+      // PGlite is a large WebAssembly module; V8's optimizing tier spends ~400 MB compiling it, for no speed the
+      // storage work shows (scripts/bench-storage.ts in the host package). Only settable at launch.
+      execArgv: ['--liftoff-only'],
     });
 
     const peer = new RpcPeer(

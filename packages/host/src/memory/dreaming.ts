@@ -127,11 +127,15 @@ export class Dreamer {
     // Not right at launch: the app has better things to do while it starts.
     this.timer = setInterval(() => void this.tick(), CHECK_MS);
     this.timer.unref();
-    setTimeout(() => void this.tick(), 5 * 60_000).unref();
+    this.first = setTimeout(() => void this.tick(), 5 * 60_000);
+    this.first.unref();
   }
+
+  private first: NodeJS.Timeout | undefined;
 
   stop(): void {
     clearInterval(this.timer);
+    clearTimeout(this.first);
   }
 
   private read(): DreamState {

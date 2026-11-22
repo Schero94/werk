@@ -1,6 +1,7 @@
 import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {host} from './host';
+import {viewState} from './view-state';
 
 /**
  * One checkout of a project: a worktree, or the main checkout (null). The main checkout is one per placement, so its
@@ -79,48 +80,35 @@ export async function openPlace(
 const viewKey = (place: Place) =>
   `${place.projectId}:${place.worktreeId ?? place.placement ?? 'local'}`;
 
-const VIEWS_KEY = 'rokura.placeViews';
+const VIEWS_KEY = 'placeViews';
+const PROJECT_PLACES_KEY = 'projectPlaces';
 
-/** What each place last showed: a thread's id, or null for its new thread view. Kept across restarts. */
-const lastViews: Record<string, string | null> = (() => {
-  try {
-    const saved = localStorage.getItem(VIEWS_KEY);
+const kept = <T>(key: string): Record<string, T> => {
+  const value = viewState.get(key);
 
-    return saved ? (JSON.parse(saved) as Record<string, string | null>) : {};
-  } catch {
-    return {};
-  }
-})();
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? {...(value as Record<string, T>)}
+    : {};
+};
 
-const PROJECT_PLACES_KEY = 'rokura.projectPlaces';
+/** What each place last showed: a thread's id, or null for its new thread view. Kept by the host across restarts. */
+const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
 
 /** The place each project was last in, so going back to a project lands in its checkout as it was left. */
-const lastPlaces: Record<string, Place> = (() => {
-  try {
-    const saved = localStorage.getItem(PROJECT_PLACES_KEY);
-
-    return saved ? (JSON.parse(saved) as Record<string, Place>) : {};
-  } catch {
-    return {};
-  }
-})();
+const lastPlaces = (): Record<string, Place> => kept(PROJECT_PLACES_KEY);
 
 /** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
 export function rememberPlaceView(place: Place, threadId: string | null): void {
   const key = viewKey(place);
-  const prev = lastPlaces[place.projectId];
+  const views = lastViews();
+  const places = lastPlaces();
+  const prev = places[place.projectId];
   const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
-  if (key in lastViews && lastViews[key] === threadId && samePlaceAsBefore)
-    return;
-  lastViews[key] = threadId;
-  lastPlaces[place.projectId] = place;
-
-  try {
-    localStorage.setItem(VIEWS_KEY, JSON.stringify(lastViews));
-    localStorage.setItem(PROJECT_PLACES_KEY, JSON.stringify(lastPlaces));
-  } catch {
-    // Remembering is a convenience; without storage the place opens its latest thread instead.
-  }
+  if (key in views && views[key] === threadId && samePlaceAsBefore) return;
+  views[key] = threadId;
+  places[place.projectId] = place;
+  viewState.set(VIEWS_KEY, views);
+  viewState.set(PROJECT_PLACES_KEY, places);
 }
 
 /**
@@ -131,7 +119,7 @@ export async function returnToProject(
   threads: readonly ThreadSummary[],
   projectId: string,
 ): Promise<void> {
-  const last = lastPlaces[projectId];
+  const last = lastPlaces()[projectId];
   if (last) return returnToPlace(threads, last);
 
   let latest: ThreadSummary | null = null;
@@ -155,9 +143,10 @@ export async function returnToPlace(
   place: Place,
 ): Promise<void> {
   const key = viewKey(place);
-  const last = lastViews[key];
+  const views = lastViews();
+  const last = views[key];
 
-  if (key in lastViews && last === null) {
+  if (key in views && last === null) {
     await host.newThread(
       place.projectId,
       place.worktreeId ?? undefined,

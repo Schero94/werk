@@ -88,3 +88,13 @@ export {
   snapshotRef,
   snapshotThread,
 } from './git/snapshot.ts';
+export {copyStorage, type CopyCount} from './data/copy-storage.ts';
+export {fileStorage} from './data/file-storage.ts';
+export {
+  DATABASE_DIR,
+  databaseInUse,
+  type OpenedStorage,
+  openDatabase,
+  openStorage,
+} from './data/pg/open-storage.ts';
+export type {Storage} from './data/storage.ts';

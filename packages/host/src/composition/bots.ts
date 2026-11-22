@@ -35,7 +35,7 @@ export function composeBots(ctx: AppContext): Bots {
   const {store, settings, env} = ctx;
 
   return new Bots({
-    dataDir: env.dataDir,
+    documents: ctx.storage.documents,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
       mkdirSync(folder, {recursive: true});

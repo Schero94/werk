@@ -8,6 +8,7 @@ import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
+import {NotThreadOwner} from '../data/record';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import type {JournalEntry} from '../threads/thread-recovery';
@@ -402,14 +403,28 @@ export class WorkspaceStore {
   /** Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in, so it can be cleared after. */
   saveThread(id: string, data: ThreadData): void {
     this.file.refresh();
-    if (!this.thread(id)) return;
+    const thread = this.thread(id);
+    if (!thread) return;
+    this.ensureOwner(thread);
     this.files.write(id, data);
   }
 
   /** Saves a running turn's progress, flushed to disk before it returns, when the thread is still listed. */
   appendJournal(id: string, entry: JournalEntry): void {
-    if (!this.thread(id)) return;
+    const thread = this.thread(id);
+    if (!thread) return;
+    this.ensureOwner(thread);
     this.files.appendJournal(id, entry);
+  }
+
+  /**
+   * Only the host that owns a thread writes its conversation, so two computers on one account can't both run it. A
+   * thread from before owners were recorded belongs to whoever has it.
+   */
+  private ensureOwner(thread: ThreadMeta): void {
+    const owner = thread.owner?.hostId;
+    if (owner && owner !== this.file.hostId)
+      throw new NotThreadOwner(thread.id, owner);
   }
 
   clearJournal(id: string): void {

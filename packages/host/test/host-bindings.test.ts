@@ -12,6 +12,7 @@ import {
 } from '../src/data/host-bindings.ts';
 import {MemoryBackend} from '../src/data/memory-backend.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
+import {NotThreadOwner} from '../src/data/record.ts';
 import {refreshRepoIdentities} from '../src/git/repo-identity.ts';
 import {hostId} from '../src/host-id.ts';
 import {connectInMemory, createHost, type Host} from '../src/index.ts';
@@ -106,5 +107,45 @@ test('a checkout of a repository the account already has joins its project on th
   assert.equal(desktop.context.store.projects.length, 2);
 
   onDesktop.close();
+  await desktop.dispose(1000);
+});
+
+// One store, one writer per thread: the host that made a thread runs it, and another computer can't write its turns.
+test('only the host that owns a thread writes its conversation', async () => {
+  const rows = new MemoryBackend();
+  const laptop = computer(rows);
+  const project = laptop.context.store.createProject({
+    name: 'notes',
+    sources: [
+      {
+        kind: 'folder',
+        path: realpathSync(mkdtempSync(join(tmpdir(), 'rokura-notes-'))),
+      },
+    ],
+  });
+
+  const thread = laptop.context.store.createThread(project.id, 'Plan', 'm');
+  assert.equal(thread.owner?.hostId, laptop.context.store.file.hostId);
+  const entry = {kind: 'step', events: []} as never;
+  laptop.context.store.appendJournal(thread.id, entry);
+  await laptop.dispose(1000);
+
+  const desktop = computer(rows);
+  const store = desktop.context.store;
+  assert.ok(store.thread(thread.id), 'the desktop sees the thread');
+  assert.throws(() => store.appendJournal(thread.id, entry), NotThreadOwner);
+  assert.throws(
+    () => store.saveThread(thread.id, {history: [], events: []}),
+    NotThreadOwner,
+  );
+
+  // Its own forks are its own.
+  const fork = store.forkThread(thread.id, 0, () => ({
+    history: [],
+    events: [],
+  }));
+
+  assert.equal(fork.owner?.hostId, store.file.hostId);
+  store.appendJournal(fork.id, entry);
   await desktop.dispose(1000);
 });

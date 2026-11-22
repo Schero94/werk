@@ -6,6 +6,7 @@ import {TooltipProvider} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {applyTheme} from '@/lib/theme';
+import {loadViewState} from '@/lib/view-state';
 
 import {App} from './app/app';
 
@@ -31,6 +32,9 @@ local()?.onFrameEscape(() => {
 
 applyTheme();
 showScrollbarsWhileScrolling();
+
+// Drafts and where each place was left come from the host, and the app reads them as it renders.
+await loadViewState();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

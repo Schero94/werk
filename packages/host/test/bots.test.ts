@@ -22,6 +22,7 @@ import {
   moveAutomationsToBots,
   type OldAutomation,
 } from '../src/bots/move-automations.ts';
+import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
 
 /** Tuesday 10 March 2026, 09:00 local time. */
@@ -46,7 +47,7 @@ function makeBots(now: {t: number}) {
   const sent: {threadId: string; message: OutgoingMessage}[] = [];
   let places = 0;
   const bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => {
       places++;
 
@@ -94,7 +95,7 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   const sent: string[] = [];
   let busy = true;
   const bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
@@ -352,7 +353,7 @@ test("a working bot says what it's doing until its turn ends, and a newer turn r
   let changes = 0;
   const pending: ((text: string | null) => void)[] = [];
   const bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't'}),
     syncPlace: () => {},
     removePlace: () => {},
@@ -409,7 +410,7 @@ test("a bot's row shows its last answer's first line, else the last message it g
   const events: CoreEvent[] = [];
   let reads = 0;
   const bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't'}),
     syncPlace: () => {},
     removePlace: () => {},
@@ -451,7 +452,7 @@ test("a bot's row shows its last answer's first line, else the last message it g
 test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', () => {
   const synced: StoredBot[] = [];
   const bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't', model: 'quick'}),
     syncPlace: bot => synced.push(bot),
     removePlace: () => {},
@@ -474,7 +475,7 @@ test('a thread a bot started, or sent work to, posts its answer into the bot con
   const posted: {threadId: string; message: OutgoingMessage}[] = [];
   let botId = '';
   const bots: Bots = new Bots({
-    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 'bot-thread'}),
     syncPlace: () => {},
     removePlace: () => {},

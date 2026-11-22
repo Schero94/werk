@@ -15,6 +15,8 @@ const ALLOWED: Record<string, string> = {
   'stores/json-file.ts': 'file backend',
   'stores/workspace/workspace-file.ts': 'file backend',
   'stores/workspace/thread-log.ts': 'file backend',
+  'data/pg/open-storage.ts':
+    'database backend: its folder and the mark saying it holds the newest data',
 
   // Blobs: attachments, pages, skills' folders, turn snapshots
   'threads/attachments.ts': 'blobs',
@@ -68,7 +70,10 @@ const ALLOWED: Record<string, string> = {
   'memory/memory-source.ts': "host: other apps' memory files, read once",
 };
 
-const importsFs = /from\s+['"](?:node:)?fs(?:\/promises)?['"]/;
+// The file backend's own helpers count too: writing through them is writing to the disk.
+const importsFs =
+  /from\s+['"](?:(?:node:)?fs(?:\/promises)?|[./]*(?:stores\/)?(?:durable-file|json-file|file-version))['"]/;
+
 const srcDir = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../src',
@@ -84,7 +89,11 @@ function* sourceFiles(dir: string): Generator<string> {
 
 test('only the file backend, blobs, git and host-only code touch the disk', () => {
   const found = [...sourceFiles(srcDir)]
-    .filter(f => importsFs.test(readFileSync(f, 'utf8')))
+    .filter(f =>
+      importsFs.test(
+        readFileSync(f, 'utf8').replaceAll(/^import type [^;]*;/gm, ''),
+      ),
+    )
     .map(f => path.relative(srcDir, f).split(path.sep).join('/'));
 
   assert.deepEqual(

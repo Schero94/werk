@@ -7,11 +7,13 @@ import {
   tryLockDataDir,
   type AppHandlers,
   createHost,
+  databaseInUse,
   type DataLock,
   Dispatcher,
   type Handlers,
   type Host,
   HostEvents,
+  openStorage,
   type Place,
   stagedDir,
   subscribeBatched,
@@ -93,10 +95,25 @@ if (app.isPackaged)
 registerPreviewScheme();
 
 /**
- * The host runs in the local server process this launch (feature flag `server`), or in main as it always has. Decided
- * once per launch: the dev build's data-folder switch keeps the mode it started with.
+ * The host runs in the local server process with its data in the database this launch (feature flag `server`), or in
+ * main on files as it always has. Decided once per launch: the dev build's data-folder switch keeps the mode it started
+ * with.
  */
 const useServer = serverFlag(app.getPath('userData'), !app.isPackaged);
+
+/**
+ * With the host in main, data is always files: if the database was on last time, its data is copied back first. Only
+ * then does main load PGlite, and only once.
+ */
+async function filesBack(): Promise<void> {
+  const dir = app.getPath('userData');
+  if (!databaseInUse(dir)) return;
+  const opened = await openStorage(dir, false);
+  if (opened.copied)
+    console.error(
+      `Copied data ${opened.copied.direction} in ${Math.round(opened.copied.ms)} ms`,
+    );
+}
 
 const window = new MainWindow(useServer ? [SERVER_ARG] : []);
 // Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
@@ -252,8 +269,13 @@ async function restart(): Promise<void> {
   if (next !== dataLock) dataLock?.release();
   dataLock = next;
   devData.apply();
+
   if (server) await bootServer();
-  else boot();
+  else {
+    await filesBack();
+    boot();
+  }
+
   // After the reply has gone back, so the renderer's call resolves before the page goes away.
   setTimeout(() => window.browserWindow?.webContents.reload(), 50);
 }
@@ -308,6 +330,7 @@ app.whenReady().then(async () => {
   } else {
     window.open();
     mark('window-created');
+    await filesBack();
     boot();
   }
 
