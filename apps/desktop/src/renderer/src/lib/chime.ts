@@ -1,24 +1,38 @@
 /**
- * A happy, dreamy "done" chime: a quick harp sweep up an open chord (D, A, E) into a soft, wide room.
- * Synthesized with Web Audio, so there's no sound file to ship.
+ * Happy, dreamy "done" chimes: quick harp plucks into a soft, wide room. A project thread sweeps straight up an open
+ * chord; a bot answers with an unhurried two-note ding-dong, like a doorbell, so the two are told apart by ear while
+ * sounding like the same app. Synthesized with Web Audio, so there's no sound file to ship.
  */
 
+/** Whose turn finished: a project's thread, or a bot's conversation. */
+export type ChimeKind = 'thread' | 'bot';
+
 /**
- * The chime as a WAV file's blob URL, once it has been rendered; null when it couldn't be. The pages' CSP allows blob:
+ * Each chime as a WAV file's blob URL, once it has been rendered; null when it couldn't be. The pages' CSP allows blob:
  * media for it.
  */
-let rendered: Promise<string | null> | null = null;
+const rendered = new Map<ChimeKind, Promise<string | null>>();
 let lastPlayed = 0;
 
 /** Several threads finishing together chime once. */
 const MIN_GAP_MS = 1000;
 
 /** [frequency in Hz, start in seconds, how loud, how long it rings in seconds] */
-const NOTES: [number, number, number, number][] = [
-  [587.33, 0.0, 0.5, 0.9], // D5
-  [880.0, 0.07, 0.46, 1.0], // A5
-  [1318.51, 0.14, 0.44, 1.6], // E6
-];
+type Note = [number, number, number, number];
+
+const NOTES: Record<ChimeKind, Note[]> = {
+  // Up an open chord: D, A, E.
+  thread: [
+    [587.33, 0.0, 0.5, 0.9], // D5
+    [880.0, 0.07, 0.46, 1.0], // A5
+    [1318.51, 0.14, 0.44, 1.6], // E6
+  ],
+  // A ding-dong: two notes up a fifth, unhurried: A, E.
+  bot: [
+    [880.0, 0.0, 0.5, 1.0], // A5
+    [1318.51, 0.16, 0.46, 1.6], // E6
+  ],
+};
 
 const SAMPLE_RATE = 48_000;
 
@@ -30,20 +44,24 @@ const SECONDS = 4;
  * device for its settings synchronously, which held the main thread for over 100ms on the first chime of each launch,
  * a visible stutter in whatever was on screen. An offline context and an audio element do their work off it.
  */
-export function playChime(): void {
+export function playChime(kind: ChimeKind = 'thread'): void {
   const now = Date.now();
   if (now - lastPlayed < MIN_GAP_MS) return;
   lastPlayed = now;
 
   // Sound is a nicety; never let it break anything.
-  rendered ??= renderChime().catch(() => null);
-  void rendered
-    .then(url => (url ? new Audio(url).play() : undefined))
-    .catch(() => {});
+  let url = rendered.get(kind);
+
+  if (!url) {
+    url = renderChime(NOTES[kind]).catch(() => null);
+    rendered.set(kind, url);
+  }
+
+  void url.then(u => (u ? new Audio(u).play() : undefined)).catch(() => {});
 }
 
-/** Renders the chime and returns it as a WAV file's blob URL. */
-async function renderChime(): Promise<string> {
+/** Renders a chime of these notes and returns it as a WAV file's blob URL. */
+async function renderChime(notes: Note[]): Promise<string> {
   const ctx = new OfflineAudioContext(2, SAMPLE_RATE * SECONDS, SAMPLE_RATE);
   const master = ctx.createGain();
   master.gain.value = 0.3;
@@ -58,7 +76,7 @@ async function renderChime(): Promise<string> {
   wet.gain.value = 0.45;
   master.connect(wet).connect(roomReverb(ctx)).connect(ctx.destination);
 
-  for (const [freq, at, level, ring] of NOTES)
+  for (const [freq, at, level, ring] of notes)
     pluck(ctx, master, freq, at, level, ring);
 
   const audio = await ctx.startRendering();

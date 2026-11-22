@@ -88,6 +88,8 @@ export function useAppState(callbacks: Callbacks) {
   const openProject = useRef<string | null>(null);
   const seenSession = useRef(false);
   const lastWorkspace = useRef<Workspace | null>(null);
+  // The projects that are bots' places: a turn finishing there chimes as a bot.
+  const botProjects = useRef<ReadonlySet<string>>(new Set());
   // A message on its way to starting a turn, before the transcript shows the agent running.
   const [sending, setSending] = useState(false);
   const attemptRef = useRef<{stopped: boolean} | null>(null);
@@ -156,6 +158,17 @@ export function useAppState(callbacks: Callbacks) {
     });
 
     void host.getSession().then(info => showSession(info, false));
+
+    const loadBots = () =>
+      void host
+        .listBots()
+        .then(v => {
+          botProjects.current = new Set(v.bots.map(b => b.projectId));
+        })
+        .catch(() => {});
+
+    loadBots();
+    const offBots = host.onBotsChanged(loadBots);
 
     const catchUp = (threadId: string) => {
       void host
@@ -284,7 +297,7 @@ export function useAppState(callbacks: Callbacks) {
         lastWorkspace.current?.threads.map(t => [t.id, t]),
       );
 
-      const finished = next.threads.some(t => {
+      const finished = next.threads.filter(t => {
         const prev = before.get(t.id);
 
         return (
@@ -296,7 +309,16 @@ export function useAppState(callbacks: Callbacks) {
         );
       });
 
-      if (finished) playChime();
+      // A bot's own work (its conversation, or a thread it keeps to itself) chimes as a bot; anything the user's
+      // projects did chimes as a thread, and wins when both finish together.
+      if (finished.length)
+        playChime(
+          finished.every(
+            t => botProjects.current.has(t.projectId) || t.privateTo,
+          )
+            ? 'bot'
+            : 'thread',
+        );
       lastWorkspace.current = next;
       setWorkspace(next);
     });
@@ -310,6 +332,7 @@ export function useAppState(callbacks: Callbacks) {
       offQueue();
       offSpend();
       offWorkspace();
+      offBots();
       offSettings();
     };
   }, []);
