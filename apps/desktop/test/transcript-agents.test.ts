@@ -115,6 +115,30 @@ test('an interrupted turn offers to continue until another turn starts', () => {
   assert.equal(after?.kind === 'notice' && after.resumable, false);
 });
 
+test('a subagent the user stopped before it started reads as stopped, not failed', () => {
+  const finished = (status: string) =>
+    reduce(emptyTranscript, {
+      type: 'load',
+      events: [
+        ev({type: 'turn.started', text: 'plan it'}),
+        // Stopped while the model was still writing the call: no input, and no subagent ever reported in.
+        ev({type: 'tool.started', callId: 'w1', tool: 'spawn_agent'}),
+        ev({
+          type: 'turn.finished',
+          status,
+          usage: {inputTokens: 1, outputTokens: 1},
+        }),
+      ],
+    }).items.find(i => i.kind === 'tool');
+
+  const stopped = finished('cancelled');
+  assert.equal(stopped?.kind === 'tool' && stopped.status, 'error');
+  assert.equal(stopped?.kind === 'tool' && stopped.stopped, true);
+
+  const failed = finished('failed');
+  assert.equal(failed?.kind === 'tool' && failed.stopped, undefined);
+});
+
 test('subagents started together share one card; one started later gets its own', () => {
   const spawn = (id: string) =>
     ev({type: 'tool.started', callId: id, tool: 'spawn_agent', input: {}});

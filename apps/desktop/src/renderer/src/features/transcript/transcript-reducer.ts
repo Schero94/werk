@@ -85,6 +85,8 @@ export type Item =
       summary?: string;
       /** The model is still writing the call; it hasn't run yet. */
       writing?: boolean;
+      /** The user stopped the turn while the call ran, so it never finished rather than failed. */
+      stopped?: boolean;
       /** The subagent a `spawn_agent` call runs. */
       agent?: AgentInfo;
       /** The command a `run_command` call left running in the background. */
@@ -788,7 +790,12 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               : item.agent;
 
           if (item.status === 'running')
-            return {...item, status: 'error', agent};
+            return {
+              ...item,
+              status: 'error',
+              agent,
+              ...(e.status === 'cancelled' && {stopped: true}),
+            };
 
           // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
           return agent === item.agent ? item : {...item, agent};

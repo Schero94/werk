@@ -2,7 +2,7 @@ import type {
   AgentTranscript,
   ModelPricing,
 } from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, ChevronRightIcon} from 'lucide-react';
+import {BotIcon, ChevronRightIcon, SquareIcon} from 'lucide-react';
 import {type ReactNode, useContext, useEffect, useMemo, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
@@ -68,20 +68,24 @@ interface AgentView {
 
 function view(call: ToolItem, pricing: ModelPricing | null): AgentView {
   const agent = call.agent;
-  // Before the subagent reports in, there's only the call; afterwards everything comes from what it reported.
+  // Before the subagent reports in, there's only the call; afterwards everything comes from what it reported. A call the
+  // user stopped before its subagent started never ran, so it's stopped rather than failed.
   const status: Status =
     agent?.status ??
-    (call.status === 'running'
-      ? 'running'
-      : call.status === 'ok'
-        ? 'completed'
-        : 'failed');
+    (call.stopped
+      ? 'cancelled'
+      : call.status === 'running'
+        ? 'running'
+        : call.status === 'ok'
+          ? 'completed'
+          : 'failed');
 
   return {
     call,
     agent,
     status,
-    description: agent?.description || describeInput(call.input) || 'Subagent',
+    // Empty when the user stopped the model before it wrote one; the row says so instead.
+    description: agent?.description || describeInput(call.input),
     tokens:
       agent?.steps.reduce((n, s) => n + s.inputTokens + s.outputTokens, 0) ?? 0,
     // Each call carries what it cost on the subagent's own model; only older ones are priced at the thread's.
@@ -120,7 +124,9 @@ export function AgentsCard({
   const agents = calls.map(c => view(c, pricing));
   const running = agents.filter(a => a.status === 'running').length;
   const done = agents.filter(a => a.status === 'completed').length;
-  const stopped = agents.length - running - done;
+  // Ones the user stopped are part of how things went; the warning is kept for ones that failed or ran out.
+  const stopped = agents.filter(a => a.status === 'cancelled').length;
+  const unfinished = agents.length - running - done - stopped;
   const tokens = agents.reduce((n, a) => n + a.tokens, 0);
   const cost = agents.some(a => a.cost !== null)
     ? agents.reduce((n, a) => n + (a.cost ?? 0), 0)
@@ -129,13 +135,17 @@ export function AgentsCard({
   const progress = [
     running ? `${running} running` : null,
     done ? `${done} done` : null,
+    stopped ? `${stopped} stopped` : null,
   ]
     .filter(Boolean)
     .join(', ');
 
   // Subagents started together usually share a model: name it once, or on each row when they don't. Ones recorded before
-  // the model was saved ran on the thread's model, as far as can be told; their cost is priced on it too.
-  const modelOf = (a: AgentView) => a.agent?.model ?? pricing?.modelName;
+  // the model was saved ran on the thread's model, as far as can be told; their cost is priced on it too. Ones that never
+  // started ran on nothing.
+  const modelOf = (a: AgentView) =>
+    a.agent ? (a.agent.model ?? pricing?.modelName) : undefined;
+
   const models = new Set(
     agents.flatMap(a => (modelOf(a) ? [modelOf(a)!] : [])),
   );
@@ -152,7 +162,9 @@ export function AgentsCard({
             · {progress}
           </span>
         )}
-        {stopped > 0 && <Badge variant="warning">{stopped} stopped</Badge>}
+        {unfinished > 0 && (
+          <Badge variant="warning">{unfinished} didn't finish</Badge>
+        )}
         <span className="ml-auto flex items-center gap-2 type-caption font-normal text-muted-soft">
           {sharedModel && <ModelChip name={sharedModel} />}
           <Spend
@@ -205,6 +217,8 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
       : null;
 
   const spend = a.cost !== null || a.tokens > 0;
+  // A subagent stopped before it started has nothing to show when opened.
+  const expandable = Boolean(agent || a.call.output);
   // Finished rows are just their title; the line under it is for live work, or why it stopped.
   const subtitle = running ? (
     latest ? (
@@ -212,7 +226,14 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
     ) : (
       <span className="animate-thinking">Starting…</span>
     )
-  ) : status === 'completed' ? null : (
+  ) : status === 'completed' ? null : status === 'cancelled' ? (
+    // Without a title, the title itself says it was stopped.
+    a.description ? (
+      <span className="truncate text-muted-ink">
+        {agent ? STATUS_TEXT.cancelled : 'Stopped before it started'}
+      </span>
+    ) : null
+  ) : (
     <span className="truncate text-warning-ink">{STATUS_TEXT[status]}</span>
   );
 
@@ -220,21 +241,28 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
     <li className="[&+&]:border-t [&+&]:border-hairline-soft">
       <button
         type="button"
-        aria-expanded={open}
+        aria-expanded={expandable ? open : undefined}
+        disabled={!expandable}
         onClick={() => {
           keepOpen(expanded, [key], !open);
           setOpen(!open);
         }}
         className={cn(
-          'group flex w-full cursor-pointer gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+          'group flex w-full cursor-pointer gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover disabled:cursor-default disabled:hover:bg-transparent',
           subtitle ? 'items-start' : 'items-center',
         )}
       >
         <StatusDot status={status} />
         <span className="flex min-w-0 flex-1 flex-col gap-px">
-          <span className="truncate type-small font-medium text-ink">
-            {a.description}
-          </span>
+          {a.description ? (
+            <span className="truncate type-small font-medium text-ink">
+              {a.description}
+            </span>
+          ) : (
+            <span className="truncate type-small text-muted-ink">
+              Stopped before it started
+            </span>
+          )}
           {subtitle && (
             <span className="flex min-w-0 type-caption text-muted-ink">
               {subtitle}
@@ -253,17 +281,19 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
             />
           </span>
         )}
-        <ChevronRightIcon
-          size={14}
-          className={cn(
-            'shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
-            open && 'rotate-90',
-          )}
-        />
+        {expandable && (
+          <ChevronRightIcon
+            size={14}
+            className={cn(
+              'shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
+              open && 'rotate-90',
+            )}
+          />
+        )}
       </button>
 
-      {open && (
-        <div className="flex flex-col gap-3 pr-3 pb-3 pl-[42px]">
+      {open && expandable && (
+        <div className="flex flex-col gap-3 pt-2 pr-3 pb-3 pl-[42px]">
           {agent?.resumed && (
             <p className="type-caption text-muted-ink">
               Resumed after an interruption.
@@ -301,7 +331,9 @@ function AgentRow({agent: a, model}: {agent: AgentView; model?: string}) {
 }
 
 function StatusDot({status}: {status: Status}) {
-  const stopped = status !== 'running' && status !== 'completed';
+  // Stopped by the user: the same quiet square as the turn's "Stopped." line. The warning is for ones that went wrong.
+  const cancelled = status === 'cancelled';
+  const stopped = !cancelled && status !== 'running' && status !== 'completed';
 
   return (
     <span
@@ -310,7 +342,12 @@ function StatusDot({status}: {status: Status}) {
         stopped ? 'bg-warning-soft text-warning-ink' : 'bg-ink/10 text-ink',
       )}
     >
-      {status === 'running' ? (
+      {cancelled ? (
+        <SquareIcon
+          size={8}
+          className="fill-current text-muted-ink opacity-70"
+        />
+      ) : status === 'running' ? (
         <SpinnerIcon size={12} />
       ) : stopped ? (
         <XIcon size={12} />
