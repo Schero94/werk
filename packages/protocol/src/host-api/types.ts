@@ -98,17 +98,23 @@ interface RepoSource extends SourceBase {
 export type Source = FolderSource | RepoSource;
 export type SourceKind = Source['kind'];
 
+/** In the picker's order: two rows of eight, around the hue wheel, then the neutrals. */
 export const PROJECT_COLORS = [
-  'gray',
-  'blue',
-  'purple',
-  'pink',
-  'blush',
   'red',
   'orange',
   'yellow',
+  'lime',
   'green',
+  'mint',
   'teal',
+  'sky',
+  'blue',
+  'navy',
+  'purple',
+  'pink',
+  'blush',
+  'brown',
+  'gray',
   'white',
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];

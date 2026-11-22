@@ -59,17 +59,22 @@ import {cn} from '@/lib/utils';
 
 /** Fixed hues, like Linear's, so a project keeps its color across themes. */
 const COLOR_HEX: Record<ProjectColor, string> = {
-  gray: '#8a8f98',
+  red: '#d9534f',
+  orange: '#e0803a',
+  yellow: '#d4a72c',
+  lime: '#8fb43a',
+  green: '#3fa36b',
+  mint: '#5cc8a8',
+  teal: '#1f9fb5',
+  sky: '#4aa3e8',
   blue: '#5e6ad2',
+  navy: '#34489a',
   purple: '#9b6ddb',
   pink: '#d6559b',
   /** The soft pink of the Rokura bunny's tile. */
   blush: '#f2a0b4',
-  red: '#d9534f',
-  orange: '#e0803a',
-  yellow: '#d4a72c',
-  green: '#3fa36b',
-  teal: '#1f9fb5',
+  brown: '#9a6a45',
+  gray: '#8a8f98',
   white: '#ffffff',
 };
 
@@ -436,7 +441,7 @@ export function ProjectIconPicker({
           />
         </div>
 
-        <div className="flex items-center justify-between px-5 pb-3">
+        <div className="grid grid-cols-8 justify-items-center gap-y-2.5 px-4 pb-3">
           {PROJECT_COLORS.map(c => (
             <button
               key={c}
@@ -465,7 +470,7 @@ export function ProjectIconPicker({
           <div
             role="radiogroup"
             aria-label="Icon style"
-            className="flex rounded-(--radius-sm) bg-surface-card p-0.5"
+            className="flex gap-0.5"
           >
             {[
               {on: false, label: 'Outline'},
@@ -477,8 +482,7 @@ export function ProjectIconPicker({
                 role="radio"
                 aria-checked={background === opt.on}
                 className={cn(
-                  'flex cursor-pointer items-center gap-1.5 rounded-[calc(var(--radius-sm)-2px)] px-2 py-1 type-caption text-muted-ink',
-                  background === opt.on && 'bg-popover text-ink shadow-xs',
+                  'flex cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 py-1 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink aria-checked:bg-selected aria-checked:text-ink',
                 )}
                 onClick={() => setBackground(opt.on)}
               >

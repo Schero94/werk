@@ -50,15 +50,20 @@ const RANDOM_GLYPHS = PROJECT_GLYPHS.filter(g => g !== 'stack');
 
 /** Gray reads as "no icon picked" and white disappears on a light sidebar. */
 const RANDOM_COLORS: ProjectColor[] = [
-  'blue',
-  'purple',
-  'pink',
-  'blush',
   'red',
   'orange',
   'yellow',
+  'lime',
   'green',
+  'mint',
   'teal',
+  'sky',
+  'blue',
+  'navy',
+  'purple',
+  'pink',
+  'blush',
+  'brown',
 ];
 
 /** One of the values used least among `used`, at random, so a run of picks spreads over all of them before repeating. */
