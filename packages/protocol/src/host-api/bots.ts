@@ -146,6 +146,11 @@ export const BotInput = z.object({
    */
   model: z.string().min(1).max(200).optional(),
   routines: z.array(BotRoutineInput).max(20),
+  /**
+   * It may make other bots when its job calls for one, without the user asking in that message. Without it, it makes
+   * one only when the user asks for it, and always on a card.
+   */
+  canCreateBots: z.boolean().optional(),
 });
 export type BotInput = z.infer<typeof BotInput>;
 

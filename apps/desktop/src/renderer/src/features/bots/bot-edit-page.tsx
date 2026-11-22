@@ -110,6 +110,7 @@ interface Draft {
   /** Null until picked here: a new bot then starts on the quick model the host picks. */
   model: string | null;
   routines: BotRoutineInput[];
+  canCreateBots: boolean;
 }
 
 /** The other bots' looks, so a new bot starts on a colour and shape they use least. */
@@ -132,6 +133,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       policy: start.policy,
       model: start.model ?? null,
       routines: start.routines,
+      canCreateBots: start.canCreateBots ?? false,
     };
   if (!bot)
     return {
@@ -146,6 +148,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       policy: 'ask',
       model: null,
       routines: [],
+      canCreateBots: false,
     };
 
   return {
@@ -165,6 +168,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       schedule,
       enabled,
     })),
+    canCreateBots: bot.canCreateBots ?? false,
   };
 }
 
@@ -331,6 +335,7 @@ export function BotEditPage({
         policy: d.policy,
         ...(d.model && {model: d.model}),
         routines: d.routines,
+        ...(d.canCreateBots && {canCreateBots: true}),
       });
     } finally {
       setSaving(false);
@@ -419,6 +424,16 @@ export function BotEditPage({
                 />
               </SettingsRow>
             )}
+            <SettingsRow
+              title="Makes other bots"
+              description="Sets up a new bot when its job calls for one, asking you first unless it may act without asking. Off: only when you ask it to."
+            >
+              <Switch
+                checked={d.canCreateBots}
+                onCheckedChange={canCreateBots => set({canCreateBots})}
+                aria-label="Makes other bots"
+              />
+            </SettingsRow>
             {d.folders.map(f => (
               <SettingsRow key={f} title="Also works in" description={f}>
                 <Button

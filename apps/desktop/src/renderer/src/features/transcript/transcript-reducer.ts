@@ -681,11 +681,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         }),
       };
 
-    // Only threads and worktrees it made get their card; other changes that ran without asking stay tool calls.
+    // Only threads, worktrees and bots it made or changed get their card; other changes that ran without asking stay
+    // tool calls.
     case 'approval.granted':
       return e.action.kind === 'app' &&
         (e.action.proposal.domain === 'thread' ||
-          e.action.proposal.domain === 'worktree')
+          e.action.proposal.domain === 'worktree' ||
+          e.action.proposal.domain === 'bot')
         ? {
             ...state,
             items: append(state.items, {

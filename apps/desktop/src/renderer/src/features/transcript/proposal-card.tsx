@@ -2,6 +2,7 @@ import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
+import {BotProposalCard} from '@/features/bots/bot-proposal-card';
 import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
@@ -25,6 +26,7 @@ const CARDS: {
   worktree: WorktreeProposalCard,
   project: ProjectProposalCard,
   thread: ThreadProposalCard,
+  bot: BotProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */
@@ -53,11 +55,11 @@ export function ProposalCard({
       status={item.status}
       live={live ? live.has(item.id) : true}
       result={call && {status: call.status, summary: call.summary}}
-      onAnswer={(approved, revised) =>
+      onAnswer={(approved, revised, note) =>
         onAnswer(
           item.id,
           approved,
-          undefined,
+          note,
           revised && {kind: 'app', proposal: revised},
         )
       }

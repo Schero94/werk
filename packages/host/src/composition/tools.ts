@@ -11,6 +11,7 @@ import {mcpAppTool} from '@n8n-loop/mcp';
 import type {AppContext} from '../app-context';
 import {botGuidance} from '../bots/bot-guidance';
 import {botHandoffTools} from '../bots/bot-handoff';
+import {botSettingsTools} from '../bots/bot-settings-tool';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
@@ -21,6 +22,7 @@ import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
 import {threadProjectHost} from '../worktrees/thread-project';
+import {usableApps} from './bots';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -134,6 +136,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         bots: () => ctx.bots.all(),
         events: id => ctx.threads.peekEvents(id),
         send: (id, message) => ctx.bots.deliver(id, message),
+      }),
+      // Only a bot's conversation: it changes its own settings, and makes bots when asked or allowed to.
+      botSettingsTools({
+        self: () => ctx.bots.ofThread(threadId),
+        bots: () => ctx.bots.all(),
+        events: id => ctx.threads.peekEvents(id),
+        save: (id, input) => ctx.bots.save(id, input),
+        apps: () => usableApps(ctx),
+        knownModel: id => !!settings.model(id),
+        rebuild: id => ctx.threads.invalidate(id),
       }),
       ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),

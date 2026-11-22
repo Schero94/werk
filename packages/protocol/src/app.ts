@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import type {BotInput} from './host-api/bots.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
@@ -118,6 +119,34 @@ export const AppProposal = z.discriminatedUnion('domain', [
      */
     private: z.boolean().optional(),
   }),
+  z.object({
+    domain: z.literal('bot'),
+    /** A bot makes another bot, or changes its own settings. */
+    action: z.enum(['create', 'update']),
+    /** update: the bot that changes. */
+    botId: z.string().max(200).optional(),
+    /** The bot's name as it will be. */
+    name: z.string().min(1).max(60),
+    /**
+     * Every setting as it will be, saved as it is. Checked against `BotInput` by the host when it's applied (this module
+     * can't load that schema: it would import itself).
+     */
+    input: z.custom<BotInput>(v => typeof v === 'object' && v !== null),
+    /** What changes, in words, one line a setting, for the card: everything set for a new bot. */
+    changes: z
+      .array(
+        z.object({
+          label: z.string().max(100),
+          before: z.string().max(2000).optional(),
+          after: z.string().max(2000),
+        }),
+      )
+      .max(30),
+    /** It changes what the bot may reach or do unasked (apps, access, rules, folders, policy, making bots). */
+    sensitive: z.boolean().optional(),
+    /** Why, in the bot's words. */
+    reason: z.string().max(500).optional(),
+  }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
@@ -131,6 +160,7 @@ export const APP_TOOLS = {
   worktree: 'loop_worktree',
   project: 'loop_project',
   thread: 'loop_threads',
+  bot: 'loop_bots',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
@@ -146,6 +176,10 @@ export function describeProposal(p: AppProposal): string {
     return p.newWorktree
       ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
       : `Start a new thread: ${p.title}`;
+  if (p.domain === 'bot')
+    return p.action === 'create'
+      ? `Make a new bot: ${p.name}`
+      : `Change ${p.name}'s settings: ${p.changes.map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`;
 
   return describeSettings(p.request, p.subject);
 }

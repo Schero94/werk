@@ -19,7 +19,8 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - While a bot you asked hasn't answered, a note says how it's getting on. When it's waiting on the user's go-ahead in its own chat, that's why nothing came back: tell the user plainly what it's waiting for and that they can answer it in that bot's chat, rather than "no answer yet".
 - Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
-- A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.`;
+- A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
+- You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9"), add or change a routine there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. Don't tell the user to set it up by hand.`;
 
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(bot: StoredBot | undefined): string {
@@ -34,6 +35,9 @@ export function botContext(bot: StoredBot | undefined): string {
     routines.length
       ? `Its routines:\n${routines.map(r => `- ${r.prompt.split('\n')[0]}`).join('\n')}`
       : '',
+    bot.canCreateBots
+      ? 'Its settings let it make other bots when its job calls for one.'
+      : 'It makes other bots only when the user asks for one.',
   ]
     .filter(Boolean)
     .join('\n\n');

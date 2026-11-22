@@ -193,8 +193,9 @@ function foldTurn(
 }
 
 /**
- * What a finished turn leaves out of its "Worked for…" block: previews it showed, and threads it started or moved into
- * another checkout, each with the tool call applying it. One that was declined or failed folds like any other work.
+ * What a finished turn leaves out of its "Worked for…" block: previews it showed, threads it started or moved into
+ * another checkout, and bots it made or changed, each with the tool call applying it. One that was declined or failed
+ * folds like any other work.
  */
 export function keptInView(items: Item[]): Set<Item> {
   const calls = new Map(
@@ -209,7 +210,8 @@ export function keptInView(items: Item[]): Set<Item> {
       i.status !== 'approved' ||
       i.action.kind !== 'app' ||
       (i.action.proposal.domain !== 'thread' &&
-        i.action.proposal.domain !== 'worktree')
+        i.action.proposal.domain !== 'worktree' &&
+        i.action.proposal.domain !== 'bot')
     )
       continue;
     const call = i.callId ? calls.get(i.callId) : undefined;

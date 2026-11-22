@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {AppProposal, CoreEvent} from '@n8n-loop/protocol';
+import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+
+import {
+  botSettingsTools,
+  type BotSettingsDeps,
+} from '../src/bots/bot-settings-tool.ts';
+import type {StoredBot} from '../src/bots/bots.ts';
+
+type BotProposal = Extract<AppProposal, {domain: 'bot'}>;
+
+function bot(
+  id: string,
+  name: string,
+  extra: Partial<StoredBot> = {},
+): StoredBot {
+  return {
+    id,
+    name,
+    job: `${name}'s job.`,
+    mcpServers: [],
+    access: {},
+    policy: 'ask',
+    routines: [],
+    projectId: `p-${id}`,
+    threadId: `t-${id}`,
+    createdAt: 0,
+    updatedAt: 0,
+    ...extra,
+  } as StoredBot;
+}
+
+function world(self: StoredBot, intent?: object) {
+  const saved: {id: string | null; input: BotInput}[] = [];
+  const rebuilt: string[] = [];
+  const bots = [self, bot('b', 'Scout')];
+  const deps: BotSettingsDeps = {
+    self: () => self,
+    bots: () => bots,
+    events: () => [
+      {
+        type: 'turn.started',
+        at: 1,
+        ...(intent && {intent}),
+      } as unknown as CoreEvent,
+    ],
+    save(id, input) {
+      saved.push({id, input});
+
+      return bot(id ?? 'new', input.name, {
+        routines: input.routines.map((r, n) => ({
+          ...r,
+          id: `r${n}`,
+          nextRunAt: 1,
+          lastRunAt: null,
+        })),
+      });
+    },
+    apps: () => ['slack', 'linear'],
+    knownModel: id => id === 'fast',
+    rebuild: id => rebuilt.push(id),
+  };
+
+  const tool = botSettingsTools(deps).tools.loop_bots!;
+  const ctx = {signal: new AbortController().signal} as never;
+
+  const approval = async (input: object) => tool.policy.approval?.(input, ctx);
+  const run = async (input: object, proposal: BotProposal) =>
+    tool.run(input, {
+      ...(ctx as object),
+      approved: {kind: 'app', proposal},
+    } as never) as Promise<{
+      ok: boolean;
+      output?: string;
+      error?: string;
+    }>;
+
+  return {saved, rebuilt, approval, run};
+}
+
+const MAKE = {
+  action: 'create',
+  name: 'AI News Scout',
+  job: 'Every morning, send the most important AI news.',
+  routines: [
+    {
+      prompt: "Send today's AI briefing",
+      schedule: {kind: 'daily', time: '09:00'},
+    },
+  ],
+};
+
+test('only a bot conversation gets the tool', () => {
+  const tools = botSettingsTools({
+    self: () => undefined,
+  } as unknown as BotSettingsDeps).tools;
+
+  assert.equal(tools.loop_bots, undefined);
+});
+
+test('a bot makes a bot when the user asks, on a card under ask', async () => {
+  const w = world(bot('a', 'Bro Bot'));
+  const a = await w.approval(MAKE);
+  assert.ok(a && a.action.kind === 'app' && a.action.proposal.domain === 'bot');
+  assert.equal(a.decision, 'ask');
+  const p = a.action.proposal;
+  assert.equal(p.action, 'create');
+  assert.equal(p.input.policy, 'ask');
+  assert.ok(!p.sensitive);
+
+  const r = await w.run(MAKE, p);
+  assert.ok(r.ok, r.error);
+  assert.equal(w.saved[0]?.id, null);
+  assert.equal(w.saved[0]?.input.routines[0]?.enabled, true);
+  // The other bots (and itself) see the new bot from their next turn.
+  assert.deepEqual(w.rebuilt.sort(), ['t-a', 't-b']);
+});
+
+test('under auto, a plain new bot is made without a card; one with more reach still asks', async () => {
+  const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
+  assert.equal((await w.approval(MAKE))?.decision, 'allow');
+  assert.equal(
+    (await w.approval({...MAKE, apps: ['slack'], access: {slack: 'auto'}}))
+      ?.decision,
+    'ask',
+  );
+});
+
+test('in a routine it may make a bot only with the right in its settings', async () => {
+  const routine = {kind: 'routine', routineId: 'r'};
+  await assert.rejects(
+    world(bot('a', 'Bro Bot'), routine).approval(MAKE),
+    /only when the user asks/,
+  );
+
+  const allowed = await world(
+    bot('a', 'Bro Bot', {canCreateBots: true}),
+    routine,
+  ).approval(MAKE);
+
+  assert.ok(allowed);
+});
+
+test('unknown apps, taken names and empty changes are refused', async () => {
+  const w = world(bot('a', 'Bro Bot'));
+  await assert.rejects(
+    w.approval({...MAKE, apps: ['gmail']}),
+    /no connected app called gmail/,
+  );
+
+  await assert.rejects(
+    w.approval({...MAKE, name: 'scout'}),
+    /already a bot called/,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', job: "Bro Bot's job."}),
+    /changes nothing/,
+  );
+});
+
+test('a safe self-edit follows its policy; widening its reach always asks', async () => {
+  const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
+  const add = {
+    action: 'update',
+    routines: [
+      {prompt: 'Brief me', schedule: {kind: 'weekdays', time: '08:30'}},
+    ],
+  };
+
+  const safe = await w.approval(add);
+  assert.equal(safe?.decision, 'allow');
+  assert.ok(
+    safe?.action.kind === 'app' && safe.action.proposal.domain === 'bot',
+  );
+
+  assert.deepEqual(
+    safe.action.proposal.changes.map(c => c.label),
+    ['Routines'],
+  );
+
+  assert.equal(
+    (await w.approval({action: 'update', policy: 'yolo'}))?.decision,
+    'ask',
+  );
+
+  assert.equal(
+    (await w.approval({action: 'update', apps: ['slack']}))?.decision,
+    'ask',
+  );
+
+  assert.equal(
+    (await w.approval({action: 'update', canCreateBots: true}))?.decision,
+    'ask',
+  );
+
+  const r = await w.run(add, safe.action.proposal);
+  assert.ok(r.ok, r.error);
+  assert.equal(w.saved[0]?.id, 'a');
+  assert.equal(w.saved[0]?.input.routines.length, 1);
+});
+
+test("a new bot's card shows its look and only what it doesn't start with; a change shows only the apps it touches", async () => {
+  const w = world(
+    bot('a', 'Bro Bot', {
+      mcpServers: ['slack', 'linear'],
+      access: {slack: 'ask', linear: 'ask'},
+    }),
+  );
+
+  const made = await w.approval(MAKE);
+  assert.ok(
+    made?.action.kind === 'app' && made.action.proposal.domain === 'bot',
+  );
+
+  const p = made.action.proposal;
+  assert.ok(p.input.face && p.input.shape, 'picked before the card');
+  assert.deepEqual(
+    p.changes.map(c => c.label),
+    ['Job', 'Routines'],
+  );
+
+  const widened = await w.approval({
+    action: 'update',
+    access: {linear: 'auto'},
+  });
+
+  assert.ok(
+    widened?.action.kind === 'app' && widened.action.proposal.domain === 'bot',
+  );
+
+  assert.deepEqual(widened.action.proposal.changes, [
+    {
+      label: 'Apps',
+      before: 'linear: asks before changes',
+      after: 'linear: acts without asking',
+    },
+  ]);
+});
+
+test('show reads without a card', async () => {
+  const w = world(bot('a', 'Bro Bot'));
+  assert.equal(await w.approval({action: 'show'}), null);
+});

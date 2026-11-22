@@ -1,0 +1,495 @@
+import {type ExtraTools, appTool, fail, ok} from '@n8n-loop/core';
+import {
+  type AppProposal,
+  ApprovalPolicy,
+  type CoreEvent,
+} from '@n8n-loop/protocol';
+import {
+  BOT_FACES,
+  BOT_SHAPES,
+  BotAccess,
+  BotInput,
+  type BotRoutineInput,
+  randomBotFace,
+  randomBotShape,
+} from '@n8n-loop/protocol/host-api/bots';
+import {Schedule, describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
+import {z} from 'zod';
+
+import type {StoredBot} from './bots';
+
+type BotProposal = Extract<AppProposal, {domain: 'bot'}>;
+type Change = BotProposal['changes'][number];
+
+export interface BotSettingsDeps {
+  /** The bot whose conversation this is. */
+  self(): StoredBot | undefined;
+  bots(): readonly StoredBot[];
+  events(threadId: string): readonly CoreEvent[];
+  save(id: string | null, input: BotInput): StoredBot;
+  /** Connected apps a bot can be given, by name. */
+  apps(): readonly string[];
+  /** Whether a model id is one the user has on. */
+  knownModel(id: string): boolean;
+  /** Rebuilds a conversation's session after its turn, so it picks up a change (e.g. a new bot to ask). */
+  rebuild(threadId: string): void;
+}
+
+const Routine = z.object({
+  id: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'A routine you already have, as `show` lists it; leave out for a new one',
+    ),
+  prompt: z
+    .string()
+    .min(1)
+    .max(20_000)
+    .describe(
+      'What the bot is asked each time, e.g. "Send today\'s AI briefing"',
+    ),
+  schedule: Schedule.describe(
+    'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, or {kind:"hourly", minute}',
+  ),
+  enabled: z.boolean().optional().describe('Default true'),
+});
+
+const Input = z.object({
+  action: z
+    .enum(['show', 'create', 'update'])
+    .describe(
+      'show: your own settings and the other bots. create: make a new bot. update: change your own settings (only the fields you pass change).',
+    ),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(60)
+    .optional()
+    .describe('create: required'),
+  job: z
+    .string()
+    .trim()
+    .max(20_000)
+    .optional()
+    .describe(
+      'create: required. Who the bot is, which it reads before every turn for as long as it exists: its role, the goals it keeps working towards, what it leaves to others and when to check with the user. Written to the bot ("You look after…"), 2 to 5 short sentences, general enough to cover the whole area. Never the one task that prompted it: "summarise this week\'s AI news" makes a bot that keeps the user up to date on AI, not one that only does this week\'s summary. Hand the task over with message_bot once it exists, and put recurring work in routines.',
+    ),
+  apps: z
+    .array(z.string().min(1).max(200))
+    .max(100)
+    .optional()
+    .describe('Connected apps (MCP servers) it can use, by name'),
+  access: z
+    .record(z.string().min(1).max(200), BotAccess)
+    .optional()
+    .describe(
+      'How far it may go in each app: read, ask (reads freely, asks before changing) or auto. Absent apps: ask',
+    ),
+  policy: ApprovalPolicy.optional().describe(
+    'What it may do without asking with files and commands. A new bot starts on ask',
+  ),
+  folders: z
+    .array(z.string().min(1).max(4096))
+    .max(20)
+    .optional()
+    .describe('Folders it works in besides its own, by absolute path'),
+  model: z.string().min(1).max(200).optional().describe('A model id'),
+  face: z.enum(BOT_FACES).optional().describe('The colour of its face'),
+  shape: z.enum(BOT_SHAPES).optional().describe('The shape of its face'),
+  routines: z
+    .array(Routine)
+    .max(20)
+    .optional()
+    .describe(
+      'update: the full list, replacing the current one (keep the ids of routines that stay). create: what it does on a schedule',
+    ),
+  canCreateBots: z
+    .boolean()
+    .optional()
+    .describe('Whether it may make other bots without being asked to'),
+  reason: z
+    .string()
+    .max(500)
+    .optional()
+    .describe('Why, in a sentence, for the card'),
+});
+
+type Input = z.infer<typeof Input>;
+
+/** Turns nobody typed: the bot can make a bot in them only when the user gave it the right in its settings. */
+const UNASKED = new Set(['routine', 'bot', 'bot-reply', 'task', 'task-reply']);
+
+/** Whether the user asked in the message this turn answers, rather than a routine, another bot or a task. */
+function userAsked(events: readonly CoreEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e?.type !== 'turn.started' || e.intent?.kind === 'resume') continue;
+
+    return !e.intent || !UNASKED.has(e.intent.kind);
+  }
+
+  return true;
+}
+
+/** A stored bot as the settings page would save it again. */
+export function inputOf(bot: StoredBot): BotInput {
+  const {
+    id: _id,
+    projectId: _p,
+    threadId: _t,
+    createdAt: _c,
+    updatedAt: _u,
+    icon: _i,
+    routines,
+    ...rest
+  } = bot;
+
+  return {
+    ...rest,
+    routines: routines.map(r => ({
+      id: r.id,
+      prompt: r.prompt,
+      schedule: r.schedule,
+      enabled: r.enabled,
+    })),
+  };
+}
+
+const POLICY_WORDS: Record<ApprovalPolicy, string> = {
+  'read-only': 'Read only',
+  ask: 'Asks first',
+  auto: 'Acts in its folder, asks for the rest',
+  yolo: 'Acts without asking',
+};
+
+const ACCESS_WORDS: Record<BotAccess, string> = {
+  read: 'reads only',
+  ask: 'asks before changes',
+  auto: 'acts without asking',
+};
+
+const listOr = (items: readonly string[] | undefined, none = 'None') =>
+  items?.length ? items.join(', ') : none;
+
+/** Its apps and how far it may go in each; `only` narrows it to the apps a change touches. */
+function accessText(input: BotInput, only?: ReadonlySet<string>): string {
+  const apps = input.mcpServers.filter(a => !only || only.has(a));
+  if (!apps.length) return only ? 'Not given' : 'No apps';
+
+  return apps
+    .map(a => `${a}: ${ACCESS_WORDS[input.access?.[a] ?? 'ask']}`)
+    .join(', ');
+}
+
+/** The apps whose access differs between two versions of a bot: given, taken away, or allowed more or less. */
+function appsChanged(a: BotInput, b: BotInput): Set<string> {
+  const level = (x: BotInput, app: string) =>
+    x.mcpServers.includes(app) ? (x.access?.[app] ?? 'ask') : undefined;
+
+  return new Set(
+    [...a.mcpServers, ...b.mcpServers].filter(
+      app => level(a, app) !== level(b, app),
+    ),
+  );
+}
+
+function routinesText(routines: readonly BotRoutineInput[]): string {
+  if (!routines.length) return 'None';
+
+  return routines
+    .map(
+      r =>
+        `${describeSchedule(r.schedule)}: ${r.prompt.split('\n')[0]!.slice(0, 160)}${r.enabled ? '' : ' (off)'}`,
+    )
+    .join('\n');
+}
+
+const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
+
+/** Each setting as words, for the card. `sensitive` ones widen what the bot may reach or do unasked. */
+function describe(input: BotInput): {
+  key: string;
+  label: string;
+  text: string;
+  sensitive: boolean;
+  /** What any new bot starts with, so a new bot's card leaves it out. */
+  usual?: boolean;
+}[] {
+  return [
+    {key: 'name', label: 'Name', text: input.name, sensitive: false},
+    {
+      key: 'job',
+      label: 'Job',
+      text: clip(input.job || '(empty)'),
+      sensitive: false,
+    },
+    {
+      key: 'routines',
+      label: 'Routines',
+      text: routinesText(input.routines),
+      sensitive: false,
+      usual: !input.routines.length,
+    },
+    {
+      key: 'apps',
+      label: 'Apps',
+      text: accessText(input),
+      sensitive: true,
+      usual: !input.mcpServers.length,
+    },
+    {
+      key: 'policy',
+      label: 'Files and commands',
+      text: POLICY_WORDS[input.policy],
+      sensitive: true,
+      usual: input.policy === 'ask',
+    },
+    {
+      key: 'folders',
+      label: 'Folders',
+      text: listOr(input.folders),
+      sensitive: true,
+      usual: !input.folders?.length,
+    },
+    {
+      key: 'canCreateBots',
+      label: 'Makes other bots',
+      text: input.canCreateBots ? 'Yes' : 'No',
+      sensitive: true,
+      usual: !input.canCreateBots,
+    },
+    {
+      key: 'model',
+      label: 'Model',
+      text: input.model ?? 'Default',
+      sensitive: false,
+      usual: !input.model,
+    },
+    {
+      key: 'face',
+      label: 'Face',
+      text: [input.face, input.shape].filter(Boolean).join(', ') || 'Default',
+      sensitive: false,
+    },
+  ];
+}
+
+/** Whether a setting gives more than a new bot starts with: asked about on a card whatever the bot's policy. */
+function widens(input: BotInput): boolean {
+  return (
+    (input.policy !== 'ask' && input.policy !== 'read-only') ||
+    Object.values(input.access ?? {}).some(a => a === 'auto') ||
+    !!input.folders?.length ||
+    !!input.canCreateBots
+  );
+}
+
+/**
+ * Lets a bot change its own settings and make other bots, as the settings page would. Every change goes through the
+ * approval card unless the bot acts without asking; a change to what it may reach or do unasked (apps, access,
+ * policy, folders, making bots) is always asked about, so a bot can't widen its own reach. It makes a bot only when the
+ * user asked for one in this turn, or gave it the right in its settings.
+ */
+export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
+  if (!deps.self()) return {tools: {}};
+
+  const check = (input: Input) => {
+    const apps = new Set(deps.apps());
+    const unknown = (input.apps ?? []).filter(a => !apps.has(a));
+    if (unknown.length)
+      throw new Error(
+        `There's no connected app called ${unknown.join(', ')}. The apps: ${listOr([...apps], 'none')}.`,
+      );
+    if (input.model && !deps.knownModel(input.model))
+      throw new Error(
+        `There's no model ${input.model} turned on. Leave model out to keep the default.`,
+      );
+  };
+
+  const routinesOf = (rs: Input['routines']): BotRoutineInput[] | undefined =>
+    rs?.map(r => ({
+      ...(r.id && {id: r.id}),
+      prompt: r.prompt,
+      schedule: r.schedule,
+      enabled: r.enabled ?? true,
+    }));
+
+  const propose = (input: Input): BotProposal | null => {
+    const me = deps.self();
+    if (!me) throw new Error('This conversation is no longer a bot.');
+    if (input.action === 'show') return null;
+    check(input);
+
+    if (input.action === 'create') {
+      if (!me.canCreateBots && !userAsked(deps.events(me.threadId)))
+        throw new Error(
+          'You can make a bot only when the user asks you to in their message, or turns on "Makes other bots" in your settings. Tell the user what bot you\'d make instead.',
+        );
+      if (!input.name || !input.job?.trim())
+        throw new Error('A new bot needs a name and a job.');
+      const taken = input.name.trim().toLowerCase();
+      if (deps.bots().some(b => b.name.trim().toLowerCase() === taken))
+        throw new Error(
+          `There's already a bot called ${input.name}. Pick another name, or ask that bot with message_bot.`,
+        );
+
+      const apps = input.apps ?? [];
+      const others = deps.bots();
+      const made = BotInput.parse({
+        name: input.name,
+        job: input.job,
+        mcpServers: apps,
+        // A new bot reads freely in its apps and checks before changing anything there, until the user trusts it more.
+        access: Object.fromEntries(
+          apps.map(a => [a, input.access?.[a] ?? 'ask']),
+        ),
+        policy: input.policy ?? 'ask',
+        ...(input.folders?.length && {folders: input.folders}),
+        ...(input.model && {model: input.model}),
+        // Its look is picked here rather than on save, so the card shows the face the bot will have.
+        face: input.face ?? randomBotFace(others.map(b => b.face)),
+        shape: input.shape ?? randomBotShape(others.map(b => b.shape)),
+        routines: routinesOf(input.routines) ?? [],
+        ...(input.canCreateBots && {canCreateBots: true}),
+      });
+
+      return {
+        domain: 'bot',
+        action: 'create',
+        name: made.name,
+        input: made,
+        // The face is drawn in the card's header; settings every new bot starts with are left out.
+        changes: describe(made)
+          .filter(d => d.key !== 'name' && d.key !== 'face' && !d.usual)
+          .map(d => ({label: d.label, after: d.text})),
+        ...(widens(made) && {sensitive: true}),
+        ...(input.reason && {reason: input.reason}),
+      };
+    }
+
+    const before = inputOf(me);
+    const apps = input.apps ?? before.mcpServers;
+    const after = BotInput.parse({
+      ...before,
+      ...(input.name && {name: input.name}),
+      ...(input.job !== undefined && {job: input.job}),
+      mcpServers: apps,
+      access: Object.fromEntries(
+        apps.map(a => [a, input.access?.[a] ?? before.access?.[a] ?? 'ask']),
+      ),
+      ...(input.policy && {policy: input.policy}),
+      ...(input.folders && {folders: input.folders}),
+      ...(input.model && {model: input.model}),
+      ...(input.face && {face: input.face}),
+      ...(input.shape && {shape: input.shape}),
+      ...(input.routines && {routines: routinesOf(input.routines)}),
+      ...(input.canCreateBots !== undefined && {
+        canCreateBots: input.canCreateBots,
+      }),
+    });
+
+    const was = new Map(describe(before).map(d => [d.key, d]));
+    const changed = describe(after).filter(
+      d => was.get(d.key)?.text !== d.text,
+    );
+
+    if (!changed.length)
+      throw new Error('That changes nothing: your settings already say so.');
+
+    return {
+      domain: 'bot',
+      action: 'update',
+      botId: me.id,
+      name: after.name,
+      input: after,
+      changes: changed.map((d): Change => {
+        // Only the apps that change, rather than every app before and after.
+        if (d.key === 'apps') {
+          const only = appsChanged(before, after);
+
+          return {
+            label: d.label,
+            before: accessText(before, only),
+            after: accessText(after, only),
+          };
+        }
+
+        return {label: d.label, before: was.get(d.key)!.text, after: d.text};
+      }),
+      ...(changed.some(d => d.sensitive) && {sensitive: true}),
+      ...(input.reason && {reason: input.reason}),
+    };
+  };
+
+  return {
+    tools: {
+      loop_bots: appTool({
+        domain: 'bot',
+        description:
+          'See and change your own settings as a bot (name, job, routines on a schedule, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' ids before replacing them.',
+        schema: Input,
+        propose,
+        // A change follows the bot's own policy; one that widens what a bot may reach or do unasked always asks.
+        autoApprove: proposal => {
+          const me = deps.self();
+
+          return (
+            !proposal.sensitive &&
+            (me?.policy === 'auto' || me?.policy === 'yolo')
+          );
+        },
+        async run(input, approved) {
+          const me = deps.self();
+          if (!me) return fail('This conversation is no longer a bot.');
+
+          if (!approved) {
+            const others = deps.bots().filter(b => b.id !== me.id);
+
+            return ok(
+              [
+                'Your settings:',
+                JSON.stringify(inputOf(me), null, 2),
+                `Apps you could be given: ${listOr(deps.apps(), 'none')}.`,
+                `Other bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ') || 'none'}.`,
+              ].join('\n'),
+              'Read its settings',
+            );
+          }
+
+          const {proposal} = approved;
+          const parsed = BotInput.safeParse(proposal.input);
+          if (!parsed.success)
+            return fail(
+              `Those settings aren't valid: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
+            );
+
+          if (proposal.action === 'update') {
+            if (proposal.botId !== me.id)
+              return fail('A bot can change only its own settings.');
+            deps.save(me.id, parsed.data);
+
+            return ok(
+              `Saved. They apply from your next turn: ${proposal.changes.map(c => c.label.toLowerCase()).join(', ')}.`,
+              `Changed ${proposal.changes.map(c => c.label.toLowerCase()).join(', ')}`,
+            );
+          }
+
+          const made = deps.save(null, parsed.data);
+          // Every bot's session lists the bots it can ask; rebuilt, they see this one from their next turn.
+          for (const b of deps.bots())
+            if (b.id !== made.id) deps.rebuild(b.threadId);
+
+          const runs = made.routines.filter(r => r.enabled);
+
+          return ok(
+            `Made ${made.name}.${runs.length ? ` It runs ${runs.map(r => describeSchedule(r.schedule).toLowerCase()).join(' and ')} on its own.` : ''} You can hand it work with message_bot from your next turn. Tell the user in a line.`,
+            `Made ${made.name}`,
+          );
+        },
+      }),
+    },
+  };
+}
