@@ -537,8 +537,11 @@ export const invokes = {
     skipped: number;
     tidied: number;
   }>()(z.tuple([Id])),
-  /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
-  findFile: returns<{folder: string; relative: string} | null>()(
+  /**
+   * Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. `dir` is set
+   * when it's a folder (local projects only).
+   */
+  findFile: returns<{folder: string; relative: string; dir?: boolean} | null>()(
     z.tuple([z.string().min(1).max(4096)]),
   ),
   /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */

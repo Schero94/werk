@@ -110,17 +110,23 @@ export function useThreadTabs({
     return calls;
   }, [commandTabs.tabs, items]);
 
-  // A file or folder the file tree was asked to show, for the tree it was asked in.
+  // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{
     key: string | null;
     path: string;
+    open?: boolean;
     n: number;
   } | null>(null);
 
-  /** Shows a project path ("folder-name/rest") in the file tree. */
+  /** Shows a project path ("folder-name/rest") in the file tree; with `open`, a folder with its contents listed. */
   const revealPath = useCallback(
-    (path: string) =>
-      setReveal(prev => ({key: explorerKey, path, n: (prev?.n ?? 0) + 1})),
+    (path: string, open?: boolean) =>
+      setReveal(prev => ({
+        key: explorerKey,
+        path,
+        ...(open && {open}),
+        n: (prev?.n ?? 0) + 1,
+      })),
     [explorerKey],
   );
 

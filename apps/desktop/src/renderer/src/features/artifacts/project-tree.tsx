@@ -77,8 +77,8 @@ export function ProjectTree({
 }: {
   /** Whether the tree is on screen, so a revealed file can be scrolled to. */
   active: boolean;
-  /** n changes on each request, so the same path can be revealed again. */
-  reveal?: {path: string; n: number} | null;
+  /** n changes on each request, so the same path can be revealed again; `open` opens a revealed folder too. */
+  reveal?: {path: string; open?: boolean; n: number} | null;
   /** Changes when files were added, so the open folders are read again. */
   refresh?: number;
   /** A new file was asked for elsewhere (the palette): the name field opens as New file's does, once the tree is read. */
@@ -139,17 +139,18 @@ export function ProjectTree({
   const scrollTo = useRef<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const revealPath = reveal?.path;
+  const revealOpen = Boolean(reveal?.open);
   useEffect(() => {
     if (!revealPath) return;
     const parts = revealPath.split('/').filter(Boolean);
     const dirs = parts
-      .slice(0, -1)
+      .slice(0, revealOpen ? undefined : -1)
       .map((_, i) => parts.slice(0, i + 1).join('/'));
 
     setExpanded(prev => new Set([...prev, ...dirs]));
     for (const d of dirs) if (!listingsRef.current.has(d)) load(d);
     scrollTo.current = revealPath;
-  }, [revealPath, reveal?.n, load]);
+  }, [revealPath, revealOpen, reveal?.n, load]);
 
   // Files were added: read the open folders again, keeping what's shown until each new listing comes.
   useEffect(() => {

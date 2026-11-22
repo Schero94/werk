@@ -2,6 +2,7 @@ import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
 import {cn} from 'cn';
 import {
   ExternalLinkIcon,
+  FolderOpenIcon,
   GitCompareIcon,
   RotateCcwIcon,
   RotateCwIcon,
@@ -66,6 +67,7 @@ export function FileView({
   onClose,
   onCancelClose,
   onCreated,
+  onShowFolder,
 }: {
   tab: FileTab;
   /** The thread the tab belongs to: its unsaved edits are kept under it. */
@@ -81,6 +83,8 @@ export function FileView({
   onCancelClose: () => void;
   /** A new file was saved for the first time: it's on disk now. */
   onCreated?: (path: string) => void;
+  /** Shows a folder ("folder-name/rest") open in the file tree; absent where there's no tree (a cloud thread). */
+  onShowFolder?: (path: string) => void;
 }) {
   // A new file has nothing to read yet; its tab starts on an empty one, in the editor (a Markdown file's source).
   const [file, setFile] = useState<FileArtifact | null>(() =>
@@ -292,6 +296,34 @@ export function FileView({
     body = <Notice>{error}</Notice>;
   } else if (!file) {
     body = null;
+  } else if (file.type === 'unsupported' && file.dir) {
+    // A folder has nothing to show in a tab: its files are in the tree, which this says how to get to.
+    const name = file.relative.split('/').pop() || file.folder;
+    body = (
+      <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <FolderOpenIcon size={20} className="text-muted-soft" />
+        <p className="type-small font-medium text-ink">{name} is a folder</p>
+        <p className="type-caption text-muted-ink">
+          {onShowFolder
+            ? 'Its files are listed in Files, in the right panel. Pick one to open it here.'
+            : 'Open one of its files from the chat to see it here.'}
+        </p>
+        {onShowFolder && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={() =>
+              onShowFolder(
+                file.relative ? `${file.folder}/${file.relative}` : file.folder,
+              )
+            }
+          >
+            Show in Files
+          </Button>
+        )}
+      </div>
+    );
   } else if (file.type === 'unsupported') {
     body = <Notice>{file.reason}</Notice>;
   } else if (file.type === 'image') {

@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {existsSync, statSync} from 'node:fs';
 import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {dirname, extname, join, posix, relative} from 'node:path';
 
@@ -323,6 +323,10 @@ export function fileHandlers(
       return {
         folder: file.folder,
         relative: relative(file.root, file.absolute).split('\\').join('/'),
+        // A folder is shown in the file tree rather than opened in a tab.
+        ...(statSync(file.absolute, {throwIfNoEntry: false})?.isDirectory() && {
+          dir: true,
+        }),
       };
     },
 
@@ -354,7 +358,12 @@ export function fileHandlers(
           };
         const text = await box.readAbsolute(abs).catch(() => null);
         if (text === null)
-          return {...where, type: 'unsupported', reason: "It's a folder."};
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: "It's a folder.",
+            dir: true,
+          };
         if (text.slice(0, 8192).includes('\0'))
           return {
             ...where,
@@ -374,7 +383,12 @@ export function fileHandlers(
 
       const info = await stat(file.absolute);
       if (!info.isFile())
-        return {...where, type: 'unsupported', reason: "It's a folder."};
+        return {
+          ...where,
+          type: 'unsupported',
+          reason: "It's a folder.",
+          dir: true,
+        };
       const ext = extname(file.absolute).toLowerCase();
       const image = IMAGE_TYPES[ext];
 

@@ -27,7 +27,7 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
-import {BotLine, BotsNav, useBotProjectIds, useBots} from '@/features/bots';
+import {BotsNav, useBotProjectIds, useBots} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
@@ -68,14 +68,7 @@ import {
 } from '@/features/context-meter';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {BackdropHostContext} from '@/features/home';
-import {
-  type HubView,
-  inboxCounts,
-  InboxNav,
-  inboxItems,
-  isBotsPage,
-  useInbox,
-} from '@/features/hub';
+import {type HubView, isBotsPage} from '@/features/hub';
 import {useMcpIcons} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
@@ -297,7 +290,7 @@ export function App() {
     },
     onSessionShown: (info, navigated, replaced) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it, except
-      // that archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
+      // that archiving or deleting the open thread from a list (the project page, Bots) keeps that list in view.
       if (!navigated) return;
       const kept = info.threadId
         ? openReviews.current.get(info.threadId)
@@ -491,6 +484,7 @@ export function App() {
 
   const openFileTab = fileTabs.open;
   const openCommandTab = commandTabs.open;
+  const revealPath = tabs.revealPath;
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
@@ -499,7 +493,8 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
-      // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given.
+      // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
+      // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
       openFile: threadId
         ? path => {
             if (cloudThread) {
@@ -509,12 +504,23 @@ export function App() {
             }
 
             void host.findFile(path).then(
-              found =>
+              found => {
+                if (found?.dir) {
+                  const dir = `${found.folder}/${found.relative}`;
+                  setPanelOpen(true);
+                  setPanelTab('files');
+                  revealPath(dir, true);
+                  setActiveTabId(openFileTab(dir));
+
+                  return;
+                }
+
                 setActiveTabId(
                   found
                     ? openProjectFile(`${found.folder}/${found.relative}`)
                     : openFileTab(path),
-                ),
+                );
+              },
               () => setActiveTabId(openFileTab(path)),
             );
           }
@@ -532,6 +538,9 @@ export function App() {
       openFileTab,
       openCommandTab,
       openProjectFile,
+      revealPath,
+      setPanelOpen,
+      setPanelTab,
       cloudThread,
       setActiveTabId,
     ],
@@ -641,7 +650,7 @@ export function App() {
       const projectEditor = coverOf(l.view, 'project')?.editor;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
-      // Inbox and Bots pages don't need theirs: they come back over whatever thread is open.
+      // Bots pages don't need theirs: they come back over whatever thread is open.
       return (
         (isHubPage(l) ||
           (l.thread === null
@@ -721,19 +730,13 @@ export function App() {
 
   useUpdateNotice(local, () => openSettings('updates'));
 
-  // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Bots, Usage, Settings).
+  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings).
   useEffect(() => {
     const leave = () => dispatch({type: 'leave'});
     window.addEventListener(NEW_THREAD_EVENT, leave);
 
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [dispatch]);
-
-  // The Inbox's list sits in the sidebar and its reading pane on the page, so what's open in it lives here.
-  const inboxList = useInbox(
-    workspace ? inboxItems(workspace, memory.pending, botsView?.bots) : [],
-    botsView !== null,
-  );
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
@@ -759,12 +762,12 @@ export function App() {
   const front = frontCover(view);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = front?.kind === 'usage';
-  // The Inbox and Bots pages cover the thread the same way.
+  // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
   // Tabs and the thread's pages sit in the thread area; any cover hides them.
   const showingThreadArea = Boolean(project) && !front;
 
-  // While a page covers the thread (Inbox, Bots, Usage, the new project form), the sidebar shows no thread or
+  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
   // project as open.
   // Bots' places and conversations live under Bots, not in the project lists.
   const listedWorkspace =
@@ -847,8 +850,6 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  const inbox = inboxCounts(inboxList.items);
-
   // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review.
   const threadsByProject = new Map<string, ThreadSummary[]>();
 
@@ -873,6 +874,24 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
+  // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
+  // bot's name instead. Folders the bot was given to work in keep theirs.
+  const placeBot =
+    project && botProjectIds.has(project.id)
+      ? botsView?.bots.find(b => b.projectId === project.id)
+      : undefined;
+
+  const sourceNames =
+    placeBot && project
+      ? new Map(
+          project.sources.flatMap(s =>
+            s.kind === 'folder' && !placeBot.folders?.includes(s.path)
+              ? [[s.id, placeBot.name] as const]
+              : [],
+          ),
+        )
+      : undefined;
+
   // The column lists the bots on their pages, and over a bot's conversation opened from there.
   const botsColumn =
     !showingMemory &&
@@ -889,22 +908,20 @@ export function App() {
     ? {kind: 'memory'}
     : showSettings
       ? {kind: 'settings'}
-      : hubPage?.page === 'inbox'
-        ? {kind: 'inbox'}
-        : botsColumn
-          ? {kind: 'bots'}
-          : showingUsage || editingProject !== undefined
-            ? {kind: 'none'}
-            : column.section.kind === 'home'
-              ? {kind: 'home'}
-              : {kind: 'project', projectId: column.section.projectId};
+      : botsColumn
+        ? {kind: 'bots'}
+        : showingUsage || editingProject !== undefined
+          ? {kind: 'none'}
+          : column.section.kind === 'home'
+            ? {kind: 'home'}
+            : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     if (isBotsPage(next)) column.openBots();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
-  // A thread opened from a page over the thread view, e.g. the Inbox.
+  // A thread opened from a page over the thread view, e.g. Bots.
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
@@ -1078,6 +1095,8 @@ export function App() {
       focusOnMount={!session?.threadId}
       skills={skillsView?.skills}
       placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
+      // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
+      sameHint={Boolean(openBotOf)}
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
@@ -1093,78 +1112,92 @@ export function App() {
       }
       onStop={stop}
       left={
-        <ComposerControls
-          settings={settings}
-          session={session}
-          onSettings={setSettings}
-          onAddModel={() => {
-            setSettingsTab('models');
-            openSettings();
-          }}
-        />
+        openBotOf ? undefined : (
+          <ComposerControls
+            settings={settings}
+            session={session}
+            onSettings={setSettings}
+            onAddModel={() => {
+              setSettingsTab('models');
+              openSettings();
+            }}
+          />
+        )
       }
       above={
-        <>
-          {/* First, so the commands stack above the queue and changes like the other tabs. */}
-          <JobBar items={transcript.items} />
-          {cloudProgress && (
-            <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
-              <SpinnerIcon size={12} />
-              {cloudProgress}
-            </div>
-          )}
-          <GitQueueBar
-            jobs={where.gitJobs}
-            threads={where.gitThreads}
-            threadId={session.threadId}
-            onAction={(id, action) =>
-              void host
-                .gitJob(id, action)
-                .catch((err: unknown) => console.error(err))
-            }
-          />
+        openBotOf ? (
+          // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
+          // show in the conversation, as sent.
           <QueueBar
-            queued={queued}
+            queued={queued.filter(m => !m.steering)}
             running={transcript.running}
-            held={where.gitJobs.length > 0}
+            held={false}
             onAction={(id, action) => void actOnQueued(id, action)}
           />
-          <ChangesBar
-            // A commit queued behind one thread's run mustn't go off in another thread.
-            key={session.threadId ?? 'new'}
-            changes={changes}
-            diffs={diffs}
-            git={git}
-            running={transcript.running}
-            onOpen={openChanges}
-            // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-            onAskAgent={({text, intent}) =>
-              void send(text, [], intent, session.threadId)
-            }
-            agentCommitAsked={
-              agentCommitAsked !== null && agentCommitAsked === session.threadId
-            }
-            onAgentCommitSeen={() => setAgentCommitAsked(null)}
-            onCommitted={() => closePage('changes')}
-            threadId={session.threadId}
-          />
-          {contextOpen && session.contextWindow ? (
-            <ContextPanel
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              breakdown={transcript.contextBreakdown}
-              onNewChat={newThread}
-              onShowDetails={() => {
-                setContextOpen(false);
-                openPage({kind: 'context'});
-              }}
+        ) : (
+          <>
+            {/* First, so the commands stack above the queue and changes like the other tabs. */}
+            <JobBar items={transcript.items} />
+            {cloudProgress && (
+              <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
+                <SpinnerIcon size={12} />
+                {cloudProgress}
+              </div>
+            )}
+            <GitQueueBar
+              jobs={where.gitJobs}
+              threads={where.gitThreads}
+              threadId={session.threadId}
+              onAction={(id, action) =>
+                void host
+                  .gitJob(id, action)
+                  .catch((err: unknown) => console.error(err))
+              }
             />
-          ) : null}
-        </>
+            <QueueBar
+              queued={queued}
+              running={transcript.running}
+              held={where.gitJobs.length > 0}
+              onAction={(id, action) => void actOnQueued(id, action)}
+            />
+            <ChangesBar
+              // A commit queued behind one thread's run mustn't go off in another thread.
+              key={session.threadId ?? 'new'}
+              changes={changes}
+              diffs={diffs}
+              git={git}
+              running={transcript.running}
+              onOpen={openChanges}
+              // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+              onAskAgent={({text, intent}) =>
+                void send(text, [], intent, session.threadId)
+              }
+              agentCommitAsked={
+                agentCommitAsked !== null &&
+                agentCommitAsked === session.threadId
+              }
+              onAgentCommitSeen={() => setAgentCommitAsked(null)}
+              onCommitted={() => closePage('changes')}
+              threadId={session.threadId}
+            />
+            {contextOpen && session.contextWindow ? (
+              <ContextPanel
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                breakdown={transcript.contextBreakdown}
+                onNewChat={newThread}
+                onShowDetails={() => {
+                  setContextOpen(false);
+                  openPage({kind: 'context'});
+                }}
+              />
+            ) : null}
+          </>
+        )
       }
       right={
         <>
-          {session.contextWindow ? (
+          {session.contextWindow && !openBotOf ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
               contextWindow={session.contextWindow}
@@ -1175,19 +1208,17 @@ export function App() {
         </>
       }
       below={
-        project ? (
+        project && !openBotOf ? (
           <WorkspaceLine
             project={project}
-            who={openBotOf && <BotLine bot={openBotOf} />}
+            sourceNames={sourceNames}
             worktreeId={placeWorktreeId}
             placement={placement}
             // Only a blank thread can still change where it runs.
             placements={session.threadId ? undefined : workspace.placements}
             onPlacement={p => void host.newThread(project.id, undefined, p)}
             onOpenTerminal={
-              local && placement === 'local' && !openBotOf
-                ? tabs.showTerminal
-                : undefined
+              local && placement === 'local' ? tabs.showTerminal : undefined
             }
             // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
             // now. A fork's copied turns are its source's spend, not this thread's.
@@ -1206,7 +1237,7 @@ export function App() {
   const showFiles = (dir?: string) => {
     setPanelOpen(true);
     setPanelTab('files');
-    if (dir) tabs.revealPath(dir);
+    if (dir) tabs.revealPath(dir, true);
   };
 
   // Leaves overlays and pages so whatever the palette opens is what's in front.
@@ -1469,12 +1500,14 @@ export function App() {
     else selectTab(stop);
   };
 
-  // The strip shows in every thread, with just Chat and + until something else opens.
+  // The strip shows in every thread, with just Chat and + until something else opens. A bot's conversation is a chat
+  // and only gets it once something (a page it showed, a file) opens beside it.
   const showingStrip =
     Boolean(place) &&
     showingThreadArea &&
     !showSettings &&
-    editingProject === undefined;
+    editingProject === undefined &&
+    (!openBotOf || stops.length > 1);
 
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
@@ -1521,17 +1554,13 @@ export function App() {
             memory={showingMemory ? memoryLabel : null}
             hub={
               hubPage && {
-                section: hubPage.page === 'inbox' ? 'inbox' : 'bots',
                 page:
                   hubPage.page === 'bot'
                     ? hubPage.id
                       ? botsView?.bots.find(b => b.id === hubPage.id)?.name
                       : 'New bot'
                     : undefined,
-                onSection: () =>
-                  openHub(
-                    hubPage.page === 'inbox' ? {page: 'inbox'} : {page: 'bots'},
-                  ),
+                onSection: () => openHub({page: 'bots'}),
               }
             }
             bot={
@@ -1578,7 +1607,7 @@ export function App() {
             view={railView}
             projects={listedWorkspace.projects}
             threadsByProject={threadsByProject}
-            inbox={inbox}
+            memorySuggestions={memory.pending.length}
             creatingProject={editingProject === null}
             onHome={() => {
               column.openHome();
@@ -1588,7 +1617,6 @@ export function App() {
               column.openProject(id);
               dispatch({type: 'leave'});
             }}
-            onInbox={() => openHub({page: 'inbox'})}
             onFind={() => setPaletteOpen(true)}
             onNewProject={() => openProject(null)}
             onBots={() => openHub({page: 'bots'})}
@@ -1642,11 +1670,6 @@ export function App() {
                     onHub={openHub}
                     onOpenBot={openBot}
                   />
-                ) : null
-              }
-              inboxNav={
-                hubPage?.page === 'inbox' && !showingMemory && !showSettings ? (
-                  <InboxNav inbox={inboxList} projects={workspace.projects} />
                 ) : null
               }
               projectTab={editingProject ? projectTab : null}
@@ -1800,8 +1823,8 @@ export function App() {
                           onMemoryView={setMemoryView}
                           usage={usage}
                           bots={botsView}
+                          queued={queued}
                           hub={hubPage}
-                          inbox={inboxList}
                           mcpIcons={mcpIcons}
                           place={where}
                           tabs={tabs}
@@ -1829,7 +1852,6 @@ export function App() {
                             openHub,
                             openThread: openFromPage,
                             openBot,
-                            openMemory,
                             openSettings,
                             openProject,
                             closeProject,
@@ -1976,6 +1998,9 @@ export function App() {
                                 setFilesAdded(n => n + 1);
                                 tabs.revealPath(path);
                               }}
+                              onShowFolder={
+                                cloudThread ? undefined : dir => showFiles(dir)
+                              }
                             />
                           )}
                         </div>

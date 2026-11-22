@@ -1,6 +1,7 @@
 import {
   CopyIcon,
   ExternalLinkIcon,
+  FolderTreeIcon,
   GlobeIcon,
   PanelTopIcon,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ export function FileLink({
   const [found, setFound] = useState<{
     folder: string;
     relative: string;
+    dir?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -104,16 +106,18 @@ export function FileLink({
           </DropdownMenuLabel>
           {openFile && (
             <DropdownMenuItem onClick={() => openFile(file)}>
-              <PanelTopIcon />
-              Open as artifact
+              {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
+              {found.dir ? 'Show in Files' : 'Open as artifact'}
             </DropdownMenuItem>
           )}
           {local && (
             <>
-              <DropdownMenuItem onClick={() => open('browser')}>
-                <GlobeIcon />
-                Open in browser
-              </DropdownMenuItem>
+              {!found.dir && (
+                <DropdownMenuItem onClick={() => open('browser')}>
+                  <GlobeIcon />
+                  Open in browser
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => open('reveal')}>
                 <FolderIcon />
                 {revealLabel()}
