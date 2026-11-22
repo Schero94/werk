@@ -146,6 +146,8 @@ export function composeBots(ctx: AppContext): Bots {
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     events: threadId => ctx.threads.peekEvents(threadId),
+    // Messages that will join the running turn are part of what it's doing, not waiting their turn.
+    queued: threadId => ctx.queue.list(threadId).filter(m => !m.steering),
     thread: threadId => {
       const t = store.thread(threadId);
 

@@ -519,3 +519,70 @@ test('a thread a bot started, or sent work to, posts its answer into the bot con
   assert.equal(posted.length, 2);
   assert.match(posted[1]!.message.text, /^\[Message from Release notes\]/);
 });
+
+test("the view lists each bot's open requests with their state, and its status line while the other bot works", () => {
+  const threads = new Map<string, CoreEvent[]>();
+  let places = 0;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {projectId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: id => threads.get(id) ?? [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => NINE,
+  });
+
+  const mira = bots.save(null, input);
+  const scout = bots.save(null, {...input, name: 'Scout', routines: []});
+  assert.equal(bots.view().requests, undefined, 'none asked yet');
+
+  threads.set(scout.threadId, [
+    {
+      type: 'turn.started',
+      seq: 4,
+      at: NINE,
+      text: '[From Mira] Fix the totals',
+      intent: {
+        kind: 'bot',
+        fromId: mira.id,
+        fromName: 'Mira',
+        chain: [mira.id],
+      },
+    },
+    {
+      type: 'approval.request',
+      requestId: 'r1',
+      action: {kind: 'write', path: 'cart.js'},
+    },
+  ] as unknown as CoreEvent[]);
+
+  assert.deepEqual(bots.view().requests, {
+    [mira.id]: [
+      {
+        id: `${scout.id}:4`,
+        toId: scout.id,
+        toName: 'Scout',
+        text: 'Fix the totals',
+        at: NINE,
+        state: 'needs-you',
+        waitingFor: 'write cart.js',
+      },
+    ],
+  });
+
+  threads.get(scout.threadId)!.push({
+    type: 'turn.finished',
+    status: 'completed',
+  } as unknown as CoreEvent);
+
+  assert.equal(bots.view().requests, undefined, 'answered: gone');
+});

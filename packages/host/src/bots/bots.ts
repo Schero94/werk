@@ -16,7 +16,13 @@ import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
 import type {OutgoingMessage} from '../threads/message-queue';
-import {handoffReply, taskAsker, taskReply} from './bot-handoff';
+import {
+  botRequests,
+  currentRequests,
+  handoffReply,
+  taskAsker,
+  taskReply,
+} from './bot-handoff';
 
 /** How often the scheduler looks for routines that are due. */
 const TICK_MS = 30_000;
@@ -53,6 +59,8 @@ export interface BotsDeps {
   post(threadId: string, message: OutgoingMessage): void;
   /** The conversation's history. */
   events(threadId: string): readonly CoreEvent[];
+  /** Messages waiting to go into a conversation once its current turn ends. */
+  queued?(threadId: string): readonly OutgoingMessage[];
   /** A thread's title, and the thread that started it, if one did. */
   thread(threadId: string): {title: string; startedBy?: string} | undefined;
   /** Tells clients the bots changed. */
@@ -146,10 +154,27 @@ export class Bots {
       }),
     );
 
+    const now = this.now();
+    const requests = Object.fromEntries(
+      bots.flatMap(b => {
+        const list = currentRequests(
+          botRequests(b, bots, {
+            events: this.deps.events,
+            ...(this.deps.queued && {queued: this.deps.queued}),
+            status: id => this.status.get(id),
+          }),
+          now,
+        );
+
+        return list.length > 0 ? [[b.id, list] as const] : [];
+      }),
+    );
+
     return {
       bots,
       ...(this.status.size > 0 && {status: Object.fromEntries(this.status)}),
       ...(Object.keys(last).length > 0 && {last}),
+      ...(Object.keys(requests).length > 0 && {requests}),
     };
   }
 
@@ -178,6 +203,16 @@ export class Bots {
    * the bot's name until the turn ends.
    */
   onThreadEvent(threadId: string, event: CoreEvent): void {
+    // A card coming or going moves a request between working and needing the user, in the asking bot's list.
+    if (
+      event.type === 'approval.request' ||
+      event.type === 'approval.resolved'
+    ) {
+      if (this.ofThread(threadId)) this.deps.changed();
+
+      return;
+    }
+
     if (
       event.type !== 'turn.started' &&
       event.type !== 'turn.steered' &&

@@ -358,7 +358,11 @@ export class AppContext {
       unsteer: (threadId, index) =>
         this.threads.session(threadId).unsteer(index),
       cancel: threadId => this.threads.session(threadId).cancel(),
-      onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
+      onChanged: (threadId, queued) => {
+        push('queueChanged', {threadId, queued});
+        // A request waiting in a bot's queue shows in the asking bot's list.
+        if (this.bots.ofThread(threadId)) this.events.push('botsChanged', null);
+      },
     });
 
     this.bots = composeBots(this);
