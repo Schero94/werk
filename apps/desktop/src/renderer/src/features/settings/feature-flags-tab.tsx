@@ -1,8 +1,8 @@
 import {
   SettingsCard,
-  SettingsGroup,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Switch} from '@/components/ui/switch';
 import {FEATURE_FLAGS, useFeatureFlags} from '@/features/feature-flags';
@@ -14,7 +14,10 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
   return (
     <>
       <SettingsHeader title="Feature flags" description={blurb} />
-      <SettingsGroup>
+      <SettingsSection
+        title="Experimental"
+        hint="Each is off until you turn it on here."
+      >
         <SettingsCard>
           {FEATURE_FLAGS.length === 0 && (
             <SettingsRow
@@ -32,7 +35,7 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
             </SettingsRow>
           ))}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }

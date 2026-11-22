@@ -38,6 +38,50 @@ function SettingsGroupHint({className, ...props}: ComponentProps<'p'>) {
   );
 }
 
+/**
+ * A section of the Settings page: its title and hint in a rail on the left, its controls on the right, with a
+ * hairline between sections. Stacks into one column when the page is narrow (needs an `@container/settings` above it).
+ */
+function SettingsSection({
+  title,
+  hint,
+  hintTitle,
+  actions,
+  children,
+  className,
+  ...props
+}: Omit<ComponentProps<'section'>, 'title'> & {
+  title: ReactNode;
+  hint?: ReactNode;
+  /** A tooltip on the hint, e.g. the file the section's settings come from. */
+  hintTitle?: string;
+  /** Controls over the section's content, such as search or an add button. */
+  actions?: ReactNode;
+}) {
+  return (
+    <section
+      className={cn(
+        'grid grid-cols-1 items-start gap-x-10 gap-y-3 border-t border-hairline-soft py-6 @3xl/settings:grid-cols-[220px_minmax(0,1fr)]',
+        className,
+      )}
+      {...props}
+    >
+      <div className="flex flex-col gap-1 @3xl/settings:pt-1">
+        <SettingsGroupTitle>{title}</SettingsGroupTitle>
+        {hint && (
+          <SettingsGroupHint title={hintTitle} className="text-pretty">
+            {hint}
+          </SettingsGroupHint>
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col gap-3">
+        {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {children}
+      </div>
+    </section>
+  );
+}
+
 /** The number of items in a group, placed after its title. */
 function SettingsCount({className, ...props}: ComponentProps<'span'>) {
   return (
@@ -152,4 +196,5 @@ export {
   SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 };

@@ -10,12 +10,9 @@ import {type FormEvent, useEffect, useState} from 'react';
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -150,8 +147,10 @@ export function ProviderPage({
         onBack={onBack}
       />
 
-      <SettingsGroup>
-        <SettingsGroupTitle>Connection</SettingsGroupTitle>
+      <SettingsSection
+        title="Connection"
+        hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
+      >
         <SettingsCard>
           <EditableRow
             title="API key"
@@ -247,20 +246,16 @@ export function ProviderPage({
             </Button>
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead className="items-end">
-          <div className="flex flex-1 flex-col gap-0.5">
-            <SettingsGroupTitle>Models</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Turned-on models appear in the model picker in the chat window.
-            </SettingsGroupHint>
-          </div>
-          <div className="flex items-center gap-1.5">
+      <SettingsSection
+        title="Models"
+        hint="Turned-on models appear in the model picker in the chat window."
+        actions={
+          <>
             {catalog.length > 0 && (
               <>
-                <div className="relative w-48">
+                <div className="relative flex-1">
                   <SearchIcon
                     size={13}
                     className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
@@ -310,8 +305,9 @@ export function ProviderPage({
               </TooltipTrigger>
               <TooltipContent>Custom model</TooltipContent>
             </Tooltip>
-          </div>
-        </SettingsGroupHead>
+          </>
+        }
+      >
         <SettingsCard>
           {customRows.map(m => (
             <SettingsRow
@@ -430,7 +426,7 @@ export function ProviderPage({
             </SettingsRow>
           )}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
       {editing && (
         <EditModelDialog

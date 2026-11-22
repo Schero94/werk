@@ -40,8 +40,13 @@ export function SettingsPage({
 
   return (
     // Catches Escape bubbling from any control on the page.
-    <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
-      <PageBody key={tab}>
+    // Wider than other pages: each section puts its title in a rail beside its controls.
+    <Page
+      wide
+      className="@container/settings max-w-[1040px] px-10"
+      onKeyDown={e => e.key === 'Escape' && onClose()}
+    >
+      <PageBody key={tab} className="gap-0">
         {/* Models and Agent draw their own header: Models swaps it for a provider's page. */}
         {tab === 'mcp' && (
           <SettingsHeader title={current.label} description={current.blurb} />

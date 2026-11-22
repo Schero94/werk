@@ -6,11 +6,8 @@ import {PlusIcon, XIcon} from '@/components/icons';
 import {
   SettingsCard,
   SettingsCount,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -44,21 +41,26 @@ export function McpPanel() {
 
   return (
     <>
-      <SettingsGroup>
-        <SettingsGroupHead className="items-end">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <SettingsGroupTitle>
-              Servers <SettingsCount>{servers.length}</SettingsCount>
-            </SettingsGroupTitle>
-            <SettingsGroupHint title={view.globalFile}>
-              Every project can use these.
-            </SettingsGroupHint>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => setDialog({})}>
+      <SettingsSection
+        title={
+          <>
+            Servers <SettingsCount>{servers.length}</SettingsCount>
+          </>
+        }
+        hint="Every project can use these."
+        hintTitle={view.globalFile}
+        actions={
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={() => setDialog({})}
+          >
             <PlusIcon size={13} />
             Add server
           </Button>
-        </SettingsGroupHead>
+        }
+      >
         <SettingsCard>
           {servers.length === 0 ? (
             <p className="py-5 type-small text-muted-ink">No servers yet.</p>
@@ -73,7 +75,7 @@ export function McpPanel() {
             ))
           )}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
       <Secrets view={view} run={run} />
 
@@ -81,7 +83,7 @@ export function McpPanel() {
         ...view.problems.map(p => `${p.file}: ${p.error}`),
         ...(error ? [error] : []),
       ].map(message => (
-        <Alert key={message} variant="destructive">
+        <Alert key={message} variant="destructive" className="my-4">
           <CircleAlertIcon />
           <AlertDescription className="whitespace-pre-wrap">
             {message}
@@ -115,19 +117,20 @@ function Secrets({
   if (!view.canSaveSecrets) return null;
 
   return (
-    <SettingsGroup>
-      <SettingsGroupHead>
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <SettingsGroupTitle>
-            Secrets <SettingsCount>{view.secrets.length}</SettingsCount>
-          </SettingsGroupTitle>
-          <SettingsGroupHint>
-            Tokens for server configs: write {'${NAME}'} in a command,
-            environment value or header. Encrypted with your OS keychain;
-            environment variables of the same name work too.
-          </SettingsGroupHint>
-        </div>
-      </SettingsGroupHead>
+    <SettingsSection
+      title={
+        <>
+          Secrets <SettingsCount>{view.secrets.length}</SettingsCount>
+        </>
+      }
+      hint={
+        <>
+          Tokens for server configs: write {'${NAME}'} in a command, environment
+          value or header. Encrypted with your OS keychain; environment
+          variables of the same name work too.
+        </>
+      }
+    >
       <SettingsCard>
         {view.secrets.map(secret => (
           <SettingsRow
@@ -186,6 +189,6 @@ function Secrets({
           </form>
         </SettingsRow>
       </SettingsCard>
-    </SettingsGroup>
+    </SettingsSection>
   );
 }

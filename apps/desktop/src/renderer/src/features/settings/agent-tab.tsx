@@ -15,12 +15,9 @@ import {useEffect, useState} from 'react';
 import {XIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
@@ -161,16 +158,10 @@ export function AgentTab({
     <>
       <SettingsHeader title="Agent" description={blurb} />
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Permissions</SettingsGroupTitle>
-            <SettingsGroupHint>
-              What new threads start with, in every project. A thread keeps its
-              own, changed in its composer.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Permissions"
+        hint="What new threads start with, in every project. A thread keeps its own, changed in its composer."
+      >
         <SettingsCard>
           <SettingsRow
             title="Approval policy"
@@ -216,18 +207,12 @@ export function AgentTab({
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Worktrees and threads</SettingsGroupTitle>
-            <SettingsGroupHint>
-              When the agent moves to its own branch or hands work to a new
-              thread.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Worktrees and threads"
+        hint="When the agent moves to its own branch or hands work to a new thread."
+      >
         <SettingsCard>
           <SettingsRow
             title="Create worktrees without asking"
@@ -260,17 +245,12 @@ export function AgentTab({
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Turns</SettingsGroupTitle>
-            <SettingsGroupHint>
-              How the agent handles each message you send.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Turns"
+        hint="How the agent handles each message you send."
+      >
         <SettingsCard>
           <SettingsRow
             title="Message while the agent is working"
@@ -313,17 +293,12 @@ export function AgentTab({
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Subagents</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Helpers the agent sends off to look things up or work in parallel.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Subagents"
+        hint="Helpers the agent sends off to look things up or work in parallel."
+      >
         <SettingsCard>
           <SettingsRow title="Access" description={subagents?.detail}>
             <SettingsSelect
@@ -393,18 +368,12 @@ export function AgentTab({
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Saved answers</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Actions you chose “Don’t ask again” for. Deny wins over allow, and
-              allow never lifts the read-only policy.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Saved answers"
+        hint="Actions you chose “Don’t ask again” for. Deny wins over allow, and allow never lifts the read-only policy."
+      >
         <SettingsCard>
           {settings.rules.length === 0 ? (
             <SettingsRow
@@ -430,7 +399,7 @@ export function AgentTab({
             ))
           )}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }
