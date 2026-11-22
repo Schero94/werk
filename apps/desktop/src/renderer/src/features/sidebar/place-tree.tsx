@@ -13,12 +13,12 @@ import type {ReactNode} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
+import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
 import {mainActions, worktreeActions} from './place-actions';
 import {PlaceActionsPicker} from './place-actions-picker';
@@ -34,11 +34,13 @@ import {PlaceHeader} from './place-header';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
-/** What a place's row shows of its threads, and the git changes waiting there. */
+/** What a place's row shows of its threads, and the git changes running or waiting there. */
 export interface PlaceProps {
   active: boolean;
   onOpenThread?: () => void;
   threads: ThreadSummary[];
+  /** The git change running there, started from the sidebar. */
+  activity: Activity | null;
   jobs: GitJob[];
 }
 
@@ -383,7 +385,15 @@ export function PlaceTree({
               text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
               action={`Swap with ${main}`}
               disabled={busy}
-              onRun={() => void run(() => host.swapWithLocal(project.id, w.id))}
+              onRun={() =>
+                void run(() => host.swapWithLocal(project.id, w.id), {
+                  activity: {
+                    at: w.id,
+                    text: `Swapping with ${main}…`,
+                    title: `Swapping branches with ${main}`,
+                  },
+                })
+              }
             />
           )}
         </div>
@@ -519,6 +529,7 @@ function worktreeBranch(w: Worktree): ReactNode {
 
 /** What a worktree being made or removed says while another goes first. */
 const WAITING_LINE = 'Starts once the worktree before it is done';
+const BIG_CHECKOUT = 'A big checkout can take a little while.';
 
 /** A worktree being made, in place of its branch line: a spinner, with what's happening on hover. */
 function CreatingLine({
@@ -536,40 +547,18 @@ function CreatingLine({
       ? `Cutting ${branch} from ${from}`
       : `Checking out ${branch}`;
 
-  const steps = [
-    checkout,
-    `Making its folder${placement === 'cloud' ? ' on Cloud' : ''}`,
-  ];
-
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="status"
-            className={cn(BRANCH_LINE, 'cursor-default text-muted-soft')}
-          />
-        }
-      >
-        <SpinnerIcon size={10} className="shrink-0" />
-        <span className="min-w-0 truncate">
-          {waiting ? 'Waiting…' : 'Creating…'}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent
-        side="right"
-        className="flex-col items-start gap-0.5 py-2"
-      >
-        <span className="font-medium">Creating {name}</span>
-        {waiting && <span>{WAITING_LINE}</span>}
-        {steps.map(step => (
-          <span key={step}>{step}</span>
-        ))}
-        <span className="opacity-70">
-          A big checkout can take a little while.
-        </span>
-      </TooltipContent>
-    </Tooltip>
+    <ActivityLine
+      text={waiting ? 'Waiting…' : 'Creating…'}
+      title={`Creating ${name}`}
+      waiting={waiting}
+      lines={[
+        ...(waiting ? [WAITING_LINE] : []),
+        checkout,
+        `Making its folder${placement === 'cloud' ? ' on Cloud' : ''}`,
+      ]}
+      note={BIG_CHECKOUT}
+    />
   );
 }
 
@@ -599,35 +588,13 @@ function RemovingLine({
   ];
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="status"
-            className={cn(BRANCH_LINE, 'cursor-default text-muted-soft')}
-          />
-        }
-      >
-        <SpinnerIcon size={10} className="shrink-0" />
-        <span className="min-w-0 truncate">
-          {waiting ? 'Waiting…' : 'Removing…'}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent
-        // Centred on the line: the shared tooltip pins a side arrow to the popup's middle.
-        side="right"
-        className="flex-col items-start gap-0.5 py-2"
-      >
-        <span className="font-medium">Removing {name}</span>
-        {waiting && <span>{WAITING_LINE}</span>}
-        {steps.map(step => (
-          <span key={step}>{step}</span>
-        ))}
-        <span className="opacity-70">
-          A big checkout can take a little while.
-        </span>
-      </TooltipContent>
-    </Tooltip>
+    <ActivityLine
+      text={waiting ? 'Waiting…' : 'Removing…'}
+      title={`Removing ${name}`}
+      waiting={waiting}
+      lines={[...(waiting ? [WAITING_LINE] : []), ...steps]}
+      note={BIG_CHECKOUT}
+    />
   );
 }
 

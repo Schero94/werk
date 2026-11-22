@@ -15,6 +15,7 @@ import {
 
 import {host} from '@/lib/host';
 
+import type {Activity} from './activity-line';
 import type {Run} from './use-git-actions';
 
 /**
@@ -33,6 +34,25 @@ export interface PlaceAction {
 }
 
 const BUSY = 'Another git change is running';
+
+/** What a place's row says while its base is brought in. */
+const syncing = (
+  at: string,
+  strategy: 'merge' | 'rebase',
+  base: string,
+  place: string,
+): Activity =>
+  strategy === 'merge'
+    ? {
+        at,
+        text: `Merging from ${base}…`,
+        title: `Merging ${base} into ${place}`,
+      }
+    : {
+        at,
+        text: `Rebasing onto ${base}…`,
+        title: `Rebasing ${place} onto ${base}`,
+      };
 
 /** Brings a base's new commits in: `merge` keeps the branch's history, `rebase` replays its commits on top. */
 function updates({
@@ -132,16 +152,15 @@ export function mainActions({
         const sync = (commit: boolean) =>
           host.syncCurrent(project.id, {strategy, commit}, pl);
 
-        void run(
-          () => sync(false),
-          null,
-          true,
-          {
+        void run(() => sync(false), {
+          activity: syncing(pl, strategy, base, main),
+          inLocal: true,
+          again: {
             verb: strategy === 'merge' ? 'update' : 'rebase',
             run: b => sync(b.commit),
           },
-          pl,
-        );
+          placement: pl,
+        });
       },
     }),
     {
@@ -160,13 +179,16 @@ export function mainActions({
         const merge = (commit: boolean) =>
           host.mergeCurrent(project.id, {commit}, pl);
 
-        void run(
-          () => merge(false),
-          null,
-          true,
-          {verb: 'merge', run: b => merge(b.commit)},
-          pl,
-        );
+        void run(() => merge(false), {
+          activity: {
+            at: pl,
+            text: `Merging into ${base}…`,
+            title: `Merging ${branch} into ${base} in ${main}`,
+          },
+          inLocal: true,
+          again: {verb: 'merge', run: b => merge(b.commit)},
+          placement: pl,
+        });
       },
     },
   );
@@ -228,16 +250,15 @@ export function worktreeActions({
           const sync = (commit: boolean) =>
             host.syncWorktree(project.id, worktree.id, {strategy, commit});
 
-          void run(
-            () => sync(false),
-            worktree.id,
-            false,
-            {
+          void run(() => sync(false), {
+            activity: syncing(worktree.id, strategy, base, worktree.name),
+            worktreeId: worktree.id,
+            again: {
               verb: strategy === 'merge' ? 'update' : 'rebase',
               run: b => sync(b.commit),
             },
             placement,
-          );
+          });
         },
       }),
     );
@@ -269,13 +290,17 @@ export function worktreeActions({
             switchMain: b.switchTo !== null,
           });
 
-        void run(
-          () => merge({commit: false, switchTo: null}),
-          worktree.id,
-          true,
-          {verb: 'merge', run: merge},
+        void run(() => merge({commit: false, switchTo: null}), {
+          activity: {
+            at: worktree.id,
+            text: `Merging into ${target}…`,
+            title: `Merging ${branch} into ${target} in ${main}`,
+          },
+          worktreeId: worktree.id,
+          inLocal: true,
+          again: {verb: 'merge', run: merge},
           placement,
-        );
+        });
       },
     });
 

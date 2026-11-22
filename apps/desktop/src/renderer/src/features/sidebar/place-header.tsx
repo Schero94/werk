@@ -4,7 +4,6 @@ import type {
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ClockIcon,
   CloudIcon,
   FileDiffIcon,
   GitBranchIcon,
@@ -15,7 +14,7 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
-import {AlertIcon, CheckIcon, MoreIcon, SpinnerIcon} from '@/components/icons';
+import {AlertIcon, CheckIcon, MoreIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,6 +23,7 @@ import {
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {type Activity, ActivityLine} from './activity-line';
 import {hasConflicts} from './place-format';
 import {
   SidebarAction,
@@ -59,6 +59,7 @@ export function PlaceHeader({
   active = false,
   onOpenThread,
   threads = [],
+  activity = null,
   jobs = [],
   iconPicker,
 }: {
@@ -91,7 +92,9 @@ export function PlaceHeader({
   onOpenThread?: () => void;
   /** The place's threads, for its count and dot. */
   threads?: ThreadSummary[];
-  /** Git changes waiting to run in the place. */
+  /** The git change running in the place, started from the sidebar. */
+  activity?: Activity | null;
+  /** Git changes queued in the place, waiting for its threads or running. */
   jobs?: GitJob[];
   /**
    * Turns the row's icon into a button: Local's branch picker, or a place's git actions. Given the icon, it returns the
@@ -113,8 +116,14 @@ export function PlaceHeader({
           : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
-  // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
-  const twoLines = !!removing || (!!branch && !renaming);
+  const doing = !removing && !renaming && (
+    <Doing activity={activity} jobs={jobs} />
+  );
+
+  // The branch and what's happening get their own lines, so neither they nor the name squeeze each other. Renaming
+  // keeps the row one line.
+  const twoLines =
+    !!removing || (!renaming && (!!branch || !!activity || jobs.length > 0));
 
   return (
     <SidebarRow
@@ -203,7 +212,6 @@ export function PlaceHeader({
                   {title ?? name}
                 </button>
               )}
-              {!removing && <QueuedMark jobs={jobs} />}
               <span className="flex-1" />
               {/* On the right, like a project's: a click opens the thread that needs you. */}
               {!removing && need && needy && (
@@ -242,7 +250,12 @@ export function PlaceHeader({
                 />
               )}
             </div>
-            {removing || branch}
+            {removing || (
+              <>
+                {doing}
+                {branch}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -326,25 +339,35 @@ function ConflictBadge({
 const SHOW_COUNTS = false;
 
 /**
- * Beside a place's name: a clock while git changes wait for its threads (with their count when there are several), or
- * a spinner while one runs. Kept by the name rather than with the badges, so its count can't read as part of theirs.
+ * Under a place's name: the git change running there, or the queued ones, a spinner while one runs and a clock while
+ * they wait for the place's threads to finish their turns.
  */
-function QueuedMark({jobs}: {jobs: GitJob[]}) {
-  if (jobs.length === 0) return null;
-  const running = jobs.some(j => j.running);
+function Doing({
+  activity,
+  jobs,
+}: {
+  activity: Activity | null;
+  jobs: GitJob[];
+}): ReactNode {
+  if (activity)
+    return <ActivityLine text={activity.text} title={activity.title} />;
+
+  const first = jobs[0];
+  if (!first) return null;
+  const running = jobs.find(j => j.running);
+  const more = jobs.length > 1 ? ` +${jobs.length - 1}` : '';
+  const waiting = jobs.filter(j => !j.running).map(j => j.label);
 
   return (
-    <SidebarMeta
-      title={`${running ? 'Running' : 'Waiting to run'}: ${jobs.map(j => j.label).join(', ')}`}
-      className="flex items-center gap-0.5"
-    >
-      {running ? (
-        <SpinnerIcon size={11} className="shrink-0" />
-      ) : (
-        <ClockIcon size={11} className="shrink-0" />
-      )}
-      {jobs.length > 1 && jobs.length}
-    </SidebarMeta>
+    <ActivityLine
+      text={
+        running ? `${running.label}…${more}` : `${first.label} · waiting${more}`
+      }
+      title={running ? `Running: ${running.label}` : 'Waiting to run'}
+      waiting={!running}
+      lines={running ? waiting.map(l => `Then: ${l}`) : waiting}
+      note="Git changes wait for the threads here to finish their turns, so no files change under an agent."
+    />
   );
 }
 

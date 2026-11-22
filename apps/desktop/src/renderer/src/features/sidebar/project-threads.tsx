@@ -8,7 +8,6 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useState} from 'react';
 
-import {SpinnerIcon} from '@/components/icons';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -30,6 +29,13 @@ import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
+
+/** What a place's row says while a blocked change runs again with the go-ahead. */
+const AGAIN_TEXT = {
+  merge: 'Merging…',
+  update: 'Updating…',
+  rebase: 'Rebasing…',
+} as const;
 
 let turns = 0;
 /** The order worktrees were asked to be made or removed in, which is the order the host gets to them. */
@@ -258,6 +264,7 @@ export function ProjectThreads({
       active: activePlace === key,
       onOpenThread,
       threads: own,
+      activity: git.activity?.at === key ? git.activity : null,
       jobs: workspace.gitJobs.filter(
         j =>
           j.projectId === project.id &&
@@ -312,19 +319,8 @@ export function ProjectThreads({
 
   return (
     <div className="space-y-1">
-      <div aria-busy={busy}>
-        {nodes}
-        {/* A worktree being made or removed says so on its own row. */}
-        {busy && (
-          <div
-            role="status"
-            className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"
-          >
-            <SpinnerIcon size={12} />
-            Working…
-          </div>
-        )}
-      </div>
+      {/* Git work running in a place says so on that place's row. */}
+      <div aria-busy={busy}>{nodes}</div>
 
       {editingSecrets && (
         <CloudSecretsDialog
@@ -373,13 +369,18 @@ export function ProjectThreads({
                   const blocked = notice.result?.blocked;
                   const again = notice.again;
                   if (!blocked || !again) return;
-                  void run(
-                    () => again.run(blocked),
-                    notice.worktreeId,
-                    notice.inLocal,
+                  const text = AGAIN_TEXT[again.verb];
+                  void run(() => again.run(blocked), {
+                    activity: {
+                      at: notice.worktreeId ?? notice.placement ?? 'local',
+                      text,
+                      title: text.slice(0, -1),
+                    },
+                    worktreeId: notice.worktreeId,
+                    inLocal: notice.inLocal,
                     again,
-                    notice.placement,
-                  );
+                    placement: notice.placement,
+                  });
                 }
               : undefined
           }

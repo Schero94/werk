@@ -71,10 +71,13 @@ export function worktreeMenu({
     <DropdownMenuItem
       disabled={!usable}
       onClick={() =>
-        void run(
-          () => host.openCloudWorktreeLocally(project.id, worktree.id),
-          null,
-        )
+        void run(() => host.openCloudWorktreeLocally(project.id, worktree.id), {
+          activity: {
+            at: worktree.id,
+            text: 'Bringing commits here…',
+            title: `Bringing ${worktree.name}'s commits to this computer`,
+          },
+        })
       }
     >
       <LaptopIcon size={13} />
