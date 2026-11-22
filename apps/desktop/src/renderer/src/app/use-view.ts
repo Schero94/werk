@@ -42,7 +42,7 @@ export interface View {
   under?: ThreadPage;
 }
 
-/** Covers stack in this order: settings opens over a project page, a project page over the Inbox. */
+/** Covers stack in this order: settings opens over a project page, a project page over Bots. */
 const RANK: Record<Cover['kind'], number> = {
   hub: 0,
   usage: 1,
@@ -156,8 +156,8 @@ export function viewReducer(view: View, action: ViewAction): View {
     case 'leave':
       return view.covers.length ? {...view, covers: []} : view;
 
-    // Back to the thread from the palette or the sidebar's checkout actions. The Inbox and Bots stay, as they
-    // did; opening another thread closes them anyway. Context closes; code review stays open: it's left only by
+    // Back to the thread from the palette or the sidebar's checkout actions. Bots stays, as it
+    // did; opening another thread closes it anyway. Context closes; code review stays open: it's left only by
     // closing it, committing or sending the review.
     case 'to-thread': {
       const left = closePage(
@@ -311,12 +311,12 @@ function readView(): View {
   if (
     isRecord(stored) &&
     isStoredPage(stored.page) &&
-    Array.isArray(stored.covers) &&
-    stored.covers.every(isCover)
+    Array.isArray(stored.covers)
   ) {
-    const covers = [...(stored.covers as Cover[])].sort(
-      (a, b) => RANK[a.kind] - RANK[b.kind],
-    );
+    // A page the app no longer has (the Inbox) is dropped on its own, keeping the rest of where the user was.
+    const covers = (stored.covers as unknown[])
+      .filter(isCover)
+      .sort((a, b) => RANK[a.kind] - RANK[b.kind]);
 
     return {page: stored.page, covers, tab: null};
   }

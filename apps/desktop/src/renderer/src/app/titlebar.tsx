@@ -6,7 +6,6 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   GitForkIcon,
-  InboxIcon,
 } from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
@@ -21,14 +20,6 @@ import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
-
-/** The places the hub breadcrumb can start from. */
-const HUB_SECTIONS = {
-  inbox: {label: 'Inbox', icon: InboxIcon},
-  bots: {label: 'Bots', icon: BotIcon},
-} as const;
-
-type HubSection = keyof typeof HUB_SECTIONS;
 
 /** Where you are. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
@@ -47,9 +38,8 @@ export function Titlebar({
   bot,
   onNewThread,
 }: {
-  /** The Inbox or a Bots page is open: its section, the page under it, and the way back to the section. */
+  /** A Bots page is open: the page under Bots, and the way back to Bots. */
   hub?: {
-    section: HubSection;
     page?: string;
     onSection: () => void;
   } | null;
@@ -106,20 +96,16 @@ export function Titlebar({
                 className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
                 onClick={hub.onSection}
               >
-                <HubSectionIcon section={hub.section} />
-                <BreadcrumbText className="text-inherit">
-                  {HUB_SECTIONS[hub.section].label}
-                </BreadcrumbText>
+                <BotIcon size={14} />
+                <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
               </button>
               <BreadcrumbSeparator />
               <BreadcrumbCurrent>{hub.page}</BreadcrumbCurrent>
             </>
           ) : (
             <span className={BREADCRUMB_ITEM}>
-              <HubSectionIcon section={hub.section} />
-              <BreadcrumbText className="text-ink">
-                {HUB_SECTIONS[hub.section].label}
-              </BreadcrumbText>
+              <BotIcon size={14} />
+              <BreadcrumbText className="text-ink">Bots</BreadcrumbText>
             </span>
           )}
         </Breadcrumb>
@@ -182,10 +168,8 @@ export function Titlebar({
             className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
             onClick={bot.onBots}
           >
-            <HubSectionIcon section="bots" />
-            <BreadcrumbText className="text-inherit">
-              {HUB_SECTIONS.bots.label}
-            </BreadcrumbText>
+            <BotIcon size={14} />
+            <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
           </button>
           <BreadcrumbSeparator />
           {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
@@ -240,12 +224,6 @@ export function Titlebar({
       {import.meta.env.DEV && <DevDataMenu />}
     </div>
   );
-}
-
-function HubSectionIcon({section}: {section: HubSection}) {
-  const Icon = HUB_SECTIONS[section].icon;
-
-  return <Icon size={14} />;
 }
 
 function Breadcrumb({className, ...props}: ComponentProps<'div'>) {

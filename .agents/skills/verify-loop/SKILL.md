@@ -50,7 +50,7 @@ Electron, `devData().path` is our `data/`. If any check fails, stop: the verdict
 pnpm loopctl snapshot --interactive          # what you can act on: role "name" (states) [ref]
 pnpm loopctl snapshot --root main            # one region, with its text
 pnpm loopctl screenshot before-send          # NN-before-send.png in the task folder
-pnpm loopctl find button "/^Inbox/"          # count, refs, boxes
+pnpm loopctl find button "/^Bots/"           # count, refs, boxes
 ```
 
 Elements are found by accessibility role and name (the `aria-label` or visible text), exactly or as `/regex/`.
@@ -149,7 +149,8 @@ it. When you find a new path or gotcha, add it to that file.
 ## Gotchas everywhere
 
 - Inside the agent sandbox, Electron runs with `--no-sandbox --disable-gpu` (loopctl adds them); that's expected.
-- Names change with state: `Inbox` becomes `Inbox 1` with an unread run. Prefer `/^Inbox/` for counters.
+- Names change with state: rail buttons add what needs you (`Bots · a thread needs approval`, `Memory · 2 suggestions`).
+  Prefer `/^Bots/` or `/^Memory/`.
 - Names repeat (a thread title appears as a tab and as a sidebar row). Use the ref from a fresh snapshot.
 - Disclosure rows like "Worked for 1s" are role `DisclosureTriangle`, not `button`.
 - The app retries provider errors: one failing request needs four `error` turns to reach the error card.

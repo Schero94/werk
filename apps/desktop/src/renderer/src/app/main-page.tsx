@@ -16,7 +16,7 @@ import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
 import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
-import {HubPages, type HubView, type Inbox} from '@/features/hub';
+import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
@@ -103,8 +103,6 @@ interface Props {
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
   hub: HubView | null;
-  /** The Inbox's entries and the one picked in its sidebar. */
-  inbox: Inbox;
   mcpIcons: Record<string, string>;
   place: ReturnType<typeof usePlace>;
   tabs: ThreadTabs;
@@ -131,10 +129,9 @@ interface Props {
   fork(turns: number): Promise<unknown>;
   nav: {
     openHub(hub: HubView): void;
-    /** Opens a thread from a page over the thread view, e.g. the Inbox. */
+    /** Opens a thread from a page over the thread view, e.g. Bots. */
     openThread(id: string): void;
     openBot(bot: Bot): void;
-    openMemory(): void;
     openSettings(tab?: SettingsTabId): void;
     openProject(project: Project | null): void;
     closeProject(): void;
@@ -234,12 +231,9 @@ export function MainPage(props: Props): ReactNode {
               hub={props.hub}
               onHub={nav.openHub}
               workspace={workspace}
-              memory={props.memory}
-              inbox={props.inbox}
               bots={props.bots}
               onOpenBot={nav.openBot}
               onOpenThread={nav.openThread}
-              onOpenMemory={nav.openMemory}
             />
           </McpIconsContext.Provider>
         )

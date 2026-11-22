@@ -1,5 +1,5 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, HouseIcon, InboxIcon, SearchIcon} from 'lucide-react';
+import {BotIcon, HouseIcon, SearchIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
@@ -16,7 +16,6 @@ import {cn} from '@/lib/utils';
 export type RailView =
   | {kind: 'home'}
   | {kind: 'project'; projectId: string}
-  | {kind: 'inbox'}
   | {kind: 'bots'}
   | {kind: 'memory'}
   | {kind: 'settings'}
@@ -26,7 +25,7 @@ const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
 /**
- * The app's first layer, left of the project column: Home, the Inbox, Bots and Find, then every project as its icon,
+ * The app's first layer, left of the project column: Home, Bots and Find, then every project as its icon,
  * then Memory and Settings at the foot. Picking Home or a project sets what the column lists; the rest open
  * their pages. Labels show as tooltips. It stays when the column is hidden.
  */
@@ -34,11 +33,10 @@ export function AppRail({
   view,
   projects,
   threadsByProject,
-  inbox,
+  memorySuggestions,
   creatingProject,
   onHome,
   onProject,
-  onInbox,
   onFind,
   onNewProject,
   onBots,
@@ -50,11 +48,11 @@ export function AppRail({
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
-  inbox: {unread: number; waiting: number};
+  /** Memory suggestions waiting for the user, for the Memory button's dot. */
+  memorySuggestions: number;
   creatingProject: boolean;
   onHome: () => void;
   onProject: (id: string) => void;
-  onInbox: () => void;
   onFind: () => void;
   onNewProject: () => void;
   onBots: () => void;
@@ -72,13 +70,6 @@ export function AppRail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
 
-  const inboxDot =
-    inbox.waiting > 0
-      ? NEED_DOT.waiting
-      : inbox.unread > 0
-        ? NEED_DOT.unread
-        : null;
-
   return (
     // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
     <nav
@@ -92,20 +83,6 @@ export function AppRail({
       <div className="flex flex-col items-center gap-1">
         <RailButton label="Home" active={view.kind === 'home'} onClick={onHome}>
           <HouseIcon size={17} />
-        </RailButton>
-        <RailButton
-          label={
-            inbox.waiting
-              ? `Inbox · ${inbox.waiting} waiting`
-              : inbox.unread
-                ? `Inbox · ${inbox.unread} unread`
-                : 'Inbox'
-          }
-          active={view.kind === 'inbox'}
-          onClick={onInbox}
-          dot={inboxDot}
-        >
-          <InboxIcon size={17} />
         </RailButton>
         <RailButton
           label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
@@ -179,9 +156,14 @@ export function AppRail({
       </div>
       <div className="flex flex-col items-center gap-1 pt-2">
         <RailButton
-          label="Memory"
+          label={
+            memorySuggestions
+              ? `Memory · ${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
+              : 'Memory'
+          }
           active={view.kind === 'memory'}
           onClick={onMemory}
+          dot={memorySuggestions ? NEED_DOT.waiting : null}
         >
           <BrainIcon size={17} />
         </RailButton>

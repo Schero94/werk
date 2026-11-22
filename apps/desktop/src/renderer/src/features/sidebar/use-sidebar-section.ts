@@ -20,7 +20,7 @@ function loadHome(): boolean {
 
 /**
  * The rail's selection, which the project column follows. A project is picked on the rail, or by opening one of its
- * threads anywhere else (the palette, a notification, the Inbox): the column follows the open project, so it always
+ * threads anywhere else (the palette, a notification, Bots): the column follows the open project, so it always
  * lists the thread in view. Home stays put until a project is picked on the rail, even as its threads are opened from
  * it. Which of the two was last shown survives a reload.
  *
@@ -46,13 +46,13 @@ export function useSidebarSection(
     activeThread && botProjectIds.has(activeThread.projectId),
   );
 
-  // A bot's conversation opened from anywhere (the palette, the Inbox, a reload) shows the Bots column, since its
+  // A bot's conversation opened from anywhere (the palette, a notification, a reload) shows the Bots column, since its
   // place isn't a project the column lists; any other thread gives the column back.
   useEffect(() => {
     if (activeThreadId) setBots(activeIsBot);
   }, [activeThreadId, activeIsBot]);
 
-  // The column follows the open project. A page over the thread (Inbox, Settings) clears it for a moment; the column
+  // The column follows the open project. A page over the thread (Bots, Settings) clears it for a moment; the column
   // keeps the last one rather than going blank. A bot's place isn't a project the column lists, so it doesn't follow.
   useEffect(() => {
     if (activeProjectId && !botProjectIds.has(activeProjectId))

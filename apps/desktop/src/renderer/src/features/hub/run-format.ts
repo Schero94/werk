@@ -1,6 +1,6 @@
 import type {StatusTone} from '@/components/status-dot';
 
-/** Where an Inbox entry or a bot's earlier run stands: its thread knows when a reply or an approval restarted it. */
+/** Where a bot's earlier run stands: its thread knows when a reply or an approval restarted it. */
 export type RunState =
   | 'running'
   | 'waiting'
@@ -48,24 +48,6 @@ export function when(ms: number): string {
   return `${day}, ${clock(d)}`;
 }
 
-/** The short form for a list row: the time today and yesterday, the date before that. */
-export function shortWhen(ms: number): string {
-  const days = dayDiff(ms);
-  if (days <= 1) return clock(new Date(ms));
-
-  return new Date(ms).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-  });
-}
-
-/** Which Inbox group a result falls in. */
-export function dayGroup(ms: number): 'Today' | 'Yesterday' | 'Earlier' {
-  const days = dayDiff(ms);
-
-  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier';
-}
-
 /** "in 24 minutes", "today at 17:00", "tomorrow at 08:00", "Friday at 16:00". */
 export function upcoming(ms: number): string {
   const minutes = Math.round((ms - Date.now()) / 60_000);
@@ -77,11 +59,4 @@ export function upcoming(ms: number): string {
   if (days === 1) return `tomorrow at ${at}`;
 
   return `${new Date(ms).toLocaleDateString(undefined, {weekday: 'long'})} at ${at}`;
-}
-
-export function duration(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-
-  return `${Math.floor(s / 60)}m ${pad(s % 60)}s`;
 }

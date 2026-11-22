@@ -12,7 +12,7 @@ a snapshot, then write their file.
 | home            | mapped  | [sidebar-threads.md](sidebar-threads.md) (new thread, recent threads)      |
 | worktrees       | mapped  | [worktrees.md](worktrees.md)                                               |
 | changes         | mapped  | [changes-and-commit.md](changes-and-commit.md)                             |
-| bots            | mapped  | [bots.md](bots.md) (took Automations' place; Inbox lives in `hub/`)        |
+| bots            | mapped  | [bots.md](bots.md) (took Automations' place; its pages live in `hub/`)     |
 | artifacts       | not yet |                                                                            |
 | browser         | not yet |                                                                            |
 | command-palette | not yet | opens with `press Meta+K`, textbox "Search commands and projects…"         |

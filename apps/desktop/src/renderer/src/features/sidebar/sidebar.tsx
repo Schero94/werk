@@ -36,7 +36,6 @@ export function Sidebar({
   onSettingsTab,
   memoryNav,
   botsNav,
-  inboxNav,
   projectTab,
   projectName,
   onProjectTab,
@@ -65,8 +64,6 @@ export function Sidebar({
   memoryNav?: ReactNode;
   /** Non-null while a Bots page or a bot's conversation is open; the sidebar then lists the bots. */
   botsNav?: ReactNode;
-  /** Non-null while the Inbox is open; the sidebar then lists its entries, and the page reads the one picked. */
-  inboxNav?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
@@ -208,8 +205,6 @@ export function Sidebar({
   }
 
   if (botsNav) return <SidebarFrame>{botsNav}</SidebarFrame>;
-
-  if (inboxNav) return <SidebarFrame>{inboxNav}</SidebarFrame>;
 
   if (settingsTab) {
     return (

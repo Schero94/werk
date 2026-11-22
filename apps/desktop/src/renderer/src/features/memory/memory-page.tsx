@@ -230,27 +230,6 @@ export function MemoryPage({
   );
 }
 
-/**
- * The suggestions waiting for the user, on their own: what the app's Inbox shows for memory. Nothing when none wait.
- */
-export function MemorySuggestions({
-  data,
-  threads,
-  onOpenThread,
-}: {
-  data: MemoryData;
-  threads: readonly ThreadSummary[];
-  onOpenThread: (threadId: string) => void;
-}): ReactNode {
-  const lookup = useThreadLookup(threads, data.projects, onOpenThread);
-
-  return (
-    <ThreadsContext.Provider value={lookup}>
-      <PendingList data={data} />
-    </ThreadsContext.Provider>
-  );
-}
-
 /* ------------------------------------------------------ Where it came from */
 
 interface ThreadLookup {
@@ -1536,7 +1515,7 @@ function ThreadView({
                       <CheckIcon size={12} /> Kept
                     </button>
                   ) : (
-                    // Quiet until the row is hovered or focused, over its right edge, like the inbox rows.
+                    // Quiet until the row is hovered or focused, over its right edge.
                     <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
                       <Button
                         size="xs"

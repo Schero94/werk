@@ -1,11 +1,10 @@
 import {BotInput} from '@n8n-loop/protocol/host-api/bots';
 
 /**
- * Which Inbox or Bots page is open, or null for none. `bot` with a null id is a new bot, filled in from `draft` when
+ * Which Bots page is open, or null for none. `bot` with a null id is a new bot, filled in from `draft` when
  * Loop proposed one from the user's description of the job.
  */
 export type HubView =
-  | {page: 'inbox'}
   | {page: 'bots'}
   | {page: 'bot'; id: string | null; draft?: BotInput};
 
@@ -19,7 +18,6 @@ export function isHubView(v: unknown): v is HubView | null {
   const o = v as Record<string, unknown>;
 
   switch (o.page) {
-    case 'inbox':
     case 'bots':
       return true;
     case 'bot':

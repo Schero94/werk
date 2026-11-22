@@ -1,10 +1,7 @@
-import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {FolderIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {Badge} from '@/components/ui/badge';
 import {McpLogo} from '@/features/mcp';
-import {ProjectGlyph} from '@/features/projects';
 
 import type {RunState} from './run-format';
 
@@ -43,20 +40,5 @@ export function Meta({icon, children}: {icon: ReactNode; children: ReactNode}) {
       {icon}
       {children}
     </span>
-  );
-}
-
-export function ProjectMeta({project}: {project: Project | undefined}) {
-  if (!project)
-    return (
-      <Meta icon={<FolderIcon size={12} />}>
-        <span>A removed project</span>
-      </Meta>
-    );
-
-  return (
-    <Meta icon={<ProjectGlyph icon={project.icon} size={12} />}>
-      {project.name}
-    </Meta>
   );
 }

@@ -8,7 +8,7 @@
   clicking the dot opens the thread that needs you.
 - Threads are switched, renamed and archived from the title bar: thread title (shows the conversation) and its
   chevron "Switch thread" (New thread, the place's threads, Rename thread, Copy thread ID, Archive thread).
-- Sidebar nav: Chat, Memory, Settings, Inbox (with unread count), Automations, New project.
+- Rail: Home, Bots, Find, the projects, New project, then Memory (dot when suggestions wait) and Settings.
 
 ## Driving it with loopctl
 
@@ -37,5 +37,5 @@ Archive end state: the thread in `getWorkspace().threads` has a numeric `archive
 ## Gotchas
 
 - The row's count is covered by its hover actions (… and compose); move the mouse away before a screenshot.
-- The "Inbox" button's name includes the unread count ("Inbox 1"); use `/^Inbox/`.
+- Rail button names include what needs you ("Memory · 1 suggestion"); match with `/^Memory/`.
 - Don't click "New project": it opens a native folder picker. Use `seed project <name>`.

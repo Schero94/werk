@@ -223,9 +223,9 @@ export const invokes = {
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
   ),
-  /** Approvals and cancels for a thread that isn't the open one, e.g. one answered from the Inbox. */
+  /** Approvals and cancels for a thread that isn't the open one, e.g. a bot's peer answered from the conversation that asked. */
   sendToThread: returns()(z.tuple([Id, ClientMsg])),
-  /** Starts a turn in a thread that isn't the open one, e.g. a reply from the Inbox. Resolves like `sendMessage`. */
+  /** Starts a turn in a thread that isn't the open one, e.g. one sent to a specific thread. Resolves like `sendMessage`. */
   messageThread: returns<boolean>()(z.tuple([Id, MessageInput])),
   /** Marks threads read, or (`false`) unread again. */
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
