@@ -9,6 +9,7 @@ import {
 import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
 import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
+import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
 
 import {JOB_TOOLS, jobOfCall} from './job-refs';
 import type {Item} from './transcript-reducer';
@@ -216,7 +217,9 @@ export function keptInView(items: Item[]): Set<Item> {
 
 /** A preview that was shown; one that failed stays a tool row, with the reason. */
 const isPreview = (i: Item): boolean =>
-  i.kind === 'tool' && ARTIFACT_TOOLS.has(i.tool) && i.status === 'ok';
+  i.kind === 'tool' &&
+  (ARTIFACT_TOOLS.has(i.tool) || i.tool === SHOW_VIEW) &&
+  i.status === 'ok';
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {
@@ -362,6 +365,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   [SHOW_PAGE]: ['showed', 'page'],
   [SHOW_PREVIEW]: ['showed', 'page'],
   [SHOW_CANVAS]: ['showed', 'page'],
+  [SHOW_VIEW]: ['showed', 'card'],
   ask_user: ['asked', 'question'],
   memory: ['checked memory', 'time'],
   browser_open: ['opened', 'page'],
@@ -390,6 +394,7 @@ const TOOL_PROGRESS: Record<string, string> = {
   [SHOW_PAGE]: 'checking page',
   [SHOW_PREVIEW]: 'building preview',
   [SHOW_CANVAS]: 'drawing canvas',
+  [SHOW_VIEW]: 'drawing card',
   [LOAD_SKILL]: 'loading skill',
   [FIND_TOOLS]: 'looking up tools',
   ask_user: 'asking',

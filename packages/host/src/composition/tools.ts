@@ -14,6 +14,7 @@ import {botHandoffTools} from '../bots/bot-handoff';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
+import {viewTools} from '../canvas/view-tools';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -136,6 +137,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       }),
       ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
+      viewTools(),
       pageTools({
         threadId,
         threadDir: store.attachmentsDir(threadId),
