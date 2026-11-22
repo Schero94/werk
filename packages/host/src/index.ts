@@ -39,6 +39,7 @@ export {
   requireDesktop,
   type SecretCipher,
 } from './env.ts';
+export {type DataLock, lockDataDir, tryLockDataDir} from './data-lock.ts';
 export {HostEvents, type PushListener, type PushName} from './events.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';

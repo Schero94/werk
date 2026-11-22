@@ -11,6 +11,7 @@ import './styles/index.css';
 /** The web client's entry: the desktop renderer, talking to the cloud host that serves this page. */
 
 const TOKEN_KEY = 'rokura.deviceToken';
+const RELOADED_KEY = 'n8n-loop.reloadedForHost';
 // The cloud host serves this page, so its API is on the same origin.
 const BASE = '';
 
@@ -24,6 +25,12 @@ if (token) {
       token,
       onUnauthorized: () => {
         localStorage.removeItem(TOKEN_KEY);
+        location.reload();
+      },
+      // The host serves this page, so a newer host means a newer page: load it once, and don't loop if it's still old.
+      onOutdated: message => {
+        if (sessionStorage.getItem(RELOADED_KEY)) return console.error(message);
+        sessionStorage.setItem(RELOADED_KEY, '1');
         location.reload();
       },
     }),

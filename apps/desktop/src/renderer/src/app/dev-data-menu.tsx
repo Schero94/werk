@@ -42,8 +42,9 @@ function threads(n: number): string {
 }
 
 /**
- * The dev button (a flask), which in the dev build switches the app's data folder: a fresh one (factory settings),
- * one saved earlier, or the folder shared with the stable app. Switching reloads the window.
+ * The dev button (a flask), which in the dev build switches the app's data folder: dev's own, a fresh one (factory
+ * settings), one saved earlier, or, for this session only, the stable app's while it's closed. Switching reloads the
+ * window.
  */
 export function DevDataMenu() {
   const local = localApi();
@@ -105,12 +106,35 @@ export function DevDataMenu() {
         <DropdownMenuGroup>
           <DropdownMenuLabel>Data in use</DropdownMenuLabel>
           <DropdownMenuItem
-            onClick={() => state?.active !== null && void use(null)}
+            onClick={() =>
+              (state?.active !== null || state.onStable) && void use(null)
+            }
           >
-            <span className={state?.active === null ? '' : 'invisible'}>
+            <span
+              className={
+                state?.active === null && !state.onStable ? '' : 'invisible'
+              }
+            >
               <CheckIcon size={13} />
             </span>
-            Shared with stable app
+            Dev's own data
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            title={state?.stablePath}
+            onClick={() => {
+              if (state?.onStable) return;
+              if (
+                confirm(
+                  "Use the stable app's data in dev? Quit the stable app first. Dev works on its threads, memory and worktrees directly until it quits or you switch away.",
+                )
+              )
+                void use('stable');
+            }}
+          >
+            <span className={state?.onStable ? '' : 'invisible'}>
+              <CheckIcon size={13} />
+            </span>
+            Stable app's data (this session)
           </DropdownMenuItem>
         </DropdownMenuGroup>
         {state && state.profiles.length > 0 && (
@@ -122,9 +146,17 @@ export function DevDataMenu() {
                 <DropdownMenuItem
                   key={p.id}
                   className="group"
-                  onClick={() => p.id !== state.active && void use(p.id)}
+                  onClick={() =>
+                    (p.id !== state.active || state.onStable) && void use(p.id)
+                  }
                 >
-                  <span className={p.id === state.active ? '' : 'invisible'}>
+                  <span
+                    className={
+                      p.id === state.active && !state.onStable
+                        ? ''
+                        : 'invisible'
+                    }
+                  >
                     <CheckIcon size={13} />
                   </span>
                   <span className="min-w-0 flex-1 truncate">{p.name}</span>
@@ -139,14 +171,16 @@ export function DevDataMenu() {
                       onClick={e => {
                         e.stopPropagation();
 
+                        const inUse = p.id === state.active && !state.onStable;
+
                         if (
                           confirm(
-                            p.id === state.active
-                              ? `Delete "${p.name}" (${threads(p.threads)})? It's in use, so the app switches to the shared data first. This can't be undone.`
+                            inUse
+                              ? `Delete "${p.name}" (${threads(p.threads)})? It's in use, so the app switches to dev's own data first. This can't be undone.`
                               : `Delete "${p.name}" (${threads(p.threads)})? This can't be undone.`,
                           )
                         ) {
-                          if (p.id === state.active) setBusy(true);
+                          if (inUse) setBusy(true);
                           void local
                             .devDataDelete(p.id)
                             .then(setState)

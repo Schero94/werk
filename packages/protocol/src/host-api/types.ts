@@ -594,11 +594,17 @@ export interface ThreadSpend {
 }
 
 /** Token use across every thread, by day, for the usage page. */
-/** The dev build's switchable data folders (see main/dev-data.ts). */
+/**
+ * The dev build's switchable data folders (see main/dev-data.ts). `devDataUse` takes a profile id, `'fresh'`, null for
+ * dev's own folder, or `'stable'` to take over the stable app's folder for this session.
+ */
 export interface DevDataState {
-  /** The saved database in use, or null for the folder shared with the stable app. */
+  /** The saved database picked, or null for dev's own folder. Not in use while `onStable`. */
   active: string | null;
-  sharedPath: string;
+  /** Whether this session took over the stable app's folder from the DEV menu. */
+  onStable: boolean;
+  /** The stable app's data folder. */
+  stablePath: string;
   /** The data folder in use now. */
   path: string;
   profiles: {id: string; name: string; createdAt: number; threads: number}[];

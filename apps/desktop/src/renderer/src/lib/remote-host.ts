@@ -3,6 +3,13 @@ import {
   invokeChannels,
   pushChannels,
 } from '@n8n-loop/protocol/host-api/ipc-channels';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+  OUTDATED_CLIENT_MESSAGE,
+} from '@n8n-loop/protocol/host-api/wire';
 
 type Listener = (payload: unknown) => void;
 
@@ -13,6 +20,8 @@ export interface RemoteHostOptions {
   token: string;
   /** The host no longer knows the token (revoked, or its data was reset). */
   onUnauthorized: () => void;
+  /** The host no longer serves this version of the app; it has to be updated (or the page reloaded) first. */
+  onOutdated?: (message: string) => void;
 }
 
 /** Longest wait between attempts to reopen the event stream. */
@@ -27,8 +36,19 @@ export function remoteHost({
   base,
   token,
   onUnauthorized,
+  onOutdated,
 }: RemoteHostOptions): N8nLoopApi {
-  const auth = {authorization: `Bearer ${token}`};
+  const auth = {
+    authorization: `Bearer ${token}`,
+    [API_VERSION_HEADER]: String(HOST_API_VERSION),
+  };
+
+  const outdated = () => {
+    onOutdated?.(OUTDATED_CLIENT_MESSAGE);
+
+    return new Error(OUTDATED_CLIENT_MESSAGE);
+  };
+
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (name: string, payload: unknown) => {
@@ -45,10 +65,11 @@ export function remoteHost({
     const res = await fetch(`${base}/api/call`, {
       method: 'POST',
       headers: {...auth, 'content-type': 'application/json'},
-      body: JSON.stringify({name, args}),
+      body: JSON.stringify({name, args: encodeWire(args)}),
     });
 
     if (res.status === 401) onUnauthorized();
+    if (res.status === 426) throw outdated();
     if (!res.ok) throw new Error(`The host answered ${res.status}.`);
     const body = (await res.json()) as {
       ok: boolean;
@@ -58,7 +79,7 @@ export function remoteHost({
 
     if (!body.ok) throw new Error(body.error ?? 'The call failed.');
 
-    return body.value ?? undefined;
+    return decodeWire(body.value) ?? undefined;
   };
 
   // One stream for every push, opened on load and reopened with backoff.
@@ -70,6 +91,7 @@ export function remoteHost({
       try {
         const res = await fetch(`${base}/api/events`, {headers: auth});
         if (res.status === 401) return onUnauthorized();
+        if (res.status === 426) return void outdated();
         if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
         retry = 500;
         if (!first)
@@ -105,7 +127,7 @@ export function remoteHost({
               payload: unknown;
             };
 
-            emit(name, payload);
+            emit(name, decodeWire(payload));
           }
         }
       } catch (err) {

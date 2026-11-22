@@ -3,8 +3,11 @@ import {join} from 'node:path';
 
 import {
   adoptLoginShellPath,
+  lockDataDir,
+  tryLockDataDir,
   type AppHandlers,
   createHost,
+  type DataLock,
   Dispatcher,
   type Handlers,
   type Host,
@@ -14,7 +17,7 @@ import type {Pushes} from '@n8n-loop/protocol/host-api/ipc';
 import {app, BrowserWindow, dialog} from 'electron';
 
 import {AppBrowser} from './browser';
-import {DevData} from './dev-data';
+import {DataInUseError, DevData} from './dev-data';
 import {electronEnv} from './electron-env';
 import {EventBatcher} from './event-batcher';
 import {AppFind} from './find';
@@ -56,17 +59,14 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   if (dir === dataDir && existsSync(legacyDir)) leftBehind = legacyDir;
 }
 
-// Dev and stable builds share data by default; N8N_LOOP_SEPARATE_DATA=1 (or ROKURA_SEPARATE_DATA=1) gives the dev server instance its own.
-if (
-  process.env.ELECTRON_RENDERER_URL &&
-  (process.env.N8N_LOOP_SEPARATE_DATA ?? process.env.ROKURA_SEPARATE_DATA) ===
-    '1'
-) {
-  app.setPath('userData', `${app.getPath('userData')} Dev`);
-}
+// The dev build has its own data folder ("n8n Loop Dev"), or the saved or fresh one last picked from the DEV pill; the
+// stable app's folder only after a manual takeover from there. A test's --user-data-dir is used as given.
+const devData = new DevData(
+  app.commandLine.hasSwitch('user-data-dir')
+    ? app.getPath('userData')
+    : `${app.getPath('userData')} Dev`,
+);
 
-// The dev build can switch to a saved or fresh data folder from the DEV pill; this picks up the last choice.
-const devData = new DevData();
 if (DevData.enabled) devData.apply();
 
 // A dev build is started from a terminal and already has the shell's PATH.
@@ -171,17 +171,51 @@ async function shutdown(): Promise<void> {
   await host?.dispose(QUIT_SNAPSHOT_MS);
 }
 
+/** The data folder this copy of the app holds; no other copy may use it meanwhile. */
+let dataLock: DataLock | undefined;
+
 /** Dev build: stops everything, rebuilds it on the newly chosen data folder and reloads the page. */
 async function restart(): Promise<void> {
+  const target = devData.target();
+  const next = target === dataLock?.dir ? dataLock : tryLockDataDir(target);
+  if (!('release' in next)) throw new DataInUseError();
   await shutdown();
+  if (next !== dataLock) dataLock?.release();
+  dataLock = next;
   devData.apply();
   boot();
   // After the reply has gone back, so the renderer's call resolves before the page goes away.
   setTimeout(() => window.browserWindow?.webContents.reload(), 50);
 }
 
-app.whenReady().then(() => {
+/**
+ * Takes the data folder, or tells the user another copy of the app has it and quits. A dev build that just restarted
+ * waits a moment for the copy it replaces to finish quitting.
+ */
+async function holdDataFolder(): Promise<boolean> {
+  const dir = app.getPath('userData');
+  const got = await lockDataDir(dir, DevData.enabled ? 10_000 : 2_000);
+
+  if ('release' in got) {
+    dataLock = got;
+
+    return true;
+  }
+
+  dialog.showMessageBoxSync({
+    type: 'warning',
+    message: 'n8n Loop is already open.',
+    detail: `Another copy of the app (process ${got.heldBy}) is using ${dir}. Quit it first, or use that one.`,
+  });
+
+  app.exit(0);
+
+  return false;
+}
+
+app.whenReady().then(async () => {
   mark('electron-ready');
+  if (!(await holdDataFolder())) return;
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
@@ -279,6 +313,9 @@ if (process.env.ELECTRON_RENDERER_URL) {
     if (process.ppid !== parent) app.quit();
   }, 2000).unref();
 }
+
+// The lock file also goes when the process exits; a copy killed outright leaves it, and the next one takes it over.
+app.on('will-quit', () => dataLock?.release());
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

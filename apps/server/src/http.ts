@@ -9,6 +9,13 @@ import {extname, join, normalize, sep} from 'node:path';
 
 import type {Dispatcher, HostEvents} from '@n8n-loop/host';
 import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+  refuseClientVersion,
+} from '@n8n-loop/protocol/host-api/wire';
 
 import type {DeviceStore} from './devices';
 
@@ -51,6 +58,7 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, {
     'content-type': 'application/json',
     'cache-control': 'no-store',
+    [API_VERSION_HEADER]: String(HOST_API_VERSION),
   });
 
   res.end(text);
@@ -102,6 +110,7 @@ export function createHttpServer({
       'content-type': 'text/event-stream',
       'cache-control': 'no-store',
       connection: 'keep-alive',
+      [API_VERSION_HEADER]: String(HOST_API_VERSION),
     });
 
     res.write(': connected\n\n');
@@ -109,7 +118,9 @@ export function createHttpServer({
     const unsubscribe = events.subscribe((name, payload) => {
       // Terminals and tabs live on the desktop; a remote client has nothing to show them in.
       if (pushCapability(name) === 'local-only') return;
-      res.write(`data: ${JSON.stringify({name, payload})}\n\n`);
+      res.write(
+        `data: ${JSON.stringify({name, payload: encodeWire(payload)})}\n\n`,
+      );
     });
 
     const beat = setInterval(() => {
@@ -154,6 +165,12 @@ export function createHttpServer({
       return send(res, 200, paired);
     }
 
+    // Calls and pushes are where the contract matters; a client built against an older one is told to update first.
+    if (path === '/api/call' || path === '/api/events') {
+      const outdated = refuseClientVersion(req.headers[API_VERSION_HEADER]);
+      if (outdated) throw new HttpError(426, outdated);
+    }
+
     if (method === 'GET' && path === '/api/events') return stream(req, res);
 
     authed(req);
@@ -164,11 +181,13 @@ export function createHttpServer({
         throw new HttpError(400, 'Expected {name, args}.');
 
       try {
-        const value = await dispatcher.call(body.name, body.args, {
-          remote: true,
-        });
+        const value = await dispatcher.call(
+          body.name,
+          decodeWire(body.args) as unknown[],
+          {remote: true},
+        );
 
-        return send(res, 200, {ok: true, value: value ?? null});
+        return send(res, 200, {ok: true, value: encodeWire(value ?? null)});
       } catch (err) {
         // A failed call is an answer, not a transport error: the client rethrows it like Electron IPC does.
         return send(res, 200, {
