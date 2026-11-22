@@ -178,6 +178,32 @@ test('on the card the user keeps the new worktree, or picks an existing place, w
   );
 });
 
+test("a bot's thread is its own unless it says it's for the user; other threads never are", async () => {
+  const proposal = async (
+    tool: ReturnType<typeof threadAppTool>,
+    input: unknown,
+  ) => {
+    const approval = await tool.policy.approval?.(input, ctx);
+    assert.ok(approval && approval.action.kind === 'app');
+    const p = approval.action.proposal;
+    assert.ok(p.domain === 'thread');
+
+    return p;
+  };
+
+  const bot = threadAppTool(threadHost, {reportsBack: true});
+  assert.equal((await proposal(bot, start)).private, true);
+  assert.equal(
+    (await proposal(bot, {...start, for_user: true})).private,
+    undefined,
+  );
+
+  assert.equal(
+    (await proposal(threadAppTool(threadHost), start)).private,
+    undefined,
+  );
+});
+
 test('the setting is read on each call', async () => {
   let on = false;
   const tool = threadAppTool(threadHost, {autoApprove: () => on});

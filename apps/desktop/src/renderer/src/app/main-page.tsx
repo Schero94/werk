@@ -321,7 +321,8 @@ export function MainPage(props: Props): ReactNode {
                   t =>
                     t.projectId === editingProject.id &&
                     !t.automationId &&
-                    !t.reviewOf,
+                    !t.reviewOf &&
+                    !t.privateTo,
                 )
               : []
           }

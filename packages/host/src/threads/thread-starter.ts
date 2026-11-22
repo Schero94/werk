@@ -308,6 +308,8 @@ export function threadStarterHost(
             ...threadOwnSettings(ctx.settings, model.id, parent),
             id: p.threadId,
             startedBy: parentId,
+            // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
+            ...(bot && p.private && {privateTo: bot.id}),
           },
         );
 
@@ -357,6 +359,7 @@ export function threadStarterHost(
     // Only a bot's conversation lists the user's threads and sends them work, which comes back to it when done.
     ...(ctx.bots.ofThread(parentId) && {
       list(project?: string) {
+        const self = ctx.bots.ofThread(parentId);
         const named = project?.toLowerCase();
         const projects = store.projects.filter(
           p =>
@@ -373,7 +376,9 @@ export function threadStarterHost(
               names.has(t.projectId) &&
               !t.archivedAt &&
               !t.automationId &&
-              !t.reviewOf,
+              !t.reviewOf &&
+              // Another bot's own threads are its business; this bot's own it can list.
+              (!t.privateTo || t.privateTo === self?.id),
           )
           .sort((a, b) => b.updatedAt - a.updatedAt)
           .slice(0, LIST_LIMIT);

@@ -112,6 +112,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
       .optional(),
     /** Why the agent wants a new thread, in its words. */
     reason: z.string().max(500).optional(),
+    /**
+     * A bot's thread for its own use rather than one the user asked for: it stays out of the user's lists until they
+     * send it a message.
+     */
+    private: z.boolean().optional(),
   }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;

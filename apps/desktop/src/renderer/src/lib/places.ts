@@ -41,7 +41,7 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId || t.reviewOf) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (
       !samePlace(
         {
@@ -138,7 +138,7 @@ export async function returnToProject(
 
   for (const t of threads) {
     if (t.projectId !== projectId) continue;
-    if (t.archivedAt || t.automationId || t.reviewOf) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (!latest || t.updatedAt > latest.updatedAt) latest = t;
   }
 

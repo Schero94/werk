@@ -88,6 +88,12 @@ const Input = z.object({
     .describe(
       "start: one sentence for the user on why it's worth its own thread.",
     ),
+  for_user: z
+    .boolean()
+    .optional()
+    .describe(
+      "start, a bot only: true when the user asked for this thread or will want to follow it; it then shows in their sidebar. Otherwise it's your own working thread and stays out of their lists.",
+    ),
 });
 
 const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; and checks on the threads this one started.
@@ -100,7 +106,7 @@ Use it for work that should go on independently of this thread, e.g. separate ta
  * one conversation, so its threads go in the user's projects, never its own place.
  */
 const BOT_DESCRIPTION = `Hands work to a thread in one of the user's projects, a new one or one already there; and checks on the threads you started.
-- start: starts a new thread with title, prompt and project (one of the user's projects, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, shows in the sidebar like any thread, and asks the user itself when it needs to. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+- start: starts a new thread with title, prompt and project (one of the user's projects, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
 - list: the user's recent threads, with their ids, in project when given. Runs right away.
 - message: sends message to an existing thread, by its id in thread, as its next turn; it waits for a turn running there. Its answer arrives here the same way. Use it when the work continues something that thread is about.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
@@ -149,6 +155,8 @@ export function threadAppTool(
           ...(from && {from}),
         })),
         ...(input.reason && {reason: input.reason}),
+        // A bot's thread is its own unless the user asked for it.
+        ...(opts.reportsBack && !input.for_user && {private: true}),
       };
     },
     revise(proposed, revised) {

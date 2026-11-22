@@ -331,3 +331,38 @@ test("a bot lists the user's threads and sends one work, whose answer comes back
 
   await assert.rejects(async () => host.message!('nope', 'hi'), /no thread/);
 });
+
+test("a bot's own thread is kept to it; one the user asked for is theirs", async () => {
+  const {host, store, app} = setup({asBot: true});
+  const own = await host.plan({title: 'Scratch', prompt: 'p', project: 'app'});
+  await host.start({domain: 'thread', ...own, private: true});
+  assert.equal(store.thread(own.threadId)!.privateTo, 'bot-mira');
+
+  const asked = await host.plan({title: 'Asked', prompt: 'p', project: 'app'});
+  await host.start({domain: 'thread', ...asked});
+  assert.equal(store.thread(asked.threadId)!.privateTo, undefined);
+
+  // It lists its own; another bot's own threads aren't its business.
+  const scouts = store.createThread(
+    app.id,
+    'Scout scratch',
+    'model-1',
+    undefined,
+    'local',
+    {
+      privateTo: 'bot-scout',
+    },
+  );
+
+  const listed = host.list!();
+  assert.match(listed, /Scratch/);
+  assert.match(listed, /Asked/);
+  assert.doesNotMatch(listed, new RegExp(scouts.id));
+});
+
+test('only a bot keeps a thread to itself', async () => {
+  const {host, store} = setup();
+  const plan = await host.plan({title: 't', prompt: 'p'});
+  await host.start({domain: 'thread', ...plan, private: true});
+  assert.equal(store.thread(plan.threadId)!.privateTo, undefined);
+});

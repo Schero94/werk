@@ -230,6 +230,11 @@ export interface ThreadSummary {
   reviewOf?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
+  /**
+   * The bot that started it for its own use, not because the user asked: such threads stay out of every list, opened
+   * from the bot's conversation, until the user sends one a message and it becomes theirs.
+   */
+  privateTo?: string;
 }
 
 export interface Workspace {

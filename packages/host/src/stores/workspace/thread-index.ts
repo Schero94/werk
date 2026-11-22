@@ -26,6 +26,7 @@ export type ThreadPatch = Partial<
     | 'network'
     | 'mcpServers'
     | 'effort'
+    | 'privateTo'
   >
 >;
 
@@ -87,6 +88,7 @@ export class ThreadIndex {
       owner: this.owner(now),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
+      ...(run?.privateTo && {privateTo: run.privateTo}),
       ...(run?.reviewOf && {reviewOf: run.reviewOf}),
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),

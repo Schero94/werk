@@ -75,6 +75,13 @@ type ThreadHandlers = Pick<
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const {settings, store} = ctx;
 
+  /** The user took part in a bot's own thread: it's theirs now, and shows in their lists. */
+  const claim = (threadId: string) => {
+    if (!store.thread(threadId)?.privateTo) return;
+    store.updateThread(threadId, {privateTo: undefined});
+    ctx.broadcastWorkspace();
+  };
+
   return {
     newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
@@ -248,6 +255,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       }
 
       if (created) ctx.activate(store.activeProjectId, threadId);
+      else claim(threadId);
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
@@ -269,6 +277,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
+
+      claim(threadId);
 
       // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
       // a chat: what's sent goes to the bot at once, which answers it while it works.
@@ -305,6 +315,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ...(intent ? {intent} : {}),
       };
 
+      claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else ctx.startTurn(threadId, message);
 

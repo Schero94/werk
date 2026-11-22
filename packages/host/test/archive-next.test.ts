@@ -24,6 +24,7 @@ const skipped = [
   thread('archived', 2.2, {archivedAt: 1}),
   thread('run', 2.1, {automationId: 'a'}),
   thread('review', 2.05, {reviewOf: 'x'}),
+  thread('bot-own', 2.02, {privateTo: 'bot'}),
 ];
 
 test('the thread below opens: the next less recently active one in the project', () => {

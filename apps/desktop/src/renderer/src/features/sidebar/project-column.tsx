@@ -279,6 +279,8 @@ export function HomeColumn({
     return [...threads].sort(byRecent).filter(t => {
       // An agent review is opened from its thread's Files view, never listed.
       if (t.reviewOf) return false;
+      // A bot's own thread is opened from its conversation.
+      if (t.privateTo) return false;
 
       // Runs of the old automations are listed with the bot that took each over.
       return !t.automationId;

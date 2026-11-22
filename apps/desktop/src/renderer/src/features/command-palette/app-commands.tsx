@@ -370,9 +370,10 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     run: a.toggleSidebar,
   });
 
-  // Threads under their project: the open project first, then the others by their newest thread.
+  // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads
+  // are opened from its conversation.
   const open = a.threads.filter(
-    t => !t.archivedAt && t.id !== a.currentThreadId,
+    t => !t.archivedAt && !t.privateTo && t.id !== a.currentThreadId,
   );
 
   const newest = new Map<string, number>();

@@ -868,13 +868,14 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review.
+  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review, and a bot's own
+  // threads in its conversation.
   const threadsByProject = new Map<string, ThreadSummary[]>();
 
   const botThreads: ThreadSummary[] = [];
 
   for (const t of workspace.threads) {
-    if (t.archivedAt || t.reviewOf) continue;
+    if (t.archivedAt || t.reviewOf || t.privateTo) continue;
 
     if (botProjectIds.has(t.projectId)) {
       botThreads.push(t);
@@ -1690,7 +1691,8 @@ export function App() {
               let latest: ThreadSummary | null = null;
 
               for (const t of listedWorkspace.threads) {
-                if (t.archivedAt || t.automationId || t.reviewOf) continue;
+                if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo)
+                  continue;
                 if (!latest || t.updatedAt > latest.updatedAt) latest = t;
               }
 

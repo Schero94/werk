@@ -5,7 +5,10 @@ import type {
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
-/** The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over. */
+/**
+ * The threads a project's sidebar rows count: runs of the old automations are listed with the bot that took each over,
+ * and a bot's own threads are opened from its conversation.
+ */
 export const sidebarThreads = (
   workspace: Workspace,
   projectId: string,
@@ -15,7 +18,8 @@ export const sidebarThreads = (
       t.projectId === projectId &&
       !t.archivedAt &&
       !t.automationId &&
-      !t.reviewOf,
+      !t.reviewOf &&
+      !t.privateTo,
   );
 
 /**
