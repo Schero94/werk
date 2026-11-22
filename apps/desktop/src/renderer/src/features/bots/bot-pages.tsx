@@ -6,39 +6,24 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 
 import {BotEditPage} from './bot-edit-page';
-import {BotsPage} from './bots-page';
 
-/** The Bots overview, or one bot's settings (a new bot when the id is null). */
+/** One bot's settings, or a new bot's when the id is null. */
 export function BotPages({
   page,
   view,
   workspace,
-  onBots,
-  onEdit,
+  onLeave,
   onOpenBot,
   onOpenThread,
 }: {
-  page: {page: 'bots'} | {page: 'bot'; id: string | null; draft?: BotInput};
+  page: {page: 'bot'; id: string | null; draft?: BotInput};
   view: BotsView | null;
   workspace: Workspace;
-  onBots: () => void;
-  /** Opens a bot's settings, or a new bot's (null), filled in from a draft when there is one. */
-  onEdit: (id: string | null, draft?: BotInput) => void;
+  /** Leaves the page for a bot's conversation, never the one `gone` names (just deleted). */
+  onLeave: (gone?: string) => void;
   onOpenBot: (bot: Bot) => void;
   onOpenThread: (id: string) => void;
 }) {
-  if (page.page === 'bots')
-    return (
-      <BotsPage
-        view={view}
-        workspace={workspace}
-        onOpen={onOpenBot}
-        onEdit={onEdit}
-        onNew={() => onEdit(null)}
-        onDrafted={draft => onEdit(null, draft)}
-      />
-    );
-
   const existing = page.id ? view?.bots.find(b => b.id === page.id) : undefined;
 
   if (page.id && !existing) return null;
@@ -51,13 +36,12 @@ export function BotPages({
       start={page.draft}
       threads={workspace.threads}
       onOpenThread={onOpenThread}
-      onCancel={onBots}
+      // A bot's settings go back to its conversation.
+      onCancel={() => (existing ? onOpenBot(existing) : onLeave())}
       onSave={async input => {
         try {
-          const saved = await host.saveBot(page.id, input);
-          // A new bot opens its conversation, ready to say hi to; a changed one goes back to the list.
-          if (existing) onBots();
-          else onOpenBot(saved);
+          // Saved, the bot's conversation opens: a new one ready to say hi to, a changed one where it was.
+          onOpenBot(await host.saveBot(page.id, input));
         } catch (err) {
           notify(ipcErrorMessage(err), 'error');
         }
@@ -71,7 +55,7 @@ export function BotPages({
           return;
         void host
           .deleteBot(bot.id)
-          .then(onBots)
+          .then(() => onLeave(bot.id))
           .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
       }}
     />

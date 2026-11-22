@@ -39,6 +39,7 @@ export function TabPath({
   covered,
   onConversation,
   onNewThread,
+  archivable = true,
   conflicts,
 }: {
   /** The thread's id, for renaming it. Absent for a new thread. */
@@ -50,6 +51,8 @@ export function TabPath({
   onConversation: () => void;
   /** Starts a new thread in the same place, from the thread's menu. */
   onNewThread?: () => void;
+  /** Whether the thread's menu offers to archive it; a bot's conversation can't be. */
+  archivable?: boolean;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
 }) {
@@ -61,6 +64,7 @@ export function TabPath({
         covered={covered}
         onConversation={onConversation}
         onNewThread={onNewThread}
+        archivable={archivable}
       />
       {conflicts && <Separator />}
       {conflicts && (
@@ -100,12 +104,14 @@ function ThreadStep({
   covered,
   onConversation,
   onNewThread,
+  archivable,
 }: {
   title: string;
   threadId?: string;
   covered: boolean;
   onConversation: () => void;
   onNewThread?: () => void;
+  archivable: boolean;
 }) {
   const [renaming, setRenaming] = useState(false);
 
@@ -186,10 +192,12 @@ function ThreadStep({
               Report a problem…
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onClick={() => void archiveThreads([threadId])}>
-            <ArchiveIcon size={13} />
-            Archive
-          </DropdownMenuItem>
+          {archivable && (
+            <DropdownMenuItem onClick={() => void archiveThreads([threadId])}>
+              <ArchiveIcon size={13} />
+              Archive
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

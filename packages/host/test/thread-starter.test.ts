@@ -15,7 +15,7 @@ import {threadStarterHost} from '../src/threads/thread-starter.ts';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
 
-function setup(opts: {failStart?: boolean} = {}) {
+function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));
   const store = new WorkspaceStore(null, dir);
   // App's folder is a git checkout on main, with one commit.
@@ -55,8 +55,36 @@ function setup(opts: {failStart?: boolean} = {}) {
     sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'd-'))}],
   });
 
-  const parent = store.createThread(app.id, 'Plan the release', 'model-1');
+  // A bot lives in a place of its own, with its one conversation; another bot, Scout, in another.
+  const place = (name: string) =>
+    store.createProject({
+      name,
+      sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'b-'))}],
+    });
+
+  const miraPlace = place('Mira');
+  const scoutPlace = place('Scout');
+  const mira = {
+    id: 'bot-mira',
+    name: 'Mira',
+    projectId: miraPlace.id,
+    threadId: store.createThread(miraPlace.id, 'Mira', 'model-1').id,
+  };
+
+  const scout = {
+    id: 'bot-scout',
+    name: 'Scout',
+    projectId: scoutPlace.id,
+    threadId: store.createThread(scoutPlace.id, 'Scout', 'model-1').id,
+  };
+
+  const bots = [mira, scout];
+  const parent = opts.asBot
+    ? store.thread(mira.threadId)!
+    : store.createThread(app.id, 'Plan the release', 'model-1');
+
   const started: {threadId: string; text: string}[] = [];
+  const queued: {threadId: string; text: string; intent?: unknown}[] = [];
   const events = new Map<string, CoreEvent[]>();
 
   const ctx = {
@@ -67,7 +95,18 @@ function setup(opts: {failStart?: boolean} = {}) {
     placements: () => ['local'],
     runtime: () => ({}),
     gitQueue: {holds: () => false},
-    queue: {add: () => null},
+    queue: {
+      add: (threadId: string, m: {text: string; intent?: unknown}) => {
+        queued.push({threadId, text: m.text, intent: m.intent});
+
+        return null;
+      },
+    },
+    attention: {markUnread: () => false},
+    bots: {
+      ofThread: (id: string) => bots.find(b => b.threadId === id),
+      ofProject: (id: string) => bots.find(b => b.projectId === id),
+    },
     broadcastWorkspace: () => {},
     startTurn: (threadId: string, m: {text: string}) => {
       if (opts.failStart) throw new Error('No key for that model.');
@@ -87,7 +126,9 @@ function setup(opts: {failStart?: boolean} = {}) {
     docs,
     parent,
     started,
+    queued,
     events,
+    scout,
     host: threadStarterHost(ctx, parent.id),
   };
 }
@@ -235,4 +276,58 @@ test('check reports only the threads this one started, with what they last wrote
 
   const other = store.createThread(app.id, 'Unrelated');
   assert.throws(() => host.check(other.id), /didn't start a thread/);
+  // Only a bot lists or messages the user's threads.
+  assert.equal(host.list, undefined);
+  assert.equal(host.message, undefined);
+});
+
+test("no thread starts in a bot's place: a bot names one of the user's projects", async () => {
+  const {host, app} = setup({asBot: true});
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p'}),
+    /Name the project to start it in\. Projects: App, Docs\./,
+  );
+
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', project: 'Scout'}),
+    /no project called Scout/,
+  );
+
+  const plan = await host.plan({title: 't', prompt: 'p', project: 'app'});
+  assert.equal(plan.projectId, app.id);
+  assert.deepEqual(
+    plan.places.map(p => p.projectName),
+    ['App', 'Docs'],
+  );
+});
+
+test("a bot lists the user's threads and sends one work, whose answer comes back to it; never a bot's conversation", async () => {
+  const {host, store, app, queued, scout} = setup({asBot: true});
+  const notes = store.createThread(app.id, 'Release notes', 'model-1');
+
+  const listed = host.list!();
+  assert.match(
+    listed,
+    new RegExp(`Release notes \\(id ${notes.id}\\), in App: idle`),
+  );
+
+  assert.doesNotMatch(listed, /Scout|Mira/);
+  assert.match(host.list!('docs'), /no threads in Docs/);
+
+  const text = await host.message!(notes.id, 'Add the June fixes.');
+  assert.match(text, /answer arrives as a new message/);
+  assert.deepEqual(queued, [
+    {
+      threadId: notes.id,
+      text: 'Add the June fixes.',
+      intent: {kind: 'task', fromId: 'bot-mira', fromName: 'Mira'},
+    },
+  ]);
+
+  await assert.rejects(
+    async () => host.message!(scout.threadId, 'hi'),
+    /message_bot/,
+  );
+
+  await assert.rejects(async () => host.message!('nope', 'hi'), /no thread/);
 });

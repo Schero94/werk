@@ -18,7 +18,7 @@ import {cn} from '@/lib/utils';
 
 /**
  * What the rail marks as current: a place in the app, or the project or bot the column shows. Under Bots, `botId` is
- * the bot whose conversation or settings are open, null on the overview or a new bot.
+ * the bot whose conversation or settings are open, null on a new bot.
  */
 export type RailView =
   | {kind: 'home'}
@@ -42,8 +42,8 @@ export interface RailBot {
 /**
  * The app's first layer, left of the column: Projects, Bots and Find, then what the one picked holds (every project as
  * its icon under Projects, every bot under Bots) with a button to add one, then Memory and Settings at the foot. Picking
- * Projects, a project or a bot sets what the column lists; the rest open their pages. Labels show as tooltips. It stays
- * when the column is hidden.
+ * Projects or a project sets what the column lists; Bots has no column, so it and a bot open a bot's conversation across
+ * the whole card. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,

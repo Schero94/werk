@@ -27,7 +27,7 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
-import {BotsNav, useBotProjectIds, useBots} from '@/features/bots';
+import {lastBot, rememberBot, useBotProjectIds, useBots} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
@@ -885,6 +885,9 @@ export function App() {
       ? botsView?.bots.find(b => b.threadId === thread.id)
       : undefined;
 
+  // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
+  const panelAllowed = showingThreadArea && !openBotOf;
+
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
   const placeBot =
@@ -903,7 +906,7 @@ export function App() {
         )
       : undefined;
 
-  // The column lists the bots on their pages, and over a bot's conversation opened from there.
+  // Bots has no column: its pages and a bot's conversation opened from there take the whole card.
   const botsColumn =
     !showingMemory &&
     !showSettings &&
@@ -914,7 +917,9 @@ export function App() {
         !showingUsage &&
         editingProject === undefined));
 
-  // The bot the Bots column belongs to: the one whose settings or conversation are open. None on the overview.
+  const columnShown = sidebarOpen && !botsColumn;
+
+  // The bot Bots is on: the one whose settings or conversation are open. None on a new bot.
   const pickedBot = !botsColumn
     ? undefined
     : hubPage?.page === 'bot'
@@ -955,12 +960,30 @@ export function App() {
     void host.openThread(id);
   };
 
-  // A bot's conversation, which keeps the Bots column.
+  // A bot's conversation, which stays under Bots.
   const openBot = (bot: Bot) => {
     column.openBots();
+    rememberBot(bot.id);
     if (bot.threadId === session?.threadId)
       dispatch({type: 'uncover', kind: 'hub'});
     void host.openThread(bot.threadId);
+  };
+
+  // Bots opens on a conversation: the one open, else the last one, else a new bot. Nothing until the bots are read.
+  const openBots = () => {
+    if (!botsView) return;
+    const bot = openBotOf ?? lastBot(botsView);
+    if (bot) openBot(bot);
+    else openHub({page: 'bot', id: null});
+  };
+
+  // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on what was under the page.
+  const leaveBotPage = (gone?: string) => {
+    const bot =
+      openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
+
+    if (bot) openBot(bot);
+    else dispatch({type: 'uncover', kind: 'hub'});
   };
 
   // Opens on what needs the user, if anything does.
@@ -1005,6 +1028,8 @@ export function App() {
   };
 
   const newThread = () => {
+    // A bot's place keeps its one conversation: there's no second thread to start there.
+    if (project && botProjectIds.has(project.id)) return;
     dispatch({type: 'uncover', kind: 'usage'});
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
     if (project)
@@ -1325,15 +1350,16 @@ export function App() {
               openChanges();
             }
           : undefined,
-      openBots: () => openHub({page: 'bots'}),
+      openBots,
       toggleTerminal:
         project && local ? () => keys.current.toggleTerminal() : undefined,
-      newThread: project
-        ? () => {
-            toThread();
-            newThread();
-          }
-        : undefined,
+      newThread:
+        project && !botProjectIds.has(project.id)
+          ? () => {
+              toThread();
+              newThread();
+            }
+          : undefined,
       newWorktree:
         project && canNewWorktree(project.id)
           ? () => {
@@ -1552,7 +1578,7 @@ export function App() {
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
       <div
-        data-sidebar={sidebarOpen ? 'open' : 'hidden'}
+        data-sidebar={columnShown ? 'open' : 'hidden'}
         data-resizing={sidebarWidth.resizing || undefined}
         className={cn(
           'group/app flex h-full flex-col',
@@ -1566,15 +1592,15 @@ export function App() {
         }
       >
         <WindowBar
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={toggleSidebar}
+          sidebarOpen={columnShown}
+          onToggleSidebar={botsColumn ? undefined : toggleSidebar}
           canGoBack={history.canGoBack}
           canGoForward={history.canGoForward}
           onBack={history.back}
           onForward={history.forward}
-          panelOpen={panelOpen && showingThreadArea}
+          panelOpen={panelOpen && panelAllowed}
           onTogglePanel={
-            showingThreadArea ? () => setPanelOpen(open => !open) : undefined
+            panelAllowed ? () => setPanelOpen(open => !open) : undefined
           }
           panelTabs={<PanelTabs tab={panelTab} onTab={setPanelTab} />}
         >
@@ -1599,13 +1625,11 @@ export function App() {
                       ? botsView?.bots.find(b => b.id === hubPage.id)?.name
                       : 'New bot'
                     : undefined,
-                onSection: () => openHub({page: 'bots'}),
+                onSection: () => leaveBotPage(),
               }
             }
-            bot={
-              // A bot's conversation leads back through Bots rather than its hidden place.
-              openBotOf && {onBots: () => openHub({page: 'bots'})}
-            }
+            // A bot's conversation names Bots rather than its hidden place.
+            bot={Boolean(openBotOf)}
             projectTab={editingProject ? projectTab : null}
             creatingProject={editingProject === null}
             projectSettings={editingProject ?? undefined}
@@ -1623,7 +1647,9 @@ export function App() {
                   })()}
                   covered={showingTab || threadPages.length > 0}
                   onConversation={toChat}
-                  onNewThread={newThread}
+                  // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
+                  onNewThread={openBotOf ? undefined : newThread}
+                  archivable={!openBotOf}
                   conflicts={
                     conflicts.active && !showingConflicts
                       ? {
@@ -1671,7 +1697,7 @@ export function App() {
             }}
             onFind={() => setPaletteOpen(true)}
             onNewProject={() => openProject(null)}
-            onBots={() => openHub({page: 'bots'})}
+            onBots={openBots}
             botsNeed={sideNeed(botThreads)}
             bots={(botsView?.bots ?? []).map(b => ({
               id: b.id,
@@ -1696,7 +1722,7 @@ export function App() {
               'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
               sidebarWidth.resizing && 'transition-none',
             )}
-            inert={!sidebarOpen}
+            inert={!columnShown}
           >
             <SidebarResizeHandle
               width={sidebarWidth.width}
@@ -1721,19 +1747,6 @@ export function App() {
                     data={memory}
                     view={memoryView}
                     onView={setMemoryView}
-                  />
-                ) : null
-              }
-              botsNav={
-                botsColumn ? (
-                  <BotsNav
-                    view={botsView}
-                    bot={pickedBot ?? null}
-                    threads={workspace.threads}
-                    hub={hubPage}
-                    threadId={hubPage ? null : (thread?.id ?? null)}
-                    onHub={openHub}
-                    onOpenBot={openBot}
                   />
                 ) : null
               }
@@ -1915,6 +1928,7 @@ export function App() {
                           fork={fork}
                           nav={{
                             openHub,
+                            leaveBotPage,
                             openThread: openFromPage,
                             openBot,
                             openSettings,
@@ -2023,7 +2037,7 @@ export function App() {
                               at={t}
                               active={isActive}
                               sidebarHost={
-                                sidebarOpen ? artifactSidebarHost : null
+                                columnShown ? artifactSidebarHost : null
                               }
                               onMove={openArtifactTab}
                               onBack={toChat}
@@ -2132,7 +2146,7 @@ export function App() {
                 )}
               </div>
             </div>
-            {panelOpen && showingThreadArea && (
+            {panelOpen && panelAllowed && (
               <RightPanel
                 tab={panelTab}
                 size={panelWidth}

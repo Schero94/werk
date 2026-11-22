@@ -47,16 +47,3 @@ export function when(ms: number): string {
 
   return `${day}, ${clock(d)}`;
 }
-
-/** "in 24 minutes", "today at 17:00", "tomorrow at 08:00", "Friday at 16:00". */
-export function upcoming(ms: number): string {
-  const minutes = Math.round((ms - Date.now()) / 60_000);
-  if (minutes < 1) return 'in a moment';
-  if (minutes < 60) return `in ${minutes} minute${minutes === 1 ? '' : 's'}`;
-  const days = -dayDiff(ms);
-  const at = clock(new Date(ms));
-  if (days === 0) return `today at ${at}`;
-  if (days === 1) return `tomorrow at ${at}`;
-
-  return `${new Date(ms).toLocaleDateString(undefined, {weekday: 'long'})} at ${at}`;
-}

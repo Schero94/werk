@@ -38,13 +38,13 @@ export function Titlebar({
   bot,
   onNewThread,
 }: {
-  /** A Bots page is open: the page under Bots, and the way back to Bots. */
+  /** A Bots page is open: the page under Bots, and the way back to a bot's conversation. */
   hub?: {
     page?: string;
     onSection: () => void;
   } | null;
-  /** The open thread is a bot's conversation: the breadcrumb leads back through Bots instead of the project. */
-  bot?: {onBots: () => void} | null | undefined;
+  /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
+  bot?: boolean;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
@@ -163,14 +163,10 @@ export function Titlebar({
         </Breadcrumb>
       ) : bot ? (
         <Breadcrumb>
-          <button
-            type="button"
-            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-            onClick={bot.onBots}
-          >
+          <span className={BREADCRUMB_ITEM}>
             <BotIcon size={14} />
-            <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
-          </button>
+            <BreadcrumbText>Bots</BreadcrumbText>
+          </span>
           <BreadcrumbSeparator />
           {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
           {tabs}

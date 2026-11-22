@@ -300,6 +300,13 @@ export function handoffReply(
   };
 }
 
+/** The bot that handed this thread its current piece of work, whether it started the thread or messaged one there. */
+export function taskAsker(events: readonly CoreEvent[]): string | undefined {
+  const intent = workStart(events)?.intent;
+
+  return intent?.kind === 'task' ? intent.fromId : undefined;
+}
+
 /**
  * When a thread a bot handed work to finishes the turn the bot started (or its resumption), the answer to send back
  * into the bot's conversation, as "[Message from <title>] …". Null for later turns the user started there themselves,

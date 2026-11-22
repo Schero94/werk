@@ -478,7 +478,7 @@ test('a new bot records the model its conversation started on; an edit without o
   assert.equal(synced.at(-1)?.model, 'big', 'the conversation follows');
 });
 
-test('a thread a bot started posts its answer into the bot conversation when its turn ends; other threads post nothing', () => {
+test('a thread a bot started, or sent work to, posts its answer into the bot conversation when its turn ends; other turns post nothing', () => {
   const posted: {threadId: string; message: OutgoingMessage}[] = [];
   let botId = '';
   const bots: Bots = new Bots({
@@ -489,12 +489,15 @@ test('a thread a bot started posts its answer into the bot conversation when its
     busy: () => true,
     send: () => assert.fail('a busy bot gets it queued, not sent'),
     post: (threadId, message) => posted.push({threadId, message}),
-    events: (): CoreEvent[] =>
+    events: (id): CoreEvent[] =>
       [
         {
           type: 'turn.started',
           at: 1,
-          intent: {kind: 'task', fromId: botId, fromName: 'Mira'},
+          // A turn the user started in a thread of their own carries no task.
+          ...(id !== 'other' && {
+            intent: {kind: 'task', fromId: botId, fromName: 'Mira'},
+          }),
         },
         {type: 'assistant.delta', text: 'Three designs are ready.'},
         {type: 'turn.finished', status: 'completed', at: 2},
@@ -502,7 +505,7 @@ test('a thread a bot started posts its answer into the bot conversation when its
     thread: id =>
       id === 'task'
         ? {title: 'Explore sidebar designs', startedBy: 'bot-thread'}
-        : {title: 'Other'},
+        : {title: id === 'existing' ? 'Release notes' : 'Other'},
     changed: () => {},
   });
 
@@ -517,4 +520,9 @@ test('a thread a bot started posts its answer into the bot conversation when its
     posted[0]!.message.text,
     '[Message from Explore sidebar designs] Three designs are ready.',
   );
+
+  // A thread of the user's the bot sent a message to answers it the same way, though the bot didn't start it.
+  bots.onTurnFinished('existing');
+  assert.equal(posted.length, 2);
+  assert.match(posted[1]!.message.text, /^\[Message from Release notes\]/);
 });

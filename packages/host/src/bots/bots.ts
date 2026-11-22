@@ -16,7 +16,7 @@ import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';
 import type {OutgoingMessage} from '../threads/message-queue';
-import {handoffReply, taskReply} from './bot-handoff';
+import {handoffReply, taskAsker, taskReply} from './bot-handoff';
 
 /** How often the scheduler looks for routines that are due. */
 const TICK_MS = 30_000;
@@ -234,18 +234,16 @@ export class Bots {
     }
   }
 
-  /** The answer of a thread a bot started, for that bot. */
+  /** The answer of a thread a bot started, or sent a message to, for that bot. */
   private taskAnswer(threadId: string, bots: readonly StoredBot[]) {
     const task = this.deps.thread(threadId);
-    if (!task?.startedBy) return null;
-    const bot = bots.find(b => b.threadId === task.startedBy);
+    if (!task) return null;
+    const events = this.deps.events(threadId);
+    const asker = taskAsker(events);
+    const bot = asker && bots.find(b => b.id === asker);
     if (!bot) return null;
 
-    return taskReply(
-      {id: threadId, title: task.title},
-      this.deps.events(threadId),
-      bot,
-    );
+    return taskReply({id: threadId, title: task.title}, events, bot);
   }
 
   /** The bot that lives in this project, if any. */

@@ -26,10 +26,14 @@ export interface ThreadStarterHost {
   start(proposal: Proposal): string | Promise<string>;
   /** How a thread this one started is doing, or all of them when `threadId` is absent, as text for the agent. */
   check(threadId?: string): string;
+  /** A bot's conversation only: the user's recent threads, in one project when named, as text for the agent. */
+  list?(project?: string): string;
+  /** A bot's conversation only: sends an existing thread of the user's a message; its answer comes back here. */
+  message?(threadId: string, text: string): string | Promise<string>;
 }
 
 const Input = z.object({
-  action: z.enum(['start', 'check']),
+  action: z.enum(['start', 'check', 'list', 'message']),
   title: z
     .string()
     .max(200)
@@ -70,6 +74,13 @@ const Input = z.object({
     .describe(
       'check: the id of a thread you started; every thread this one started when absent.',
     ),
+  message: z
+    .string()
+    .max(20_000)
+    .optional()
+    .describe(
+      'message: what to send the thread, complete on its own: it sees its own conversation, not yours.',
+    ),
   reason: z
     .string()
     .max(500)
@@ -84,11 +95,16 @@ const DESCRIPTION = `Starts a new thread that works on its own, alongside this o
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, or a follow-up worth its own thread. For research whose answer you need here, use spawn_agent instead.`;
 
-/** For a bot's conversation: the thread it starts is its task, and comes back with the answer. */
-const BOT_DESCRIPTION = `Hands work to a new thread that works on its own, as if the user had sent it a first message; and checks on the threads you started.
-- start: starts a new thread with title and prompt, in your own folder, or with project in one of the user's projects, or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, shows in the sidebar like any thread, and asks the user itself when it needs to. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+/**
+ * For a bot's conversation: the thread it starts or messages does its task, and comes back with the answer. A bot keeps
+ * one conversation, so its threads go in the user's projects, never its own place.
+ */
+const BOT_DESCRIPTION = `Hands work to a thread in one of the user's projects, a new one or one already there; and checks on the threads you started.
+- start: starts a new thread with title, prompt and project (one of the user's projects, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, shows in the sidebar like any thread, and asks the user itself when it needs to. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+- list: the user's recent threads, with their ids, in project when given. Runs right away.
+- message: sends message to an existing thread, by its id in thread, as its next turn; it waits for a turn running there. Its answer arrives here the same way. Use it when the work continues something that thread is about.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
-Use it for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
+You keep this one conversation: you can't start threads in your own folder. Work for another bot goes to it with message_bot. Use this for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
 
 export interface ThreadToolOptions {
   /** A bot's conversation: threads it starts report back to it, and it describes them so. */
@@ -111,7 +127,7 @@ export function threadAppTool(
       Boolean(opts.autoApprove?.()) &&
       (!p.newWorktree || Boolean(opts.autoApproveWorktree?.())),
     async propose(input) {
-      if (input.action === 'check') return null;
+      if (input.action !== 'start') return null;
       const title = input.title?.trim();
       const prompt = input.prompt?.trim();
       const branch = input.branch?.trim();
@@ -170,6 +186,22 @@ export function threadAppTool(
     },
     async run(input, approved) {
       try {
+        if (input.action === 'list') {
+          if (!host.list) return fail('Only a bot can list threads.');
+
+          return ok(host.list(input.project?.trim()), 'Listed threads');
+        }
+
+        if (input.action === 'message') {
+          if (!host.message) return fail('Only a bot can message threads.');
+          const thread = input.thread?.trim();
+          const text = input.message?.trim();
+          if (!thread || !text)
+            return fail('message needs a thread id and a message.');
+
+          return ok(await host.message(thread, text), 'Messaged a thread');
+        }
+
         if (!approved) return ok(host.check(input.thread), 'Checked threads');
 
         return ok(

@@ -79,6 +79,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
       if (!project) throw new Error('Project not found.');
+      // A bot's place keeps its one conversation.
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
       const worktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
@@ -113,6 +116,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     deleteThread(id) {
       const meta = store.thread(id);
       if (!meta) return;
+      // A bot's conversation goes only with the bot.
+      if (ctx.bots.ofThread(id))
+        throw new Error("A bot's conversation can't be deleted.");
       const wasActive = store.activeThreadId === id;
       ctx.agentReviews.removeReviewers(id);
       ctx.threads.discard(id);
@@ -128,6 +134,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     forkThread(id, turns) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      if (ctx.bots.ofProject(meta.projectId))
+        throw new Error('A bot has just the one conversation.');
       const source = ctx.threads.data(id);
       const fork = store.forkThread(id, turns, forkId =>
         forkThreadData(source, turns, forkId),
@@ -143,6 +151,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       for (const id of ids) {
         const meta = store.thread(id);
         if (!meta) continue;
+        // A bot's conversation stays: it's the bot's one thread. One archived before is let back.
+        if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle')

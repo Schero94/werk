@@ -133,6 +133,8 @@ interface Props {
   fork(turns: number): Promise<unknown>;
   nav: {
     openHub(hub: HubView): void;
+    /** Leaves a Bots page for a bot's conversation, never the one `gone` names (just deleted). */
+    leaveBotPage(gone?: string): void;
     /** Opens a thread from a page over the thread view, e.g. Bots. */
     openThread(id: string): void;
     openBot(bot: Bot): void;
@@ -233,7 +235,7 @@ export function MainPage(props: Props): ReactNode {
           <McpIconsContext.Provider value={props.mcpIcons}>
             <HubPages
               hub={props.hub}
-              onHub={nav.openHub}
+              onLeave={nav.leaveBotPage}
               workspace={workspace}
               bots={props.bots}
               onOpenBot={nav.openBot}
@@ -550,7 +552,10 @@ function Transcript({
             threadContext.selectFromEnd(turnsAfter);
             nav.openPage({kind: 'context'});
           }}
-          onFork={session.threadId ? turns => void fork(turns) : undefined}
+          // A bot keeps one conversation, so it can't be forked into a second.
+          onFork={
+            session.threadId && !bot ? turns => void fork(turns) : undefined
+          }
           onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
           onContinue={() =>
             void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
@@ -573,13 +578,16 @@ function Transcript({
           onEditWorkingWords={() => nav.openSettings('editor')}
           onAnswer={answer}
           bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
-          header={
-            bot ? (
+          pinned={
+            bot && (
               <BotHeader
                 bot={bot}
                 onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
               />
-            ) : session.threadId && thread?.reviewOf ? (
+            )
+          }
+          header={
+            bot ? undefined : session.threadId && thread?.reviewOf ? (
               <StartedByThread
                 parentId={thread.reviewOf}
                 threads={workspace.threads}

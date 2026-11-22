@@ -5,7 +5,8 @@ import type {ReactNode} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {PixelDither} from '@/features/home/home';
-import {ProjectGlyph} from '@/features/projects/project-icon';
+
+import {BotFace} from './bot-face';
 
 /** The job's first line, for places with room for one. */
 function jobLine(bot: Bot): string {
@@ -31,10 +32,7 @@ export function BotHello({
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
       <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-10 text-center">
-        <ProjectGlyph
-          icon={bot.icon && {...bot.icon, background: true}}
-          size={64}
-        />
+        <BotFace face={bot.face} size={72} seed={bot.id} />
         <div className="flex max-w-[480px] flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
             Say hi to {bot.name}
@@ -92,7 +90,10 @@ export function BotHello({
   );
 }
 
-/** Over a bot's conversation: who it is, with its settings a click away. */
+/**
+ * Pinned over a bot's conversation as it scrolls: whose it is, on a frosted pill with the bot's icon as a round avatar.
+ * Clicking it opens the bot's settings.
+ */
 export function BotHeader({
   bot,
   onSettings,
@@ -101,21 +102,14 @@ export function BotHeader({
   onSettings: () => void;
 }) {
   return (
-    <div className="flex flex-col">
-      <Button
-        variant="outline"
-        size="xs"
-        className="max-w-full self-center"
-        onClick={onSettings}
-        title="Bot settings"
-      >
-        <ProjectGlyph icon={bot.icon} size={12} />
-        <span className="truncate">
-          {bot.name}
-          {jobLine(bot) ? ` · ${jobLine(bot)}` : ''}
-        </span>
-        <Settings2Icon size={11} />
-      </Button>
-    </div>
+    <button
+      type="button"
+      onClick={onSettings}
+      title={jobLine(bot) || 'Bot settings'}
+      className="group pointer-events-auto flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-full bg-[color-mix(in_oklab,var(--color-surface)_88%,var(--color-ink))]/90 pr-4 pl-1.5 text-[13px] font-medium tracking-[-0.005em] text-ink shadow-[0_1px_0_0_rgb(255_255_255/0.08)_inset,0_10px_28px_-6px_rgb(0_0_0/0.45),0_2px_6px_-1px_rgb(0_0_0/0.25)] ring-1 ring-hairline-strong transition-[background-color,box-shadow] duration-150 hover:bg-[color-mix(in_oklab,var(--color-surface)_84%,var(--color-ink))] supports-backdrop-filter:backdrop-blur-xl supports-backdrop-filter:backdrop-saturate-150"
+    >
+      <BotFace face={bot.face} size={24} seed={bot.id} />
+      <span className="truncate">{bot.name}</span>
+    </button>
   );
 }

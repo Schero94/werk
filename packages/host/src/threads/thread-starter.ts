@@ -14,6 +14,9 @@ import {threadOwnSettings} from './thread-defaults';
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;
 
+/** How many of the user's threads `list` names, most recently active first. */
+const LIST_LIMIT = 30;
+
 /**
  * Lets the agent in one thread start others: a thread in a place the user picks on the card (this thread's own by
  * default), on this thread's model, whose first turn starts without opening it. The new thread remembers which one
@@ -92,11 +95,16 @@ export function threadStarterHost(
     });
   }
 
+  /** A bot's place holds its one conversation and nothing else, so no thread starts there. */
+  const isBotPlace = (projectId: string) =>
+    Boolean(ctx.bots.ofProject(projectId));
+
   const places = (): ThreadPlace[] => {
     const cloudReady = ctx.placements().includes('cloud');
 
     // The projects as clients see them: worktrees with their names and what's wrong with them.
     return store.projects
+      .filter(p => !isBotPlace(p.id))
       .map(p => store.toPublicProject(p))
       .flatMap(p => {
         // The main checkout goes by its repository's default branch, e.g. "main"; a project outside git by its folder.
@@ -175,15 +183,22 @@ export function threadStarterHost(
         throw new Error('There is nowhere to run a new thread on this host.');
 
       const named = project?.trim().toLowerCase();
+      const projects = store.projects.filter(p => !isBotPlace(p.id));
+      const names = projects.map(p => p.name).join(', ');
+      // A bot names one of the user's projects: its own place keeps only its conversation.
+      if (!named && isBotPlace(parent.projectId))
+        throw new Error(
+          `Name the project to start it in. Projects: ${names || 'none yet'}.`,
+        );
+
       const projectId = named
-        ? store.projects.find(
-            p => p.id === project || p.name.toLowerCase() === named,
-          )?.id
+        ? projects.find(p => p.id === project || p.name.toLowerCase() === named)
+            ?.id
         : parent.projectId;
 
       if (!projectId)
         throw new Error(
-          `There is no project called ${project}. Projects: ${store.projects.map(p => p.name).join(', ')}.`,
+          `There is no project called ${project}. Projects: ${names}.`,
         );
 
       const {placement} = parent;
@@ -338,6 +353,72 @@ export function threadStarterHost(
         ? `Started the thread "${p.title}" (id ${threadId}) in ${where}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
         : `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
     },
+
+    // Only a bot's conversation lists the user's threads and sends them work, which comes back to it when done.
+    ...(ctx.bots.ofThread(parentId) && {
+      list(project?: string) {
+        const named = project?.toLowerCase();
+        const projects = store.projects.filter(
+          p =>
+            !isBotPlace(p.id) &&
+            (!named || p.id === project || p.name.toLowerCase() === named),
+        );
+
+        if (named && !projects.length)
+          throw new Error(`There is no project called ${project}.`);
+        const names = new Map(projects.map(p => [p.id, p.name]));
+        const threads = store.threads
+          .filter(
+            t =>
+              names.has(t.projectId) &&
+              !t.archivedAt &&
+              !t.automationId &&
+              !t.reviewOf,
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, LIST_LIMIT);
+
+        if (!threads.length)
+          return named
+            ? `There are no threads in ${projects[0]!.name}.`
+            : 'There are no threads in your projects.';
+
+        return threads
+          .map(
+            t =>
+              `- ${t.title} (id ${t.id}), in ${names.get(t.projectId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
+          )
+          .join('\n');
+      },
+
+      message(threadId: string, text: string) {
+        const bot = ctx.bots.ofThread(parentId);
+        if (!bot) throw new Error('This bot is gone.');
+        const t = store.thread(threadId);
+        if (!t || t.archivedAt)
+          throw new Error(
+            `There is no thread with id ${threadId}. List them with action list.`,
+          );
+
+        if (threadId === parentId)
+          throw new Error('That is this conversation.');
+        if (isBotPlace(t.projectId))
+          throw new Error(
+            "That is a bot's conversation: hand it work with message_bot.",
+          );
+
+        // Waits for a turn running there; its answer goes back to the bot, as a thread it started does.
+        ctx.queue.add(threadId, {
+          text,
+          attachments: [],
+          intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
+        });
+
+        if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+        return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
+      },
+    }),
 
     check(threadId) {
       if (threadId) {

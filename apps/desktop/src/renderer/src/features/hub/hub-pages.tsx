@@ -8,14 +8,15 @@ import type {HubView} from './hub-view';
 /** The Bots pages, whichever `hub` says; they talk to the host themselves. */
 export function HubPages({
   hub,
-  onHub,
+  onLeave,
   workspace,
   bots,
   onOpenBot,
   onOpenThread,
 }: {
   hub: HubView;
-  onHub: (next: HubView) => void;
+  /** Leaves Bots' page for a bot's conversation, never the one `gone` names (just deleted). */
+  onLeave: (gone?: string) => void;
   workspace: Workspace;
   bots: BotsView | null;
   onOpenBot: (bot: Bot) => void;
@@ -26,8 +27,7 @@ export function HubPages({
       page={hub}
       view={bots}
       workspace={workspace}
-      onBots={() => onHub({page: 'bots'})}
-      onEdit={(id, draft) => onHub({page: 'bot', id, ...(draft && {draft})})}
+      onLeave={onLeave}
       onOpenBot={onOpenBot}
       onOpenThread={onOpenThread}
     />
