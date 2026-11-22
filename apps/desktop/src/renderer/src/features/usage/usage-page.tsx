@@ -1,3 +1,4 @@
+import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 import {CpuIcon, LayersIcon, XIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useState} from 'react';
@@ -7,6 +8,7 @@ import {Mascot} from '@/components/mascot';
 import {Page, PageHeader, PageTitle} from '@/components/page';
 import {Pager} from '@/components/pager';
 import {usePage} from '@/components/use-page';
+import {BotFace} from '@/features/bots/bot-face';
 import {ProjectGlyph} from '@/features/projects';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
 import {usd, usdCents} from '@/lib/cost';
@@ -28,13 +30,14 @@ const NO_THREAD = '';
 const RANGES = ['7', '30', '90'] as const;
 type Range = (typeof RANGES)[number];
 
-/** Where the page looks: everything, or one project or model. A kind narrows any of them to one kind of call. */
-type Scope = {kind: 'all'} | {kind: 'project' | 'model'; id: string};
+/** Where the page looks: everything, or one bot, project or model. A kind narrows any of them to one kind of call. */
+type Scope = {kind: 'all'} | {kind: 'bot' | 'project' | 'model'; id: string};
 
 interface UsageProps {
   entries: PricedEntry[] | null;
   error: string | null;
   workspace: Workspace;
+  bots: readonly Bot[];
   onOpenThread: (threadId: string) => void;
 }
 
@@ -67,6 +70,7 @@ export function UsagePage({entries, error, ...props}: UsageProps) {
 function Explorer({
   entries,
   workspace,
+  bots,
   onOpenThread,
 }: Omit<UsageProps, 'entries' | 'error'> & {entries: PricedEntry[]}) {
   const [range, setRange] = useState<Range>('30');
@@ -80,6 +84,7 @@ function Explorer({
   );
 
   const lookup = useMemo(() => {
+    const byId = new Map(bots.map(b => [b.id, b]));
     const projects = new Map(workspace.projects.map(p => [p.id, p]));
     const threads = new Map(workspace.threads.map(t => [t.id, t]));
     // Each thread's main model: the one its own turns ran on.
@@ -89,9 +94,11 @@ function Explorer({
         models.set(e.threadId, e.modelName);
 
     return {
+      bot: (id: string) => byId.get(id),
       project: (id: string) => projects.get(id),
       // A deleted thread's spend stays in the ledger, under its old id.
       names: {
+        bot: (id: string) => byId.get(id)?.name ?? 'Deleted bot',
         project: (id: string) => projects.get(id)?.name ?? 'Deleted project',
         thread: (id: string) => {
           if (id === NO_THREAD) return 'Memory upkeep';
@@ -102,16 +109,18 @@ function Explorer({
       },
       model: (threadId: string) => models.get(threadId),
     };
-  }, [entries, workspace]);
+  }, [entries, workspace, bots]);
 
   const scoped = useMemo(
     () =>
       scope.kind === 'all'
         ? entries
         : entries.filter(e =>
-            scope.kind === 'project'
-              ? e.projectId === scope.id
-              : e.modelName === scope.id,
+            scope.kind === 'bot'
+              ? e.botId === scope.id
+              : scope.kind === 'project'
+                ? e.projectId === scope.id && !e.botId
+                : e.modelName === scope.id,
           ),
     [entries, scope],
   );
@@ -151,9 +160,25 @@ function Explorer({
   const scopeTitle =
     scope.kind === 'all'
       ? 'Everything'
-      : scope.kind === 'project'
-        ? lookup.names.project(scope.id)
-        : scope.id;
+      : scope.kind === 'bot'
+        ? lookup.names.bot(scope.id)
+        : scope.kind === 'project'
+          ? lookup.names.project(scope.id)
+          : scope.id;
+
+  const botFace = (id: string, size: number) => {
+    const bot = lookup.bot(id);
+
+    return (
+      <BotFace
+        face={bot?.face}
+        shape={bot?.shape}
+        size={size}
+        seed={id}
+        className="shrink-0"
+      />
+    );
+  };
 
   const nav = (
     key: string,
@@ -224,6 +249,23 @@ function Explorer({
         <div className="flex flex-col gap-0.5">{kindRows('work')}</div>
         <SidebarSection className="mt-5">Memory</SidebarSection>
         <div className="flex flex-col gap-0.5">{kindRows('memory')}</div>
+        {all.bots.length > 0 && (
+          <>
+            <SidebarSection className="mt-5">Bots</SidebarSection>
+            <div className="flex flex-col gap-0.5">
+              {all.bots.map(p =>
+                nav(
+                  p.id,
+                  scope.kind === 'bot' && scope.id === p.id,
+                  () => go({kind: 'bot', id: p.id}, null),
+                  botFace(p.id, 14),
+                  p.label,
+                  p.cost,
+                ),
+              )}
+            </div>
+          </>
+        )}
         {all.projects.length > 0 && (
           <>
             <SidebarSection className="mt-5">Projects</SidebarSection>
@@ -267,6 +309,7 @@ function Explorer({
               {scope.kind === 'project' && (
                 <ProjectGlyph icon={lookup.project(scope.id)?.icon} size={13} />
               )}
+              {scope.kind === 'bot' && botFace(scope.id, 13)}
               {scope.kind === 'all' && k ? (
                 <>
                   <k.icon size={13} />
@@ -363,7 +406,9 @@ function Explorer({
                 const detail = dreaming
                   ? 'every project'
                   : scope.kind === 'model'
-                    ? p?.name
+                    ? t.botId
+                      ? lookup.names.bot(t.botId)
+                      : p?.name
                     : lookup.model(t.id);
 
                 return (
@@ -382,8 +427,11 @@ function Explorer({
                     />
                     <span className="relative flex min-w-0 flex-1 items-center gap-2.5">
                       {scope.kind !== 'project' &&
+                        scope.kind !== 'bot' &&
                         (dreaming ? (
                           <DreamIcon size={14} className="shrink-0" />
+                        ) : t.botId ? (
+                          botFace(t.botId, 14)
                         ) : (
                           <ProjectGlyph icon={p?.icon} size={14} />
                         ))}

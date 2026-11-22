@@ -222,6 +222,7 @@ export function MainPage(props: Props): ReactNode {
           entries={props.usage.entries}
           error={props.usage.error}
           workspace={workspace}
+          bots={props.bots?.bots ?? []}
           onOpenThread={id => {
             nav.uncover('usage');
             void host.openThread(id);

@@ -58,7 +58,11 @@ export interface BotsDeps {
   /** Tells clients the bots changed. */
   changed(): void;
   /** A few words on what a message asks for ("Checking Friday's work"), for the line under the bot while it works. */
-  describeWork?(message: string, signal: AbortSignal): Promise<string | null>;
+  describeWork?(
+    message: string,
+    signal: AbortSignal,
+    bot: StoredBot,
+  ): Promise<string | null>;
   now?(): number;
 }
 
@@ -189,7 +193,7 @@ export class Bots {
 
       this.asked.set(bot.id, asked);
       this.deps.changed();
-      this.describe(bot.id, asked);
+      this.describe(bot, asked);
 
       return;
     }
@@ -202,7 +206,7 @@ export class Bots {
 
     const asked = [stripHandoff(event.text)];
     this.asked.set(bot.id, asked);
-    this.describe(bot.id, asked);
+    this.describe(bot, asked);
   }
 
   /** What the bot of this conversation is doing, as its status line says, while it works. */
@@ -213,8 +217,9 @@ export class Bots {
   }
 
   /** Writes the line under a working bot for the messages its turn is about. */
-  private describe(botId: string, asked: readonly string[]): void {
+  private describe(bot: StoredBot, asked: readonly string[]): void {
     if (!this.deps.describeWork) return;
+    const botId = bot.id;
     const abort = new AbortController();
     this.describing.set(botId, abort);
     const message =
@@ -223,7 +228,7 @@ export class Bots {
         : asked.map((m, i) => `Message ${i + 1}: ${m}`).join('\n\n');
 
     this.deps
-      .describeWork(message, abort.signal)
+      .describeWork(message, abort.signal, bot)
       .then(text => {
         if (abort.signal.aborted || !text) return;
         this.status.set(botId, text);

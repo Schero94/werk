@@ -25,6 +25,8 @@ export interface UsageTags {
   projectId?: string;
   /** The subagent making the calls. */
   agentId?: string;
+  /** The bot the calls are for. */
+  botId?: string;
 }
 
 /** Where metered calls go, and the prices they're charged at. The host installs one with `setUsageMeter`. */
@@ -131,6 +133,7 @@ function record(
       ...(tags.threadId ? {threadId: tags.threadId} : {}),
       ...(tags.projectId ? {projectId: tags.projectId} : {}),
       ...(tags.agentId ? {agentId: tags.agentId} : {}),
+      ...(tags.botId ? {botId: tags.botId} : {}),
       modelId: config.id,
       modelName: config.name,
       providerId: config.providerId,

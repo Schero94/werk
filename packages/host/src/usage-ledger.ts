@@ -17,6 +17,11 @@ import {addUsage, dayKey, emptyUsage} from './usage';
 /** Work no thread owns: it's shown on its own, not under whichever project's model it happened to run on. */
 const UNOWNED = new Set<UsageRecord['feature']>(['memory.dream', 'skills']);
 
+/** The bot a call is for, from whose thread and project it was: absent when it's no bot's. */
+export type BotOf = (
+  call: Pick<UsageRecord, 'threadId' | 'projectId'>,
+) => string | undefined;
+
 /** Bump to import threads' logs again, e.g. after fixing how they're read. */
 const IMPORT_VERSION = 1;
 
@@ -39,6 +44,11 @@ export class UsageLedger {
     dataDir: string,
     /** Calls from before the ledger, to import on first use; see `importLegacy`. */
     private readonly legacy?: () => UsageRecord[],
+    /**
+     * Which bot a call is for, as things stand now: asked once per recorded call, and once per load for lines written
+     * before calls were stamped with their bot.
+     */
+    private readonly bots?: () => BotOf,
   ) {
     this.dir = join(dataDir, 'usage');
     mkdirSync(this.dir, {recursive: true});
@@ -56,7 +66,7 @@ export class UsageLedger {
     try {
       // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
       this.load();
-      const r = normalized(record);
+      const r = this.withBot(normalized(record), this.bots?.());
       appendLineDurable(this.fileFor(r.at), JSON.stringify(r));
       this.add(r);
       if (r.threadId) this.emit(r.threadId);
@@ -91,11 +101,12 @@ export class UsageLedger {
   private load(): void {
     if (this.loaded) return;
     this.importLegacy();
+    const botOf = this.bots?.();
 
     for (const name of readdirSync(this.dir).sort()) {
       if (!/^\d{4}-\d{2}\.jsonl$/.test(name)) continue;
       for (const r of readLines<UsageRecord>(join(this.dir, name)))
-        if (r && r.v === 1) this.add(r);
+        if (r && r.v === 1) this.add(this.withBot(r, botOf));
     }
 
     this.loaded = true;
@@ -140,6 +151,18 @@ export class UsageLedger {
     );
   }
 
+  /** The call with the bot it was for, when it doesn't say and one is found. Never throws. */
+  private withBot(r: UsageRecord, botOf: BotOf | undefined): UsageRecord {
+    if (r.botId || !botOf || (!r.threadId && !r.projectId)) return r;
+    let botId: string | undefined;
+
+    try {
+      botId = botOf(r);
+    } catch {}
+
+    return botId ? {...r, botId} : r;
+  }
+
   private add(r: UsageRecord): void {
     const day = dayKey(r.at);
     const approximate = r.approximate ?? false;
@@ -147,6 +170,7 @@ export class UsageLedger {
       day,
       r.threadId ?? '',
       r.projectId ?? '',
+      r.botId ?? '',
       r.feature,
       r.modelId,
       approximate ? 'a' : '',
@@ -160,6 +184,7 @@ export class UsageLedger {
         day,
         ...(r.threadId ? {threadId: r.threadId} : {}),
         ...(r.projectId ? {projectId: r.projectId} : {}),
+        ...(r.botId ? {botId: r.botId} : {}),
         feature: r.feature,
         modelId: r.modelId,
         modelName: r.modelName,

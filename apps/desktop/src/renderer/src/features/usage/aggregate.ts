@@ -101,8 +101,10 @@ export interface Breakdown {
   /** What each kind of call cost: the agent's turns, subagents, reviews, memory's. */
   kinds: Map<UsageKind, Slice>;
   models: Slice[];
+  /** Bots' spend, which isn't in `projects`: a bot's conversation and the threads it started for itself. */
+  bots: Slice[];
   projects: Slice[];
-  threads: (Slice & {projectId: string})[];
+  threads: (Slice & {projectId: string; botId?: string})[];
   calls: number;
   /** Calls on models without listed prices; their tokens aren't in the totals. */
   unpricedCalls: number;
@@ -114,17 +116,22 @@ export interface Breakdown {
   approximate: boolean;
 }
 
-/** Where the money went across `days`: by kind of token and of call, model, project and thread, largest first. */
+/** Where the money went across `days`: by kind of token and of call, model, bot, project and thread, largest first. */
 export function breakdown(
   entries: readonly PricedEntry[],
   days: ReadonlySet<string>,
-  names: {project(id: string): string; thread(id: string): string},
+  names: {
+    bot(id: string): string;
+    project(id: string): string;
+    thread(id: string): string;
+  },
 ): Breakdown {
   const result: Breakdown = {
     total: 0,
     parts: {input: 0, cacheRead: 0, cacheWrite: 0, output: 0},
     kinds: new Map(),
     models: [],
+    bots: [],
     projects: [],
     threads: [],
     calls: 0,
@@ -135,8 +142,12 @@ export function breakdown(
   };
 
   const models = new Map<string, Slice>();
+  const bots = new Map<string, Slice>();
   const projects = new Map<string, Slice>();
-  const threads = new Map<string, Slice & {projectId: string}>();
+  const threads = new Map<
+    string,
+    Slice & {projectId: string; botId?: string}
+  >();
 
   const add = <K extends string, S extends Slice>(
     map: Map<K, S>,
@@ -185,11 +196,20 @@ export function breakdown(
       e.calls,
     );
 
-    // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads.
-    const projectId = e.projectId;
+    // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
+    // bot's work counts under the bot instead of the project its thread is in, so the two never add up to more.
+    const {projectId, botId} = e;
     const threadId = e.threadId ?? '';
 
-    if (projectId)
+    if (botId)
+      add(
+        bots,
+        () => ({id: botId, label: names.bot(botId), cost: 0, calls: 0}),
+        botId,
+        cost,
+        e.calls,
+      );
+    else if (projectId)
       add(
         projects,
         () => ({
@@ -209,6 +229,7 @@ export function breakdown(
         id: threadId,
         label: names.thread(threadId),
         projectId: projectId ?? '',
+        ...(botId && {botId}),
         cost: 0,
         calls: 0,
       }),
@@ -220,6 +241,7 @@ export function breakdown(
 
   const byCost = (a: Slice, b: Slice) => b.cost - a.cost;
   result.models = [...models.values()].sort(byCost);
+  result.bots = [...bots.values()].sort(byCost);
   result.projects = [...projects.values()].sort(byCost);
   result.threads = [...threads.values()].sort(byCost);
 

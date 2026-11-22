@@ -196,6 +196,11 @@ export const UsageRecord = z.object({
   projectId: z.string().optional(),
   /** The subagent that made it, when one did. */
   agentId: z.string().optional(),
+  /**
+   * The bot it was for: its conversation, a thread it started for itself, or its own upkeep (status lines, quick
+   * replies, action summaries). Kept when the bot is deleted or the user takes one of its threads over.
+   */
+  botId: z.string().optional(),
   /** The model's id in settings, e.g. "anthropic/claude-sonnet-5-5"; the id the provider was sent is `apiModel`. */
   modelId: z.string(),
   modelName: z.string(),

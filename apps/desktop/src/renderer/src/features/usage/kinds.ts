@@ -5,6 +5,7 @@ import {
   EyeIcon,
   GitPullRequestIcon,
   type LucideIcon,
+  MessageCircleIcon,
   MoonIcon,
   NetworkIcon,
   SparklesIcon,
@@ -17,6 +18,7 @@ export type UsageKind =
   | 'subagent'
   | 'review'
   | 'title'
+  | 'bots'
   | 'other'
   | 'observer'
   | 'suggestions'
@@ -27,10 +29,10 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   subagent: 'subagent',
   'review-guide': 'review',
   title: 'title',
-  'bot-draft': 'other',
-  'action-summary': 'other',
-  'bot-status': 'other',
-  'bot-reply': 'other',
+  'bot-draft': 'bots',
+  'action-summary': 'bots',
+  'bot-status': 'bots',
+  'bot-reply': 'bots',
   'connection-test': 'other',
   other: 'other',
   'memory.observer': 'observer',
@@ -87,6 +89,15 @@ export const KINDS: readonly KindInfo[] = [
     icon: TypeIcon,
     group: 'work',
     color: 'bg-[#a39d93]',
+  },
+  {
+    id: 'bots',
+    label: 'Bot upkeep',
+    about:
+      'Bots’ status lines, quick replies and action summaries, and drafting new bots',
+    icon: MessageCircleIcon,
+    group: 'work',
+    color: 'bg-[#c46fa8]',
   },
   {
     id: 'other',

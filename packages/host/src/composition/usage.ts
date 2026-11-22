@@ -7,13 +7,19 @@ import {
 import type {ModelPrice, UsageRecord} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
+import type {Bots} from '../bots/bots';
 import type {HostEvents} from '../events';
 import type {Dreamer} from '../memory/dreaming';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadUsage} from '../usage';
-import {importedRecord, type PricedModel, UsageLedger} from '../usage-ledger';
+import {
+  type BotOf,
+  importedRecord,
+  type PricedModel,
+  UsageLedger,
+} from '../usage-ledger';
 
 /** A model's rates now, from the models.dev catalog; null for custom models and ones it doesn't list. */
 export function catalogPrice(
@@ -36,25 +42,51 @@ export function composeUsage(
   ctx: Pick<AppContext, 'env' | 'settings' | 'store' | 'catalog'> & {
     events: HostEvents;
   },
-  legacy: () => {threads: ThreadRegistry; dreamer: Dreamer},
+  later: () => {
+    threads: ThreadRegistry;
+    dreamer: Dreamer;
+    /** Made after the ledger, so absent for calls made before then. */
+    bots: Bots | undefined;
+  },
 ): UsageLedger {
-  const ledger = new UsageLedger(ctx.env.dataDir, () => {
-    const {threads, dreamer} = legacy();
+  const ledger = new UsageLedger(
+    ctx.env.dataDir,
+    () => {
+      const {threads, dreamer} = later();
 
-    return legacyRecords(
-      ctx.settings,
-      ctx.store,
-      ctx.catalog,
-      id => threads.peekEvents(id),
-      dreamer,
-    );
-  });
+      return legacyRecords(
+        ctx.settings,
+        ctx.store,
+        ctx.catalog,
+        id => threads.peekEvents(id),
+        dreamer,
+      );
+    },
+    () => botOwner(later().bots?.all() ?? [], id => ctx.store.thread(id)),
+  );
 
   // Read the catalog when each call ends, as it's refreshed from models.dev after launch.
   setUsageMeter(ledger.meter(config => catalogPrice(ctx.catalog, config)));
   ledger.onSpend(spend => ctx.events.push('threadSpendChanged', spend));
 
   return ledger;
+}
+
+/**
+ * Which bot a call is for: one in a bot's place (its conversation), or in a thread a bot started for itself. A thread the
+ * user has taken over is theirs from then on; calls it made before keep the bot they were stamped with.
+ */
+export function botOwner(
+  bots: readonly {id: string; projectId: string; threadId: string}[],
+  thread: (id: string) => {privateTo?: string} | undefined,
+): BotOf {
+  const byProject = new Map(bots.map(b => [b.projectId, b.id]));
+  const byThread = new Map(bots.map(b => [b.threadId, b.id]));
+
+  return ({threadId, projectId}) =>
+    (projectId && byProject.get(projectId)) ||
+    (threadId && (byThread.get(threadId) ?? thread(threadId)?.privateTo)) ||
+    undefined;
 }
 
 /**
@@ -77,8 +109,10 @@ export function legacyRecords(
     const slash = id?.indexOf('/') ?? -1;
     const providerId =
       added?.providerId ?? (slash > 0 ? id!.slice(0, slash) : 'unknown');
+
     const apiModel =
       added?.modelId ?? (slash > 0 ? id!.slice(slash + 1) : (id ?? 'unknown'));
+
     const listed = catalog[providerId]?.models.find(m => m.id === apiModel);
 
     return {

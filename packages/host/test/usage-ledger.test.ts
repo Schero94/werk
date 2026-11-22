@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {priceCall} from '@n8n-loop/core';
 import type {UsageRecord} from '@n8n-loop/protocol';
 
+import {botOwner} from '../src/composition/usage.ts';
 import {importedRecord, UsageLedger} from '../src/usage-ledger.ts';
 
 const dataDir = () => mkdtempSync(path.join(tmpdir(), 'rokura-ledger-'));
@@ -183,6 +184,54 @@ test("calls from before the ledger are imported once, priced at their thread's m
 
   new UsageLedger(dir, legacy).report();
   assert.equal(imports, 1);
+});
+
+test("a bot's calls are stamped with it when they're recorded, and keep it after the bot is gone", () => {
+  const dir = dataDir();
+  let bots = [{id: 'b1', projectId: 'bp', threadId: 'bt'}];
+  const privateTo: Record<string, string | undefined> = {own: 'b1'};
+  const owner = () => botOwner(bots, id => ({privateTo: privateTo[id]}));
+
+  const ledger = new UsageLedger(dir, undefined, owner);
+  ledger.record(call({threadId: 'bt', projectId: 'bp'}));
+  // A thread it started for itself, in one of the user's projects.
+  ledger.record(call({threadId: 'own', projectId: 'p1'}));
+  // Its upkeep, tagged with it by the caller.
+  ledger.record(call({feature: 'bot-status', botId: 'b1', threadId: 'bt'}));
+  ledger.record(call());
+
+  const botOf = (e: {threadId?: string; feature: string}) =>
+    ledger
+      .report()
+      .find(x => x.threadId === e.threadId && x.feature === e.feature)?.botId;
+
+  assert.equal(botOf({threadId: 'bt', feature: 'agent'}), 'b1');
+  assert.equal(botOf({threadId: 'own', feature: 'agent'}), 'b1');
+  assert.equal(botOf({threadId: 'bt', feature: 'bot-status'}), 'b1');
+  assert.equal(botOf({threadId: 't1', feature: 'agent'}), undefined);
+
+  // Deleted, and its thread taken over by the user: what it spent is still its own.
+  bots = [];
+  privateTo.own = undefined;
+  const relaunched = new UsageLedger(dir, undefined, owner);
+  assert.equal(
+    relaunched
+      .report()
+      .filter(e => e.botId === 'b1')
+      .reduce((n, e) => n + e.calls, 0),
+    3,
+  );
+});
+
+test("calls written before bots were stamped are matched to a bot by its place when they're read", () => {
+  const dir = dataDir();
+  new UsageLedger(dir).record(call({threadId: 'bt', projectId: 'bp'}));
+
+  const ledger = new UsageLedger(dir, undefined, () =>
+    botOwner([{id: 'b1', projectId: 'bp', threadId: 'bt'}], () => undefined),
+  );
+
+  assert.equal(ledger.report()[0]!.botId, 'b1');
 });
 
 test('an import over several months keeps every call, each in its own month', () => {

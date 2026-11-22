@@ -564,6 +564,8 @@ export interface UsageEntry {
   /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
   threadId?: string;
   projectId?: string;
+  /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
+  botId?: string;
   feature: UsageFeature;
   modelId: string;
   modelName: string;

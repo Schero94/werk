@@ -4,6 +4,7 @@ import {
   resolveModel,
   summarizeAction,
   titleModelConfig,
+  withUsage,
 } from '@n8n-loop/core';
 import type {BotAccess} from '@n8n-loop/protocol/host-api/bots';
 
@@ -69,14 +70,19 @@ export function botGate(
       const small = smallModel(ctx);
       const summary =
         small &&
-        (await summarizeAction({
-          model: small.model,
-          providerOptions: small.providerOptions,
-          server: action.server,
-          tool: action.tool,
-          input: action.input,
-          abortSignal: call.signal,
-        }));
+        (await withUsage(
+          // The bot's own upkeep, in its conversation: the only thread its place has.
+          {botId: b.id, projectId: b.projectId, threadId: b.threadId},
+          () =>
+            summarizeAction({
+              model: small.model,
+              providerOptions: small.providerOptions,
+              server: action.server,
+              tool: action.tool,
+              input: action.input,
+              abortSignal: call.signal,
+            }),
+        ));
 
       return {
         ...gate,

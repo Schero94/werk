@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {
   type SessionOptions,
   summarizeWork,
+  withUsage,
   writeQuickReply,
 } from '@n8n-loop/core';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
@@ -153,20 +154,27 @@ export function composeBots(ctx: AppContext): Bots {
       );
     },
     changed: () => ctx.events.push('botsChanged', null),
-    describeWork: async (message, signal) => {
+    describeWork: async (message, signal, bot) => {
       const small = smallModel(ctx);
 
       return small
-        ? summarizeWork({
-            model: small.model,
-            providerOptions: small.providerOptions,
-            message,
-            abortSignal: signal,
-          })
+        ? withUsage(botUsage(bot), () =>
+            summarizeWork({
+              model: small.model,
+              providerOptions: small.providerOptions,
+              message,
+              abortSignal: signal,
+            }),
+          )
         : null;
     },
   });
 }
+
+/** How a bot's own upkeep calls are tagged in the usage ledger: as the bot's, in its conversation. */
+export const botUsage = (
+  bot: Pick<StoredBot, 'id' | 'projectId' | 'threadId'>,
+) => ({botId: bot.id, projectId: bot.projectId, threadId: bot.threadId});
 
 /**
  * A bot's chat answers a message sent while the bot works at once, from what's been said, rather than when its current
@@ -176,20 +184,23 @@ export function botQuickReply(
   ctx: Pick<AppContext, 'settings' | 'catalog' | 'bots'>,
   threadId: string,
 ): SessionOptions['quickReply'] {
-  if (!ctx.bots.ofThread(threadId)) return undefined;
+  const bot = ctx.bots.ofThread(threadId);
+  if (!bot) return undefined;
 
   return async ({history, message, signal}) => {
     const small = smallModel(ctx);
 
     return small
-      ? writeQuickReply({
-          model: small.model,
-          providerOptions: small.providerOptions,
-          history,
-          message: stripHandoff(message),
-          working: ctx.bots.statusOf(threadId),
-          abortSignal: signal,
-        })
+      ? withUsage(botUsage(bot), () =>
+          writeQuickReply({
+            model: small.model,
+            providerOptions: small.providerOptions,
+            history,
+            message: stripHandoff(message),
+            working: ctx.bots.statusOf(threadId),
+            abortSignal: signal,
+          }),
+        )
       : null;
   };
 }
