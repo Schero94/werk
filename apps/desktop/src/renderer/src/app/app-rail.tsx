@@ -1,5 +1,9 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, HouseIcon, SearchIcon} from 'lucide-react';
+import type {
+  Project,
+  ProjectIcon,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
+import {BotIcon, FoldersIcon, SearchIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
@@ -12,11 +16,14 @@ import {useBranding} from '@/lib/branding';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-/** What the rail marks as current: a place in the app, or the project the column shows. */
+/**
+ * What the rail marks as current: a place in the app, or the project or bot the column shows. Under Bots, `botId` is
+ * the bot whose conversation or settings are open, null on the overview or a new bot.
+ */
 export type RailView =
   | {kind: 'home'}
   | {kind: 'project'; projectId: string}
-  | {kind: 'bots'}
+  | {kind: 'bots'; botId: string | null; creating: boolean}
   | {kind: 'memory'}
   | {kind: 'settings'}
   | {kind: 'none'};
@@ -24,10 +31,19 @@ export type RailView =
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
+/** A bot as the rail shows it: its icon, and its conversation for the dot that says what it needs. */
+export interface RailBot {
+  id: string;
+  name: string;
+  icon: ProjectIcon | undefined;
+  thread: ThreadSummary | undefined;
+}
+
 /**
- * The app's first layer, left of the project column: Home, Bots and Find, then every project as its icon,
- * then Memory and Settings at the foot. Picking Home or a project sets what the column lists; the rest open
- * their pages. Labels show as tooltips. It stays when the column is hidden.
+ * The app's first layer, left of the column: Projects, Bots and Find, then what the one picked holds (every project as
+ * its icon under Projects, every bot under Bots) with a button to add one, then Memory and Settings at the foot. Picking
+ * Projects, a project or a bot sets what the column lists; the rest open their pages. Labels show as tooltips. It stays
+ * when the column is hidden.
  */
 export function AppRail({
   view,
@@ -41,6 +57,9 @@ export function AppRail({
   onNewProject,
   onBots,
   botsNeed,
+  bots,
+  onBot,
+  onNewBot,
   onMemory,
   onSettings,
 }: {
@@ -58,6 +77,10 @@ export function AppRail({
   onBots: () => void;
   /** What the bots' conversations need, for the button's dot. */
   botsNeed?: ReturnType<typeof sideNeed>;
+  /** Listed in place of the projects while Bots is picked. */
+  bots: readonly RailBot[];
+  onBot: (id: string) => void;
+  onNewBot: () => void;
   onMemory: () => void;
   onSettings: () => void;
 }) {
@@ -69,6 +92,7 @@ export function AppRail({
   );
 
   const byId = new Map(projects.map(p => [p.id, p]));
+  const showingBots = view.kind === 'bots';
 
   return (
     // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
@@ -81,12 +105,16 @@ export function AppRail({
         {share ? <ShareLogo size={18} /> : <Logo size={15} />}
       </span>
       <div className="flex flex-col items-center gap-1">
-        <RailButton label="Home" active={view.kind === 'home'} onClick={onHome}>
-          <HouseIcon size={17} />
+        <RailButton
+          label="Projects"
+          active={view.kind === 'home'}
+          onClick={onHome}
+        >
+          <FoldersIcon size={17} />
         </RailButton>
         <RailButton
           label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
-          active={view.kind === 'bots'}
+          active={showingBots && view.botId === null && !view.creating}
           onClick={onBots}
           dot={botsNeed?.dot ?? null}
         >
@@ -97,63 +125,83 @@ export function AppRail({
         </RailButton>
       </div>
       <span aria-hidden className="my-2.5 h-px w-5.5 shrink-0 bg-hairline" />
-      {/* Projects scroll on their own when there are more than fit, so the foot stays put. */}
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
-        <div
-          className={cn(
-            'relative flex flex-col items-center gap-1',
-            sort.dragging && '[&_*]:pointer-events-none',
-          )}
-        >
-          {sort.order.map(id => {
-            const p = byId.get(id);
-            if (!p) return null;
-            const need = sideNeed(threadsByProject.get(id) ?? []);
-            const active = view.kind === 'project' && view.projectId === id;
+      {/* Projects or bots scroll on their own when there are more than fit, so the foot stays put. */}
+      {showingBots ? (
+        <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
+          {bots.map(b => {
+            const need = sideNeed(b.thread ? [b.thread] : []);
+            const active = view.botId === b.id;
 
             return (
-              <div
-                key={id}
-                ref={sort.ref(id)}
-                style={sort.styleFor(id)}
-                className="relative"
-                onPointerDown={e => sort.onPointerDown(id, e)}
-                onKeyDown={e => {
-                  if (!e.altKey || !e.shiftKey) return;
-
-                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-                  }
-                }}
-              >
-                {/* The open project gets a short bar at the rail's edge, so it reads as the column's subject. */}
-                {active && (
-                  <span
-                    aria-hidden
-                    className="absolute top-2 bottom-2 -left-2.5 w-[3px] rounded-r-[3px] bg-ink/70"
-                  />
-                )}
+              <div key={b.id} className="relative">
+                {active && <ActiveBar />}
                 <RailButton
-                  label={need ? `${p.name} · ${need.text}` : p.name}
+                  label={need ? `${b.name} · ${need.text}` : b.name}
                   active={active}
-                  onClick={() => onProject(id)}
+                  onClick={() => onBot(b.id)}
                   dot={need?.dot ?? null}
                 >
-                  <ProjectTile icon={p.icon} size={26} />
+                  <ProjectTile icon={b.icon} size={26} />
                 </RailButton>
               </div>
             );
           })}
+          <RailButton label="New bot" active={view.creating} onClick={onNewBot}>
+            <PlusIcon size={16} />
+          </RailButton>
         </div>
-        <RailButton
-          label="New project"
-          active={creatingProject}
-          onClick={onNewProject}
-        >
-          <PlusIcon size={16} />
-        </RailButton>
-      </div>
+      ) : (
+        <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
+          <div
+            className={cn(
+              'relative flex flex-col items-center gap-1',
+              sort.dragging && '[&_*]:pointer-events-none',
+            )}
+          >
+            {sort.order.map(id => {
+              const p = byId.get(id);
+              if (!p) return null;
+              const need = sideNeed(threadsByProject.get(id) ?? []);
+              const active = view.kind === 'project' && view.projectId === id;
+
+              return (
+                <div
+                  key={id}
+                  ref={sort.ref(id)}
+                  style={sort.styleFor(id)}
+                  className="relative"
+                  onPointerDown={e => sort.onPointerDown(id, e)}
+                  onKeyDown={e => {
+                    if (!e.altKey || !e.shiftKey) return;
+
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
+                    }
+                  }}
+                >
+                  {active && <ActiveBar />}
+                  <RailButton
+                    label={need ? `${p.name} · ${need.text}` : p.name}
+                    active={active}
+                    onClick={() => onProject(id)}
+                    dot={need?.dot ?? null}
+                  >
+                    <ProjectTile icon={p.icon} size={26} />
+                  </RailButton>
+                </div>
+              );
+            })}
+          </div>
+          <RailButton
+            label="New project"
+            active={creatingProject}
+            onClick={onNewProject}
+          >
+            <PlusIcon size={16} />
+          </RailButton>
+        </div>
+      )}
       <div className="flex flex-col items-center gap-1 pt-2">
         <RailButton
           label={
@@ -176,6 +224,16 @@ export function AppRail({
         </RailButton>
       </div>
     </nav>
+  );
+}
+
+/** The open project or bot gets a short bar at the rail's edge, so it reads as the column's subject. */
+function ActiveBar() {
+  return (
+    <span
+      aria-hidden
+      className="absolute top-2 bottom-2 -left-2.5 w-[3px] rounded-r-[3px] bg-ink/70"
+    />
   );
 }
 

@@ -1653,7 +1653,7 @@ export function App() {
               dispatch({type: 'leave'});
               if (!openBotOf) return;
 
-              // Leaving a bot's conversation for Threads opens the latest thread, so the page matches the column.
+              // Leaving a bot's conversation for Projects opens the latest thread, so the page matches the column.
               let latest: ThreadSummary | null = null;
 
               for (const t of listedWorkspace.threads) {

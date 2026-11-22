@@ -299,7 +299,7 @@ export function HomeColumn({
 
   return (
     <>
-      <SidebarTop title="Home" />
+      <SidebarTop title="Projects" />
       {/* New thread stays put above the list as it scrolls; once rows pass under it, a hairline sets it apart, like
           the one above the usage card. */}
       {onNewThread && (
