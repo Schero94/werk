@@ -62,9 +62,41 @@ export const BOT_FACES = [
   'glacier',
   'rose',
   'graphite',
+  'ember',
+  'lemon',
+  'mint',
+  'ocean',
+  'plum',
+  'cocoa',
+  'midnight',
+  'pearl',
 ] as const;
 export const BotFace = z.enum(BOT_FACES);
 export type BotFace = z.infer<typeof BotFace>;
+
+/** The shapes a bot's face comes in; `orb` for a bot without one. Ids are stored, so never rename one. */
+export const BOT_SHAPES = [
+  'orb',
+  'cushion',
+  'drop',
+  'puff',
+  'kitty',
+  'ghost',
+] as const;
+export const BotShape = z.enum(BOT_SHAPES);
+export type BotShape = z.infer<typeof BotShape>;
+
+/** A shape for a new bot, at random, preferring the ones the other bots (`taken`) use least. */
+export function randomBotShape(
+  taken: readonly (BotShape | undefined)[] = [],
+  random: () => number = Math.random,
+): BotShape {
+  return leastUsed(
+    BOT_SHAPES,
+    taken.map(s => s ?? 'orb'),
+    random,
+  );
+}
 
 /**
  * A face for a bot that doesn't have one, at random, preferring the colours the other bots (`taken`) use least, so
@@ -90,6 +122,8 @@ export const BotInput = z.object({
   icon: ProjectIconInput.optional(),
   /** The colour of its face. Absent keeps the current one, or picks one for a new bot. */
   face: BotFace.optional(),
+  /** The shape of its face. Absent keeps the current one; a bot that never had one is an orb. */
+  shape: BotShape.optional(),
   /** The connected apps (MCP servers) it can use, by name. */
   mcpServers: z.array(z.string().min(1).max(200)).max(100),
   /** How far it may go in each of its apps, by app name; `ask` for one not listed. */

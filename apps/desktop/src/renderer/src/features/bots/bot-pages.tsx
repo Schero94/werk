@@ -30,7 +30,7 @@ export function BotPages({
       key={page.id ?? `new:${page.draft?.name ?? ''}`}
       existing={existing}
       start={page.draft}
-      taken={(view?.bots ?? []).filter(b => b.id !== page.id).map(b => b.face)}
+      taken={(view?.bots ?? []).filter(b => b.id !== page.id)}
       // A bot's settings go back to its conversation.
       onCancel={() => (existing ? onOpenBot(existing) : onLeave())}
       onSave={async input => {

@@ -1,4 +1,7 @@
-import type {BotFace as BotFaceId} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  BotFace as BotFaceId,
+  BotShape,
+} from '@n8n-loop/protocol/host-api/bots';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {BotIcon, FoldersIcon, SearchIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
@@ -34,6 +37,7 @@ export interface RailBot {
   id: string;
   name: string;
   face: BotFaceId | undefined;
+  shape: BotShape | undefined;
   thread: ThreadSummary | undefined;
 }
 
@@ -143,6 +147,7 @@ export function AppRail({
                 >
                   <BotFace
                     face={b.face}
+                    shape={b.shape}
                     size={26}
                     mood={moodOf(b.thread)}
                     seed={b.id}

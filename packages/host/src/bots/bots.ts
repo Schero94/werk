@@ -321,11 +321,21 @@ export class Bots {
       };
     });
 
-    const {icon, face: chosenFace, routines: _, model: __, ...rest} = input;
+    const {
+      icon,
+      face: chosenFace,
+      shape: chosenShape,
+      routines: _,
+      model: __,
+      ...rest
+    } = input;
+
     const face =
       chosenFace ??
       old?.face ??
       randomBotFace(this.read().bots.map(b => b.face));
+
+    const shape = chosenShape ?? old?.shape;
 
     // An edit without one keeps its model; a new bot records the one its conversation started on.
     const model = input.model ?? place.model;
@@ -333,6 +343,7 @@ export class Bots {
       ...rest,
       ...((icon ?? place.icon) && {icon: icon ?? place.icon}),
       face,
+      ...(shape && {shape}),
       ...(model && {model}),
       id: botId,
       projectId: place.projectId,

@@ -1,4 +1,8 @@
-import type {BotFace as BotFaceId} from '@n8n-loop/protocol/host-api/bots';
+import {
+  BOT_SHAPES,
+  type BotFace as BotFaceId,
+  type BotShape,
+} from '@n8n-loop/protocol/host-api/bots';
 import {type CSSProperties, type ReactNode, useId, useState} from 'react';
 
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
@@ -6,8 +10,70 @@ import {cn} from '@/lib/utils';
 
 import {BOT_PALETTES, type BotMood, mix, paletteOf} from './bot-palette';
 
-// Eyes are drawn on a 100×100 face, centred on (50, 52).
+// Eyes are drawn on a 100×100 face, centred on (50, 52); a shape moves them by its `eyeDy`.
 const EYE_X = [37, 63] as const;
+
+/** A puffy cloud: semicircle bumps around a circle, one at the top. */
+function puffPath(bumps: number, radius: number): string {
+  const at = (deg: number) => {
+    const a = (deg * Math.PI) / 180;
+
+    return [50 + radius * Math.cos(a), 50 + radius * Math.sin(a)] as const;
+  };
+
+  const step = 360 / bumps;
+  const r = radius * Math.sin(Math.PI / bumps);
+  const start = at(-90 - step / 2);
+  let d = `M${start[0].toFixed(2)} ${start[1].toFixed(2)}`;
+
+  for (let i = 1; i <= bumps; i++) {
+    const [x, y] = at(-90 - step / 2 + i * step);
+    d += ` A${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)}`;
+  }
+
+  return `${d}Z`;
+}
+
+/**
+ * Each shape's outline on the 100×100 face, how far its eyes sit below the middle, and where its highlight catches the
+ * light.
+ */
+const SHAPES: Record<
+  BotShape,
+  {name: string; d: string; eyeDy: number; glint: [number, number]}
+> = {
+  orb: {
+    name: 'Orb',
+    d: 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',
+    eyeDy: 0,
+    glint: [34, 21],
+  },
+  cushion: {
+    name: 'Cushion',
+    d: 'M50 3C86 3 97 14 97 50C97 86 86 97 50 97C14 97 3 86 3 50C3 14 14 3 50 3Z',
+    eyeDy: 0,
+    glint: [30, 20],
+  },
+  drop: {
+    name: 'Drop',
+    d: 'M50 1C60 20 90 38 90 62C90 84 72 99 50 99C28 99 10 84 10 62C10 38 40 20 50 1Z',
+    eyeDy: 10,
+    glint: [34, 42],
+  },
+  puff: {name: 'Puff', d: puffPath(9, 37), eyeDy: 1, glint: [34, 24]},
+  kitty: {
+    name: 'Kitty',
+    d: 'M10 58C10 42 14 32 19 26L17 9C16.5 4 20 2.5 24 5L40 17C46 15.5 54 15.5 60 17L76 5C80 2.5 83.5 4 83 9L81 26C86 32 90 42 90 58C90 82 73 97 50 97C27 97 10 82 10 58Z',
+    eyeDy: 8,
+    glint: [32, 38],
+  },
+  ghost: {
+    name: 'Ghost',
+    d: 'M50 3C76 3 91 21 91 46V86Q91 97 82 94Q76 91 70 95.5Q63 100 57 95Q50 90.5 43 95Q37 100 30 95.5Q24 91 18 94Q9 97 9 86V46C9 21 24 3 50 3Z',
+    eyeDy: -3,
+    glint: [32, 20],
+  },
+};
 
 function Pill({cx, cy, w, h}: {cx: number; cy: number; w: number; h: number}) {
   return <rect x={cx - w / 2} y={cy - h / 2} width={w} height={h} rx={w / 2} />;
@@ -128,12 +194,15 @@ function hash(s: string): number {
  */
 export function BotFace({
   face,
+  shape,
   size,
   mood = 'idle',
   seed = '',
   className,
 }: {
   face: BotFaceId | undefined;
+  /** Absent draws an orb. */
+  shape?: BotShape | undefined;
   size: number;
   mood?: BotMood;
   /** Anything unique to the bot, e.g. its id: staggers its blinks from other faces'. */
@@ -143,9 +212,10 @@ export function BotFace({
   // Gradient ids for url(#…), which React's ids would need escaping for.
   const id = `bf${useId().replace(/[^\w-]/g, '')}`;
   const p = paletteOf(face);
+  const s = SHAPES[shape ?? 'orb'] ?? SHAPES.orb;
   const small = size < 28;
   const tiny = size < 20;
-  const eyeColor = mix(p.deep, '#0c0b1d', 0.78);
+  const eyeColor = p.eyes ?? mix(p.deep, '#0c0b1d', 0.78);
   const m = eyesFor(mood, small, size >= 40);
   const style = {
     '--blink-delay': `${((hash(seed) % 500) / 100).toFixed(2)}s`,
@@ -182,66 +252,102 @@ export function BotFace({
           <stop offset="0" stopColor="#fff" stopOpacity=".45" />
           <stop offset=".5" stopColor="#fff" stopOpacity="0" />
         </linearGradient>
+        <clipPath id={`${id}c`}>
+          <path d={s.d} />
+        </clipPath>
       </defs>
-      <circle cx="50" cy="50" r="50" fill={`url(#${id}b)`} />
-      <circle cx="50" cy="50" r="50" fill={`url(#${id}s)`} />
+      <path d={s.d} fill={`url(#${id}b)`} />
+      <path d={s.d} fill={`url(#${id}s)`} />
       {!tiny && (
         <ellipse
-          cx="34"
-          cy="21"
+          cx={s.glint[0]}
+          cy={s.glint[1]}
           rx={small ? 15 : 17}
           ry={small ? 8 : 9}
-          transform="rotate(-24 34 21)"
+          transform={`rotate(-24 ${s.glint[0]} ${s.glint[1]})`}
           fill={`url(#${id}h)`}
         />
       )}
+      {/* The rim: the outline stroked twice as wide and clipped to the inside. */}
       {!small && (
-        <circle
-          cx="50"
-          cy="50"
-          r="49.2"
+        <path
+          d={s.d}
           fill="none"
           stroke={`url(#${id}r)`}
-          strokeWidth="1.6"
+          strokeWidth="3.2"
+          clipPath={`url(#${id}c)`}
         />
       )}
-      {m.blush &&
-        EYE_X.map(x => (
-          <ellipse
-            key={x}
-            cx={x + (x < 50 ? -6 : 6)}
-            cy="66"
-            rx="7.5"
-            ry="4.2"
-            fill={mix(p.deep, '#ff4f7a', 0.55)}
-            opacity=".38"
-          />
-        ))}
-      <g
-        className="bot-eyes"
-        data-move={m.move}
-        fill={eyeColor}
-        stroke={eyeColor}
-        strokeWidth={0}
-      >
-        {m.eyes}
+      <g transform={s.eyeDy ? `translate(0 ${s.eyeDy})` : undefined}>
+        {m.blush &&
+          EYE_X.map(x => (
+            <ellipse
+              key={x}
+              cx={x + (x < 50 ? -6 : 6)}
+              cy="66"
+              rx="7.5"
+              ry="4.2"
+              fill={mix(p.deep, '#ff4f7a', 0.55)}
+              opacity=".38"
+            />
+          ))}
+        <g
+          className="bot-eyes"
+          data-move={m.move}
+          fill={eyeColor}
+          stroke={eyeColor}
+          strokeWidth={0}
+        >
+          {m.eyes}
+        </g>
       </g>
     </svg>
   );
 }
 
+function Choice({
+  picked,
+  title,
+  onPick,
+  children,
+}: {
+  picked: boolean;
+  title: string;
+  onPick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={picked}
+      title={title}
+      onClick={onPick}
+      className={cn(
+        'flex size-11 cursor-pointer items-center justify-center rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-105',
+        picked && 'ring-[1.5px] ring-ink',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
- * The bot's face beside its name, opening the eight colours to pick from. The picked one smiles; a new bot without one
- * shows Graphite until the host gives it a colour.
+ * The bot's face beside its name, opening its shapes and colours to pick from, each drawn in the other one picked. The
+ * picked ones smile; a new bot without a colour shows Graphite until the host gives it one.
  */
 export function BotFacePicker({
-  value,
+  face,
+  shape,
   onChange,
 }: {
-  value: BotFaceId | undefined;
-  onChange: (face: BotFaceId) => void;
+  face: BotFaceId | undefined;
+  shape: BotShape | undefined;
+  onChange: (look: {face?: BotFaceId; shape?: BotShape}) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const shown = shape ?? 'orb';
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -249,48 +355,63 @@ export function BotFacePicker({
         render={
           <button
             type="button"
-            title="Change colour"
-            aria-label="Change the bot's colour"
+            title="Change look"
+            aria-label="Change the bot's shape and colour"
             className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform duration-(--duration-fast) hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           />
         }
       >
-        <BotFace face={value} size={36} seed="picker" />
+        <BotFace face={face} shape={shape} size={36} seed="picker" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
         sideOffset={8}
         className="w-auto gap-2.5 p-3"
       >
-        <span className="px-0.5 type-caption text-muted-soft">Colour</span>
+        <span className="px-0.5 type-caption text-muted-soft">Shape</span>
+        <div
+          role="radiogroup"
+          aria-label="Shape"
+          className="grid grid-cols-8 gap-2"
+        >
+          {BOT_SHAPES.map(s => (
+            <Choice
+              key={s}
+              picked={shown === s}
+              title={SHAPES[s].name}
+              onPick={() => onChange({shape: s})}
+            >
+              <BotFace
+                face={face}
+                shape={s}
+                size={36}
+                mood={shown === s ? 'done' : 'idle'}
+                seed={s}
+              />
+            </Choice>
+          ))}
+        </div>
+        <span className="mt-1 px-0.5 type-caption text-muted-soft">Colour</span>
         <div
           role="radiogroup"
           aria-label="Colour"
-          className="grid grid-cols-4 gap-2"
+          className="grid grid-cols-8 gap-2"
         >
           {(Object.keys(BOT_PALETTES) as BotFaceId[]).map(f => (
-            <button
+            <Choice
               key={f}
-              type="button"
-              role="radio"
-              aria-checked={value === f}
+              picked={face === f}
               title={BOT_PALETTES[f].name}
-              onClick={() => {
-                onChange(f);
-                setOpen(false);
-              }}
-              className={cn(
-                'flex size-11 cursor-pointer items-center justify-center rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-105',
-                value === f && 'ring-[1.5px] ring-ink',
-              )}
+              onPick={() => onChange({face: f})}
             >
               <BotFace
                 face={f}
+                shape={shape}
                 size={36}
-                mood={value === f ? 'done' : 'idle'}
+                mood={face === f ? 'done' : 'idle'}
                 seed={f}
               />
-            </button>
+            </Choice>
           ))}
         </div>
       </PopoverContent>

@@ -1,10 +1,13 @@
 import type {BotFace as BotFaceId} from '@n8n-loop/protocol/host-api/bots';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
-/** Each face's colours: the lit side, the body and the shaded side of the orb. */
+/**
+ * Each face's colours: the lit side, the body and the shaded side of the orb, and `eyes` where the dark eyes drawn from
+ * the shaded side wouldn't show.
+ */
 export const BOT_PALETTES: Record<
   BotFaceId,
-  {name: string; light: string; mid: string; deep: string}
+  {name: string; light: string; mid: string; deep: string; eyes?: string}
 > = {
   iris: {name: 'Iris', light: '#c2b8ff', mid: '#8f7dff', deep: '#5b4bea'},
   lagoon: {name: 'Lagoon', light: '#9af0e2', mid: '#45c3d0', deep: '#2a7fd0'},
@@ -19,6 +22,20 @@ export const BOT_PALETTES: Record<
     mid: '#a9b0b9',
     deep: '#5c636d',
   },
+  ember: {name: 'Ember', light: '#ffb8a3', mid: '#ff6a55', deep: '#c92f3e'},
+  lemon: {name: 'Lemon', light: '#fff8c2', mid: '#ffe25a', deep: '#dba21c'},
+  mint: {name: 'Mint', light: '#cffbe8', mid: '#74e2b8', deep: '#1f9e86'},
+  ocean: {name: 'Ocean', light: '#9ed2ff', mid: '#3f8df0', deep: '#1c48b0'},
+  plum: {name: 'Plum', light: '#f2bdf6', mid: '#c362d6', deep: '#77279b'},
+  cocoa: {name: 'Cocoa', light: '#ecd0b4', mid: '#bb8a64', deep: '#6b432d'},
+  midnight: {
+    name: 'Midnight',
+    light: '#8c98c8',
+    mid: '#47538a',
+    deep: '#1f2548',
+    eyes: '#eef0ff',
+  },
+  pearl: {name: 'Pearl', light: '#ffffff', mid: '#f1ece6', deep: '#bdb2a6'},
 };
 
 /** A face's colours, Graphite for a bot without one yet. */

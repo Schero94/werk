@@ -9,7 +9,9 @@ import {
   type BotFace,
   type BotInput,
   type BotRoutineInput,
+  type BotShape,
   randomBotFace,
+  randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 import {Trash2Icon} from 'lucide-react';
@@ -98,6 +100,8 @@ interface Draft {
   name: string;
   job: string;
   face: BotFace;
+  /** Absent: an orb. */
+  shape?: BotShape;
   mcpServers: string[];
   access: Record<string, BotAccess>;
   rules: PermissionRule[];
@@ -108,17 +112,19 @@ interface Draft {
   routines: BotRoutineInput[];
 }
 
-/** `taken`: the other bots' faces, so a new bot starts on a colour they use least. */
-function toDraft(
-  bot: Bot | undefined,
-  taken: readonly (BotFace | undefined)[],
-  start?: BotInput,
-): Draft {
+/** The other bots' looks, so a new bot starts on a colour and shape they use least. */
+type Taken = readonly Pick<Bot, 'face' | 'shape'>[];
+
+function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
+  const faces = taken.map(b => b.face);
+  const shapes = taken.map(b => b.shape);
+
   if (!bot && start)
     return {
       name: start.name,
       job: start.job,
-      face: start.face ?? randomBotFace(taken),
+      face: start.face ?? randomBotFace(faces),
+      shape: start.shape ?? randomBotShape(shapes),
       mcpServers: start.mcpServers,
       access: start.access ?? {},
       rules: start.rules ?? [],
@@ -131,7 +137,8 @@ function toDraft(
     return {
       name: '',
       job: '',
-      face: randomBotFace(taken),
+      face: randomBotFace(faces),
+      shape: randomBotShape(shapes),
       mcpServers: [],
       access: {},
       rules: [],
@@ -144,7 +151,8 @@ function toDraft(
   return {
     name: bot.name,
     job: bot.job,
-    face: bot.face ?? randomBotFace(taken),
+    face: bot.face ?? randomBotFace(faces),
+    ...(bot.shape && {shape: bot.shape}),
     mcpServers: bot.mcpServers,
     access: bot.access ?? {},
     rules: bot.rules ?? [],
@@ -278,8 +286,8 @@ export function BotEditPage({
 }: {
   /** The bot being changed; undefined for a new one. */
   existing: Bot | undefined;
-  /** The other bots' faces, so a new bot starts on a colour they use least. */
-  taken: readonly (BotFace | undefined)[];
+  /** The other bots, so a new bot starts on a colour and shape they use least. */
+  taken: Taken;
   /** What a new bot starts from: the draft Loop proposed from the user's description. */
   start?: BotInput;
   onSave: (input: BotInput) => Promise<void>;
@@ -313,6 +321,7 @@ export function BotEditPage({
         name: d.name,
         job: d.job,
         face: d.face,
+        ...(d.shape && {shape: d.shape}),
         mcpServers: d.mcpServers.filter(n => servers.some(s => s.name === n)),
         access: Object.fromEntries(
           d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
@@ -352,7 +361,7 @@ export function BotEditPage({
           hint="Describe its job like you would to a new teammate. It reads this before every message."
         >
           <div className="flex items-center gap-2">
-            <BotFacePicker value={d.face} onChange={face => set({face})} />
+            <BotFacePicker face={d.face} shape={d.shape} onChange={set} />
             <Input
               value={d.name}
               onChange={e => set({name: e.target.value})}

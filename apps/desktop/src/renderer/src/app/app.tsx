@@ -1716,6 +1716,7 @@ export function App() {
                     id: b.id,
                     name: b.name,
                     face: b.face,
+                    shape: b.shape,
                     thread: botThreads.find(t => t.id === b.threadId),
                   }))
             }
