@@ -15,8 +15,8 @@ import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /**
- * What the rail marks as current: a place in the app, or the project or bot the column shows. Under Bots, `botId` is
- * the bot whose conversation or settings are open, null on a new bot.
+ * What the rail marks as current: a place in the app, or the project or bot in front. Under Bots, `botId` is the bot
+ * whose conversation or settings are open, null on a new bot.
  */
 export type RailView =
   | {kind: 'home'}
@@ -38,10 +38,10 @@ export interface RailBot {
 }
 
 /**
- * The app's first layer, left of the column: Projects, Bots and Find, then what the one picked holds (every project as
- * its icon under Projects, every bot under Bots) with a button to add one, then Memory and Settings at the foot. Picking
- * Projects or a project sets what the column lists; Bots has no column, so it and a bot open a bot's conversation across
- * the whole card. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
+ * The app's first layer, left of the column: Projects, Bots and Find, then every project as its icon with a button to
+ * add one, then Memory and Settings at the foot. Picking Projects, a project or Bots sets what the column lists; under
+ * Bots the column lists the bots, so the rail leaves the projects out, and lists the bots' faces itself only while the
+ * column is hidden. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -75,8 +75,8 @@ export function AppRail({
   onBots: () => void;
   /** What the bots' conversations need, for the button's dot. */
   botsNeed?: ReturnType<typeof sideNeed>;
-  /** Listed in place of the projects while Bots is picked. */
-  bots: readonly RailBot[];
+  /** Listed in place of the projects while Bots is picked and the column, which lists them otherwise, is hidden. */
+  bots?: readonly RailBot[];
   onBot: (id: string) => void;
   onNewBot: () => void;
   onMemory: () => void;
@@ -112,7 +112,9 @@ export function AppRail({
         </RailButton>
         <RailButton
           label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
-          active={showingBots && view.botId === null && !view.creating}
+          active={
+            showingBots && (!bots || (view.botId === null && !view.creating))
+          }
           onClick={onBots}
           dot={botsNeed?.dot ?? null}
         >
@@ -124,7 +126,7 @@ export function AppRail({
       </div>
       <span aria-hidden className="my-2.5 h-px w-5.5 shrink-0 bg-hairline" />
       {/* Projects or bots scroll on their own when there are more than fit, so the foot stays put. */}
-      {showingBots ? (
+      {showingBots && bots ? (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
           {bots.map(b => {
             const need = sideNeed(b.thread ? [b.thread] : []);
@@ -153,6 +155,8 @@ export function AppRail({
             <PlusIcon size={16} />
           </RailButton>
         </div>
+      ) : showingBots ? (
+        <div className="flex-1" />
       ) : (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
           <div

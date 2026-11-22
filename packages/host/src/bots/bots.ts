@@ -8,8 +8,10 @@ import {
   type BotRoutine,
   type BotsView,
   MAX_BOT_RULES,
+  randomBotFace,
   stripHandoff,
 } from '@n8n-loop/protocol/host-api/bots';
+import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 
 import {writeFileAtomic} from '../stores/durable-file';
@@ -75,6 +77,8 @@ export class Bots {
   private readonly describing = new Map<string, AbortController>();
   /** The messages each working bot's turn is about: the one that started it and those sent while it works. */
   private readonly asked = new Map<string, string[]>();
+  /** Each bot's latest line, by conversation, read once from its history and dropped when a message comes or goes. */
+  private readonly lastLines = new Map<string, string | null>();
 
   constructor(private readonly deps: BotsDeps) {
     this.file = join(deps.dataDir, 'bots.json');
@@ -86,8 +90,18 @@ export class Bots {
 
   private read(): BotsFile {
     const data = readJsonFile<Partial<BotsFile>>(this.file, {});
+    const file = {bots: Array.isArray(data.bots) ? data.bots : []};
 
-    return {bots: Array.isArray(data.bots) ? data.bots : []};
+    // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
+    if (file.bots.some(b => !b.face)) {
+      for (const bot of file.bots) {
+        bot.face ??= randomBotFace(file.bots.map(b => b.face));
+      }
+
+      writeFileAtomic(this.file, JSON.stringify(file, null, 2));
+    }
+
+    return file;
   }
 
   private update<T>(change: (data: BotsFile) => T): T {
@@ -110,10 +124,40 @@ export class Bots {
   }
 
   view(): BotsView {
+    const bots = this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt);
+    const last = Object.fromEntries(
+      bots.flatMap(b => {
+        const line = this.lastLine(b.threadId);
+
+        return line ? [[b.id, line] as const] : [];
+      }),
+    );
+
     return {
-      bots: this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt),
+      bots,
       ...(this.status.size > 0 && {status: Object.fromEntries(this.status)}),
+      ...(Object.keys(last).length > 0 && {last}),
     };
+  }
+
+  /** The conversation's latest line: the first of its last answer, else the last message it got. */
+  private lastLine(threadId: string): string | null {
+    const kept = this.lastLines.get(threadId);
+    if (kept !== undefined) return kept;
+    const events = this.deps.events(threadId);
+    const asked = events.findLast(
+      e => e.type === 'turn.started' || e.type === 'turn.steered',
+    );
+
+    const line =
+      answerSummary(runDigest(events).answer) ??
+      (asked && 'text' in asked
+        ? answerSummary(stripHandoff(asked.text))
+        : null);
+
+    this.lastLines.set(threadId, line);
+
+    return line;
   }
 
   /**
@@ -130,6 +174,8 @@ export class Bots {
     const bot = this.ofThread(threadId);
     if (!bot) return;
 
+    // A message in or an answer out changes the line the bot's row shows.
+    this.lastLines.delete(threadId);
     this.describing.get(bot.id)?.abort();
     this.describing.delete(bot.id);
 
@@ -142,23 +188,20 @@ export class Bots {
       ];
 
       this.asked.set(bot.id, asked);
+      this.deps.changed();
       this.describe(bot.id, asked);
 
       return;
     }
 
-    const had = this.status.delete(bot.id);
+    this.status.delete(bot.id);
     this.asked.delete(bot.id);
+    this.deps.changed();
 
-    if (event.type === 'turn.finished' || !this.deps.describeWork) {
-      if (had) this.deps.changed();
-
-      return;
-    }
+    if (event.type === 'turn.finished' || !this.deps.describeWork) return;
 
     const asked = [stripHandoff(event.text)];
     this.asked.set(bot.id, asked);
-    if (had) this.deps.changed();
     this.describe(bot.id, asked);
   }
 
@@ -278,12 +321,18 @@ export class Bots {
       };
     });
 
-    const {icon, routines: _, model: __, ...rest} = input;
+    const {icon, face: chosenFace, routines: _, model: __, ...rest} = input;
+    const face =
+      chosenFace ??
+      old?.face ??
+      randomBotFace(this.read().bots.map(b => b.face));
+
     // An edit without one keeps its model; a new bot records the one its conversation started on.
     const model = input.model ?? place.model;
     const bot: StoredBot = {
       ...rest,
       ...((icon ?? place.icon) && {icon: icon ?? place.icon}),
+      face,
       ...(model && {model}),
       id: botId,
       projectId: place.projectId,

@@ -27,7 +27,14 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
-import {lastBot, rememberBot, useBotProjectIds, useBots} from '@/features/bots';
+import {
+  BotsNav,
+  confirmDeleteBot,
+  lastBot,
+  rememberBot,
+  useBotProjectIds,
+  useBots,
+} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
@@ -906,7 +913,7 @@ export function App() {
         )
       : undefined;
 
-  // Bots has no column: its pages and a bot's conversation opened from there take the whole card.
+  // The column lists the bots while a Bots page, or a bot's conversation opened from there, is in front.
   const botsColumn =
     !showingMemory &&
     !showSettings &&
@@ -917,7 +924,7 @@ export function App() {
         !showingUsage &&
         editingProject === undefined));
 
-  const columnShown = sidebarOpen && !botsColumn;
+  const columnShown = sidebarOpen;
 
   // The bot Bots is on: the one whose settings or conversation are open. None on a new bot.
   const pickedBot = !botsColumn
@@ -1593,7 +1600,7 @@ export function App() {
       >
         <WindowBar
           sidebarOpen={columnShown}
-          onToggleSidebar={botsColumn ? undefined : toggleSidebar}
+          onToggleSidebar={toggleSidebar}
           canGoBack={history.canGoBack}
           canGoForward={history.canGoForward}
           onBack={history.back}
@@ -1699,12 +1706,17 @@ export function App() {
             onNewProject={() => openProject(null)}
             onBots={openBots}
             botsNeed={sideNeed(botThreads)}
-            bots={(botsView?.bots ?? []).map(b => ({
-              id: b.id,
-              name: b.name,
-              face: b.face,
-              thread: botThreads.find(t => t.id === b.threadId),
-            }))}
+            // The column lists the bots while it shows; hidden, the rail lists them instead.
+            bots={
+              columnShown
+                ? undefined
+                : (botsView?.bots ?? []).map(b => ({
+                    id: b.id,
+                    name: b.name,
+                    face: b.face,
+                    thread: botThreads.find(t => t.id === b.threadId),
+                  }))
+            }
             onBot={id => {
               const bot = botsView?.bots.find(b => b.id === id);
               if (bot) openBot(bot);
@@ -1739,6 +1751,25 @@ export function App() {
                 setSettingsProvider(null);
                 setSettingsTab(tab);
               }}
+              botsNav={
+                botsColumn ? (
+                  <BotsNav
+                    view={botsView}
+                    threads={botThreads}
+                    botId={pickedBot?.id ?? null}
+                    creating={hubPage?.page === 'bot' && hubPage.id === null}
+                    onOpenBot={openBot}
+                    onNewBot={() => openHub({page: 'bot', id: null})}
+                    onSettings={bot => openHub({page: 'bot', id: bot.id})}
+                    // Deleting the bot in front moves to another; any other leaves the page as it is.
+                    onDelete={bot =>
+                      confirmDeleteBot(bot, () => {
+                        if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
+                      })
+                    }
+                  />
+                ) : null
+              }
               memoryNav={
                 showingMemory ? (
                   <MemoryNav

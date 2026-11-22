@@ -404,6 +404,50 @@ test("a working bot says what it's doing until its turn ends, and a newer turn r
   assert.equal(bots.view().status, undefined);
 });
 
+test("a bot's row shows its last answer's first line, else the last message it got, and follows new turns", () => {
+  const e = (x: object) => ({sessionId: 's', seq: 0, ...x}) as CoreEvent;
+  const events: CoreEvent[] = [];
+  let reads = 0;
+  const bots = new Bots({
+    dataDir: mkdtempSync(join(tmpdir(), 'bots-')),
+    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => (reads++, events),
+    thread: () => undefined,
+    changed: () => {},
+  });
+
+  const bot = bots.save(null, input);
+  assert.equal(bots.view().last, undefined, 'an empty conversation has none');
+
+  const started = e({type: 'turn.started', text: '[From Scout] flights?'});
+  events.push(started);
+  bots.onThreadEvent(bot.threadId, started);
+  assert.deepEqual(bots.view().last, {[bot.id]: 'flights?'});
+
+  const finished = e({
+    type: 'turn.finished',
+    status: 'completed',
+    usage: {inputTokens: 0, outputTokens: 0},
+  });
+
+  events.push(
+    e({type: 'assistant.delta', text: '## **Qatar** on Monday\nThen more.'}),
+    finished,
+  );
+
+  bots.onThreadEvent(bot.threadId, finished);
+  assert.deepEqual(bots.view().last, {[bot.id]: 'Qatar on Monday'});
+
+  const before = reads;
+  bots.view();
+  assert.equal(reads, before, 'kept until the next turn');
+});
+
 test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', () => {
   const synced: StoredBot[] = [];
   const bots = new Bots({

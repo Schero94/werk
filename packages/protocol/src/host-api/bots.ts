@@ -137,4 +137,9 @@ export interface BotsView {
    * while the turn runs. Absent while the words are still being written, and once the turn ends.
    */
   status?: Record<string, string>;
+  /**
+   * The latest line in each bot's conversation, by bot id: the first line of its last answer, else the last message it
+   * got. Absent for a bot whose conversation is still empty.
+   */
+  last?: Record<string, string>;
 }

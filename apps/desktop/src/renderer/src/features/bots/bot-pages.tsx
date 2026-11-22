@@ -4,6 +4,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 
+import {confirmDeleteBot} from './bot-delete';
 import {BotEditPage} from './bot-edit-page';
 
 /** One bot's settings, or a new bot's when the id is null. */
@@ -40,18 +41,7 @@ export function BotPages({
           notify(ipcErrorMessage(err), 'error');
         }
       }}
-      onDelete={bot => {
-        if (
-          !confirm(
-            `Delete ${bot.name}? Its conversation and folder go with it.`,
-          )
-        )
-          return;
-        void host
-          .deleteBot(bot.id)
-          .then(() => onLeave(bot.id))
-          .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
-      }}
+      onDelete={bot => confirmDeleteBot(bot, () => onLeave(bot.id))}
     />
   );
 }
