@@ -1,5 +1,5 @@
-import {describeSchedule} from '@n8n-loop/protocol/host-api/automations';
 import type {Bot, BotInput, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 import {ArrowUpIcon, ClockIcon} from 'lucide-react';
 import {useState} from 'react';
@@ -25,8 +25,8 @@ import {
 import {StatusDot} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {Meta, ServerStack} from '@/features/automations/parts';
-import {upcoming} from '@/features/automations/run-format';
+import {Meta, ServerStack} from '@/features/hub/parts';
+import {upcoming} from '@/features/hub/run-format';
 import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';

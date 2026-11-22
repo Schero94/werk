@@ -1,5 +1,5 @@
-import {describeSchedule} from '@n8n-loop/protocol/host-api/automations';
 import {type Bot, type BotRoutine} from '@n8n-loop/protocol/host-api/bots';
+import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import {CalendarClockIcon, Settings2Icon} from 'lucide-react';
 import type {ReactNode} from 'react';
 

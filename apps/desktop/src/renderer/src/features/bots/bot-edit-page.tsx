@@ -3,13 +3,13 @@ import {
   describeRule,
   type PermissionRule,
 } from '@n8n-loop/protocol';
-import type {AutomationSchedule} from '@n8n-loop/protocol/host-api/automations';
 import type {
   Bot,
   BotAccess,
   BotInput,
   BotRoutineInput,
 } from '@n8n-loop/protocol/host-api/bots';
+import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 import type {
   ProjectIcon,
   ThreadSummary,
@@ -65,7 +65,7 @@ const RULE_DECISIONS = [
   {value: 'deny', label: 'Never'},
 ];
 
-type Freq = AutomationSchedule['kind'];
+type Freq = Schedule['kind'];
 
 const FREQS: {value: Freq; label: string}[] = [
   {value: 'daily', label: 'Every day'},
@@ -85,7 +85,7 @@ const DAYS = [
 ];
 
 /** A schedule with the same time (or minute) and day, at another frequency. */
-function withFreq(s: AutomationSchedule, freq: Freq): AutomationSchedule {
+function withFreq(s: Schedule, freq: Freq): Schedule {
   const time = s.kind === 'hourly' ? '09:00' : s.time;
 
   switch (freq) {

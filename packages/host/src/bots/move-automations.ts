@@ -1,17 +1,49 @@
-import {copyFileSync, existsSync, mkdirSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, renameSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
 import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import type {
-  Automation,
-  AutomationRun,
-} from '@n8n-loop/protocol/host-api/automations';
 import type {
   Bot,
   BotAccess,
   BotEarlierRun,
   BotInput,
+  EarlierRunOutcome,
 } from '@n8n-loop/protocol/host-api/bots';
+import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+
+import {writeFileAtomic} from '../stores/durable-file';
+import {readJsonFile} from '../stores/json-file';
+
+/**
+ * An automation as Loop saved it in `automations.json`, before bots took their place. Only read, once, to move each one
+ * into a bot.
+ */
+export interface OldAutomation {
+  id: string;
+  name: string;
+  prompt: string;
+  projectId: string;
+  policy: ApprovalPolicy;
+  /** Null: every enabled app. */
+  mcpServers?: string[] | null;
+  attachments?: {id: string; name: string}[];
+  schedule: Schedule;
+  enabled: boolean;
+}
+
+/** A run of an old automation, as `automations.json` kept it. */
+export interface OldAutomationRun {
+  automationId: string;
+  threadId: string | null;
+  startedAt: number;
+  outcome: EarlierRunOutcome | null;
+  summary: string | null;
+}
+
+interface OldFile {
+  automations?: OldAutomation[];
+  runs?: OldAutomationRun[];
+}
 
 /** What an automation's policy meant for its apps, now that a bot's apps have limits of their own. */
 const ACCESS: Record<ApprovalPolicy, BotAccess> = {
@@ -30,7 +62,7 @@ export const MOVED_FILES = 'files';
  * to work in, its apps (every enabled one, for an automation that had them all) and the same freedom to act.
  */
 export function botFromAutomation(
-  a: Automation,
+  a: OldAutomation,
   project: {name: string; folders: string[]} | undefined,
   enabledApps: readonly string[],
 ): BotInput {
@@ -38,6 +70,7 @@ export function botFromAutomation(
   const files = (a.attachments ?? []).map(
     f => `${MOVED_FILES}/${basename(f.name)}`,
   );
+
   const prompt = files.length
     ? `${a.prompt}\n\nFiles for this, in your folder: ${files.join(', ')}`
     : a.prompt;
@@ -63,7 +96,7 @@ const KEEP_EARLIER = 50;
 /** An automation's runs that had a thread, newest first, as its bot keeps them. */
 export function earlierRuns(
   automationId: string,
-  runs: readonly AutomationRun[],
+  runs: readonly OldAutomationRun[],
 ): BotEarlierRun[] {
   return runs
     .filter(r => r.automationId === automationId && r.threadId)
@@ -73,73 +106,86 @@ export function earlierRuns(
       threadId: r.threadId!,
       startedAt: r.startedAt,
       outcome: r.outcome,
-      summary: r.summary,
+      summary: r.summary ?? null,
     }));
 }
 
 export interface MoveDeps {
-  automations: readonly Automation[];
-  /** Every automation's runs; each moved one's go with its bot. */
-  runs: readonly AutomationRun[];
+  dataDir: string;
   /** The automation's project, with its folders on this machine; undefined when it's gone. */
   projectOf(projectId: string): {name: string; folders: string[]} | undefined;
-  enabledApps: readonly string[];
-  /** Where an automation's files are kept. */
-  filesDir(automationId: string): string;
+  enabledApps(): readonly string[];
   /** A bot's own folder. */
   botFolder(botId: string): string;
-  /** The automations file, copied aside before anything is deleted. */
-  automationsFile: string;
   saveBot(input: BotInput, earlier: BotEarlierRun[]): Bot;
-  deleteAutomation(id: string): void;
   now(): number;
 }
 
 /**
- * Turns the automations into bots, then deletes them; the list as it was is kept beside `automations.json` first. One
- * that fails to become a bot stays an automation, so nothing is lost. Returns the bots made.
+ * Turns the automations an older Loop saved into bots, once, at launch. `automations.json` is then renamed aside, so
+ * nothing is lost and it never runs twice. One that fails to become a bot stays in the file and is tried again at the
+ * next launch. Returns the bots made.
  */
-export function moveAutomationsToBots(
-  deps: MoveDeps,
-  ids: readonly string[] | null,
-): Bot[] {
-  const picked = deps.automations.filter(a => !ids || ids.includes(a.id));
-  if (!picked.length) return [];
+export function moveAutomationsToBots(deps: MoveDeps): Bot[] {
+  const file = join(deps.dataDir, 'automations.json');
+  if (!existsSync(file)) return [];
 
-  if (existsSync(deps.automationsFile)) {
-    const backup = join(
-      deps.automationsFile,
-      '..',
-      `automations.moved-${deps.now()}.json`,
-    );
+  let broken = false;
+  const data = readJsonFile<OldFile>(
+    file,
+    {},
+    {
+      parse: raw => {
+        if (!raw || typeof raw !== 'object') throw new Error('Not an object.');
 
-    copyFileSync(deps.automationsFile, backup);
-  }
+        return raw as OldFile;
+      },
+      onError: err => {
+        console.warn('[bots] unreadable automations.json:', err);
+        broken = true;
+      },
+    },
+  );
 
+  // Left where it is, so a file mid-write by another copy of the app isn't moved aside before it was read.
+  if (broken) return [];
+
+  const runs = data.runs ?? [];
   const made: Bot[] = [];
+  const left: OldAutomation[] = [];
 
-  for (const a of picked) {
+  for (const a of data.automations ?? []) {
     let bot: Bot;
 
     try {
       bot = deps.saveBot(
-        botFromAutomation(a, deps.projectOf(a.projectId), deps.enabledApps),
-        earlierRuns(a.id, deps.runs),
+        botFromAutomation(a, deps.projectOf(a.projectId), deps.enabledApps()),
+        earlierRuns(a.id, runs),
       );
     } catch (err) {
       console.error(`[bots] couldn't move automation "${a.name}":`, err);
+      left.push(a);
       continue;
     }
 
-    copyFiles(a, deps.filesDir(a.id), deps.botFolder(bot.id));
-    deps.deleteAutomation(a.id);
+    copyFiles(
+      a,
+      join(deps.dataDir, 'automations', a.id),
+      deps.botFolder(bot.id),
+    );
+
     made.push(bot);
   }
+
+  renameSync(file, join(deps.dataDir, `automations.moved-${deps.now()}.json`));
+
+  if (left.length)
+    writeFileAtomic(file, JSON.stringify({automations: left, runs}, null, 2));
 
   return made;
 }
 
-function copyFiles(a: Automation, from: string, botDir: string) {
+function copyFiles(a: OldAutomation, from: string, botDir: string) {
   if (!a.attachments?.length) return;
   const to = join(botDir, MOVED_FILES);
   mkdirSync(to, {recursive: true});

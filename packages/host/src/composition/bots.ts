@@ -3,10 +3,8 @@ import {join} from 'node:path';
 
 import type {AppContext} from '../app-context';
 import {Bots, type StoredBot} from '../bots/bots';
+import {moveAutomationsToBots} from '../bots/move-automations';
 import {threadOwnSettings} from '../threads/thread-defaults';
-
-/** The feature flag Bots sits behind; the renderer's registry has the same id. */
-export const BOTS_FLAG = 'bots';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
 export const botFolder = (dataDir: string, botId: string) =>
@@ -120,6 +118,50 @@ export function composeBots(ctx: AppContext): Bots {
     },
     events: threadId => ctx.threads.peekEvents(threadId),
     changed: () => ctx.events.push('botsChanged', null),
-    on: () => settings.flagOn(BOTS_FLAG),
   });
+}
+
+/** Apps that are on and signed in: one that's off or failing would leave a bot without it. */
+export function usableApps(ctx: Pick<AppContext, 'mcp'>): string[] {
+  const usable = new Set(['idle', 'starting', 'connected']);
+
+  return ctx.mcp
+    .view()
+    .servers.filter(s => usable.has(s.state))
+    .map(s => s.name);
+}
+
+/**
+ * Bots took the place of automations: the ones an older Loop saved become bots at the first launch after it, each in the
+ * project it worked in, with the same schedule, apps and freedom to act, and its past runs listed as its earlier runs.
+ */
+export function moveOldAutomations(ctx: AppContext): void {
+  const {store, env} = ctx;
+
+  try {
+    const made = moveAutomationsToBots({
+      dataDir: env.dataDir,
+      projectOf: id => {
+        const p = store.project(id);
+
+        return (
+          p && {
+            name: p.name,
+            folders: p.sources.flatMap(s =>
+              s.kind === 'folder' ? [s.path] : [],
+            ),
+          }
+        );
+      },
+      enabledApps: () => usableApps(ctx),
+      botFolder: id => botFolder(env.dataDir, id),
+      saveBot: (input, earlier) => ctx.bots.save(null, input, earlier),
+      now: () => Date.now(),
+    });
+
+    if (made.length)
+      console.info(`[bots] moved ${made.length} automation(s) into bots`);
+  } catch (err) {
+    console.error("[bots] couldn't move automations into bots:", err);
+  }
 }

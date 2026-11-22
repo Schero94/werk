@@ -1,7 +1,6 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {
   BotIcon,
-  CalendarClockIcon,
   ChartColumnIcon,
   CloudIcon,
   FolderPlusIcon,
@@ -26,7 +25,6 @@ import {DevDataMenu} from './dev-data-menu';
 /** The places the hub breadcrumb can start from. */
 const HUB_SECTIONS = {
   inbox: {label: 'Inbox', icon: InboxIcon},
-  automations: {label: 'Automations', icon: CalendarClockIcon},
   bots: {label: 'Bots', icon: BotIcon},
 } as const;
 
@@ -46,26 +44,17 @@ export function Titlebar({
   showingUsage = false,
   memory,
   hub,
-  automation,
+  bot,
   onNewThread,
 }: {
-  /** The Inbox or an Automations page is open: its section, the page under it, and the way back to the section. */
+  /** The Inbox or a Bots page is open: its section, the page under it, and the way back to the section. */
   hub?: {
     section: HubSection;
     page?: string;
     onSection: () => void;
   } | null;
-  /**
-   * The open thread is an automation's run, or a bot's conversation: the breadcrumb leads back through that section and
-   * the automation or bot instead of the project.
-   */
-  automation?: {
-    /** Automations unless said. */
-    section?: 'automations' | 'bots';
-    name: string;
-    onOpen: () => void;
-    onAutomations: () => void;
-  } | null;
+  /** The open thread is a bot's conversation: the breadcrumb leads back through Bots instead of the project. */
+  bot?: {onBots: () => void} | null | undefined;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
@@ -186,34 +175,20 @@ export function Titlebar({
             <BreadcrumbText className="text-ink">New project</BreadcrumbText>
           </span>
         </Breadcrumb>
-      ) : automation ? (
+      ) : bot ? (
         <Breadcrumb>
           <button
             type="button"
             className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-            onClick={automation.onAutomations}
+            onClick={bot.onBots}
           >
-            <HubSectionIcon section={automation.section ?? 'automations'} />
+            <HubSectionIcon section="bots" />
             <BreadcrumbText className="text-inherit">
-              {HUB_SECTIONS[automation.section ?? 'automations'].label}
+              {HUB_SECTIONS.bots.label}
             </BreadcrumbText>
           </button>
           <BreadcrumbSeparator />
           {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
-          {automation.section !== 'bots' && (
-            <>
-              <button
-                type="button"
-                className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-                onClick={automation.onOpen}
-              >
-                <BreadcrumbText className="text-inherit">
-                  {automation.name}
-                </BreadcrumbText>
-              </button>
-              <BreadcrumbSeparator />
-            </>
-          )}
           {tabs}
         </Breadcrumb>
       ) : (

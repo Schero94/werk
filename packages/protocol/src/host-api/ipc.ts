@@ -26,11 +26,6 @@ import type {
   FileArtifact,
   ThreadArtifact,
 } from './artifacts.ts';
-import {
-  type Automation,
-  AutomationInput,
-  type AutomationsView,
-} from './automations.ts';
 import {type Bot, type BotActivity, BotInput, type BotsView} from './bots.ts';
 import type {
   HostCapabilities,
@@ -228,27 +223,12 @@ export const invokes = {
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
   ),
-  /** Approvals and cancels for a thread that isn't the open one, e.g. a run answered from the Inbox. */
+  /** Approvals and cancels for a thread that isn't the open one, e.g. one answered from the Inbox. */
   sendToThread: returns()(z.tuple([Id, ClientMsg])),
   /** Starts a turn in a thread that isn't the open one, e.g. a reply from the Inbox. Resolves like `sendMessage`. */
   messageThread: returns<boolean>()(z.tuple([Id, MessageInput])),
   /** Marks threads read, or (`false`) unread again. */
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
-  /** Every automation and its recent runs. */
-  listAutomations: returns<AutomationsView>()(none),
-  /** Creates an automation (null id) or replaces one's settings. */
-  saveAutomation: returns<Automation>()(
-    z.tuple([Id.nullable(), AutomationInput]),
-  ),
-  /** Deletes an automation; its past runs stay as threads. */
-  deleteAutomation: returns()(z.tuple([Id])),
-  /**
-   * Runs an automation now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. Throws
-   * while its last run is still going, unless `anyway`, which starts another alongside it.
-   */
-  runAutomation: returns<string | null>()(
-    z.tuple([Id, z.boolean().optional()]),
-  ),
   /** Every bot. */
   listBots: returns<BotsView>()(none),
   /** Makes a bot (null id), with a folder and a conversation of its own, or changes one. */
@@ -261,14 +241,6 @@ export const invokes = {
   draftBot: returns<BotInput>()(z.tuple([z.string().trim().min(1).max(4000)])),
   /** What a bot did in its conversation, newest first: each thing it did or tried in an app, a file or a command. */
   botActivity: returns<BotActivity[]>()(z.tuple([Id])),
-  /**
-   * Turns automations into bots, one bot each, with the automation's prompt and schedule as its routine and its project's
-   * folders to work in; the automations are then deleted (their runs' threads stay, and the old list is kept in a copy
-   * of `automations.json`). Every automation when null. Returns the bots made.
-   */
-  moveAutomationsToBots: returns<Bot[]>()(
-    z.tuple([z.array(Id).max(500).nullable()]),
-  ),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),
@@ -734,8 +706,6 @@ export interface Pushes {
   mcpChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
-  /** An automation or a run changed; automation views should fetch again. */
-  automationsChanged: null;
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */

@@ -27,17 +27,6 @@ import {
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
-import {
-  AutomationsNav,
-  type HubView,
-  inboxCounts,
-  InboxNav,
-  inboxItems,
-  runNumber,
-  useAutomations,
-  useInbox,
-} from '@/features/automations';
-import {isBotsPage} from '@/features/automations/hub-view';
 import {BotLine, BotsNav, useBotProjectIds, useBots} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
@@ -77,9 +66,16 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
-import {useFeatureFlags} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {BackdropHostContext} from '@/features/home';
+import {
+  type HubView,
+  inboxCounts,
+  InboxNav,
+  inboxItems,
+  isBotsPage,
+  useInbox,
+} from '@/features/hub';
 import {useMcpIcons} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {Onboarding} from '@/features/onboarding';
@@ -338,8 +334,6 @@ export function App() {
   // What the rail picked for the project column: Home, or a project.
   const botsView = useBots();
   const botProjectIds = useBotProjectIds(botsView);
-  const featureFlags = useFeatureFlags();
-  const botsOn = featureFlags.enabled('bots');
   const column = useSidebarSection(workspace, botProjectIds);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
@@ -369,7 +363,6 @@ export function App() {
   );
 
   const usage = useUsage(workspace);
-  const automations = useAutomations();
   const memory = useMemory();
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined
@@ -648,7 +641,7 @@ export function App() {
       const projectEditor = coverOf(l.view, 'project')?.editor;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
-      // Inbox and Automations pages don't need theirs: they come back over whatever thread is open.
+      // Inbox and Bots pages don't need theirs: they come back over whatever thread is open.
       return (
         (isHubPage(l) ||
           (l.thread === null
@@ -728,7 +721,7 @@ export function App() {
 
   useUpdateNotice(local, () => openSettings('updates'));
 
-  // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Automations, Usage, Settings).
+  // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Bots, Usage, Settings).
   useEffect(() => {
     const leave = () => dispatch({type: 'leave'});
     window.addEventListener(NEW_THREAD_EVENT, leave);
@@ -738,34 +731,9 @@ export function App() {
 
   // The Inbox's list sits in the sidebar and its reading pane on the page, so what's open in it lives here.
   const inboxList = useInbox(
-    workspace ? inboxItems(automations, workspace, memory.pending) : [],
-    automations !== null,
+    workspace ? inboxItems(workspace, memory.pending, botsView?.bots) : [],
+    botsView !== null,
   );
-
-  // With Bots switched off, a Bots page saved from before doesn't come back.
-  const savedHub = frontCover(view);
-  const staleBotsPage =
-    featureFlags.ready &&
-    !botsOn &&
-    savedHub?.kind === 'hub' &&
-    isBotsPage(savedHub.hub);
-
-  useEffect(() => {
-    if (staleBotsPage) dispatch({type: 'uncover', kind: 'hub'});
-  }, [staleBotsPage, dispatch]);
-
-  // Nor does a bot's conversation: a new thread in the first project takes its place.
-  const leaveBotFor =
-    featureFlags.ready &&
-    !botsOn &&
-    session?.projectId &&
-    botProjectIds.has(session.projectId)
-      ? (workspace?.projects.find(p => !botProjectIds.has(p.id))?.id ?? null)
-      : null;
-
-  useEffect(() => {
-    if (leaveBotFor) void host.newThread(leaveBotFor);
-  }, [leaveBotFor]);
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
@@ -791,12 +759,12 @@ export function App() {
   const front = frontCover(view);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = front?.kind === 'usage';
-  // The Inbox and Automations pages cover the thread the same way.
+  // The Inbox and Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
   // Tabs and the thread's pages sit in the thread area; any cover hides them.
   const showingThreadArea = Boolean(project) && !front;
 
-  // While a page covers the thread (Inbox, Automations, Usage, the new project form), the sidebar shows no thread or
+  // While a page covers the thread (Inbox, Bots, Usage, the new project form), the sidebar shows no thread or
   // project as open.
   // Bots' places and conversations live under Bots, not in the project lists.
   const listedWorkspace =
@@ -899,16 +867,6 @@ export function App() {
     else threadsByProject.set(t.projectId, [t]);
   }
 
-  // The column lists the automations on their pages, and over a run's thread opened from there.
-  const automationsColumn =
-    !showingMemory &&
-    !showSettings &&
-    ((hubPage !== null && hubPage.page !== 'inbox' && !isBotsPage(hubPage)) ||
-      (column.automations &&
-        Boolean(thread?.automationId) &&
-        !showingUsage &&
-        editingProject === undefined));
-
   // The bot whose conversation is open, if one is.
   const openBotOf =
     thread && botProjectIds.has(thread.projectId)
@@ -935,31 +893,21 @@ export function App() {
         ? {kind: 'inbox'}
         : botsColumn
           ? {kind: 'bots'}
-          : automationsColumn
-            ? {kind: 'automations'}
-            : showingUsage || editingProject !== undefined
-              ? {kind: 'none'}
-              : column.section.kind === 'home'
-                ? {kind: 'home'}
-                : {kind: 'project', projectId: column.section.projectId};
+          : showingUsage || editingProject !== undefined
+            ? {kind: 'none'}
+            : column.section.kind === 'home'
+              ? {kind: 'home'}
+              : {kind: 'project', projectId: column.section.projectId};
 
-  const openHub = (to: HubView) => {
-    // With Bots on, nothing new is made as an automation: "New" anywhere on the Automations side starts a bot.
-    const next: HubView =
-      botsOn && to.page === 'edit' && to.id === null
-        ? {page: 'bot', id: null}
-        : to;
-
+  const openHub = (next: HubView) => {
     if (isBotsPage(next)) column.openBots();
-    else if (next.page !== 'inbox') column.openAutomations();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
-  // From the Inbox or an automation to one of its runs, which keeps the Automations column.
-  const openRunThread = (id: string) => {
-    column.openAutomations();
+  // A thread opened from a page over the thread view, e.g. the Inbox.
+  const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
-    // the page and the run, so Back would land there instead of on the page.
+    // the page and the thread, so Back would land there instead of on the page.
     if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
     void host.openThread(id);
   };
@@ -1320,7 +1268,7 @@ export function App() {
               openChanges();
             }
           : undefined,
-      openBots: botsOn ? () => openHub({page: 'bots'}) : undefined,
+      openBots: () => openHub({page: 'bots'}),
       toggleTerminal:
         project && local ? () => keys.current.toggleTerminal() : undefined,
       newThread: project
@@ -1573,58 +1521,23 @@ export function App() {
             memory={showingMemory ? memoryLabel : null}
             hub={
               hubPage && {
-                section:
-                  hubPage.page === 'inbox'
-                    ? 'inbox'
-                    : isBotsPage(hubPage)
-                      ? 'bots'
-                      : 'automations',
+                section: hubPage.page === 'inbox' ? 'inbox' : 'bots',
                 page:
                   hubPage.page === 'bot'
                     ? hubPage.id
                       ? botsView?.bots.find(b => b.id === hubPage.id)?.name
                       : 'New bot'
-                    : hubPage.page === 'automation'
-                      ? automations?.automations.find(a => a.id === hubPage.id)
-                          ?.name
-                      : hubPage.page === 'edit'
-                        ? hubPage.id
-                          ? 'Edit'
-                          : 'New automation'
-                        : undefined,
+                    : undefined,
                 onSection: () =>
                   openHub(
-                    isBotsPage(hubPage)
-                      ? {page: 'bots'}
-                      : {page: 'automations'},
+                    hubPage.page === 'inbox' ? {page: 'inbox'} : {page: 'bots'},
                   ),
               }
             }
-            automation={(() => {
-              // A bot's conversation leads back through Bots, and its name opens its settings.
-              if (openBotOf)
-                return {
-                  section: 'bots' as const,
-                  name: openBotOf.name,
-                  onOpen: () => openHub({page: 'bot', id: openBotOf.id}),
-                  onAutomations: () => openHub({page: 'bots'}),
-                };
-
-              // A run thread comes from its automation, so the path leads back there rather than to the project.
-              const a =
-                thread?.automationId &&
-                automations?.automations.find(
-                  x => x.id === thread.automationId,
-                );
-
-              return a
-                ? {
-                    name: a.name,
-                    onOpen: () => openHub({page: 'automation', id: a.id}),
-                    onAutomations: () => openHub({page: 'automations'}),
-                  }
-                : null;
-            })()}
+            bot={
+              // A bot's conversation leads back through Bots rather than its hidden place.
+              openBotOf && {onBots: () => openHub({page: 'bots'})}
+            }
             projectTab={editingProject ? projectTab : null}
             creatingProject={editingProject === null}
             projectSettings={editingProject ?? undefined}
@@ -1635,17 +1548,6 @@ export function App() {
                 <TabPath
                   threadId={thread?.id}
                   threadTitle={(() => {
-                    // A run is named for its automation, which the path already shows, so it reads as its number.
-                    const n =
-                      thread?.automationId && automations
-                        ? runNumber(
-                            automations.runs,
-                            thread.automationId,
-                            thread.id,
-                          )
-                        : null;
-
-                    if (n) return `Run #${n}`;
                     // An untitled thread is stored as 'New thread'; the path reads it as just 'New'.
                     const title = thread?.title;
 
@@ -1689,13 +1591,7 @@ export function App() {
             onInbox={() => openHub({page: 'inbox'})}
             onFind={() => setPaletteOpen(true)}
             onNewProject={() => openProject(null)}
-            onAutomations={
-              // Bots' routines take over; automations someone already has stay reachable.
-              botsOn && automations?.automations.length === 0
-                ? undefined
-                : () => openHub({page: 'automations'})
-            }
-            onBots={botsOn ? () => openHub({page: 'bots'}) : undefined}
+            onBots={() => openHub({page: 'bots'})}
             botsNeed={sideNeed(botThreads)}
             onMemory={openMemory}
             onSettings={() => openSettings()}
@@ -1735,7 +1631,7 @@ export function App() {
                   />
                 ) : null
               }
-              automationsNav={
+              botsNav={
                 botsColumn ? (
                   <BotsNav
                     view={botsView}
@@ -1745,16 +1641,6 @@ export function App() {
                     threadId={hubPage ? null : (thread?.id ?? null)}
                     onHub={openHub}
                     onOpenBot={openBot}
-                  />
-                ) : automationsColumn ? (
-                  <AutomationsNav
-                    view={automations}
-                    projects={workspace.projects}
-                    threads={workspace.threads}
-                    hub={hubPage}
-                    runThreadId={hubPage ? null : (thread?.id ?? null)}
-                    onHub={openHub}
-                    onOpenRun={openRunThread}
                   />
                 ) : null
               }
@@ -1913,7 +1799,6 @@ export function App() {
                           memoryView={memoryView}
                           onMemoryView={setMemoryView}
                           usage={usage}
-                          automations={automations}
                           bots={botsView}
                           hub={hubPage}
                           inbox={inboxList}
@@ -1942,7 +1827,7 @@ export function App() {
                           fork={fork}
                           nav={{
                             openHub,
-                            openRunThread,
+                            openThread: openFromPage,
                             openBot,
                             openMemory,
                             openSettings,

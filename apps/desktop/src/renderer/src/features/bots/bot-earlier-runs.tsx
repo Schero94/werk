@@ -13,12 +13,8 @@ import {Pager} from '@/components/pager';
 import {SettingsCard} from '@/components/settings-group';
 import {StatusDot} from '@/components/status-dot';
 import {usePage} from '@/components/use-page';
-import {RunBadge} from '@/features/automations/parts';
-import {
-  RUN_STATE,
-  type RunState,
-  when,
-} from '@/features/automations/run-format';
+import {RunBadge} from '@/features/hub/parts';
+import {RUN_STATE, type RunState, when} from '@/features/hub/run-format';
 import {cn} from '@/lib/utils';
 
 const PER_PAGE = 10;

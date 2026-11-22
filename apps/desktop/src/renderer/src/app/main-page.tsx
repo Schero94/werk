@@ -10,19 +10,13 @@ import type {
 import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
-import {
-  HubPages,
-  type HubView,
-  type Inbox,
-  StartedBy,
-  type useAutomations,
-} from '@/features/automations';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
 import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
+import {HubPages, type HubView, type Inbox} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
@@ -107,7 +101,6 @@ interface Props {
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
   usage: ReturnType<typeof useUsage>;
-  automations: ReturnType<typeof useAutomations>;
   bots: BotsView | null;
   hub: HubView | null;
   /** The Inbox's entries and the one picked in its sidebar. */
@@ -138,7 +131,8 @@ interface Props {
   fork(turns: number): Promise<unknown>;
   nav: {
     openHub(hub: HubView): void;
-    openRunThread(id: string): void;
+    /** Opens a thread from a page over the thread view, e.g. the Inbox. */
+    openThread(id: string): void;
     openBot(bot: Bot): void;
     openMemory(): void;
     openSettings(tab?: SettingsTabId): void;
@@ -239,14 +233,12 @@ export function MainPage(props: Props): ReactNode {
             <HubPages
               hub={props.hub}
               onHub={nav.openHub}
-              view={props.automations}
               workspace={workspace}
-              settings={settings}
               memory={props.memory}
               inbox={props.inbox}
               bots={props.bots}
               onOpenBot={nav.openBot}
-              onOpenThread={nav.openRunThread}
+              onOpenThread={nav.openThread}
               onOpenMemory={nav.openMemory}
             />
           </McpIconsContext.Provider>
@@ -326,7 +318,7 @@ export function MainPage(props: Props): ReactNode {
           project={editingProject ?? undefined}
           threads={
             editingProject
-              ? // Automation runs aren't project threads until forked; they live in the Inbox.
+              ? // Runs of the old automations are listed with the bot that took each over.
                 workspace.threads.filter(
                   t =>
                     t.projectId === editingProject.id &&
@@ -536,7 +528,6 @@ function Transcript({
   thread,
   workspace,
   settings,
-  automations,
   transcriptStore,
   threadContext,
   keyFix,
@@ -587,13 +578,6 @@ function Transcript({
               <BotHeader
                 bot={bot}
                 onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
-              />
-            ) : session.threadId && thread?.automationId ? (
-              <StartedBy
-                threadId={session.threadId}
-                automationId={thread.automationId}
-                view={automations}
-                onOpen={id => nav.openHub({page: 'automation', id})}
               />
             ) : session.threadId && thread?.reviewOf ? (
               <StartedByThread

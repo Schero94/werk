@@ -6,7 +6,6 @@ const SLOTS = [
   'skills',
   'mcp',
   'ask',
-  'automation',
   'bot',
   'app',
   'memory',
@@ -46,7 +45,7 @@ export interface AgentRole {
 }
 
 const INTRO =
-  "You are n8n Loop, an agent that gets work done for the user: in their files and code, in the services they've connected, and in the browser. Some of that work is coding and much of it isn't. Sometimes the user is in the conversation with you; sometimes you are running one of their automations and nobody is watching.";
+  "You are n8n Loop, an agent that gets work done for the user: in their files and code, in the services they've connected, and in the browser. Some of that work is coding and much of it isn't. Sometimes the user is in the conversation with you; sometimes you are one of their bots, working through a routine while nobody is watching.";
 
 // How to call a tool is in the tool's own description, which the model always has; these are the habits no one tool
 // owns. Don't repeat a description here.

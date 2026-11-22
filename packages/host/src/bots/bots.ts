@@ -2,7 +2,6 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 
 import type {CoreEvent, PermissionRule} from '@n8n-loop/protocol';
-import {nextRunAt} from '@n8n-loop/protocol/host-api/automations';
 import {
   type Bot,
   type BotEarlierRun,
@@ -11,6 +10,7 @@ import {
   type BotsView,
   MAX_BOT_RULES,
 } from '@n8n-loop/protocol/host-api/bots';
+import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 
 import {writeFileAtomic} from '../stores/durable-file';
 import {readJsonFile} from '../stores/json-file';
@@ -51,15 +51,13 @@ export interface BotsDeps {
   events(threadId: string): readonly CoreEvent[];
   /** Tells clients the bots changed. */
   changed(): void;
-  /** Whether Bots is on (its feature flag). Off, routines and handoffs wait, and nothing new can be made. */
-  on(): boolean;
   now?(): number;
 }
 
 /**
  * Bots, in `bots.json` in the data folder. A bot is a name, a job and one ongoing conversation in a place of its own; its
  * routines post into that conversation on their schedules, so what it did on its own reads in line with what it was
- * asked. Read from disk on every call, like automations, so two copies of the app on one folder agree.
+ * asked. Read from disk on every call, so two copies of the app on one folder agree.
  */
 export class Bots {
   readonly file: string;
@@ -125,7 +123,6 @@ export class Bots {
 
   /** A turn ended in some conversation: if it was a bot doing work another bot handed it, the answer goes back. */
   onTurnFinished(threadId: string): void {
-    if (!this.deps.on()) return;
     const bots = this.read().bots;
     const me = bots.find(b => b.threadId === threadId);
     if (!me) return;
@@ -144,15 +141,8 @@ export class Bots {
     return this.read().bots.find(b => b.projectId === projectId);
   }
 
-  /** Throws when Bots is off, for calls that would make a bot do or change something. */
-  assertOn(): void {
-    if (!this.deps.on())
-      throw new Error('Bots is off. Turn it on in Settings → Feature flags.');
-  }
-
   /** `earlierRuns` only when a bot takes over an automation; an edit keeps the ones it has. */
   save(id: string | null, input: BotInput, earlierRuns?: BotEarlierRun[]): Bot {
-    this.assertOn();
     const now = this.now();
     const old = id ? this.read().bots.find(b => b.id === id) : undefined;
     if (id && !old) throw new Error('Bot not found.');
@@ -239,7 +229,6 @@ export class Bots {
 
   /** Sends a routine now, whatever its schedule. */
   runRoutine(botId: string, routineId: string): void {
-    this.assertOn();
     const bot = this.read().bots.find(b => b.id === botId);
     const routine = bot?.routines.find(r => r.id === routineId);
     if (!bot || !routine) throw new Error('Routine not found.');
@@ -262,8 +251,7 @@ export class Bots {
    * conversation doesn't lose the morning brief; one due while the app was closed runs once when it opens.
    */
   tick(): void {
-    // Off, due routines stay due and run once it's back on.
-    if (this.ticking || !this.deps.on()) return;
+    if (this.ticking) return;
     this.ticking = true;
 
     try {

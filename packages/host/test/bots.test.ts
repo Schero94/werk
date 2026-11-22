@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -11,7 +12,6 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
-import type {Automation} from '@n8n-loop/protocol/host-api/automations';
 import type {
   Bot,
   BotEarlierRun,
@@ -24,6 +24,7 @@ import {Bots, type StoredBot} from '../src/bots/bots.ts';
 import {
   botFromAutomation,
   moveAutomationsToBots,
+  type OldAutomation,
 } from '../src/bots/move-automations.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
 
@@ -45,7 +46,7 @@ const input: BotInput = {
   ],
 };
 
-function makeBots(now: {t: number}, flag = {on: true}) {
+function makeBots(now: {t: number}) {
   const sent: {threadId: string; message: OutgoingMessage}[] = [];
   let places = 0;
   const bots = new Bots({
@@ -62,7 +63,6 @@ function makeBots(now: {t: number}, flag = {on: true}) {
     post: (threadId, message) => sent.push({threadId, message}),
     events: () => [],
     changed: () => {},
-    on: () => flag.on,
     now: () => now.t,
   });
 
@@ -106,7 +106,6 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
     post: threadId => sent.push(threadId),
     events: () => [],
     changed: () => {},
-    on: () => true,
     now: () => now.t,
   });
 
@@ -133,54 +132,23 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   assert.equal(bot.routines[1]!.enabled, false);
 });
 
-test('with Bots switched off, due routines wait and nothing new can be made', () => {
-  const now = {t: NINE};
-  const flag = {on: true};
-  const {bots, sent} = makeBots(now, flag);
-  const bot = bots.save(null, input);
-
-  flag.on = false;
-  now.t = NINE + 24 * 60 * 60_000;
-  bots.tick();
-  assert.equal(sent.length, 0, 'off: the routine waits');
-  assert.throws(() => bots.save(null, input), /Bots is off/);
-  assert.throws(
-    () => bots.runRoutine(bot.id, bot.routines[0]!.id),
-    /Bots is off/,
-  );
-
-  flag.on = true;
-  bots.tick();
-  assert.equal(sent.length, 1, 'back on: it runs');
-});
-
 const automation = {
   id: 'a1',
   name: 'Nightly triage',
   prompt: 'Triage new Sentry issues.',
   projectId: 'p-api',
-  modelId: null,
   policy: 'auto',
   mcpServers: null,
   schedule: {kind: 'daily', time: '02:00'},
   enabled: true,
-  notify: true,
-  attachments: [
-    {id: 'f1.md', name: 'how.md', mediaType: 'text/markdown', size: 3},
-  ],
-  createdAt: 0,
-  updatedAt: 0,
-  nextRunAt: null,
-  lastRunAt: null,
-} as const satisfies Automation;
+  attachments: [{id: 'f1.md', name: 'how.md'}],
+} as const satisfies OldAutomation;
 
-test('an automation becomes a bot with its routine, folders, apps and freedom; then it is gone', () => {
+test('at launch, saved automations become bots with their routine, folders, apps and runs; the old file is set aside', () => {
   const dir = mkdtempSync(join(tmpdir(), 'move-'));
   const file = join(dir, 'automations.json');
-  writeFileSync(file, '{"automations":[]}');
-  mkdirSync(join(dir, 'a1'));
-  writeFileSync(join(dir, 'a1', 'f1.md'), 'hi!');
-  const deleted: string[] = [];
+  mkdirSync(join(dir, 'automations', 'a1'), {recursive: true});
+  writeFileSync(join(dir, 'automations', 'a1', 'f1.md'), 'hi!');
   const saved: BotInput[] = [];
   const earlier: BotEarlierRun[][] = [];
   const run = (
@@ -188,22 +156,19 @@ test('an automation becomes a bot with its routine, folders, apps and freedom; t
     automationId: string,
     startedAt: number,
     threadId: string | null,
-  ) =>
-    ({
-      id,
-      automationId,
-      threadId,
-      startedAt,
-      finishedAt: startedAt + 1,
-      outcome: 'done',
-      summary: `run ${id}`,
-      error: null,
-      manual: false,
-      caughtUp: false,
-    }) as const;
+  ) => ({
+    id,
+    automationId,
+    threadId,
+    startedAt,
+    finishedAt: startedAt + 1,
+    outcome: 'done',
+    summary: `run ${id}`,
+  });
 
-  const made = moveAutomationsToBots(
-    {
+  writeFileSync(
+    file,
+    JSON.stringify({
       automations: [automation, {...automation, id: 'a2', name: 'Other'}],
       runs: [
         run('r1', 'a1', 1, 't1'),
@@ -211,32 +176,34 @@ test('an automation becomes a bot with its routine, folders, apps and freedom; t
         run('r3', 'a1', 3, null),
         run('r4', 'a2', 4, 't4'),
       ],
-      projectOf: () => ({name: 'api', folders: ['/code/api']}),
-      enabledApps: ['sentry', 'linear'],
-      filesDir: id => join(dir, id),
-      botFolder: id => join(dir, 'bots', id),
-      automationsFile: file,
-      saveBot: (input, runs) => {
-        saved.push(input);
-        earlier.push(runs);
-
-        return {
-          ...input,
-          id: 'b1',
-          projectId: 'p',
-          threadId: 't',
-          createdAt: 0,
-          updatedAt: 0,
-        } as unknown as Bot;
-      },
-      deleteAutomation: id => deleted.push(id),
-      now: () => 42,
-    },
-    ['a1'],
+    }),
   );
 
+  const deps = {
+    dataDir: dir,
+    projectOf: () => ({name: 'api', folders: ['/code/api']}),
+    enabledApps: () => ['sentry', 'linear'],
+    botFolder: (id: string) => join(dir, 'bots', id),
+    saveBot: (input: BotInput, runs: BotEarlierRun[]) => {
+      if (input.name === 'Other') throw new Error('disk full');
+      saved.push(input);
+      earlier.push(runs);
+
+      return {
+        ...input,
+        id: 'b1',
+        projectId: 'p',
+        threadId: 't',
+        createdAt: 0,
+        updatedAt: 0,
+      } as unknown as Bot;
+    },
+    now: () => 42,
+  };
+
+  const made = moveAutomationsToBots(deps);
+
   assert.equal(made.length, 1);
-  assert.deepEqual(deleted, ['a1'], 'only the one picked');
   const bot = saved[0]!;
   assert.equal(bot.name, 'Nightly triage');
   assert.deepEqual(bot.folders, ['/code/api']);
@@ -246,6 +213,7 @@ test('an automation becomes a bot with its routine, folders, apps and freedom; t
     {sentry: 'auto', linear: 'auto'},
     'unwatched: acts without asking',
   );
+
   assert.deepEqual(bot.routines, [
     {
       prompt:
@@ -259,15 +227,28 @@ test('an automation becomes a bot with its routine, folders, apps and freedom; t
     readFileSync(join(dir, 'bots', 'b1', 'files', 'how.md'), 'utf8'),
     'hi!',
   );
+
   assert.ok(
     existsSync(join(dir, 'automations.moved-42.json')),
     'the old list is kept',
   );
+
   assert.deepEqual(
     earlier[0]!.map(r => r.threadId),
     ['t2', 't1'],
     'its own runs that had a thread go with it, newest first',
   );
+
+  assert.deepEqual(
+    JSON.parse(readFileSync(file, 'utf8')).automations.map(
+      (a: OldAutomation) => a.id,
+    ),
+    ['a2'],
+    'one that failed stays, to be tried at the next launch',
+  );
+
+  rmSync(file);
+  assert.deepEqual(moveAutomationsToBots(deps), [], 'no file: nothing to do');
 });
 
 test('a bot keeps the runs it took over through later edits', () => {
@@ -275,12 +256,14 @@ test('a bot keeps the runs it took over through later edits', () => {
   const runs = [
     {threadId: 't1', startedAt: 1, outcome: 'done', summary: 'ok'},
   ] as const;
+
   const bot = bots.save(null, input, [...runs]);
   assert.deepEqual(bot.earlierRuns, runs);
   assert.deepEqual(
     bots.save(bot.id, {...input, name: 'Renamed'}).earlierRuns,
     runs,
   );
+
   assert.equal(
     bots.save(null, input).earlierRuns,
     undefined,

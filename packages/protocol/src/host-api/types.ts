@@ -221,7 +221,10 @@ export interface ThreadSummary {
   interrupted: boolean;
   /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */
   imported?: ImportedFrom;
-  /** The automation that started it, when it's an automation's run. */
+  /**
+   * Set on runs of the automations Loop had before Bots: the automation that started it. Such threads stay out of the
+   * project lists; the bot that took the automation over lists them as its earlier runs.
+   */
   automationId?: string;
   /** The thread whose changes it reviews, when it's an agent review; such threads stay out of every list. */
   reviewOf?: string;

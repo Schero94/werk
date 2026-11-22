@@ -9,7 +9,6 @@ import {
 import {mcpAppTool} from '@n8n-loop/mcp';
 
 import type {AppContext} from '../app-context';
-import {automationRunGuidance} from '../automations/automation-run';
 import {botGuidance} from '../bots/bot-guidance';
 import {botHandoffTools} from '../bots/bot-handoff';
 import {browserTools} from '../browser';
@@ -53,7 +52,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
       ),
-      // An automation's run gets only the servers it was given.
+      // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
         store.thread(threadId)?.mcpServers,
         opts?.noWait ? 0 : undefined,
@@ -127,7 +126,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       skills,
       mcp,
       askUserTools(),
-      automationRunGuidance(() => ctx.automations.view(), threadId),
       botGuidance(() => ctx.bots.ofThread(threadId)),
       // Only a bot's conversation gets it, and only while there is another bot to ask.
       botHandoffTools({
@@ -161,9 +159,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ...(store.thread(threadId)?.placement !== 'cloud' && {
           worktree: threadWorktreeHost(ctx, threadId),
         }),
-        // Offering a move waits on a card, which nobody answers in an automation's run.
+        // Offering a move waits on a card, which nobody answers while a bot works through a routine; and a bot's
+        // conversation stays in its own place.
         ...(store.thread(threadId)?.placement !== 'cloud' &&
-          !store.thread(threadId)?.automationId && {
+          !ctx.bots.ofThread(threadId) && {
             project: threadProjectHost(ctx, threadId),
           }),
         threads: threadStarterHost(ctx, threadId),

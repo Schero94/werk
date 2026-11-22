@@ -2,8 +2,8 @@ import {z} from 'zod';
 
 import {PermissionRule} from '../permissions.ts';
 import {ApprovalPolicy} from '../settings.ts';
-import {type AutomationOutcome, AutomationSchedule} from './automations.ts';
 import {Id, ProjectIconInput} from './inputs.ts';
+import {Schedule} from './schedule.ts';
 import type {ProjectIcon} from './types.ts';
 
 /**
@@ -15,7 +15,7 @@ export const BotRoutineInput = z.object({
   id: Id.optional(),
   /** What the bot is asked each time, e.g. "Brief me on today: calendar, unread mail that needs me". */
   prompt: z.string().trim().min(1).max(20_000),
-  schedule: AutomationSchedule,
+  schedule: Schedule,
   enabled: z.boolean(),
 });
 export type BotRoutineInput = z.infer<typeof BotRoutineInput>;
@@ -92,12 +92,23 @@ export interface Bot extends Omit<BotInput, 'icon' | 'routines'> {
   updatedAt: number;
 }
 
+/**
+ * How a run of an old automation ended. `interrupted`: the app closed while it ran. `skipped`: it was due while the
+ * last run was still going.
+ */
+export type EarlierRunOutcome =
+  | 'done'
+  | 'failed'
+  | 'stopped'
+  | 'interrupted'
+  | 'skipped';
+
 /** A run of the automation a bot took over, kept so its history isn't lost in the move. */
 export interface BotEarlierRun {
   threadId: string;
   startedAt: number;
   /** Null when it was still going at the move. */
-  outcome: AutomationOutcome | null;
+  outcome: EarlierRunOutcome | null;
   summary: string | null;
 }
 

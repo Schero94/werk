@@ -1,11 +1,11 @@
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
 import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
-import {runDigest} from '@n8n-loop/protocol/host-api/automations';
 import {
   MESSAGE_BOT,
   handoffText,
   replyText,
 } from '@n8n-loop/protocol/host-api/bots';
+import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {OutgoingMessage} from '../threads/message-queue';

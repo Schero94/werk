@@ -10,14 +10,7 @@ export const FEATURE_FLAGS: readonly {
   id: string;
   label: string;
   description: string;
-}[] = [
-  {
-    id: 'bots',
-    label: 'Bots',
-    description:
-      'Agents with a name and a job, each in one ongoing conversation, with routines that run on a schedule.',
-  },
-];
+}[] = [];
 
 export type FeatureFlagId = (typeof FEATURE_FLAGS)[number]['id'];
 

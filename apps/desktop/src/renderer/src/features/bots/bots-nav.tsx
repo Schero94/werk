@@ -4,7 +4,7 @@ import {LayoutListIcon, Settings2Icon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {PlusIcon} from '@/components/icons';
-import type {HubView} from '@/features/automations/hub-view';
+import type {HubView} from '@/features/hub/hub-view';
 import {ProjectGlyph} from '@/features/projects';
 import {
   SidebarAction,

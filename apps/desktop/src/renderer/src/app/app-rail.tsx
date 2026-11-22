@@ -1,11 +1,5 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {
-  BotIcon,
-  CalendarClockIcon,
-  HouseIcon,
-  InboxIcon,
-  SearchIcon,
-} from 'lucide-react';
+import {BotIcon, HouseIcon, InboxIcon, SearchIcon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
@@ -23,7 +17,6 @@ export type RailView =
   | {kind: 'home'}
   | {kind: 'project'; projectId: string}
   | {kind: 'inbox'}
-  | {kind: 'automations'}
   | {kind: 'bots'}
   | {kind: 'memory'}
   | {kind: 'settings'}
@@ -33,8 +26,8 @@ const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
 /**
- * The app's first layer, left of the project column: Home, the Inbox and Find, then every project as its icon, then
- * Automations, Memory and Settings at the foot. Picking Home or a project sets what the column lists; the rest open
+ * The app's first layer, left of the project column: Home, the Inbox, Bots and Find, then every project as its icon,
+ * then Memory and Settings at the foot. Picking Home or a project sets what the column lists; the rest open
  * their pages. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
@@ -48,7 +41,6 @@ export function AppRail({
   onInbox,
   onFind,
   onNewProject,
-  onAutomations,
   onBots,
   botsNeed,
   onMemory,
@@ -65,10 +57,7 @@ export function AppRail({
   onInbox: () => void;
   onFind: () => void;
   onNewProject: () => void;
-  /** Absent when Bots have taken their place and there are none to come back to, which hides the button. */
-  onAutomations?: () => void;
-  /** Absent while the Bots feature flag is off, which hides the button. */
-  onBots?: () => void;
+  onBots: () => void;
   /** What the bots' conversations need, for the button's dot. */
   botsNeed?: ReturnType<typeof sideNeed>;
   onMemory: () => void;
@@ -118,16 +107,14 @@ export function AppRail({
         >
           <InboxIcon size={17} />
         </RailButton>
-        {onBots && (
-          <RailButton
-            label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
-            active={view.kind === 'bots'}
-            onClick={onBots}
-            dot={botsNeed?.dot ?? null}
-          >
-            <BotIcon size={17} />
-          </RailButton>
-        )}
+        <RailButton
+          label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
+          active={view.kind === 'bots'}
+          onClick={onBots}
+          dot={botsNeed?.dot ?? null}
+        >
+          <BotIcon size={17} />
+        </RailButton>
         <RailButton label="Find" shortcut="⌘K" active={false} onClick={onFind}>
           <SearchIcon size={17} />
         </RailButton>
@@ -191,15 +178,6 @@ export function AppRail({
         </RailButton>
       </div>
       <div className="flex flex-col items-center gap-1 pt-2">
-        {onAutomations && (
-          <RailButton
-            label="Automations"
-            active={view.kind === 'automations'}
-            onClick={onAutomations}
-          >
-            <CalendarClockIcon size={17} />
-          </RailButton>
-        )}
         <RailButton
           label="Memory"
           active={view.kind === 'memory'}

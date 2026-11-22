@@ -15,13 +15,11 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
-import type {AutomationScheduler} from './automations/automations';
 import {botGate} from './bots/bot-gate';
 import type {Bots} from './bots/bots';
 import {ThemeChoices} from './canvas/canvas-theme';
 import {CloudThreads} from './cloud/cloud';
-import {composeAutomations} from './composition/automations';
-import {composeBots} from './composition/bots';
+import {composeBots, moveOldAutomations} from './composition/bots';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
 import {composeUsage} from './composition/usage';
@@ -115,8 +113,6 @@ export class AppContext {
   readonly usage: UsageLedger;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
-  /** Saved prompts that run on a schedule, each run in a thread of its own. */
-  readonly automations: AutomationScheduler;
   /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
   readonly bots: Bots;
   /** The canvas style the user named for each project. */
@@ -241,7 +237,6 @@ export class AppContext {
 
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
-        this.automations.onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
@@ -336,9 +331,8 @@ export class AppContext {
       onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
     });
 
-    this.automations = composeAutomations(this);
-    this.automations.start();
     this.bots = composeBots(this);
+    moveOldAutomations(this);
     this.bots.start();
   }
 

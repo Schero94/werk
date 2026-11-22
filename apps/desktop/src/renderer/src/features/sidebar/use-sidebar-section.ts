@@ -24,12 +24,9 @@ function loadHome(): boolean {
  * lists the thread in view. Home stays put until a project is picked on the rail, even as its threads are opened from
  * it. Which of the two was last shown survives a reload.
  *
- * `automations` is set while the column belongs to Automations: it was opened from the rail or an automation's page, and
- * a run's thread opened from there keeps it. Picking Home or a project on the rail, or opening a thread that isn't a
- * run, gives the column back.
- *
- * `bots` is the same for Bots: set from the rail or a bot's page, and whenever a bot's conversation opens, given back
- * when another thread opens. A bot's conversation is any thread in one of `botProjectIds`.
+ * `bots` is set while the column belongs to Bots: set from the rail or a bot's page, and whenever a bot's conversation
+ * opens; picking Home or a project on the rail, or opening another thread, gives the column back. A bot's conversation
+ * is any thread in one of `botProjectIds`.
  */
 export function useSidebarSection(
   workspace: Workspace | null,
@@ -38,7 +35,6 @@ export function useSidebarSection(
   const [home, setHome] = useState(loadHome);
   const activeProjectId = workspace?.activeProjectId ?? null;
   const [projectId, setProjectId] = useState<string | null>(activeProjectId);
-  const [automations, setAutomations] = useState(false);
   const [bots, setBots] = useState(false);
 
   const activeThreadId = workspace?.activeThreadId ?? null;
@@ -46,14 +42,9 @@ export function useSidebarSection(
     ? workspace?.threads.find(t => t.id === activeThreadId)
     : undefined;
 
-  const activeIsRun = Boolean(activeThread?.automationId);
   const activeIsBot = Boolean(
     activeThread && botProjectIds.has(activeThread.projectId),
   );
-
-  useEffect(() => {
-    if (activeThreadId && !activeIsRun) setAutomations(false);
-  }, [activeThreadId, activeIsRun]);
 
   // A bot's conversation opened from anywhere (the palette, the Inbox, a reload) shows the Bots column, since its
   // place isn't a project the column lists; any other thread gives the column back.
@@ -94,7 +85,6 @@ export function useSidebarSection(
   const openProject = useCallback(
     (id: string) => {
       save(false);
-      setAutomations(false);
       setBots(false);
       setProjectId(id);
       if (threads) void returnToProject(threads, id);
@@ -104,18 +94,11 @@ export function useSidebarSection(
 
   const openHome = useCallback(() => {
     save(true);
-    setAutomations(false);
-    setBots(false);
-  }, []);
-
-  const openAutomations = useCallback(() => {
-    setAutomations(true);
     setBots(false);
   }, []);
 
   const openBots = useCallback(() => {
     setBots(true);
-    setAutomations(false);
   }, []);
 
   // With no project yet, Home is all there is.
@@ -124,11 +107,9 @@ export function useSidebarSection(
 
   return {
     section,
-    automations,
     bots,
     openHome,
     openProject,
-    openAutomations,
     openBots,
   } as const;
 }
