@@ -32,19 +32,24 @@ export function botLook(
       avatar: (
         <BotFace
           face={b.face}
+          shape={b.shape}
           size={18}
           mood={view?.status?.[b.id] ? 'working' : 'idle'}
           seed={b.id}
         />
       ),
-      face: (size: number) => <BotFace face={b.face} size={size} seed={b.id} />,
+      face: (size: number) => (
+        <BotFace face={b.face} shape={b.shape} size={size} seed={b.id} />
+      ),
       color: botColor(b.face),
       ...(view?.status?.[b.id] && {status: view.status[b.id]}),
     }));
 
   return {
     name: bot.name,
-    avatar: <BotFace face={bot.face} size={22} seed={bot.id} />,
+    avatar: (
+      <BotFace face={bot.face} shape={bot.shape} size={22} seed={bot.id} />
+    ),
     color: botColor(bot.face),
     ...(status && {status}),
     ...(sent.length > 0 && {sent}),

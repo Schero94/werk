@@ -118,6 +118,7 @@ function BotRow({
         >
           <BotFace
             face={bot.face}
+            shape={bot.shape}
             size={30}
             mood={moodOf(thread)}
             seed={bot.id}
