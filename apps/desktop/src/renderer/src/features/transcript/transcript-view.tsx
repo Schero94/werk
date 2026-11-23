@@ -122,6 +122,17 @@ const WORKING_LINES = [
 const WORKING_INTERVAL_MS = 4000;
 
 /**
+ * In a bot's conversation, the user's messages in a row sit as close as the bot's bubbles do (the column's gap), not
+ * with each one's `my-2` added on both sides: next to each other in a turn, across turns, and the ones sent while it
+ * works.
+ */
+const STACK_USER_BUBBLES = cn(
+  '[&_[data-user-bubble]+[data-user-bubble]]:-mt-2',
+  '[&>:has(>[data-user-bubble]:last-child)+*>[data-user-bubble]:first-child]:-mt-2',
+  '[&>:has(>[data-user-bubble]:last-child)+[data-user-bubble]]:-mt-2',
+);
+
+/**
  * A working line: "Thinking…" in plain mode, otherwise an n8n pun that starts at random and moves to another every
  * few seconds.
  */
@@ -761,7 +772,7 @@ export function TranscriptView({
                                         COLUMN_GUTTER,
                                         // Set here, not inherited: a subagent's transcript nests inside a bot's.
                                         isBot
-                                          ? BOT_GUTTER
+                                          ? cn(BOT_GUTTER, STACK_USER_BUBBLES)
                                           : '[--gutter:1.5rem]',
                                       )}
                                     >
@@ -955,6 +966,7 @@ export function TranscriptView({
                                           <div
                                             key={m.id}
                                             data-sent
+                                            data-user-bubble
                                             className="my-2 flex max-w-[80%] flex-col items-end self-end"
                                           >
                                             <UserMessageText
@@ -1664,6 +1676,7 @@ function GroupedItemBody({
       return (
         <div
           className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end"
+          data-user-bubble
           data-quote="message"
           data-quote-item={item.id}
         >
