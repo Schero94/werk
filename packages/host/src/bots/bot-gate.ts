@@ -6,7 +6,11 @@ import {
   titleModelConfig,
   withUsage,
 } from '@n8n-loop/core';
-import type {BotAccess} from '@n8n-loop/protocol/host-api/bots';
+import {
+  BROWSER_APP,
+  type BotAccess,
+  accessIn,
+} from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import type {StoredBot} from './bots';
@@ -31,10 +35,10 @@ export function smallModel(ctx: Pick<AppContext, 'settings' | 'catalog'>) {
 }
 
 export const accessOf = (bot: StoredBot, server: string): BotAccess =>
-  bot.access?.[server] ?? 'ask';
+  accessIn(bot.access, server);
 
 /**
- * A bot's own limits on its apps, applied over the thread's approval policy: an app it may only read refuses changes,
+ * A bot's own limits on its apps and the browser, applied over the thread's approval policy: an app it may only read refuses changes,
  * one set to ask asks before every change, one set to `auto` goes ahead. Questions about an app also get a plain
  * sentence saying what the call would do, so the card doesn't show only the raw request.
  */
@@ -57,7 +61,10 @@ export function botGate(
           return {
             ...gate,
             decision: 'deny',
-            refusal: `${b.name} may only read from ${action.server}, so it can't make changes there. Tell the user what you would have done; they can let ${b.name} do more in ${action.server} in its settings.`,
+            refusal:
+              action.server === BROWSER_APP
+                ? `${b.name} may only open and read pages in the browser, so it can't click, type or run scripts there. Tell the user what you would have done; they can let ${b.name} do more in the browser in its settings.`
+                : `${b.name} may only read from ${action.server}, so it can't make changes there. Tell the user what you would have done; they can let ${b.name} do more in ${action.server} in its settings.`,
           };
         }
 

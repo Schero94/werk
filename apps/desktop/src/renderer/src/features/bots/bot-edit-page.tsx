@@ -11,6 +11,7 @@ import {
   type BotInput,
   type BotRoutineInput,
   type BotShape,
+  accessIn,
   randomBotFace,
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
@@ -427,7 +428,7 @@ export function BotEditPage({
             d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
           ),
           // Every bot has the browser, so its access is kept whatever apps it has.
-          [BROWSER_APP]: d.access[BROWSER_APP] ?? 'ask',
+          [BROWSER_APP]: accessIn(d.access, BROWSER_APP),
         },
         rules: d.rules,
         folders: d.folders,
@@ -603,7 +604,7 @@ export function BotEditPage({
         >
           <SettingsCard>
             <BrowserRow
-              value={d.access[BROWSER_APP] ?? 'ask'}
+              value={accessIn(d.access, BROWSER_APP)}
               onChange={v => set({access: {...d.access, [BROWSER_APP]: v}})}
             />
             {servers.length === 0 && (

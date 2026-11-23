@@ -38,6 +38,18 @@ export type BotRoutineInput = z.infer<typeof BotRoutineInput>;
 export const BotAccess = z.enum(['read', 'ask', 'auto']);
 export type BotAccess = z.infer<typeof BotAccess>;
 
+/**
+ * The app's built-in browser, as an app in a bot's `access`. Every bot has it, so it is never in `mcpServers`; opening
+ * and reading pages are reads, and clicking, typing and running scripts in a page are changes.
+ */
+export const BROWSER_APP = 'browser';
+
+/** How far a bot may go in an app it has no setting for: everything in the browser, ask before changes elsewhere. */
+export const accessIn = (
+  access: Readonly<Record<string, BotAccess>> | undefined,
+  app: string,
+): BotAccess => access?.[app] ?? (app === BROWSER_APP ? 'auto' : 'ask');
+
 export const MAX_BOT_RULES = 200;
 
 /** The tool a bot hands work to another bot with. */
@@ -145,7 +157,7 @@ export const BotInput = z.object({
   shape: BotShape.optional(),
   /** The connected apps (MCP servers) it can use, by name. */
   mcpServers: z.array(z.string().min(1).max(200)).max(100),
-  /** How far it may go in each of its apps, by app name; `ask` for one not listed. */
+  /** How far it may go in each of its apps, and in the browser (`BROWSER_APP`), by app name; one not listed is `ask`, the browser `auto` (see `accessIn`). */
   access: z.record(z.string().min(1).max(200), BotAccess).optional(),
   /**
    * Standing answers for this bot only: "just do it" (allow) or "never" (deny) for one action, e.g. sending mail.

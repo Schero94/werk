@@ -7,6 +7,8 @@ import {
 import {
   BOT_FACES,
   BOT_SHAPES,
+  BROWSER_APP,
+  accessIn,
   BotAccess,
   BotInput,
   type BotRoutineInput,
@@ -86,7 +88,7 @@ const Input = z.object({
     .record(z.string().min(1).max(200), BotAccess)
     .optional()
     .describe(
-      'How far it may go in each app: read, ask (reads freely, asks before changing) or auto. Absent apps: ask',
+      `How far it may go in each app: read, ask (reads freely, asks before changing) or auto. Absent apps: ask. "${BROWSER_APP}" is the built-in browser, which every bot has: opening and reading pages are reads, clicking, typing and scripts are changes; absent, it's auto`,
     ),
   policy: ApprovalPolicy.optional().describe(
     'What it may do without asking with files and commands. A new bot starts on ask',
@@ -174,27 +176,44 @@ const ACCESS_WORDS: Record<BotAccess, string> = {
 const listOr = (items: readonly string[] | undefined, none = 'None') =>
   items?.length ? items.join(', ') : none;
 
-/** Its apps and how far it may go in each; `only` narrows it to the apps a change touches. */
+/** Its apps and how far it may go in each, then in the browser, which every bot has; `only` narrows it to the apps a change touches. */
 function accessText(input: BotInput, only?: ReadonlySet<string>): string {
   const apps = input.mcpServers.filter(a => !only || only.has(a));
-  if (!apps.length) return only ? 'Not given' : 'No apps';
+  const browser = !only || only.has(BROWSER_APP);
+  if (!apps.length && !browser) return 'Not given';
 
-  return apps
-    .map(a => `${a}: ${ACCESS_WORDS[input.access?.[a] ?? 'ask']}`)
-    .join(', ');
+  return [
+    ...apps.map(a => `${a}: ${ACCESS_WORDS[accessIn(input.access, a)]}`),
+    ...(browser
+      ? [`Browser: ${ACCESS_WORDS[accessIn(input.access, BROWSER_APP)]}`]
+      : []),
+  ].join(', ');
 }
 
-/** The apps whose access differs between two versions of a bot: given, taken away, or allowed more or less. */
+/** The apps (and the browser) whose access differs between two versions of a bot: given, taken away, or allowed more or less. */
 function appsChanged(a: BotInput, b: BotInput): Set<string> {
   const level = (x: BotInput, app: string) =>
-    x.mcpServers.includes(app) ? (x.access?.[app] ?? 'ask') : undefined;
+    app === BROWSER_APP || x.mcpServers.includes(app)
+      ? accessIn(x.access, app)
+      : undefined;
 
   return new Set(
-    [...a.mcpServers, ...b.mcpServers].filter(
+    [...a.mcpServers, ...b.mcpServers, BROWSER_APP].filter(
       app => level(a, app) !== level(b, app),
     ),
   );
 }
+
+/** Its access to the browser, kept apart from its apps since every bot has the browser; nothing when it's the usual `auto`. */
+const browserAccess = (
+  ...choices: (BotInput['access'] | undefined)[]
+): Record<string, BotAccess> => {
+  const level = choices.map(c => c?.[BROWSER_APP]).find(Boolean);
+
+  return level && level !== accessIn(undefined, BROWSER_APP)
+    ? {[BROWSER_APP]: level}
+    : {};
+};
 
 function routinesText(routines: readonly BotRoutineInput[]): string {
   if (!routines.length) return 'None';
@@ -238,7 +257,10 @@ function describe(input: BotInput): {
       label: 'Apps',
       text: accessText(input),
       sensitive: true,
-      usual: !input.mcpServers.length,
+      usual:
+        !input.mcpServers.length &&
+        accessIn(input.access, BROWSER_APP) ===
+          accessIn(undefined, BROWSER_APP),
     },
     {
       key: 'policy',
@@ -298,6 +320,10 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
 
   const check = (input: Input) => {
     const apps = new Set(deps.apps());
+    if (input.apps?.includes(BROWSER_APP))
+      throw new Error(
+        `Every bot has the browser, so it isn't one of its apps: set how far it may go there with access.${BROWSER_APP}.`,
+      );
     const unknown = (input.apps ?? []).filter(a => !apps.has(a));
     if (unknown.length)
       throw new Error(
@@ -343,9 +369,10 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         job: input.job,
         mcpServers: apps,
         // A new bot reads freely in its apps and checks before changing anything there, until the user trusts it more.
-        access: Object.fromEntries(
-          apps.map(a => [a, input.access?.[a] ?? 'ask']),
-        ),
+        access: {
+          ...Object.fromEntries(apps.map(a => [a, input.access?.[a] ?? 'ask'])),
+          ...browserAccess(input.access),
+        },
         policy: input.policy ?? 'ask',
         ...(input.folders?.length && {folders: input.folders}),
         ...(input.model && {model: input.model}),
@@ -377,9 +404,12 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       ...(input.name && {name: input.name}),
       ...(input.job !== undefined && {job: input.job}),
       mcpServers: apps,
-      access: Object.fromEntries(
-        apps.map(a => [a, input.access?.[a] ?? before.access?.[a] ?? 'ask']),
-      ),
+      access: {
+        ...Object.fromEntries(
+          apps.map(a => [a, input.access?.[a] ?? before.access?.[a] ?? 'ask']),
+        ),
+        ...browserAccess(input.access, before.access),
+      },
       ...(input.policy && {policy: input.policy}),
       ...(input.folders && {folders: input.folders}),
       ...(input.model && {model: input.model}),

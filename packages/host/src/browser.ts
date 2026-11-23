@@ -11,14 +11,18 @@ import {
   type ToolImage,
   type ToolNamespace,
 } from '@n8n-loop/core';
+import {BROWSER_APP} from '@n8n-loop/protocol/host-api/bots';
 import {z} from 'zod';
 
 import type {BrowserControl, BrowserPage} from './env';
 
 /** The namespace of the tool catalog holding the browser tools. */
 const NAMESPACE = 'browser';
-/** How the browser's calls show on approval cards: like an MCP server's, since they act outside the workspace. */
-const SERVER = 'browser';
+/**
+ * How the browser's calls show on approval cards: like an MCP server's, since they act outside the workspace. It is also
+ * the app a bot's access setting for the browser is kept under.
+ */
+const SERVER = BROWSER_APP;
 /** Most page text handed to the model in one read. */
 const MAX_READ = 40_000;
 /**
@@ -199,8 +203,9 @@ const errorText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
 /**
- * One browser tool. Reads skip the question under every policy but read-only; anything that loads a page or acts on it
- * is asked about like a write, so the browser follows the thread's approval policy.
+ * One browser tool. Opening, reading and looking at pages are reads, which skip the question under every policy but
+ * read-only, so a bot's routine can read the web while nobody watches. Acting on a page (clicking, typing, running a
+ * script) is asked about like a write, so it follows the thread's approval policy, and a bot's access to the browser.
  */
 function browserTool<S extends z.ZodType>(
   name: string,
@@ -272,7 +277,7 @@ export function browserTools({
   };
 
   const tools: Record<string, Tool> = {
-    browser_open: browserTool('browser_open', false, {
+    browser_open: browserTool('browser_open', true, {
       description:
         "Open a URL in the app's built-in browser (which the user sees in a tab of this thread) and return the page text with numbered [ref] elements. Sign-ins persist between sessions. Go straight to the target URL when you know it; use browser_read instead of re-opening the same URL just to read it again.",
       schema: z.object({
@@ -330,7 +335,7 @@ export function browserTools({
       },
       summary: ({target}) => `Type into ${target}`,
     }),
-    browser_navigate: browserTool('browser_navigate', false, {
+    browser_navigate: browserTool('browser_navigate', true, {
       description:
         'Go back, forward or reload in the built-in browser with action, or go to another address with url, then return the resulting page.',
       schema: z

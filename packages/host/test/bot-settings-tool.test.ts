@@ -241,6 +241,51 @@ test("a new bot's card shows its look and only what it doesn't start with; a cha
   ]);
 });
 
+test('the browser is no app to give, but its access can change: on a card, kept through other changes', async () => {
+  const w = world(
+    bot('a', 'Bro Bot', {access: {browser: 'ask'}, policy: 'yolo'}),
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', apps: ['browser']}),
+    /Every bot has the browser/,
+  );
+
+  const widened = await w.approval({
+    action: 'update',
+    access: {browser: 'auto'},
+  });
+
+  assert.ok(
+    widened?.action.kind === 'app' && widened.action.proposal.domain === 'bot',
+  );
+
+  assert.equal(widened.decision, 'ask', 'more reach always asks');
+
+  assert.deepEqual(widened.action.proposal.changes, [
+    {
+      label: 'Apps',
+      before: 'Browser: asks before changes',
+      after: 'Browser: acts without asking',
+    },
+  ]);
+
+  // `auto` is the browser's default, so it isn't stored.
+  assert.deepEqual(widened.action.proposal.input.access, {});
+
+  const careful = world(
+    bot('a', 'Bro Bot', {access: {browser: 'ask'}, policy: 'yolo'}),
+  );
+
+  const renamed = await careful.approval({action: 'update', name: 'Bro'});
+
+  assert.ok(
+    renamed?.action.kind === 'app' && renamed.action.proposal.domain === 'bot',
+  );
+
+  assert.deepEqual(renamed.action.proposal.input.access, {browser: 'ask'});
+});
+
 test('show reads without a card', async () => {
   const w = world(bot('a', 'Bro Bot'));
   assert.equal(await w.approval({action: 'show'}), null);
