@@ -30,6 +30,7 @@ import {
   repoLine,
   repoName,
 } from './place-format';
+import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
@@ -49,6 +50,9 @@ export interface PlaceShared {
   project: Project;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
+  /** The open thread, lit in its place's list. */
+  activeThreadId: string | null;
+  onOpenThread?: () => void;
   git: GitActions;
   /** A place's row props, by its key: 'local', 'cloud' or a worktree's id. */
   placeOf: (key: string, own: ThreadSummary[]) => PlaceProps;
@@ -202,75 +206,87 @@ export function PlaceTree({
   );
 
   const localGroup = (
-    <div key={pl}>
-      <PlaceHeader
-        kind={pl}
-        name={main}
-        // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
-        // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
-        title={
-          split ? undefined : (
-            <>
-              {localBranch ?? 'detached HEAD'}
-              {repos.length > 1 && (
-                <span className="text-muted-soft"> · {repos.length} repos</span>
-              )}
-            </>
-          )
-        }
-        iconPicker={icon =>
-          split ? (
-            // No picker for all repositories to hold them, so the actions get their own.
-            <PlaceActionsPicker
-              name={main}
-              actions={localActions}
-              icon={icon}
-            />
-          ) : (
-            picker(undefined, icon)
-          )
-        }
-        tooltip={[
-          pl === 'cloud'
-            ? "Cloud · the project's cloud machine"
-            : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
-          pl === 'cloud'
-            ? 'Its own checkout, kept between threads. Threads here run on the machine.'
-            : 'Your own checkout: what your terminal and editor see.',
-          ...(repos.length
-            ? repos.map(repoLine)
-            : [
-                localBranch
-                  ? `On ${localBranch}.`
-                  : 'Not on a branch (detached HEAD).',
-              ]),
-        ].join('\n')}
-        branch={
-          // Repositories on different branches get a line and a picker each under the name.
-          split && (
-            <div className="flex min-w-0 flex-col">
-              {repos.map(r => picker(r))}
-            </div>
-          )
-        }
-        {...placeOf(pl, mainThreads)}
-        status={status?.current}
-        base={localBase}
-        merged={false}
-        onConflicts={openConflicts && (() => openConflicts(null, pl))}
-        onNewThread={localNewThread}
-        menu={mainMenu({
-          project,
-          placement: pl,
-          status,
-          folder,
-          cloudItems,
-          openConflicts: openConflicts && (() => openConflicts(null, pl)),
-          onNewThread: localNewThread,
-          onNewWorktree: () => shared.onNewWorktree(pl),
-        })}
-      />
-    </div>
+    <PlaceGroup
+      key={pl}
+      project={project}
+      place={pl}
+      threads={mainThreads}
+      activeThreadId={shared.activeThreadId}
+      onOpenThread={shared.onOpenThread}
+      header={fold => (
+        <PlaceHeader
+          fold={fold}
+          kind={pl}
+          name={main}
+          // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
+          // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
+          title={
+            split ? undefined : (
+              <>
+                {localBranch ?? 'detached HEAD'}
+                {repos.length > 1 && (
+                  <span className="text-muted-soft">
+                    {' '}
+                    · {repos.length} repos
+                  </span>
+                )}
+              </>
+            )
+          }
+          iconPicker={icon =>
+            split ? (
+              // No picker for all repositories to hold them, so the actions get their own.
+              <PlaceActionsPicker
+                name={main}
+                actions={localActions}
+                icon={icon}
+              />
+            ) : (
+              picker(undefined, icon)
+            )
+          }
+          tooltip={[
+            pl === 'cloud'
+              ? "Cloud · the project's cloud machine"
+              : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
+            pl === 'cloud'
+              ? 'Its own checkout, kept between threads. Threads here run on the machine.'
+              : 'Your own checkout: what your terminal and editor see.',
+            ...(repos.length
+              ? repos.map(repoLine)
+              : [
+                  localBranch
+                    ? `On ${localBranch}.`
+                    : 'Not on a branch (detached HEAD).',
+                ]),
+          ].join('\n')}
+          branch={
+            // Repositories on different branches get a line and a picker each under the name.
+            split && (
+              <div className="flex min-w-0 flex-col">
+                {repos.map(r => picker(r))}
+              </div>
+            )
+          }
+          {...placeOf(pl, mainThreads)}
+          status={status?.current}
+          base={localBase}
+          merged={false}
+          onConflicts={openConflicts && (() => openConflicts(null, pl))}
+          onNewThread={localNewThread}
+          menu={mainMenu({
+            project,
+            placement: pl,
+            status,
+            folder,
+            cloudItems,
+            openConflicts: openConflicts && (() => openConflicts(null, pl)),
+            onNewThread: localNewThread,
+            onNewWorktree: () => shared.onNewWorktree(pl),
+          })}
+        />
+      )}
+    />
   );
 
   // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
@@ -309,94 +325,110 @@ export function PlaceTree({
       });
 
       return (
-        <div key={w.id}>
-          <PlaceHeader
-            kind="worktree"
-            name={w.name}
-            tooltip={[
-              `${w.name} · worktree`,
-              'A separate folder n8n Loop keeps for its threads.',
-              ...(ws?.repos
-                ? ws.repos.map(
-                    r =>
-                      `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+        <PlaceGroup
+          key={w.id}
+          project={project}
+          place={w.id}
+          threads={own}
+          activeThreadId={shared.activeThreadId}
+          onOpenThread={shared.onOpenThread}
+          header={fold => (
+            <>
+              <PlaceHeader
+                fold={fold}
+                kind="worktree"
+                name={w.name}
+                tooltip={[
+                  `${w.name} · worktree`,
+                  'A separate folder n8n Loop keeps for its threads.',
+                  ...(ws?.repos
+                    ? ws.repos.map(
+                        r =>
+                          `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+                      )
+                    : [
+                        `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
+                      ]),
+                  own.length
+                    ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
+                    : 'No threads yet',
+                ].join('\n')}
+                branch={worktreeBranch(w)}
+                pending={
+                  going && (
+                    <RemovingLine
+                      name={w.name}
+                      branch={branch}
+                      folders={w.repos.length}
+                      threads={own.length}
+                      cloud={pl === 'cloud'}
+                      waiting={waits(shared, pl, going.turn)}
+                    />
                   )
-                : [
-                    `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
-                  ]),
-              own.length
-                ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
-                : 'No threads yet',
-            ].join('\n')}
-            branch={worktreeBranch(w)}
-            pending={
-              going && (
-                <RemovingLine
-                  name={w.name}
-                  branch={branch}
-                  folders={w.repos.length}
-                  threads={own.length}
-                  cloud={pl === 'cloud'}
-                  waiting={waits(shared, pl, going.turn)}
+                }
+                renaming={renaming === w.id && !going}
+                onRename={name => {
+                  onRenaming(null);
+                  if (name === null || name === w.name) return;
+                  void host
+                    .renameWorktree(project.id, w.id, name)
+                    .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
+                }}
+                onStartRename={() => onRenaming(w.id)}
+                {...placeOf(w.id, own)}
+                status={ws}
+                base={base}
+                merged={merged}
+                problem={
+                  w.problem ??
+                  (blocked
+                    ? `${defaultBranch} is checked out here, so ${main} can't use it`
+                    : null)
+                }
+                onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
+                iconPicker={icon => (
+                  <PlaceActionsPicker
+                    name={w.name}
+                    actions={actions}
+                    icon={icon}
+                  />
+                )}
+                onNewThread={() => void host.newThread(project.id, w.id)}
+                menu={worktreeMenu({
+                  project,
+                  worktree: w,
+                  branch,
+                  busy,
+                  ws,
+                  run,
+                  own,
+                  merged,
+                  placement: pl,
+                  onRename: () => onRenaming(w.id),
+                  onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
+                  openConflicts:
+                    openConflicts && (() => openConflicts(w.id, pl)),
+                })}
+              />
+              {blocked && localBranch && (
+                <RepairCard
+                  text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
+                  action={`Swap with ${main}`}
+                  disabled={busy}
+                  onRun={() =>
+                    void run(() => host.swapWithLocal(project.id, w.id), {
+                      activity: {
+                        at: w.id,
+                        text: `Swapping with ${main}…`,
+                        title: `Swapping branches with ${main}`,
+                      },
+                    })
+                  }
                 />
-              )
-            }
-            renaming={renaming === w.id && !going}
-            onRename={name => {
-              onRenaming(null);
-              if (name === null || name === w.name) return;
-              void host
-                .renameWorktree(project.id, w.id, name)
-                .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
-            }}
-            onStartRename={() => onRenaming(w.id)}
-            {...placeOf(w.id, own)}
-            status={ws}
-            base={base}
-            merged={merged}
-            problem={
-              w.problem ??
-              (blocked
-                ? `${defaultBranch} is checked out here, so ${main} can't use it`
-                : null)
-            }
-            onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
-            iconPicker={icon => (
-              <PlaceActionsPicker name={w.name} actions={actions} icon={icon} />
-            )}
-            onNewThread={() => void host.newThread(project.id, w.id)}
-            menu={worktreeMenu({
-              project,
-              worktree: w,
-              branch,
-              busy,
-              ws,
-              run,
-              own,
-              merged,
-              placement: pl,
-              onRename: () => onRenaming(w.id),
-              onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
-              openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
-            })}
-          />
-          {blocked && localBranch && (
-            <RepairCard
-              text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
-              action={`Swap with ${main}`}
-              disabled={busy}
-              onRun={() =>
-                void run(() => host.swapWithLocal(project.id, w.id), {
-                  activity: {
-                    at: w.id,
-                    text: `Swapping with ${main}…`,
-                    title: `Swapping branches with ${main}`,
-                  },
-                })
-              }
-            />
+              )}
+            </>
           )}
-        </div>
+        />
       );
     });
 

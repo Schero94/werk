@@ -76,7 +76,8 @@ export const ThreadItem = memo(
     a.active === b.active &&
     a.project === b.project &&
     a.showProject === b.showProject &&
-    a.localBranch === b.localBranch,
+    a.localBranch === b.localBranch &&
+    a.nested === b.nested,
 );
 
 function ThreadItemInner({
@@ -85,6 +86,7 @@ function ThreadItemInner({
   project,
   showProject = false,
   localBranch = null,
+  nested = false,
   onOpen,
 }: {
   thread: ThreadSummary;
@@ -94,6 +96,8 @@ function ThreadItemInner({
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
+  /** Listed under its place's row: one line, its title in line with the place's name, as the row says where it works. */
+  nested?: boolean;
   onOpen?: () => void;
 }) {
   const openRef = useRef(onOpen);
@@ -104,7 +108,9 @@ function ThreadItemInner({
     void host.openThread(thread.id);
   };
 
-  const place = threadPlace(thread, project, localBranch, showProject);
+  const place = nested
+    ? null
+    : threadPlace(thread, project, localBranch, showProject);
 
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its
@@ -128,7 +134,11 @@ function ThreadItemInner({
               ? `${thread.title} · ${project.name}`
               : thread.title
           }
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
+          className={cn(
+            'flex min-w-0 flex-1 cursor-pointer items-start gap-2 pr-1 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring',
+            // Nested, the title sits a short step in from its place's name (8px), close enough to read as its own.
+            nested ? 'py-[5px] pl-5' : 'py-[7px] pl-2',
+          )}
         >
           {/* The project's icon sits level with the title; the place line lines up under the title. */}
           {showProject && project && (
@@ -139,7 +149,13 @@ function ThreadItemInner({
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span
               className={cn(
-                'truncate type-small text-muted-ink',
+                'truncate type-small',
+                // Under a place, titles sit between the place's name and the age: a step below muted-ink so the
+                // name leads, a step above muted-soft so the age reads quieter. The age can't go dimmer instead:
+                // muted-soft is already near the WCAG AA floor in light themes. Hover brings the row up.
+                nested && !active && !needsYou
+                  ? 'text-[color-mix(in_oklch,var(--color-muted)_60%,var(--color-muted-soft))] group-hover/row:text-muted-ink'
+                  : 'text-muted-ink',
                 active && 'text-ink',
                 needsYou && 'font-medium text-ink',
               )}
@@ -171,7 +187,9 @@ function ThreadItemInner({
             {mark ? (
               <ThreadStatusMark thread={thread} />
             ) : (
-              <span className="type-caption text-muted-soft tabular-nums">
+              // The quietest text on the row. Light themes keep muted-soft, already near the WCAG AA floor; dark has
+              // room, so the age leans 10% toward the floor (about 6.5:1, 4.8:1 on a hovered row). Never opacity.
+              <span className="type-caption text-muted-soft tabular-nums dark:text-[color-mix(in_oklch,var(--color-muted-soft)_90%,var(--color-floor))]">
                 {relativeTime(thread.updatedAt)}
               </span>
             )}

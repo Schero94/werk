@@ -44,9 +44,9 @@ const nextTurn = () => ++turns;
 
 /**
  * A git project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees; each
- * gets a row with the branch it has checked out and how it stands. A project without git has no places: its own row in
- * the sidebar stands for its folders. Threads aren't listed: a place's row counts them and shows what they need, and
- * the title bar's thread menu lists them.
+ * gets a row with the branch it has checked out and how it stands, and its threads listed under it, newest first. A
+ * place folds into its row, which then counts its threads and shows what they need. A project without git has no
+ * places: its column lists its threads on their own.
  */
 export function ProjectThreads({
   project,
@@ -261,6 +261,8 @@ export function ProjectThreads({
   const shared: PlaceShared = {
     project,
     threads,
+    activeThreadId: active ? workspace.activeThreadId : null,
+    onOpenThread,
     // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
     git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
     placeOf: (key: string, own: ThreadSummary[]) => ({

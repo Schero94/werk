@@ -14,7 +14,13 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
-import {AlertIcon, CheckIcon, MoreIcon} from '@/components/icons';
+import {
+  AlertIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  ComposeIcon,
+  MoreIcon,
+} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,11 +39,20 @@ import {
 } from './sidebar-parts';
 import {neediest, sideNeed} from './thread-needs';
 
+/** A place heading its own threads in the list: a click on its row folds them or opens them again. */
+export interface PlaceFold {
+  folded: boolean;
+  onToggle: () => void;
+  /** Its threads out of sight (all of them while folded), whose most urgent need the row's dot shows. */
+  offscreen: ThreadSummary[];
+}
+
 /**
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
- * hover. Local and worktrees look alike on purpose: both are places threads work in. Its threads aren't listed: the
- * title bar's thread menu lists them. The row says how many there are and, as a dot, the most urgent thing they need.
- * A click on the row starts a new thread there; a click on the dot opens the thread that needs you.
+ * hover. Local and worktrees look alike on purpose: both are places threads work in. With `fold`, its threads are
+ * listed under it: a click on the row folds them, and starting a thread there is a hover action. Without, a click on
+ * the row starts a new thread there. Either way its dot shows the most urgent thing its threads out of sight need, and
+ * a click on the dot opens that thread.
  */
 export function PlaceHeader({
   kind,
@@ -62,6 +77,7 @@ export function PlaceHeader({
   activity = null,
   jobs = [],
   iconPicker,
+  fold,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   name: string;
@@ -101,10 +117,20 @@ export function PlaceHeader({
    * picker drawn with it as its trigger.
    */
   iconPicker?: (icon: ReactNode) => ReactNode;
+  /** Its threads are listed under it, and fold into it. */
+  fold?: PlaceFold;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
-  const need = sideNeed(threads);
-  const needy = neediest(threads);
+  // Threads listed under the row show their own dots; the row's is for those out of sight.
+  const unseen = fold ? fold.offscreen : threads;
+  const need = sideNeed(unseen);
+  const needy = neediest(unseen);
+  const rowTitle = fold
+    ? fold.folded
+      ? `Show threads in ${name}`
+      : `Fold ${name}`
+    : `New thread in ${name}`;
+
   const Icon = title
     ? GitBranchIcon
     : kind === 'local'
@@ -125,6 +151,22 @@ export function PlaceHeader({
   const twoLines =
     !!removing || (!renaming && (!!branch || !!activity || jobs.length > 0));
 
+  const placeIcon = (
+    <span
+      className={cn(
+        'flex h-5 w-4 shrink-0 items-center justify-center',
+        active ? 'text-ink' : 'text-muted-ink',
+      )}
+      title={tooltip}
+    >
+      {iconPicker && !renaming && !removing ? (
+        iconPicker(<Icon size={14} />)
+      ) : (
+        <Icon size={14} />
+      )}
+    </span>
+  );
+
   return (
     <SidebarRow
       active={active}
@@ -135,13 +177,15 @@ export function PlaceHeader({
       <div
         role="presentation"
         className={cn(
-          'flex h-full min-w-0 flex-1 gap-2 px-2 type-small text-body-strong',
+          'flex h-full min-w-0 flex-1 gap-2 px-2 type-small',
+          // Heading its threads, the place reads as a heading: heavier and brighter than the titles under it.
+          fold ? 'font-medium text-ink' : 'text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
-        title={renaming || removing ? undefined : `New thread in ${name}`}
+        title={renaming || removing ? undefined : rowTitle}
         onClick={e => {
-          // A double-click renames a worktree; it shouldn't also start two threads.
+          // A double-click renames a worktree; it shouldn't also start two threads or fold it back.
           if (renaming || removing || e.detail > 1) return;
           const control = (e.target as Element).closest(
             'button:not([data-place-name]), input, a, [role=button], [role=combobox], [aria-haspopup]',
@@ -149,22 +193,11 @@ export function PlaceHeader({
 
           if (control && e.currentTarget.contains(control)) return;
 
-          onNewThread();
+          if (fold) fold.onToggle();
+          else onNewThread();
         }}
       >
-        <span
-          className={cn(
-            'flex h-5 w-4 shrink-0 items-center justify-center',
-            active ? 'text-ink' : 'text-muted-ink',
-          )}
-          title={tooltip}
-        >
-          {iconPicker && !renaming && !removing ? (
-            iconPicker(<Icon size={14} />)
-          ) : (
-            <Icon size={14} />
-          )}
-        </span>
+        {!fold && placeIcon}
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
@@ -195,6 +228,7 @@ export function PlaceHeader({
                 <button
                   type="button"
                   data-place-name
+                  aria-expanded={fold ? !fold.folded : undefined}
                   className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={`${tooltip}\nDouble-click to rename.`}
                   onDoubleClick={onStartRename}
@@ -206,11 +240,24 @@ export function PlaceHeader({
                 <button
                   type="button"
                   data-place-name
+                  aria-expanded={fold ? !fold.folded : undefined}
                   className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={tooltip}
                 >
                   {title ?? name}
                 </button>
+              )}
+              {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
+              name's button carries aria-expanded, so the chevron is only for the eye. */}
+              {!removing && fold && (
+                <ChevronDownIcon
+                  size={12}
+                  aria-hidden
+                  className={cn(
+                    'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                    fold.folded && '-rotate-90',
+                  )}
+                />
               )}
               <span className="flex-1" />
               {/* On the right, like a project's: a click opens the thread that needs you. */}
@@ -262,9 +309,20 @@ export function PlaceHeader({
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && !removing && (
         // The buttons are 24px: centred in a one-line row, and on the name's line (3px pad + 20px line) in a two-line one.
+        // Heading a list they sit inline, so a long name truncates sooner and the chevron stays in view.
         <SidebarRowActions
+          inline={Boolean(fold)}
           className={cn(twoLines && 'inset-y-auto top-px h-6')}
         >
+          {fold && (
+            <SidebarAction
+              title={`New thread in ${name}`}
+              aria-label={`New thread in ${name}`}
+              onClick={onNewThread}
+            >
+              <ComposeIcon size={13} />
+            </SidebarAction>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -285,6 +343,18 @@ export function PlaceHeader({
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarRowActions>
+      )}
+      {/* Heading a list, the name leads and its kind (branch or worktree) sits at the row's far edge, after the
+      hover actions so it never moves. */}
+      {fold && (
+        <span
+          className={cn(
+            'flex shrink-0 pr-2',
+            twoLines ? 'mt-[3px] self-start' : 'self-center',
+          )}
+        >
+          {placeIcon}
+        </span>
       )}
     </SidebarRow>
   );

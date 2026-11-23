@@ -1,4 +1,5 @@
 import type {
+  Placement,
   Project,
   ThreadSummary,
   Workspace,
@@ -17,6 +18,7 @@ import {useGlide} from '@/lib/use-glide';
 
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
+import {MoreFewer} from './more-fewer';
 import {requestNewWorktree} from './new-worktree-request';
 import {
   isPlainProject,
@@ -48,14 +50,17 @@ function localBranchOf(project: Project): string | null {
 
 /** How many threads a list shows before "Show N more". */
 const LIMIT = 12;
+/** Recent threads on Home show fifteen at a time. */
+const RECENT_PAGE = 15;
 
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
 /**
- * The project column for one project: its name and menu, then a git project's worktrees (+ makes one), with the branch
- * actions they always had (switching and making branches, new worktrees, terminals, merging back), then its threads
- * (the compose button starts one), newest first, each saying where it works.
+ * The project column for one project: its name and menu, then its threads. In a git project they're listed under the
+ * place each works in, Local and then its worktrees (+ makes one), with the branch actions places always had
+ * (switching and making branches, new worktrees, terminals, merging back); without git, as one list, newest first.
+ * The compose button starts a thread where the user is.
  */
 export function ProjectColumn({
   project,
@@ -82,8 +87,6 @@ export function ProjectColumn({
     [workspace, project.id],
   );
 
-  useArchiveOrder(own);
-
   const local = useWorktreeStatus(
     project.id,
     true,
@@ -92,6 +95,15 @@ export function ProjectColumn({
   );
 
   const plain = isPlainProject(local[0], project);
+
+  // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
+  const [side, setSide] = useMachineSide(project.id);
+  const order = useMemo(
+    () => (plain ? own : byPlace(project, own, side)),
+    [plain, project, own, side],
+  );
+
+  useArchiveOrder(order);
   // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read).
   const localBranch = local[0]?.git
     ? (local[0].branch ?? 'Local')
@@ -132,7 +144,6 @@ export function ProjectColumn({
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
 
   // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
-  const [side, setSide] = useMachineSide(project.id);
   const switchable = useSwitchable(project.id);
   const cloudOn = useFeatureFlag('cloud');
 
@@ -186,60 +197,51 @@ export function ProjectColumn({
         }
       />
       <SidebarScroll className="pt-0.5">
-        {!plain && (
-          <>
-            <SidebarSection
-              className="mt-2"
-              action={
-                <span className="flex items-center gap-1">
-                  {cloudOn && switchable && (
-                    <MachineSwitch
-                      value={side}
-                      onChange={setSide}
-                      threads={own}
-                    />
-                  )}
-                  {/* The worktrees below register their dialog once they've read git. */}
-                  <SidebarAction
-                    aria-label="New worktree"
-                    title="New worktree"
-                    onClick={() => requestNewWorktree(project.id)}
-                  >
-                    <PlusIcon size={14} />
-                  </SidebarAction>
-                </span>
-              }
-            >
-              Worktrees
-            </SidebarSection>
-            <ProjectThreads
-              project={project}
-              workspace={workspace}
-              open
-              local={local}
-              onOpenThread={onOpenThread}
-              onOpenConflicts={onOpenConflicts}
-              onOpenCloudSettings={onOpenCloudSettings}
-            />
-          </>
-        )}
         <SidebarSection
-          className={plain ? 'mt-2' : 'mt-5'}
+          className="mt-2"
           action={
-            <SidebarAction
-              aria-label="New thread"
-              title="New thread"
-              aria-pressed={drafting}
-              onClick={newThread}
-              className={drafting ? 'text-ink' : undefined}
-            >
-              <ComposeIcon size={14} />
-            </SidebarAction>
+            <span className="flex items-center gap-1">
+              {!plain && cloudOn && switchable && (
+                <MachineSwitch value={side} onChange={setSide} threads={own} />
+              )}
+              {/* The worktrees below register their dialog once they've read git. */}
+              {!plain && (
+                <SidebarAction
+                  aria-label="New worktree"
+                  title="New worktree"
+                  onClick={() => requestNewWorktree(project.id)}
+                >
+                  <PlusIcon size={14} />
+                </SidebarAction>
+              )}
+              {/* A git project starts threads from each place's row; a plain folder has no rows, so it keeps this. */}
+              {plain && (
+                <SidebarAction
+                  aria-label="New thread"
+                  title="New thread"
+                  aria-pressed={drafting}
+                  onClick={newThread}
+                  className={drafting ? 'text-ink' : undefined}
+                >
+                  <ComposeIcon size={14} />
+                </SidebarAction>
+              )}
+            </span>
           }
         >
           Threads
         </SidebarSection>
-        {own.length === 0 ? (
+        {!plain ? (
+          <ProjectThreads
+            project={project}
+            workspace={workspace}
+            open
+            local={local}
+            onOpenThread={onOpenThread}
+            onOpenConflicts={onOpenConflicts}
+            onOpenCloudSettings={onOpenCloudSettings}
+          />
+        ) : own.length === 0 ? (
           <p className="px-2 py-1 type-small text-muted-ink">No threads yet.</p>
         ) : (
           <ul ref={list} className="flex flex-col gap-px">
@@ -255,7 +257,7 @@ export function ProjectColumn({
             ))}
           </ul>
         )}
-        {own.length > LIMIT && (
+        {plain && own.length > LIMIT && (
           <button
             type="button"
             onClick={() => setShowAll(v => !v)}
@@ -267,6 +269,32 @@ export function ProjectColumn({
       </SidebarScroll>
       {footer}
     </>
+  );
+}
+
+/**
+ * The project's threads in the order its column lists them: by place on the side shown (Local, then worktrees in the
+ * order they were made), newest first in each.
+ */
+function byPlace(
+  project: Project,
+  threads: ThreadSummary[],
+  side: Placement,
+): ThreadSummary[] {
+  const places = [
+    null,
+    ...project.worktrees
+      .filter(w => (w.placement ?? 'local') === side)
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(w => w.id),
+  ];
+
+  return places.flatMap(id =>
+    threads.filter(t =>
+      id === null
+        ? t.worktreeId === null && (t.placement ?? 'local') === side
+        : t.worktreeId === id,
+    ),
   );
 }
 
@@ -290,7 +318,8 @@ export function HomeColumn({
   onNewThread?: () => void;
   onOpenThread?: () => void;
 }): ReactNode {
-  const [showAll, setShowAll] = useState(false);
+  // Ten recent threads, then ten more at a time.
+  const [limit, setLimit] = useState(RECENT_PAGE);
 
   const recent = useMemo(() => {
     return [...threads].sort(byRecent).filter(t => {
@@ -306,7 +335,7 @@ export function HomeColumn({
 
   useArchiveOrder(recent);
 
-  const shown = showAll ? recent : recent.slice(0, LIMIT);
+  const shown = recent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
@@ -364,15 +393,14 @@ export function HomeColumn({
             })}
           </ul>
         )}
-        {recent.length > LIMIT && (
-          <button
-            type="button"
-            onClick={() => setShowAll(v => !v)}
-            className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
-          >
-            {showAll ? 'Show fewer' : `Show ${recent.length - LIMIT} more`}
-          </button>
-        )}
+        {/* The chevrons sit in the project icons' column. */}
+        <MoreFewer
+          more={Math.min(RECENT_PAGE, recent.length - shown.length)}
+          fewer={limit > RECENT_PAGE}
+          onMore={() => setLimit(limit + RECENT_PAGE)}
+          onFewer={() => setLimit(RECENT_PAGE)}
+          className="mt-px px-2"
+        />
       </SidebarScroll>
       {footer}
     </>

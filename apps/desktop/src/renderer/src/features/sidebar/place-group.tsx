@@ -1,0 +1,168 @@
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+
+import {MoreFewer} from './more-fewer';
+import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
+import type {PlaceFold} from './place-header';
+import {ThreadItem} from './thread-item';
+
+const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
+  b.updatedAt - a.updatedAt;
+
+/** Motion for opening and closing, shared by the fold and More / Fewer; none for people who ask for less. */
+const EASE =
+  // The sidebar's soft curve at a brisk 180ms: quick, yet still easy to follow, where a sharp ease-out reads as a snap.
+  'duration-180 ease-(--ease-sidebar) motion-reduce:transition-none';
+
+const reducedMotion = () =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
+ * `place-folds`). An open place shows five threads, and "More" adds five at a time; the open thread is always
+ * listed, wherever it falls.
+ */
+export function PlaceGroup({
+  project,
+  place,
+  threads,
+  activeThreadId,
+  onOpenThread,
+  header,
+}: {
+  project: Project;
+  /** 'local', 'cloud' or the worktree's id. */
+  place: string;
+  /** The place's threads. */
+  threads: ThreadSummary[];
+  activeThreadId: string | null;
+  onOpenThread?: () => void;
+  /** The place's row, given how it folds. */
+  header: (fold: PlaceFold) => ReactNode;
+}): ReactNode {
+  const [folds, setFolded] = usePlaceFolds(project.id);
+  const [limit, setLimit] = usePlaceLimit(project.id, place);
+  const folded = folds.has(place);
+  const own = [...threads].sort(byRecent);
+
+  const within = (n: number) =>
+    own.filter((t, i) => i < n || t.id === activeThreadId);
+
+  // Rows stay rendered while folded, so folding can slide them shut rather than drop them.
+  const shown = within(limit);
+
+  const listed = new Set(shown.map(t => t.id));
+  const offscreen = folded ? own : own.filter(t => !listed.has(t.id));
+  const rest = own.length - shown.length;
+
+  // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
+  const hasRows = shown.length > 0;
+  const listRef = useRef<HTMLUListElement>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  const [animate, setAnimate] = useState(false);
+  // While Fewer closes, the rows going away stay until the list has slid up over them.
+  const [clip, setClip] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const ul = listRef.current;
+
+    if (!ul) return;
+    const observer = new ResizeObserver(() => setHeight(ul.offsetHeight));
+    observer.observe(ul);
+    setHeight(ul.offsetHeight);
+
+    // Only changes animate, not the first layout.
+    const frame = requestAnimationFrame(() => setAnimate(true));
+
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [hasRows]);
+
+  const showFewer = () => {
+    const ul = listRef.current;
+    const keep = new Set(within(PAGE).map(t => t.id));
+    const cut = shown.findIndex(t => !keep.has(t.id));
+    const tailOnly = cut >= 0 && shown.slice(cut).every(t => !keep.has(t.id));
+    // The last row that stays: the list closes onto its bottom edge, exactly the height it settles at.
+    const last = ul?.children[cut - 1] as HTMLElement | undefined;
+
+    if (!ul || !last || !tailOnly || reducedMotion()) {
+      setLimit(null);
+
+      return;
+    }
+
+    setClip(
+      last.getBoundingClientRect().bottom - ul.getBoundingClientRect().top,
+    );
+  };
+
+  const showMore = () => {
+    if (clip === null) setLimit(limit + PAGE);
+  };
+
+  const finishFewer = () => {
+    if (clip === null) return;
+
+    // Hand over at the height it closed to, not the one it had before, or it would swing back for a frame.
+    setHeight(clip);
+    setClip(null);
+    setLimit(null);
+  };
+
+  return (
+    // A gap between places, so each reads as its own group.
+    <div className="mb-2">
+      {header({
+        folded,
+        onToggle: () => setFolded(place, !folded),
+        offscreen,
+      })}
+      {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}
+      <div
+        className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
+      >
+        <div className="min-h-0 overflow-hidden" inert={folded}>
+          {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
+          {own.length === 0 && (
+            <p className="mb-1 py-1 pl-5 type-caption text-muted-soft">
+              No threads have been created
+            </p>
+          )}
+          {shown.length > 0 && (
+            <div
+              className={`mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
+              style={{height: clip ?? height ?? undefined}}
+              onTransitionEnd={e => {
+                if (e.target === e.currentTarget) finishFewer();
+              }}
+            >
+              <ul ref={listRef} className="flex flex-col gap-px">
+                {shown.map(t => (
+                  <ThreadItem
+                    key={t.id}
+                    thread={t}
+                    active={t.id === activeThreadId}
+                    project={project}
+                    nested
+                    onOpen={onOpenThread}
+                  />
+                ))}
+              </ul>
+            </div>
+          )}
+          {/* More stays put while Fewer closes, so Fewer doesn't slide out from under the pointer. */}
+          <MoreFewer
+            more={Math.min(PAGE, rest)}
+            fewer={limit > PAGE}
+            onMore={showMore}
+            onFewer={showFewer}
+            className="pl-5"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
