@@ -40,7 +40,11 @@ export interface HandoffDeps {
 }
 
 const Input = z.object({
-  bot: z.string().min(1).max(200).describe("The other bot's name"),
+  bot: z
+    .string()
+    .min(1)
+    .max(200)
+    .describe("The other bot's name, as the note listing the bots gives it"),
   message: z
     .string()
     .min(1)
@@ -107,22 +111,72 @@ function handoffsThisTurn(events: readonly CoreEvent[]): number {
     .filter(e => e.type === 'tool.started' && e.tool === MESSAGE_BOT).length;
 }
 
+/** A bot as the others are told of it: its name and the first line of its job. */
+const describeBot = (b: StoredBot) =>
+  `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`;
+
+/** The other bots, as the bots note lists them; undefined when nothing needs saying. */
+export function botsNote(
+  others: readonly StoredBot[],
+  last: string | undefined,
+): {key: string; text: string} | undefined {
+  const key = JSON.stringify(others.map(b => [b.id, describeBot(b)]));
+  // Nothing to say while there never were other bots; said again only when the bots change.
+  if (key === last || (others.length === 0 && last === undefined))
+    return undefined;
+
+  return {
+    key,
+    text: others.length
+      ? `The other bots you can hand work to with message_bot: ${others.map(describeBot).join('; ')}.`
+      : 'There are no other bots now, so message_bot has no one to ask.',
+  };
+}
+
+/** The other bot `name` names, by name (any case) or id. */
+function findBot(
+  others: readonly StoredBot[],
+  name: string,
+): StoredBot | undefined {
+  const want = name.trim().toLowerCase();
+
+  return (
+    others.find(b => b.name.trim().toLowerCase() === want) ??
+    others.find(b => b.id === name.trim())
+  );
+}
+
 /**
  * Lets a bot hand work to another: the message goes into the other bot's conversation, marked as from this one, and
  * this one carries on. The answer comes back later as a message of its own (see `handoffReply`), so the sender never
  * sits blocked while the other works or waits on the user. A request can't come back to a bot already working on it,
  * passes through at most `MAX_CHAIN` bots, and comes back at most `MAX_ROUNDS` times.
+ *
+ * Every bot's conversation has the tool, even with no other bot yet: the bots are looked up when it's called and listed
+ * in a note refreshed each step, so a bot made mid-turn (with loop_bots) can be handed work in the same turn.
  */
 export function botHandoffTools(deps: HandoffDeps): ExtraTools {
-  const self = deps.self();
-  if (!self) return {tools: {}};
-  const others = deps.bots().filter(b => b.id !== self.id);
-  if (others.length === 0) return {tools: {}};
+  if (!deps.self()) return {tools: {}};
 
   return {
     // A request stuck on the user's go-ahead in the other bot's chat is invisible from here; the bot is told at each
     // turn, so "and?" gets "Chief of Staff is waiting on you" rather than "no answer yet".
     notes: [
+      // Which bots there are, kept out of the tool's description so one made mid-turn is known from the next step.
+      {
+        id: 'bot-roster',
+        at: ['turn', 'step'],
+        withContext: true,
+        check({last}) {
+          const me = deps.self();
+          if (!me) return undefined;
+
+          return botsNote(
+            deps.bots().filter(b => b.id !== me.id),
+            last,
+          );
+        },
+      },
       {
         id: 'bot-open-requests',
         at: ['turn'],
@@ -172,25 +226,21 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
     ],
     tools: {
       [MESSAGE_BOT]: toolFromDef({
-        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. The bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ')}.`,
+        description: `Hand work to another of the user's bots. Use it when the work belongs to that bot's job. It works in its own conversation, with its own apps and rules, and may ask the user before it acts. You don't wait: its answer arrives later as a new message in this conversation, starting "[Answer from <name>]". Write the message as the request itself: the other bot sees who it's from, so don't introduce yourself. After asking, tell the user in a few words who you asked and end your turn; don't guess the answer. To pass on results of work another bot asked you for in an earlier turn, set answering: true, so it gets them as your answer rather than a new request. A note in the conversation lists the other bots; a bot you just made with loop_bots can be asked straight away.`,
         schema: Input,
         async run(input) {
           const me = deps.self();
           if (!me) return fail('This conversation is no longer a bot.');
-          const want = input.bot.trim().toLowerCase();
-          const target = deps
-            .bots()
-            .find(b => b.id !== me.id && b.name.trim().toLowerCase() === want);
+          const others = deps.bots().filter(b => b.id !== me.id);
+          if (others.length === 0)
+            return fail(
+              `There are no other bots yet, so there's no one to hand this to. Do the work yourself, or, if it needs a bot of its own, make one with loop_bots first and then ask it.`,
+            );
+          const target = findBot(others, input.bot);
 
           if (!target)
             return fail(
-              `There's no other bot called ${input.bot}. The bots: ${
-                deps
-                  .bots()
-                  .filter(b => b.id !== me.id)
-                  .map(b => b.name)
-                  .join(', ') || 'none'
-              }.`,
+              `There's no other bot called ${input.bot}. The bots: ${others.map(b => b.name).join(', ')}.`,
             );
 
           const mine = deps.events(me.threadId);

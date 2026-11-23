@@ -130,11 +130,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       mcp,
       askUserTools(),
       botGuidance(() => ctx.bots.ofThread(threadId)),
-      // Only a bot's conversation gets it, and only while there is another bot to ask.
+      // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
         self: () => ctx.bots.ofThread(threadId),
         bots: () => ctx.bots.all(),
         events: id => ctx.threads.peekEvents(id),
+        queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
       // Only a bot's conversation: it changes its own settings, and makes bots when asked or allowed to.

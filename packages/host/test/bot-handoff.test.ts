@@ -20,6 +20,7 @@ import {
   taskReply,
   withoutAddress,
 } from '../src/bots/bot-handoff.ts';
+import {botSettingsTools} from '../src/bots/bot-settings-tool.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
 
@@ -114,10 +115,114 @@ const finished = (answer: string): CoreEvent[] =>
 
 const text = (r: object) => JSON.stringify(r);
 
-test('a bot alone, or a thread that is no bot, gets no handoff tool', () => {
+test('every bot gets the handoff tool, even alone, with a description that lists no bots; other threads get none', () => {
   const {deps} = world({bots: [MIRA]});
-  assert.deepEqual(botHandoffTools(deps).tools, {});
+  const tool = botHandoffTools(deps).tools[MESSAGE_BOT];
+  assert.ok(tool);
+  assert.doesNotMatch(String(tool.spec.description), /Scout|Watch/);
   assert.deepEqual(botHandoffTools({...deps, self: () => undefined}).tools, {});
+});
+
+/** Asks the bots note as it would be between steps. */
+function rosterCheck(deps: HandoffDeps) {
+  const source = botHandoffTools(deps).notes?.find(n => n.id === 'bot-roster');
+  assert.ok(source);
+
+  return async (last?: string) =>
+    source.check({moment: 'step', ...(last !== undefined && {last})});
+}
+
+test('with no other bots yet, message_bot says so and how to get one', async () => {
+  const {deps, sent} = world({bots: [MIRA]});
+  const r = await call(deps, {bot: 'Ledger', message: 'Track my spending'});
+  assert.equal(r.ok, false);
+  assert.equal(sent.length, 0);
+  assert.match(text(r), /no other bots yet/);
+  assert.match(text(r), /loop_bots/);
+  // And the note has nothing to say until there is one.
+  assert.equal(await rosterCheck(deps)(), undefined);
+});
+
+test('the bots note lists the others, and is told again only when they change', async () => {
+  const bots = [MIRA, SCOUT];
+  const {deps} = world({bots});
+  const check = rosterCheck({...deps, bots: () => bots});
+
+  const first = await check();
+  assert.ok(first);
+  assert.match(first.text, /Scout \(Scout's job\.\)/);
+  assert.doesNotMatch(first.text, /Mira/);
+  assert.equal(await check(first.key), undefined);
+
+  bots.push(WATCH);
+  const second = await check(first.key);
+  assert.ok(second);
+  assert.match(second.text, /Scout.*Watch/);
+
+  bots.splice(1);
+  assert.match((await check(second.key))?.text ?? '', /no other bots now/);
+});
+
+test('a bot makes another bot, then hands it work in the same turn', async () => {
+  const me = {...MIRA, canCreateBots: true, policy: 'yolo'} as StoredBot;
+  const LEDGER = bot('l', 'Ledger');
+  const bots: StoredBot[] = [me];
+  const {deps, sent} = world({self: me});
+  const handoffDeps: HandoffDeps = {...deps, bots: () => bots};
+  const ctx = {signal: new AbortController().signal} as never;
+
+  // Both tools are built once, at the start of the turn, while Mira is alone.
+  const handoff = botHandoffTools(handoffDeps);
+  const settings = botSettingsTools({
+    self: () => me,
+    bots: () => bots,
+    events: deps.events,
+    save(_id, input) {
+      const made = {...LEDGER, name: input.name, job: input.job};
+      bots.push(made);
+
+      return made;
+    },
+    apps: () => [],
+    knownModel: () => true,
+    rebuild() {},
+  }).tools.loop_bots!;
+
+  const roster = handoff.notes!.find(n => n.id === 'bot-roster')!;
+  assert.equal(await roster.check({moment: 'turn'}), undefined);
+
+  const make = {action: 'create', name: 'Ledger', job: 'Tracks spending.'};
+  const a = await settings.policy.approval?.(make, ctx);
+  assert.ok(a && a.action.kind === 'app');
+  const made = (await settings.run(make, {
+    ...(ctx as object),
+    approved: {kind: 'app', proposal: a.action.proposal},
+  } as never)) as {ok: boolean; output?: string};
+
+  assert.ok(made.ok);
+  assert.match(text(made), /message_bot now/);
+
+  // The next step's note names the new bot…
+  const note = await roster.check({moment: 'step', step: 1});
+  assert.match(note?.text ?? '', /Ledger \(Tracks spending\.\)/);
+
+  // …and the tool built before it existed reaches it.
+  const r = (await handoff.tools[MESSAGE_BOT]!.run(
+    {bot: 'Ledger', message: 'Track my October spending'},
+    ctx,
+  )) as {ok: boolean};
+
+  assert.equal(r.ok, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.threadId, LEDGER.threadId);
+  assert.match(sent[0]!.message.text, /Track my October spending/);
+});
+
+test('names the target by id as well as by name', async () => {
+  const {deps, sent} = world({});
+  const r = await call(deps, {bot: WATCH.id, message: 'x'});
+  assert.equal(r.ok, true);
+  assert.equal(sent[0]!.threadId, WATCH.threadId);
 });
 
 test("hands the message to the named bot, marked as from the sender, and doesn't wait for it", async () => {

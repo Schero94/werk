@@ -508,14 +508,15 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
           }
 
           const made = deps.save(null, parsed.data);
-          // Every bot's session lists the bots it can ask; rebuilt, they see this one from their next turn.
+          // Bots learn of this one from the note listing the bots, at their next step; their sessions are rebuilt after
+          // their turn too, so anything else built from the bots catches up.
           for (const b of deps.bots())
             if (b.id !== made.id) deps.rebuild(b.threadId);
 
           const runs = made.routines.filter(r => r.enabled);
 
           return ok(
-            `Made ${made.name}.${runs.length ? ` It runs ${runs.map(r => describeSchedule(r.schedule).toLowerCase()).join(' and ')} on its own.` : ''} You can hand it work with message_bot from your next turn. Tell the user in a line.`,
+            `Made ${made.name}.${runs.length ? ` It runs ${runs.map(r => describeSchedule(r.schedule).toLowerCase()).join(' and ')} on its own.` : ''} You can hand it work with message_bot now. Tell the user in a line.`,
             `Made ${made.name}`,
           );
         },
