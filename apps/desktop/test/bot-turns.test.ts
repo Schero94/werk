@@ -191,6 +191,48 @@ test('a question or an approval the bot is waiting on stays in view', () => {
   assert.deepEqual(shape(groupBotItems(t.items)).at(-1), 'approval');
 });
 
+test('a card skipped because nobody answered stays in view after the turn, so it can be run now; one refused folds', () => {
+  const card = (id: string, expired: boolean) => [
+    ev({
+      type: 'tool.started',
+      callId: `c-${id}`,
+      tool: 'run_command',
+      input: {},
+    }),
+    ev({
+      type: 'approval.request',
+      requestId: id,
+      callId: `c-${id}`,
+      action: {kind: 'exec', command: 'touch fares.txt', cwd: '/'},
+    }),
+    ev({
+      type: 'approval.resolved',
+      requestId: id,
+      approved: false,
+      ...(expired && {expired: true}),
+    }),
+    ev({type: 'tool.finished', callId: `c-${id}`, ok: false, summary: 'no'}),
+  ];
+
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'save the fares', at: 1}),
+      ev({type: 'assistant.delta', text: 'Saving the fares.'}),
+      ...card('skipped', true),
+      ...card('refused', false),
+      ev({type: 'assistant.delta', text: 'I skipped saving the fares.'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const kept = (items: {kind: string; id?: string}[]) =>
+    items.filter(g => g.kind === 'approval').map(g => g.id);
+
+  assert.deepEqual(kept(groupBotItems(t.items)), ['skipped']);
+  assert.deepEqual(kept(groupItems(t.items)), ['skipped']);
+});
+
 test('messages sent while the bot works show in order, each with its reply', () => {
   const burst = [
     ...working,

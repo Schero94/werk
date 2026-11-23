@@ -166,6 +166,8 @@ export class Session {
    * continues from observations, as one over the window does.
    */
   private overflowed = false;
+  /** What the running turn's message was for, so its cards can expire when nobody is there to answer them. */
+  private turnIntent: MessageIntent | undefined;
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -203,6 +205,7 @@ export class Session {
       emit,
       signal: () => this.abort?.signal,
       steered: () => this.steers.length > 0,
+      expireAfterMs: () => this.opts.approvalTimeout?.(this.turnIntent),
     });
 
     this.runner = new ToolRunner({
@@ -580,6 +583,7 @@ export class Session {
       throw new Error("This session can't receive attachments");
     const abort = new AbortController();
     this.abort = abort;
+    this.turnIntent = intent;
     const usage: Usage = {inputTokens: 0, outputTokens: 0};
     const startedAt = Date.now();
     const turnStart = this.messages.length;

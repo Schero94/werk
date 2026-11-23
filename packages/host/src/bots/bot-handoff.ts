@@ -281,7 +281,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
 }
 
 /** What an approval card asks the user, in a few words, for a bot telling the user what another bot is stuck on. */
-function cardAsks(action: PendingAction): string {
+export function cardAsks(action: PendingAction): string {
   switch (action.kind) {
     case 'exec':
       return `run \`${action.command.slice(0, 120)}\``;

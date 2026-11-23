@@ -1,4 +1,9 @@
-import type {ApprovalPolicy, CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  MessageIntent,
+  TurnRuntime,
+} from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -120,4 +125,10 @@ export interface SessionOptions {
    * don't reach the client, so its questions go to the parent, whose card the user can see and answer.
    */
   askApproval?: AskApproval;
+  /**
+   * How long a card (an approval or a question) of a turn started by `intent` waits for an answer before its call is
+   * skipped, or undefined to wait for as long as it takes. For runs nobody watches, e.g. a bot's routine, which would
+   * otherwise wait for ever. Asked when each card is shown.
+   */
+  approvalTimeout?: (intent: MessageIntent | undefined) => number | undefined;
 }

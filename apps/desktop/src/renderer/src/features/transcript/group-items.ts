@@ -202,7 +202,10 @@ export function keptInView(items: Item[]): Set<Item> {
     items.flatMap(i => (i.kind === 'tool' ? [[i.id, i] as const] : [])),
   );
 
-  const kept = new Set<Item>(items.filter(isPreview));
+  // A card skipped because nobody answered stays in view, so the user can still run it now.
+  const kept = new Set<Item>(
+    items.filter(i => isPreview(i) || (i.kind === 'approval' && i.expired)),
+  );
 
   for (const i of items) {
     if (
@@ -313,7 +316,7 @@ export function groupActivity(items: Item[]): Grouped[] {
 
     const quiet =
       item.kind === 'tool' ||
-      (item.kind === 'approval' && item.status !== 'pending');
+      (item.kind === 'approval' && item.status !== 'pending' && !item.expired);
 
     if (!quiet) {
       out.push(item as Grouped);

@@ -543,6 +543,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     approved: z.boolean(),
     /** The action that was approved, when the user changed it from the one requested. */
     action: PendingAction.optional(),
+    /** Nobody answered in time while nobody was watching the run (a bot's routine): the call was skipped, not refused. */
+    expired: z.literal(true).optional(),
   }),
   /**
    * A change to Rokura's own setup ran without a card, because the user lets it (an auto-approve setting or a saved

@@ -24,7 +24,13 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import {botGate} from './bots/bot-gate';
+import {isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
+import {
+  BotNotices,
+  startedByRoutine,
+  unansweredAfterMs,
+} from './bots/unattended';
 import {ThemeChoices} from './canvas/canvas-theme';
 import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
@@ -135,6 +141,8 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** Notifications for what bots need or did while the user wasn't looking. */
+  readonly botNotices: BotNotices;
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
@@ -178,6 +186,22 @@ export class AppContext {
     );
 
     this.attention = new ThreadAttention(store, () => this.focused);
+    const runs = {
+      events: (threadId: string) => this.threads.peekEvents(threadId),
+      bots: () => this.bots.all(),
+    };
+
+    this.botNotices = new BotNotices({
+      ...runs,
+      watching: threadId =>
+        !this.threadCovered && this.attention.isWatching(threadId),
+      waitingOnOthers: bot =>
+        (this.bots.view().requests?.[bot.id] ?? []).some(isOpenRequest),
+      ...(env.desktop?.notify && {
+        notify: note => env.desktop?.notify?.(note),
+      }),
+    });
+
     this.previewStage = new PreviewStage(stagedDir(env.dataDir));
 
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
@@ -252,6 +276,11 @@ export class AppContext {
           ? [botGate(this, () => this.bots.ofProject(projectId))]
           : [],
       quickReply: threadId => botQuickReply(this, threadId),
+      // Cards in a run nobody watches (a bot's routine) are skipped after a while, so the run can end and say so.
+      approvalTimeout: threadId => intent =>
+        startedByRoutine(threadId, intent, runs)
+          ? unansweredAfterMs()
+          : undefined,
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
@@ -267,6 +296,7 @@ export class AppContext {
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
+        this.botNotices.onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
@@ -283,6 +313,7 @@ export class AppContext {
         if (!meta?.reviewOf) this.attention.markUnread(threadId);
         // A bot that finished work another bot handed it sends the answer back.
         this.bots.onTurnFinished(threadId);
+        this.botNotices.onTurnFinished(threadId);
       },
       onAttention: threadId => {
         if (store.thread(threadId)?.reviewOf) return;
@@ -638,10 +669,21 @@ export class AppContext {
       this.broadcastWorkspace();
   }
 
+  /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */
+  threadCovered = false;
+
+  /** A page came over the open thread, or went: while one does, the user isn't looking at the thread. */
+  coverThread(covered: boolean): void {
+    this.threadCovered = covered;
+  }
+
   /** The user clicked a notification about a thread: open it. */
   notificationClicked(threadId: string): void {
     const meta = this.store.thread(threadId);
-    if (meta) this.activate(meta.projectId, threadId);
+    if (!meta) return;
+    this.activate(meta.projectId, threadId);
+    // In front of any page, e.g. a bot's card the user was told about while in settings.
+    this.events.push('showThread', {threadId});
   }
 
   /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */

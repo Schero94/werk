@@ -93,6 +93,8 @@ export interface ThreadRegistryDeps {
   middleware?(projectId: string, threadId: string): Middleware[];
   /** Answers messages sent while the agent works at once, e.g. in a bot's chat; see `SessionOptions.quickReply`. */
   quickReply?(threadId: string): SessionOptions['quickReply'];
+  /** How long cards wait in runs nobody watches, e.g. a bot's routine; see `SessionOptions.approvalTimeout`. */
+  approvalTimeout?(threadId: string): SessionOptions['approvalTimeout'];
   onEvent(event: CoreEvent): void;
   /** Every event with the thread it belongs to, for background watchers such as memory watch. */
   onThreadEvent?(threadId: string, event: CoreEvent): void;
@@ -274,6 +276,7 @@ export class ThreadRegistry {
       maxImages: this.deps.settings.maxImages,
       ...(middleware?.length && {middleware}),
       quickReply: this.deps.quickReply?.(threadId),
+      approvalTimeout: this.deps.approvalTimeout?.(threadId),
       permissions: {
         rules: () => [
           ...(own?.rules() ?? []),

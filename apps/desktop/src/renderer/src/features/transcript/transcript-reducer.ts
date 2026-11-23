@@ -106,6 +106,8 @@ export type Item =
       /** What was asked, or what was approved when the user changed it. */
       action: PendingAction;
       status: 'pending' | 'approved' | 'rejected';
+      /** Nobody answered it in time in a run nobody watched (a bot's routine), so its call was skipped. */
+      expired?: boolean;
       /** Rules the user can save with the approval so the agent doesn't ask again. */
       suggest?: PermissionRule[];
     }
@@ -707,6 +709,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               ...item,
               status: e.approved ? 'approved' : 'rejected',
               action: e.action ?? item.action,
+              ...(e.expired && {expired: true}),
             }
           : item,
       );

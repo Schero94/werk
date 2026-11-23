@@ -39,6 +39,7 @@ type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
   | 'openThread'
+  | 'coverThread'
   | 'renameThread'
   | 'deleteThread'
   | 'forkThread'
@@ -116,6 +117,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
+    },
+
+    coverThread(covered) {
+      ctx.coverThread(covered);
     },
 
     renameThread(id, title) {

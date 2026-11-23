@@ -788,6 +788,18 @@ export function App() {
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [dispatch]);
 
+  // The host notifies about a bot's cards only while the user can't see its conversation: a page over it counts.
+  const threadCovered = Boolean(frontCover(view));
+  useEffect(() => {
+    void host.coverThread(threadCovered);
+  }, [threadCovered]);
+
+  // A notification the user clicked opens its thread in front of whatever page was showing.
+  useEffect(
+    () => host.onShowThread(() => dispatch({type: 'leave'})),
+    [dispatch],
+  );
+
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
     return (

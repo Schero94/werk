@@ -190,6 +190,8 @@ export const invokes = {
     z.tuple([Id, Id.nullable().optional(), Placement.optional()]),
   ),
   openThread: returns()(z.tuple([Id])),
+  /** A page covers the open thread (true) or no longer does, so the host knows whether the user can see it. */
+  coverThread: returns()(z.tuple([z.boolean()])),
   renameThread: returns()(z.tuple([Id, z.string().max(200)])),
   deleteThread: returns()(z.tuple([Id])),
   /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
@@ -561,7 +563,10 @@ export const invokes = {
   findFile: returns<{folder: string; relative: string; dir?: boolean} | null>()(
     z.tuple([z.string().min(1).max(4096)]),
   ),
-  /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */
+  /**
+   * Opens a file of the open project: shown in Finder, in the default browser, or in its default app. `reveal` also
+   * takes one of the project's own folders.
+   */
   openFile: returns()(
     z.tuple([
       z.string().min(1).max(4096),
@@ -740,6 +745,8 @@ export interface Pushes {
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
+  /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
+  showThread: {threadId: string};
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */

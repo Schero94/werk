@@ -1,4 +1,9 @@
-import {describeRule, type PermissionRule} from '@n8n-loop/protocol';
+import {
+  describeRule,
+  type PendingAction,
+  type PermissionRule,
+} from '@n8n-loop/protocol';
+import {ClockIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
@@ -10,6 +15,7 @@ import {
   XIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
 import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
@@ -26,6 +32,7 @@ export function ApprovalCard({
   // Suggested rules, and which ones the user ticked.
   const rules: PermissionRule[] = item.suggest ?? [];
   const [picked, setPicked] = useState<boolean[]>(() => rules.map(() => false));
+  const {fix} = useArtifacts();
   const {action} = item;
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
@@ -51,7 +58,7 @@ export function ApprovalCard({
     <div
       className={cn(
         'overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
-        item.status === 'rejected' && 'opacity-65',
+        item.status === 'rejected' && !item.expired && 'opacity-65',
       )}
     >
       <div className="flex items-start gap-2 px-4 pt-2.5 pb-2 type-small text-ink">
@@ -110,12 +117,22 @@ export function ApprovalCard({
             </span>
           )}
         </span>
-        {!pending && <Outcome approved={item.status === 'approved'} />}
+        {!pending && (
+          <Outcome
+            outcome={
+              item.expired
+                ? 'expired'
+                : item.status === 'approved'
+                  ? 'approved'
+                  : 'rejected'
+            }
+          />
+        )}
       </div>
       <div
         className={cn(
           'mx-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface',
-          !pending && 'mb-2',
+          !pending && !(item.expired && fix) && 'mb-2',
         )}
       >
         {action.kind === 'exec' ? (
@@ -159,6 +176,7 @@ export function ApprovalCard({
           </CodePre>
         )}
       </div>
+      {item.expired && fix && <RunItNow item={item} fix={fix} />}
       {pending && rules.length > 0 && (
         <div className="flex flex-col gap-1 px-4 pt-2.5">
           {rules.map((rule, i) => (
@@ -230,13 +248,88 @@ function PathText({path}: {path: string}) {
 }
 
 /** How it was answered, drawn like a finished subagent row: a quiet round mark and a muted word, no colour. */
-function Outcome({approved}: {approved: boolean}) {
+function Outcome({outcome}: {outcome: 'approved' | 'rejected' | 'expired'}) {
   return (
     <span className="flex h-5 shrink-0 items-center gap-1.5 type-caption text-muted-ink">
       <span className="inline-flex size-4 items-center justify-center rounded-full bg-ink/10 text-ink">
-        {approved ? <CheckIcon size={10} /> : <XIcon size={10} />}
+        {outcome === 'approved' ? (
+          <CheckIcon size={10} />
+        ) : outcome === 'expired' ? (
+          <ClockIcon size={10} />
+        ) : (
+          <XIcon size={10} />
+        )}
       </span>
-      {approved ? 'Approved' : 'Rejected'}
+      {outcome === 'approved'
+        ? 'Approved'
+        : outcome === 'expired'
+          ? 'Skipped, nobody answered'
+          : 'Rejected'}
     </span>
   );
+}
+
+/**
+ * A card nobody answered in time: the agent skipped it and went on. Asking again sends the user's message to try it
+ * now, which brings a new card up while they're here to answer it.
+ */
+function RunItNow({
+  item,
+  fix,
+}: {
+  item: Extract<Item, {kind: 'approval'}>;
+  fix: ArtifactFix;
+}) {
+  const key = `retry:${item.id}`;
+  const queued = fix.queued(key);
+
+  return (
+    <div className="flex items-center gap-1.5 py-2 pr-2.5 pl-4">
+      <span className="min-w-0 flex-1 type-caption text-muted-ink">
+        {queued
+          ? 'Asked to run it after the current turn.'
+          : 'It waited while nobody was here, so it was skipped.'}
+      </span>
+      {queued ? (
+        <Button variant="ghost" size="sm" onClick={() => fix.unqueue(key)}>
+          Cancel
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            fix.send(
+              `I'm here now: please ${asked(item.action)}, the one that was skipped because nobody answered.`,
+              key,
+            )
+          }
+        >
+          Run it now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** What the card asked to do, in a few words, for the message that asks again. */
+function asked(action: PendingAction): string {
+  switch (action.kind) {
+    case 'exec':
+      return `run \`${action.command.slice(0, 200)}\` again`;
+    case 'mcp':
+      return action.summary
+        ? `try again to ${lowerFirst(action.summary.replace(/\?$/, ''))}`
+        : `try ${action.tool} from ${action.server} again`;
+    case 'write':
+      return `write ${action.path} again`;
+    case 'external':
+      return `try reaching ${action.path} again`;
+    default:
+      return 'try that again';
+  }
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }
