@@ -14,6 +14,7 @@ import {
 import {
   continueLive,
   liveAfter,
+  statusOf,
 } from '../src/renderer/src/features/terminal/live-output.ts';
 import {
   emptyTranscript,
@@ -161,6 +162,49 @@ test('the terminal starts over when the command changes, it stops, or more arriv
 
   assert.equal(liveAfter('\0a', '  ', 2, true)?.body, false);
   assert.equal(liveAfter('\0a', 'x', 1, true)?.body, true);
+});
+
+test('the status is read from the end of the output, with its exit code', () => {
+  assert.deepEqual(statusOf('ok\n\n[exit code 0]'), {
+    index: 4,
+    label: 'exit code 0',
+    code: '0',
+  });
+
+  assert.equal(statusOf('x\n\n[exit code -1]\n')?.code, '-1');
+  assert.equal(statusOf('x\n\n[exit code null]')?.code, 'null');
+  assert.equal(statusOf('x\n\n[timed out]')?.code, undefined);
+  assert.equal(statusOf('[stopped by you]')?.label, 'stopped by you');
+  assert.equal(statusOf('[ended when the app closed]')?.index, 0);
+  assert.equal(statusOf('[exit code 0] and then more'), null);
+  assert.equal(statusOf(''), null);
+});
+
+test('long runs of blank lines and spaces take no time to trim or read a status from', () => {
+  // On these, a regex ending in \s*$ took over a second each, every frame a command streamed.
+  const outputs = [
+    `${' '.repeat(100_000)}x`,
+    `${'\n'.repeat(100_000)}x`,
+    `x${' \n'.repeat(50_000)}`,
+    `${'\n'.repeat(100_000)}[exit code 0]`,
+  ];
+
+  const start = performance.now();
+
+  for (const output of outputs) {
+    statusOf(output);
+    const live = liveAfter('\0a', output, output.length, true);
+    continueLive(live, '\0a', `${output}${output}`, output.length * 2, true);
+  }
+
+  assert.ok(performance.now() - start < 100, 'well under a frame or two');
+  assert.equal(
+    statusOf(`${'\n'.repeat(100_000)}[exit code 0]`)?.index,
+    100_000,
+  );
+
+  const held = liveAfter('\0a', `x${' \n'.repeat(5)}`, 11, true)!;
+  assert.equal(held.held, ' \n'.repeat(5));
 });
 
 test('edits and artifacts come out the same from only the items they read', () => {

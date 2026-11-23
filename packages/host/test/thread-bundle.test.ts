@@ -305,16 +305,68 @@ test('a long thread exports what one JSON.stringify of the cleaned thread gives,
     whole(sam.store.threadSources(sam.thread.id).saved, 'thread.json'),
   );
 
+  // The Context page's messages are the saved conversation, so they're pointed to rather than written again.
+  const {messages: _, ...page} = context;
   assert.equal(
     text('context/thread-context.json'),
-    whole(context, 'context/thread-context.json'),
+    whole(
+      {...page, messagesIn: 'thread.json history'},
+      'context/thread-context.json',
+    ),
   );
 
-  // Repeated text is cleaned once, but still counted every time it appears: once per message, in both files.
+  // Repeated text is cleaned once, but still counted every time it appears: once per message.
   assert.equal(prepared.summary.secretsRedacted, reference.secrets);
-  assert.equal(prepared.summary.secretsRedacted, 6000);
+  assert.equal(prepared.summary.secretsRedacted, 3000);
   assert.equal(prepared.summary.personal.length, reference.personal.length);
   assert.ok(!text('thread.json').includes(sam.key));
+
+  // The size shown is the zip's, worked out without building it.
+  const {writeZipAsync} = await import('../src/thread-bundle/zip.ts');
+  assert.equal(
+    prepared.summary.bytes,
+    (await writeZipAsync(prepared.files)).byteLength,
+  );
+});
+
+test("a zip's size is worked out exactly, whatever its names and contents", async () => {
+  const {writeZipAsync, zipSize} = await import('../src/thread-bundle/zip.ts');
+  const files = new Map([
+    ['thread.json', enc.encode('{"a":1}'.repeat(5000))],
+    ['attachments/schéma größe.png', new Uint8Array([0x89, 1, 2, 3])],
+    ['empty.txt', new Uint8Array()],
+  ]);
+
+  assert.equal(await zipSize(files), (await writeZipAsync(files)).byteLength);
+});
+
+test("the Context page keeps its messages when they aren't the saved conversation", async () => {
+  const sam = await samsThread();
+  const {buildThreadExport} = await import('../src/thread-bundle/export.ts');
+  const ahead = [{role: 'user', content: 'not saved yet'}];
+
+  const prepared = await buildThreadExport(
+    {
+      store: sam.store,
+      settings: sam.settings,
+      catalog: {} as never,
+      mcp: {servers: []} as never,
+      memory: {get: async () => undefined} as never,
+      homeDir: sam.home,
+      dataDir: path.join(sam.home, 'data'),
+      app: {version: '0.1.5', os: 'darwin', arch: 'arm64'},
+      context: async () => ({system: 'x', messages: ahead, usage: []}) as never,
+      repo: async () => null,
+    },
+    sam.thread.id,
+  );
+
+  const page = JSON.parse(
+    new TextDecoder().decode(prepared.files.get('context/thread-context.json')),
+  );
+
+  assert.deepEqual(page.messages, ahead);
+  assert.equal(page.messagesIn, undefined);
 });
 
 test('the sliced JSON writer gives the same bytes as JSON.stringify, at every depth', async () => {

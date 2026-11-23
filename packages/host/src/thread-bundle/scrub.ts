@@ -24,8 +24,8 @@ export interface PersonalHit {
 
 const BASE64 = /^(?:data:[\w/+.-]+;base64,)?[A-Za-z0-9+/=\s]+$/;
 
-/** A folder and what it's written as in the bundle. */
-type PathSwap = [from: string, to: string];
+/** A folder, what it's written as in the bundle, and the pattern that finds it as a whole folder (see `folderPattern`). */
+type PathSwap = [from: string, to: string, pattern: RegExp];
 
 /** What cleaning a piece of text gave: the text, how many secrets it had, and the kinds of personal data in it. */
 interface Cleaned {
@@ -55,15 +55,20 @@ export class Scrubber {
     folders: {home: string; projects: readonly string[]; thread: string},
     private readonly known: readonly string[],
   ) {
-    const swaps: PathSwap[] = [
+    const swaps: [from: string, to: string][] = [
       [folders.thread, THREAD_PLACEHOLDER],
-      ...folders.projects.map((p, i): PathSwap => [p, projectPlaceholder(i)]),
+      ...folders.projects.map((p, i): [string, string] => [
+        p,
+        projectPlaceholder(i),
+      ]),
       [folders.home, HOME_PLACEHOLDER],
     ];
 
+    // Compiled once here rather than for every string an export cleans.
     this.swaps = swaps
       .filter(([from]) => from.length > 1)
-      .toSorted((a, b) => b[0].length - a[0].length);
+      .toSorted((a, b) => b[0].length - a[0].length)
+      .map(([from, to]): PathSwap => [from, to, folderPattern(from)]);
   }
 
   /** One piece of text, with `where` naming it for the review list. */
@@ -107,7 +112,8 @@ export class Scrubber {
     if (value.length > 4096 && BASE64.test(value))
       return {text: value, secrets: 0, personal: []};
     let out = value;
-    for (const [from, to] of this.swaps) out = replacePath(out, from, to);
+    for (const [from, to, pattern] of this.swaps)
+      if (out.includes(from)) out = out.replace(pattern, to);
     const redacted = redactSecrets(out, this.known, REDACTED_SECRET);
 
     return {
@@ -241,12 +247,11 @@ export async function mapStringsPaced(
   return result;
 }
 
-/** Replaces `from` wherever it's a whole folder: followed by a separator, the end, or something that isn't a name. */
-function replacePath(text: string, from: string, to: string): string {
-  if (!text.includes(from)) return text;
+/** Finds `from` wherever it's a whole folder: followed by a separator, the end, or something that isn't a name. */
+function folderPattern(from: string): RegExp {
   const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  return text.replace(new RegExp(`${escaped}(?![\\w.-])`, 'g'), to);
+  return new RegExp(`${escaped}(?![\\w.-])`, 'g');
 }
 
 const EMAIL =

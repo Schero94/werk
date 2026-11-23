@@ -1,3 +1,31 @@
+/*
+ * Output can hold long runs of blank lines or spaces (padded tables, progress bars), and this runs on every frame while
+ * a command streams. So trailing whitespace is found with trimEnd, never a pattern ending in `\s*$` or `\s+$`: the regex
+ * engine retries it from every whitespace character, which on 50K of them held the window for over a second per frame.
+ */
+
+/**
+ * The status run_command appends to its output: "\n\n[exit code 0]" or "\n\n[timed out]"; or, for a command left
+ * running in the background, how it ended: "[stopped by you]", "[ended when the app closed]".
+ */
+const STATUS =
+  /\[(exit code (-?\d+|null)|timed out|stopped[^\]\n]*|ended when the app closed)\]$/;
+
+/** How much of the output's end STATUS is looked for in; the longest status is well under it. */
+const STATUS_TAIL = 256;
+
+/** The status at the end of a command's output: where it starts, its text, and the exit code when it has one. */
+export function statusOf(
+  output: string,
+): {index: number; label: string; code: string | undefined} | null {
+  const trimmed = output.trimEnd();
+  const from = Math.max(0, trimmed.length - STATUS_TAIL);
+  const match = STATUS.exec(trimmed.slice(from));
+  if (!match) return null;
+
+  return {index: from + match.index, label: match[1]!, code: match[2]};
+}
+
 /** What a running command's terminal last showed, to continue from. */
 export interface Live {
   /** The prompt's directory and command, which the screen starts with. */
@@ -22,7 +50,7 @@ export function liveAfter(
   return {
     head,
     streamed,
-    held: /\s*$/.exec(output)![0],
+    held: output.slice(output.trimEnd().length),
     body: !/^\s*(\(no output\)\s*)?$/.test(output),
   };
 }
@@ -45,7 +73,7 @@ export function continueLive(
   const fresh = streamed - prev.streamed;
   if (fresh <= 0 || fresh > output.length) return null;
   const tail = prev.held + output.slice(-fresh);
-  const write = tail.replace(/\s+$/, '');
+  const write = tail.trimEnd();
 
   return {
     write,

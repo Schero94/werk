@@ -48,7 +48,7 @@ export function commandState(item: Extract<Item, {kind: 'tool'}>): {
         : 'ended when the app closed';
 
   return {
-    output: `${job.output.replace(/\s+$/, '') || '(no output)'}\n\n[${ending}]`,
+    output: `${job.output.trimEnd() || '(no output)'}\n\n[${ending}]`,
     status: job.state === 'exited' && job.exitCode !== 0 ? 'error' : 'ok',
     job,
   };

@@ -289,6 +289,29 @@ test('a command counts for what it does, not the paths it does it to', () => {
   );
 });
 
+test('a long quoted script cut short does not hang reading the command', () => {
+  // Cut at 600 characters, the quote never closes; every `\n` and `\t` in it used to double the work.
+  const script = Array.from(
+    {length: 40},
+    (_, i) => `print(f"row {i}:\\t{rows[${i}]}\\n")`,
+  ).join('; ');
+
+  const started = performance.now();
+
+  assert.equal(
+    actions(
+      `ssh -o ConnectTimeout=10 research-operator-sa 'python3 -c "${script}"'`,
+    ),
+    'ssh research-operator-sa',
+  );
+
+  assert.ok(performance.now() - started < 100);
+
+  // In a shell, a backslash inside single quotes is just a backslash.
+  assert.equal(actions("printf 'a\\' && git push"), 'git push');
+  assert.equal(actions('echo "say \\"hi\\"" && git push'), 'git push');
+});
+
 // Precision: entries and messages modelled on real threads, where sharing words used to be enough
 
 const screenshots = entry(

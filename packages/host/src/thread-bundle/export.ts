@@ -20,7 +20,7 @@ import type {WorkspaceStore} from '../stores/workspace-store';
 import {Pace, prettyJsonBytes} from './pace';
 import {bundleRuntime} from './runtime';
 import {Scrubber} from './scrub';
-import {type BundleFiles, writeZipAsync} from './zip';
+import {type BundleFiles, writeZipAsync, zipSize} from './zip';
 
 export interface ExportDeps {
   store: WorkspaceStore;
@@ -159,7 +159,11 @@ export async function buildThreadExport(
   // The Context page as the user sees it now.
   const context = await contextP;
   if (context.ok)
-    await addJson('context/thread-context.json', context.value, 'Context');
+    await addJson(
+      'context/thread-context.json',
+      withoutSavedHistory(context.value, src.saved.history, running),
+      'Context',
+    );
   else missing.push(`Context page (${context.err.message})`);
 
   try {
@@ -221,7 +225,7 @@ export async function buildThreadExport(
     ...(origin && {importedFrom: origin}),
   };
 
-  const size = (await writeZipAsync(files)).byteLength;
+  const size = await zipSize(files);
 
   return {
     files,
@@ -330,6 +334,27 @@ function tail(path: string): string {
   const text = readFileSync(path, 'utf8');
 
   return size > 200_000 ? text.slice(-200_000) : text;
+}
+
+/**
+ * The Context page without its messages when they're the conversation `thread.json` already holds, which they are
+ * whenever no turn is running: on a long thread that's half the export, cleaned and compressed a second time. Mid-turn
+ * the page's messages are ahead of the saved ones, so they're kept. History only grows, so the same length and the same
+ * last message mean the same messages.
+ */
+function withoutSavedHistory(
+  context: ThreadContext,
+  saved: readonly unknown[],
+  running: boolean,
+): ThreadContext | (Omit<ThreadContext, 'messages'> & {messagesIn: string}) {
+  const {messages, ...rest} = context;
+  const same =
+    !running &&
+    Array.isArray(messages) &&
+    messages.length === saved.length &&
+    JSON.stringify(messages.at(-1)) === JSON.stringify(saved.at(-1));
+
+  return same ? {...rest, messagesIn: 'thread.json history'} : context;
 }
 
 /** Turns started in a running turn's journal that the saved file doesn't have yet. */

@@ -66,6 +66,39 @@ export async function writeZipAsync(files: BundleFiles): Promise<Uint8Array> {
   return concat(chunks);
 }
 
+/**
+ * How many bytes `writeZipAsync(files)` comes to, without building it: each file compressed (kept, so the zip built to
+ * save it reuses them) plus the headers fflate's `Zip` writes around it. Saves holding a second copy of a big export
+ * just to show its size.
+ */
+export async function zipSize(files: BundleFiles): Promise<number> {
+  const encoder = new TextEncoder();
+  for (const path of files.keys()) checkEntryName(path);
+  // All at once, as `writeZipAsync` does: zlib compresses them side by side on its own threads.
+  const sizes = await Promise.all(
+    [...files].map(async ([path, bytes]) => {
+      const {data} = await entry(path, bytes);
+      const name = encoder.encode(path).byteLength;
+
+      return (
+        LOCAL_HEADER +
+        DATA_DESCRIPTOR +
+        CENTRAL_HEADER +
+        2 * name +
+        data.byteLength
+      );
+    }),
+  );
+
+  return sizes.reduce((sum, n) => sum + n, END_OF_CENTRAL_DIRECTORY);
+}
+
+/** Fixed parts of a streamed zip entry, before its name: see the ZIP spec, and `wzh` in fflate. */
+const LOCAL_HEADER = 30;
+const DATA_DESCRIPTOR = 16;
+const CENTRAL_HEADER = 46;
+const END_OF_CENTRAL_DIRECTORY = 22;
+
 function entry(path: string, bytes: Uint8Array): Promise<Entry> {
   let done = compressed.get(bytes);
   if (done) return done;
