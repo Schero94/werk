@@ -185,7 +185,12 @@ export class AppContext {
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.attention = new ThreadAttention(store, () => this.focused);
+    this.attention = new ThreadAttention(
+      store,
+      () => this.focused,
+      () => this.threadCovered,
+    );
+
     const runs = {
       events: (threadId: string) => this.threads.peekEvents(threadId),
       bots: () => this.bots.all(),
@@ -193,8 +198,7 @@ export class AppContext {
 
     this.botNotices = new BotNotices({
       ...runs,
-      watching: threadId =>
-        !this.threadCovered && this.attention.isWatching(threadId),
+      watching: threadId => this.attention.isWatching(threadId),
       waitingOnOthers: bot =>
         (this.bots.view().requests?.[bot.id] ?? []).some(isOpenRequest),
       ...(env.desktop?.notify && {
@@ -672,9 +676,18 @@ export class AppContext {
   /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */
   threadCovered = false;
 
-  /** A page came over the open thread, or went: while one does, the user isn't looking at the thread. */
+  /**
+   * A page came over the open thread, or went: while one does, the user isn't looking at the thread, so its finished
+   * turn turns unread. The page going makes the open thread's finished turn seen, as the window coming to the front does.
+   */
   coverThread(covered: boolean): void {
     this.threadCovered = covered;
+    if (
+      !covered &&
+      this.focused &&
+      this.attention.seen(this.store.activeThreadId)
+    )
+      this.broadcastWorkspace();
   }
 
   /** The user clicked a notification about a thread: open it. */

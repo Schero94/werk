@@ -2,7 +2,7 @@ import type {WorkspaceStore} from '../stores/workspace-store';
 
 /**
  * Whether the user has seen what a thread did: a thread turns unread when something happens in it while the user
- * isn't looking, and is seen again once it's open in the focused window.
+ * isn't looking, and is seen again once it's open in the focused window with no page over it.
  */
 export class ThreadAttention {
   constructor(
@@ -12,11 +12,17 @@ export class ThreadAttention {
     >,
     /** Whether a window is focused, as the app last told the host. */
     private readonly focused: () => boolean,
+    /** Whether a page (settings, usage, the Bots list) covers the open thread, as the app last told the host. */
+    private readonly covered: () => boolean = () => false,
   ) {}
 
-  /** Whether the thread is open in the focused window, so the user sees its turn finish. */
+  /** Whether the thread is open and in sight in the focused window, so the user sees its turn finish. */
   isWatching(threadId: string): boolean {
-    return this.store.activeThreadId === threadId && this.focused();
+    return (
+      this.store.activeThreadId === threadId &&
+      this.focused() &&
+      !this.covered()
+    );
   }
 
   /**
