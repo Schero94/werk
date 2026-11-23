@@ -321,6 +321,7 @@ export function App() {
     setSettings,
     workspace,
     session,
+    opening,
     transcript,
     transcriptStore,
     queued,
@@ -913,6 +914,8 @@ export function App() {
     if (showingChanges) return 'changes';
     if (showingContextPage) return 'context';
     if (!project) return 'welcome';
+    // A thread being opened is a conversation whose turns are on their way, not a new thread's page.
+    if (opening) return 'transcript';
     if (session.error && !hasItems) return 'start-error';
 
     if (
@@ -2145,7 +2148,7 @@ export function App() {
                   {!showingProjectPage &&
                     project &&
                     !session.error &&
-                    hasItems &&
+                    (hasItems || opening) &&
                     composer(true)}
                 </div>
 

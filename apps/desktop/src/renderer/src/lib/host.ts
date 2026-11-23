@@ -19,8 +19,21 @@ export function installHost(api: N8nLoopApi): void {
 export const host: PortableApi = new Proxy({} as PortableApi, {
   get: (_, key) => {
     const value = Reflect.get(window.n8nLoop, key);
+    if (typeof value !== 'function') return value;
 
-    if (key !== 'newThread' || typeof value !== 'function') return value;
+    // Opening a thread shows it at once, before main has switched and sent its session (see useAppState).
+    if (key === 'openThread')
+      return (...args: unknown[]) => {
+        window.dispatchEvent(
+          new CustomEvent<string>(OPEN_THREAD_EVENT, {
+            detail: args[0] as string,
+          }),
+        );
+
+        return Reflect.apply(value, window.n8nLoop, args);
+      };
+
+    if (key !== 'newThread') return value;
 
     // Starting a thread on the draft already open pushes no new session, so tell the app to leave its pages itself.
     return (...args: unknown[]) => {
@@ -33,6 +46,9 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
 
 /** Fired on every `host.newThread` call, before it reaches the host. */
 export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
+
+/** Fired on every `host.openThread` call, before it reaches the host; `detail` is the thread's id. */
+export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
 
 export const local = (): LocalApi | undefined =>
   window.n8nLoop.capabilities?.local ? window.n8nLoop : undefined;

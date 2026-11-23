@@ -579,23 +579,32 @@ export function TranscriptView({
     setShown(FIRST_TURNS);
   }
 
-  // Once those are on screen, the rest of the first page renders in the background a few turns per frame, so no
-  // single commit holds the main thread for long and input stays responsive.
+  // Once those are on screen and the switch has settled, the rest of the first page renders in one go when the main
+  // thread is idle (or sooner, from scrolling up). In one go, not a few turns a frame: each step was its own commit
+  // and scroll fix-up while the user watched, which read as the page jerking into place. The transition yields to
+  // input while it renders.
   useEffect(() => {
     if (shown >= TURNS_SHOWN) return;
     let live = true;
-    const frame = requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (live)
-          startTransition(() =>
-            setShown(n => Math.min(TURNS_SHOWN, Math.max(n, n + TURNS_STEP))),
-          );
-      }),
-    );
+
+    const fill = () => {
+      if (live) startTransition(() => setShown(n => Math.max(n, TURNS_SHOWN)));
+    };
+
+    if (typeof requestIdleCallback === 'function') {
+      const idle = requestIdleCallback(fill, {timeout: FILL_WAIT_MS});
+
+      return () => {
+        live = false;
+        cancelIdleCallback(idle);
+      };
+    }
+
+    const timer = setTimeout(fill, FILL_WAIT_MS);
 
     return () => {
       live = false;
-      cancelAnimationFrame(frame);
+      clearTimeout(timer);
     };
   }, [threadId, shown]);
 
@@ -1112,11 +1121,11 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
 /** How many turns render at first, and how many more each time the reader scrolls to the top. */
 const TURNS_SHOWN = 20;
 
-/** How many turns a thread opens with, painted first; the rest of `TURNS_SHOWN` follow right after. */
+/** How many turns a thread opens with, painted first; the rest of `TURNS_SHOWN` follow once the main thread is idle. */
 const FIRST_TURNS = 3;
 
-/** How many more turns each background step renders until `TURNS_SHOWN`. */
-const TURNS_STEP = 4;
+/** The longest the rest of the first page waits for an idle moment. */
+const FILL_WAIT_MS = 1000;
 
 /** A stable function that calls the latest `fn`, or undefined when there is none. */
 function useLatest<A extends unknown[], R>(
