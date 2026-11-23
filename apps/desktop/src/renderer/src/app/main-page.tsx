@@ -13,8 +13,10 @@ import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
+import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
+import {commentsMessage} from '@/features/comments';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
 import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
@@ -238,6 +240,7 @@ export function MainPage(props: Props): ReactNode {
               hub={props.hub}
               onLeave={nav.leaveBotPage}
               bots={props.bots}
+              threads={workspace.threads}
               onOpenBot={nav.openBot}
             />
           </McpIconsContext.Provider>
@@ -282,8 +285,16 @@ export function MainPage(props: Props): ReactNode {
             nav.closePage('changes');
           }}
           onSend={summary => {
-            void props.send(formatReview(review.state.comments, summary), []);
-            review.state.clearComments();
+            // Everything pending goes as one message: the diff comments and the thread's quotes, the summary as the
+            // note. A summary alone is still a plain review.
+            const s = review.state;
+            const pending = s.comments.length + s.quotes.length > 0;
+            void props.send(
+              pending ? commentsMessage(s, summary) : formatReview([], summary),
+              [],
+            );
+
+            s.clearAll();
             nav.closePage('changes');
           }}
         />
@@ -583,6 +594,8 @@ function Transcript({
               <BotHeader
                 bot={bot}
                 onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
+                onRunRoutine={r => runRoutineNow(bot, r)}
+                busyReason={routineBusyReason(bot, thread)}
               />
             )
           }

@@ -1,12 +1,23 @@
 import {type Bot, type BotRoutine} from '@n8n-loop/protocol/host-api/bots';
 import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import {CalendarClockIcon, Settings2Icon} from 'lucide-react';
-import type {ReactNode} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {PixelDither} from '@/features/home/home';
 
 import {BotFace} from './bot-face';
+import {routineLine} from './run-routine';
 
 /** The job's first line, for places with room for one. */
 function jobLine(bot: Bot): string {
@@ -92,20 +103,65 @@ export function BotHello({
 
 /**
  * Pinned over a bot's conversation as it scrolls: whose it is, on a frosted pill with the bot's icon as a round avatar.
- * Clicking it opens the bot's settings.
+ * Clicking it opens the bot's settings, or, when the bot has routines, a menu of them to run now beside Settings.
  */
 export function BotHeader({
   bot,
   onSettings,
+  onRunRoutine,
+  busyReason,
 }: {
   bot: Bot;
   onSettings: () => void;
+  onRunRoutine?: (routine: BotRoutine) => void;
+  /** Why the bot can't take a routine now, or undefined when it can. */
+  busyReason?: string;
 }) {
+  const routines = onRunRoutine
+    ? bot.routines.filter(r => r.prompt.trim())
+    : [];
+
+  if (routines.length === 0) return <BotPill bot={bot} onClick={onSettings} />;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<BotPill bot={bot} />} />
+      <DropdownMenuContent align="center" className="min-w-60 max-w-96">
+        <DropdownMenuItem onClick={onSettings}>
+          <Settings2Icon size={13} />
+          Settings
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="whitespace-normal">
+            {busyReason ?? 'Run now'}
+          </DropdownMenuLabel>
+          {routines.map(r => (
+            <DropdownMenuItem
+              key={r.id}
+              disabled={busyReason !== undefined}
+              onClick={() => onRunRoutine?.(r)}
+            >
+              <CalendarClockIcon size={13} />
+              <span className="min-w-0 flex-1 truncate">{routineLine(r)}</span>
+              <span className={menuMetaClass}>
+                {r.enabled ? describeSchedule(r.schedule) : 'Paused'}
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The header's frosted pill; also the menu's trigger, which passes its own props through. */
+function BotPill({bot, ...props}: {bot: Bot} & ComponentProps<'button'>) {
   return (
     <button
       type="button"
-      onClick={onSettings}
       title={jobLine(bot) || 'Bot settings'}
+      {...props}
       className="group pointer-events-auto flex h-9 max-w-full cursor-pointer items-center gap-2 rounded-full bg-[color-mix(in_oklab,var(--color-surface)_88%,var(--color-ink))]/90 pr-4 pl-1.5 text-[13px] font-medium tracking-[-0.005em] text-ink shadow-[0_1px_0_0_rgb(255_255_255/0.08)_inset,0_10px_28px_-6px_rgb(0_0_0/0.45),0_2px_6px_-1px_rgb(0_0_0/0.25)] ring-1 ring-hairline-strong transition-[background-color,box-shadow] duration-150 hover:bg-[color-mix(in_oklab,var(--color-surface)_84%,var(--color-ink))] supports-backdrop-filter:backdrop-blur-xl supports-backdrop-filter:backdrop-saturate-150"
     >
       <BotFace face={bot.face} shape={bot.shape} size={24} seed={bot.id} />

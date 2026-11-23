@@ -4,6 +4,7 @@ import {
   type PermissionRule,
 } from '@n8n-loop/protocol';
 import {
+  BROWSER_APP,
   type Bot,
   type BotAccess,
   type BotFace,
@@ -14,10 +15,18 @@ import {
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
-import {Trash2Icon} from 'lucide-react';
+import {GlobeIcon, PlayIcon, Trash2Icon} from 'lucide-react';
 import {useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
+import {
+  ItemDetail,
+  ItemIcon,
+  ItemMain,
+  ItemName,
+  ItemRow,
+  ItemText,
+} from '@/components/item-row';
 import {Page, PageActions, PageBody} from '@/components/page';
 import {
   SettingsCard,
@@ -176,10 +185,16 @@ function RoutineRow({
   routine,
   onChange,
   onRemove,
+  onRun,
+  cantRun,
 }: {
   routine: BotRoutineInput;
   onChange: (next: BotRoutineInput) => void;
   onRemove: () => void;
+  /** Sends the saved routine now, whatever its schedule. */
+  onRun: () => void;
+  /** Why it can't run now: not saved yet, or the bot is busy. */
+  cantRun: string | undefined;
 }) {
   const s = routine.schedule;
 
@@ -247,6 +262,19 @@ function RoutineRow({
           />
         )}
         <span className="flex-1" />
+        {/* Wrapped so the reason still shows on hover while the button is disabled. */}
+        <span title={cantRun ?? 'Send it to the bot now'}>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="text-muted-ink"
+            disabled={cantRun !== undefined}
+            onClick={onRun}
+          >
+            <PlayIcon size={12} />
+            Run now
+          </Button>
+        </span>
         <Switch
           checked={routine.enabled}
           onCheckedChange={enabled => onChange({...routine, enabled})}
@@ -257,25 +285,76 @@ function RoutineRow({
   );
 }
 
+/** The browser's picker: every bot has it, so it can't be turned off, and opening and reading pages never asks. */
+const BROWSER_ACCESS: {value: BotAccess; label: string; description: string}[] =
+  [
+    {
+      value: 'read',
+      label: 'Reads only',
+      description: 'Opens and reads pages, never clicks or types',
+    },
+    {
+      value: 'ask',
+      label: 'Asks first',
+      description: 'Reads pages freely, asks you before clicking or typing',
+    },
+    {
+      value: 'auto',
+      label: 'Does it all',
+      description: 'Reads, clicks and types without asking',
+    },
+  ];
+
 function AccessPicker({
   app,
   value,
   onChange,
+  options = ACCESS,
 }: {
   app: string;
   value: BotAccess | 'off';
   onChange: (v: BotAccess | 'off') => void;
+  options?: typeof ACCESS;
 }) {
   return (
     <SettingsSelect
       small
       aria-label={`What it may do in ${app}`}
       heading={`In ${app}, it…`}
-      label={ACCESS.find(a => a.value === value)!.label}
+      label={options.find(a => a.value === value)!.label}
       value={value}
       onValueChange={v => onChange(v as BotAccess | 'off')}
-      options={ACCESS}
+      options={options}
     />
+  );
+}
+
+/** The built-in browser, which every bot has, with how far it may go there. */
+function BrowserRow({
+  value,
+  onChange,
+}: {
+  value: BotAccess;
+  onChange: (v: BotAccess) => void;
+}) {
+  return (
+    <ItemRow>
+      <ItemMain>
+        <ItemIcon className="border border-hairline-soft bg-surface text-ink">
+          <GlobeIcon size={16} />
+        </ItemIcon>
+        <ItemText>
+          <ItemName>Browser</ItemName>
+          <ItemDetail>Opening and reading pages never asks</ItemDetail>
+        </ItemText>
+        <AccessPicker
+          app="the browser"
+          value={value}
+          onChange={v => onChange(v as BotAccess)}
+          options={BROWSER_ACCESS}
+        />
+      </ItemMain>
+    </ItemRow>
   );
 }
 
@@ -287,6 +366,8 @@ export function BotEditPage({
   onDelete,
   onCancel,
   taken,
+  busyReason,
+  onRunRoutine,
 }: {
   /** The bot being changed; undefined for a new one. */
   existing: Bot | undefined;
@@ -297,6 +378,10 @@ export function BotEditPage({
   onSave: (input: BotInput) => Promise<void>;
   onDelete: (bot: Bot) => void;
   onCancel: () => void;
+  /** Why the bot can't take a routine now (its conversation is busy), or undefined when it can. */
+  busyReason?: string;
+  /** Sends a saved routine now, by its id. */
+  onRunRoutine?: (routineId: string) => void;
 }) {
   const [d, setD] = useState(() => toDraft(existing, taken, start));
   const [saving, setSaving] = useState(false);
@@ -317,6 +402,16 @@ export function BotEditPage({
   const canSave =
     d.name.trim() !== '' && d.routines.every(r => r.prompt.trim() !== '');
 
+  // A run sends what's saved, so a routine new or reworded here waits for Save rather than running the old words.
+  const cantRun = (r: BotRoutineInput): string | undefined => {
+    const saved = existing?.routines.find(x => x.id === r.id);
+    if (!saved || !onRunRoutine) return 'Save to run it';
+    if (saved.prompt.trim() !== r.prompt.trim())
+      return 'Save your changes to run it';
+
+    return busyReason;
+  };
+
   const save = async () => {
     setSaving(true);
 
@@ -327,9 +422,13 @@ export function BotEditPage({
         face: d.face,
         ...(d.shape && {shape: d.shape}),
         mcpServers: d.mcpServers.filter(n => servers.some(s => s.name === n)),
-        access: Object.fromEntries(
-          d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
-        ),
+        access: {
+          ...Object.fromEntries(
+            d.mcpServers.map(n => [n, d.access[n] ?? 'ask']),
+          ),
+          // Every bot has the browser, so its access is kept whatever apps it has.
+          [BROWSER_APP]: d.access[BROWSER_APP] ?? 'ask',
+        },
         rules: d.rules,
         folders: d.folders,
         policy: d.policy,
@@ -472,6 +571,8 @@ export function BotEditPage({
                 onRemove={() =>
                   set({routines: d.routines.filter((_, j) => j !== i)})
                 }
+                onRun={() => r.id && onRunRoutine?.(r.id)}
+                cantRun={cantRun(r)}
               />
             ))}
           </SettingsCard>
@@ -498,11 +599,16 @@ export function BotEditPage({
 
         <SettingsSection
           title="Apps it can use"
-          hint="The connected apps it may use, and how far it may go in each."
+          hint="The browser and the connected apps it may use, and how far it may go in each."
         >
           <SettingsCard>
+            <BrowserRow
+              value={d.access[BROWSER_APP] ?? 'ask'}
+              onChange={v => set({access: {...d.access, [BROWSER_APP]: v}})}
+            />
             {servers.length === 0 && (
               <SettingsRow
+                className="border-t border-hairline-soft"
                 title="No apps connected yet"
                 description="Connect them in Settings → MCP servers."
               />

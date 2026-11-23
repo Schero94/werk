@@ -1,4 +1,5 @@
 import type {Bot, BotInput, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -6,16 +7,19 @@ import {notify} from '@/lib/notify';
 
 import {confirmDeleteBot} from './bot-delete';
 import {BotEditPage} from './bot-edit-page';
+import {routineBusyReason, runRoutineNow} from './run-routine';
 
 /** One bot's settings, or a new bot's when the id is null. */
 export function BotPages({
   page,
   view,
+  threads,
   onLeave,
   onOpenBot,
 }: {
   page: {page: 'bot'; id: string | null; draft?: BotInput};
   view: BotsView | null;
+  threads: readonly ThreadSummary[];
   /** Leaves the page for a bot's conversation, never the one `gone` names (just deleted). */
   onLeave: (gone?: string) => void;
   onOpenBot: (bot: Bot) => void;
@@ -42,6 +46,14 @@ export function BotPages({
         }
       }}
       onDelete={bot => confirmDeleteBot(bot, () => onLeave(bot.id))}
+      busyReason={
+        existing &&
+        routineBusyReason(
+          existing,
+          threads.find(t => t.id === existing.threadId),
+        )
+      }
+      onRunRoutine={id => existing && runRoutineNow(existing, {id})}
     />
   );
 }
