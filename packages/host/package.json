@@ -11,7 +11,8 @@
     "typecheck": "tsc -p .",
     "test": "node --import tsx --import ./raw-loader.mjs --test 'test/**/*.test.ts'",
     "memory:replay": "node --import tsx --import ./raw-loader.mjs scripts/memory-replay.ts",
-    "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts"
+    "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts",
+    "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.17",
