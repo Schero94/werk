@@ -227,6 +227,14 @@ test('refusalLimits reads the limits a provider names, less a tenth of the bytes
     {images: 500},
   );
 
+  // Anthropic's own words, from a live refusal of 700 images.
+  assert.deepEqual(
+    refusalLimits(
+      apiError(400, 'Too much media: 0 document pages + 700 images > 600'),
+    ),
+    {images: 600},
+  );
+
   assert.deepEqual(
     refusalLimits(
       apiError(400, 'prompt is too long: 210000 tokens > 200000 maximum'),
@@ -249,6 +257,13 @@ test('contextOverflow knows a too-large request from other refusals', () => {
     });
 
   assert.equal(contextOverflow(apiError(413, 'Payload Too Large')), true);
+  assert.equal(
+    contextOverflow(
+      apiError(400, 'Too much media: 0 document pages + 700 images > 600'),
+    ),
+    true,
+  );
+
   assert.equal(
     contextOverflow(
       apiError(

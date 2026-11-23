@@ -24,8 +24,12 @@ import {inspectPage} from './page-inspector';
 import {DESKTOP_FLAG_DEFAULTS} from './server-flag';
 import type {MainWindow} from './window';
 
-/** Smallest longest edge an image is shrunk to when it's still too heavy. */
-const MIN_EDGE = 512;
+/**
+ * How far below the edge an image still too heavy is shrunk: one step of 3/4 (1568 to 1176). Models still read 11px text
+ * at 1176 and lose it at 882, so past this an image is sent over its weight rather than unreadable; the request's own
+ * image budget still holds.
+ */
+const SHRINK = 0.75;
 
 function fit(image: NativeImage, edge: number): NativeImage {
   const {width, height} = image.getSize();
@@ -52,14 +56,15 @@ export const electronImages: ImageCodec = {
     const same = mediaType === 'image/png' ? small.toPNG() : small.toJPEG(85);
     if (same.length <= maxBytes) return {bytes: same, mediaType};
 
-    // Too heavy in its own format: a photo or noise saved as PNG. As a JPEG, at lower quality, then smaller, until it fits
-    // or is too small to shrink further.
+    // Too heavy in its own format: a photo or noise saved as PNG. As a JPEG, at lower quality, then one step smaller,
+    // until it fits; the last try, the lightest, when nothing does.
     let jpeg = same;
+    const floor = Math.min(Math.round(edge * SHRINK), longest);
 
     for (
       let e = Math.min(edge, longest);
-      e >= MIN_EDGE;
-      e = Math.round(e * 0.75)
+      e >= floor;
+      e = Math.round(e * SHRINK)
     )
       for (const quality of [80, 65, 50]) {
         jpeg = fit(image, e).toJPEG(quality);

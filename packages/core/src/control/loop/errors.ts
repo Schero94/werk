@@ -30,7 +30,7 @@ export function staleThinking(err: unknown): boolean {
  * variants.
  */
 const OVERFLOW =
-  /context[ _-]?(length|window)|maximum context|prompt is too long|input is too long|too many (tokens|images)|exceeds? the (maximum|max|context)|maximum number of tokens|reduce the length|request too large|payload too large|image content cannot exceed/i;
+  /context[ _-]?(length|window)|maximum context|prompt is too long|input is too long|too many (tokens|images)|too much media|exceeds? the (maximum|max|context)|maximum number of tokens|reduce the length|request too large|payload too large|image content cannot exceed/i;
 
 /** Whether the provider refused the request for being too large for the model: more tokens or images than it takes. */
 export function contextOverflow(err: unknown): boolean {

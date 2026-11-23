@@ -82,8 +82,8 @@ export interface BrowserControl {
 export interface ImageCodec {
   /**
    * The image no larger than `edge` on its longest side and, when it can, no heavier than `maxBytes`: in the same format
-   * when that's light enough, as a JPEG when not (a photo or noise saved as PNG), smaller still if it must be. The bytes
-   * as they were when it can't read them.
+   * when that's light enough, as a JPEG when not (a photo or noise saved as PNG), a little smaller if it must be, but
+   * never so small its text can't be read: then over `maxBytes`. The bytes as they were when it can't read them.
    */
   downscale(
     bytes: Buffer,
