@@ -1776,15 +1776,28 @@ export function App() {
               }}
               memory={showingMemory ? memoryLabel : null}
               hub={
-                hubPage && {
-                  page:
-                    hubPage.page === 'bot'
-                      ? hubPage.id
-                        ? botsView?.bots.find(b => b.id === hubPage.id)?.name
-                        : 'New bot'
-                      : undefined,
-                  onSection: () => leaveBotPage(),
-                }
+                hubPage &&
+                (() => {
+                  const editing =
+                    hubPage.page === 'bot' && hubPage.id
+                      ? botsView?.bots.find(b => b.id === hubPage.id)
+                      : undefined;
+
+                  return {
+                    // A bot's settings read Bots / its name / Settings, its name leading back to its chat.
+                    page:
+                      hubPage.page !== 'bot'
+                        ? undefined
+                        : hubPage.id
+                          ? editing && 'Settings'
+                          : 'New bot',
+                    bot: editing && {
+                      name: editing.name,
+                      onOpen: () => openBot(editing),
+                    },
+                    onSection: () => leaveBotPage(),
+                  };
+                })()
               }
               // A bot's conversation names Bots rather than its hidden place.
               bot={Boolean(openBotOf)}

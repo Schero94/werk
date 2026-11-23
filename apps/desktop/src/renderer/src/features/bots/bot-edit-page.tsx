@@ -17,7 +17,7 @@ import {
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 import {GlobeIcon, PlayIcon, Trash2Icon} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
 import {
@@ -43,6 +43,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
 import {POLICIES} from '@/features/settings/policies';
 import {useSettings} from '@/features/settings/use-settings';
+import {useLatest} from '@/lib/hooks';
 
 import {BotActivityList} from './bot-activity';
 import {BotFacePicker} from './bot-face';
@@ -402,6 +403,32 @@ export function BotEditPage({
 
   const canSave =
     d.name.trim() !== '' && d.routines.every(r => r.prompt.trim() !== '');
+
+  // Escape goes back like Back does, wherever focus is (the page usually opens from a menu in the sidebar). In a
+  // field it only leaves the field first, so a stray Escape mid-edit doesn't throw the unsaved words away. Menus,
+  // pickers and dialogs on the page handle their own Escape and mark it handled.
+  const cancel = useLatest(onCancel);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const el = document.activeElement;
+
+      if (
+        el instanceof HTMLElement &&
+        (el.isContentEditable || el.matches('input, textarea, select'))
+      ) {
+        el.blur();
+
+        return;
+      }
+
+      cancel.current();
+    };
+
+    window.addEventListener('keydown', onKey);
+
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cancel]);
 
   // A run sends what's saved, so a routine new or reworded here waits for Save rather than running the old words.
   const cantRun = (r: BotRoutineInput): string | undefined => {

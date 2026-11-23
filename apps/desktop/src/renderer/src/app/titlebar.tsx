@@ -42,6 +42,8 @@ export function Titlebar({
   hub?: {
     page?: string;
     onSection: () => void;
+    /** The bot the page belongs to, e.g. its settings: a step between Bots and the page, back to its chat. */
+    bot?: {name: string; onOpen: () => void};
   } | null;
   /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
   bot?: boolean;
@@ -100,6 +102,20 @@ export function Titlebar({
                 <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
               </button>
               <BreadcrumbSeparator />
+              {hub.bot && (
+                <>
+                  <button
+                    type="button"
+                    className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+                    onClick={hub.bot.onOpen}
+                  >
+                    <BreadcrumbText className="text-inherit">
+                      {hub.bot.name}
+                    </BreadcrumbText>
+                  </button>
+                  <BreadcrumbSeparator />
+                </>
+              )}
               <BreadcrumbCurrent>{hub.page}</BreadcrumbCurrent>
             </>
           ) : (
