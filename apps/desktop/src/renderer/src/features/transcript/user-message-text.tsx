@@ -9,6 +9,7 @@ import {
 
 import {LinkChip} from '@/components/link-chip';
 import {copyWithUrls, useChipSelection} from '@/components/link-chips';
+import {MENTION_RE, MentionChip, mentionOf} from '@/features/mentions';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -20,8 +21,30 @@ const CHIP_RE = /https?:\/\/[^\s<>"'`]+|\[Image (\d+)\]/g;
 /** Draws the chip for `[Image n]` (1-based), or null when the message has no such image. */
 export type RenderImageChip = (n: number) => ReactNode | null;
 
-/** Splits text into plain runs, clickable links (opened in the system browser) and `[Image n]` image chips. */
+/** Splits text into plain runs, `@` mentions, clickable links (opened in the system browser) and `[Image n]` chips. */
 function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+
+  for (const match of text.matchAll(MENTION_RE)) {
+    if (match.index > last)
+      out.push(...links(text.slice(last, match.index), last, renderImage));
+    out.push(<MentionChip key={`m${match.index}`} m={mentionOf(match)} />);
+    last = match.index + match[0].length;
+  }
+
+  if (last < text.length)
+    out.push(...links(text.slice(last), last, renderImage));
+
+  return out;
+}
+
+/** A run of text between mentions, its links and image chips keyed by where they are in the whole message. */
+function links(
+  text: string,
+  offset: number,
+  renderImage?: RenderImageChip,
+): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
 
@@ -32,7 +55,7 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
       const chip = renderImage?.(Number(match[1]));
       if (!chip) continue;
       if (start > last) out.push(text.slice(last, start));
-      out.push(<Fragment key={start}>{chip}</Fragment>);
+      out.push(<Fragment key={offset + start}>{chip}</Fragment>);
       last = start + match[0].length;
       continue;
     }
@@ -40,7 +63,7 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
     // Trailing punctuation usually ends the sentence, not the URL.
     const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
     if (start > last) out.push(text.slice(last, start));
-    out.push(<LinkChip key={start} url={url} />);
+    out.push(<LinkChip key={offset + start} url={url} />);
 
     last = start + url.length;
   }

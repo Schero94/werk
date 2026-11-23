@@ -9,6 +9,7 @@ import {
 import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import type {MentionScope} from '@/features/mentions';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -143,6 +144,7 @@ export function Composer({
   awaiting = null,
   whileRunning = 'steer',
   skills,
+  mentions,
   placeholder = 'Describe a task…',
   sameHint = false,
   bot = false,
@@ -163,6 +165,8 @@ export function Composer({
   whileRunning?: MessageWhileRunning;
   /** Skills offered when the user types `/`. */
   skills?: SkillInfo[];
+  /** Where the message is written, which decides what `@` offers: files, threads, projects, bots and apps. */
+  mentions?: MentionScope;
   /** Which thread's draft the box shows; each keeps its own unsent text. */
   draftKey: string;
   disabled: boolean;
@@ -250,7 +254,7 @@ export function Composer({
     if (!fresh.length) return;
     for (const key of fresh) placedImages.add(key);
     const typed = (input.current?.get() ?? []).some(s =>
-      typeof s === 'string' ? s.trim() !== '' : 'url' in s,
+      typeof s === 'string' ? s.trim() !== '' : !('image' in s),
     );
 
     if (typed) input.current?.insertImages(fresh);
@@ -321,6 +325,7 @@ export function Composer({
           onSubmit={submit}
           onPasteFiles={files => attachments.add(files)}
           skills={skills}
+          mentions={mentions}
           images={images}
         />
         <div className="flex items-center justify-between gap-2">
