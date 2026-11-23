@@ -1,17 +1,25 @@
-import type {BranchLog, LogCommit} from '@n8n-loop/protocol/host-api/types';
+import type {
+  BranchLog,
+  BranchPr,
+  LogCommit,
+} from '@n8n-loop/protocol/host-api/types';
 import {
+  ArrowUpRightIcon,
   CheckIcon,
-  ChevronRightIcon,
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
-  GitBranchIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
   MessageSquareIcon,
   RotateCwIcon,
   Undo2Icon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 
+import {oneOf, useStoredState} from '@/app/use-stored-state';
 import {VirtualRows} from '@/components/virtual-rows';
 import {SidebarAction} from '@/features/sidebar';
 import {host} from '@/lib/host';
@@ -42,35 +50,8 @@ const STATUS: Record<
   deleted: {icon: FileMinusIcon, label: 'Deleted', className: 'text-error-ink'},
 };
 
-/**
- * Whether each section is open, kept across threads and restarts. Changes start closed, commits open.
- */
-function useSectionOpen(key: string, initial: boolean) {
-  const storageKey = `rokura.changes.${key}.open`;
-  const [open, setOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-
-      return saved === null ? initial : saved === 'true';
-    } catch {
-      return initial;
-    }
-  });
-
-  const toggle = () => {
-    const next = !open;
-    setOpen(next);
-
-    try {
-      if (next === initial) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, String(next));
-    } catch {
-      // Storage can be full or unavailable; the section still toggles for now.
-    }
-  };
-
-  return [open, toggle] as const;
-}
+type Tab = 'changes' | 'commits';
+const isTab = oneOf<Tab>(['changes', 'commits']);
 
 /**
  * The right panel's Changes tab, as an editor's source control shows it: the thread's branch against the default one,
@@ -103,10 +84,16 @@ export function SourceControl({
   onOpen: (path: string) => void;
   onViewAll: () => void;
 }) {
-  const [changesOpen, toggleChanges] = useSectionOpen('files', false);
-  const [commitsOpen, toggleCommits] = useSectionOpen('commits', true);
+  // Kept across threads and restarts; commits first, as the files are a click away on the Changes page too.
+  const [stored, setTab] = useStoredState<Tab>(
+    'rokura.changes.tab',
+    'commits',
+    isTab,
+  );
+
   const [note, setNote] = useState<string | null>(null);
   const log = useBranchLog(threadId, git);
+  const pr = useBranchPr(threadId, log?.branch ?? null, git.version);
   // In the Changes page's order, so the list reads like the page.
   const files = useMemo(() => treeOrder(buildTree(changes)), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
@@ -187,21 +174,25 @@ export function SourceControl({
     );
   };
 
+  // Outside git there are no commits, so only the files show.
+  const tab: Tab = log ? stored : 'changes';
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {log && (
-        <div className="shrink-0 px-4 pb-3">
-          <p className="flex items-center gap-1.5 type-small font-medium text-ink">
-            <GitBranchIcon size={14} className="shrink-0 text-muted-ink" />
-            <span className="truncate" title={log.branch ?? 'Detached HEAD'}>
-              {log.branch ?? 'Detached HEAD'}
-            </span>
+        <div className="shrink-0 px-4 pb-4">
+          <p
+            className="truncate type-body font-medium text-ink"
+            title={log.branch ?? 'Detached HEAD'}
+          >
+            {log.branch ?? 'Detached HEAD'}
           </p>
           {log.base && log.base !== log.branch && (
-            <p className="mt-0.5 truncate pl-5 type-caption text-muted-soft">
+            <p className="mt-0.5 truncate type-caption text-muted-soft">
               {standing(log)}
             </p>
           )}
+          {pr && <PrLink pr={pr} />}
         </div>
       )}
       {(git.error ?? note) && (
@@ -212,100 +203,164 @@ export function SourceControl({
           {git.error ?? note}
         </p>
       )}
-      <Section
-        title="Changes"
-        count={changes.length}
-        open={changesOpen}
-        onToggle={toggleChanges}
-      >
-        {changes.length > 0 && (
-          <LineStat additions={additions} deletions={deletions} />
-        )}
-        {canDiscard && changes.length > 0 && (
-          <SidebarAction
-            aria-label="Discard all changes"
-            title="Discard all changes"
-            onClick={() => void discard(changes.map(c => c.path))}
+      <div className="flex h-8 shrink-0 items-center gap-1 px-3 pb-1">
+        {log ? (
+          <div
+            role="tablist"
+            className="flex rounded-(--radius-sm) bg-floor-hover p-0.5"
           >
-            <Undo2Icon size={13} />
+            <TabButton
+              selected={tab === 'changes'}
+              onSelect={() => setTab('changes')}
+              label="Changes"
+              count={changes.length}
+            />
+            <TabButton
+              selected={tab === 'commits'}
+              onSelect={() => setTab('commits')}
+              label="Commits"
+            />
+          </div>
+        ) : (
+          <p className="px-1 type-small font-medium text-ink">
+            Changes{' '}
+            <span className="font-normal text-muted-soft tabular-nums">
+              {changes.length}
+            </span>
+          </p>
+        )}
+        <span className="flex-1" />
+        {tab === 'changes' && changes.length > 0 && (
+          <>
+            {canDiscard && (
+              <SidebarAction
+                aria-label="Discard all changes"
+                title="Discard all changes"
+                onClick={() => void discard(changes.map(c => c.path))}
+              >
+                <Undo2Icon size={13} />
+              </SidebarAction>
+            )}
+            <button
+              type="button"
+              onClick={onViewAll}
+              className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-hairline-soft hover:text-ink"
+            >
+              View all
+            </button>
+          </>
+        )}
+        {tab === 'commits' && log && (
+          <SidebarAction
+            aria-label="Refresh commits"
+            title="Refresh"
+            onClick={log.reload}
+          >
+            <RotateCwIcon size={13} />
           </SidebarAction>
         )}
-        {changes.length > 0 && (
-          <button
-            type="button"
-            onClick={onViewAll}
-            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-hairline-soft hover:text-ink"
-          >
-            View all
-          </button>
-        )}
-      </Section>
-      {changesOpen && (
-        // Only as tall as its files, so the commits follow right after; a long list scrolls in its own space.
-        <div className="max-h-[40%] min-h-0 shrink-0 overflow-y-auto px-2 pb-3">
+      </div>
+      {tab === 'changes' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3">
           {changes.length > 0 ? (
-            <VirtualRows
-              rows={files}
-              rowHeight={ROW_HEIGHT}
-              rowKey={c => c.path}
-              renderRow={renderRow}
-            />
+            <>
+              <VirtualRows
+                rows={files}
+                rowHeight={ROW_HEIGHT}
+                rowKey={c => c.path}
+                renderRow={renderRow}
+              />
+              <p className="flex items-center gap-2 px-2 pt-2 type-caption text-muted-soft">
+                {changes.length === 1 ? '1 file' : `${changes.length} files`}
+                <LineStat additions={additions} deletions={deletions} />
+              </p>
+            </>
           ) : (
             <p className="px-2 py-1 type-small text-muted-ink">
               No changes yet.
             </p>
           )}
         </div>
-      )}
-      {log && (
-        <>
-          <Section title="Commits" open={commitsOpen} onToggle={toggleCommits}>
-            <SidebarAction
-              aria-label="Refresh commits"
-              title="Refresh"
-              onClick={log.reload}
-            >
-              <RotateCwIcon size={13} />
-            </SidebarAction>
-          </Section>
-          {commitsOpen && <Commits log={log} />}
-        </>
+      ) : (
+        log && <Commits log={log} />
       )}
     </div>
   );
 }
 
-/** A collapsible heading with a count, and its actions on the right. */
-function Section({
-  title,
+/** One side of the Changes / Commits switch. */
+function TabButton({
+  selected,
+  onSelect,
+  label,
   count,
-  open,
-  onToggle,
-  children,
 }: {
-  title: string;
+  selected: boolean;
+  onSelect: () => void;
+  label: string;
   count?: number;
-  open: boolean;
-  onToggle: () => void;
-  children?: ReactNode;
 }) {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-0.5 px-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 px-2 text-left type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
-      >
-        <ChevronRightIcon
-          size={12}
-          className={cn('shrink-0 transition-transform', open && 'rotate-90')}
-        />
-        {title}
-        {count !== undefined && <span className="tabular-nums">{count}</span>}
-      </button>
-      {children}
-    </div>
+    <button
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={onSelect}
+      className={cn(
+        'flex cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2.5 py-0.5 type-caption font-medium transition-colors duration-(--duration-fast)',
+        selected
+          ? 'bg-canvas text-ink shadow-xs'
+          : 'text-muted-ink hover:text-ink',
+      )}
+    >
+      {label}
+      {count !== undefined && (
+        <span className="font-normal text-muted-soft tabular-nums">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+const PR_STATE: Record<
+  BranchPr['state'],
+  {icon: typeof GitPullRequestIcon; label?: string}
+> = {
+  open: {icon: GitPullRequestIcon},
+  draft: {icon: GitPullRequestDraftIcon, label: 'Draft'},
+  merged: {icon: GitMergeIcon, label: 'Merged'},
+  closed: {icon: GitPullRequestClosedIcon, label: 'Closed'},
+};
+
+/** The branch's pull request as a small card that opens it on GitHub, with its number and state under the title. */
+function PrLink({pr}: {pr: BranchPr}) {
+  const {icon: Icon, label} = PR_STATE[pr.state];
+
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={`${pr.title}\n${pr.url}`}
+      className="group/pr mt-3 flex items-center gap-2.5 rounded-(--radius-sm) border border-hairline-soft px-2.5 py-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover"
+    >
+      <Icon size={15} className="shrink-0 text-muted-ink" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate type-small text-body-strong">
+          {pr.title}
+        </span>
+        <span className="block truncate type-caption text-muted-soft tabular-nums">
+          #{pr.number}
+          {label && ` · ${label}`}
+        </span>
+      </span>
+      <ArrowUpRightIcon
+        size={14}
+        aria-hidden
+        className="mt-0.5 shrink-0 text-muted-soft opacity-0 transition-opacity group-hover/pr:opacity-100"
+      />
+    </a>
   );
 }
 
@@ -417,7 +472,7 @@ function Commits({log}: {log: BranchLog}) {
 
 function CommitGroup({label}: {label: string}) {
   return (
-    <p className="truncate px-2 pt-1 pb-1 text-[12px] text-muted-soft">
+    <p className="truncate px-2 pt-1 pb-1 text-[12px] text-muted-soft not-first:pt-4">
       {label}
     </p>
   );
@@ -467,4 +522,29 @@ function useBranchLog(threadId: string | null, git: GitActions) {
   return threadId && log
     ? {...log, reload: () => setReloads(n => n + 1)}
     : null;
+}
+
+/** The branch's pull request, asked for again when the branch changes or after a commit or push. */
+function useBranchPr(
+  threadId: string | null,
+  branch: string | null,
+  version: number,
+) {
+  const [pr, setPr] = useState<{branch: string; pr: BranchPr} | null>(null);
+
+  useEffect(() => {
+    if (!threadId || !branch) return;
+    let live = true;
+    host.getBranchPr(threadId).then(
+      p => live && setPr(p && {branch, pr: p}),
+      () => live && setPr(null),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [threadId, branch, version]);
+
+  // A pull request from the branch before a switch isn't this one's.
+  return pr && pr.branch === branch ? pr.pr : null;
 }

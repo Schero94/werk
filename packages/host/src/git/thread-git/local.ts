@@ -7,6 +7,7 @@ import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
+  BranchPr,
   FileDiff,
   GitState,
   SharedFile,
@@ -14,6 +15,7 @@ import type {
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
+import {branchPr} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch,
@@ -213,6 +215,21 @@ export class LocalThreadGit implements ThreadGit {
     // shortcut: only the first repository's branch; a thread over several repositories shows one.
     for (const f of this.folders)
       if (await isRepo(f.path)) return branchLog(f.path);
+
+    return null;
+  }
+
+  async branchPr(): Promise<BranchPr | null> {
+    for (const f of this.folders) {
+      if (!(await isRepo(f.path))) continue;
+      const [branch, base] = await Promise.all([
+        currentBranch(f.path),
+        defaultBranch(f.path),
+      ]);
+
+      // The default branch is what pull requests go into, not where one comes from.
+      return branch && branch !== base ? branchPr(f.path, branch) : null;
+    }
 
     return null;
   }

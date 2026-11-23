@@ -73,6 +73,7 @@ type ThreadHandlers = Pick<
   | 'pushChanges'
   | 'discardChanges'
   | 'getBranchLog'
+  | 'getBranchPr'
 >;
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
@@ -419,6 +420,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     async getBranchLog(threadId) {
       return threadGit(threadId).branchLog();
+    },
+
+    async getBranchPr(threadId) {
+      return threadGit(threadId).branchPr();
     },
 
     async getFileDiff(threadId, path) {

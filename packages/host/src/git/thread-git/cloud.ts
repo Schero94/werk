@@ -49,6 +49,10 @@ export class CloudThreadGit implements ThreadGit {
     return null;
   }
 
+  async branchPr(): Promise<null> {
+    return null;
+  }
+
   diff(path: string): Promise<FileDiff> {
     return this.git.diff(path);
   }

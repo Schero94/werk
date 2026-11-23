@@ -481,6 +481,14 @@ export interface LogCommit {
   refs: string[];
 }
 
+/** The GitHub pull request opened from a thread's branch, as `gh` reports it. */
+export interface BranchPr {
+  number: number;
+  title: string;
+  url: string;
+  state: 'open' | 'draft' | 'merged' | 'closed';
+}
+
 /** A file a thread changed that another thread working in the same checkout changed too. */
 export interface SharedFile {
   /** As the agent wrote it, like the paths of `GitState`. */

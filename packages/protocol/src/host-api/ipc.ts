@@ -85,6 +85,7 @@ import type {
   AppSettings,
   BranchChoice,
   BranchLog,
+  BranchPr,
   CatalogProviderSummary,
   ConflictState,
   DevDataState,
@@ -372,6 +373,11 @@ export const invokes = {
   discardChanges: returns<string[]>()(z.tuple([Id, Paths.min(1)])),
   /** The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. */
   getBranchLog: returns<BranchLog | null>()(z.tuple([Id])),
+  /**
+   * The pull request opened from the thread's branch, found with the GitHub CLI; null when there is none, on the default
+   * branch, without `gh` or its sign-in, and for cloud threads.
+   */
+  getBranchPr: returns<BranchPr | null>()(z.tuple([Id])),
   /** How Local and each worktree of a project stand: changes, and commits ahead of or behind the base. */
   getWorktreeStatus: returns<WorktreeStatus>()(
     z.tuple([Id, Placement.optional()]),

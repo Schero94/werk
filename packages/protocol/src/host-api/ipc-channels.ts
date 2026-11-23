@@ -81,6 +81,7 @@ export const invokeChannels = {
   pushChanges: 'thread:push',
   discardChanges: 'thread:discard',
   getBranchLog: 'thread:branch-log',
+  getBranchPr: 'thread:branch-pr',
   getWorktreeStatus: 'worktree:status',
   createWorktree: 'worktree:create',
   listLocalBranches: 'worktree:local-branches',

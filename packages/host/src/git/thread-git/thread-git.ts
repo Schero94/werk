@@ -2,6 +2,7 @@ import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
+  BranchPr,
   FileDiff,
   GitState,
   SharedFile,
@@ -35,6 +36,8 @@ export interface ThreadGit {
   discard(paths: string[]): Promise<string[]>;
   /** The branch of the thread's first repository and its latest commits; null when there's none to show. */
   branchLog(): Promise<BranchLog | null>;
+  /** The pull request opened from that branch; null when there's none or it can't be told. */
+  branchPr(): Promise<BranchPr | null>;
   /** A file against HEAD. */
   diff(path: string): Promise<FileDiff>;
   /** {@link diff} for many files, in order; a file that fails gets its error instead. */
