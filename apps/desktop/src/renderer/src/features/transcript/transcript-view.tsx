@@ -89,6 +89,8 @@ import {learnedByTurn} from './memory-turns';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
+import {startedThreadIds} from './started-thread-ids';
+import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadReportCard} from './thread-report-card';
 import {TranscriptNotice} from './transcript-notice';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
@@ -689,6 +691,12 @@ export function TranscriptView({
     [grouped, isBot],
   );
 
+  // Threads this bot started: what they wait on goes at the foot of the chat too, as they're rarely opened.
+  const startedIds = useStable(
+    useMemo(() => (isBot ? startedThreadIds(grouped) : []), [grouped, isBot]),
+    (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
+  );
+
   const learned = useLearned(threadId);
   const learnedIn = useMemo(
     () => learnedByTurn(learned, segments),
@@ -960,6 +968,11 @@ export function TranscriptView({
                                         })}
                                       {askedOpen.length > 0 && (
                                         <AskedBotsWaiting names={askedOpen} />
+                                      )}
+                                      {startedIds.length > 0 && (
+                                        <StartedThreadsWaiting
+                                          ids={startedIds}
+                                        />
                                       )}
                                       {running &&
                                         bot?.sent?.map(m => (

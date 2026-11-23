@@ -46,6 +46,14 @@ The bot starts "Explore sidebar designs" with no card; a "Messaged" card shows i
 summary follow. `click button "/^Explore sidebar designs/" --nth 1` opens the task thread ("Started by <bot>",
 on the main model, not the bot's).
 
+## A started thread's approval at the foot of the bot's chat
+
+`model .n8n-loop/verify/bot-thread-approval.json`, bot on `auto` with the fake-main model, then `send "please run the
+evals"`. The bot starts "Run evals" in `demo` (loop_threads needs `"project"`), and the thread asks before
+`rm -rf tmp-evals` (dangerous commands ask even under `auto`; started threads take the bot's policy). After ~10s a
+"Clear old eval results · Run evals needs your OK" card sits under the bot's last bubble; `click button Allow` runs it
+in the thread (nested sandbox makes it exit 71, expected), and a "Thread · reported back" card and the bot's summary follow.
+
 ## Messages sent while the bot works (quick replies)
 
 `model scripts/bot-burst.json`, then in one shell line: `send "what did I do on friday?"`, `sleep 3`,
