@@ -422,6 +422,8 @@ class BrowserTabView {
 
   /** Captures the page without showing it, scaled down to a JPEG data URL. */
   async thumb(): Promise<string | null> {
+    // The peek is for a page out of sight; capturing one that's on screen makes it blink.
+    if (this.placed()) return null;
     const image = await this.capture();
 
     return image

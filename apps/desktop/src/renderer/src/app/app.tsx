@@ -59,6 +59,13 @@ import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
 import {
+  commentsMessage,
+  CommentsTray,
+  pendingCount,
+  QuoteCapture,
+  ThreadCommentsContext,
+} from '@/features/comments';
+import {
   Composer,
   ComposerControls,
   ComposerDock,
@@ -658,6 +665,10 @@ export function App() {
 
   const review = reviewState.comments;
   const viewed = reviewState.viewed;
+  // The thread's quotes and diff comments, for the transcript, the composer's tray and the Changes page alike; none
+  // until there's a thread to keep them.
+  const threadComments = session?.threadId ? reviewState : null;
+  const pendingComments = pendingCount(threadComments);
 
   const statuses = useMemo(
     () =>
@@ -1179,6 +1190,15 @@ export function App() {
     }
   };
 
+  /** What the box sends: with comments waiting, all of them as one message, what was typed as their note. */
+  const withComments = (text: string) => {
+    if (!threadComments || pendingComments === 0) return text;
+    const message = commentsMessage(threadComments, text);
+    threadComments.clearAll();
+
+    return message;
+  };
+
   const composer = (docked: boolean) => (
     <Composer
       draftKey={draftKey}
@@ -1197,11 +1217,21 @@ export function App() {
       restored={restored}
       onRestored={clearRestored}
       attachments={attachments}
-      onSend={(text, files) => void send(text, files)}
+      onSend={(text, files) => void send(withComments(text), files)}
       // A blank thread has no turn to wait for, so only a real one queues.
       onQueue={
-        session.threadId ? (text, files) => void queue(text, files) : undefined
+        session.threadId
+          ? (text, files) => void queue(withComments(text), files)
+          : undefined
       }
+      tray={
+        threadComments && (
+          <ThreadCommentsContext.Provider value={threadComments}>
+            <CommentsTray />
+          </ThreadCommentsContext.Provider>
+        )
+      }
+      comments={pendingComments}
       onStop={stop}
       left={
         openBotOf ? undefined : (
@@ -1631,6 +1661,10 @@ export function App() {
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
+      {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
+      <ThreadCommentsContext.Provider value={threadComments}>
+        <QuoteCapture />
+      </ThreadCommentsContext.Provider>
       <div
         data-sidebar={columnShown ? 'open' : 'hidden'}
         data-resizing={sidebarWidth.resizing || undefined}
@@ -2035,7 +2069,10 @@ export function App() {
                       </main>
                     </BackdropHostContext.Provider>
 
+                    {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
+                        capture the page every second or so, and capturing a page that's on screen makes it blink. */}
                     {tabs.peekBrowser &&
+                      !showingTab &&
                       !showingProjectPage &&
                       project &&
                       hasItems && (
