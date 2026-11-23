@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {parsePrice, PRICE_FIELDS, priceText} from '@/lib/custom-price';
 import {capitalize} from '@/lib/model-format';
 
 const CUSTOM_REASONING: {
@@ -78,12 +79,16 @@ export function CustomTab({
     model ? reasoningOption(model) : 'none',
   );
 
+  const [prices, setPrices] = useState(() => priceText(model?.price));
+  const price = parsePrice(prices);
+
   const credential = credentials.find(c => c.id === credentialId);
   const valid =
     credential &&
     name.trim() &&
     modelId.trim() &&
-    Number(contextWindow) >= 1000;
+    Number(contextWindow) >= 1000 &&
+    'price' in price;
 
   return (
     <PageForm
@@ -99,6 +104,7 @@ export function CustomTab({
             credentialId,
             contextWindow: Number(contextWindow),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
+            ...('price' in price && price.price && {price: price.price}),
           },
         ]);
       }}
@@ -188,6 +194,39 @@ export function CustomTab({
             Starts at {capitalize(reasoning === 'toggle' ? 'off' : 'low')}.
           </FieldDescription>
         )}
+      </Field>
+      <Field>
+        <FieldLabel>Price per 1M tokens</FieldLabel>
+        <div className="grid grid-cols-4 gap-2">
+          {PRICE_FIELDS.map(f => (
+            <label key={f.key} className="grid gap-1">
+              <span className="type-caption text-muted-ink">{f.label}</span>
+              <span className="relative">
+                <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 type-small text-muted-ink">
+                  $
+                </span>
+                <Input
+                  id={`custom-model-price-${f.key}`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="any"
+                  className="pl-6"
+                  placeholder={f.key.startsWith('cache') ? 'Input' : '0.00'}
+                  value={prices[f.key]}
+                  onChange={e =>
+                    setPrices(p => ({...p, [f.key]: e.target.value}))
+                  }
+                />
+              </span>
+            </label>
+          ))}
+        </div>
+        <FieldDescription>
+          {'invalid' in price
+            ? price.invalid
+            : 'Optional. Without one, usage counts tokens but no spend. Cache tokens without a price are charged at the input price.'}
+        </FieldDescription>
       </Field>
       {error}
       <DialogFooter>

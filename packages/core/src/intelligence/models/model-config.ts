@@ -1,3 +1,4 @@
+import type {CustomModelPrice} from '@n8n-loop/protocol';
 import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
@@ -41,6 +42,8 @@ export interface ModelConfig {
   effort: string | null;
   /** The stored credential this model connects with. Managed by the app; the core only needs what it resolves to. */
   credentialId?: string;
+  /** Custom models: the price the user entered. Catalog models are priced from the catalog instead. */
+  price?: CustomModelPrice;
 }
 
 /** What a model connects with: the key and endpoint of its credential, or keys by provider id. */
@@ -139,6 +142,7 @@ export interface CustomModelInput {
   contextWindow: number;
   /** Reasoning levels the model accepts, lowest first; empty for none. `toggle` for an on/off switch. */
   reasoning: string[] | 'toggle';
+  price?: CustomModelPrice;
 }
 
 /** Builds a config for a model the user described by hand. `id` must be unique among their models. */
@@ -167,6 +171,7 @@ export function configFromCustom(
     maxOutput: 0,
     reasoning,
     effort: defaultEffort(reasoning),
+    ...(input.price ? {price: input.price} : {}),
   };
 }
 

@@ -58,6 +58,21 @@ export const ModelReasoning = z.object({
 });
 export type ModelReasoning = z.infer<typeof ModelReasoning>;
 
+/** One price in USD per million tokens, as a user types it for a custom model. */
+const Rate = z.number().nonnegative().max(10_000);
+
+/**
+ * What a custom model costs, in USD per million tokens, as the user entered it. Cache rates are optional: tokens without
+ * one are charged at the input rate, as for catalog models that don't list them.
+ */
+export const CustomModelPrice = z.strictObject({
+  input: Rate,
+  output: Rate,
+  cacheRead: Rate.optional(),
+  cacheWrite: Rate.optional(),
+});
+export type CustomModelPrice = z.infer<typeof CustomModelPrice>;
+
 /** `credential`: the model's credential holds a key. `env`: from an environment variable. */
 export const ModelKeySource = z.enum(['credential', 'env', 'missing']);
 export type ModelKeySource = z.infer<typeof ModelKeySource>;
@@ -81,6 +96,8 @@ export const ModelSummary = z.object({
   effort: z.string().nullable(),
   /** The credential this model connects with, or null when none is chosen. */
   credentialId: z.string().nullable(),
+  /** Custom models: the price the user entered, or null when none was. Catalog models are priced from models.dev. */
+  price: CustomModelPrice.nullable(),
   /** Where this model's key comes from right now. */
   keySource: ModelKeySource,
 });
@@ -194,6 +211,8 @@ export const SettingsView = z.object({
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */
   maxSteps: z.number(),
+  /** The most images and PDFs one request to the model carries; older ones are swapped for a note. */
+  maxImages: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
@@ -244,6 +263,8 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     contextWindow: z.number().int().min(1000).max(100_000_000),
     /** Levels the model accepts, lowest first; empty for none. */
     reasoning: z.union([z.literal('toggle'), z.array(text(40)).max(20)]),
+    /** What it costs; without one, its calls count tokens but no spend. */
+    price: CustomModelPrice.optional(),
   }),
 ]);
 export type AddModelInput = z.infer<typeof AddModelInput>;
@@ -264,6 +285,8 @@ export const ModelUpdate = z.strictObject({
   reasoning: z
     .union([z.literal('toggle'), z.array(text(40)).max(20)])
     .optional(),
+  /** Custom models only: what it costs; null clears it. Applies to calls from then on. */
+  price: CustomModelPrice.nullable().optional(),
 });
 export type ModelUpdate = z.infer<typeof ModelUpdate>;
 

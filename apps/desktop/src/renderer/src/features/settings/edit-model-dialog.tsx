@@ -18,7 +18,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CustomTab} from './custom-model-tab';
 
-/** Changes what was entered for a custom model: its name, ID, credential, context window and reasoning. */
+/** Changes what was entered for a custom model: its name, ID, credential, context window, reasoning and price. */
 export function EditModelDialog({
   model,
   credentials,
@@ -64,6 +64,8 @@ export function EditModelDialog({
                 credentialId: input.credentialId,
                 contextWindow: input.contextWindow,
                 reasoning: input.reasoning,
+                // Blank boxes clear a price that was set.
+                price: input.price ?? null,
               });
 
               onClose();

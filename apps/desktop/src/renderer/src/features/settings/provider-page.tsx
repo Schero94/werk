@@ -329,7 +329,14 @@ export function ProviderPage({
                 </span>
               }
               icon={<ProviderAvatar providerId="" name={m.name} />}
-              description={`${m.modelId} · ${formatTokens(m.contextWindow)} context`}
+              description={[
+                m.modelId,
+                `${formatTokens(m.contextWindow)} context`,
+                m.price &&
+                  `$${m.price.input} / $${m.price.output} per 1M tokens`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             >
               {controls(m)}
               <DropdownMenu>

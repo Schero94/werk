@@ -1,15 +1,16 @@
 import {
   type Catalog,
-  type ModelConfig,
   priceCall,
   setUsageMeter,
+  type UsageMeter,
 } from '@n8n-loop/core';
-import type {ModelPrice, UsageRecord} from '@n8n-loop/protocol';
+import type {UsageRecord} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Bots} from '../bots/bots';
 import type {HostEvents} from '../events';
 import type {Dreamer} from '../memory/dreaming';
+import {modelPrice} from '../model-price';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -20,19 +21,6 @@ import {
   type PricedModel,
   UsageLedger,
 } from '../usage-ledger';
-
-/** A model's rates now, from the models.dev catalog; null for custom models and ones it doesn't list. */
-export function catalogPrice(
-  catalog: Catalog,
-  config: Pick<ModelConfig, 'source' | 'providerId' | 'modelId'>,
-): ModelPrice | null {
-  if (config.source === 'custom') return null;
-
-  return (
-    catalog[config.providerId]?.models.find(m => m.id === config.modelId)
-      ?.cost ?? null
-  );
-}
 
 /**
  * The usage ledger, recording every model call the app makes from now on, and pushing a thread's spend to clients as
@@ -69,11 +57,22 @@ export function composeUsage(
     ctx.storage,
   );
 
-  // Read the catalog when each call ends, as it's refreshed from models.dev after launch.
-  setUsageMeter(ledger.meter(config => catalogPrice(ctx.catalog, config)));
+  setUsageMeter(ledger.meter(livePrice(ctx.catalog, ctx.settings)));
   ledger.onSpend(spend => ctx.events.push('threadSpendChanged', spend));
 
   return ledger;
+}
+
+/**
+ * Prices each call when it ends, at its model's rates then: the catalog is refreshed from models.dev after launch, and a
+ * custom model's price can be changed while a thread runs on it, so neither is read from the config the call was made
+ * with.
+ */
+export function livePrice(
+  catalog: Catalog,
+  settings: Pick<SettingsStore, 'model'>,
+): UsageMeter['priceOf'] {
+  return config => modelPrice(catalog, settings.model(config.id) ?? config);
 }
 
 /**
@@ -124,7 +123,7 @@ export function legacyRecords(
       modelName: added?.name ?? listed?.name ?? id ?? 'Unknown model',
       providerId,
       apiModel,
-      price: added?.source === 'custom' ? null : (listed?.cost ?? null),
+      price: added ? modelPrice(catalog, added) : (listed?.cost ?? null),
     };
   };
 

@@ -83,6 +83,7 @@ const model = (
   reasoning,
   effort: 'high',
   credentialId: null,
+  price: null,
   keySource: 'missing',
 });
 

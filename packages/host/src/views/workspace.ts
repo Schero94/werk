@@ -5,6 +5,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {modelPrice} from '../model-price';
 import {CloudSetupError, ProjectError} from '../runtime';
 
 /** Where new threads can run on this host now. */
@@ -138,10 +139,7 @@ export function threadPricing(
     threadId ? ctx.store.thread(threadId)?.modelId : null,
   );
 
-  const cost =
-    model &&
-    ctx.catalog[model.providerId]?.models.find(m => m.id === model.modelId)
-      ?.cost;
+  const cost = model && modelPrice(ctx.catalog, model);
 
   return model && cost ? {modelName: model.name, ...cost} : null;
 }
@@ -155,12 +153,17 @@ export function modelPricing(
   id: string,
 ): ModelPricing | null {
   const added = ctx.settings.model(id);
-  const slash = id.indexOf('/');
-  const providerId = added?.providerId ?? id.slice(0, slash);
-  const modelId = added?.modelId ?? id.slice(slash + 1);
-  const listed = ctx.catalog[providerId]?.models.find(m => m.id === modelId);
 
-  return listed?.cost
-    ? {modelName: added?.name ?? listed.name, ...listed.cost}
-    : null;
+  if (added) {
+    const cost = modelPrice(ctx.catalog, added);
+
+    return cost ? {modelName: added.name, ...cost} : null;
+  }
+
+  const slash = id.indexOf('/');
+  const listed = ctx.catalog[id.slice(0, slash)]?.models.find(
+    m => m.id === id.slice(slash + 1),
+  );
+
+  return listed?.cost ? {modelName: listed.name, ...listed.cost} : null;
 }

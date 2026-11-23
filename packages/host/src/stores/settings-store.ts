@@ -6,6 +6,7 @@ import {
   type Catalog,
   configFromCatalog,
   configFromCustom,
+  DEFAULT_MAX_IMAGES,
   DEFAULT_MODELS,
   findApiKey,
   listProviders,
@@ -101,6 +102,8 @@ interface StoredSettings {
   turnHistoryMB?: number;
   /** Model calls the agent may make per turn; 200 when absent. */
   maxSteps?: number;
+  /** Images and PDFs one request to the model may carry; `DEFAULT_MAX_IMAGES` when absent. */
+  maxImages?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
@@ -342,6 +345,10 @@ export class SettingsStore {
     return this.data.maxSteps ?? 200;
   }
 
+  get maxImages(): number {
+    return this.data.maxImages ?? DEFAULT_MAX_IMAGES;
+  }
+
   /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
   featureFlag(id: FeatureFlagId): boolean {
     return this.data.featureFlags?.[id] ?? this.flagDefaults?.[id] ?? false;
@@ -475,6 +482,7 @@ export class SettingsStore {
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
+    if (u.maxImages !== undefined) this.data.maxImages = u.maxImages;
     if (u.featureFlags)
       this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
 
@@ -660,6 +668,7 @@ export class SettingsStore {
           adapter: credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
+          price: input.price,
         });
 
         config.credentialId = credential.id;
@@ -685,7 +694,8 @@ export class SettingsStore {
       u.name !== undefined ||
       u.modelId !== undefined ||
       u.contextWindow !== undefined ||
-      u.reasoning !== undefined
+      u.reasoning !== undefined ||
+      u.price !== undefined
     ) {
       if (model.source !== 'custom')
         throw new Error(
@@ -710,6 +720,8 @@ export class SettingsStore {
       model.name = next.name;
       model.modelId = next.modelId;
       model.reasoning = next.reasoning;
+      if (u.price === null) delete model.price;
+      else if (u.price) model.price = u.price;
       if (!model.effort || !next.reasoning?.levels.includes(model.effort))
         model.effort = next.effort;
 
@@ -862,6 +874,7 @@ export class SettingsStore {
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,
+        price: config.source === 'custom' ? (config.price ?? null) : null,
         keySource: !found
           ? 'missing'
           : found.source === 'env'
@@ -891,6 +904,7 @@ export class SettingsStore {
       autoThreads: this.autoThreads,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
+      maxImages: this.maxImages,
       featureFlags: this.featureFlags,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),

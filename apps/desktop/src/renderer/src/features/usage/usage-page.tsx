@@ -222,7 +222,7 @@ function Explorer({
 
   const notes = [
     b.unpricedCalls > 0 &&
-      `${plural(b.unpricedCalls, 'call')} ran on models without listed prices and aren't counted.`,
+      `${plural(b.unpricedCalls, 'call')} ran on models without a price and aren't counted. You can give a custom model one by editing it in Settings → Models.`,
     b.unreportedCalls > 0 &&
       `${b.unreportedCalls} ${b.unreportedCalls === 1 ? 'call was' : 'calls were'} stopped or failed before the provider said what ${b.unreportedCalls === 1 ? 'it' : 'they'} used, so ${b.unreportedCalls === 1 ? "it isn't" : "they aren't"} priced.`,
     b.estimated &&
