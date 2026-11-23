@@ -1,6 +1,9 @@
 import './file-editor.css';
 import {useEffect, useRef} from 'react';
 
+import {offerSelection} from '@/features/comments/offer';
+import {describeQuote} from '@/lib/comments-message';
+
 import {codeEditorOptions} from './code-theme';
 import {EDITOR_OPTIONS} from './editor-options';
 import {languageFor, monaco} from './monaco';
@@ -77,7 +80,58 @@ export function FileEditor({
       on.current.onChange(model.getValue()),
     );
 
+    // A selection made with the mouse is offered for quoting once it comes up, wherever the drag ended, as whole lines
+    // (features/comments).
+    const node = host.current!;
+    let picking = false;
+    const picked = e.onDidChangeCursorSelection(ev => {
+      picking = ev.source === 'mouse' && !ev.selection.isEmpty();
+    });
+
+    const onUp = () => {
+      if (!picking) return;
+      picking = false;
+      setTimeout(() => {
+        const sel = e.getSelection();
+        if (!sel || sel.isEmpty()) return;
+        const a = sel.startLineNumber;
+        // A drag that ends at the very start of a line means the line above.
+        const b =
+          sel.endLineNumber > a && sel.endColumn === 1
+            ? sel.endLineNumber - 1
+            : sel.endLineNumber;
+
+        const ext = path.includes('.') ? path.split('.').pop() : undefined;
+        offerSelection({
+          rect: () => selectionRect(e, node),
+          text: model.getValueInRange(sel),
+          source: {
+            kind: 'file',
+            ...describeQuote({kind: 'file', path, startLine: a, endLine: b}),
+            quote: '',
+            code: {
+              text: model
+                .getLinesContent()
+                .slice(a - 1, b)
+                .join('\n'),
+              ...(ext ? {lang: ext} : {}),
+              path,
+              startLine: a,
+            },
+          },
+          clear: () => {
+            const end = sel.getEndPosition();
+            e.setSelection(monaco.Selection.fromPositions(end, end));
+          },
+        });
+      });
+    };
+
+    document.addEventListener('mouseup', onUp);
+
     return () => {
+      document.removeEventListener('mouseup', onUp);
+      picked.dispose();
       sub.dispose();
       e.dispose();
       model.dispose();
@@ -113,7 +167,28 @@ export function FileEditor({
     };
   }, [flash]);
 
-  return <div ref={host} className="size-full" />;
+  return <div ref={host} className="size-full" data-quote-offer />;
+}
+
+/** Where an editor's selection is on screen, for the quote pill. */
+function selectionRect(
+  e: monaco.editor.IStandaloneCodeEditor,
+  node: HTMLElement,
+): DOMRect {
+  const box = node.getBoundingClientRect();
+  const sel = e.getSelection();
+  const a = sel && e.getScrolledVisiblePosition(sel.getStartPosition());
+  const b = sel && e.getScrolledVisiblePosition(sel.getEndPosition());
+  if (!a || !b) return box;
+  const top = Math.max(box.top, box.top + a.top);
+  const left = box.left + Math.min(a.left, b.left);
+
+  return new DOMRect(
+    left,
+    top,
+    Math.max(1, Math.abs(b.left - a.left)),
+    Math.max(a.height, box.top + b.top + b.height - top),
+  );
 }
 
 /**

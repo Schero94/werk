@@ -7,6 +7,7 @@ import {
   type ReviewGuide,
   type ReviewQuestion,
   type ReviewState,
+  type SavedQuote,
 } from '@n8n-loop/protocol/host-api/review';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
@@ -19,9 +20,22 @@ import type {LoadedDiff} from './use-file-diffs';
 /** How long changes settle before they're saved, so ticking through files writes once. */
 const SAVE_DELAY_MS = 500;
 
+/** A quote as made in the thread; the review gives it its id and time. */
+type NewQuote = Omit<SavedQuote, 'id' | 'at'>;
+
 export interface ReviewApi {
   comments: ReviewComment[];
+  /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
+  updateComment: (id: string, text: string) => void;
+  removeComment: (id: string) => void;
+  /** Quotes and comments on the thread itself, waiting to go out with the diff comments. */
+  quotes: SavedQuote[];
+  addQuote: (quote: NewQuote) => SavedQuote;
+  updateQuote: (id: string, comment: string) => void;
+  removeQuote: (id: string) => void;
+  /** Drops the thread's quotes and diff comments both: Clear in the tray, or after they went to the agent. */
+  clearAll: () => void;
   viewed: Set<string>;
   setViewed: (viewed: Set<string>) => void;
   toggleViewed: (path: string) => void;
@@ -53,8 +67,6 @@ export interface ReviewApi {
   stopReview: () => void;
   /** Adds a finding to the review as a pending comment, dismisses it, or (null) takes that back. */
   decideFinding: (id: string, decision: 'added' | 'dismissed' | null) => void;
-  /** Sends nothing: clears comments after they went to the agent. */
-  clearComments: () => void;
 }
 
 /** A short fingerprint of the diffs, so a saved guide knows when the files moved on. */
@@ -361,7 +373,40 @@ export function useReview(
 
   return {
     comments: review.comments,
-    setComments: comments => update(r => ({...r, comments})),
+    setComments: comments =>
+      update(r => {
+        const known = new Set(r.comments.map(c => c.id));
+        const now = Date.now();
+
+        return {
+          ...r,
+          comments: comments.map(c =>
+            c.at !== undefined || known.has(c.id) ? c : {...c, at: now},
+          ),
+        };
+      }),
+    updateComment: (id, text) =>
+      update(r => ({
+        ...r,
+        comments: r.comments.map(c => (c.id === id ? {...c, text} : c)),
+      })),
+    removeComment: id =>
+      update(r => ({...r, comments: r.comments.filter(c => c.id !== id)})),
+    quotes: review.quotes,
+    addQuote: quote => {
+      const made = {...quote, id: crypto.randomUUID(), at: Date.now()};
+      update(r => ({...r, quotes: [...r.quotes, made]}));
+
+      return made;
+    },
+    updateQuote: (id, comment) =>
+      update(r => ({
+        ...r,
+        quotes: r.quotes.map(q => (q.id === id ? {...q, comment} : q)),
+      })),
+    removeQuote: id =>
+      update(r => ({...r, quotes: r.quotes.filter(q => q.id !== id)})),
+    clearAll: () => update(r => ({...r, comments: [], quotes: []})),
     viewed,
     setViewed: next => update(r => ({...r, viewed: [...next]})),
     toggleViewed: path =>
@@ -398,7 +443,6 @@ export function useReview(
     runReview,
     stopReview,
     decideFinding,
-    clearComments: () => update(r => ({...r, comments: []})),
   };
 }
 
@@ -446,5 +490,6 @@ export function findingComment(
     anchor: f.endLine,
     code,
     text: `${f.title}. ${f.comment}${suggestion}`,
+    at: Date.now(),
   };
 }

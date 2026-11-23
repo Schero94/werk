@@ -31,6 +31,29 @@ test('a saved review reads back, and a missing or broken one reads as empty', as
         anchor: 3,
         code: 'x\ny',
         text: 'Rename this',
+        at: 5,
+      },
+    ],
+    quotes: [
+      {
+        id: 'q1',
+        kind: 'reply' as const,
+        label: 'Agent’s reply',
+        heading: 'On your reply',
+        quote: 'It retries forever.',
+        comment: 'Cap it.',
+        anchor: {itemId: 'a1', start: 4, text: 'It retries forever.'},
+        at: 6,
+      },
+      {
+        id: 'q2',
+        kind: 'file' as const,
+        label: '`src/a.ts` · lines 2–3',
+        heading: 'On `src/a.ts`, lines 2–3',
+        quote: '',
+        code: {text: 'x\ny', lang: 'ts', path: 'src/a.ts', startLine: 2},
+        comment: '',
+        at: 7,
       },
     ],
     guide: {
@@ -76,11 +99,12 @@ test('a saved review reads back, and a missing or broken one reads as empty', as
   await writeReview(dir, state);
   assert.deepEqual(await readReview(dir), state);
 
-  // Saved before reviews had findings.
-  const {findings: _, agentReview: __, ...older} = state;
+  // Saved before reviews had findings, or quotes.
+  const {findings: _, agentReview: __, quotes: ___, ...older} = state;
   await writeFile(join(dir, 'review.json'), JSON.stringify(older));
   assert.deepEqual(await readReview(dir), {
     ...older,
+    quotes: [],
     findings: null,
     agentReview: null,
   });

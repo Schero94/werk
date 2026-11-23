@@ -2,7 +2,7 @@ import {MessageSquareIcon} from 'lucide-react';
 
 import {CodeBlock} from '@/components/code-block';
 import {languageFor} from '@/components/code-languages';
-import type {ReviewMessage} from '@/lib/review-message';
+import type {ReviewMessage, ReviewMessageComment} from '@/lib/review-message';
 
 export function ReviewMessageCard({review}: {review: ReviewMessage}) {
   const n = review.comments.length;
@@ -25,46 +25,43 @@ export function ReviewMessageCard({review}: {review: ReviewMessage}) {
       )}
       {n > 0 && (
         <ul className="flex flex-col gap-2 px-2 pb-2">
-          {review.comments.map((c, i) => {
-            const slash = c.path.lastIndexOf('/');
-
-            return (
-              <li
-                // A sent review never changes
-                key={i}
-                className="overflow-hidden rounded-[12px] border border-hairline-soft bg-surface"
-              >
-                <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2.5 pb-2">
-                  <span
-                    className="min-w-0 truncate font-mono text-[12px]"
-                    title={c.path}
-                  >
-                    <span className="text-muted-ink">
-                      {c.path.slice(0, slash + 1)}
-                    </span>
-                    <span className="font-semibold text-ink">
-                      {c.path.slice(slash + 1)}
-                    </span>
-                  </span>
-                  <span className="ml-auto shrink-0 type-caption text-muted-soft">
-                    {c.lines}
-                  </span>
-                </div>
-                <CodeBlock
-                  code={c.code}
-                  language={languageFor(c.path)}
-                  startingLineNumber={c.startLine}
-                  wrap
-                  className="mx-3 max-h-[160px] py-2 text-[12px]"
-                />
-                <p className="px-3 pt-2 pb-3 type-small whitespace-pre-wrap wrap-break-word text-ink">
-                  {c.text}
-                </p>
-              </li>
-            );
-          })}
+          {review.comments.map((c, i) => (
+            // A sent review never changes
+            <DiffCommentItem key={i} comment={c} />
+          ))}
         </ul>
       )}
     </div>
+  );
+}
+
+/** A sent comment on diff lines: the file, the lines with their numbers, and what was said. */
+export function DiffCommentItem({comment: c}: {comment: ReviewMessageComment}) {
+  const slash = c.path.lastIndexOf('/');
+
+  return (
+    <li className="overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
+      <div className="flex min-w-0 items-baseline gap-2 px-3 pt-2.5 pb-2">
+        <span className="min-w-0 truncate font-mono text-[12px]" title={c.path}>
+          <span className="text-muted-ink">{c.path.slice(0, slash + 1)}</span>
+          <span className="font-semibold text-ink">
+            {c.path.slice(slash + 1)}
+          </span>
+        </span>
+        <span className="ml-auto shrink-0 type-caption text-muted-soft">
+          {c.lines}
+        </span>
+      </div>
+      <CodeBlock
+        code={c.code}
+        language={languageFor(c.path)}
+        startingLineNumber={c.startLine}
+        wrap
+        className="mx-3 max-h-[160px] py-2 text-[12px]"
+      />
+      <p className="px-3 pt-2 pb-3 type-small whitespace-pre-wrap wrap-break-word text-ink">
+        {c.text}
+      </p>
+    </li>
   );
 }

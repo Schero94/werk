@@ -209,7 +209,8 @@ export function ChangesPage({
           />
           <GroupSeparator />
           <ReviewMenu
-            count={comments.length}
+            count={comments.length + review.quotes.length}
+            fromThread={review.quotes.length}
             running={running}
             onSend={onSend}
           />
@@ -248,7 +249,7 @@ export function ChangesPage({
           {changes.length > 0 && allViewed && (
             <AllReviewed
               files={changes.length}
-              comments={comments.length}
+              comments={comments.length + review.quotes.length}
               running={running}
               onSend={onSend}
             />
@@ -860,10 +861,13 @@ function CommitMenu({
 
 function ReviewMenu({
   count,
+  fromThread,
   running,
   onSend,
 }: {
+  /** Everything pending: comments on lines, and quotes from the thread, which go out with them. */
   count: number;
+  fromThread: number;
   running: boolean;
   onSend: (summary: string) => void;
 }) {
@@ -931,7 +935,7 @@ function ReviewMenu({
                   ? 'The agent is still working. Send the review when it finishes.'
                   : count === 0
                     ? 'No pending comments. Click the + beside a line to add one.'
-                    : `${count} pending ${count === 1 ? 'comment' : 'comments'} will be sent to the agent.`}
+                    : `${count} pending ${count === 1 ? 'comment' : 'comments'}${fromThread > 0 ? ` (${fromThread === count ? 'all' : fromThread} from the thread)` : ''} will be sent to the agent.`}
               </p>
             </div>
             <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">

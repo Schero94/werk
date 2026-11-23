@@ -139,7 +139,8 @@ function renderCode(
   const block = text.replace(/\n$/, '');
 
   return (
-    <div className={cn('group/code relative', BLOCK)}>
+    // Its language, for a quote of code in it (features/comments).
+    <div className={cn('group/code relative', BLOCK)} data-lang={tag}>
       <CodeBlock
         code={block}
         language={highlight ? languageFor(tag) : undefined}

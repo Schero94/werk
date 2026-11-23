@@ -16,6 +16,8 @@ export interface ReviewComment {
   /** The commented lines, so the agent sees what was meant even after the file moves on. */
   code: string;
   text: string;
+  /** When it was made, for its place among the thread's quotes in the tray; comments saved before have none. */
+  at?: number;
 }
 
 export function lineLabel(c: {

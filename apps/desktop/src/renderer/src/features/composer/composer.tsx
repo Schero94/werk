@@ -146,7 +146,13 @@ export function Composer({
   placeholder = 'Describe a task…',
   sameHint = false,
   bot = false,
+  tray,
+  comments = 0,
 }: {
+  /** Inside the box above the text, e.g. the thread's comments waiting to go out. */
+  tray?: React.ReactNode;
+  /** How many comments wait in the tray: the box can send with no text, which is then their note. */
+  comments?: number;
   /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
   bot?: boolean;
   /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
@@ -222,7 +228,10 @@ export function Composer({
 
   const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const canSend = Boolean(text.trim() || attachments.items.length);
+  const canSend = Boolean(
+    text.trim() || attachments.items.length || comments > 0,
+  );
+
   const queueing = running && onQueue !== undefined;
   const mode = WHILE_RUNNING[whileRunning];
 
@@ -277,6 +286,7 @@ export function Composer({
           disabled && 'bg-surface-soft shadow-none',
         )}
       >
+        {tray}
         {attachments.items.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-1">
             {attachments.items.map(a => (
@@ -297,13 +307,15 @@ export function Composer({
           placeholder={
             disabled
               ? 'Starting the agent…'
-              : sameHint
-                ? placeholder
-                : queueing && awaiting
-                  ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                  : queueing
-                    ? mode.placeholder
-                    : placeholder
+              : comments > 0
+                ? 'Add a note for these comments…'
+                : sameHint
+                  ? placeholder
+                  : queueing && awaiting
+                    ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                    : queueing
+                      ? mode.placeholder
+                      : placeholder
           }
           onChange={onInputChange}
           onSubmit={submit}

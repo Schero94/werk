@@ -132,7 +132,13 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
   );
 
   return (
-    <div className="w-full py-0.5" data-view={callId}>
+    <div
+      className="w-full py-0.5"
+      data-view={callId}
+      // What a quote of it says it's of, and where to find it again (features/comments).
+      data-quote-title={given?.title ?? 'View'}
+      data-quote-item={callId}
+    >
       <JSONUIProvider registry={viewRegistry} handlers={handlers}>
         <ViewValuesContext.Provider value={values}>
           <Card

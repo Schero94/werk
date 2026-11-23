@@ -148,6 +148,12 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
     <details
       ref={details}
       data-job-id={job?.id}
+      // What a quote of its output says it's of (features/comments).
+      data-quote-tool={item.tool}
+      data-quote-subject={
+        mcp ? mcp.tool : toolSubject(item.tool, item.input) || item.summary
+      }
+      data-quote-item={item.id}
       className="group/tool type-small"
       open={isOpen(expanded, keys)}
       onToggle={e => {
@@ -242,6 +248,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             streamed={shown!.streamed}
             running={status === 'running'}
             failed={status === 'error'}
+            quoteItem={item.id}
             onOpenTab={
               openCommand && (() => openCommand(item.id, command.command))
             }

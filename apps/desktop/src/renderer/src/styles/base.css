@@ -82,6 +82,16 @@ h3 {
   color: var(--color-ink);
 }
 
+/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a soft wash,
+   stronger while one is pointed out. */
+::highlight(quote) {
+  background-color: color-mix(in oklab, var(--color-accent-3) 20%, transparent);
+}
+
+::highlight(quote-flash) {
+  background-color: color-mix(in oklab, var(--color-accent-3) 48%, transparent);
+}
+
 :focus-visible {
   outline: 3px solid var(--color-focus-ring);
   outline-offset: 2px;
