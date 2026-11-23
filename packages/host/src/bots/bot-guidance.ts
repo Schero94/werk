@@ -1,4 +1,5 @@
 import type {ExtraTools} from '@n8n-loop/core';
+import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 
 import type {StoredBot} from './bots';
 
@@ -22,6 +23,26 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. The chat already shows who each message is from: don't sign your messages to another bot or open them with its name. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
 - You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9"), add or change a routine there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is who the bot is and the goals it keeps (its role, what it owns, what it leaves to others, when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
 
+/** Each kind of routine schedule, in words; typed against `Schedule` so a new kind can't be left out of the limits. */
+const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
+  daily: 'daily at a time',
+  weekdays: 'weekdays at a time',
+  weekly: 'weekly on a day at a time',
+  hourly: 'hourly at a minute',
+};
+
+/**
+ * What a bot can't do, so it doesn't promise it. One line per missing capability: when one ships (routines that run
+ * with the app closed, a way to reach the user outside the app, event triggers), delete its line.
+ */
+const LIMITS = [
+  // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
+  'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
+  // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
+  "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+  `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}); there are no event or webhook triggers, so to watch for changes, check on a routine.`,
+];
+
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(bot: StoredBot | undefined): string {
   if (!bot) return '';
@@ -38,6 +59,7 @@ export function botContext(bot: StoredBot | undefined): string {
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
+    `What it can't do:\n${LIMITS.map(l => `- ${l}`).join('\n')}\nWhen one of these matters to a request, say so plainly before offering anything, then offer the closest thing you can do.`,
   ]
     .filter(Boolean)
     .join('\n\n');
