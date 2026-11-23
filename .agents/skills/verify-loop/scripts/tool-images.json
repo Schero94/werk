@@ -1,0 +1,42 @@
+{
+  "turns": [
+    {
+      "expect": "read the frames",
+      "say": "Reading the frames.",
+      "tools": [
+        {"name": "read_file", "args": {"path": "frames/frame-01.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-02.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-03.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-04.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-05.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-06.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-07.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-08.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-09.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-10.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-11.png"}},
+        {"name": "read_file", "args": {"path": "frames/frame-12.png"}}
+      ]
+    },
+    {
+      "expect": "Images the tool results above returned",
+      "say": "Read 12 frames."
+    },
+    {
+      "expect": "compare them again",
+      "error": {"status": 413, "message": "Request too large for the model"}
+    },
+    {
+      "expect": "compare them again",
+      "say": "Compared without the older frames."
+    },
+    {
+      "expect": "one more look",
+      "error": {"status": 413, "message": "Request too large for the model"}
+    },
+    {
+      "expect": "one more look",
+      "error": {"status": 413, "message": "Request too large for the model"}
+    }
+  ]
+}

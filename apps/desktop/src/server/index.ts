@@ -60,8 +60,14 @@ function buffer(bytes: Uint8Array): Buffer {
 }
 
 const images: ImageCodec = {
-  downscale: async (bytes, mediaType, edge) =>
-    buffer(await ask<Uint8Array>('downscale', bytes, mediaType, edge)),
+  downscale: async (bytes, mediaType, fit) => {
+    const small = await ask<{
+      bytes: Uint8Array;
+      mediaType: 'image/png' | 'image/jpeg';
+    }>('downscale', bytes, mediaType, fit);
+
+    return {bytes: buffer(small.bytes), mediaType: small.mediaType};
+  },
   dataUrl: (file, edge) => ask<string | null>('dataUrl', file, edge),
 };
 

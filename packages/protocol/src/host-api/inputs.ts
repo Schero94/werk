@@ -63,6 +63,7 @@ export const SettingsUpdate = z.strictObject({
   autoThreads: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
+  maxImages: z.number().int().min(1).max(500).optional(),
   /** Turns the named feature flags on or off; flags left out keep their state. */
   featureFlags: z.partialRecord(FeatureFlagId, z.boolean()).optional(),
   /** Empty or null clears the saved value. */

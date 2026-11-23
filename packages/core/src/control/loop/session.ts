@@ -15,7 +15,10 @@ import {type ModelMessage, streamText, type ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
 import {
-  resolveAttachments,
+  DEFAULT_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGES,
+  fitImages,
+  type ImageLimits,
   userContent,
 } from '../../intelligence/attachments.ts';
 import {
@@ -71,7 +74,9 @@ import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
+  contextOverflow,
   errorSource,
+  refusalLimits,
   ModelCallError,
   staleThinking,
   turnErrorMessage,
@@ -92,6 +97,15 @@ import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
+
+/**
+ * Image limits providers named when they refused a request, by model, for as long as the app runs: every thread on that
+ * model fits its requests to them from then on, without a refusal of its own.
+ */
+const learnedLimits = new Map<string, Partial<ImageLimits>>();
+
+/** Times one step is made again after the provider refused its images, each time with fewer. */
+const MAX_IMAGE_RETRIES = 2;
 
 /**
  * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
@@ -140,6 +154,18 @@ export class Session {
   private readonly runner: ToolRunner;
   /** Child runs working right now, with the policy each asked for, so a change of this session's policy reaches them. */
   private readonly children = new Map<Session, ApprovalPolicy>();
+  /**
+   * Limits lowered this turn after the provider refused a request that carried images without saying what it takes:
+   * half of what was sent, so the step made again carries less.
+   */
+  private turnLimits: Partial<ImageLimits> = {};
+  /** What the last request carried, so a refusal can be met with less. */
+  private lastSent = {images: 0, bytes: 0};
+  /**
+   * The last turn ended because the provider found the request too large, whatever it was estimated at: the next turn
+   * continues from observations, as one over the window does.
+   */
+  private overflowed = false;
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -155,6 +181,7 @@ export class Session {
       messages: this.messages,
       systemPrompt: () => this.systemPrompt,
       contextWindow: () => this.opts.contextWindow,
+      maxImages: () => this.imageLimits.images,
     });
 
     this.memory = new MemoryScheduler({
@@ -335,6 +362,9 @@ export class Session {
       sandbox: opts.sandbox ?? this.opts.sandbox,
       policy: narrowerPolicy(asked, this.opts.policy),
       maxSteps: opts.maxSteps,
+      ...(this.opts.maxImages !== undefined && {
+        maxImages: this.opts.maxImages,
+      }),
       tools: opts.tools,
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
       ...(deferred && {
@@ -553,6 +583,7 @@ export class Session {
     const usage: Usage = {inputTokens: 0, outputTokens: 0};
     const startedAt = Date.now();
     const turnStart = this.messages.length;
+    this.turnLimits = {};
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
 
@@ -622,7 +653,8 @@ export class Session {
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.budget.overLimit() > 0;
+      const over = this.budget.overLimit() > 0 || this.overflowed;
+      this.overflowed = false;
       if (over) await this.memory.condense(turnStart);
       const resumed = await this.memory.resume(
         turnStart,
@@ -764,10 +796,18 @@ export class Session {
       this.keepShownSteers();
 
       this.checkpoint();
+      if (abort.signal.aborted) return finish('cancelled');
 
-      return abort.signal.aborted
-        ? finish('cancelled')
-        : finish('failed', turnErrorMessage(err), false, errorSource(err));
+      // Still too large with fewer images (see `modelStep`): what's left is the conversation itself. Ending as context-full
+      // has memory observe it, and the next turn continues from the observations.
+      if (contextOverflow(err)) {
+        this.overflowed = true;
+        this.budget.unmeasure();
+
+        return finish('context-full', turnErrorMessage(err));
+      }
+
+      return finish('failed', turnErrorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
       for (const steer of this.steers.splice(0)) steer.asking?.abort();
@@ -970,13 +1010,19 @@ export class Session {
     };
 
     const view = modelView(this.messages);
-    const messages = this.opts.readAttachment
-      ? await resolveAttachments(
-          [...view],
-          this.opts.readAttachment,
-          this.opts.modelInputs,
-        )
-      : [...view];
+    let messages = [...view];
+
+    if (this.opts.readAttachment) {
+      const fitted = await fitImages(
+        view,
+        this.opts.readAttachment,
+        this.imageLimits,
+        this.opts.modelInputs,
+      );
+
+      messages = fitted.messages;
+      this.lastSent = fitted.sent;
+    }
 
     const {tools, names} = harness.tools(
       modelToolSet(specsOf(this.tools)),
@@ -1005,12 +1051,70 @@ export class Session {
     };
   }
 
+  /**
+   * What one request carries at most: the user's setting and the default bytes, as the model's harness allows, lowered
+   * to what the provider said when it refused one.
+   */
+  private get imageLimits(): ImageLimits {
+    const own = this.harness.imageLimits({
+      images: this.opts.maxImages ?? DEFAULT_MAX_IMAGES,
+      bytes: DEFAULT_IMAGE_BYTES,
+    });
+
+    const learned = learnedLimits.get(this.modelKey) ?? {};
+
+    return {
+      images: Math.min(
+        own.images,
+        learned.images ?? Infinity,
+        this.turnLimits.images ?? Infinity,
+      ),
+      bytes: Math.min(
+        own.bytes,
+        learned.bytes ?? Infinity,
+        this.turnLimits.bytes ?? Infinity,
+      ),
+    };
+  }
+
+  private get modelKey(): string {
+    return this.opts.modelId ?? '';
+  }
+
+  /**
+   * After the provider refused a request with images for its size: the limits it named are kept for the model, and when
+   * it named none below what was sent, this turn sends half as many images and bytes.
+   */
+  private lowerImageLimits(err: unknown): void {
+    const said = refusalLimits(err);
+    const sent = this.lastSent;
+
+    if (said.images !== undefined || said.bytes !== undefined) {
+      const known = learnedLimits.get(this.modelKey) ?? {};
+      learnedLimits.set(this.modelKey, {
+        images: Math.min(known.images ?? Infinity, said.images ?? Infinity),
+        bytes: Math.min(known.bytes ?? Infinity, said.bytes ?? Infinity),
+      });
+    }
+
+    const lower =
+      (said.images ?? Infinity) < sent.images ||
+      (said.bytes ?? Infinity) < sent.bytes;
+
+    if (!lower)
+      this.turnLimits = {
+        images: Math.floor(sent.images / 2),
+        bytes: Math.floor(sent.bytes / 2),
+      };
+  }
+
   /** One model call. Streams text to the client and returns the tool calls the model made. */
   private async modelStep(
     signal: AbortSignal,
     usage: Usage,
     step: number,
     retried = false,
+    imageRetries = 0,
   ): Promise<{
     calls: PendingCall[];
     answered: boolean;
@@ -1136,7 +1240,22 @@ export class Session {
         staleThinking(streamError) &&
         this.dropThinking(0)
       )
-        return this.modelStep(signal, usage, step, true);
+        return this.modelStep(signal, usage, step, true, imageRetries);
+
+      // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
+      // itself, and the turn ends for memory to take it in (see `runTurn`).
+      if (
+        imageRetries < MAX_IMAGE_RETRIES &&
+        !written &&
+        calls.length === 0 &&
+        this.lastSent.images > 0 &&
+        contextOverflow(streamError)
+      ) {
+        this.lowerImageLimits(streamError);
+        this.budget.unmeasure();
+
+        return this.modelStep(signal, usage, step, retried, imageRetries + 1);
+      }
 
       const now = Date.now();
       throw new ModelCallError(streamError, {

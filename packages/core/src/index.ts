@@ -94,9 +94,10 @@ export {
   checkRules,
   type Permissions,
 } from './control/policy/permission-rules.ts';
-export type {
-  AttachmentReader,
-  ModelInputs,
+export {
+  type AttachmentReader,
+  DEFAULT_MAX_IMAGES,
+  type ModelInputs,
 } from './intelligence/attachments.ts';
 export {MEMORY_EVENT, ROLE} from './shared/constants.ts';
 export {rankBM25, searchWords} from './shared/bm25.ts';

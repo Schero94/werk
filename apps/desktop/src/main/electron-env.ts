@@ -24,6 +24,9 @@ import {inspectPage} from './page-inspector';
 import {DESKTOP_FLAG_DEFAULTS} from './server-flag';
 import type {MainWindow} from './window';
 
+/** Smallest longest edge an image is shrunk to when it's still too heavy. */
+const MIN_EDGE = 512;
+
 function fit(image: NativeImage, edge: number): NativeImage {
   const {width, height} = image.getSize();
   if (Math.max(width, height) <= edge) return image;
@@ -38,13 +41,33 @@ function fit(image: NativeImage, edge: number): NativeImage {
  * so the server process calls these over the bridge.
  */
 export const electronImages: ImageCodec = {
-  async downscale(bytes, mediaType, edge) {
+  async downscale(bytes, mediaType, {edge, maxBytes}) {
     const image = nativeImage.createFromBuffer(bytes);
+    if (image.isEmpty()) return {bytes, mediaType};
     const {width, height} = image.getSize();
-    if (image.isEmpty() || Math.max(width, height) <= edge) return bytes;
-    const small = fit(image, edge);
+    const longest = Math.max(width, height);
+    if (longest <= edge && bytes.length <= maxBytes) return {bytes, mediaType};
 
-    return mediaType === 'image/png' ? small.toPNG() : small.toJPEG(85);
+    const small = fit(image, edge);
+    const same = mediaType === 'image/png' ? small.toPNG() : small.toJPEG(85);
+    if (same.length <= maxBytes) return {bytes: same, mediaType};
+
+    // Too heavy in its own format: a photo or noise saved as PNG. As a JPEG, at lower quality, then smaller, until it fits
+    // or is too small to shrink further.
+    let jpeg = same;
+
+    for (
+      let e = Math.min(edge, longest);
+      e >= MIN_EDGE;
+      e = Math.round(e * 0.75)
+    )
+      for (const quality of [80, 65, 50]) {
+        jpeg = fit(image, e).toJPEG(quality);
+        if (jpeg.length <= maxBytes)
+          return {bytes: jpeg, mediaType: 'image/jpeg'};
+      }
+
+    return {bytes: jpeg, mediaType: 'image/jpeg'};
   },
   async dataUrl(file, edge) {
     const image = nativeImage.createFromPath(file);

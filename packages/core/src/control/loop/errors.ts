@@ -24,6 +24,73 @@ export function staleThinking(err: unknown): boolean {
   );
 }
 
+/**
+ * What providers say when a request doesn't fit: OpenAI's and OpenRouter's "maximum context length", Anthropic's
+ * "prompt is too long" and "too many images", Gemini's "exceeds the maximum number of tokens", vLLM's and Ollama's
+ * variants.
+ */
+const OVERFLOW =
+  /context[ _-]?(length|window)|maximum context|prompt is too long|input is too long|too many (tokens|images)|exceeds? the (maximum|max|context)|maximum number of tokens|reduce the length|request too large|payload too large|image content cannot exceed/i;
+
+/** Whether the provider refused the request for being too large for the model: more tokens or images than it takes. */
+export function contextOverflow(err: unknown): boolean {
+  if (err instanceof ModelCallError) err = err.cause;
+  if (RetryError.isInstance(err)) err = err.lastError;
+  if (!APICallError.isInstance(err)) return false;
+  if (err.statusCode === 413) return true;
+  const data = err.data as {error?: {code?: unknown}} | undefined;
+  if (data?.error?.code === 'context_length_exceeded') return true;
+
+  return (
+    (err.statusCode === undefined || err.statusCode < 500) &&
+    OVERFLOW.test(`${providerMessage(err)} ${err.responseBody ?? ''}`)
+  );
+}
+
+const SIZE_UNITS: Record<string, number> = {
+  kb: 1e3,
+  kib: 1024,
+  mb: 1e6,
+  mib: 1024 ** 2,
+  gb: 1e9,
+  gib: 1024 ** 3,
+};
+
+/** A size the provider names as its limit: OpenRouter's "Downloaded image content cannot exceed 30MB". */
+const BYTES_LIMIT =
+  /(?:cannot exceed|exceeds?|maximum(?: size)?(?: of| is)?|max(?:imum)?:?|limit(?: of| is)?|up to|at most)\s*(\d+(?:\.\d+)?)\s*(kb|kib|mb|mib|gb|gib)\b/i;
+
+/** A number of images the provider names as its limit: "too many images … Max: 100", "at most 500 images". */
+const IMAGES_LIMIT =
+  /(?:max(?:imum)?(?: number)?(?: of| is)?:?|at most|up to|limit(?: of| is)?:?|no more than|>)\s*(\d+)\b/i;
+
+/**
+ * The limits a provider named when it refused a request for its images, with a tenth taken off the bytes for what its
+ * count includes and ours doesn't (headers, encoding). Empty when it named none.
+ */
+export function refusalLimits(err: unknown): {images?: number; bytes?: number} {
+  if (err instanceof ModelCallError) err = err.cause;
+  if (RetryError.isInstance(err)) err = err.lastError;
+  if (!APICallError.isInstance(err)) return {};
+  const said = `${providerMessage(err)} ${err.responseBody ?? ''}`;
+  const limits: {images?: number; bytes?: number} = {};
+  const size = BYTES_LIMIT.exec(said);
+  if (size?.[1] && size[2])
+    limits.bytes = Math.floor(
+      Number(size[1]) * (SIZE_UNITS[size[2].toLowerCase()] ?? 1) * 0.9,
+    );
+
+  if (/image/i.test(said)) {
+    const count = IMAGES_LIMIT.exec(
+      said.replace(new RegExp(BYTES_LIMIT.source, 'gi'), ''),
+    );
+
+    if (count?.[1] && Number(count[1]) > 0) limits.images = Number(count[1]);
+  }
+
+  return limits;
+}
+
 /** How a failed model call went: how long it ran, and whether the model had sent anything and when it last did. */
 export interface CallTiming {
   ms: number;
@@ -221,7 +288,7 @@ function statusMessage(
     return `The provider is rate-limiting or out of credits (${status}): ${said}`;
   if (status === 408 || status === 504 || status === 522 || status === 524)
     return sentence(`The model provider timed out (${status})`, said);
-  if (status === 413 || /context|too long|maximum.*tokens/i.test(said))
+  if (status === 413 || OVERFLOW.test(said) || /context|too long/i.test(said))
     return `The request was too large for the model (${status}): ${said}`;
   if (status >= 500)
     return sentence(

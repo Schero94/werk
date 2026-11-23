@@ -1,5 +1,10 @@
 import type {ModelMessage} from 'ai';
 
+import {
+  countAttachmentRefs,
+  IMAGE_CHARS,
+  imagesToDrop,
+} from '../../intelligence/attachments.ts';
 import {textLength} from '../../intelligence/context/context-breakdown.ts';
 import {modelView} from '../../intelligence/memory/index.ts';
 import {estimateTokens} from '../../shared/units.ts';
@@ -9,6 +14,8 @@ export interface BudgetSource {
   readonly messages: readonly ModelMessage[];
   systemPrompt(): string | undefined;
   contextWindow(): number | undefined;
+  /** The most images one request sends; the rest aren't counted. All of them when absent. */
+  maxImages?(): number;
 }
 
 /**
@@ -40,15 +47,26 @@ export class ContextBudget {
   /** The next request's size in tokens, estimated as `overLimit` describes. */
   nextRequestTokens(): number {
     const {messages} = this.source;
+    if (this.contextTokens > 0)
+      return (
+        this.contextTokens +
+        estimateTokens(textLength(messages.slice(this.measuredAt)))
+      );
+    const view = modelView(messages);
 
-    return this.contextTokens > 0
-      ? this.contextTokens +
-          estimateTokens(textLength(messages.slice(this.measuredAt)))
-      : estimateTokens(
-          (this.source.systemPrompt()?.length ?? 0) +
-            this.toolChars +
-            textLength(modelView(messages)),
-        );
+    return estimateTokens(
+      (this.source.systemPrompt()?.length ?? 0) +
+        this.toolChars +
+        textLength(view) -
+        this.leftOutImages(view) * IMAGE_CHARS,
+    );
+  }
+
+  /** Images the request leaves out to stay within the limit, which `textLength` counted. */
+  private leftOutImages(view: readonly ModelMessage[]): number {
+    const max = this.source.maxImages?.();
+
+    return max === undefined ? 0 : imagesToDrop(countAttachmentRefs(view), max);
   }
 
   /** The next request's share of the context window; 0 without a window. */

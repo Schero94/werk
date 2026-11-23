@@ -83,6 +83,18 @@ const stepOptions = (current: number) =>
       label: n === 200 ? `${n} (default)` : String(n),
     }));
 
+/** Images per request to choose from; 50 is the default. */
+const MAX_IMAGES = [10, 20, 50, 100, 200];
+const DEFAULT_MAX_IMAGES = 50;
+
+const imageOptions = (current: number) =>
+  [...new Set([...MAX_IMAGES, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === DEFAULT_MAX_IMAGES ? `${n} (default)` : String(n),
+    }));
+
 /** Minutes a subagent run may take to choose from; 10 is the default. */
 const SUBAGENT_MINUTES = [5, 10, 20, 30, 60, 120, 240];
 
@@ -290,6 +302,19 @@ export function AgentTab({
               aria-label="Steps per turn"
               onValueChange={value => void onSave({maxSteps: Number(value)})}
               options={stepOptions(settings.maxSteps)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Images per request"
+            description="The most screenshots and images the model sees at once. Older ones are left out with a note saying where they came from, so the agent can look again. Anthropic models take at most 100."
+          >
+            <SettingsSelect
+              title="Images per request"
+              label={String(settings.maxImages)}
+              value={String(settings.maxImages)}
+              aria-label="Images per request"
+              onValueChange={value => void onSave({maxImages: Number(value)})}
+              options={imageOptions(settings.maxImages)}
             />
           </SettingsRow>
         </SettingsCard>

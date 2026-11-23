@@ -94,6 +94,35 @@ export function contentText(content) {
   return '';
 }
 
+/**
+ * Where a request's images are: `images` sent as image parts, `imagesInText` that reached the model as text inside a
+ * tool or other message (a data URL, base64 PNG/JPEG, or bytes as a JSON object of numbers), `leftOut` images the app
+ * swapped for a note to save room, and the request's size.
+ */
+export function imageShape(messages = []) {
+  let images = 0;
+  let imagesInText = 0;
+  const BYTES_AS_TEXT =
+    /data:image\/|iVBORw0KGgo|\/9j\/4|"mediaType":"image\/[a-z]+","data":\{"type":"data"/g;
+
+  for (const m of messages) {
+    if (Array.isArray(m.content))
+      for (const p of m.content) {
+        if (p?.type === 'image_url') images++;
+        else
+          imagesInText += (contentText([p]).match(BYTES_AS_TEXT) ?? []).length;
+      }
+    else
+      imagesInText += (contentText(m.content).match(BYTES_AS_TEXT) ?? [])
+        .length;
+  }
+
+  const text = JSON.stringify(messages);
+  const leftOut = (text.match(/is left out to save room/g) ?? []).length;
+
+  return {images, imagesInText, leftOut, chars: text.length};
+}
+
 /** The message a turn answers: the last user or tool message (what the model just got). */
 export function lastInput(messages = []) {
   for (let i = messages.length - 1; i >= 0; i--) {

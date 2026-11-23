@@ -1,5 +1,6 @@
 import type {ModelMessage, SystemModelMessage, ToolSet} from 'ai';
 
+import type {ImageLimits} from '../../attachments.ts';
 import type {ModelConfig, ProviderOptions} from '../model-config.ts';
 
 /** Which models a harness layer applies to. Every field given must match; an empty rule matches every model. */
@@ -105,6 +106,8 @@ export interface ModelHarnessLayer {
   request?: (options: ProviderOptions, call: CallInfo) => ProviderOptions;
   /** When observational memory runs for this model, e.g. a provider whose prompt cache lasts longer. */
   memory?: (policy: MemoryPolicy, info: MemoryInfo) => MemoryPolicy;
+  /** What one request may carry, given the user's setting and the defaults, e.g. lowered to a provider's own limits. */
+  imageLimits?: (limits: ImageLimits) => ImageLimits;
 }
 
 /** The layers that apply to one model, folded into one set of hooks. */
@@ -121,6 +124,7 @@ export interface ModelHarness {
   messages(messages: ModelMessage[], call: CallInfo): ModelMessage[];
   request(options: ProviderOptions, call: CallInfo): ProviderOptions;
   memory(policy: MemoryPolicy, info: MemoryInfo): MemoryPolicy;
+  imageLimits(limits: ImageLimits): ImageLimits;
 }
 
 export function matches(
@@ -163,5 +167,7 @@ export function composeModelHarness(
     request: pipe('request'),
     memory: (policy, info) =>
       layers.reduce((v, l) => (l.memory ? l.memory(v, info) : v), policy),
+    imageLimits: limits =>
+      layers.reduce((v, l) => (l.imageLimits ? l.imageLimits(v) : v), limits),
   };
 }

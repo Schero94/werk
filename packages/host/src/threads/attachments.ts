@@ -15,6 +15,11 @@ import type {DesktopShell, ImageCodec} from '../env';
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
 const MAX_IMAGE_EDGE = 1568;
+/**
+ * Heaviest image stored for the model: at this weight the 50 images one request carries by default stay within its
+ * 20 MB of images (see `DEFAULT_IMAGE_BYTES` in the core). A screenshot is well under it as a PNG.
+ */
+const MAX_IMAGE_BYTES = 400 * 1024;
 const PREVIEW_EDGE = 320;
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -46,6 +51,11 @@ const MEDIA_TYPES: Record<string, string> = {
 
 /** Text files bigger than this aren't shown in the app; they open in their own app instead. */
 const MAX_VIEWED_TEXT = 5 * 1024 * 1024;
+
+const EXTENSIONS: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+};
 
 function mediaTypeOf(name: string): string {
   return MEDIA_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
@@ -90,7 +100,10 @@ export async function prepareAttachment(
   }
 
   if (mediaType === 'image/png' || mediaType === 'image/jpeg')
-    bytes = await images.downscale(bytes, mediaType, MAX_IMAGE_EDGE);
+    ({bytes, mediaType} = await images.downscale(bytes, mediaType, {
+      edge: MAX_IMAGE_EDGE,
+      maxBytes: MAX_IMAGE_BYTES,
+    }));
 
   return {
     name,
@@ -105,7 +118,12 @@ export function writeAttachment(
   dir: string,
   {name, mediaType, bytes, path}: PreparedAttachment,
 ): Attachment {
-  const ext = extname(name).toLowerCase();
+  // The stored file's extension follows its type, which differs from the name's when an image was made a JPEG.
+  const ext =
+    mediaTypeOf(name) === mediaType || !EXTENSIONS[mediaType]
+      ? extname(name).toLowerCase()
+      : EXTENSIONS[mediaType];
+
   const id = `${randomUUID()}${/^\.\w{1,10}$/.test(ext) ? ext : ''}`;
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, id), bytes, {mode: 0o600});

@@ -271,6 +271,7 @@ export class ThreadRegistry {
       policy: meta.policy ?? this.deps.settings.policy,
       // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
       maxSteps: this.deps.settings.maxSteps,
+      maxImages: this.deps.settings.maxImages,
       ...(middleware?.length && {middleware}),
       quickReply: this.deps.quickReply?.(threadId),
       permissions: {

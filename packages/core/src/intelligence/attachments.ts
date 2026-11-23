@@ -30,6 +30,18 @@ const attachmentRef = (id: string): string => `${REF_PREFIX}${id}`;
 /** About what a provider charges for one downscaled image, in characters of text (≈1.6k tokens). */
 export const IMAGE_CHARS = 6_400;
 
+/** The most images and PDFs one request sends, unless the user's settings say otherwise. */
+export const DEFAULT_MAX_IMAGES = 50;
+
+/**
+ * Share of the limit still sent once the conversation goes over it. The oldest are left out in batches, so the prefix
+ * of the conversation (and the provider's prompt cache) changes once per batch rather than on every step.
+ */
+const KEEP_SHARE = 0.7;
+
+/** Longest tool input quoted in the note that stands in for an image left out. */
+const MAX_INPUT_QUOTE = 200;
+
 const IMAGE_TYPES: ReadonlySet<string> = new Set([
   'image/png',
   'image/jpeg',
@@ -145,6 +157,228 @@ export async function resolveAttachments(
       return {...m, content};
     }),
   );
+}
+
+/**
+ * How many of `count` images, oldest first, are left out to stay within `max`: none at or under it, then whole batches
+ * of what lies between the limit and `KEEP_SHARE` of it, so the count left out stays the same for a while as images come
+ * in.
+ */
+export function imagesToDrop(count: number, max: number): number {
+  if (count <= max) return 0;
+  const batch = Math.max(1, max - Math.floor(max * KEEP_SHARE));
+
+  return Math.min(count, Math.ceil((count - max) / batch) * batch);
+}
+
+/** What one request may carry: how many images and PDFs, and how many bytes of them as stored. */
+export interface ImageLimits {
+  images: number;
+  bytes: number;
+}
+
+/**
+ * Bytes of images one request carries unless the model's harness or a provider's refusal says less: under OpenRouter's
+ * 30 MB of images and Anthropic's 32 MB request (images in base64), with room for the text. Stored images are made to
+ * weigh about 400 KB at most, so the default 50 fit.
+ */
+export const DEFAULT_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/** A request's messages once its images were fitted: what it carries, and how many images were left out. */
+export interface FittedImages {
+  messages: ModelMessage[];
+  sent: {images: number; bytes: number};
+  leftOut: number;
+}
+
+/** An attachment reference in the messages, in order; `current` when it came after the model's last reply. */
+interface Ref {
+  id: string;
+  current: boolean;
+}
+
+/**
+ * The messages fitted to `limits`, with attachment references replaced by their bytes. The oldest images go first, in
+ * batches (see `imagesToDrop`) so the prefix of the conversation, and the provider's prompt cache, changes once per batch
+ * rather than on every step. Each is swapped for a note: one from an earlier step names the call that made it, so the
+ * agent can make it again; one from the current step (more than fit in one request on their own) asks for fewer at a
+ * time. Images left out by count are never read.
+ */
+export async function fitImages(
+  messages: readonly ModelMessage[],
+  read: AttachmentReader,
+  limits: ImageLimits,
+  inputs: ModelInputs = DEFAULT_MODEL_INPUTS,
+): Promise<FittedImages> {
+  const refs = listRefs(messages);
+  const byCount = imagesToDrop(refs.length, Math.max(0, limits.images));
+  const bytes = new Map<string, Uint8Array>();
+  const sizes = await Promise.all(
+    refs.slice(byCount).map(async ({id}) => {
+      const b = await read(id).catch(() => undefined);
+      if (b) bytes.set(id, b);
+
+      return b?.length ?? 0;
+    }),
+  );
+
+  const byBytes = bytesToDrop(sizes, limits.bytes);
+  const kept = sizes.slice(byBytes);
+  const drop = byCount + byBytes;
+  const swapped = drop > 0 ? leaveOut(messages, refs, drop) : [...messages];
+  const resolved = await resolveAttachments(
+    swapped,
+    id => {
+      const b = bytes.get(id);
+
+      return b ? Promise.resolve(b) : read(id);
+    },
+    inputs,
+  );
+
+  return {
+    messages: resolved,
+    sent: inputs.image
+      ? {images: kept.length, bytes: kept.reduce((a, b) => a + b, 0)}
+      : {images: 0, bytes: 0},
+    leftOut: drop,
+  };
+}
+
+/**
+ * How many of the images, oldest first, are left out to bring their bytes within `max`: none at or under it, then
+ * enough to free a whole number of batches of what lies between the limit and `KEEP_SHARE` of it, so the images left
+ * out stay the same for a while as new ones come in.
+ */
+function bytesToDrop(sizes: readonly number[], max: number): number {
+  const total = sizes.reduce((a, b) => a + b, 0);
+  if (total <= max) return 0;
+  const batch = Math.max(1, max - Math.floor(max * KEEP_SHARE));
+  const target = Math.ceil((total - max) / batch) * batch;
+  let freed = 0;
+  let n = 0;
+
+  while (n < sizes.length && freed < target) freed += sizes[n++] ?? 0;
+
+  return n;
+}
+
+/** The attachment references in the messages, in the order `leaveOut` walks them. */
+function listRefs(messages: readonly ModelMessage[]): Ref[] {
+  const last = messages.findLastIndex(m => m.role === ROLE.assistant);
+  const refs: Ref[] = [];
+
+  messages.forEach((m, i) => {
+    const current = i > last;
+
+    if (m.role === ROLE.tool) {
+      for (const p of m.content)
+        if (p.type === PART.toolResult && p.output.type === OUTPUT.content)
+          for (const item of p.output.value) {
+            const id = contentRefId(item);
+            if (id !== undefined) refs.push({id, current});
+          }
+    } else if (m.role === ROLE.user && typeof m.content !== 'string') {
+      for (const p of m.content) {
+        const id = refId(p);
+        if (id !== undefined) refs.push({id, current});
+      }
+    }
+  });
+
+  return refs;
+}
+
+/** The messages with their first `drop` attachment references swapped for a note saying why each was left out. */
+function leaveOut(
+  messages: readonly ModelMessage[],
+  refs: readonly Ref[],
+  drop: number,
+): ModelMessage[] {
+  const calls = toolCalls(messages);
+  let k = 0;
+  const next = () => refs[k++];
+
+  return messages.map(m => {
+    if (k >= drop) return m;
+
+    if (m.role === ROLE.tool) {
+      const content = m.content.map(p => {
+        if (k >= drop || p.type !== PART.toolResult) return p;
+        if (p.output.type !== OUTPUT.content) return p;
+        const value = p.output.value.map((item): ContentItem => {
+          if (k >= drop || contentRefId(item) === undefined) return item;
+          const call = calls.get(p.toolCallId);
+
+          return {
+            type: PART.text,
+            text: next()?.current ? tooManyNote(call) : leftOutNote(call),
+          };
+        });
+
+        return {...p, output: {...p.output, value}};
+      });
+
+      return {...m, content};
+    }
+
+    if (m.role !== ROLE.user || typeof m.content === 'string') return m;
+    const content = m.content.map((p): TextPart | ImagePart | FilePart => {
+      if (k >= drop || !isRef(p)) return p;
+      const file = p as FilePart;
+      const what = `${IMAGE_TYPES.has(file.mediaType) ? 'An image' : 'A file'} the user attached${file.filename ? ` (${file.filename})` : ''}`;
+
+      return {
+        type: PART.text,
+        text: next()?.current
+          ? `[${what} is left out: the attachments were more than the model takes in one request.]`
+          : `[${what} is left out to save room.]`,
+      };
+    });
+
+    return {...m, content};
+  });
+}
+
+/** The tool calls in the messages by id: the tool's name and what it was called with. */
+function toolCalls(
+  messages: readonly ModelMessage[],
+): Map<string, {toolName: string; input: unknown}> {
+  const calls = new Map<string, {toolName: string; input: unknown}>();
+
+  for (const m of messages)
+    if (m.role === ROLE.assistant && typeof m.content !== 'string')
+      for (const p of m.content)
+        if (p.type === PART.toolCall)
+          calls.set(p.toolCallId, {toolName: p.toolName, input: p.input});
+
+  return calls;
+}
+
+/** The note in place of a tool's image left out, naming the call that made it. */
+function leftOutNote(
+  call: {toolName: string; input: unknown} | undefined,
+): string {
+  if (!call) return '[An image this tool returned is left out to save room.]';
+
+  return `[An image is left out to save room: it came from ${call.toolName} ${quote(call.input)}. Call it again if you need to see it.]`;
+}
+
+/** The note in place of an image the current step asked for that didn't fit in the request. */
+function tooManyNote(
+  call: {toolName: string; input: unknown} | undefined,
+): string {
+  const from = call ? ` from ${call.toolName} ${quote(call.input)}` : '';
+
+  return `[An image${from} is left out: the images asked for at once were more than the model takes in one request. Ask for fewer at a time.]`;
+}
+
+function quote(input: unknown): string {
+  const json = JSON.stringify(input ?? {}) ?? '{}';
+
+  return json.length > MAX_INPUT_QUOTE
+    ? `${json.slice(0, MAX_INPUT_QUOTE)}…`
+    : json;
 }
 
 /** How many attachment references the messages hold, for sizing the context. */

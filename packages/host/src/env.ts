@@ -80,19 +80,23 @@ export interface BrowserControl {
  * process each call goes to main over the bridge; `passthroughImages` does none.
  */
 export interface ImageCodec {
-  /** The image no larger than `edge` on its longest side, in the same format; the bytes as they were when it can't. */
+  /**
+   * The image no larger than `edge` on its longest side and, when it can, no heavier than `maxBytes`: in the same format
+   * when that's light enough, as a JPEG when not (a photo or noise saved as PNG), smaller still if it must be. The bytes
+   * as they were when it can't read them.
+   */
   downscale(
     bytes: Buffer,
     mediaType: 'image/png' | 'image/jpeg',
-    edge: number,
-  ): Promise<Buffer>;
+    fit: {edge: number; maxBytes: number},
+  ): Promise<{bytes: Buffer; mediaType: 'image/png' | 'image/jpeg'}>;
   /** A data URL of the image at a file, fitted within `edge` when given, or null when it isn't an image it can read. */
   dataUrl(file: string, edge?: number): Promise<string | null>;
 }
 
 /** No resizing or sniffing: images are kept as they are, and files without a known image type aren't previewed. */
 export const passthroughImages: ImageCodec = {
-  downscale: async bytes => bytes,
+  downscale: async (bytes, mediaType) => ({bytes, mediaType}),
   dataUrl: async () => null,
 };
 

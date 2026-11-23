@@ -41,6 +41,11 @@ export interface SessionOptions {
   policy?: ApprovalPolicy;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
+  /**
+   * The most images and PDFs one request sends; older ones are swapped for a note naming where they came from. 50 by
+   * default, and lowered to what the model's provider allows. Subagents get the same.
+   */
+  maxImages?: number;
   id?: string;
   /** Conversation to resume, as previously read from `history`. */
   history?: ModelMessage[];

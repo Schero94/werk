@@ -173,6 +173,7 @@ function memoryHost() {
     featureFlags: {cloud: false, server: false},
     turnHistoryMB: 50,
     maxSteps: 200,
+    maxImages: 50,
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
   };
 

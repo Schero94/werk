@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {
   chunks,
   contentText,
+  imageShape,
   lastInput,
   matchesExpect,
   validateScript,
@@ -186,6 +187,8 @@ export function createFakeModel({log} = {}) {
       responseFormat: body.response_format?.type,
       // The reasoning effort the app asked for, to check a thread's or its subagents' effort reached the model.
       effort: body.reasoning_effort ?? body.reasoning?.effort,
+      // Where images went and how big the request is, to check images arrive as images rather than as text.
+      ...imageShape(body.messages ?? []),
       turn: null,
       flags: [],
       status: 'streaming',
