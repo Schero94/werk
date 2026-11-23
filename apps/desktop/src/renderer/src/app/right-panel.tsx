@@ -1,11 +1,11 @@
-import {FilesIcon, GitBranchIcon} from 'lucide-react';
+import {FilesIcon, FolderIcon, GitBranchIcon, SendIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {SidebarResizeHandle} from '@/features/sidebar';
 import {cn} from '@/lib/utils';
 
-import type {PanelTab, usePanelWidth} from './panel-state';
+import type {BotPanelTab, PanelTab, usePanelWidth} from './panel-state';
 
 /** The panel's tabs as icons, for the window bar above the panel. */
 export function PanelTabs({
@@ -23,6 +23,28 @@ export function PanelTabs({
         </TabsTrigger>
         <TabsTrigger value="changes" aria-label="Changes" title="Changes">
           <GitBranchIcon size={15} />
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
+/** A bot's panel tabs as icons: the requests it handed other bots, and the folders it works in. */
+export function BotPanelTabs({
+  tab,
+  onTab,
+}: {
+  tab: BotPanelTab;
+  onTab: (tab: BotPanelTab) => void;
+}) {
+  return (
+    <Tabs value={tab} onValueChange={v => onTab(v as BotPanelTab)}>
+      <TabsList variant="line">
+        <TabsTrigger value="requests" aria-label="Requests" title="Requests">
+          <SendIcon size={15} />
+        </TabsTrigger>
+        <TabsTrigger value="folders" aria-label="Folders" title="Folders">
+          <FolderIcon size={15} />
         </TabsTrigger>
       </TabsList>
     </Tabs>

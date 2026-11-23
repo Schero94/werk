@@ -31,6 +31,7 @@ import {
   BotRequestsScope,
   BotsNav,
   confirmDeleteBot,
+  FoldersPanel,
   lastBot,
   RequestsLine,
   RequestsPanel,
@@ -142,9 +143,15 @@ import {cn} from '@/lib/utils';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
-import {PANEL_TABS, type PanelTab, usePanelWidth} from './panel-state';
+import {
+  BOT_PANEL_TABS,
+  type BotPanelTab,
+  PANEL_TABS,
+  type PanelTab,
+  usePanelWidth,
+} from './panel-state';
 import {useRecentStops} from './recent-stops';
-import {PanelAside, PanelTabs, RightPanel} from './right-panel';
+import {BotPanelTabs, PanelAside, PanelTabs, RightPanel} from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
@@ -277,6 +284,13 @@ export function App() {
     'rokura.bot.requests',
     false,
     isBoolean,
+  );
+
+  // Beside the requests, the folders the bot works in.
+  const [botPanelTab, setBotPanelTab] = useStoredState<BotPanelTab>(
+    'rokura.bot.panel.tab',
+    'requests',
+    oneOf(BOT_PANEL_TABS),
   );
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
@@ -1270,8 +1284,12 @@ export function App() {
             >
               <RequestsLine
                 requests={botRequests}
-                open={requestsOpen}
-                onOpen={() => setRequestsOpen(open => !open)}
+                open={requestsOpen && botPanelTab === 'requests'}
+                onOpen={() => {
+                  const showing = requestsOpen && botPanelTab === 'requests';
+                  setBotPanelTab('requests');
+                  setRequestsOpen(!showing);
+                }}
               />
             </BotRequestsScope>
             <QueueBar
@@ -1708,7 +1726,7 @@ export function App() {
           }
           panelTabs={
             requestsAllowed ? (
-              <span className="px-2 type-small text-ink">Requests</span>
+              <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
             ) : (
               <PanelTabs tab={panelTab} onTab={setPanelTab} />
             )
@@ -2285,13 +2303,20 @@ export function App() {
             </div>
             {requestsOpen && requestsAllowed && openBotOf && (
               <PanelAside size={panelWidth}>
-                <BotRequestsScope
-                  bot={openBotOf}
-                  view={botsView}
-                  threads={workspace.threads}
-                >
-                  <RequestsPanel requests={botRequests} />
-                </BotRequestsScope>
+                {botPanelTab === 'folders' ? (
+                  <FoldersPanel
+                    bot={openBotOf}
+                    sources={project?.sources ?? []}
+                  />
+                ) : (
+                  <BotRequestsScope
+                    bot={openBotOf}
+                    view={botsView}
+                    threads={workspace.threads}
+                  >
+                    <RequestsPanel requests={botRequests} />
+                  </BotRequestsScope>
+                )}
               </PanelAside>
             )}
             {panelOpen && panelAllowed && (

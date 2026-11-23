@@ -276,6 +276,16 @@ export function fileHandlers(
     };
   }
 
+  /** One of the open local project's folders, given by its path or name: its absolute path, or undefined. */
+  function projectFolder(path: string) {
+    const projectId = store.activeProjectId;
+    if (!projectId || !store.project(projectId)) return undefined;
+
+    return store
+      .mounts(projectId, store.activeThreadId)
+      .find(m => m.path === path || m.name === path)?.path;
+  }
+
   /**
    * The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. A file that
    * isn't there yet is found only with `missingToo`, for creating it; its `info` is then undefined.
@@ -569,6 +579,10 @@ export function fileHandlers(
     },
 
     async openFile(path, action) {
+      // One of the project's own folders, by path or name, which find() doesn't return: it only finds what's inside.
+      const root = action === 'reveal' ? projectFolder(path) : undefined;
+      if (root) return requireDesktop(ctx.env).showItemInFolder(root);
+
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
       const shell = requireDesktop(ctx.env);
