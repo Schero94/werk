@@ -1,8 +1,10 @@
-import type {BranchLog} from '@n8n-loop/protocol/host-api/types';
+import type {BranchLog, LogCommit} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronRightIcon,
   FileIcon,
+  FileMinusIcon,
+  FilePlusIcon,
   GitBranchIcon,
   MessageSquareIcon,
   RotateCwIcon,
@@ -30,14 +32,45 @@ import type {GitActions} from './use-git-state';
 /** Every file row is this tall, so the list can draw only the rows in view. */
 const ROW_HEIGHT = 28;
 
+/** A file's status is its icon, so the row needs no letter column. */
 const STATUS: Record<
   FileStatus,
-  {letter: string; label: string; className: string}
+  {icon: typeof FileIcon; label: string; className: string}
 > = {
-  new: {letter: 'A', label: 'Added', className: 'text-success-ink'},
-  modified: {letter: 'M', label: 'Modified', className: 'text-warning-ink'},
-  deleted: {letter: 'D', label: 'Deleted', className: 'text-error-ink'},
+  new: {icon: FilePlusIcon, label: 'Added', className: 'text-success-ink'},
+  modified: {icon: FileIcon, label: 'Modified', className: 'text-muted-soft'},
+  deleted: {icon: FileMinusIcon, label: 'Deleted', className: 'text-error-ink'},
 };
+
+/**
+ * Whether each section is open, kept across threads and restarts. Changes start closed, commits open.
+ */
+function useSectionOpen(key: string, initial: boolean) {
+  const storageKey = `rokura.changes.${key}.open`;
+  const [open, setOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+
+      return saved === null ? initial : saved === 'true';
+    } catch {
+      return initial;
+    }
+  });
+
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+
+    try {
+      if (next === initial) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, String(next));
+    } catch {
+      // Storage can be full or unavailable; the section still toggles for now.
+    }
+  };
+
+  return [open, toggle] as const;
+}
 
 /**
  * The right panel's Changes tab, as an editor's source control shows it: the thread's branch against the default one,
@@ -70,8 +103,8 @@ export function SourceControl({
   onOpen: (path: string) => void;
   onViewAll: () => void;
 }) {
-  const [changesOpen, setChangesOpen] = useState(true);
-  const [commitsOpen, setCommitsOpen] = useState(true);
+  const [changesOpen, toggleChanges] = useSectionOpen('files', false);
+  const [commitsOpen, toggleCommits] = useSectionOpen('commits', true);
   const [note, setNote] = useState<string | null>(null);
   const log = useBranchLog(threadId, git);
   // In the Changes page's order, so the list reads like the page.
@@ -119,11 +152,7 @@ export function SourceControl({
             seen ? 'text-muted-ink' : 'text-body-strong',
           )}
         >
-          <FileIcon
-            size={14}
-            strokeWidth={1.5}
-            className="shrink-0 text-muted-soft"
-          />
+          <StatusIcon status={status} />
           <FilePath path={path} />
           {seen && (
             <CheckIcon
@@ -153,21 +182,7 @@ export function SourceControl({
             <Undo2Icon size={13} />
           </SidebarAction>
         )}
-        <span className="shrink-0 font-mono text-[12px] tabular-nums">
-          <span className="text-diff-insert-ink">+{stats.additions}</span>{' '}
-          <span className="text-diff-delete-ink">−{stats.deletions}</span>
-        </span>
-        {status && (
-          <span
-            title={STATUS[status].label}
-            className={cn(
-              'w-3 shrink-0 text-center font-mono text-[12px] font-semibold',
-              STATUS[status].className,
-            )}
-          >
-            {STATUS[status].letter}
-          </span>
-        )}
+        <LineStat additions={stats.additions} deletions={stats.deletions} />
       </div>
     );
   };
@@ -175,27 +190,18 @@ export function SourceControl({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {log && (
-        <div className="shrink-0 px-4 pb-2">
+        <div className="shrink-0 px-4 pb-3">
           <p className="flex items-center gap-1.5 type-small font-medium text-ink">
             <GitBranchIcon size={14} className="shrink-0 text-muted-ink" />
             <span className="truncate" title={log.branch ?? 'Detached HEAD'}>
               {log.branch ?? 'Detached HEAD'}
             </span>
           </p>
-          <p className="mt-0.5 flex items-center gap-2 font-mono text-[12px] text-muted-ink">
-            <span className="text-diff-insert-ink">+{additions}</span>
-            <span className="text-diff-delete-ink">−{deletions}</span>
-            {log.base && log.base !== log.branch && (
-              <span
-                className="truncate"
-                title={`${log.behind} behind and ${log.ahead} ahead of ${log.base}`}
-              >
-                → {log.base}
-                {log.behind > 0 && ` ↓${log.behind}`}
-                {log.ahead > 0 && ` ↑${log.ahead}`}
-              </span>
-            )}
-          </p>
+          {log.base && log.base !== log.branch && (
+            <p className="mt-0.5 truncate pl-5 type-caption text-muted-soft">
+              {standing(log)}
+            </p>
+          )}
         </div>
       )}
       {(git.error ?? note) && (
@@ -210,8 +216,11 @@ export function SourceControl({
         title="Changes"
         count={changes.length}
         open={changesOpen}
-        onToggle={() => setChangesOpen(o => !o)}
+        onToggle={toggleChanges}
       >
+        {changes.length > 0 && (
+          <LineStat additions={additions} deletions={deletions} />
+        )}
         {canDiscard && changes.length > 0 && (
           <SidebarAction
             aria-label="Discard all changes"
@@ -232,7 +241,8 @@ export function SourceControl({
         )}
       </Section>
       {changesOpen && (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2">
+        // Only as tall as its files, so the commits follow right after; a long list scrolls in its own space.
+        <div className="max-h-[40%] min-h-0 shrink-0 overflow-y-auto px-2 pb-3">
           {changes.length > 0 ? (
             <VirtualRows
               rows={files}
@@ -249,12 +259,7 @@ export function SourceControl({
       )}
       {log && (
         <>
-          <Section
-            title="Commits"
-            count={log.commits.length}
-            open={commitsOpen}
-            onToggle={() => setCommitsOpen(o => !o)}
-          >
+          <Section title="Commits" open={commitsOpen} onToggle={toggleCommits}>
             <SidebarAction
               aria-label="Refresh commits"
               title="Refresh"
@@ -279,7 +284,7 @@ function Section({
   children,
 }: {
   title: string;
-  count: number;
+  count?: number;
   open: boolean;
   onToggle: () => void;
   children?: ReactNode;
@@ -297,14 +302,73 @@ function Section({
           className={cn('shrink-0 transition-transform', open && 'rotate-90')}
         />
         {title}
-        <span className="tabular-nums">{count}</span>
+        {count !== undefined && <span className="tabular-nums">{count}</span>}
       </button>
       {children}
     </div>
   );
 }
 
-/** The branch's latest commits on a line, newest first, with the branch and the base marked where they point. */
+function StatusIcon({status}: {status: FileStatus | undefined}) {
+  const {icon: Icon, label, className} = STATUS[status ?? 'modified'];
+
+  return (
+    <Icon
+      size={14}
+      strokeWidth={1.5}
+      aria-label={status ? label : undefined}
+      className={cn('shrink-0', className)}
+    />
+  );
+}
+
+/** Only the numbers that say something: a file with nothing removed shows just its additions. */
+function LineStat({
+  additions,
+  deletions,
+}: {
+  additions: number;
+  deletions: number;
+}) {
+  return (
+    <span className="shrink-0 font-mono text-[12px] tabular-nums">
+      {(additions > 0 || deletions === 0) && (
+        <span className="text-diff-insert-ink">+{additions}</span>
+      )}
+      {additions > 0 && deletions > 0 && ' '}
+      {deletions > 0 && (
+        <span className="text-diff-delete-ink">−{deletions}</span>
+      )}
+    </span>
+  );
+}
+
+/** How the branch stands against its base, in words: "4 to push · origin/main". */
+function standing(log: BranchLog): string {
+  const parts = [
+    log.behind > 0 && `${log.behind} to pull`,
+    log.ahead > 0 && `${log.ahead} to push`,
+  ].filter(Boolean);
+
+  return parts.length
+    ? `${parts.join(' · ')} · ${log.base}`
+    : `Up to date with ${log.base}`;
+}
+
+/** A short age for a commit: 4m, 3h, 2d. */
+function age(time: number): string {
+  const minutes = Math.max(1, Math.round((Date.now() / 1000 - time) / 60));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+
+  return `${Math.round(hours / 24)}d`;
+}
+
+/**
+ * The branch's latest commits, newest first, split where the base points: the ones not pushed yet above, the ones
+ * already on the base below in quieter text.
+ */
 function Commits({log}: {log: BranchLog}) {
   if (log.commits.length === 0)
     return (
@@ -313,40 +377,70 @@ function Commits({log}: {log: BranchLog}) {
       </p>
     );
 
+  const {base} = log;
+  const tracked = base !== null && base !== log.branch;
+  let split = 0;
+
+  if (tracked) {
+    const atBase = log.commits.findIndex(c => c.refs.includes(base));
+    // The base can sit past the commits loaded, or off the branch when it has moved on; then the ahead count says.
+    split = atBase >= 0 ? atBase : Math.min(log.ahead, log.commits.length);
+  }
+
+  const pushed = log.commits.slice(split);
+
   return (
-    <ol className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto px-2 pb-3">
-      {log.commits.map((c, i) => (
-        <li
-          key={c.hash}
-          title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
-          className="relative flex h-7 items-center gap-2 pr-2 pl-6 text-[13px]"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              'absolute left-[11.5px] w-px bg-muted-soft',
-              i === 0 ? 'top-1/2' : 'top-0',
-              i === log.commits.length - 1 ? 'bottom-1/2' : 'bottom-0',
-            )}
-          />
-          <span
-            aria-hidden
-            className="absolute top-1/2 left-2 size-2 -translate-y-1/2 rounded-full border-[1.5px] border-muted-ink [background:var(--color-canvas)]"
-          />
-          <span className="min-w-0 flex-1 truncate text-body-strong">
-            {c.subject}
-          </span>
-          {c.refs.map(r => (
-            <span
-              key={r}
-              className="max-w-28 shrink-0 truncate rounded-(--radius-xs) bg-surface-card px-1.5 text-[11px] leading-[18px] text-muted-ink"
-            >
-              {r}
-            </span>
-          ))}
-        </li>
-      ))}
-    </ol>
+    <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      {split > 0 && (
+        <>
+          <CommitGroup label={`Not pushed · ${split}`} />
+          <ol>
+            {log.commits.slice(0, split).map(c => (
+              <CommitRow key={c.hash} commit={c} />
+            ))}
+          </ol>
+        </>
+      )}
+      {pushed.length > 0 && (
+        <>
+          {tracked && <CommitGroup label={`On ${log.base}`} />}
+          <ol>
+            {pushed.map(c => (
+              <CommitRow key={c.hash} commit={c} pushed={tracked} />
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CommitGroup({label}: {label: string}) {
+  return (
+    <p className="truncate px-2 pt-1 pb-1 text-[12px] text-muted-soft">
+      {label}
+    </p>
+  );
+}
+
+function CommitRow({commit: c, pushed}: {commit: LogCommit; pushed?: boolean}) {
+  return (
+    <li
+      title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
+      className="flex h-7 items-center gap-3 rounded-(--radius-sm) px-2 text-[13px] hover:bg-floor-hover"
+    >
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate',
+          pushed ? 'text-muted-soft' : 'text-body-strong',
+        )}
+      >
+        {c.subject}
+      </span>
+      <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
+        {age(c.time)}
+      </span>
+    </li>
   );
 }
 
