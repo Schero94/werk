@@ -91,8 +91,13 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). When that work needs its own branch, pass branch so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card, unless they chose to start threads without asking.`
       : '';
 
+  // The renderer opens these in place (components/markdown.tsx), hidden threads included.
+  const threadLinks = threads
+    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](loop://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
+    : '';
+
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}`;
 
   const namespace: ToolNamespace = {
     name: ROKURA_NAMESPACE,

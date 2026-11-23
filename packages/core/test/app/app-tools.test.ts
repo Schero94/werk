@@ -35,6 +35,20 @@ test('worktrees are the default, but current requests and saved preferences take
   assert.match(body, /approves the worktree move on a card/);
 });
 
+test('threads that start threads, bots included, are told how to link one', () => {
+  const threads = {} as NonNullable<Parameters<typeof appTools>[0]['threads']>;
+  const link = /\[its title\]\(loop:\/\/thread\/<id>\)/;
+
+  for (const opts of [{threads}, {threads, threadsReportBack: true}]) {
+    const body = appTools(opts).sections?.find(s => s.slot === 'app')?.body;
+    assert.ok(body);
+    assert.match(body, link);
+  }
+
+  const body = appTools({worktree}).sections?.find(s => s.slot === 'app')?.body;
+  assert.doesNotMatch(body ?? '', link);
+});
+
 test('hosts without app tools do not get worktree guidance', () => {
   const provider = appTools({});
   assert.equal(provider.sections, undefined);

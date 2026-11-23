@@ -7,6 +7,8 @@ import {
 import {Fragment, useMemo, useRef, useState} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
+import {kindOf, targetId} from '@/features/mentions/mention';
+import {host} from '@/lib/host';
 
 import {Band, Card, Chip, Footer, Inline, Panel, TabChips} from './view-kit';
 import {viewRegistry} from './view-registry';
@@ -72,7 +74,8 @@ function fill(text: string, values: Map<string, string | string[]>): string {
  * A view the agent showed with show_view, drawn in place from the call's own input: no frame, no file, no check out of
  * sight, so it is there the moment the call ends. It is built like the subagent card: a header with an icon, title,
  * "· meta" and a quiet right side; an inset panel of bands; and a footer with the source and the card's buttons.
- * Buttons send their reply as the user's next message (queued behind a running turn), or open a link.
+ * Buttons send their reply as the user's next message (queued behind a running turn), or open a link: a web page, or a
+ * thread by its `loop://thread/<id>`, even one hidden from the sidebar.
  */
 export function ViewCard({callId, input}: {callId: string; input: unknown}) {
   const {fix, onDraft} = useArtifacts();
@@ -100,7 +103,10 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
       },
       open: (params: Record<string, unknown>) => {
         const url = String(params.url ?? '');
-        if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noreferrer');
+        const thread = kindOf(url) === 'thread' ? targetId(url) : undefined;
+        if (thread) void host.openThread(thread);
+        else if (/^https?:\/\//.test(url))
+          window.open(url, '_blank', 'noreferrer');
       },
     }),
     [fix, onDraft, callId],

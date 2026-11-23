@@ -6,9 +6,15 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
+import ReactMarkdown, {
+  type Components,
+  defaultUrlTransform,
+  type ExtraProps,
+} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {kindOf, targetId} from '@/features/mentions/mention';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {CodeBlock} from './code-block';
@@ -154,10 +160,38 @@ function renderCode(
   );
 }
 
+const LINK =
+  'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current';
+
+/** react-markdown drops links of schemes it doesn't know; a thread's `loop://thread/<id>` is kept, so it can be opened. */
+const urlTransform = (url: string) =>
+  kindOf(url) === 'thread' ? url : defaultUrlTransform(url);
+
 const components: Components = {
   // Opening in a new window routes the link through the main process, which hands it to the system browser.
   // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
+  // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
   a: ({node: _node, className, ...props}) => {
+    const thread =
+      props.href && kindOf(props.href) === 'thread'
+        ? targetId(props.href)
+        : undefined;
+
+    if (thread) {
+      return (
+        <a
+          className={cn(LINK, 'cursor-pointer', className)}
+          href={props.href}
+          onClick={e => {
+            e.preventDefault();
+            void host.openThread(thread);
+          }}
+        >
+          {props.children}
+        </a>
+      );
+    }
+
     const path = hrefPath(props.href);
 
     if (path) {
@@ -174,10 +208,7 @@ const components: Components = {
 
     return (
       <a
-        className={cn(
-          'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current',
-          className,
-        )}
+        className={cn(LINK, className)}
         {...props}
         target="_blank"
         rel="noreferrer"
@@ -276,6 +307,7 @@ function parsedBlock(text: string): ReactElement {
     children: text,
     remarkPlugins: plugins,
     components,
+    urlTransform,
   });
 
   parsed.set(text, element);
@@ -301,6 +333,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
       <ReactMarkdown
         remarkPlugins={plugins}
         components={plainCode ? plainComponents : components}
+        urlTransform={urlTransform}
       >
         {text}
       </ReactMarkdown>
