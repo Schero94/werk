@@ -1315,11 +1315,20 @@ function useFollowEnd(
     },
   }));
 
+  // Whether the reader has clicked or typed in the transcript since it was opened or they last sent. From then on,
+  // what grows in it is something they opened (a "Worked for…" fold, a long message), which keeps its place.
+  const touched = useRef(false);
+  // Where the last scroll event left the view, to tell the reader scrolling up from rows growing under them.
+  const lastTop = useRef(-Infinity);
+  const lastHeight = useRef(0);
   const atEnd = useRef(onAtEnd);
   atEnd.current = onAtEnd;
   // Before paint and before later layout effects, so one that puts the reader back somewhere can hold it after.
   useLayoutEffect(() => {
     following.current = true;
+    touched.current = false;
+    lastTop.current = -Infinity;
+    lastHeight.current = 0;
   }, [restart]);
 
   // Found once, before the effect below first scrolls, and before paint, so a reader put back somewhere has it.
@@ -1332,12 +1341,26 @@ function useFollowEnd(
     if (!scroller) return;
     const target: HTMLElement | Window = el ?? window;
 
+    // Only the reader moving up lets go. Away from the end without having moved up means rows grew below the view (a
+    // page sizing itself, earlier turns rendering in), which isn't the reader leaving; letting go then would also save
+    // that spot as where they were reading, and the thread would open there next time. A move up while the content
+    // changed height is layout too, unless the reader has a hand on it: a page shrinking for a moment before it grows
+    // pulls the view up with it.
     const onScroll = () => {
-      following.current =
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <=
-        FOLLOW_SLACK;
+      const top = scroller.scrollTop;
+      const height = scroller.scrollHeight;
+      const up =
+        top < lastTop.current &&
+        (height === lastHeight.current || touched.current);
 
-      if (following.current) atEnd.current?.();
+      lastTop.current = top;
+      lastHeight.current = height;
+      if (height - top - scroller.clientHeight <= FOLLOW_SLACK) {
+        following.current = true;
+        atEnd.current?.();
+      } else if (up) following.current = false;
+      else if (following.current && !touched.current)
+        scroller.scrollTop = height;
     };
 
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
@@ -1350,9 +1373,30 @@ function useFollowEnd(
       passive: true,
     });
 
+    // Rows that size themselves after they render (inline pages, diffs, images) grow the transcript after it was
+    // scrolled to its end, leaving a just-opened thread somewhere in the middle. Follow them down too.
+    const content = end.current?.parentElement;
+
+    const onTouch = () => {
+      touched.current = true;
+    };
+
+    const resized = new ResizeObserver(() => {
+      if (following.current && !touched.current)
+        scroller.scrollTop = scroller.scrollHeight;
+    });
+
+    // On the scroller rather than the content, so dragging its scrollbar counts too.
+    target.addEventListener('pointerdown', onTouch, {passive: true});
+    target.addEventListener('keydown', onTouch, {passive: true});
+    if (content) resized.observe(content);
+
     return () => {
       target.removeEventListener('scroll', onScroll);
       target.removeEventListener('wheel', onWheel as EventListener);
+      target.removeEventListener('pointerdown', onTouch);
+      target.removeEventListener('keydown', onTouch);
+      resized.disconnect();
     };
   }, [end]);
 
