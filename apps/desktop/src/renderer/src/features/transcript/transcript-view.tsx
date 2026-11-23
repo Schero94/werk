@@ -45,6 +45,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {ViewCard} from '@/features/views/view-card';
+import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
 import {host, local} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
@@ -61,6 +62,7 @@ import {ApprovalCard} from './approval-card';
 import {AskedBotRow, AskedBotsWaiting, BotName, PeerMessage} from './bot-peers';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
 import {botSteps, groupBotItems} from './bot-turns';
+import {CommentsMessageCard} from './comments-message';
 import {type CommitOutcome, commitOutcomes} from './commit-outcomes';
 import {CommitRequestCard} from './commit-request';
 import {
@@ -488,8 +490,11 @@ const RetryContext = createContext<(() => void) | undefined>(undefined);
 const StreamingContext = createContext<string | undefined>(undefined);
 /** Whether this is a bot's conversation, where threads it starts are its tasks: "Messaged" rather than "Thread". */
 const InBotContext = createContext(false);
-/** In a bot's conversation, its color as hex: the user's bubbles are tinted with it. */
-const BotColorContext = createContext<string | undefined>(undefined);
+/**
+ * In a bot's conversation, its color as hex (the user's bubbles are tinted with it) and its name (for whose reply a
+ * quote of one was).
+ */
+const BotColorContext = createContext<{color?: string; name?: string}>({});
 /** In a bot's conversation, its face: on the left of everything it says or does, as in a group chat. */
 const BotAvatarContext = createContext<ReactNode>(null);
 const NO_PEERS: readonly BotPeer[] = [];
@@ -620,6 +625,12 @@ export function TranscriptView({
 
   const groupCache = useRef<GroupCache | null>(null);
   const isBot = bot !== undefined;
+  // Kept as one object while the bot's look holds, so the memoized rows that read it don't re-render.
+  const botColor = useMemo(
+    () => ({color: bot?.color, name: bot?.name}),
+    [bot?.color, bot?.name],
+  );
+
   const grouped = useMemo(
     () =>
       groupItemsCached(items, groupCache, isBot ? groupBotItems : groupItems),
@@ -703,7 +714,7 @@ export function TranscriptView({
 
   return (
     <InBotContext.Provider value={isBot}>
-      <BotColorContext.Provider value={bot?.color}>
+      <BotColorContext.Provider value={botColor}>
         <BotAvatarContext.Provider value={bot?.avatar}>
           <BotPeersContext.Provider value={bot?.peers ?? NO_PEERS}>
             <ExpandedContext.Provider value={expanded}>
@@ -730,7 +741,11 @@ export function TranscriptView({
                                   value={lastWorked}
                                 >
                                   {/* The `chat` container: whether a bot's face has room to hang beside the column (BOT_ROW). */}
-                                  <div className="@container/chat">
+                                  <div
+                                    className="@container/chat"
+                                    // Whose replies a quote of one is (see features/comments).
+                                    data-quote-bot={bot?.name}
+                                  >
                                     <div
                                       className={cn(
                                         'mx-auto flex max-w-(--content-width) flex-col gap-3 pt-6 pb-4',
@@ -1423,7 +1438,7 @@ function GroupedItemBody({
   marks,
 }: GroupedItemProps) {
   const inBot = useContext(InBotContext);
-  const botColor = useContext(BotColorContext);
+  const {color: botColor, name: botName} = useContext(BotColorContext);
   const botAvatar = useContext(BotAvatarContext);
 
   switch (item.kind) {
@@ -1492,19 +1507,26 @@ function GroupedItemBody({
         (item.intent?.kind === 'bot' || item.intent?.kind === 'bot-reply')
       )
         return (
-          <PeerMessage
-            avatar={botAvatar}
-            id={item.intent.fromId}
-            name={item.intent.fromName}
-            kind={
-              item.intent.kind === 'bot'
-                ? 'asked'
-                : item.intent.failed
-                  ? 'failed'
-                  : 'replied'
-            }
-            text={stripHandoff(item.text)}
-          />
+          <div
+            className="contents"
+            data-quote="bot"
+            data-quote-from={item.intent.fromName}
+            data-quote-item={item.id}
+          >
+            <PeerMessage
+              avatar={botAvatar}
+              id={item.intent.fromId}
+              name={item.intent.fromName}
+              kind={
+                item.intent.kind === 'bot'
+                  ? 'asked'
+                  : item.intent.failed
+                    ? 'failed'
+                    : 'replied'
+              }
+              text={stripHandoff(item.text)}
+            />
+          </div>
         );
 
       // A thread a bot handed work to came back: a card like the one for starting it, the report under its row.
@@ -1527,7 +1549,12 @@ function GroupedItemBody({
         const intent = item.intent;
 
         return (
-          <div className={cn('flex flex-col gap-1.5', !inBot && 'my-1')}>
+          <div
+            className={cn('flex flex-col gap-1.5', !inBot && 'my-1')}
+            data-quote="bot"
+            data-quote-from={intent.fromName}
+            data-quote-item={item.id}
+          >
             <div
               className={cn(
                 'flex items-center gap-2 type-small text-muted-soft',
@@ -1577,11 +1604,16 @@ function GroupedItemBody({
         );
       }
 
-      const review = parseReviewMessage(item.text);
+      const comments = parseCommentsMessage(item.text);
+      const review = comments ? null : parseReviewMessage(item.text);
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
 
       return (
-        <div className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end">
+        <div
+          className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end"
+          data-quote="message"
+          data-quote-item={item.id}
+        >
           {item.attachments.length > 0 && (
             <div className="flex flex-wrap justify-end gap-2">
               {item.attachments.map(a => (
@@ -1598,6 +1630,12 @@ function GroupedItemBody({
               id={item.id}
               paths={commit.paths}
               push={commit.push}
+            />
+          ) : comments ? (
+            <CommentsMessageCard
+              message={comments}
+              text={item.text}
+              replyLabel={botName ? `${botName}’s reply` : undefined}
             />
           ) : review ? (
             <ReviewMessageCard review={review} />
@@ -1644,14 +1682,22 @@ function GroupedItemBody({
       // A bot talks in bubbles, each thing it says one bubble, as in a chat; its icon sits beside them.
       if (inBot)
         return (
-          <div className="min-w-0 rounded-[20px] rounded-tl-[6px] bg-surface-card px-4 py-2.5 text-[15px] leading-[1.55] wrap-break-word text-ink dark:bg-surface-strong">
+          <div
+            className="min-w-0 rounded-[20px] rounded-tl-[6px] bg-surface-card px-4 py-2.5 text-[15px] leading-[1.55] wrap-break-word text-ink dark:bg-surface-strong"
+            data-quote="reply"
+            data-quote-item={item.id}
+          >
             <AssistantText id={item.id} text={item.text} />
           </div>
         );
 
       return (
         // Prose lines stop at 72 characters (WCAG 1.4.8 asks for at most 80); code blocks and tables keep the full width.
-        <div className="text-[15px] leading-[1.6] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]">
+        <div
+          className="text-[15px] leading-[1.6] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]"
+          data-quote="reply"
+          data-quote-item={item.id}
+        >
           <AssistantText id={item.id} text={item.text} />
         </div>
       );
@@ -1865,11 +1911,12 @@ function BotStatusLine({
   return (
     <div
       data-bot-status
-      className="-mt-1.5 flex items-center gap-2.5 self-start py-1 pl-1"
+      // Its face hangs in the margin where its bubbles' does, and the words start where a bubble's text does.
+      className={cn(BOT_ROW, '-mt-1.5 items-center py-1')}
     >
-      {bot.avatar}
+      <span className="flex size-[22px] shrink-0">{bot.avatar}</span>
       <Tooltip>
-        <TooltipTrigger render={<span className="cursor-default" />}>
+        <TooltipTrigger render={<span className="cursor-default px-4" />}>
           <span
             className={cn(
               'text-[15px]',
