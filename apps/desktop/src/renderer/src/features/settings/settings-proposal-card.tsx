@@ -10,7 +10,7 @@ import type {
   AppSettings,
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {CircleAlertIcon} from 'lucide-react';
+import {CircleAlertIcon, PaletteIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {
@@ -159,6 +159,12 @@ function Subject({
 const policyTile = (
   <ItemIcon>
     <ShieldIcon size={16} />
+  </ItemIcon>
+);
+
+const themeTile = (
+  <ItemIcon>
+    <PaletteIcon size={16} />
   </ItemIcon>
 );
 
@@ -347,6 +353,13 @@ function pending(
         destructive: true,
       };
     }
+
+    case 'settings.setTheme':
+      return {
+        tile: <PaletteIcon size={14} className="text-muted-ink" />,
+        detail: 'Every window, straight away',
+        action: 'Switch',
+      };
 
     case 'settings.removeCredential': {
       const c = settings.credentials.find(c => c.id === r.credentialId);
@@ -769,6 +782,21 @@ function Applied({
             label={
               c.hasKey ? `Saved on this computer · ${uses}` : 'No key saved'
             }
+          />
+        </SettingsCard>
+      );
+    }
+
+    case 'settings.setTheme': {
+      const current = settings.theme === r.theme;
+
+      return (
+        <SettingsCard>
+          <AppliedRow
+            tile={themeTile}
+            name={`Theme: ${proposal.subject ?? r.theme}`}
+            tone={current ? 'good' : 'quiet'}
+            label={current ? 'Now using' : 'Since changed in Settings'}
           />
         </SettingsCard>
       );

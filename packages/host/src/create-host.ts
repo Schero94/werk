@@ -15,6 +15,7 @@ import {memoryHandlers} from './handlers/memory-handlers';
 import {projectHandlers} from './handlers/project-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
+import {themeHandlers} from './handlers/theme-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
@@ -36,6 +37,7 @@ function hostHandlers(ctx: AppContext) {
     ...bundleHandlers(ctx),
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
+    ...themeHandlers(ctx),
     ...importHandlers(ctx),
     ...memoryHandlers(ctx),
     ...fileHandlers(ctx),

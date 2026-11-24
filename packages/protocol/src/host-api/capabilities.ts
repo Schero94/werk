@@ -19,6 +19,8 @@ const LOCAL_ONLY_INVOKES = [
   'saveImage',
   'openPlace',
   'openSkill',
+  'themes',
+  'openThemes',
   'scanImports',
   'runImport',
   'filePath',
@@ -72,6 +74,7 @@ const LOCAL_ONLY_PUSHES = [
   'findResult',
   'findEditor',
   'updateChanged',
+  'themesChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

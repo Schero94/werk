@@ -107,6 +107,12 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
     case 'settings.removeCredential':
       settings.removeCredential(req.credentialId);
       break;
+    case 'settings.setTheme':
+      // Only the windows care: no session needs rebuilding.
+      settings.setTheme(req.theme);
+      ctx.broadcastSettings();
+
+      return;
   }
 
   // In a thread, a model and its effort are that thread's; outside one, a new effort is the model's, for new threads.

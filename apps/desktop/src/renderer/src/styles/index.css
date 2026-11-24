@@ -4,8 +4,6 @@
 @import './shadcn.css';
 @import './theme.css';
 @import './tokens.css' layer(theme);
-@import './themes/allbirds.css' layer(theme);
-@import './themes/mailchimp.css' layer(theme);
 @import './themes/n8n.css' layer(theme);
 @import './themes/n8n-light.css' layer(theme);
 @import './themes/n8n-dark.css' layer(theme);

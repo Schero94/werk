@@ -54,7 +54,7 @@ export function WindowBar({
       : 'Show right panel';
 
   return (
-    // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
+    // The background shorthand also overrides any image layers a theme gives [data-chrome].
     <header
       data-chrome="bar"
       className="flex h-10 shrink-0 items-center gap-0.5 pr-2 select-none [background:var(--color-floor)] [-webkit-app-region:drag] [&_:is(button,input,[role=tab])]:[-webkit-app-region:no-drag]"

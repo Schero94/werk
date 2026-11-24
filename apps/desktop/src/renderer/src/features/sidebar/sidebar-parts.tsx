@@ -6,7 +6,7 @@ import {cn} from '@/lib/utils';
 /** The sidebar column. It keeps its width while the app's shell animates around it, and slides out when hidden. */
 function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
   return (
-    // The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome].
+    // The background shorthand also overrides any image layers a theme gives [data-chrome].
     <aside
       data-chrome="sidebar"
       className={cn(

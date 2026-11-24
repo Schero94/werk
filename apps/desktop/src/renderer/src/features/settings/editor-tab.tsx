@@ -2,6 +2,7 @@ import {
   MonitorIcon,
   MoonIcon,
   PartyPopperIcon,
+  PlusIcon,
   SunIcon,
   TypeIcon,
 } from 'lucide-react';
@@ -14,12 +15,21 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
+import {local} from '@/lib/host';
 import {
+  BUILT_IN_THEME,
+  type ColorMode,
+  getThemeId,
   getThemePreference,
+  getUserThemes,
   isThemePreference,
+  openThemesFolder,
+  setTheme,
   setThemePreference,
   subscribeTheme,
+  themeMode,
 } from '@/lib/theme';
+import {cn} from '@/lib/utils';
 import {
   isWorkingWords,
   setWorkingWords,
@@ -48,8 +58,181 @@ const wordOptions = [
   },
 ];
 
+/** Canvas, panel and accent of n8n's own theme, per mode, for its swatch. */
+const N8N_SWATCH: Record<ColorMode, Swatch> = {
+  light: {canvas: '#f3f2f0', panel: '#fafaf9', accent: '#ff6d8a'},
+  dark: {canvas: '#383838', panel: '#424242', accent: '#ff9db0'},
+};
+
+interface Swatch {
+  canvas: string;
+  panel: string;
+  accent: string;
+}
+
+/** The first value a theme's CSS gives one of these variables, e.g. `--color-primary`. */
+function cssVar(css: string, ...names: string[]): string | undefined {
+  for (const name of names) {
+    const match = new RegExp(`${name}\\s*:\\s*([^;}]+)`).exec(css);
+    if (match) return match[1]!.trim();
+  }
+
+  return undefined;
+}
+
+/** A user theme's colours, with n8n's (in the mode it shows in) for what it leaves out. */
+function swatchOf(css: string, mode: ColorMode): Swatch {
+  const base = N8N_SWATCH[mode];
+
+  return {
+    canvas: cssVar(css, '--color-canvas') ?? base.canvas,
+    panel: cssVar(css, '--color-surface-card', '--color-surface') ?? base.panel,
+    accent: cssVar(css, '--color-primary') ?? base.accent,
+  };
+}
+
+function ThemeSwatch({swatch, dark}: {swatch: Swatch; dark: boolean}) {
+  const line = dark ? '#fff' : '#000';
+
+  return (
+    <div
+      className="relative h-16 w-full overflow-hidden rounded-[6px]"
+      style={{background: swatch.canvas}}
+    >
+      <div
+        className="absolute top-2 right-0 bottom-0 left-8 rounded-tl-[5px] p-2"
+        style={{background: swatch.panel}}
+      >
+        <div
+          className="h-1.5 w-10 rounded-full opacity-40"
+          style={{background: line}}
+        />
+        <div
+          className="mt-1.5 h-1.5 w-16 rounded-full opacity-20"
+          style={{background: line}}
+        />
+        <div
+          className="absolute right-2 bottom-2 h-3 w-7 rounded-full"
+          style={{background: swatch.accent}}
+        />
+      </div>
+      <div className="absolute top-2 left-2 flex flex-col gap-1.5">
+        {[0, 1, 2].map(i => (
+          <div
+            key={i}
+            className="size-1.5 rounded-full opacity-30"
+            style={{background: line}}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const tile =
+  'flex flex-col gap-2 rounded-[9px] p-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary';
+
+function ThemePicker() {
+  const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
+  const themes = useSyncExternalStore(subscribeTheme, getUserThemes);
+  const preference = useSyncExternalStore(subscribeTheme, getThemePreference);
+  // n8n's swatch follows the mode the user chose, even while a single-mode theme is picked.
+  const n8nMode: ColorMode =
+    preference === 'system'
+      ? matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light'
+      : preference;
+
+  const canAdd = Boolean(local());
+  const tiles = [
+    {
+      id: BUILT_IN_THEME,
+      name: 'n8n',
+      swatch: N8N_SWATCH[n8nMode],
+      dark: n8nMode === 'dark',
+    },
+    ...themes.map(theme => {
+      const shown = themeMode(theme.css) ?? n8nMode;
+
+      return {
+        id: theme.id,
+        name: theme.name,
+        swatch: swatchOf(theme.css, shown),
+        dark: shown === 'dark',
+      };
+    }),
+  ];
+
+  return (
+    <div className="flex flex-col gap-3 py-4">
+      <div className="flex flex-col gap-0.5">
+        <div className="type-small font-medium text-ink">Theme</div>
+        <div className="type-small text-muted-ink">
+          The app's colours and surfaces.
+        </div>
+      </div>
+      <div className="grid grid-cols-4 gap-3">
+        {tiles.map(t => {
+          const on = t.id === themeId;
+
+          return (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={on}
+              title={t.name}
+              onClick={() => setTheme(t.id)}
+              className={cn(
+                tile,
+                on
+                  ? 'ring-2 ring-primary'
+                  : 'ring-1 ring-hairline hover:ring-hairline-strong',
+              )}
+            >
+              <ThemeSwatch swatch={t.swatch} dark={t.dark} />
+              <span className="type-small truncate px-1 pb-0.5 text-left font-medium text-ink">
+                {t.name}
+              </span>
+            </button>
+          );
+        })}
+        {canAdd && (
+          <button
+            type="button"
+            title="Opens ~/.n8n-loop/themes"
+            onClick={() => void openThemesFolder()}
+            className={cn(
+              tile,
+              'ring-1 ring-hairline hover:ring-hairline-strong',
+            )}
+          >
+            <div className="flex h-16 w-full items-center justify-center rounded-[6px] border border-dashed border-hairline-strong text-muted-ink">
+              <PlusIcon size={16} />
+            </div>
+            <div className="type-small px-1 pb-0.5 font-medium text-muted-ink">
+              Add your own
+            </div>
+          </button>
+        )}
+      </div>
+      {canAdd && (
+        <div className="type-small text-muted-ink">
+          Your themes live in{' '}
+          <code className="text-ink">~/.n8n-loop/themes</code>. Drop one in, or
+          ask the agent to make one.
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EditorTab({blurb}: {blurb: string}) {
   const theme = useSyncExternalStore(subscribeTheme, getThemePreference);
+  const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
+  const themes = useSyncExternalStore(subscribeTheme, getUserThemes);
+  const picked = themes.find(t => t.id === themeId);
+  const fixed = picked ? themeMode(picked.css) : null;
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
 
@@ -62,14 +245,22 @@ export function EditorTab({blurb}: {blurb: string}) {
         hint="How the app's windows and panels look."
       >
         <SettingsCard>
+          <ThemePicker />
           <SettingsRow
-            title="Theme"
-            description="Choose a light or dark appearance. System follows your device settings."
+            title="Mode"
+            description={
+              fixed && picked
+                ? `${picked.name} only comes in ${fixed}.`
+                : 'Light or dark. System follows your device settings.'
+            }
           >
             <SettingsSelect
-              aria-label="Editor theme"
-              label={options.find(option => option.value === theme)?.label}
-              value={theme}
+              aria-label="Mode"
+              disabled={Boolean(fixed)}
+              label={
+                options.find(option => option.value === (fixed ?? theme))?.label
+              }
+              value={fixed ?? theme}
               options={options}
               onValueChange={value => {
                 if (isThemePreference(value)) setThemePreference(value);

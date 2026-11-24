@@ -174,6 +174,7 @@ function memoryHost() {
     turnHistoryMB: 50,
     maxSteps: 200,
     maxImages: 50,
+    theme: 'n8n',
     daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
   };
 
@@ -188,10 +189,19 @@ function memoryHost() {
     policyFor: threadId =>
       (threadId ? policies.get(threadId) : undefined) ?? view.policy,
     catalog: () => catalog,
+    themes: () => [
+      {id: 'anathem', name: 'Anathem'},
+      {id: 'warm-paper', name: 'Warm paper'},
+    ],
     handle(req) {
       handled.push(req);
 
       switch (req.type) {
+        case 'settings.setTheme':
+          view.theme = req.theme;
+
+          return;
+
         case 'settings.setPolicy':
           view.policy = req.policy;
 
@@ -409,6 +419,57 @@ test('switching model is a proposal for this thread; approving switches it there
     result?.output ?? '',
     /This thread now runs on Claude Opus 4\.5 at max effort.*no API key yet/,
   );
+});
+
+test('show lists the themes; set_theme proposes one by name and applies it once approved', async () => {
+  const {session, events, view, handled} = setup(
+    [
+      call({action: 'show'}, 'c1'),
+      call({action: 'set_theme', theme: 'warm paper'}, 'c2'),
+      done(),
+    ],
+    () => ({decision: 'approve'}),
+  );
+
+  await session.handle({type: 'session.message', text: 'use my paper theme'});
+  assert.match(
+    finished(events)[0]?.output ?? '',
+    /Theme: n8n\. Available: n8n, Anathem \(anathem\), Warm paper \(warm-paper\)\./,
+  );
+
+  assert.deepEqual(settingsProposal(approvals(events)[0]!.action), {
+    domain: 'settings',
+    request: {type: 'settings.setTheme', theme: 'warm-paper'},
+    subject: 'Warm paper',
+  });
+
+  assert.deepEqual(handled, [{type: 'settings.setTheme', theme: 'warm-paper'}]);
+  assert.equal(view.theme, 'warm-paper');
+  assert.match(
+    finished(events)[1]?.output ?? '',
+    /now uses the Warm paper theme/,
+  );
+});
+
+test('set_theme refuses a theme that is not there, or the one already picked', async () => {
+  const {session, events, handled} = setup(
+    [
+      call({action: 'set_theme', theme: 'solarized'}, 'c1'),
+      call({action: 'set_theme', theme: 'n8n'}, 'c2'),
+      done(),
+    ],
+    () => ({decision: 'approve'}),
+  );
+
+  await session.handle({type: 'session.message', text: 'solarized please'});
+  assert.equal(approvals(events).length, 0);
+  assert.match(
+    finished(events)[0]?.output ?? '',
+    /No theme matches "solarized"/,
+  );
+
+  assert.match(finished(events)[1]?.output ?? '', /already n8n/);
+  assert.deepEqual(handled, []);
 });
 
 test('approval policy changes always ask, even when the agent may otherwise act alone', async () => {

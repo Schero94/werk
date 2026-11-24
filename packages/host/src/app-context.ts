@@ -49,6 +49,7 @@ import type {HostEvents} from './events';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
+import {readThemes} from './handlers/theme-handlers';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
 import type {Dreamer} from './memory/dreaming';
@@ -165,6 +166,7 @@ export class AppContext {
       (threadId ? this.store.thread(threadId)?.policy : undefined) ??
       this.settings.policy,
     catalog: () => this.catalog,
+    themes: () => readThemes().map(({id, name}) => ({id, name})),
     handle: req => applySettings(this, req),
   };
 

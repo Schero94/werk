@@ -33,6 +33,8 @@ export interface SettingsHost {
   policyFor(threadId: string | null): ApprovalPolicy;
   /** The providers and models that can be added. */
   catalog(): Catalog;
+  /** The user's own themes, from `~/.n8n-loop/themes`; n8n's built-in one isn't listed. */
+  themes(): {id: string; name: string}[];
   /** Applies a change: the same request the host's own settings UI sends. */
   handle(req: SettingsRequest): unknown;
 }
@@ -53,6 +55,7 @@ const ACTIONS = [
   'remove_model',
   'set_key',
   'remove_key',
+  'set_theme',
 ] as const;
 
 const Input = z.object({
@@ -116,6 +119,12 @@ const Input = z.object({
   api_type: AdapterId.optional().describe(
     "set_key for 'custom': the API it speaks; openai-compatible by default.",
   ),
+  theme: z
+    .string()
+    .optional()
+    .describe(
+      "set_theme: 'n8n', or one of the user's themes by name or folder name.",
+    ),
 });
 
 type Input = z.infer<typeof Input>;
@@ -128,14 +137,18 @@ const NEEDS: ActionNeeds<Input> = {
   set_key: [
     {field: 'provider', as: "the provider, or 'custom' for any other endpoint"},
   ],
+  set_theme: [{field: 'theme', as: 'the theme'}],
 };
 
-const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, enabled models and API keys. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
-- show: the approval policy, this thread's model, the enabled models and the saved API keys. catalog: models a provider offers. These run right away.
-- set_model, set_effort, set_approval_policy, add_model, remove_model, set_key, remove_key: shown to the user as a card they approve or decline. You get the outcome once they answer.
+const BUILT_IN_THEME = {id: 'n8n', name: 'n8n'};
+
+const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
+- show: the approval policy, this thread's model, the enabled models, the saved API keys and the themes. catalog: models a provider offers. These run right away.
+- set_model, set_effort, set_approval_policy, add_model, remove_model, set_key, remove_key, set_theme: shown to the user as a card they approve or decline. You get the outcome once they answer.
 set_model switches this thread, and new threads, to an enabled model; a model from the catalog needs add_model first. add_model with model_id adds a custom model for an endpoint saved with set_key.
 API keys: never ask the user to paste a key into the chat, and never put one in a call. set_key shows a card where the user types it; it's saved encrypted on this computer and you only learn that it was saved.
-Each thread keeps the model, effort and approval policy it started with. set_model, set_approval_policy, and set_effort for this thread's model, change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.`;
+Each thread keeps the model, effort and approval policy it started with. set_model, set_approval_policy, and set_effort for this thread's model, change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.
+Themes: n8n is built in; the user's own are folders in ~/.n8n-loop/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
 
 type Proposal = ProposalOf<'settings'>;
 
@@ -468,6 +481,15 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           c.name,
         );
       }
+
+      case 'set_theme': {
+        const themes = [BUILT_IN_THEME, ...host.themes()];
+        const t = pick(themes, input.theme!, t => [t.name, t.id], 'theme');
+        if (t.id === view.theme)
+          throw new Error(`The theme is already ${t.name}.`);
+
+        return proposal({type: 'settings.setTheme', theme: t.id}, t.name);
+      }
     }
   }
 
@@ -647,6 +669,15 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         );
       }
 
+      case 'settings.setTheme': {
+        const name = p.subject ?? request.theme;
+
+        return ok(
+          `The app now uses the ${name} theme, in every window.${note}`,
+          `Theme: ${name}`,
+        );
+      }
+
       case 'settings.removeCredential': {
         const c = before.credentials.find(c => c.id === request.credentialId);
         const orphans = before.models
@@ -721,6 +752,7 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           view,
           currentModel(view),
           threadId !== null ? host.policyFor(threadId) : null,
+          host.themes(),
         ),
         'Checked settings',
       );
@@ -740,6 +772,7 @@ function formatView(
   current: ModelSummary | undefined,
   /** The thread's own policy, or null outside a thread. */
   threadPolicy: ApprovalPolicy | null,
+  userThemes: {id: string; name: string}[],
 ): string {
   const inThread = threadPolicy !== null;
   const shown = threadPolicy ?? view.policy;
@@ -800,6 +833,11 @@ function formatView(
   }
 
   if (view.credentials.length === 0) lines.push('- none yet');
+  const themes = [BUILT_IN_THEME, ...userThemes];
+  const theme = themes.find(t => t.id === view.theme) ?? BUILT_IN_THEME;
+  lines.push(
+    `Theme: ${theme.name}. Available: ${themes.map(t => (t.id === t.name ? t.name : `${t.name} (${t.id})`)).join(', ')}.`,
+  );
 
   return lines.join('\n');
 }

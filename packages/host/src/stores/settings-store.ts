@@ -106,6 +106,8 @@ interface StoredSettings {
   maxImages?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
+  /** The picked theme: a user theme's folder name; n8n's own when absent. */
+  theme?: string;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
@@ -335,6 +337,17 @@ export class SettingsStore {
 
   get autoThreads(): boolean {
     return this.data.autoThreads ?? false;
+  }
+
+  get theme(): string {
+    return this.data.theme ?? 'n8n';
+  }
+
+  setTheme(theme: string): void {
+    this.refresh();
+    if (theme === 'n8n') delete this.data.theme;
+    else this.data.theme = theme;
+    this.save();
   }
 
   get memoryWatch(): 'on' | 'shadow' | 'off' {
@@ -906,6 +919,7 @@ export class SettingsStore {
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,
       featureFlags: this.featureFlags,
+      theme: this.theme,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,

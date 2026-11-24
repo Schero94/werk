@@ -215,6 +215,8 @@ export const SettingsView = z.object({
   maxImages: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
+  /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
+  theme: z.string(),
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),
@@ -358,6 +360,8 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     update: CredentialUpdate,
   }),
   z.object({type: z.literal('settings.removeCredential'), credentialId: Id}),
+  /** Restyles every window: `n8n`, or a user theme's folder name. A theme that's gone shows as n8n. */
+  z.object({type: z.literal('settings.setTheme'), theme: text(200)}),
 ]);
 export type SettingsRequest = z.infer<typeof SettingsRequest>;
 

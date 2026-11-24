@@ -2070,7 +2070,7 @@ export function App() {
               />
             </div>
 
-            {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
+            {/* The background shorthand also overrides any image layers a theme gives [data-chrome]. With the
           sidebar hidden the page is the whole card, so its left corners round too. */}
             <div
               data-chrome="main"

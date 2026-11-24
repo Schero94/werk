@@ -277,5 +277,7 @@ function describeSettings(
       return `Save a new API key for ${subject ?? 'this credential'}`;
     case 'settings.removeCredential':
       return `Remove the API key for ${subject ?? 'this credential'}`;
+    case 'settings.setTheme':
+      return `Switch the theme to ${subject ?? r.theme}`;
   }
 }

@@ -502,6 +502,10 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  /** Themes the user added: each folder in `~/.n8n-loop/themes` with a `theme.css`, by name. Read-only. */
+  themes: returns<UserTheme[]>()(none),
+  /** Shows the themes folder in Finder, making it with an example theme the first time. */
+  openThemes: returns()(none),
   /**
    * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
@@ -825,6 +829,17 @@ export interface Pushes {
   findEditor: FindEditorCommand;
   /** An update check started, found something, made progress, finished downloading or failed. */
   updateChanged: UpdateState;
+  /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
+  themesChanged: null;
+}
+
+/** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */
+export interface UserTheme {
+  /** The folder's name. */
+  id: string;
+  /** The folder's name, readable: `my-theme` is "My theme". */
+  name: string;
+  css: string;
 }
 
 /** Where a find-in-page search stands: the match picked out (1-based, 0 when none) and how many there are. */
