@@ -5,19 +5,11 @@ import {withTimeout} from '../../shared/signal.ts';
 import type {Catalog} from './catalog.ts';
 import {
   configFromCatalog,
+  DEFAULT_SMALL_MODELS,
   type ModelConfig,
   type ProviderOptions,
 } from './model-config.ts';
 import {withUsage} from './usage/meter.ts';
-
-/**
- * The cheap, fast model each provider titles threads with, and the memory model when none is picked in Settings.
- * Both reason, so they're called at their lowest effort (see `minimalReasoning`): none for Luna, low for Haiku 5.5.
- */
-const TITLE_MODELS: Record<string, string> = {
-  anthropic: 'claude-haiku-5-5',
-  openai: 'gpt-6-luna',
-};
 
 const MAX_TITLE_LENGTH = 60;
 
@@ -30,7 +22,9 @@ export function titleModelConfig(
   config: ModelConfig,
 ): ModelConfig {
   const smallId =
-    config.source === 'catalog' ? TITLE_MODELS[config.providerId] : undefined;
+    config.source === 'catalog'
+      ? DEFAULT_SMALL_MODELS[config.providerId]
+      : undefined;
 
   const small = smallId
     ? configFromCatalog(catalog, config.providerId, smallId)

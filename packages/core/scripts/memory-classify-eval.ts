@@ -3,8 +3,8 @@
  * disagrees. The classifier decides what becomes memory, so its prompt is worth checking against the model that runs
  * it whenever either changes; the unit tests replace the model and can't.
  *
- *   ANTHROPIC_API_KEY=... pnpm memory:eval              on claude-haiku-5-5, the default memory model
- *   OPENAI_API_KEY=...    pnpm memory:eval gpt-6-luna   on an OpenAI model
+ *   ANTHROPIC_API_KEY=... pnpm memory:eval              on Anthropic's default small model, which writes memory
+ *   OPENAI_API_KEY=...    pnpm memory:eval gpt-6-luna   on an OpenAI model (OpenAI's default small one without a name)
  *
  * The statements are modelled on what real threads produced: the ones a first version saved as the user's
  * preferences that were features they wanted built, or requests about one piece of work.
@@ -18,6 +18,7 @@ import {
   type MemoryAbout,
   type MemoryKind,
 } from '../src/intelligence/memory/classify.ts';
+import {DEFAULT_SMALL_MODELS} from '../src/intelligence/models/model-config.ts';
 
 interface Case extends ClassifyItem {
   /** Any of these kinds is right. */
@@ -165,7 +166,7 @@ if (useOpenAI ? !openaiKey : !anthropicKey) {
   process.exit(1);
 }
 
-const id = name ?? (useOpenAI ? 'gpt-6-luna' : 'claude-haiku-5-5');
+const id = name ?? DEFAULT_SMALL_MODELS[useOpenAI ? 'openai' : 'anthropic']!;
 const model = useOpenAI
   ? createOpenAI({apiKey: openaiKey})(id)
   : createAnthropic({apiKey: anthropicKey})(id);

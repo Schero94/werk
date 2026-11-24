@@ -6,6 +6,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {
   configFromCatalog,
   configFromCustom,
+  DEFAULT_SMALL_MODELS,
   generateThreadTitle,
   memoryLimits,
   minimalReasoning,
@@ -24,21 +25,29 @@ test("titles with the provider's small model, on the thread model's credential a
   };
 
   const title = titleModelConfig(catalog, thread);
-  assert.equal(title.modelId, 'gpt-6-luna');
+  assert.equal(title.modelId, DEFAULT_SMALL_MODELS.openai);
   assert.equal(title.credentialId, 'c1');
   assert.equal(title.baseURL, 'https://x.test');
   assert.equal(title.effort, 'none');
 });
 
-test('titles Anthropic threads with Haiku 5.5 at its lowest effort', () => {
+test("titles Anthropic threads with the provider's small model at its lowest effort", () => {
   const title = titleModelConfig(
     catalog,
     configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!,
   );
 
-  assert.equal(title.modelId, 'claude-haiku-5-5');
+  assert.equal(title.modelId, DEFAULT_SMALL_MODELS.anthropic);
   assert.equal(title.reasoning?.via, 'effort');
   assert.equal(title.effort, 'low');
+});
+
+test('every default small model is in the catalog', () => {
+  for (const [providerId, modelId] of Object.entries(DEFAULT_SMALL_MODELS))
+    assert.ok(
+      configFromCatalog(catalog, providerId, modelId),
+      `${providerId}/${modelId}`,
+    );
 });
 
 test('the default small models leave memory room to write and think', () => {
