@@ -290,13 +290,17 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       if (result.cost.estimated) usage.costEstimated = true;
     }
 
-    // Only the observations join the log; the reply's other sections don't count towards its size.
-    const tokens = Math.round(
-      textTokens(result.text, outputTokens, outputTokenDetails) *
-        notesShare(result.text),
-    );
+    const parsed = parseOutput(result.text);
 
-    return {...parseOutput(result.text), tokens};
+    // Only the observations join the log; the reply's other sections don't count towards its size.
+    const tokens = parsed.observations
+      ? Math.round(
+          textTokens(result.text, outputTokens, outputTokenDetails) *
+            notesShare(result.text),
+        )
+      : 0;
+
+    return {...parsed, tokens};
   };
 
   let reflected = false;
@@ -374,7 +378,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
     durable.push(...observed.durable);
 
-    if (!observed.observations)
+    if (!observed.observations && !memory)
       throw new Error('The Observer wrote no observations');
     const {durable: _, ...log} = observed;
 
@@ -576,13 +580,15 @@ function textTokens(
 /** The new observations after the old ones; the newest hints, or the previous ones where there are none. */
 function append(previous: Memory | undefined, observed: Memory): Memory {
   if (!previous) return observed;
-  const observations = `${previous.observations}\n\n${observed.observations}`;
+  const observations = observed.observations
+    ? `${previous.observations}\n\n${observed.observations}`
+    : previous.observations;
 
   return withHints(
     {
       ...observed,
       observations,
-      tokens: previous.tokens + observed.tokens,
+      tokens: previous.tokens + (observed.observations ? observed.tokens : 0),
       // A round of shortening under way goes on from where it got to: new observations only join its end.
       ...(previous.reflecting !== undefined && {
         reflecting: previous.reflecting,

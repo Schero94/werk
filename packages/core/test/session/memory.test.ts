@@ -756,6 +756,19 @@ test('Observer replies are split into observations, current task and suggested r
     observations: '* 🔴 a',
     durable: [],
   });
+
+  // Empty <observations> parses cleanly without falling back to the rest of the reply.
+  assert.deepEqual(
+    parseOutput(
+      '<observations></observations>\n<current-task>\nkeep going\n</current-task>\n<suggested-response>\nedit the file\n</suggested-response>',
+    ),
+    {
+      observations: '',
+      currentTask: 'keep going',
+      suggestedResponse: 'edit the file',
+      durable: [],
+    },
+  );
 });
 
 test("the files observations rely on come from each tool's own files hook, whatever the tool is called", () => {
@@ -1190,6 +1203,7 @@ test("a rewrite shorter in text is kept though its tokenizer counts more, and th
     result.observations,
     /^\* 🔴 first, shortly y+\n\n\* 🔴 second z+\n\n\* 🔴 fresh$/,
   );
+
   // At most the 20K it replaced, the second block's 20K and the new 100.
   assert.ok(result.tokens <= 40_100, `${result.tokens}`);
 });
@@ -1434,6 +1448,7 @@ test('a rewrite that takes too long, though still writing, fails, and the log is
     Array.from({length: 20}, () => 'x'),
     30,
   );
+
   let calls = 0;
   const memory = new MockLanguageModelV4({
     doStream: async options =>
@@ -1968,5 +1983,103 @@ test("a model resolved for one-shot requests isn't asked to cache them", () => {
   assert.equal(
     harness.providerOptions(config, {oneShot: true}).anthropic?.cacheControl,
     undefined,
+  );
+});
+
+test('empty <observations> from the Observer preserves the previous log, updates hints, and still fails when there is no prior log', async () => {
+  const previous = {
+    observations: '* 🔴 (10:00) Read code-node.ts and found the bug',
+    tokens: 120,
+    currentTask: '- Primary: inspect code-node.ts',
+    suggestedResponse: 'Read the rest of code-node.ts.',
+  };
+
+  const memory = memoryModel({
+    text: '<observations></observations>\n<current-task>\n- Primary: fix the bug in code-node.ts\n</current-task>\n<suggested-response>\nStop re-reading and apply the edit to code-node.ts.\n</suggested-response>',
+    tokens: 40,
+  });
+
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'continue'},
+    {role: 'assistant', content: 're-reading code-node.ts'},
+  ];
+
+  const result = await observe({
+    memory: {model: memory.model},
+    previous,
+    messages,
+  });
+
+  assert.equal(result.observations, previous.observations);
+  assert.equal(result.tokens, previous.tokens);
+  assert.equal(result.count, messages.length);
+  assert.equal(result.currentTask, '- Primary: fix the bug in code-node.ts');
+  assert.equal(
+    result.suggestedResponse,
+    'Stop re-reading and apply the edit to code-node.ts.',
+  );
+
+  // Without a previous log, empty observations still fails so the first observation is never blank.
+  const emptyFirst = memoryModel(
+    '<observations></observations>\n<current-task>\n- Primary: something\n</current-task>',
+  );
+
+  await assert.rejects(
+    observe({memory: {model: emptyFirst.model}, messages}),
+    /wrote no observations/,
+  );
+});
+
+test('empty <observations> in a session still advances covers and preserves the previous log', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+  const observer = memoryModel(
+    {
+      text: '<observations>\n* 🔴 (10:00) Read a.txt; it says alpha\n</observations>\n<current-task>\n- Primary: inspect a.txt\n</current-task>',
+      tokens: 25,
+    },
+    {
+      text: '<observations></observations>\n<current-task>\n- Primary: edit a.txt\n</current-task>\n<suggested-response>\nEdit a.txt instead of reading it again.\n</suggested-response>',
+      tokens: 30,
+    },
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      callsStep(['read_file', {path: 'a.txt'}, 'c1']),
+      textStep('Read it.'),
+      callsStep(['read_file', {path: 'a.txt'}, 'c2']),
+      textStep('Read it again.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: observer.model},
+      cacheTtlMs: -1,
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'read a.txt'});
+  await session.settled();
+  const first = latestObservation(session.history)?.observation;
+  assert.equal(first?.observations, '* 🔴 (10:00) Read a.txt; it says alpha');
+
+  await session.handle({type: 'session.message', text: 'read a.txt again'});
+  await session.settled();
+  const second = latestObservation(session.history)?.observation;
+  assert.equal(second?.covers, session.history.length);
+  assert.equal(second?.observations, first?.observations);
+  assert.equal(second?.tokens, first?.tokens);
+  assert.equal(second?.currentTask, '- Primary: edit a.txt');
+  assert.equal(
+    second?.suggestedResponse,
+    'Edit a.txt instead of reading it again.',
   );
 });
