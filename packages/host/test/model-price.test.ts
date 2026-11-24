@@ -135,7 +135,7 @@ test('calls on a custom model land in the ledger at its price then, and a price 
   t.after(() => setUsageMeter(undefined));
   const {env, store, id} = storeWithNeon();
   const ledger = new UsageLedger(env.dataDir);
-  setUsageMeter(ledger.meter(livePrice(catalog, store)));
+  setUsageMeter(ledger.meter(livePrice(() => catalog, store)));
 
   // The config a running thread holds: taken before any price was set.
   const held = store.model(id)!;
@@ -185,4 +185,15 @@ test('calls on a custom model land in the ledger at its price then, and a price 
   assert.equal(spend.unpriced, 1);
   // 1M input at $2 plus 100k output at $8.
   assert.equal(spend.cost, 2 + 0.8);
+});
+
+test('livePrice reads the refreshed catalog after launch rather than the initial snapshot', () => {
+  const {store} = storeWithNeon();
+  let current: typeof catalog = {};
+  const priceOf = livePrice(() => current, store);
+
+  assert.equal(priceOf(sonnet), null);
+
+  current = catalog;
+  assert.deepEqual(priceOf(sonnet), first!.cost);
 });
