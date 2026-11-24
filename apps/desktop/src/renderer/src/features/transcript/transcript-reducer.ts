@@ -864,7 +864,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           kind: 'notice',
           id: localId(),
           tone: 'info',
-          text: 'Stopped after reaching the step limit. Send a message to continue.',
+          text:
+            e.error ??
+            'Stopped after reaching the step limit. Send a message to continue.',
         });
       }
 

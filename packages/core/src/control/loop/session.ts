@@ -91,6 +91,7 @@ import {
 } from './history.ts';
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
+import {ReadLoopGuard} from './read-loop-guard.ts';
 import type {SessionOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
@@ -687,6 +688,14 @@ export class Session {
 
       /** The last step came back empty and was made again. */
       let retriedEmpty = false;
+      const readLoop =
+        this.opts.readLoopGuard === false
+          ? undefined
+          : new ReadLoopGuard(
+              typeof this.opts.readLoopGuard === 'object'
+                ? this.opts.readLoopGuard
+                : undefined,
+            );
 
       for (let step = 0; step < this.opts.maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
@@ -755,9 +764,13 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
+        const stepCalls = calls.map(c => ({tool: c.toolName, input: c.input}));
         const {notes, told, recalled} = await this.collectNotes('step', step, {
-          calls: calls.map(c => ({tool: c.toolName, input: c.input})),
+          calls: stepCalls,
         });
+
+        const loopAction = readLoop?.record(stepCalls);
+        if (loopAction?.kind === 'warn') notes.push(loopAction.message);
 
         if (recalled.length)
           this.emit({
@@ -774,7 +787,13 @@ export class Session {
 
         this.messages.push(notes.length ? withTold(results, told) : results);
         this.checkpoint();
-        await this.takeSteers();
+        const steered = await this.takeSteers();
+
+        if (steered) {
+          readLoop?.reset();
+        } else if (loopAction?.kind === 'stop') {
+          return finish('step-limit', loopAction.reason);
+        }
       }
 
       return finish('step-limit');
