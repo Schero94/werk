@@ -50,6 +50,18 @@ export const McpServerState = z.enum([
 ]);
 export type McpServerState = z.infer<typeof McpServerState>;
 
+/**
+ * A service whose servers sign in with an OAuth client n8n made for its colleagues, rather than registering n8n Loop
+ * with the server. The client comes from the n8n sign-in file the user imports once.
+ */
+export const McpSignInClient = z.enum(['google', 'slack']);
+export type McpSignInClient = z.infer<typeof McpSignInClient>;
+
+/** Who colleagues ask for the n8n sign-in file; `url`, when set, opens a chat with them. */
+export const MCP_SIGN_IN_FILE_CONTACT: {label: string; url?: string} = {
+  label: 'Ask @riqwan on Slack',
+};
+
 export const McpServerStatus = z.object({
   name: McpServerName,
   /** The config as written, before `${NAME}` values are filled in. */
@@ -64,6 +76,8 @@ export const McpServerStatus = z.object({
   error: z.string().optional(),
   /** `${NAME}` values the config needs that no saved secret or environment variable provides. */
   missingSecrets: z.array(z.string()).optional(),
+  /** Signs in with this client from the n8n sign-in file; see `McpView.clients` for whether it was imported. */
+  client: McpSignInClient.optional(),
   tools: z.array(
     z.object({name: z.string(), description: z.string().optional()}),
   ),
@@ -80,6 +94,8 @@ export const McpView = z.object({
   globalFile: z.string(),
   /** Whether secrets can be saved on this host; otherwise they come from environment variables. */
   canSaveSecrets: z.boolean(),
+  /** The clients imported from the n8n sign-in file; their secrets stay on the host. */
+  clients: z.array(McpSignInClient).default([]),
 });
 export type McpView = z.infer<typeof McpView>;
 
@@ -115,17 +131,26 @@ export const McpRequest = z.discriminatedUnion('type', [
     name: McpSecretName,
     value: z.string().max(10_000).nullable(),
   }),
+  /** Imports the n8n sign-in file: its contents, as the user chose it. */
+  z.object({
+    type: z.literal('mcp.importClients'),
+    file: z.string().max(100_000),
+  }),
 ]);
 export type McpRequest = z.infer<typeof McpRequest>;
 
 /** A request about one configured server. */
 export type McpServerRequest = Exclude<
   McpRequest,
-  {type: 'mcp.list' | 'mcp.setSecret'}
+  {type: 'mcp.list' | 'mcp.setSecret' | 'mcp.importClients'}
 >;
 
 export function isMcpServerRequest(r: McpRequest): r is McpServerRequest {
-  return r.type !== 'mcp.list' && r.type !== 'mcp.setSecret';
+  return (
+    r.type !== 'mcp.list' &&
+    r.type !== 'mcp.setSecret' &&
+    r.type !== 'mcp.importClients'
+  );
 }
 
 /** A `${NAME}` value a catalog entry's config needs, and where the user gets it. */
@@ -158,6 +183,8 @@ export const McpCatalogInfo = z.object({
   source: z.enum(['curated', 'registry']),
   auth: McpCatalogAuth,
   secrets: z.array(McpCatalogSecret),
+  /** Signs in with this client from the n8n sign-in file instead of registering n8n Loop with the server. */
+  client: McpSignInClient.optional(),
 });
 export type McpCatalogInfo = z.infer<typeof McpCatalogInfo>;
 
@@ -199,7 +226,7 @@ export type McpCatalog = z.infer<typeof McpCatalog>;
 
 /** The parts of an entry a proposal carries. */
 export function mcpCatalogInfo(e: McpCatalogInfo): McpCatalogInfo {
-  const {id, name, description, homepage, source, auth, secrets} = e;
+  const {id, name, description, homepage, source, auth, secrets, client} = e;
 
   return {
     id,
@@ -209,6 +236,7 @@ export function mcpCatalogInfo(e: McpCatalogInfo): McpCatalogInfo {
     source,
     auth,
     secrets,
+    ...(client ? {client} : {}),
   };
 }
 

@@ -311,16 +311,34 @@ test('when the registry fails or is slow, the curated entries are still there', 
   slow.release();
 });
 
-test("searching for Slack finds Slack's own server first, with a user token", () => {
+test("searching for Slack finds Slack's own server first, signing in with n8n's Slack app", () => {
   const [first] = new McpCatalogSource().list({query: 'slack'}).entries;
 
   assert.equal(first?.id, 'slack');
   assert.equal(first?.source, 'curated');
   assert.equal(first?.config.url, 'https://mcp.slack.com/mcp');
-  assert.deepEqual(
-    first?.secrets.map(s => s.name),
-    ['SLACK_USER_TOKEN'],
-  );
+  assert.equal(first?.auth, 'oauth');
+  assert.equal(first?.client, 'slack');
+});
+
+test("Google's own Gmail, Drive, Calendar, Docs and Sheets servers sign in with n8n's Google client", () => {
+  const source = new McpCatalogSource();
+
+  for (const [query, id] of [
+    ['gmail', 'gmail'],
+    ['drive', 'google-drive'],
+    ['calendar', 'google-calendar'],
+    ['google docs', 'google-docs'],
+    ['spreadsheets', 'google-sheets'],
+  ]) {
+    const [first] = source.list({query}).entries;
+    assert.equal(first?.id, id);
+    assert.equal(first?.client, 'google');
+    assert.match(
+      first?.config.url ?? '',
+      /^https:\/\/\w+mcp\.googleapis\.com\/mcp\/v1$/,
+    );
+  }
 });
 
 test('a url query returns the logo for a server added by hand, once one is found', () => {

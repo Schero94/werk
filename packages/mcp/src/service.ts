@@ -19,6 +19,13 @@ import {
   type McpCatalogOptions,
   McpCatalogSource,
 } from './catalog.ts';
+import {
+  clientAuthKey,
+  importedClients,
+  importSignInFile,
+  presetClient,
+  signInClientFor,
+} from './clients.ts';
 import {FileMcpConfig, type McpConfigStore} from './config-store.ts';
 import {
   expandConfig,
@@ -187,6 +194,7 @@ export class McpService {
       problems: file.error ? [{file: file.file, error: file.error}] : [],
       globalFile: this.globalFile,
       canSaveSecrets: Boolean(this.secrets.set),
+      clients: importedClients(this.auth),
     };
   }
 
@@ -263,8 +271,22 @@ export class McpService {
 
       case 'mcp.signOut': {
         const url = this.planFor(req.name).launch?.config.url;
-        if (url) this.auth.set(authKey(url), null);
+
+        if (url) {
+          this.auth.set(signInKey(url), null);
+          await this.closeSharing(url);
+        }
+
         await this.manager.close(this.key(req.name));
+        break;
+      }
+
+      case 'mcp.importClients': {
+        importSignInFile(this.auth, req.file);
+        // Servers that failed for want of the client, or signed in with an old one, start over.
+        for (const p of this.plan(this.file()))
+          if (p.launch?.config.url && signInClientFor(p.launch.config.url))
+            await this.manager.close(p.key);
         break;
       }
 
@@ -448,16 +470,23 @@ export class McpService {
     this.onChange();
 
     try {
+      const client = signInClientFor(url);
+      const preset = client ? presetClient(this.auth, client) : undefined;
+      if (client && !preset)
+        throw new Error(
+          `Import the n8n sign-in file first: ${name} signs in with n8n's own ${client === 'google' ? 'Google' : 'Slack'} app.`,
+        );
       const redirect = await this.callback.url();
       const provider = new OAuthProvider(
         this.auth,
-        authKey(url),
+        signInKey(url),
         redirect,
         authorizationUrl => {
           state.url = authorizationUrl.toString();
           this.openUrl?.(state.url);
           this.onChange();
         },
+        preset,
       );
 
       if ((await auth(provider, {serverUrl: url})) === 'REDIRECT') {
@@ -485,8 +514,20 @@ export class McpService {
     }
 
     await this.manager.close(plan.key);
+    // The other servers sharing this sign-in connect with it too.
+    await this.closeSharing(url);
     await this.sync(true);
     await this.manager.get(plan.key)?.ready;
+  }
+
+  /** Closes the connections of every server signing in under the same key as `url`, so they pick up the change. */
+  private async closeSharing(url: string): Promise<void> {
+    const key = signInKey(url);
+
+    for (const p of this.plan(this.file())) {
+      const other = p.launch?.config.url;
+      if (other && signInKey(other) === key) await this.manager.close(p.key);
+    }
   }
 
   close(): Promise<void> {
@@ -508,11 +549,14 @@ export class McpService {
   private authProviderFor(launch: Launch): OAuthProvider | undefined {
     const url = launch.config.url;
     if (!url) return undefined;
-    const key = authKey(url);
+    const key = signInKey(url);
     const redirect = savedRedirect(this.auth, key);
+    const client = signInClientFor(url);
+    const preset = client ? presetClient(this.auth, client) : undefined;
+    if (client && !preset) return undefined;
 
     return redirect && isSignedIn(this.auth, key)
-      ? new OAuthProvider(this.auth, key, redirect)
+      ? new OAuthProvider(this.auth, key, redirect, undefined, preset)
       : undefined;
   }
 
@@ -527,7 +571,11 @@ export class McpService {
   ): Promise<Plan[]> {
     const plans = this.plan(this.file());
     const wanted = new Map(
-      plans.flatMap(p => (p.launch ? [[p.key, p.launchHash] as const] : [])),
+      plans.flatMap(p =>
+        p.launch && !this.waitsForSignIn(p.launch)
+          ? [[p.key, p.launchHash] as const]
+          : [],
+      ),
     );
 
     await Promise.all(
@@ -541,6 +589,7 @@ export class McpService {
       for (const p of plans) {
         if (!p.launch) continue;
         if (only && !only.includes(p.server.name)) continue;
+        if (this.waitsForSignIn(p.launch)) continue;
         if (retry && this.manager.get(p.key)?.state === 'error')
           await this.manager.close(p.key);
         this.manager.connect(
@@ -554,6 +603,21 @@ export class McpService {
     }
 
     return plans;
+  }
+
+  /**
+   * Servers signing in with a client from the n8n sign-in file don't connect until the user signs in: Google's list
+   * their tools to anyone and only refuse the calls, so connecting first would look like it worked.
+   */
+  private waitsForSignIn(launch: Launch): boolean {
+    const url = launch.config.url;
+
+    return Boolean(
+      url &&
+      signInClientFor(url) &&
+      !isSignedIn(this.auth, signInKey(url)) &&
+      wantsSignIn(this.auth, launch.config),
+    );
   }
 
   private file(): McpFile {
@@ -607,7 +671,12 @@ export class McpService {
 
   private status(p: Plan): McpServerStatus {
     const {server} = p;
+    const client = server.config.url
+      ? signInClientFor(server.config.url)
+      : undefined;
+
     const base = {
+      ...(client ? {client} : {}),
       name: server.name,
       config: server.config,
       icon:
@@ -631,13 +700,13 @@ export class McpService {
     }
 
     const url = p.launch.config.url;
-    base.signedIn = url ? isSignedIn(this.auth, authKey(url)) : false;
+    base.signedIn = url ? isSignedIn(this.auth, signInKey(url)) : false;
     const signIn = this.signIns.get(p.key);
     if (signIn?.pending)
       return {...base, state: 'authorizing', authorizationUrl: signIn.url};
     const conn = this.manager.get(p.key);
     if (url && conn?.state === 'needs-auth')
-      markNeedsSignIn(this.auth, authKey(url));
+      markNeedsSignIn(this.auth, signInKey(url));
     if (!conn || conn.hash !== p.launchHash)
       return {
         ...base,
@@ -648,10 +717,16 @@ export class McpService {
             : 'idle',
       };
 
+    // A server signing in with n8n's client is only usable signed in, whatever its connection says.
+    const state =
+      client && !base.signedIn && conn.state === 'connected'
+        ? 'needs-auth'
+        : conn.state;
+
     return {
       ...base,
-      state: conn.state,
-      error: conn.state === 'needs-auth' ? signIn?.error : conn.error,
+      state,
+      error: state === 'needs-auth' ? signIn?.error : conn.error,
       tools: conn.tools.map(t => ({name: t.name, description: t.description})),
     };
   }
@@ -661,10 +736,20 @@ export class McpService {
   }
 }
 
+/**
+ * Where a server's sign-in is kept: by its URL, or shared by every server signing in with the same client from the n8n
+ * sign-in file, so signing in to Gmail signs in to Drive and Calendar too.
+ */
+function signInKey(url: string): string {
+  const client = signInClientFor(url);
+
+  return client ? clientAuthKey(client) : authKey(url);
+}
+
 /** Curated servers that sign in with OAuth, by the URL their sign-in is saved under. */
 const OAUTH_SERVERS = new Set(
   CURATED.flatMap(e =>
-    e.auth === 'oauth' && e.config.url ? [authKey(e.config.url)] : [],
+    e.auth === 'oauth' && e.config.url ? [signInKey(e.config.url)] : [],
   ),
 );
 
@@ -682,7 +767,7 @@ function wantsSignIn(
   );
 
   if (hasToken) return false;
-  const key = authKey(config.url);
+  const key = signInKey(config.url);
 
   return OAUTH_SERVERS.has(key) || needsSignIn(auth, key);
 }

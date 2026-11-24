@@ -261,6 +261,57 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
   }
 });
 
+test('a server that lists its tools to anyone but refuses the calls asks for a sign-in', async () => {
+  // Like Google's servers: initialize and tools/list work without a token, tools/call answers 401.
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {id?: number; method?: string};
+      if (msg.id === undefined) return res.writeHead(202).end();
+      if (msg.method === 'tools/call')
+        return res
+          .writeHead(401, {'content-type': 'application/json'})
+          .end(JSON.stringify({error: 'missing credential'}));
+      const result =
+        msg.method === 'initialize'
+          ? {
+              protocolVersion: '2025-06-18',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'g', version: '1'},
+            }
+          : {tools: [{name: 'list_labels', inputSchema: {type: 'object'}}]};
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {mail: {url}}});
+    const [conn] = await service.connections();
+    assert.equal(service.server('mail')?.state, 'connected');
+
+    const result = await callTool(
+      conn!,
+      'list_labels',
+      {},
+      new AbortController().signal,
+    );
+
+    assert.equal(result.ok, false);
+    assert.match(result.output ?? '', /needs a sign-in/);
+    assert.equal(service.server('mail')?.state, 'needs-auth');
+  } finally {
+    http.close();
+  }
+});
+
 test("the sign-in callback only accepts the sign-in it's waiting for", async () => {
   const callback = new OAuthCallbackServer();
   const redirect = await callback.url();

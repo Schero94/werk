@@ -16,6 +16,7 @@ import {Input} from '@/components/ui/input';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow} from './server-row';
 import {serverRowActions} from './server-status';
+import {signInFileOf} from './sign-in-clients';
 import {useMcpView} from './use-mcp-view';
 
 /** The MCP servers every project uses, and the secrets their configs refer to. */
@@ -98,6 +99,7 @@ export function McpPanel() {
           onClose={() => setDialog(null)}
           onSave={entries => save(entries, dialog.server?.name)}
           secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}
+          signInFile={signInFileOf(view, send)}
           taken={servers.map(s => s.name)}
         />
       )}
