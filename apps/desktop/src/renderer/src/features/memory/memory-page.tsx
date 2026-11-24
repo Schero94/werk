@@ -43,7 +43,7 @@ import {
   XIcon,
 } from '@/components/icons';
 import {Page, PageBody} from '@/components/page';
-import {Pager, usePage} from '@/components/pager';
+import {Pager} from '@/components/pager';
 import {
   SettingsCard,
   SettingsCount,
@@ -65,6 +65,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {usePage} from '@/components/use-page';
 import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -225,27 +226,6 @@ export function MemoryPage({
           )}
         </PageBody>
       </Page>
-    </ThreadsContext.Provider>
-  );
-}
-
-/**
- * The suggestions waiting for the user, on their own: what the app's Inbox shows for memory. Nothing when none wait.
- */
-export function MemorySuggestions({
-  data,
-  threads,
-  onOpenThread,
-}: {
-  data: MemoryData;
-  threads: readonly ThreadSummary[];
-  onOpenThread: (threadId: string) => void;
-}): ReactNode {
-  const lookup = useThreadLookup(threads, data.projects, onOpenThread);
-
-  return (
-    <ThreadsContext.Provider value={lookup}>
-      <PendingList data={data} />
     </ThreadsContext.Provider>
   );
 }
@@ -1535,7 +1515,7 @@ function ThreadView({
                       <CheckIcon size={12} /> Kept
                     </button>
                   ) : (
-                    // Quiet until the row is hovered or focused, over its right edge, like the inbox rows.
+                    // Quiet until the row is hovered or focused, over its right edge.
                     <div className="absolute top-3 -right-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100">
                       <Button
                         size="xs"

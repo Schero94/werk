@@ -12,7 +12,7 @@ a snapshot, then write their file.
 | home            | mapped  | [sidebar-threads.md](sidebar-threads.md) (new thread, recent threads)      |
 | worktrees       | mapped  | [worktrees.md](worktrees.md)                                               |
 | changes         | mapped  | [changes-and-commit.md](changes-and-commit.md)                             |
-| automations     | mapped  | [automations-and-inbox.md](automations-and-inbox.md)                       |
+| bots            | mapped  | [bots.md](bots.md) (took Automations' place; its pages live in `hub/`)     |
 | artifacts       | not yet |                                                                            |
 | browser         | not yet |                                                                            |
 | command-palette | not yet | opens with `press Meta+K`, textbox "Search commands and projects…"         |
@@ -33,6 +33,5 @@ a snapshot, then write their file.
 ## Missing or ambiguous labels (for phase 4)
 
 - The inline rename field on a thread row has no name; it can only be typed into while focused.
-- The automation form's two switches have no name (`switch (checked)`).
 - A thread's title shows both as a tab and a sidebar row with the same name; refs are needed to tell them apart.
 - `New thread` exists both as a collapsed menu button and the sidebar button.

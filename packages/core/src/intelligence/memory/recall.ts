@@ -510,37 +510,45 @@ const PASSIVE = new Set(
  * out: a path shares its folder names with every entry that mentions a file, which says nothing about the moment.
  */
 function commandActions(command: string): string {
-  return command
-    .replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?(\n\2\b|$)/g, ' ')
-    .replace(/(["'`])(?:\\.|(?!\1)[\s\S])*\1/g, ' ')
-    .split(/&&|\|\||[;|\n]/)
-    .flatMap(part => {
-      // Variables set for the command come before the program.
-      const tokens = part
-        .trim()
-        .split(/\s+/)
-        .filter(t => t && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t));
-
-      const program = tokens[0]?.split('/').at(-1);
-      if (
-        !program ||
-        PASSIVE.has(program) ||
-        !/^[a-z][a-z0-9._-]*$/.test(program)
+  return (
+    command
+      .replace(/<<-?\s*(['"]?)(\w+)\1[\s\S]*?(\n\2\b|$)/g, ' ')
+      // Each character has one way to match: with `\\.|[\s\S]` a backslash could be read two ways, and a quote left
+      // open (the command is cut at 600 characters) made the engine try every split, hanging the process for good.
+      // Single quotes take no escapes in a shell; a quote still open runs to the end of the cut.
+      .replace(
+        /"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|'[^']*'|["'`][\s\S]*$/g,
+        ' ',
       )
-        return [];
-      const action = [program];
+      .split(/&&|\|\||[;|\n]/)
+      .flatMap(part => {
+        // Variables set for the command come before the program.
+        const tokens = part
+          .trim()
+          .split(/\s+/)
+          .filter(t => t && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t));
 
-      for (const t of tokens.slice(1)) {
-        if (action.length >= 3) break;
-        if (t.startsWith('-')) continue;
-        // The first path, number or expansion is where what it does ends and what it does it to begins.
-        if (!/^[a-z][a-z0-9:_-]*$/i.test(t)) break;
-        action.push(t);
-      }
+        const program = tokens[0]?.split('/').at(-1);
+        if (
+          !program ||
+          PASSIVE.has(program) ||
+          !/^[a-z][a-z0-9._-]*$/.test(program)
+        )
+          return [];
+        const action = [program];
 
-      return [action.join(' ')];
-    })
-    .join('\n');
+        for (const t of tokens.slice(1)) {
+          if (action.length >= 3) break;
+          if (t.startsWith('-')) continue;
+          // The first path, number or expansion is where what it does ends and what it does it to begins.
+          if (!/^[a-z][a-z0-9:_-]*$/i.test(t)) break;
+          action.push(t);
+        }
+
+        return [action.join(' ')];
+      })
+      .join('\n')
+  );
 }
 
 /**

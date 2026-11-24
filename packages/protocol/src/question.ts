@@ -6,6 +6,7 @@ export const ASK_USER = 'ask_user';
 export const MAX_QUESTIONS = 6;
 export const MAX_OPTIONS = 8;
 export const MAX_ANSWER_CHARS = 10_000;
+export const MAX_DETAILS_CHARS = 4000;
 
 const Label = z.string().trim().min(1).max(200);
 
@@ -35,7 +36,17 @@ export const Question = z
       .trim()
       .min(1)
       .max(1000)
-      .describe("The question, as you'd ask it in one or two sentences."),
+      .describe(
+        'The question itself, in one short sentence. Steps, links, values to copy and other context go in details.',
+      ),
+    details: z
+      .string()
+      .trim()
+      .max(MAX_DETAILS_CHARS)
+      .optional()
+      .describe(
+        'Markdown shown under the question: what the user needs to answer it or do first, e.g. numbered steps, links, and URLs, paths or credentials in `code`.',
+      ),
     options: z
       .array(QuestionOption)
       .min(2)

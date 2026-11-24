@@ -8,6 +8,7 @@ import {
 import {
   decideExec,
   decideOutsideSandbox,
+  execRefusal,
 } from '../../policy/approval-policy.ts';
 import {toolFromDef} from './define-tool.ts';
 
@@ -119,15 +120,18 @@ export const runCommand = toolFromDef({
       };
     }
 
+    const decision = decideExec(policy, command);
+
     return {
-      decision: decideExec(policy, command),
+      decision,
       action: {kind: 'exec', command},
+      ...(decision === 'deny' && {refusal: execRefusal(command)}),
     };
   },
   paths: ({cwd}) => (cwd ? [cwd] : []),
   async run(
     {command, cwd, timeout_ms, outside_sandbox, background},
-    {sandbox, signal, onOutput, callId, jobs},
+    {sandbox, signal, onOutput, callId, jobs, steered},
   ) {
     const unsandboxed = Boolean(outside_sandbox && sandbox.canEscalate);
     const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
@@ -141,11 +145,17 @@ export const runCommand = toolFromDef({
         onOutput,
       });
 
-      const limit = background
-        ? START_GRACE_MS
-        : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
+      // A message the agent hasn't read yet shouldn't wait behind a long command: one that doesn't end at once moves
+      // to the background, like at its timeout, so the agent reads the message now.
+      const unread = !background && Boolean(steered?.());
+      const limit =
+        background || unread
+          ? START_GRACE_MS
+          : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
 
-      const ended = await raceJob(job, limit, signal);
+      // The user steering while it runs wakes the wait, as it does command_output's.
+      const ended = await job.wait(limit, signal, {quiet: false});
+      const woken = !background && (unread || ended === 'woken');
 
       if (ended === 'aborted') {
         // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
@@ -165,7 +175,9 @@ export const runCommand = toolFromDef({
         const so = job.read();
         const why = background
           ? `Started as job ${job.id}.`
-          : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
+          : woken
+            ? `The user sent a message while it ran, so it keeps running as job ${job.id}; read the message before waiting on it.`
+            : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
 
         return {
           ok: true,
@@ -241,33 +253,6 @@ export const runCommand = toolFromDef({
     };
   },
 });
-
-/** Waits for a job to end, at most `ms`, or until `signal` aborts. */
-async function raceJob(
-  job: Job,
-  ms: number,
-  signal: AbortSignal,
-): Promise<'ended' | 'timeout' | 'aborted'> {
-  if (signal.aborted) return 'aborted';
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-
-  try {
-    return await Promise.race([
-      job.done.then(() => 'ended' as const),
-      new Promise<'timeout'>(resolve => {
-        timer = setTimeout(() => resolve('timeout'), ms);
-      }),
-      new Promise<'aborted'>(resolve => {
-        onAbort = () => resolve('aborted');
-        signal.addEventListener('abort', onAbort, {once: true});
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    if (onAbort) signal.removeEventListener('abort', onAbort);
-  }
-}
 
 /** A command's output as the model gets it: whole when it's small, else its ends and the path of the rest. */
 function shownOutput(

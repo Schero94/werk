@@ -33,6 +33,11 @@ for (const f of [
   'workspace.json',
   'models-catalog.json',
   'threads',
+  // The usage ledger: without it every launch imports all threads' usage again, a one-time cost real launches don't pay.
+  'usage',
+  // Saved keys and the renderer's UI state: without them the app opens on its first-run screen.
+  'auth.json',
+  'Local Storage',
 ]) {
   const src = path.join(realData, f);
   const dest = path.join(tmp, f);
@@ -41,7 +46,19 @@ for (const f of [
     fs.cpSync(src, dest, {recursive: true, preserveTimestamps: true});
 }
 
+// The app moves userData to the real "n8n Loop" folder unless it was given --user-data-dir (src/main/index.ts),
+// so setPath alone would run the benchmark against real data. The switch makes it keep the copy.
+app.commandLine.appendSwitch('user-data-dir', tmp);
 app.setPath('userData', tmp);
+app.once('ready', () => {
+  if (app.getPath('userData') !== tmp) {
+    console.error(
+      `[bench] refusing to run: userData is ${app.getPath('userData')}, not the copy in ${tmp}`,
+    );
+
+    app.exit(1);
+  }
+});
 
 // BENCH_PROFILE=1: sample the main process's allocations from launch until idle, and report the biggest allocators.
 const inspector = require('node:inspector');

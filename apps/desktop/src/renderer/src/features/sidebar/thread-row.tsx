@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {canExport, openExport} from '@/features/thread-bundle';
+import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -26,6 +27,7 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
+import {hasMark, NEED_DOT} from './thread-needs';
 
 /**
  * A thread in the sidebar. `depth` indents it under a group header. Memoized on the thread object (kept stable across
@@ -57,6 +59,11 @@ function ThreadRowInner({
   const startEditing = () => {
     setTitle(thread.title);
     setEditing(true);
+  };
+
+  const open = () => {
+    openRef.current?.();
+    void host.openThread(thread.id);
   };
 
   const commit = () => {
@@ -94,11 +101,11 @@ function ThreadRowInner({
         ) : (
           <>
             <SidebarRowMain
-              className={depth ? 'pl-2' : 'pl-[11px]'}
-              onClick={() => {
-                openRef.current?.();
-                void host.openThread(thread.id);
-              }}
+              className={cn(
+                depth ? 'pl-2' : 'pl-[11px]',
+                hasMark(thread) && 'pr-1',
+              )}
+              onClick={open}
               onDoubleClick={startEditing}
               title={[
                 thread.title,
@@ -121,9 +128,8 @@ function ThreadRowInner({
               >
                 {thread.title}
               </SidebarLabel>
-              <ThreadStatusMark thread={thread} />
             </SidebarRowMain>
-            <SidebarRowActions>
+            <SidebarRowActions inline>
               {canExport() && (
                 <DropdownMenu>
                   <DropdownMenuTrigger
@@ -149,13 +155,24 @@ function ThreadRowInner({
                 </DropdownMenu>
               )}
               <SidebarAction
-                onClick={() => void host.archiveThreads([thread.id], true)}
+                onClick={() => void archiveThreads([thread.id])}
                 title="Archive"
                 aria-label="Archive thread"
               >
                 <ArchiveIcon size={12} />
               </SidebarAction>
             </SidebarRowActions>
+            {/* After the actions, so the status mark stays in view on hover; a click on it opens the thread. Its 16px
+                column lines it up with the project and place rows' dots, 4px from the actions like theirs. */}
+            {hasMark(thread) && (
+              <span
+                role="presentation"
+                className="flex h-full w-6 shrink-0 cursor-pointer items-center justify-center pr-2"
+                onClick={open}
+              >
+                <ThreadStatusMark thread={thread} />
+              </span>
+            )}
           </>
         )}
       </SidebarRow>
@@ -163,13 +180,14 @@ function ThreadRowInner({
   );
 }
 
+/** What a thread is doing or needs from you, as a spinner or haloed dot with a title saying so; nothing once settled. */
 export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')
     return (
       <span
-        className="size-1.5 shrink-0 rounded-full bg-attention shadow-[0_0_0_2px_var(--color-attention-ring)]"
+        className={cn('shrink-0', NEED_DOT.waiting)}
         title="Needs approval"
       />
     );
@@ -185,7 +203,7 @@ export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
   if (thread.unread)
     return (
       <span
-        className="size-1.5 shrink-0 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]"
+        className={cn('shrink-0', NEED_DOT.unread)}
         title="Done, not read yet"
       />
     );

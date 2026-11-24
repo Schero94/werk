@@ -1,58 +1,69 @@
+import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   Placement,
   Project,
   ThreadSummary,
   Workspace,
+  WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useState} from 'react';
 
-import {SpinnerIcon} from '@/components/icons';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
-import type {ProjectTabId} from '@/features/projects';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
-import {
-  setShownPlaces,
-  setSwitchable,
-  toggleFolded,
-  useFolded,
-  useMachineSide,
-} from './machine-side';
+import {setSwitchable, useMachineSide} from './machine-side';
 import {NewWorktreeDialog} from './new-worktree-dialog';
+import {registerNewWorktree} from './new-worktree-request';
 import {
   CloudSetupPlace,
+  type Creating,
   type PlaceShared,
   PlaceTree,
-  ThreadList,
+  type Removing,
 } from './place-tree';
+import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
+/** What a place's row says while a blocked change runs again with the go-ahead. */
+const AGAIN_TEXT = {
+  merge: 'Merging…',
+  update: 'Updating…',
+  rebase: 'Rebasing…',
+} as const;
+
+let turns = 0;
+/** The order worktrees were asked to be made or removed in, which is the order the host gets to them. */
+const nextTurn = () => ++turns;
+
 /**
- * A project's threads. A thread belongs to a place: Local, the project's own folders, or one of its worktrees. For a
- * git project each place gets a row with the branch it has checked out and how it stands, its threads under it.
+ * A git project's places. A thread belongs to a place: Local, the project's own folders, or one of its worktrees; each
+ * gets a row with the branch it has checked out and how it stands, and its threads listed under it, newest first. A
+ * place folds into its row, which then counts its threads and shows what they need. A project without git has no
+ * places: its column lists its threads on their own.
  */
 export function ProjectThreads({
   project,
   workspace,
   open,
-  onEditProject,
+  local,
   onOpenThread,
   onOpenConflicts,
-  onOpenTerminal,
   onOpenCloudSettings,
 }: {
   project: Project;
   workspace: Workspace;
   open: boolean;
-  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  /** Local's git state and a way to read it again, read by the project's row so it knows whether there's git. */
+  local: readonly [WorktreeStatus | null, () => Promise<void>];
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
-  /** Goes to a place and brings a terminal tab there to the front. */
-  onOpenTerminal?: (place: Place) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
   onOpenCloudSettings?: () => void;
 }): ReactNode {
@@ -66,37 +77,19 @@ export function ProjectThreads({
         })
     : undefined;
 
-  /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
-  const openTerminal = onOpenTerminal
-    ? (worktreeId: string | null) => () =>
-        onOpenTerminal({projectId: project.id, worktreeId})
-    : undefined;
-
   const active = workspace.activeProjectId === project.id;
-  // Automation runs live in the Inbox and on their automation's page; a fork of one is a thread of its own and shows.
-  const threads = workspace.threads.filter(
-    t => t.projectId === project.id && !t.archivedAt && !t.automationId,
-  );
+  const threads = sidebarThreads(workspace, project.id);
 
-  const drafting = active && workspace.activeThreadId === null;
-  const draftWorktree = workspace.activeWorktreeId;
-  const draftingCloud = workspace.activePlacement === 'cloud';
+  // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
+  // row is the lit one, so no place is.
+  const activePlace =
+    active && workspace.activeThreadId === null
+      ? (workspace.activeWorktreeId ??
+        (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
+      : null;
 
-  // Anything that changes a place's state: a turn finishing, a worktree added or removed. Running threads only count
-  // once they settle, so a burst of agents starting doesn't ask git again for every one of them.
-  const signature = [
-    project.worktrees.map(w => w.id).join(),
-    ...threads
-      .filter(t => t.status !== 'running')
-      .map(t => `${t.id}${t.status}${t.updatedAt}`),
-  ].join('|');
-
-  const [localStatus, reloadLocal] = useWorktreeStatus(
-    project.id,
-    open,
-    signature,
-    'local',
-  );
+  const signature = placesSignature(project, threads);
+  const [localStatus, reloadLocal] = local;
 
   // Cloud's state is read from the project's machine, so only once Cloud is set up.
   const [cloudStatus, reloadCloud] = useWorktreeStatus(
@@ -107,17 +100,23 @@ export function ProjectThreads({
   );
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
-  const {busy, setBusy, notice, setNotice, run, reload} = git;
+  const {busy, notice, setNotice, run, reload} = git;
   /** The machine a new worktree is being named for, or null. */
   const [naming, setNaming] = useState<Placement | null>(null);
+  /** The dialog was opened from outside the sidebar (the palette): a new thread opens in the worktree it makes. */
+  const [goAfter, setGoAfter] = useState(false);
   const [editingSecrets, setEditingSecrets] = useState(false);
   const [openingPreview, setOpeningPreview] = useState(false);
   /** The worktree whose name is being edited in place. */
   const [renaming, setRenaming] = useState<string | null>(null);
-  /** The worktree being removed: its row says so until it's gone (or the removal failed). */
-  const [removing, setRemoving] = useState<string | null>(null);
+  /** The worktrees being removed: each row says so until it's gone (or the removal failed). */
+  const [removing, setRemoving] = useState<Removing[]>([]);
+  /** The worktrees being made: a row each says so where it will appear, until it does (or making it failed). */
+  const [creating, setCreating] = useState<Creating[]>([]);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
+  // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
+  const cloudOn = useFeatureFlag('cloud');
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
   const activeSide: Placement | null = active
@@ -131,7 +130,6 @@ export function ProjectThreads({
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
   }, [activeSide, workspace.activeThreadId, setSide]);
 
-  const grouped = localStatus?.git === true || project.worktrees.length > 0;
   // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to.
   const switchable = localStatus?.git === true;
 
@@ -139,56 +137,139 @@ export function ProjectThreads({
     setSwitchable(project.id, switchable);
   }, [project.id, switchable]);
 
-  const folds = useFolded(project.id);
-  const shownSide: Placement =
-    switchable && side === 'cloud' ? 'cloud' : 'local';
-
-  // The places on show, for the project menu's fold all: the main checkout and its worktrees.
-  const placeKeys = grouped
-    ? [
-        shownSide,
-        ...(shownSide === 'local' || project.cloud?.state === 'ready'
-          ? project.worktrees
-              .filter(w => (w.placement ?? 'local') === shownSide)
-              .map(w => w.id)
-          : []),
-      ].join('\0')
-    : '';
-
+  // The palette's "New worktree…" opens this project's dialog, on this computer. Its status is cached, so a folded
+  // project still knows it's a git repository.
   useEffect(() => {
-    setShownPlaces(project.id, placeKeys ? placeKeys.split('\0') : []);
-  }, [project.id, placeKeys]);
+    if (!switchable) return;
 
-  if (!open) return null;
+    return registerNewWorktree(project.id, () => {
+      setGoAfter(true);
+      setNaming('local');
+    });
+  }, [project.id, switchable]);
 
-  const onMore = () => onEditProject(project, 'threads');
-
-  if (!grouped) {
-    return (
-      <ul className="mt-0.5">
-        <ThreadList
-          project={project}
-          threads={threads}
-          worktreeId={null}
-          drafting={drafting && !draftWorktree}
-          depth={0}
-          activeThreadId={workspace.activeThreadId}
-          onOpenThread={onOpenThread}
-          onMore={onMore}
-        />
-      </ul>
+  /**
+   * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
+   * so too, as the sidebar may be folded or hidden (from the palette): checking out a big repository takes a while.
+   * Nothing waits for it to be allowed: while another worktree is being made or removed the host lines it up behind,
+   * and its row says it's waiting. `after`: a new thread opens in it once it's made.
+   */
+  const createWorktree = (input: CreateWorktreeInput, after = false) => {
+    const placement = input.placement ?? 'local';
+    const branch = (input.branch ?? input.existing ?? '').replace(
+      /^origin\//,
+      '',
     );
-  }
+
+    const name = input.name ?? (branch || 'New worktree');
+    const entry: Creating = {
+      placement,
+      name,
+      branch: branch || null,
+      from: input.existing ? null : (input.from ?? null),
+      since: Date.now(),
+      turn: nextTurn(),
+    };
+
+    setCreating(all => [...all, entry]);
+
+    const progress = showNotice({
+      tone: 'busy',
+      title:
+        placement === 'cloud' ? 'Creating cloud worktree' : 'Creating worktree',
+      lines: [
+        branch
+          ? `${branch} · this might take a few seconds`
+          : 'This might take a few seconds',
+      ],
+      sticky: true,
+    });
+
+    void host
+      .createWorktree(project.id, input)
+      .then(result => {
+        setNotice({result});
+        // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
+        if (after && result.worktreeId)
+          void host.newThread(project.id, result.worktreeId);
+      })
+      .catch(err =>
+        showNotice({
+          tone: 'error',
+          title: "Couldn't create the worktree",
+          lines: [ipcErrorMessage(err)],
+        }),
+      )
+      .finally(() => {
+        dismissNotice(progress);
+        setCreating(all => all.filter(c => c !== entry));
+        void reload();
+      });
+  };
+
+  /**
+   * Removes a worktree behind the scenes, its row saying so until the sidebar has read git again (so it never looks idle
+   * while it's still listed). Like making one, it lines up behind any other worktree being made or removed.
+   */
+  const removeWorktree = (
+    worktreeId: string,
+    placement: Placement,
+    force: boolean,
+  ) => {
+    // Removing deletes the folder and its branch, which can take a while on a big checkout.
+    const progress = showNotice({
+      tone: 'busy',
+      title: 'Removing worktree',
+      lines: ['This might take a few seconds'],
+      sticky: true,
+    });
+
+    const entry: Removing = {worktreeId, placement, turn: nextTurn()};
+    setRemoving(all => [...all, entry]);
+
+    void host
+      .removeWorktree(project.id, worktreeId, {threads: 'archive', force})
+      .then(result => setNotice({result}))
+      .catch(err => setNotice({error: ipcErrorMessage(err)}))
+      .finally(() => {
+        dismissNotice(progress);
+        void reload().finally(() =>
+          setRemoving(all => all.filter(r => r !== entry)),
+        );
+      });
+  };
+
+  const newWorktree = naming && (
+    <NewWorktreeDialog
+      projectId={project.id}
+      placement={naming}
+      current={(naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null}
+      onClose={() => {
+        setNaming(null);
+        setGoAfter(false);
+      }}
+      onCreate={input => createWorktree(input, goAfter)}
+    />
+  );
+
+  // A folded project still opens its dialog when the palette asks for it.
+  if (!open) return newWorktree;
+
+  /** The project's first folder: Local's path, where its terminal opens. */
+  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
 
   const shared: PlaceShared = {
     project,
     threads,
-    git,
-    folds,
-    foldOf: (key: string, own: ThreadSummary[]) => ({
-      folded: folds.has(key),
-      onToggleFold: () => toggleFolded(project.id, key),
+    activeThreadId: active ? workspace.activeThreadId : null,
+    onOpenThread,
+    // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
+    git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
+    placeOf: (key: string, own: ThreadSummary[]) => ({
+      active: activePlace === key,
+      onOpenThread,
       threads: own,
+      activity: git.activity?.at === key ? git.activity : null,
       jobs: workspace.gitJobs.filter(
         j =>
           j.projectId === project.id &&
@@ -197,20 +278,13 @@ export function ProjectThreads({
             : j.worktreeId === key),
       ),
     }),
-    shown: (key: string, own: ThreadSummary[]) =>
-      folds.has(key) ? own.filter(t => t.id === workspace.activeThreadId) : own,
-    drafting,
-    draftWorktree,
-    draftingCloud,
-    activeThreadId: workspace.activeThreadId,
-    onOpenThread,
-    onMore,
     openConflicts,
     onNewWorktree: setNaming,
+    creating,
+    removing,
+    onCreateWorktree: input => createWorktree(input),
+    onRemoveWorktree: removeWorktree,
   };
-
-  /** The project's first folder: Local's path, where its terminal opens. */
-  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
 
   const tree = (pl: Placement) => (
     <PlaceTree
@@ -219,7 +293,6 @@ export function ProjectThreads({
       placement={pl}
       status={pl === 'local' ? localStatus : cloudStatus}
       folder={folder}
-      openTerminal={openTerminal}
       cloudItems={cloudMenuItems({
         project,
         busy,
@@ -230,8 +303,6 @@ export function ProjectThreads({
       })}
       renaming={renaming}
       onRenaming={setRenaming}
-      removing={removing}
-      onRemoving={setRemoving}
     />
   );
 
@@ -249,23 +320,13 @@ export function ProjectThreads({
       />
     );
 
-  const nodes = !switchable || side === 'local' ? tree('local') : cloudNodes;
+  const nodes =
+    !switchable || !cloudOn || side === 'local' ? tree('local') : cloudNodes;
 
   return (
-    <div className="mt-0.5 space-y-1">
-      <div className="space-y-1" aria-busy={busy}>
-        {nodes}
-        {/* A worktree being removed says so on its own row. */}
-        {busy && !removing && (
-          <div
-            role="status"
-            className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-ink"
-          >
-            <SpinnerIcon size={12} />
-            Working…
-          </div>
-        )}
-      </div>
+    <div className="space-y-1">
+      {/* Git work running in a place says so on that place's row. */}
+      <div aria-busy={busy}>{nodes}</div>
 
       {editingSecrets && (
         <CloudSecretsDialog
@@ -281,32 +342,7 @@ export function ProjectThreads({
         />
       )}
 
-      {naming && (
-        <NewWorktreeDialog
-          projectId={project.id}
-          placement={naming}
-          current={
-            (naming === 'cloud' ? cloudStatus : localStatus)?.branch ?? null
-          }
-          onClose={() => setNaming(null)}
-          onCreate={async input => {
-            // Errors stay in the dialog, so the user can fix the name or pick another branch.
-            // The dialog closes once the worktree exists; refreshing every place's git status can take a while
-            // longer (Cloud's especially), so it carries on behind, still holding the git actions that would race it.
-            setBusy(true);
-
-            const refresh = () => void reload().finally(() => setBusy(false));
-
-            try {
-              setNotice({
-                result: await host.createWorktree(project.id, input),
-              });
-            } finally {
-              refresh();
-            }
-          }}
-        />
-      )}
+      {newWorktree}
 
       {notice && (
         <GitNotice
@@ -339,13 +375,18 @@ export function ProjectThreads({
                   const blocked = notice.result?.blocked;
                   const again = notice.again;
                   if (!blocked || !again) return;
-                  void run(
-                    () => again.run(blocked),
-                    notice.worktreeId,
-                    notice.inLocal,
+                  const text = AGAIN_TEXT[again.verb];
+                  void run(() => again.run(blocked), {
+                    activity: {
+                      at: notice.worktreeId ?? notice.placement ?? 'local',
+                      text,
+                      title: text.slice(0, -1),
+                    },
+                    worktreeId: notice.worktreeId,
+                    inLocal: notice.inLocal,
                     again,
-                    notice.placement,
-                  );
+                    placement: notice.placement,
+                  });
                 }
               : undefined
           }

@@ -6,6 +6,7 @@ import {TooltipProvider} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
 import {applyTheme} from '@/lib/theme';
+import {loadViewState} from '@/lib/view-state';
 
 import {App} from './app/app';
 
@@ -31,6 +32,19 @@ local()?.onFrameEscape(() => {
 
 applyTheme();
 showScrollbarsWhileScrolling();
+
+// The first start with the local server copies every thread into its database before the host answers; say so
+// rather than show a blank window.
+const root = document.getElementById('root')!;
+
+if (window.n8nLoop.movingData) {
+  root.innerHTML =
+    '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark">Moving your data into the new storage. This takes a few seconds, once.</div>';
+}
+
+// Drafts and where each place was left come from the host, and the app reads them as it renders.
+await loadViewState();
+root.replaceChildren();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

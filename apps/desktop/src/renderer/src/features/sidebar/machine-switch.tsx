@@ -2,38 +2,13 @@ import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon, LaptopIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
-/** The most urgent thing a hidden machine's threads need, as a dot, so switching away never hides a waiting thread. */
-export function sideNeed(threads: ThreadSummary[]) {
-  if (threads.some(t => t.status === 'waiting'))
-    return {
-      dot: 'bg-attention shadow-[0_0_0_1.5px_var(--color-canvas)]',
-      text: 'a thread needs approval',
-    };
-  if (threads.some(t => t.status === 'running'))
-    return {
-      dot: 'bg-muted-ink shadow-[0_0_0_1.5px_var(--color-canvas)]',
-      text: 'a thread is running',
-    };
-  if (threads.some(t => t.interrupted))
-    return {
-      dot: 'bg-danger shadow-[0_0_0_1.5px_var(--color-canvas)]',
-      text: 'a thread was interrupted',
-    };
-  if (threads.some(t => t.unread))
-    return {
-      dot: 'bg-unread shadow-[0_0_0_1.5px_var(--color-canvas)]',
-      text: 'a thread finished, not read yet',
-    };
-
-  return null;
-}
+import {sideNeed} from './thread-needs';
 
 /**
- * Switches a project between this computer's places and Cloud's: two icons in the project's row, the one shown in
- * ink. It sits at the row's right edge; the row's hover actions appear to its left.
+ * Switches a project between this computer's places and Cloud's: two icons beside the Worktrees heading, the one
+ * shown in ink. Shown only while the `cloud` feature flag is on.
  */
 export function MachineSwitch({
   value,
@@ -65,28 +40,6 @@ export function MachineSwitch({
               ),
             );
 
-        // Cloud is coming soon: its icon is disabled and says so on hover.
-        if (side === 'cloud')
-          return (
-            <Tooltip key={side}>
-              <TooltipTrigger render={<span className="flex shrink-0" />}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={false}
-                  aria-disabled
-                  disabled
-                  aria-label="Cloud, coming soon"
-                  onPointerDown={e => e.stopPropagation()}
-                  className="relative flex size-5 cursor-not-allowed items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-40"
-                >
-                  <Icon size={12} />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent>Coming soon</TooltipContent>
-            </Tooltip>
-          );
-
         return (
           <button
             key={side}
@@ -110,12 +63,7 @@ export function MachineSwitch({
           >
             <Icon size={12} />
             {need && (
-              <span
-                className={cn(
-                  'absolute top-0.5 right-0.5 size-1.5 rounded-full',
-                  need.dot,
-                )}
-              />
+              <span className={cn('absolute top-0.5 right-0.5', need.dot)} />
             )}
           </button>
         );

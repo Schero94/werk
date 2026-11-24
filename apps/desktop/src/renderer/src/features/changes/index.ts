@@ -1,9 +1,10 @@
 export {ChangesBar} from './changes-bar';
-export {anchor, ChangesPage, ERROR_BANNER} from './changes-page';
+export {anchor} from './anchors';
+export {ChangesPage, ERROR_BANNER} from './changes-page';
 export {fileChanges, touchesFiles, withOtherFiles} from './file-changes';
 export {GuideNav, type ReviewMode} from './guide-view';
-export {ReviewNav} from './review-view';
-export {SourceControl, useIndex} from './source-control';
+export {SourceControl} from './source-control';
+export {useIndex} from './use-index';
 export {formatReview, type ReviewComment} from './review';
 export {useReview} from './use-review';
 export {fileStatus, useFileDiffs} from './use-file-diffs';

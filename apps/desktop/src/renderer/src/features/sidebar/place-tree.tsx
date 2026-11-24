@@ -1,44 +1,47 @@
+import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   GitJob,
   Placement,
   Project,
   RepoBranchStatus,
   ThreadSummary,
-  Workspace,
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon} from 'lucide-react';
+import {CloudIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {ChevronRightIcon, SpinnerIcon} from '@/components/icons';
+import {SpinnerIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
+import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
+import {mainActions, worktreeActions} from './place-actions';
+import {PlaceActionsPicker} from './place-actions-picker';
 import {
   BRANCH_LINE,
-  THREAD_LIMIT,
   branchesOf,
   displayPath,
   hasConflicts,
   repoLine,
   repoName,
 } from './place-format';
+import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
-import {ThreadRow} from './thread-row';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
-/** A place's fold, for its header, and the git changes waiting there. */
-export interface FoldProps {
-  folded: boolean;
-  onToggleFold: () => void;
+/** What a place's row shows of its threads, and the git changes running or waiting there. */
+export interface PlaceProps {
+  active: boolean;
+  onOpenThread?: () => void;
   threads: ThreadSummary[];
+  /** The git change running there, started from the sidebar. */
+  activity: Activity | null;
   jobs: GitJob[];
 }
 
@@ -47,22 +50,60 @@ export interface PlaceShared {
   project: Project;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
-  git: GitActions;
-  folds: ReadonlySet<string>;
-  foldOf: (key: string, own: ThreadSummary[]) => FoldProps;
-  /** A place's threads as listed: a folded place still lists the open thread. */
-  shown: (key: string, own: ThreadSummary[]) => ThreadSummary[];
-  /** The new thread view is open in this project. */
-  drafting: boolean;
-  draftWorktree: Workspace['activeWorktreeId'];
-  draftingCloud: boolean;
+  /** The open thread, lit in its place's list. */
   activeThreadId: string | null;
   onOpenThread?: () => void;
-  /** Opens the project's settings at its threads. */
-  onMore: () => void;
+  git: GitActions;
+  /** A place's row props, by its key: 'local', 'cloud' or a worktree's id. */
+  placeOf: (key: string, own: ThreadSummary[]) => PlaceProps;
   /** Opens the conflicts page for a main checkout (null) or a worktree, when the app offers one. */
   openConflicts?: (worktreeId: string | null, placement?: Placement) => void;
   onNewWorktree: (placement: Placement) => void;
+  /** The worktrees being made. */
+  creating: Creating[];
+  /** The worktrees being removed. */
+  removing: Removing[];
+  /** Makes a worktree behind the scenes, with its row and a notice saying so. */
+  onCreateWorktree: (input: CreateWorktreeInput) => void;
+  /** Removes a worktree behind the scenes, with its row and a notice saying so. */
+  onRemoveWorktree: (
+    worktreeId: string,
+    placement: Placement,
+    force: boolean,
+  ) => void;
+}
+
+/** A worktree being made: what its row shows until it lands. */
+export interface Creating {
+  placement: Placement;
+  name: string;
+  /** Its branch, when known. */
+  branch: string | null;
+  /** The branch a new one is cut from. */
+  from: string | null;
+  /** When it started: a worktree made since, by its name, is this one, so the stand-in steps aside for it. */
+  since: number;
+  /** Its place in line among worktrees being made or removed on the machine. */
+  turn: number;
+}
+
+/** A worktree being removed. */
+export interface Removing {
+  worktreeId: string;
+  placement: Placement;
+  /** Its place in line among worktrees being made or removed on the machine. */
+  turn: number;
+}
+
+/** Whether a worktree operation waits for an earlier one on the same machine: the host does one at a time. */
+function waits(
+  shared: PlaceShared,
+  placement: Placement,
+  turn: number,
+): boolean {
+  return [...shared.creating, ...shared.removing].some(
+    o => o.placement === placement && o.turn < turn,
+  );
 }
 
 /**
@@ -74,30 +115,22 @@ export function PlaceTree({
   placement: pl,
   status,
   folder,
-  openTerminal,
   cloudItems,
   renaming,
   onRenaming,
-  removing,
-  onRemoving,
 }: {
   shared: PlaceShared;
   placement: Placement;
   status: WorktreeStatus | null;
   /** The project's first folder: Local's path, where its terminal opens. */
   folder: string | null;
-  /** Opens a terminal tab in Local (null) or a worktree, when the app offers them. */
-  openTerminal?: (worktreeId: string | null) => () => void;
   /** Cloud's own menu items. */
   cloudItems: ReactNode;
   /** The worktree whose name is being edited in place. */
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
-  /** The worktree being removed: its row says so until it's gone (or the removal failed). */
-  removing: string | null;
-  onRemoving: (worktreeId: string | null) => void;
 }): ReactNode {
-  const {project, threads, git, folds, foldOf, shown, openConflicts} = shared;
+  const {project, threads, git, placeOf, openConflicts} = shared;
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const defaultBranch = status?.defaultBranch ?? null;
@@ -128,20 +161,26 @@ export function PlaceTree({
     t => t.worktreeId === null && t.placement === pl,
   );
 
-  const listProps = {
+  /** Local's git actions, in its branch picker (or their own picker when its repositories are on different branches). */
+  const localActions = mainActions({
     project,
-    activeThreadId: shared.activeThreadId,
-    onOpenThread: shared.onOpenThread,
-    onMore: shared.onMore,
-  };
+    placement: pl,
+    status: status?.current,
+    branch: localBranch,
+    base: localBase,
+    busy,
+    run,
+    mergeBlocked: worktrees.some(stuck),
+    onPull: branch => void git.pullLocal(branch, pl),
+  });
 
   const repos = status?.current.repos ?? [];
   const split = new Set(repos.map(r => r.branch)).size > 1;
   /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
-  const picker = (repo?: RepoBranchStatus, asTitle = false) => (
+  const picker = (repo?: RepoBranchStatus, icon?: ReactNode) => (
     <BranchPicker
       key={repo?.name ?? ''}
-      asTitle={asTitle}
+      icon={icon}
       projectId={project.id}
       placement={pl}
       repo={repo?.name}
@@ -154,95 +193,100 @@ export function PlaceTree({
       }
       onAgent={text => void git.askAgentHere(pl, text)}
       onWorktree={branch =>
-        void run(
-          () =>
-            host.createWorktree(project.id, {
-              existing: branch,
-              placement: pl,
-            }),
-          null,
-          false,
-          undefined,
-          pl,
-        )
+        shared.onCreateWorktree({existing: branch, placement: pl})
       }
       onGoTo={name => {
         const w = worktrees.find(x => x.name === name);
         if (w) void git.goTo(w.id);
       }}
       onNewWorktree={() => shared.onNewWorktree(pl)}
+      // Pulling, updating and merging act on every repository at once, so only the picker for all of them offers them.
+      actions={repo ? undefined : localActions}
     />
   );
 
   const localGroup = (
-    <div key={pl}>
-      <PlaceHeader
-        kind={pl}
-        name={main}
-        // One branch for all repositories: the branch, with its picker, stands in for the name, like a worktree's.
-        title={split ? undefined : picker(undefined, true)}
-        tooltip={[
-          pl === 'cloud'
-            ? "Cloud · the project's cloud machine"
-            : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
-          pl === 'cloud'
-            ? 'Its own checkout, kept between threads. Threads here run on the machine.'
-            : 'Your own checkout: what your terminal and editor see.',
-          ...(repos.length
-            ? repos.map(repoLine)
-            : [
-                localBranch
-                  ? `On ${localBranch}.`
-                  : 'Not on a branch (detached HEAD).',
-              ]),
-        ].join('\n')}
-        branch={
-          // Repositories on different branches get a line and a picker each under the name.
-          split && (
-            <div className="flex min-w-0 flex-col">
-              {repos.map(r => picker(r))}
-            </div>
-          )
-        }
-        {...foldOf(pl, mainThreads)}
-        status={status?.current}
-        base={localBase}
-        merged={false}
-        onConflicts={openConflicts && (() => openConflicts(null, pl))}
-        onNewThread={localNewThread}
-        menu={mainMenu({
-          project,
-          placement: pl,
-          status,
-          branch: localBranch,
-          base: localBase,
-          busy,
-          run,
-          mergeBlocked: worktrees.some(stuck),
-          folder,
-          openTerminal: openTerminal?.(null),
-          cloudItems,
-          openConflicts: openConflicts && (() => openConflicts(null, pl)),
-          onNewThread: localNewThread,
-          onNewWorktree: () => shared.onNewWorktree(pl),
-          onPull: branch => void git.pullLocal(branch, pl),
-        })}
-      />
-      <ul>
-        <ThreadList
-          {...listProps}
-          threads={shown(pl, mainThreads)}
-          worktreeId={null}
-          emptyHint={!folds.has(pl)}
-          drafting={
-            shared.drafting &&
-            !shared.draftWorktree &&
-            shared.draftingCloud === (pl === 'cloud')
+    <PlaceGroup
+      key={pl}
+      project={project}
+      place={pl}
+      threads={mainThreads}
+      activeThreadId={shared.activeThreadId}
+      onOpenThread={shared.onOpenThread}
+      header={fold => (
+        <PlaceHeader
+          fold={fold}
+          kind={pl}
+          name={main}
+          // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
+          // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
+          title={
+            split ? undefined : (
+              <>
+                {localBranch ?? 'detached HEAD'}
+                {repos.length > 1 && (
+                  <span className="text-muted-soft">
+                    {' '}
+                    · {repos.length} repos
+                  </span>
+                )}
+              </>
+            )
           }
-          depth={1}
+          iconPicker={icon =>
+            split ? (
+              // No picker for all repositories to hold them, so the actions get their own.
+              <PlaceActionsPicker
+                name={main}
+                actions={localActions}
+                icon={icon}
+              />
+            ) : (
+              picker(undefined, icon)
+            )
+          }
+          tooltip={[
+            pl === 'cloud'
+              ? "Cloud · the project's cloud machine"
+              : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
+            pl === 'cloud'
+              ? 'Its own checkout, kept between threads. Threads here run on the machine.'
+              : 'Your own checkout: what your terminal and editor see.',
+            ...(repos.length
+              ? repos.map(repoLine)
+              : [
+                  localBranch
+                    ? `On ${localBranch}.`
+                    : 'Not on a branch (detached HEAD).',
+                ]),
+          ].join('\n')}
+          branch={
+            // Repositories on different branches get a line and a picker each under the name.
+            split && (
+              <div className="flex min-w-0 flex-col">
+                {repos.map(r => picker(r))}
+              </div>
+            )
+          }
+          {...placeOf(pl, mainThreads)}
+          status={status?.current}
+          base={localBase}
+          merged={false}
+          onConflicts={openConflicts && (() => openConflicts(null, pl))}
+          onNewThread={localNewThread}
+          menu={mainMenu({
+            project,
+            placement: pl,
+            status,
+            folder,
+            cloudItems,
+            openConflicts: openConflicts && (() => openConflicts(null, pl)),
+            onNewThread: localNewThread,
+            onNewWorktree: () => shared.onNewWorktree(pl),
+          })}
         />
-      </ul>
-    </div>
+      )}
+    />
   );
 
   // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
@@ -265,110 +309,159 @@ export function PlaceTree({
 
       const blocked = stuck(w);
       const last = Math.max(0, ...own.map(t => t.updatedAt));
-      const going = removing === w.id;
+      const going = shared.removing.find(r => r.worktreeId === w.id);
+      /** Its git actions, in its row's actions picker. */
+      const actions = worktreeActions({
+        project,
+        worktree: w,
+        branch,
+        base,
+        defaultBranch,
+        busy,
+        ws,
+        run,
+        blocked,
+        placement: pl,
+      });
 
       return (
-        <div key={w.id}>
-          <PlaceHeader
-            kind="worktree"
-            name={w.name}
-            tooltip={[
-              `${w.name} · worktree`,
-              'A separate folder n8n Loop keeps for its threads.',
-              ...(ws?.repos
-                ? ws.repos.map(
-                    r =>
-                      `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+        <PlaceGroup
+          key={w.id}
+          project={project}
+          place={w.id}
+          threads={own}
+          activeThreadId={shared.activeThreadId}
+          onOpenThread={shared.onOpenThread}
+          header={fold => (
+            <>
+              <PlaceHeader
+                fold={fold}
+                kind="worktree"
+                name={w.name}
+                tooltip={[
+                  `${w.name} · worktree`,
+                  'A separate folder n8n Loop keeps for its threads.',
+                  ...(ws?.repos
+                    ? ws.repos.map(
+                        r =>
+                          `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+                      )
+                    : [
+                        `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
+                      ]),
+                  own.length
+                    ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
+                    : 'No threads yet',
+                ].join('\n')}
+                branch={worktreeBranch(w)}
+                pending={
+                  going && (
+                    <RemovingLine
+                      name={w.name}
+                      branch={branch}
+                      folders={w.repos.length}
+                      threads={own.length}
+                      cloud={pl === 'cloud'}
+                      waiting={waits(shared, pl, going.turn)}
+                    />
                   )
-                : [
-                    `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
-                  ]),
-              own.length
-                ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
-                : 'No threads yet',
-            ].join('\n')}
-            branch={worktreeBranch(w, branch, base)}
-            removing={
-              going && (
-                <RemovingLine
-                  name={w.name}
-                  branch={branch}
-                  folders={w.repos.length}
-                  threads={own.length}
-                  cloud={pl === 'cloud'}
+                }
+                renaming={renaming === w.id && !going}
+                onRename={name => {
+                  onRenaming(null);
+                  if (name === null || name === w.name) return;
+                  void host
+                    .renameWorktree(project.id, w.id, name)
+                    .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
+                }}
+                onStartRename={() => onRenaming(w.id)}
+                {...placeOf(w.id, own)}
+                status={ws}
+                base={base}
+                merged={merged}
+                problem={
+                  w.problem ??
+                  (blocked
+                    ? `${defaultBranch} is checked out here, so ${main} can't use it`
+                    : null)
+                }
+                onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
+                iconPicker={icon => (
+                  <PlaceActionsPicker
+                    name={w.name}
+                    actions={actions}
+                    icon={icon}
+                  />
+                )}
+                onNewThread={() => void host.newThread(project.id, w.id)}
+                menu={worktreeMenu({
+                  project,
+                  worktree: w,
+                  branch,
+                  busy,
+                  ws,
+                  run,
+                  own,
+                  merged,
+                  placement: pl,
+                  onRename: () => onRenaming(w.id),
+                  onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
+                  openConflicts:
+                    openConflicts && (() => openConflicts(w.id, pl)),
+                })}
+              />
+              {blocked && localBranch && (
+                <RepairCard
+                  text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
+                  action={`Swap with ${main}`}
+                  disabled={busy}
+                  onRun={() =>
+                    void run(() => host.swapWithLocal(project.id, w.id), {
+                      activity: {
+                        at: w.id,
+                        text: `Swapping with ${main}…`,
+                        title: `Swapping branches with ${main}`,
+                      },
+                    })
+                  }
                 />
-              )
-            }
-            renaming={renaming === w.id && !going}
-            onRename={name => {
-              onRenaming(null);
-              if (name === null || name === w.name) return;
-              void host
-                .renameWorktree(project.id, w.id, name)
-                .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
-            }}
-            onStartRename={() => onRenaming(w.id)}
-            {...foldOf(w.id, own)}
-            status={ws}
-            base={base}
-            merged={merged}
-            problem={
-              w.problem ??
-              (blocked
-                ? `${defaultBranch} is checked out here, so ${main} can't use it`
-                : null)
-            }
-            onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
-            onNewThread={() => void host.newThread(project.id, w.id)}
-            menu={worktreeMenu({
-              project,
-              worktree: w,
-              branch,
-              base,
-              defaultBranch,
-              busy,
-              ws,
-              run,
-              own,
-              merged,
-              blocked,
-              placement: pl,
-              onRename: () => onRenaming(w.id),
-              onRemoving,
-              openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
-              openTerminal: pl === 'local' ? openTerminal?.(w.id) : undefined,
-            })}
-          />
-          {blocked && localBranch && (
-            <RepairCard
-              text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
-              action={`Swap with ${main}`}
-              disabled={busy}
-              onRun={() => void run(() => host.swapWithLocal(project.id, w.id))}
-            />
+              )}
+            </>
           )}
-          <ul
-            // Its threads are on their way to the archive.
-            className={cn(going && 'pointer-events-none opacity-50')}
-            aria-hidden={going || undefined}
-          >
-            <ThreadList
-              {...listProps}
-              threads={shown(w.id, own)}
-              worktreeId={w.id}
-              emptyHint={!folds.has(w.id)}
-              drafting={shared.drafting && shared.draftWorktree === w.id}
-              depth={1}
-            />
-          </ul>
-        </div>
+        />
       );
     });
+
+  // Worktrees being made stand where they will appear, last, until they're in the list.
+  const pending = shared.creating
+    .filter(
+      c =>
+        c.placement === pl &&
+        !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
+    )
+    .map(c => (
+      <div key={`creating-${c.turn}`}>
+        <PlaceHeader
+          kind="worktree"
+          name={c.name}
+          tooltip={`${c.name} · worktree, being made`}
+          branch={null}
+          pending={
+            <CreatingLine creating={c} waiting={waits(shared, pl, c.turn)} />
+          }
+          base={null}
+          merged={false}
+          menu={null}
+          onNewThread={() => {}}
+        />
+      </div>
+    ));
 
   return (
     <>
       {localGroup}
       {worktreeGroups}
+      {pending}
     </>
   );
 }
@@ -387,7 +480,7 @@ export function CloudSetupPlace({
   cloudAvailable: boolean;
   onOpenCloudSettings?: () => void;
 }): ReactNode {
-  const {project, threads, foldOf, shown} = shared;
+  const {project, threads, placeOf} = shared;
   const cloudState = project.cloud?.state ?? null;
   // While it's being set up, the setup thread is the one to watch.
   const cloudNewThread = () =>
@@ -424,7 +517,7 @@ export function CloudSetupPlace({
             </span>
           </span>
         }
-        {...foldOf('cloud', cloudMain)}
+        {...placeOf('cloud', cloudMain)}
         base={null}
         merged={false}
         onNewThread={cloudNewThread}
@@ -438,35 +531,16 @@ export function CloudSetupPlace({
           </DropdownMenuItem>
         }
       />
-      <ul>
-        <ThreadList
-          project={project}
-          threads={shown('cloud', cloudMain)}
-          worktreeId={null}
-          drafting={
-            shared.drafting && !shared.draftWorktree && shared.draftingCloud
-          }
-          depth={1}
-          activeThreadId={shared.activeThreadId}
-          onOpenThread={shared.onOpenThread}
-          onMore={shared.onMore}
-        />
-      </ul>
     </div>
   );
 }
 
 /**
- * A worktree's branch and the branch it was made from, which it's measured and merged against. A worktree named after
- * its branch doesn't need the branch twice, so it shows only where it came from. Repositories that differ in branch or
- * base get a line each. Nothing (a falsy value) when there's nothing to add, so the header stays on one line.
+ * A worktree's branches, only when its repositories are on different ones: a line each. Otherwise nothing, so the
+ * header stays on one line like Local's; the branch and where it came from are in the tooltip and under the composer.
  */
-function worktreeBranch(
-  w: Worktree,
-  branch: string,
-  base: string | null,
-): ReactNode {
-  if (new Set(w.repos.map(r => `${r.branch}\0${r.baseBranch}`)).size > 1)
+function worktreeBranch(w: Worktree): ReactNode {
+  if (new Set(w.repos.map(r => r.branch)).size > 1)
     return (
       <div className="flex min-w-0 flex-col">
         {w.repos.map(r => (
@@ -476,35 +550,47 @@ function worktreeBranch(
             title={`${repoName(r)}: on ${r.branch}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`}
           >
             <span className="shrink-0">{repoName(r)}</span>
-            {r.branch !== w.name && (
-              <span className="min-w-0 shrink-[4] truncate text-muted-ink">
-                {r.branch}
-              </span>
-            )}
-            {r.baseBranch && (
-              <span className="min-w-0 truncate">from {r.baseBranch}</span>
-            )}
+            <span className="min-w-0 truncate text-muted-ink">{r.branch}</span>
           </span>
         ))}
       </div>
     );
 
+  return null;
+}
+
+/** What a worktree being made or removed says while another goes first. */
+const WAITING_LINE = 'Starts once the worktree before it is done';
+const BIG_CHECKOUT = 'A big checkout can take a little while.';
+
+/** A worktree being made, in place of its branch line: a spinner, with what's happening on hover. */
+function CreatingLine({
+  creating,
+  waiting,
+}: {
+  creating: Creating;
+  /** Another worktree is being made or removed first. */
+  waiting: boolean;
+}) {
+  const {name, branch, from, placement} = creating;
+  let checkout = 'Cutting a new branch';
+  if (branch)
+    checkout = from
+      ? `Cutting ${branch} from ${from}`
+      : `Checking out ${branch}`;
+
   return (
-    (w.name !== branch || base) && (
-      <span
-        className={cn(BRANCH_LINE, 'text-muted-soft')}
-        title={`On ${branch}${base ? `, made from ${base}` : ''}`}
-      >
-        <GitBranchIcon size={10} className="shrink-0" />
-        {/* The branch gives way first, and faster; where it came from is the short, stable part. A max
-        width in % would resolve against this content-sized line and truncate it for no reason. */}
-        {w.name !== branch && (
-          <span className="min-w-0 shrink-[4] truncate">{branch}</span>
-        )}
-        {w.name !== branch && base && <span className="shrink-0">·</span>}
-        {base && <span className="min-w-0 truncate">from {base}</span>}
-      </span>
-    )
+    <ActivityLine
+      text={waiting ? 'Waiting…' : 'Creating…'}
+      title={`Creating ${name}`}
+      waiting={waiting}
+      lines={[
+        ...(waiting ? [WAITING_LINE] : []),
+        checkout,
+        `Making its folder${placement === 'cloud' ? ' on Cloud' : ''}`,
+      ]}
+      note={BIG_CHECKOUT}
+    />
   );
 }
 
@@ -515,12 +601,15 @@ function RemovingLine({
   folders,
   threads,
   cloud,
+  waiting,
 }: {
   name: string;
   branch: string;
   folders: number;
   threads: number;
   cloud: boolean;
+  /** Another worktree is being made or removed first. */
+  waiting: boolean;
 }) {
   const steps = [
     `Deleting its ${folders > 1 ? `${folders} folders` : 'folder'}${cloud ? ' from Cloud' : ''}`,
@@ -531,32 +620,13 @@ function RemovingLine({
   ];
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            role="status"
-            className={cn(BRANCH_LINE, 'cursor-default text-muted-soft')}
-          />
-        }
-      >
-        <SpinnerIcon size={10} className="shrink-0" />
-        <span className="min-w-0 truncate">Removing…</span>
-      </TooltipTrigger>
-      <TooltipContent
-        // Centred on the line: the shared tooltip pins a side arrow to the popup's middle.
-        side="right"
-        className="flex-col items-start gap-0.5 py-2"
-      >
-        <span className="font-medium">Removing {name}</span>
-        {steps.map(step => (
-          <span key={step}>{step}</span>
-        ))}
-        <span className="opacity-70">
-          A big checkout can take a little while.
-        </span>
-      </TooltipContent>
-    </Tooltip>
+    <ActivityLine
+      text={waiting ? 'Waiting…' : 'Removing…'}
+      title={`Removing ${name}`}
+      waiting={waiting}
+      lines={[...(waiting ? [WAITING_LINE] : []), ...steps]}
+      note={BIG_CHECKOUT}
+    />
   );
 }
 
@@ -584,96 +654,5 @@ function RepairCard({
         {action}
       </button>
     </div>
-  );
-}
-
-/** A place's threads, newest first, with "N more" past the limit, or what to show when it has none. */
-export function ThreadList({
-  project,
-  threads,
-  worktreeId,
-  drafting,
-  depth,
-  emptyHint = false,
-  activeThreadId,
-  onOpenThread,
-  onMore,
-}: {
-  project: Project;
-  threads: ThreadSummary[];
-  worktreeId: string | null;
-  drafting: boolean;
-  depth: 0 | 1;
-  /** Under an unfolded place's row: a quiet line saying it has no threads yet, so the place doesn't look cut off. */
-  emptyHint?: boolean;
-  activeThreadId: string | null;
-  onOpenThread?: () => void;
-  onMore: () => void;
-}): ReactNode {
-  // Indented by margin, like ThreadRow, so a fill starts just before the text rather than under the header's icon.
-  const indent = depth ? 'ml-[22px]' : undefined;
-  const pad = depth ? 'pl-2' : 'pl-[11px]';
-  // Newest first by creation, so a thread keeps its place when it gets new activity.
-  const ordered = [...threads].sort((a, b) => b.createdAt - a.createdAt);
-
-  return (
-    <>
-      {ordered.slice(0, THREAD_LIMIT).map(thread => (
-        <ThreadRow
-          key={thread.id}
-          thread={thread}
-          active={activeThreadId === thread.id}
-          onOpen={onOpenThread}
-          depth={depth}
-        />
-      ))}
-      {threads.length > THREAD_LIMIT && (
-        <li className={indent}>
-          <button
-            type="button"
-            className={cn(
-              'flex h-6 w-full cursor-pointer items-center gap-1 rounded-(--radius-sm) pr-2 text-left type-caption text-muted-soft hover:bg-surface-card hover:text-ink',
-              pad,
-            )}
-            title="See all threads in project settings"
-            onClick={onMore}
-          >
-            {threads.length - THREAD_LIMIT} more
-            <ChevronRightIcon size={9} />
-          </button>
-        </li>
-      )}
-      {/* Under a place's row, its compose button starts a thread; only an ungrouped project needs a row for it. */}
-      {threads.length === 0 && !drafting && depth === 0 && (
-        <li>
-          <button
-            type="button"
-            className={cn(
-              'h-7 w-full cursor-pointer rounded-(--radius-sm) pr-2 text-left type-small text-muted-ink hover:bg-surface-card hover:text-ink',
-              pad,
-            )}
-            onClick={() =>
-              void host.newThread(project.id, worktreeId ?? undefined)
-            }
-          >
-            Start a thread
-          </button>
-        </li>
-      )}
-      {/* While the new thread view is open, "Start a thread" would point at the page already shown: say it's empty instead. */}
-      {threads.length === 0 &&
-        ((!drafting && depth === 1 && emptyHint) ||
-          (drafting && depth === 0)) && (
-          <li
-            className={cn(
-              'flex h-6 items-center pr-2 type-caption text-muted-soft select-none',
-              indent,
-              pad,
-            )}
-          >
-            No threads yet
-          </li>
-        )}
-    </>
   );
 }

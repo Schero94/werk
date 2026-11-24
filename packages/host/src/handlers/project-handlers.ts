@@ -5,11 +5,13 @@ import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {refreshRepoIdentities} from '../git/repo-identity';
+import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
+import type {WorkspaceStore} from '../stores/workspace-store';
 
 type ProjectHandlers = Pick<
   Handlers,
   | 'getWorkspace'
+  | 'getWorkspaceChanges'
   | 'pickFolders'
   | 'createProject'
   | 'createPersonalProject'
@@ -41,6 +43,24 @@ function requireFolder(input: ProjectInput, cloudOnly = false): ProjectInput {
   return input;
 }
 
+/**
+ * A project is known by its repository, not by where it is on disk: one folder that's a checkout of a repository the
+ * account already has a project for, with no folder on this host yet, joins that project. Returns its id.
+ */
+async function bindExisting(
+  store: WorkspaceStore,
+  input: ProjectInput,
+): Promise<string | undefined> {
+  const [only, ...rest] = input.sources;
+  if (rest.length > 0 || only?.kind !== 'folder') return;
+  const remote = (await repoIdentity(only.path).catch(() => undefined))?.remote;
+  const unbound = remote ? store.unboundFolder(remote) : undefined;
+  if (!unbound) return;
+  store.bindFolder(unbound.projectId, unbound.sourceId, only.path);
+
+  return unbound.projectId;
+}
+
 export function projectHandlers(ctx: AppContext): ProjectHandlers {
   const {store} = ctx;
 
@@ -51,15 +71,28 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return ctx.workspace();
     },
 
+    getWorkspaceChanges(cursor) {
+      ctx.syncFromDisk();
+
+      return ctx.workspaceFeed.since(cursor);
+    },
+
     async pickFolders() {
       return (await ctx.env.desktop?.pickFolders(ctx.env.homeDir)) ?? [];
     },
 
-    createProject(input) {
-      const project = store.createProject(
-        requireFolder(input, ctx.env.cloudOnly),
-      );
+    async createProject(input) {
+      const checked = requireFolder(input, ctx.env.cloudOnly);
+      const bound = await bindExisting(store, checked);
 
+      if (bound) {
+        ctx.activate(bound, null);
+        ctx.threads.invalidateAll(bound);
+
+        return;
+      }
+
+      const project = store.createProject(checked);
       ctx.activate(project.id, null);
       void refreshRepoIdentities(store, project.id);
     },

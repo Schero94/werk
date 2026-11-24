@@ -106,7 +106,7 @@ function CatalogItem({
   return (
     <button
       type="button"
-      className="group flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-2 text-left transition-[background-color] duration-(--duration-fast) hover:bg-surface-card focus-visible:bg-surface-card focus-visible:outline-none disabled:opacity-60"
+      className="group flex min-w-0 items-center gap-3 rounded-(--radius-control) px-2 py-2 text-left transition-[background-color] duration-(--duration-fast) hover:bg-floor-hover focus-visible:bg-floor-hover focus-visible:outline-none disabled:opacity-60"
       onClick={() => onPick(e)}
       disabled={disabled}
     >

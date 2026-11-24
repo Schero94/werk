@@ -12,20 +12,12 @@ import {
   SpinnerIcon,
   XIcon,
 } from '@/components/icons';
-import {
-  ProposalActions,
-  ProposalBody,
-  type ProposalCardProps,
-  ProposalFrame,
-  ProposalHeader,
-  ProposalNote,
-} from '@/components/proposal-card';
+import {type ProposalCardProps, ProposalNote} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
-import {Textarea} from '@/components/ui/textarea';
 
 type MemoryProposal = Extract<AppProposal, {domain: 'memory'}>;
 
-export const scopeLabel = (scope: MemoryScope) =>
+const scopeLabel = (scope: MemoryScope) =>
   scope.kind === 'user'
     ? 'Your memory'
     : scope.kind === 'repo'
@@ -120,65 +112,69 @@ export function MemoryProposalCard({
         ? 'Change this memory?'
         : 'Forget this?';
 
+  // Laid out like the subagents card: a header line, the entry in an inset panel, then the decision.
   return (
-    <ProposalFrame>
-      <ProposalBody>
-        <ProposalHeader
-          icon={<BrainIcon size={13} />}
-          eyebrow={scopeLabel(toUser ? {kind: 'user'} : proposal.scope)}
-          title={title}
-        />
+    <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <BrainIcon size={14} className="text-muted-ink" />
+        {title}
+        <span className="type-caption font-normal text-muted-ink">
+          · {scopeLabel(toUser ? {kind: 'user'} : proposal.scope)}
+        </span>
+      </div>
+      <div className="mx-2 flex flex-col gap-1.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
         {change.kind !== 'add' && proposal.current && (
           <p className="type-small text-muted-ink line-through decoration-muted-ink/50">
             {proposal.current}
           </p>
         )}
         {editable && (
-          <Textarea
+          <textarea
+            aria-label="Memory"
             value={text}
             onChange={e => setText(e.target.value)}
             maxLength={500}
             rows={2}
             disabled={busy}
+            className="field-sizing-content min-h-6 w-full resize-none bg-transparent type-small font-medium text-ink outline-none placeholder:text-muted-soft disabled:opacity-60"
           />
         )}
         {proposal.reason && (
           <p className="type-caption text-muted-ink">{proposal.reason}</p>
         )}
-      </ProposalBody>
-      <ProposalActions
-        leading={
-          movable && (
-            <label className="flex items-center gap-1.5 type-caption text-muted-ink">
-              <input
-                type="checkbox"
-                checked={toUser}
-                onChange={e => setToUser(e.target.checked)}
-                disabled={busy}
-              />
-              Keep for all my projects
-            </label>
-          )
-        }
-      >
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void answer(false)}
-          disabled={busy}
-        >
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          variant={change.kind === 'remove' ? 'destructive' : 'default'}
-          onClick={() => void answer(true)}
-          disabled={busy || (editable && !text.trim())}
-        >
-          {busy && <SpinnerIcon size={13} />}
-          {change.kind === 'remove' ? 'Forget' : 'Remember'}
-        </Button>
-      </ProposalActions>
-    </ProposalFrame>
+      </div>
+      <div className="flex items-center gap-2 px-4 py-2">
+        {movable && (
+          <label className="flex items-center gap-1.5 type-caption text-muted-ink">
+            <input
+              type="checkbox"
+              checked={toUser}
+              onChange={e => setToUser(e.target.checked)}
+              disabled={busy}
+            />
+            Keep for all my projects
+          </label>
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void answer(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant={change.kind === 'remove' ? 'destructive' : 'default'}
+            onClick={() => void answer(true)}
+            disabled={busy || (editable && !text.trim())}
+          >
+            {busy && <SpinnerIcon size={13} />}
+            {change.kind === 'remove' ? 'Forget' : 'Remember'}
+          </Button>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,5 +1,6 @@
 import {
   APPROVAL_POLICIES,
+  type ApprovalPolicy,
   type AppProposal,
   describeProposal,
   type ModelSummary,
@@ -175,6 +176,39 @@ const providerName = (
   fallback?: string,
 ) => providers.find(p => p.id === id)?.name ?? fallback ?? id;
 
+/** A policy change spelled out: from what to what, what the agent will then do, and where it applies. */
+function PolicyChange({
+  from,
+  to,
+  scope,
+}: {
+  from?: ApprovalPolicy;
+  to: ApprovalPolicy;
+  scope: string;
+}) {
+  const {detail} = APPROVAL_POLICIES[to];
+
+  return (
+    <>
+      <p className="type-small font-medium text-ink">
+        {from && from !== to && (
+          <>
+            <span className="text-muted-ink">
+              {APPROVAL_POLICIES[from].label}
+            </span>
+            <span className="text-muted-soft"> → </span>
+          </>
+        )}
+        {APPROVAL_POLICIES[to].label}
+      </p>
+      <p className="type-caption text-pretty text-muted-ink">
+        The agent {detail.charAt(0).toLowerCase()}
+        {detail.slice(1)} {scope}
+      </p>
+    </>
+  );
+}
+
 /** What a pending change is about, and the button that approves it. */
 function pending(
   proposal: SettingsProposal,
@@ -182,15 +216,27 @@ function pending(
   providers: ProviderSummary[],
 ): {
   tile: ReactNode;
+  /** A short name for the change, when the full description reads better in the panel. */
+  title?: string;
   detail?: ReactNode;
+  /** What the change does, in the inset panel under the header. */
+  panel?: ReactNode;
   action: string;
   destructive?: boolean;
 } {
   const r = proposal.request;
   const model = (id: string) => settings.models.find(m => m.id === id);
+  // Small, to sit in the header line like the memory and bot cards' marks.
   const avatar = (id: string, name: string) => (
-    <ProviderAvatar providerId={id} name={name} />
+    <ProviderAvatar
+      providerId={id}
+      name={name}
+      size={18}
+      className="rounded-[5px]"
+    />
   );
+
+  const policyMark = <ShieldIcon size={14} className="text-muted-ink" />;
 
   const noKey = (m: ModelSummary | undefined) =>
     m?.keySource === 'missing' && (
@@ -200,8 +246,30 @@ function pending(
   switch (r.type) {
     case 'settings.setPolicy':
       return {
-        tile: policyTile,
-        detail: APPROVAL_POLICIES[r.policy].detail,
+        tile: policyMark,
+        title: 'Change approval policy',
+        panel: (
+          <PolicyChange
+            from={settings.policy}
+            to={r.policy}
+            scope="Every thread, from your next message."
+          />
+        ),
+        action: 'Change',
+      };
+
+    case 'settings.setThreadAccess':
+      if (!r.policy) break;
+
+      return {
+        tile: policyMark,
+        title: "Change this thread's approval policy",
+        panel: (
+          <PolicyChange
+            to={r.policy}
+            scope="Only this thread, from its next action."
+          />
+        ),
         action: 'Change',
       };
 
@@ -298,8 +366,10 @@ function pending(
     }
 
     default:
-      return {tile: null, action: 'Approve'};
+      break;
   }
+
+  return {tile: null, action: 'Approve'};
 }
 
 function PendingChange({
@@ -314,7 +384,7 @@ function PendingChange({
   onAnswer: Answer;
 }) {
   const [busy, setBusy] = useState(false);
-  const {tile, detail, action, destructive} = pending(
+  const {tile, title, detail, panel, action, destructive} = pending(
     proposal,
     settings,
     providers,
@@ -325,18 +395,32 @@ function PendingChange({
     await onAnswer(approved).catch(() => setBusy(false));
   };
 
+  // Laid out like the memory and bot cards: a header line with its mark, the detail under it, then the decision.
   return (
-    <ProposalFrame>
-      <ProposalBody>
-        <ItemMain>
-          <Subject
-            tile={tile}
-            name={`${describeProposal(proposal)}?`}
-            detail={detail}
-          />
-        </ItemMain>
-      </ProposalBody>
-      <ProposalActions>
+    <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-start gap-2 px-4 pt-2.5 pb-1 type-small text-ink">
+        {tile && (
+          <span className="flex h-5 w-[18px] shrink-0 items-center justify-center">
+            {tile}
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="min-w-0 leading-5 font-medium text-pretty">
+            {title ?? `${describeProposal(proposal)}?`}
+          </span>
+          {detail && (
+            <span className="type-caption text-pretty text-muted-ink">
+              {detail}
+            </span>
+          )}
+        </span>
+      </div>
+      {panel && (
+        <div className="mx-2 mt-1.5 flex flex-col gap-1 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+          {panel}
+        </div>
+      )}
+      <div className="flex items-center justify-end gap-2 px-4 py-2">
         <Button
           size="sm"
           variant="outline"
@@ -354,8 +438,8 @@ function PendingChange({
           {busy && <SpinnerIcon size={13} />}
           {action}
         </Button>
-      </ProposalActions>
-    </ProposalFrame>
+      </div>
+    </div>
   );
 }
 
@@ -595,15 +679,31 @@ function Applied({
       );
     }
 
+    case 'settings.setThreadAccess':
+      if (!r.policy) return done(describeProposal(proposal));
+
+      return (
+        <SettingsCard>
+          <AppliedRow
+            tile={policyTile}
+            name={`Approval policy: ${APPROVAL_POLICIES[r.policy].label}`}
+            tone="good"
+            label="This thread, from its next action"
+          />
+        </SettingsCard>
+      );
+
     case 'settings.selectModel': {
       const m = model(r.modelId);
       if (!m) return gone(proposal.subject ?? 'That model');
+      // In a thread, the effort asked for is the thread's own and the model's stays as it was.
+      const effort = (r.threadId && r.effort) || m.effort;
 
       return (
         <SettingsCard>
           <ModelRow
             model={m}
-            label={`Now using${m.effort ? ` · ${capitalize(m.effort)} effort` : ''}`}
+            label={`Now using${effort ? ` · ${capitalize(effort)} effort` : ''}`}
           />
         </SettingsCard>
       );

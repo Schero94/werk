@@ -1,5 +1,8 @@
 import type {AddModelInput} from '@n8n-loop/protocol/host-api/inputs';
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  CredentialSummary,
+  ModelSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useState} from 'react';
 
 import {Field, FieldDescription, FieldLabel} from '@/components/field';
@@ -14,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {parsePrice, PRICE_FIELDS, priceText} from '@/lib/custom-price';
 import {capitalize} from '@/lib/model-format';
 
 const CUSTOM_REASONING: {
@@ -31,35 +35,60 @@ const CUSTOM_REASONING: {
   },
 ];
 
+/** The reasoning option a saved model was added with; levels that match no option fall back to the closest. */
+function reasoningOption(model: ModelSummary): string {
+  const r = model.reasoning;
+  if (!r) return 'none';
+  if (r.via === 'toggle') return 'toggle';
+
+  return (
+    CUSTOM_REASONING.find(
+      o => Array.isArray(o.value) && o.value.join() === r.levels.join(),
+    )?.id ?? (r.levels.length > 3 ? 'full' : 'basic')
+  );
+}
+
+/** The form for a custom model: blank to add one, or filled from `model` to edit it. */
 export function CustomTab({
   credentials,
   defaultCredentialId,
+  model,
   error,
   onCancel,
   onSubmit,
 }: {
   credentials: CredentialSummary[];
   defaultCredentialId?: string;
+  model?: ModelSummary;
   /** Shown just above the actions. */
   error?: ReactNode;
   onCancel: () => void;
   onSubmit: (inputs: AddModelInput[]) => void;
 }) {
-  const [name, setName] = useState('');
-  const [modelId, setModelId] = useState('');
+  const [name, setName] = useState(model?.name ?? '');
+  const [modelId, setModelId] = useState(model?.modelId ?? '');
   const [credentialId, setCredentialId] = useState(
-    defaultCredentialId ?? credentials[0]?.id ?? '',
+    model?.credentialId ?? defaultCredentialId ?? credentials[0]?.id ?? '',
   );
 
-  const [contextWindow, setContextWindow] = useState('128000');
-  const [reasoning, setReasoning] = useState('none');
+  const [contextWindow, setContextWindow] = useState(
+    String(model?.contextWindow ?? 128000),
+  );
+
+  const [reasoning, setReasoning] = useState(
+    model ? reasoningOption(model) : 'none',
+  );
+
+  const [prices, setPrices] = useState(() => priceText(model?.price));
+  const price = parsePrice(prices);
 
   const credential = credentials.find(c => c.id === credentialId);
   const valid =
     credential &&
     name.trim() &&
     modelId.trim() &&
-    Number(contextWindow) >= 1000;
+    Number(contextWindow) >= 1000 &&
+    'price' in price;
 
   return (
     <PageForm
@@ -75,6 +104,7 @@ export function CustomTab({
             credentialId,
             contextWindow: Number(contextWindow),
             reasoning: CUSTOM_REASONING.find(r => r.id === reasoning)!.value,
+            ...('price' in price && price.price && {price: price.price}),
           },
         ]);
       }}
@@ -159,11 +189,44 @@ export function CustomTab({
             ))}
           </SelectContent>
         </Select>
-        {reasoning !== 'none' && (
+        {!model && reasoning !== 'none' && (
           <FieldDescription>
             Starts at {capitalize(reasoning === 'toggle' ? 'off' : 'low')}.
           </FieldDescription>
         )}
+      </Field>
+      <Field>
+        <FieldLabel>Price per 1M tokens</FieldLabel>
+        <div className="grid grid-cols-4 gap-2">
+          {PRICE_FIELDS.map(f => (
+            <label key={f.key} className="grid gap-1">
+              <span className="type-caption text-muted-ink">{f.label}</span>
+              <span className="relative">
+                <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 type-small text-muted-ink">
+                  $
+                </span>
+                <Input
+                  id={`custom-model-price-${f.key}`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="any"
+                  className="pl-6"
+                  placeholder={f.key.startsWith('cache') ? 'Input' : '0.00'}
+                  value={prices[f.key]}
+                  onChange={e =>
+                    setPrices(p => ({...p, [f.key]: e.target.value}))
+                  }
+                />
+              </span>
+            </label>
+          ))}
+        </div>
+        <FieldDescription>
+          {'invalid' in price
+            ? price.invalid
+            : 'Optional. Without one, usage counts tokens but no spend. Cache tokens without a price are charged at the input price.'}
+        </FieldDescription>
       </Field>
       {error}
       <DialogFooter>
@@ -171,7 +234,7 @@ export function CustomTab({
           Cancel
         </Button>
         <Button type="submit" disabled={!valid}>
-          Add model
+          {model ? 'Save' : 'Add model'}
         </Button>
       </DialogFooter>
     </PageForm>

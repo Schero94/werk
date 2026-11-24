@@ -276,7 +276,12 @@ export async function launch({fresh = false} = {}) {
   // Live tests never reach live services: drop the tokens a configured MCP server or tool would pick up from the
   // shell. Model keys stay, since real models are fine.
   for (const key of Object.keys(env))
-    if (SERVICE_ENV.test(key) && !MODEL_ENV.test(key)) delete env[key];
+    if (
+      SERVICE_ENV.test(key) &&
+      !MODEL_ENV.test(key) &&
+      key !== 'N8N_LOOP_FLAGS'
+    )
+      delete env[key];
   env.PATH = [
     join(desktop, 'node_modules', '.bin'),
     join(CHECKOUT, 'node_modules', '.bin'),

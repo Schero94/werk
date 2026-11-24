@@ -9,24 +9,34 @@ import {type Dispatch, type SetStateAction, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {openPlace, RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
+import {openPlace, RESOLVE_CONFLICTS_PROMPT, returnToPlace} from '@/lib/places';
 
+import type {Activity} from './activity-line';
 import type {Again, Notice} from './git-notice';
 
-/** Runs a git action: marks the project busy, shows its result as a notice, and reads git again after. */
+/** How a git action runs: the row that says so while it does, and where its result's notice sends you. */
+interface RunOptions {
+  activity: Activity;
+  /** The worktree the notice's conflicts are in, if any. */
+  worktreeId?: string | null;
+  /** The notice's conflicts are in the main checkout. */
+  inLocal?: boolean;
+  again?: Again;
+  placement?: Placement;
+}
+
+/** Runs a git action: its place's row says so, its result shows as a notice, and git is read again after. */
 export type Run = (
   fn: () => Promise<WorktreeResult>,
-  worktreeId?: string | null,
-  inLocal?: boolean,
-  again?: Again,
-  placement?: Placement,
+  options: RunOptions,
 ) => Promise<void>;
 
 export interface GitActions {
-  /** A git change (worktree create/remove, switch, merge…) is running. Only the actions that would race it are
-   * disabled; threads and the rest of the sidebar stay usable. */
+  /** A git change (switch, merge, pull…) is running. Only the actions that would race it are disabled; threads and
+   * the rest of the sidebar stay usable. */
   busy: boolean;
-  setBusy: (busy: boolean) => void;
+  /** The git change running, and the place whose row shows it. */
+  activity: Activity | null;
   /** The last git result, shown as a notice. */
   notice: Notice | null;
   setNotice: Dispatch<SetStateAction<Notice | null>>;
@@ -58,19 +68,22 @@ export function useGitActions(
   reloadLocal: () => Promise<void>,
   reloadCloud: () => Promise<void>,
 ): GitActions {
-  const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<Activity | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const reload = () => Promise.all([reloadLocal(), reloadCloud()]);
 
   const run: Run = async (
     fn,
-    worktreeId = null,
-    inLocal = false,
-    again,
-    placement = 'local',
+    {
+      activity: doing,
+      worktreeId = null,
+      inLocal = false,
+      again,
+      placement = 'local',
+    },
   ) => {
-    setBusy(true);
+    setActivity(doing);
 
     try {
       setNotice({result: await fn(), worktreeId, inLocal, again, placement});
@@ -78,7 +91,7 @@ export function useGitActions(
       setNotice({error: ipcErrorMessage(err)});
     } finally {
       await reload();
-      setBusy(false);
+      setActivity(null);
     }
   };
 
@@ -121,7 +134,7 @@ export function useGitActions(
   );
 
   const goTo = (worktreeId: string) =>
-    openPlace(threads, {projectId: project.id, worktreeId});
+    returnToPlace(threads, {projectId: project.id, worktreeId});
 
   const askAgent = async (worktreeId: string | null, pl: Placement) => {
     await openPlace(threads, {
@@ -137,7 +150,12 @@ export function useGitActions(
 
   const pullLocal = async (branch: string, pl: Placement) => {
     const main = pl === 'cloud' ? 'Cloud' : 'Local';
-    setBusy(true);
+    setActivity({
+      at: pl,
+      text: `Pulling ${branch}…`,
+      title: `Pulling ${branch} in ${main}`,
+    });
+
     let problem: string | null = null;
 
     try {
@@ -150,7 +168,7 @@ export function useGitActions(
       problem = ipcErrorMessage(err);
     } finally {
       await reload();
-      setBusy(false);
+      setActivity(null);
     }
 
     if (problem === null) return;
@@ -181,7 +199,12 @@ export function useGitActions(
     create?: boolean,
   ) => {
     const main = pl === 'cloud' ? 'Cloud' : 'Local';
-    setBusy(true);
+    setActivity({
+      at: pl,
+      text: `Switching to ${branch}…`,
+      title: `Switching ${main}${repo ? `'s ${repo}` : ''} to ${branch}`,
+    });
+
     let problem: string | null = null;
 
     try {
@@ -198,7 +221,7 @@ export function useGitActions(
       problem = ipcErrorMessage(err);
     } finally {
       await reload();
-      setBusy(false);
+      setActivity(null);
     }
 
     if (problem === null) return;
@@ -215,8 +238,8 @@ export function useGitActions(
   };
 
   return {
-    busy,
-    setBusy,
+    busy: activity !== null,
+    activity,
     notice,
     setNotice,
     run,

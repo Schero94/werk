@@ -237,6 +237,29 @@
   color: var(--color-on-selected);
 }
 
+/*
+ * A panel lifted one step off the page (settings cards). Its fill is the page tinted toward the ink, so it reads in
+ * every theme, and it re-points the fills of the controls inside (filled pickers, switch tracks) a step above
+ * that, so they keep standing out on it instead of sinking into it.
+ */
+@utility raised {
+  background-color: color-mix(
+    in srgb,
+    var(--color-ink) 4%,
+    var(--color-surface)
+  );
+  --color-surface-card: color-mix(
+    in srgb,
+    var(--color-ink) 8%,
+    var(--color-surface)
+  );
+  --color-surface-strong: color-mix(
+    in srgb,
+    var(--color-ink) 14%,
+    var(--color-surface)
+  );
+}
+
 /* macOS draws its window controls over the top-left corner of the window. */
 @custom-variant darwin (&:where(body[data-platform="darwin"]:not([data-fullscreen]) *));
 
@@ -245,6 +268,16 @@
   /* `pulse` is Tailwind's built-in keyframes (opacity 0.5 at 50%). */
   --animate-thinking: pulse 1.6s ease-in-out infinite;
   --animate-context-open: context-open var(--duration-fast) var(--ease-out);
+  --animate-shimmer: shimmer 2s linear infinite;
+
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: 0% 0;
+    }
+  }
 
   @keyframes context-open {
     from {
@@ -285,6 +318,80 @@
 @keyframes bar-grow-x {
   from {
     transform: scaleX(0);
+  }
+}
+
+/*
+ * A bot's eyes (bot-face.tsx). They move with the separate scale and translate properties, so a blink and a glance
+ * combine; each face sets --blink-delay so a list of bots doesn't blink in unison.
+ */
+.bot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.bot-eyes[data-move='blink'] {
+  animation: bot-blink 6s var(--blink-delay, 0s) infinite;
+}
+.bot-eyes[data-move='glance'] {
+  animation:
+    bot-blink 6s var(--blink-delay, 0s) infinite,
+    bot-glance 3.2s var(--blink-delay, 0s) ease-in-out infinite;
+}
+.bot-eyes[data-move='bob'] {
+  animation:
+    bot-blink 6s var(--blink-delay, 0s) infinite,
+    bot-bob 2.4s ease-in-out infinite;
+}
+.bot-eyes[data-move='breathe'] {
+  animation: bot-breathe 4s ease-in-out infinite;
+}
+
+@keyframes bot-blink {
+  0%,
+  93%,
+  100% {
+    scale: 1 1;
+  }
+  95.5% {
+    scale: 1 0.08;
+  }
+}
+@keyframes bot-glance {
+  0%,
+  18%,
+  100% {
+    translate: 0 0;
+  }
+  30%,
+  52% {
+    translate: 4px 0;
+  }
+  64%,
+  82% {
+    translate: -3px 1px;
+  }
+}
+@keyframes bot-bob {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -1.6px;
+  }
+}
+@keyframes bot-breathe {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 1.4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bot-eyes {
+    animation: none !important;
   }
 }
 

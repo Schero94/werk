@@ -9,12 +9,9 @@ import {useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {
@@ -60,15 +57,10 @@ export function EditorTab({blurb}: {blurb: string}) {
     <>
       <SettingsHeader title="Editor" description={blurb} />
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Appearance</SettingsGroupTitle>
-            <SettingsGroupHint>
-              How the app's windows and panels look.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Appearance"
+        hint="How the app's windows and panels look."
+      >
         <SettingsCard>
           <SettingsRow
             title="Theme"
@@ -85,17 +77,12 @@ export function EditorTab({blurb}: {blurb: string}) {
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Transcript</SettingsGroupTitle>
-            <SettingsGroupHint>
-              What a thread shows while the agent is working.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Transcript"
+        hint="What a thread shows while the agent is working."
+      >
         <SettingsCard>
           <SettingsRow
             title="Working status"
@@ -115,7 +102,7 @@ export function EditorTab({blurb}: {blurb: string}) {
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }

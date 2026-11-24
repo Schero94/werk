@@ -1,6 +1,7 @@
 import type {Placement, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {host} from './host';
+import {viewState} from './view-state';
 
 /**
  * One checkout of a project: a worktree, or the main checkout (null). The main checkout is one per placement, so its
@@ -16,6 +17,13 @@ export interface Place {
 export const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
 
+/** A new thread's page in a place: its unsent text, files and tabs belong to that place alone. */
+export const newThreadKey = (
+  projectId: string,
+  worktreeId: string | null,
+  placement: Placement,
+): string => `new:${projectId}:${worktreeId ?? placement}`;
+
 /** Whether two places are the same checkout. */
 export const samePlace = (a: Place, b: Place) =>
   a.projectId === b.projectId &&
@@ -24,8 +32,8 @@ export const samePlace = (a: Place, b: Place) =>
     (a.placement ?? 'local') === (b.placement ?? 'local'));
 
 /**
- * The place's latest thread among those the sidebar lists there: archived threads and automation runs (which live in
- * the Inbox) are left out.
+ * The place's latest thread among those the sidebar lists there: archived threads and runs of the old automations
+ * (listed with the bot that took each over) are left out.
  */
 export function latestThreadIn(
   threads: readonly ThreadSummary[],
@@ -34,7 +42,7 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
     if (
       !samePlace(
         {
@@ -66,6 +74,104 @@ export async function openPlace(
       place.worktreeId ?? undefined,
       place.placement,
     );
+}
+
+/** A place's key for what it last showed: Local and Cloud's main checkouts are two places. */
+const viewKey = (place: Place) =>
+  `${place.projectId}:${place.worktreeId ?? place.placement ?? 'local'}`;
+
+const VIEWS_KEY = 'placeViews';
+const PROJECT_PLACES_KEY = 'projectPlaces';
+
+const kept = <T>(key: string): Record<string, T> => {
+  const value = viewState.get(key);
+
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? {...(value as Record<string, T>)}
+    : {};
+};
+
+/** What each place last showed: a thread's id, or null for its new thread view. Kept by the host across restarts. */
+const lastViews = (): Record<string, string | null> => kept(VIEWS_KEY);
+
+/** The place each project was last in, so going back to a project lands in its checkout as it was left. */
+const lastPlaces = (): Record<string, Place> => kept(PROJECT_PLACES_KEY);
+
+/** Notes what a place shows now (a thread, or null for its new thread view), so going back to it returns there. */
+export function rememberPlaceView(place: Place, threadId: string | null): void {
+  const key = viewKey(place);
+  const views = lastViews();
+  const places = lastPlaces();
+  const prev = places[place.projectId];
+  const samePlaceAsBefore = prev !== undefined && samePlace(prev, place);
+  if (key in views && views[key] === threadId && samePlaceAsBefore) return;
+  views[key] = threadId;
+  places[place.projectId] = place;
+  viewState.set(VIEWS_KEY, views);
+  viewState.set(PROJECT_PLACES_KEY, places);
+}
+
+/**
+ * Goes back to a project as it was left: the place it was last in, as that place was left. A project never visited
+ * opens its latest thread anywhere, or a new thread on Local when it has none.
+ */
+export async function returnToProject(
+  threads: readonly ThreadSummary[],
+  projectId: string,
+): Promise<void> {
+  const last = lastPlaces()[projectId];
+  if (last) return returnToPlace(threads, last);
+
+  let latest: ThreadSummary | null = null;
+
+  for (const t of threads) {
+    if (t.projectId !== projectId) continue;
+    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
+    if (!latest || t.updatedAt > latest.updatedAt) latest = t;
+  }
+
+  if (latest) await host.openThread(latest.id);
+  else await host.newThread(projectId);
+}
+
+/**
+ * Goes back to a place as it was left: the thread last open there, or its new thread view. A place never visited, or
+ * whose thread is gone (archived, deleted, moved elsewhere), opens like `openPlace`.
+ */
+export async function returnToPlace(
+  threads: readonly ThreadSummary[],
+  place: Place,
+): Promise<void> {
+  const key = viewKey(place);
+  const views = lastViews();
+  const last = views[key];
+
+  if (key in views && last === null) {
+    await host.newThread(
+      place.projectId,
+      place.worktreeId ?? undefined,
+      place.placement,
+    );
+
+    return;
+  }
+
+  const thread = last ? threads.find(t => t.id === last) : undefined;
+
+  if (
+    thread &&
+    !thread.archivedAt &&
+    samePlace(
+      {
+        projectId: thread.projectId,
+        worktreeId: thread.worktreeId ?? null,
+        placement: thread.placement,
+      },
+      place,
+    )
+  )
+    await host.openThread(thread.id);
+  else await openPlace(threads, place);
 }
 
 /** What the agent is asked when a merge or rebase hit conflicts, from the sidebar's notice or the conflicts page. */

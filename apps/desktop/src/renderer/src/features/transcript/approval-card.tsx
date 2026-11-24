@@ -1,16 +1,21 @@
-import {describeRule, type PermissionRule} from '@n8n-loop/protocol';
+import {
+  describeRule,
+  type PendingAction,
+  type PermissionRule,
+} from '@n8n-loop/protocol';
+import {ClockIcon} from 'lucide-react';
 import {useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
-import {CheckIcon, ShieldIcon, TerminalIcon, XIcon} from '@/components/icons';
 import {
-  ProposalActions,
-  ProposalBody,
-  ProposalFrame,
-  ProposalHeader,
-} from '@/components/proposal-card';
+  CheckIcon,
+  ChevronRightIcon,
+  ShieldIcon,
+  TerminalIcon,
+  XIcon,
+} from '@/components/icons';
 import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
+import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
 import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
@@ -24,81 +29,138 @@ export function ApprovalCard({
   onAnswer: Answer;
 }) {
   const [note, setNote] = useState('');
-  // Suggested rules as the user edited them, and which ones they ticked.
-  const [rules, setRules] = useState<PermissionRule[]>(item.suggest ?? []);
+  // Suggested rules, and which ones the user ticked.
+  const rules: PermissionRule[] = item.suggest ?? [];
   const [picked, setPicked] = useState<boolean[]>(() => rules.map(() => false));
+  const {fix} = useArtifacts();
   const {action} = item;
   const pending = item.status === 'pending';
   // App proposals and questions have their own cards; see ProposalCard and QuestionCard.
   if (action.kind === 'app' || action.kind === 'question') return null;
 
   const reject = () => onAnswer(item.id, false, note.trim() || undefined);
-  const remember = rules.filter((r, i) => picked[i] && ruleText(r).trim());
+  const remember = rules.filter((_, i) => picked[i]);
   const approve = () => onAnswer(item.id, true, undefined, undefined, remember);
 
+  // Laid out like the subagents card: a header line, what it would do in an inset panel, then the decision.
+  const code =
+    'rounded-none border-0 bg-transparent px-3 py-2.5 text-[12px] leading-[1.6]';
+
+  // Why it's asked, in a quiet line under the title.
+  const why =
+    action.kind === 'exec' && action.outsideSandbox
+      ? `The sandbox blocked it${action.reason ? `: ${action.reason}.` : '.'} Outside it, it can change any of your files.`
+      : action.kind === 'external'
+        ? `It wants ${action.path}, which opens this folder to the thread.`
+        : null;
+
   return (
-    <ProposalFrame
-      settled={!pending}
-      className={cn(item.status === 'rejected' && 'opacity-65')}
+    <div
+      className={cn(
+        'overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
+        item.status === 'rejected' && !item.expired && 'opacity-65',
+      )}
     >
-      <ProposalBody className={cn(!pending && 'py-3')}>
-        <ProposalHeader
-          icon={
-            action.kind === 'exec' ? (
-              <TerminalIcon size={12} />
-            ) : action.kind === 'mcp' ? (
-              <McpLogo server={action.server} size={14} />
-            ) : (
-              <ShieldIcon size={12} />
-            )
-          }
-          eyebrow={pending ? 'Needs your approval' : undefined}
-          title={
-            <span className="block truncate">
-              {action.kind === 'exec'
-                ? action.outsideSandbox
-                  ? pending
-                    ? 'Run this command outside the sandbox?'
-                    : 'Command outside the sandbox'
-                  : pending
-                    ? 'Run this command?'
-                    : 'Command'
-                : action.kind === 'mcp'
-                  ? `${pending ? 'Use' : 'Used'} ${action.tool} from ${action.server}${pending ? '?' : ''}`
-                  : action.kind === 'external'
-                    ? pending
-                      ? 'Allow access outside the workspace?'
-                      : 'Access outside the workspace'
-                    : `${pending ? 'Apply' : 'Change to'} ${action.path}`}
-            </span>
-          }
-          aside={!pending && <Outcome approved={item.status === 'approved'} />}
-        />
-        {action.kind === 'exec' ? (
-          <div className="flex flex-col gap-1.5 text-[12px] text-muted-ink">
-            {action.outsideSandbox && (
-              <span>
-                The sandbox blocked it
-                {action.reason ? `: ${action.reason}` : '.'} Outside the sandbox
-                it can change any of your files.
-              </span>
+      <div className="flex items-start gap-2 px-4 pt-2.5 pb-2 type-small text-ink">
+        <span className="flex h-5 shrink-0 items-center text-muted-ink">
+          {action.kind === 'exec' ? (
+            <TerminalIcon size={14} />
+          ) : action.kind === 'mcp' ? (
+            <McpLogo server={action.server} size={14} />
+          ) : (
+            <ShieldIcon size={14} />
+          )}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span
+            className={cn(
+              'min-w-0 leading-5 font-medium',
+              action.kind === 'write'
+                ? 'flex items-baseline gap-1 whitespace-pre'
+                : action.kind === 'mcp' && action.summary
+                  ? 'text-pretty'
+                  : 'truncate',
             )}
-            <CodePre className="px-2.5 py-2">{action.command}</CodePre>
-          </div>
+          >
+            {action.kind === 'write' ? (
+              <>
+                <span className="shrink-0">{pending ? 'Write' : 'Wrote'}</span>
+                <PathText path={action.path} />
+              </>
+            ) : action.kind === 'mcp' && action.summary ? (
+              action.summary
+            ) : action.kind === 'exec' ? (
+              action.outsideSandbox ? (
+                pending ? (
+                  'Run this command outside the sandbox?'
+                ) : (
+                  'Command outside the sandbox'
+                )
+              ) : pending ? (
+                'Run this command?'
+              ) : (
+                'Command'
+              )
+            ) : action.kind === 'mcp' ? (
+              `${pending ? 'Use' : 'Used'} ${action.tool} from ${action.server}${pending ? '?' : ''}`
+            ) : action.kind === 'external' ? (
+              pending ? (
+                'Allow access outside the workspace?'
+              ) : (
+                'Access outside the workspace'
+              )
+            ) : null}
+          </span>
+          {why && (
+            <span className="type-caption text-pretty text-muted-ink">
+              {why}
+            </span>
+          )}
+        </span>
+        {!pending && (
+          <Outcome
+            outcome={
+              item.expired
+                ? 'expired'
+                : item.status === 'approved'
+                  ? 'approved'
+                  : 'rejected'
+            }
+          />
+        )}
+      </div>
+      <div
+        className={cn(
+          'mx-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface',
+          !pending && !(item.expired && fix) && 'mb-2',
+        )}
+      >
+        {action.kind === 'exec' ? (
+          <CodePre className={code}>{action.command}</CodePre>
+        ) : action.kind === 'mcp' && action.summary ? (
+          // The sentence says what it would do; the request itself stays a click away for whoever wants to check it.
+          <details className="group type-caption text-muted-ink">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 px-3 py-2 select-none hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon
+                size={12}
+                className="transition-transform group-open:rotate-90"
+              />
+              {action.tool} from {action.server}
+            </summary>
+            <CodePre
+              className={cn(code, 'max-h-60 border-t border-hairline-soft')}
+            >
+              {JSON.stringify(action.input, null, 2)}
+            </CodePre>
+          </details>
         ) : action.kind === 'mcp' ? (
-          <CodePre className="max-h-60 overflow-auto px-2.5 py-2">
+          <CodePre className={cn(code, 'max-h-60')}>
             {JSON.stringify(action.input, null, 2)}
           </CodePre>
         ) : action.kind === 'external' ? (
-          <div className="flex flex-col gap-1.5 text-[12px] text-muted-ink">
-            <span>
-              The agent wants <code className="font-mono">{action.path}</code>.
-              Allowing it lets this thread read and write files in:
-            </span>
-            <CodePre className="px-2.5 py-2">{action.directory}</CodePre>
-          </div>
+          <CodePre className={code}>{action.directory}</CodePre>
         ) : (
-          <CodePre className="max-h-80 overflow-auto px-2.5 py-2">
+          <CodePre className={cn(code, 'max-h-80')}>
             {action.preview.split('\n').map((line, i) => (
               <div
                 // Diff lines repeat and never reorder
@@ -113,113 +175,161 @@ export function ApprovalCard({
             ))}
           </CodePre>
         )}
-        {pending && rules.length > 0 && (
-          <div className="mt-2 flex flex-col gap-1.5">
-            {rules.map((rule, i) => (
-              <label
-                // Suggestions are fixed for the card's lifetime
-                key={i}
-                className="flex items-center gap-2 text-[12px] text-muted-ink"
-              >
-                <input
-                  type="checkbox"
-                  checked={picked[i]}
-                  onChange={e =>
-                    setPicked(p =>
-                      p.map((v, j) => (j === i ? e.target.checked : v)),
-                    )
-                  }
-                />
-                <span className="shrink-0">
-                  {rule.match.kind === 'external'
-                    ? 'Always allow in this project:'
-                    : "Don't ask again:"}
-                </span>
-                {editable(rule) ? (
-                  <Input
-                    className="h-6 min-w-0 flex-1 bg-surface font-mono text-[12px]"
-                    value={ruleText(rule)}
-                    aria-label="Rule"
-                    onChange={e => {
-                      const text = e.target.value;
-                      setRules(rs =>
-                        rs.map((r, j) => (j === i ? withText(r, text) : r)),
-                      );
-
-                      setPicked(p => p.map((v, j) => (j === i ? true : v)));
-                    }}
-                  />
-                ) : (
-                  <span className="truncate">{describeRule(rule)}</span>
-                )}
-              </label>
-            ))}
-          </div>
-        )}
-      </ProposalBody>
+      </div>
+      {item.expired && fix && <RunItNow item={item} fix={fix} />}
+      {pending && rules.length > 0 && (
+        <div className="flex flex-col gap-1 px-4 pt-2.5">
+          {rules.map((rule, i) => (
+            <label
+              // Suggestions are fixed for the card's lifetime
+              key={i}
+              title={describeRule(rule)}
+              className="flex w-fit max-w-full min-w-0 items-center gap-2 type-caption text-muted-ink"
+            >
+              <input
+                type="checkbox"
+                className="size-3.5 shrink-0"
+                checked={picked[i]}
+                onChange={e =>
+                  setPicked(p =>
+                    p.map((v, j) => (j === i ? e.target.checked : v)),
+                  )
+                }
+              />
+              {/* One suggestion is almost always the case: the card already shows what it covers. Several need telling apart. */}
+              <span className="truncate">
+                {rules.length > 1
+                  ? describeRule(rule)
+                  : rule.match.kind === 'external'
+                    ? 'Always allow in this project'
+                    : "Don't ask again"}
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       {pending && (
-        <ProposalActions
-          leading={
-            <Input
-              className="h-7 min-w-0 flex-1 bg-surface"
-              placeholder="Tell the agent what to do instead (optional)"
-              value={note}
-              onChange={e => setNote(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && reject()}
-            />
-          }
-        >
-          <Button variant="outline" size="sm" onClick={reject}>
+        <div className="flex items-center gap-1.5 py-2 pr-2.5 pl-4">
+          {/* A quiet line rather than a field: most answers are a click, a note is the exception. */}
+          <input
+            className="h-7 min-w-0 flex-1 bg-transparent type-small text-ink outline-none placeholder:text-muted-soft"
+            placeholder="Or tell the agent what to do instead…"
+            aria-label="Note for the agent"
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && reject()}
+          />
+          <Button variant="ghost" size="sm" onClick={reject}>
             Reject
           </Button>
           <Button size="sm" onClick={approve} autoFocus>
             {remember.length > 0 ? 'Always allow' : 'Approve'}
           </Button>
-        </ProposalActions>
+        </div>
       )}
-    </ProposalFrame>
+    </div>
   );
 }
 
-/** Commands and paths can be widened or narrowed before saving, e.g. `pnpm test *` to `pnpm *`. */
-const editable = (r: PermissionRule) =>
-  r.match.kind === 'exec' ||
-  r.match.kind === 'write' ||
-  r.match.kind === 'external';
+/** A path as the rest of the app draws paths: its folder quiet and cut short first, its name in full. */
+function PathText({path}: {path: string}) {
+  const slash = path.lastIndexOf('/');
 
-function ruleText(r: PermissionRule): string {
-  const m = r.match;
-
-  return m.kind === 'exec'
-    ? m.command
-    : m.kind === 'write'
-      ? m.path
-      : m.kind === 'external'
-        ? m.directory
-        : describeRule(r);
-}
-
-function withText(r: PermissionRule, text: string): PermissionRule {
-  const m = r.match;
-  if (m.kind === 'exec') return {...r, match: {...m, command: text}};
-  if (m.kind === 'write') return {...r, match: {...m, path: text}};
-  if (m.kind === 'external') return {...r, match: {...m, directory: text}};
-
-  return r;
-}
-
-function Outcome({approved}: {approved: boolean}) {
   return (
-    <span
-      className={cn(
-        'inline-flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[11px] font-medium',
-        approved
-          ? 'bg-success-soft text-success-ink'
-          : 'bg-surface-card text-muted-ink',
+    <span className="flex min-w-0" title={path}>
+      {slash > -1 && (
+        <span className="min-w-0 truncate font-normal text-muted-ink">
+          {path.slice(0, slash + 1)}
+        </span>
       )}
-    >
-      {approved ? <CheckIcon size={11} /> : <XIcon size={11} />}
-      {approved ? 'Approved' : 'Rejected'}
+      <span className="shrink-0">{path.slice(slash + 1)}</span>
     </span>
   );
+}
+
+/** How it was answered, drawn like a finished subagent row: a quiet round mark and a muted word, no colour. */
+function Outcome({outcome}: {outcome: 'approved' | 'rejected' | 'expired'}) {
+  return (
+    <span className="flex h-5 shrink-0 items-center gap-1.5 type-caption text-muted-ink">
+      <span className="inline-flex size-4 items-center justify-center rounded-full bg-ink/10 text-ink">
+        {outcome === 'approved' ? (
+          <CheckIcon size={10} />
+        ) : outcome === 'expired' ? (
+          <ClockIcon size={10} />
+        ) : (
+          <XIcon size={10} />
+        )}
+      </span>
+      {outcome === 'approved'
+        ? 'Approved'
+        : outcome === 'expired'
+          ? 'Skipped, nobody answered'
+          : 'Rejected'}
+    </span>
+  );
+}
+
+/**
+ * A card nobody answered in time: the agent skipped it and went on. Asking again sends the user's message to try it
+ * now, which brings a new card up while they're here to answer it.
+ */
+function RunItNow({
+  item,
+  fix,
+}: {
+  item: Extract<Item, {kind: 'approval'}>;
+  fix: ArtifactFix;
+}) {
+  const key = `retry:${item.id}`;
+  const queued = fix.queued(key);
+
+  return (
+    <div className="flex items-center gap-1.5 py-2 pr-2.5 pl-4">
+      <span className="min-w-0 flex-1 type-caption text-muted-ink">
+        {queued
+          ? 'Asked to run it after the current turn.'
+          : 'It waited while nobody was here, so it was skipped.'}
+      </span>
+      {queued ? (
+        <Button variant="ghost" size="sm" onClick={() => fix.unqueue(key)}>
+          Cancel
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            fix.send(
+              `I'm here now: please ${asked(item.action)}, the one that was skipped because nobody answered.`,
+              key,
+            )
+          }
+        >
+          Run it now
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** What the card asked to do, in a few words, for the message that asks again. */
+function asked(action: PendingAction): string {
+  switch (action.kind) {
+    case 'exec':
+      return `run \`${action.command.slice(0, 200)}\` again`;
+    case 'mcp':
+      return action.summary
+        ? `try again to ${lowerFirst(action.summary.replace(/\?$/, ''))}`
+        : `try ${action.tool} from ${action.server} again`;
+    case 'write':
+      return `write ${action.path} again`;
+    case 'external':
+      return `try reaching ${action.path} again`;
+    default:
+      return 'try that again';
+  }
+}
+
+function lowerFirst(text: string): string {
+  return text.charAt(0).toLowerCase() + text.slice(1);
 }

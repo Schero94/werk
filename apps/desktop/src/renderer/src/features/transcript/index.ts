@@ -1,15 +1,12 @@
-export {ApprovalCard} from './approval-card';
 export {multiEditStrings} from './edit-input';
-export {JobBar, runningJobs} from './job-bar';
-export {ProposalCard} from './proposal-card';
+export {answerIn, useOtherThread} from './other-thread';
+export {BotAskCard} from './bot-ask-card';
+export {type BotPeer, BotPeersContext} from './bot-peers-context';
+export {JobBar} from './job-bar';
 export {QuestionCard} from './question-card';
-export {
-  commandInput,
-  commandState,
-  EditDiff,
-  editStrings,
-  FileExcerpt,
-} from './tool-row';
+export {runningJobs} from './running-jobs';
+export {commandInput, commandState, editStrings} from './tool-calls';
+export {EditDiff, FileExcerpt} from './tool-row';
 export {
   type Action,
   type Answer,
@@ -19,5 +16,5 @@ export {
   type Item,
   reduce,
 } from './transcript-reducer';
-export {TranscriptView} from './transcript-view';
+export {type BotLook, TranscriptView} from './transcript-view';
 export {UserMessageText} from './user-message-text';

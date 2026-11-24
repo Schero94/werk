@@ -2,20 +2,23 @@ import {
   type Catalog,
   effectiveContextWindow,
   type MemoryModel,
+  memoryLimits,
   type ModelConfig,
   type ModelKeys,
   minimalReasoning,
   modelInputs,
   resolveModel,
   titleModelConfig,
+  type UsageTags,
 } from '@n8n-loop/core';
 import {allowedFolders} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
-import type {CloudThreads} from './cloud/cloud';
+import {CloudOffError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
+import type {ThreadMeta} from './stores/workspace/types';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
 export class ProjectError extends Error {}
@@ -43,7 +46,8 @@ export function resolveRuntime(
 
   if (placement === 'cloud') {
     if (!cloud) throw new Error('This host has no cloud sandboxes.');
-    // A missing key is a settings problem, not the project's: thrown plainly so the page offers Settings.
+    // Turned off and a missing key are settings problems, not the project's: thrown so the page offers Settings.
+    if (!cloud.enabled) throw new CloudSetupError(new CloudOffError().message);
     if (!cloud.available)
       throw new CloudSetupError(
         'Cloud sandboxes need a Daytona API key. Add one in Settings → Cloud.',
@@ -69,7 +73,18 @@ export function resolveRuntime(
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
   const {config: connected, keys, env} = settings.connection(config.id)!;
   const effort = threadEffort(connected, thread?.effort);
-  const resolved = resolveModel({...connected, effort}, keys, env);
+  // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
+  const tags = threadId ? {threadId, projectId} : {projectId};
+  const resolved = resolveModel(
+    {...connected, effort},
+    keys,
+    env,
+    {},
+    {
+      feature: 'agent',
+      ...tags,
+    },
+  );
 
   return {
     ...resolved,
@@ -84,15 +99,16 @@ export function resolveRuntime(
     inputs: modelInputs(catalog, config),
     placement,
     sandbox,
-    memoryModel: resolveMemoryModel(settings, catalog, {
-      config: connected,
-      keys,
-      env,
-    }),
+    memoryModel: resolveMemoryModel(
+      settings,
+      catalog,
+      {config: connected, keys, env},
+      tags,
+    ),
   };
 }
 
-/** A thread's own effort when its model offers it (an automation's run keeps one), else the model's setting. */
+/** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
 function threadEffort(
   config: ModelConfig,
   own: string | undefined,
@@ -160,6 +176,7 @@ function resolveMemoryModel(
   settings: SettingsStore,
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
+  tags: UsageTags,
 ): MemoryModel | undefined {
   const ready = (
     config: ModelConfig,
@@ -167,9 +184,13 @@ function resolveMemoryModel(
     env?: NodeJS.ProcessEnv,
   ): MemoryModel => {
     // Each Observer and Reflector request is read once, so none of it is cached.
-    const {model, providerOptions} = resolveModel(config, keys, env, {
-      oneShot: true,
-    });
+    const {model, providerOptions} = resolveModel(
+      config,
+      keys,
+      env,
+      {oneShot: true},
+      tags,
+    );
 
     // Its own window, not the thread's cap: that limits what the agent is sent, not what the Observer can read.
     return {
@@ -177,6 +198,8 @@ function resolveMemoryModel(
       model,
       providerOptions,
       contextWindow: effectiveContextWindow(config),
+      // What it can write a reply and may think, so a rewrite is sized and timed to fit.
+      ...memoryLimits(config),
     };
   };
 
@@ -205,17 +228,36 @@ function resolveMemoryModel(
   }
 }
 
-/** The model the user picked for subagents, ready to call, or undefined to run them on the thread's model. */
-export function resolveSubagentModel(settings: SettingsStore) {
-  const config = settings.subagentModel;
+/**
+ * The model the user picked for subagents, for the thread or else the app, ready to call, at the thread's subagent
+ * effort when that model offers it. With no model picked but an effort, the thread's own model at that effort; with
+ * neither, undefined, to run them as the thread runs.
+ */
+export function resolveSubagentModel(
+  settings: SettingsStore,
+  thread?: Pick<
+    ThreadMeta,
+    'id' | 'projectId' | 'modelId' | 'subagentModelId' | 'subagentEffort'
+  >,
+) {
+  const config =
+    settings.subagentModelFor(thread?.subagentModelId) ??
+    (thread?.subagentEffort ? settings.modelFor(thread.modelId) : undefined);
+
   if (!config) return undefined;
   const {config: connected, keys, env} = settings.connection(config.id)!;
+  const effort = threadEffort(connected, thread?.subagentEffort);
 
   try {
     const {model, providerOptions, modelHarness} = resolveModel(
-      connected,
+      {...connected, effort},
       keys,
       env,
+      {},
+      {
+        feature: 'subagent',
+        ...(thread ? {threadId: thread.id, projectId: thread.projectId} : {}),
+      },
     );
 
     return {model, modelName: config.name, providerOptions, modelHarness};

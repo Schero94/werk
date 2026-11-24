@@ -12,6 +12,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
+import {sessionTools} from '../src/composition/tools.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
@@ -105,6 +106,66 @@ test('merging a worktree lands its branch on main, removes it and moves its thre
   assert.equal(stored(id), undefined);
   assert.ok(!existsSync(path));
   assert.equal(ctx.store.thread(t)!.worktreeId, null);
+
+  host.dispose();
+});
+
+test('a worktree made from another branch merges into that branch, not the default one', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  git(work, 'switch', '-q', '-c', 'stack');
+  commit(work, 'base.txt', 'stack\n');
+  // Made while Local is on stack, so stack is its base.
+  const {id, path} = await worktree('child');
+  commit(path, 'child.txt', 'child\n');
+  git(work, 'switch', '-q', 'main');
+
+  const blocked = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: false,
+  });
+
+  assert.equal(blocked.blocked?.switchTo, 'stack');
+
+  const merged = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: true,
+  });
+
+  assert.match(merged.message, /Merged into stack/);
+  assert.equal(git(work, 'branch', '--show-current'), 'stack');
+  assert.equal(readFileSync(join(work, 'child.txt'), 'utf8'), 'child\n');
+  assert.equal(git(work, 'log', '-1', '--format=%s', 'main'), 'init');
+
+  host.dispose();
+});
+
+test('a worktree asked for while another is being removed is made once the removal is done', async () => {
+  const {h, projectId, worktree, stored, host} = await setup();
+  const {id: old, path} = await worktree('old');
+
+  // Both asked for at once: the second waits its turn rather than being refused.
+  const [removed, made] = await Promise.all([
+    h.removeWorktree(projectId, old, {threads: 'archive', force: false}),
+    h.createWorktree(projectId, {branch: 'new'}),
+  ]);
+
+  assert.match(removed.message, /Removed the worktree/);
+  assert.equal(stored(old), undefined);
+  assert.ok(!existsSync(path));
+  assert.equal(stored(made.worktreeId!)!.repos[0]!.branch, 'new');
+
+  // And the other way round, a removal asked for while one is being made.
+  const [again, gone] = await Promise.all([
+    h.createWorktree(projectId, {branch: 'newer'}),
+    h.removeWorktree(projectId, made.worktreeId!, {
+      threads: 'archive',
+      force: false,
+    }),
+  ]);
+
+  assert.equal(stored(made.worktreeId!), undefined);
+  assert.match(gone.message, /Removed the worktree/);
+  assert.equal(stored(again.worktreeId!)!.repos[0]!.branch, 'newer');
 
   host.dispose();
 });
@@ -303,6 +364,179 @@ test('aborting conflicts puts the checkout back as it was', async () => {
   assert.equal(aborted.checkouts.length, 0);
   assert.equal(git(path, 'rev-parse', 'HEAD'), before);
   assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'feature\n');
+
+  host.dispose();
+});
+
+test('a thread in a worktree sees skills from its worktree, not the main checkout', async () => {
+  const {ctx, projectId, work, worktree, thread, host} = await setup();
+
+  try {
+    const credentialId = ctx.settings.addCredential(
+      {
+        name: 'Test',
+        providerId: 'custom',
+        adapter: 'anthropic',
+        baseURL: 'https://provider.test/v1',
+        apiKey: 'test-key',
+      },
+      [],
+    );
+
+    ctx.settings.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Test',
+          modelId: 'test-model',
+          credentialId,
+          contextWindow: 8000,
+          reasoning: [],
+        },
+      ],
+      {},
+    );
+
+    const {id: wtId, path: wtPath} = await worktree('feat');
+
+    const writeSkill = (root: string, name: string, desc: string) => {
+      const dir = join(root, '.agents', 'skills', name);
+      mkdirSync(dir, {recursive: true});
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${desc}\n---\nBody of ${name}.\n`,
+      );
+    };
+
+    writeSkill(work, 'main-only', 'Only on main.');
+    writeSkill(wtPath, 'wt-only', 'Only in the worktree.');
+
+    const skillsOf = async (threadId: string) => {
+      const provider = await sessionTools(ctx)(projectId, threadId);
+      const section = provider.sections?.find(s => s.slot === 'skills');
+
+      return section?.context ?? '';
+    };
+
+    const wtSkills = await skillsOf(thread('in worktree', wtId));
+    assert.match(wtSkills, /wt-only: Only in the worktree\./);
+    assert.doesNotMatch(wtSkills, /main-only/);
+
+    const localSkills = await skillsOf(thread('on main'));
+    assert.match(localSkills, /main-only: Only on main\./);
+    assert.doesNotMatch(localSkills, /wt-only/);
+  } finally {
+    host.dispose();
+  }
+});
+
+test("the skills listing for a worktree shows the worktree's skills, as its threads see them", async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+
+  try {
+    const {id: wtId, path: wtPath} = await worktree('feat');
+
+    const writeSkill = (root: string, name: string) => {
+      const dir = join(root, '.agents', 'skills', name);
+      mkdirSync(dir, {recursive: true});
+      writeFileSync(
+        join(dir, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${name} skill.\n---\nBody.\n`,
+      );
+    };
+
+    writeSkill(work, 'main-only');
+    writeSkill(wtPath, 'wt-only');
+
+    const projectSkills = async (worktreeId?: string) =>
+      (await h.skills({projectId, worktreeId})).skills
+        .filter(s => s.scope === 'project')
+        .map(s => s.name);
+
+    assert.deepEqual(await projectSkills(wtId), ['wt-only']);
+    assert.deepEqual(await projectSkills(), ['main-only']);
+    // An unknown worktree falls back to the main checkout rather than failing.
+    assert.deepEqual(await projectSkills('missing'), ['main-only']);
+
+    // Opening checks the same listing: a worktree's skill can only be opened from that worktree.
+    const wtFile = (await h.skills({projectId, worktreeId: wtId})).skills.find(
+      s => s.name === 'wt-only',
+    )!.file;
+
+    await assert.rejects(
+      async () => h.openSkill({projectId, file: wtFile, action: 'open'}),
+      /Skill not found/,
+    );
+  } finally {
+    host.dispose();
+  }
+});
+
+test('status calls made together share one read, but never one from before a git change the host made', async () => {
+  const {h, ctx, projectId, work, host} = await setup();
+
+  const together = [
+    h.getWorktreeStatus(projectId),
+    h.getWorktreeStatus(projectId),
+  ];
+
+  assert.equal(together[0], together[1], 'asked at once, read once');
+  assert.notEqual(
+    h.getWorktreeStatus(projectId, 'cloud'),
+    together[0],
+    "another placement's status is its own",
+  );
+
+  await Promise.all(together);
+
+  // A read still under way when the user's own switch lands isn't shared with the reads after it.
+  const before = h.getWorktreeStatus(projectId);
+  await h.checkoutLocal(projectId, 'side', 'local', undefined, true);
+  const after = h.getWorktreeStatus(projectId);
+  assert.notEqual(after, before);
+  assert.equal((await after).branch, 'side');
+  assert.equal(git(work, 'branch', '--show-current'), 'side');
+
+  // So is one under way while locked git work runs.
+  let finish!: () => void;
+  const running = ctx.gitLocks.repo(
+    work,
+    () => new Promise<void>(r => (finish = r)),
+  );
+
+  const during = h.getWorktreeStatus(projectId);
+  assert.notEqual(h.getWorktreeStatus(projectId), during);
+  while (!finish) await new Promise(r => setTimeout(r, 5));
+  finish();
+  await Promise.all([running, during]);
+
+  host.dispose();
+});
+
+test('branch lists follow the branches and worktrees the user makes', async () => {
+  const {h, projectId, work, worktree, host} = await setup();
+  const names = async () =>
+    (await h.listBranches(projectId, '')).map(b => b.name);
+
+  assert.deepEqual(await names(), ['main', 'origin/main']);
+  git(work, 'branch', 'made-in-a-terminal');
+  assert.ok((await names()).includes('made-in-a-terminal'));
+
+  await worktree('feat');
+  const feat = (await h.listBranches(projectId, 'feat'))[0];
+  assert.equal(feat?.taken, 'has a worktree');
+  assert.equal(
+    (await h.listLocalBranches(projectId)).find(b => b.name === 'feat')?.heldBy,
+    'feat',
+  );
+
+  git(work, 'branch', '-D', 'made-in-a-terminal');
+  assert.ok(!(await names()).includes('made-in-a-terminal'));
+  assert.ok(
+    !(await h.listLocalBranches(projectId)).some(
+      b => b.name === 'made-in-a-terminal',
+    ),
+  );
 
   host.dispose();
 });

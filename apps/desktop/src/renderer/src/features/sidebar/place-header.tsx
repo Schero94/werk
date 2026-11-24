@@ -4,32 +4,32 @@ import type {
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ClockIcon,
   CloudIcon,
   FileDiffIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
   LaptopIcon,
+  MessageSquareIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {
   AlertIcon,
   CheckIcon,
-  ChevronRightIcon,
+  ChevronDownIcon,
   ComposeIcon,
   MoreIcon,
-  SpinnerIcon,
 } from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {sideNeed} from './machine-switch';
+import {type Activity, ActivityLine} from './activity-line';
 import {hasConflicts} from './place-format';
 import {
   SidebarAction,
@@ -37,10 +37,22 @@ import {
   SidebarRow,
   SidebarRowActions,
 } from './sidebar-parts';
+import {neediest, sideNeed} from './thread-needs';
+
+/** A place heading its own threads in the list: a click on its row folds them or opens them again. */
+export interface PlaceFold {
+  folded: boolean;
+  onToggle: () => void;
+  /** Its threads out of sight (all of them while folded), whose most urgent need the row's dot shows. */
+  offscreen: ThreadSummary[];
+}
 
 /**
  * A place's row: Local or a worktree, its name, the branch it has checked out and how it stands, with its actions on
- * hover. Local and worktrees look alike on purpose: both are places threads work in.
+ * hover. Local and worktrees look alike on purpose: both are places threads work in. With `fold`, its threads are
+ * listed under it: a click on the row folds them, and starting a thread there is a hover action. Without, a click on
+ * the row starts a new thread there. Either way its dot shows the most urgent thing its threads out of sight need, and
+ * a click on the dot opens that thread.
  */
 export function PlaceHeader({
   kind,
@@ -48,7 +60,7 @@ export function PlaceHeader({
   title,
   tooltip,
   branch,
-  removing,
+  pending: removing,
   renaming,
   onRename,
   onStartRename,
@@ -59,20 +71,23 @@ export function PlaceHeader({
   menu,
   onNewThread,
   onConflicts,
-  folded = false,
-  onToggleFold,
+  active = false,
+  onOpenThread,
   threads = [],
+  activity = null,
   jobs = [],
+  iconPicker,
+  fold,
 }: {
-  kind: 'local' | 'worktree' | 'cloud';
+  kind: 'local' | 'worktree' | 'cloud' | 'folder';
   name: string;
-  /** Shown in place of the name, with a branch icon: Local's branch picker when all its repositories share a branch. */
+  /** Shown in place of the name, with a branch icon: Local's branch when all its repositories share one. */
   title?: ReactNode;
   tooltip: string;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
-  /** It's being removed: shown in place of the branch (folded or not), and its badges and actions step aside. */
-  removing?: ReactNode;
+  /** It's being made or removed: shown in place of the branch, and its badges, actions and clicks step aside. */
+  pending?: ReactNode;
   /** The name is being edited in place. */
   renaming?: boolean;
   /** The new name, or null when editing was cancelled. */
@@ -84,65 +99,105 @@ export function PlaceHeader({
   merged: boolean;
   problem?: string | null;
   menu: ReactNode;
+  /** What a click on the row does: starts a new thread in the place. */
   onNewThread: () => void;
   onConflicts?: () => void;
-  /** Only the header shows: its threads are hidden, but for the open one. */
-  folded?: boolean;
-  onToggleFold?: () => void;
-  /** The place's threads, for a folded place's count and dot. */
+  /** The new thread view is open in this place. */
+  active?: boolean;
+  /** Called when the dot opens one of the place's threads, after it's asked to open. */
+  onOpenThread?: () => void;
+  /** The place's threads, for its count and dot. */
   threads?: ThreadSummary[];
-  /** Git changes waiting to run in the place. */
+  /** The git change running in the place, started from the sidebar. */
+  activity?: Activity | null;
+  /** Git changes queued in the place, waiting for its threads or running. */
   jobs?: GitJob[];
+  /**
+   * Turns the row's icon into a button: Local's branch picker, or a place's git actions. Given the icon, it returns the
+   * picker drawn with it as its trigger.
+   */
+  iconPicker?: (icon: ReactNode) => ReactNode;
+  /** Its threads are listed under it, and fold into it. */
+  fold?: PlaceFold;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
-  const need = folded ? sideNeed(threads) : null;
+  // Threads listed under the row show their own dots; the row's is for those out of sight.
+  const unseen = fold ? fold.offscreen : threads;
+  const need = sideNeed(unseen);
+  const needy = neediest(unseen);
+  const rowTitle = fold
+    ? fold.folded
+      ? `Show threads in ${name}`
+      : `Fold ${name}`
+    : `New thread in ${name}`;
+
   const Icon = title
     ? GitBranchIcon
     : kind === 'local'
       ? LaptopIcon
       : kind === 'cloud'
         ? CloudIcon
-        : GitForkIcon;
+        : kind === 'folder'
+          ? MessageSquareIcon
+          : GitForkIcon;
 
   const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
-  // The branch gets its own line, so neither it nor the name squeezes the other. Renaming keeps the row one line.
-  const twoLines = !!removing || (!!branch && !renaming && !folded);
+  const doing = !removing && !renaming && (
+    <Doing activity={activity} jobs={jobs} />
+  );
+
+  // The branch and what's happening get their own lines, so neither they nor the name squeeze each other. Renaming
+  // keeps the row one line.
+  const twoLines =
+    !!removing || (!renaming && (!!branch || !!activity || jobs.length > 0));
+
+  const placeIcon = (
+    <span
+      className={cn(
+        'flex h-5 w-4 shrink-0 items-center justify-center',
+        active ? 'text-ink' : 'text-muted-ink',
+      )}
+      title={tooltip}
+    >
+      {iconPicker && !renaming && !removing ? (
+        iconPicker(<Icon size={14} />)
+      ) : (
+        <Icon size={14} />
+      )}
+    </span>
+  );
 
   return (
-    <SidebarRow header className={cn(twoLines && 'h-auto min-h-[42px]')}>
+    <SidebarRow
+      active={active}
+      className={cn('mb-px h-[30px]', twoLines && 'h-auto min-h-[42px]')}
+    >
+      {/* A click on the row starts a new thread in the place; its own controls (branch picker, badges) keep theirs.
+      The keyboard reaches the same through the name's button. */}
       <div
+        role="presentation"
         className={cn(
-          'flex h-full min-w-0 flex-1 gap-1.5 pr-2 pl-[4px] type-small text-body-strong',
+          'flex h-full min-w-0 flex-1 gap-2 px-2 type-small',
+          // Heading its threads, the place reads as a heading: heavier and brighter than the titles under it.
+          fold ? 'font-medium text-ink' : 'text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
+          !renaming && !removing && 'cursor-pointer',
         )}
+        title={renaming || removing ? undefined : rowTitle}
+        onClick={e => {
+          // A double-click renames a worktree; it shouldn't also start two threads or fold it back.
+          if (renaming || removing || e.detail > 1) return;
+          const control = (e.target as Element).closest(
+            'button:not([data-place-name]), input, a, [role=button], [role=combobox], [aria-haspopup]',
+          );
+
+          if (control && e.currentTarget.contains(control)) return;
+
+          if (fold) fold.onToggle();
+          else onNewThread();
+        }}
       >
-        {onToggleFold ? (
-          // The place's icon turns into a chevron on hover: a click folds or unfolds its threads.
-          <button
-            type="button"
-            className="group/fold flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-hairline-soft hover:text-ink"
-            title={folded ? `Show ${name}'s threads` : `Fold ${name}'s threads`}
-            aria-label={folded ? `Unfold ${name}` : `Fold ${name}`}
-            aria-expanded={!folded}
-            onClick={onToggleFold}
-          >
-            <Icon size={12} className="group-hover/row:hidden" />
-            <ChevronRightIcon
-              size={11}
-              className={cn(
-                'hidden transition-[rotate] duration-(--duration-fast) group-hover/row:block',
-                !folded && 'rotate-90',
-              )}
-            />
-          </button>
-        ) : (
-          <span
-            className="flex size-5 shrink-0 items-center justify-center text-muted-ink"
-            title={tooltip}
-          >
-            <Icon size={12} />
-          </span>
-        )}
+        {!fold && placeIcon}
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
@@ -169,48 +224,70 @@ export function PlaceHeader({
                 removing && 'text-muted-ink',
               )}
             >
-              {title ? (
-                title
-              ) : onStartRename ? (
+              {onStartRename ? (
                 <button
                   type="button"
-                  className="min-w-0 shrink cursor-default truncate text-left font-medium"
+                  data-place-name
+                  aria-expanded={fold ? !fold.folded : undefined}
+                  className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={`${tooltip}\nDouble-click to rename.`}
                   onDoubleClick={onStartRename}
                 >
                   {name}
                 </button>
               ) : (
-                <span
-                  className="min-w-0 shrink truncate font-medium"
+                // A button so the keyboard reaches the row's click too; the row does what the click does.
+                <button
+                  type="button"
+                  data-place-name
+                  aria-expanded={fold ? !fold.folded : undefined}
+                  className="min-w-0 shrink cursor-pointer truncate text-left"
                   title={tooltip}
                 >
-                  {name}
-                </span>
+                  {title ?? name}
+                </button>
               )}
-              {!removing && <QueuedMark jobs={jobs} />}
+              {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
+              name's button carries aria-expanded, so the chevron is only for the eye. */}
+              {!removing && fold && (
+                <ChevronDownIcon
+                  size={12}
+                  aria-hidden
+                  className={cn(
+                    'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                    fold.folded && '-rotate-90',
+                  )}
+                />
+              )}
               <span className="flex-1" />
+              {/* On the right, like a project's: a click opens the thread that needs you. */}
+              {!removing && need && needy && (
+                <button
+                  type="button"
+                  data-need
+                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                  title={`Open ${needy.title}: ${need.text}`}
+                  aria-label={`Open ${needy.title}, ${need.text}`}
+                  onClick={() => {
+                    onOpenThread?.();
+                    void host.openThread(needy.id);
+                  }}
+                >
+                  <span className={need.dot} />
+                </button>
+              )}
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
-              ) : folded ? (
-                <>
-                  {need && (
-                    <span
-                      className={cn('size-1.5 shrink-0 rounded-full', need.dot)}
-                      title={need.text}
-                    />
-                  )}
-                  {threads.length > 0 && (
-                    <span
-                      className="shrink-0 type-caption font-normal text-muted-soft tabular-nums"
-                      title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
-                    >
-                      {threads.length}
-                    </span>
-                  )}
-                </>
               ) : (
+                SHOW_COUNTS &&
                 status && <Badges status={status} base={base} merged={merged} />
+              )}
+              {SHOW_COUNTS && !removing && threads.length > 0 && (
+                <SidebarMeta
+                  title={`${threads.length} ${threads.length === 1 ? 'thread' : 'threads'}`}
+                >
+                  {threads.length}
+                </SidebarMeta>
               )}
               {!removing && (
                 <ConflictBadge
@@ -220,13 +297,32 @@ export function PlaceHeader({
                 />
               )}
             </div>
-            {removing || (!folded && branch)}
+            {removing || (
+              <>
+                {doing}
+                {branch}
+              </>
+            )}
           </div>
         )}
       </div>
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
       {!renaming && !removing && (
-        <SidebarRowActions header className="inset-y-auto top-[3px] h-5">
+        // The buttons are 24px: centred in a one-line row, and on the name's line (3px pad + 20px line) in a two-line one.
+        // Heading a list they sit inline, so a long name truncates sooner and the chevron stays in view.
+        <SidebarRowActions
+          inline={Boolean(fold)}
+          className={cn(twoLines && 'inset-y-auto top-px h-6')}
+        >
+          {fold && (
+            <SidebarAction
+              title={`New thread in ${name}`}
+              aria-label={`New thread in ${name}`}
+              onClick={onNewThread}
+            >
+              <ComposeIcon size={13} />
+            </SidebarAction>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -246,14 +342,19 @@ export function PlaceHeader({
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
-          <SidebarAction
-            onClick={onNewThread}
-            title={`New thread in ${name}`}
-            aria-label={`New thread in ${name}`}
-          >
-            <ComposeIcon size={14} />
-          </SidebarAction>
         </SidebarRowActions>
+      )}
+      {/* Heading a list, the name leads and its kind (branch or worktree) sits at the row's far edge, after the
+      hover actions so it never moves. */}
+      {fold && (
+        <span
+          className={cn(
+            'flex shrink-0 pr-2',
+            twoLines ? 'mt-[3px] self-start' : 'self-center',
+          )}
+        >
+          {placeIcon}
+        </span>
       )}
     </SidebarRow>
   );
@@ -304,26 +405,39 @@ function ConflictBadge({
   );
 }
 
+/** Temporarily off: the uncommitted-files badge and thread count on the right of each place's header. */
+const SHOW_COUNTS = false;
+
 /**
- * Beside a place's name: a clock while git changes wait for its threads (with their count when there are several), or
- * a spinner while one runs. Kept by the name rather than with the badges, so its count can't read as part of theirs.
+ * Under a place's name: the git change running there, or the queued ones, a spinner while one runs and a clock while
+ * they wait for the place's threads to finish their turns.
  */
-function QueuedMark({jobs}: {jobs: GitJob[]}) {
-  if (jobs.length === 0) return null;
-  const running = jobs.some(j => j.running);
+function Doing({
+  activity,
+  jobs,
+}: {
+  activity: Activity | null;
+  jobs: GitJob[];
+}): ReactNode {
+  if (activity)
+    return <ActivityLine text={activity.text} title={activity.title} />;
+
+  const first = jobs[0];
+  if (!first) return null;
+  const running = jobs.find(j => j.running);
+  const more = jobs.length > 1 ? ` +${jobs.length - 1}` : '';
+  const waiting = jobs.filter(j => !j.running).map(j => j.label);
 
   return (
-    <SidebarMeta
-      title={`${running ? 'Running' : 'Waiting to run'}: ${jobs.map(j => j.label).join(', ')}`}
-      className="flex items-center gap-0.5"
-    >
-      {running ? (
-        <SpinnerIcon size={11} className="shrink-0" />
-      ) : (
-        <ClockIcon size={11} className="shrink-0" />
-      )}
-      {jobs.length > 1 && jobs.length}
-    </SidebarMeta>
+    <ActivityLine
+      text={
+        running ? `${running.label}…${more}` : `${first.label} · waiting${more}`
+      }
+      title={running ? `Running: ${running.label}` : 'Waiting to run'}
+      waiting={!running}
+      lines={running ? waiting.map(l => `Then: ${l}`) : waiting}
+      note="Git changes wait for the threads here to finish their turns, so no files change under an agent."
+    />
   );
 }
 

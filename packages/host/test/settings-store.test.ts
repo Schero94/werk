@@ -429,6 +429,156 @@ test('small and subagent models are picked from enabled ones and reset when remo
   assert.equal(store.toPublic(catalog).observerModelId, null);
 });
 
+test('custom models can be edited in place; catalog ones cannot', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = new SettingsStore(env);
+  const credentialId = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: 'secret'},
+    providers,
+  );
+
+  const [id] = store.addModels(
+    [
+      {
+        kind: 'custom',
+        name: 'Neon',
+        modelId: 'neon-1',
+        credentialId,
+        contextWindow: 100_000,
+        reasoning: ['low', 'medium', 'high'],
+      },
+    ],
+    catalog,
+  );
+
+  store.updateModel(id!, {effort: 'high', contextLimit: 50_000});
+  store.updateModel(id!, {
+    name: ' Neon 2 ',
+    modelId: 'neon-2',
+    contextWindow: 400_000,
+  });
+
+  let m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.name, 'Neon 2');
+  assert.equal(m.modelId, 'neon-2');
+  assert.equal(m.contextWindow, 400_000);
+  // A cap that still lowers the window stays; an effort the model still has stays.
+  assert.equal(m.contextLimit, 50_000);
+  assert.equal(m.effort, 'high');
+
+  // Shrinking the window under the cap drops the cap; new reasoning levels reset the effort.
+  store.updateModel(id!, {contextWindow: 40_000, reasoning: 'toggle'});
+  m = store.toPublic(catalog).models.find(x => x.id === id)!;
+  assert.equal(m.contextLimit, null);
+  assert.equal(m.effort, 'off');
+
+  assert.throws(
+    () => store.updateModel(id!, {name: '  '}),
+    /name and a model ID/,
+  );
+
+  store.addModels(
+    [{kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'}],
+    catalog,
+  );
+
+  assert.throws(
+    () => store.updateModel('openai/gpt-5.5', {name: 'Mine'}),
+    /only custom models/,
+  );
+});
+
+test('a custom model keeps the price it was given, which can be changed or cleared', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = new SettingsStore(env);
+  const credentialId = store.addCredential(
+    {name: '', providerId: 'anthropic', apiKey: 'secret'},
+    providers,
+  );
+
+  const custom = (name: string, price?: {input: number; output: number}) => ({
+    kind: 'custom' as const,
+    name,
+    modelId: name.toLowerCase(),
+    credentialId,
+    contextWindow: 100_000,
+    reasoning: [],
+    ...(price && {price}),
+  });
+
+  const [priced, unpriced] = store.addModels(
+    [custom('Neon', {input: 3, output: 15}), custom('Plain')],
+    catalog,
+  );
+
+  const summary = (id: string) =>
+    store.toPublic(catalog).models.find(x => x.id === id)!;
+
+  assert.deepEqual(summary(priced!).price, {input: 3, output: 15});
+  assert.equal(summary(unpriced!).price, null);
+
+  // It's saved with the model, so a fresh store reads it back.
+  assert.deepEqual(new SettingsStore(env).model(priced!)?.price, {
+    input: 3,
+    output: 15,
+  });
+
+  // Changing only the price leaves the rest as it was.
+  store.updateModel(priced!, {
+    price: {input: 1, output: 2, cacheRead: 0.1, cacheWrite: 1.25},
+  });
+
+  assert.deepEqual(summary(priced!).price, {
+    input: 1,
+    output: 2,
+    cacheRead: 0.1,
+    cacheWrite: 1.25,
+  });
+
+  assert.equal(summary(priced!).name, 'Neon');
+
+  // Other edits keep the price; null clears it.
+  store.updateModel(priced!, {name: 'Neon 2'});
+  assert.equal(summary(priced!).price?.input, 1);
+  store.updateModel(priced!, {price: null});
+  assert.equal(summary(priced!).price, null);
+
+  store.addModels(
+    [{kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'}],
+    catalog,
+  );
+
+  // Catalog models are priced from models.dev, never by hand.
+  assert.throws(
+    () => store.updateModel('openai/gpt-5.5', {price: {input: 1, output: 1}}),
+    /only custom models/,
+  );
+
+  assert.equal(summary('openai/gpt-5.5').price, null);
+});
+
 test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
   const {SettingsStore} = await load();
   const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-corrupt-'));

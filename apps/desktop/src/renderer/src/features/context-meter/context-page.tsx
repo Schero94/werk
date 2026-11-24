@@ -134,7 +134,7 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
             {info.steps.length === 1 ? 'call' : 'calls'} · {compact(info.read)}{' '}
             read from cache · {compact(info.written)} written ·{' '}
             {compact(info.outTokens)} out
-            {context.pricing ? ` · ${usdCents(info.cost)}` : ''}
+            {info.steps.some(s => s.cost) ? ` · ${usdCents(info.cost)}` : ''}
           </p>
         </>
       )}
@@ -322,8 +322,8 @@ function CallChart({
             aria-pressed={focus === s.key}
             onClick={() => onFocus(s.key)}
             className={cn(
-              'flex cursor-pointer flex-col items-start gap-0.5 rounded-(--radius-sm) px-1.5 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft',
-              focus === s.key && 'bg-surface-soft',
+              'flex cursor-pointer flex-col items-start gap-0.5 rounded-(--radius-sm) px-1.5 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+              focus === s.key && 'bg-selected',
             )}
           >
             <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">

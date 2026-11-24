@@ -5,6 +5,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {modelPrice} from '../model-price';
 import {CloudSetupError, ProjectError} from '../runtime';
 
 /** Where new threads can run on this host now. */
@@ -18,13 +19,28 @@ export function placements(
 
 /** The projects and threads as clients show them, newest thread first. */
 export function workspaceView(
-  ctx: Pick<AppContext, 'store' | 'threads' | 'env' | 'cloud' | 'gitQueue'>,
+  ctx: Pick<
+    AppContext,
+    'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden'
+  >,
 ): Workspace {
   const {store} = ctx;
+  const where = placements(ctx);
 
   return {
-    projects: store.projects.map(p => store.toPublicProject(p)),
+    // With the cloud flag off, Cloud's worktrees and threads aren't sent at all, so no list can offer them.
+    projects: store.projects.map(p => {
+      const pub = store.toPublicProject(p);
+
+      return {
+        ...pub,
+        worktrees: pub.worktrees.filter(w => !ctx.cloudHidden(w)),
+      };
+    }),
     threads: store.threads
+      .filter(t => !ctx.cloudHidden(t))
+      // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
+      .filter(t => !t.reviewOf || t.id === store.activeThreadId)
       .map(t => ({
         ...t,
         status: ctx.threads.status(t.id),
@@ -36,9 +52,14 @@ export function workspaceView(
     activeProjectId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
     activeWorktreeId: store.draftWorktreeId,
-    // A cloud-only host has nowhere else to run threads, whatever was saved.
-    activePlacement: ctx.env.cloudOnly ? 'cloud' : store.draftPlacement,
-    placements: placements(ctx),
+    // A cloud-only host has nowhere else to run threads, whatever was saved; elsewhere a saved Cloud that's since been
+    // turned off (or disconnected) falls back to this computer.
+    activePlacement: ctx.env.cloudOnly
+      ? 'cloud'
+      : where.includes(store.draftPlacement)
+        ? store.draftPlacement
+        : 'local',
+    placements: where,
     gitJobs: ctx.gitQueue.list(),
   };
 }
@@ -47,7 +68,7 @@ export function workspaceView(
 export function sessionView(
   ctx: Pick<
     AppContext,
-    'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog'
+    'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog' | 'usage'
   >,
   withEvents = true,
 ): SessionInfo {
@@ -64,10 +85,14 @@ export function sessionView(
       : (settings.modelFor(null)?.id ?? null),
     contextWindow: null,
     threadContextLimit: null,
-    // An automation's run keeps its own; the composer shows and changes those rather than the app's.
+    // A thread keeps its own from when it started; the composer shows and changes those rather than the app's.
     threadPolicy: own?.policy ?? null,
     threadNetwork: own?.network ?? null,
+    threadEffort: null,
+    threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
+    threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
+    spend: threadId ? ctx.usage.spend(threadId) : null,
     sandbox: null,
     error: null,
     errorSource: null,
@@ -79,16 +104,16 @@ export function sessionView(
   if (!projectId) return info;
 
   try {
-    const {label, contextWindow, threadContextLimit, sandbox} = ctx.runtime(
-      projectId,
-      threadId,
-    );
+    const {label, contextWindow, threadContextLimit, effort, sandbox} =
+      ctx.runtime(projectId, threadId);
 
     return {
       ...info,
       modelLabel: label,
       contextWindow,
       threadContextLimit,
+      // What it runs at: its own effort, unless its model doesn't offer that level.
+      threadEffort: own?.effort ? effort : null,
       sandbox: sandbox.description,
     };
   } catch (err) {
@@ -114,10 +139,7 @@ export function threadPricing(
     threadId ? ctx.store.thread(threadId)?.modelId : null,
   );
 
-  const cost =
-    model &&
-    ctx.catalog[model.providerId]?.models.find(m => m.id === model.modelId)
-      ?.cost;
+  const cost = model && modelPrice(ctx.catalog, model);
 
   return model && cost ? {modelName: model.name, ...cost} : null;
 }
@@ -131,12 +153,17 @@ export function modelPricing(
   id: string,
 ): ModelPricing | null {
   const added = ctx.settings.model(id);
-  const slash = id.indexOf('/');
-  const providerId = added?.providerId ?? id.slice(0, slash);
-  const modelId = added?.modelId ?? id.slice(slash + 1);
-  const listed = ctx.catalog[providerId]?.models.find(m => m.id === modelId);
 
-  return listed?.cost
-    ? {modelName: added?.name ?? listed.name, ...listed.cost}
-    : null;
+  if (added) {
+    const cost = modelPrice(ctx.catalog, added);
+
+    return cost ? {modelName: added.name, ...cost} : null;
+  }
+
+  const slash = id.indexOf('/');
+  const listed = ctx.catalog[id.slice(0, slash)]?.models.find(
+    m => m.id === id.slice(slash + 1),
+  );
+
+  return listed?.cost ? {modelName: listed.name, ...listed.cost} : null;
 }

@@ -2,15 +2,19 @@ import type {
   AdapterId,
   ApprovalPolicy,
   Attachment,
+  CallCost,
   CoreEvent,
   MessageIntent,
   ModelReasoning,
   NetworkAccess,
   SettingsView,
   StepUsage,
+  UsageFeature,
 } from '../index.ts';
 
 export type {
+  CallCost,
+  UsageFeature,
   CredentialSummary,
   ModelReasoning,
   ModelSummary,
@@ -94,17 +98,23 @@ interface RepoSource extends SourceBase {
 export type Source = FolderSource | RepoSource;
 export type SourceKind = Source['kind'];
 
+/** In the picker's order: two rows of eight, around the hue wheel, then the neutrals. */
 export const PROJECT_COLORS = [
-  'gray',
-  'blue',
-  'purple',
-  'pink',
-  'blush',
   'red',
   'orange',
   'yellow',
+  'lime',
   'green',
+  'mint',
   'teal',
+  'sky',
+  'blue',
+  'navy',
+  'purple',
+  'pink',
+  'blush',
+  'brown',
+  'gray',
   'white',
 ] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
@@ -217,10 +227,20 @@ export interface ThreadSummary {
   interrupted: boolean;
   /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */
   imported?: ImportedFrom;
-  /** The automation that started it, when it's an automation's run. */
+  /**
+   * Set on runs of the automations Loop had before Bots: the automation that started it. Such threads stay out of the
+   * project lists; the bot that took the automation over lists them as its earlier runs.
+   */
   automationId?: string;
+  /** The thread whose changes it reviews, when it's an agent review; such threads stay out of every list. */
+  reviewOf?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
+  /**
+   * The bot that started it for its own use, not because the user asked: such threads stay out of every list, opened
+   * from the bot's conversation, until the user sends one a message and it becomes theirs.
+   */
+  privateTo?: string;
 }
 
 export interface Workspace {
@@ -488,6 +508,14 @@ export interface LogCommit {
   refs: string[];
 }
 
+/** The GitHub pull request opened from a thread's branch, as `gh` reports it. */
+export interface BranchPr {
+  number: number;
+  title: string;
+  url: string;
+  state: 'open' | 'draft' | 'merged' | 'closed';
+}
+
 /** A file a thread changed that another thread working in the same checkout changed too. */
 export interface SharedFile {
   /** As the agent wrote it, like the paths of `GitState`. */
@@ -581,28 +609,57 @@ export interface ModelPricing {
   cacheWrite?: number;
 }
 
-/** One thread's model calls on one day, summed. */
+/**
+ * Model calls from the usage ledger summed by day, thread, feature and model. Priced when each call ran, at the rates
+ * of the model that made it, so the figures don't move when a thread switches model or is forked or deleted.
+ */
 export interface UsageEntry {
-  /** The local calendar day the calls' turns started on, as YYYY-MM-DD. */
+  /** The local calendar day the calls ended on, as YYYY-MM-DD. */
   day: string;
-  threadId: string;
-  projectId: string;
+  /** Absent for work that isn't any thread's, such as dreaming or reviewing threads for memory. */
+  threadId?: string;
+  projectId?: string;
+  /** The bot it was for (see `UsageRecord.botId`); such calls count under the bot, not its thread's project. */
+  botId?: string;
+  feature: UsageFeature;
+  modelId: string;
+  modelName: string;
   usage: StepUsage;
+  /** Null when the model has no listed prices; the calls' tokens are then left out of every total. */
+  cost: CallCost | null;
   calls: number;
-  /** Observational memory's calls rather than the agent's; kept apart so they can be shown and priced on their own. */
-  memory?: boolean;
-  /** The id of the model the calls ran on, when not the thread's (memory may run on a smaller one). */
-  model?: string;
-  /** Some turns predate start times being recorded, so they were dated from the thread instead. */
+  /** Of `calls`, the ones stopped or failed before their provider reported usage. */
+  unreported: number;
+  /** Imported from threads' logs from before the ledger: dated by turn or thread, priced at the thread's model. */
+  approximate: boolean;
+}
+
+/** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
+export interface ThreadSpend {
+  threadId: string;
+  /** USD across the calls with prices. */
+  cost: number;
+  calls: number;
+  /** Calls on models without listed prices, not in `cost`. */
+  unpriced: number;
+  /** Some of `cost` is a lower bound (see `CallCost.estimated`). */
+  estimated: boolean;
+  /** Some of it was imported from before the ledger (see `UsageEntry.approximate`). */
   approximate: boolean;
 }
 
 /** Token use across every thread, by day, for the usage page. */
-/** The dev build's switchable data folders (see main/dev-data.ts). */
+/**
+ * The dev build's switchable data folders (see main/dev-data.ts). `devDataUse` takes a profile id, `'fresh'`, null for
+ * dev's own folder, or `'stable'` to take over the stable app's folder for this session.
+ */
 export interface DevDataState {
-  /** The saved database in use, or null for the folder shared with the stable app. */
+  /** The saved database picked, or null for dev's own folder. Not in use while `onStable`. */
   active: string | null;
-  sharedPath: string;
+  /** Whether this session took over the stable app's folder from the DEV menu. */
+  onStable: boolean;
+  /** The stable app's data folder. */
+  stablePath: string;
   /** The data folder in use now. */
   path: string;
   profiles: {id: string; name: string; createdAt: number; threads: number}[];
@@ -610,10 +667,6 @@ export interface DevDataState {
 
 export interface UsageReport {
   entries: UsageEntry[];
-  /** Prices of the model each thread runs on, by thread id; null when the catalog doesn't list them. */
-  pricing: Record<string, ModelPricing | null>;
-  /** Prices of the other models entries ran on, by model id (see `UsageEntry.model`). */
-  modelPricing: Record<string, ModelPricing | null>;
 }
 
 /**
@@ -636,12 +689,23 @@ export interface SessionInfo {
   contextWindow: number | null;
   /** This thread's own cap, or null when it uses the model's setting. */
   threadContextLimit: number | null;
-  /** This thread's own approval policy (an automation's run keeps one), or null when it follows the app's. */
+  /** This thread's own approval policy, kept from when it started, or null when it follows the app's (older threads). */
   threadPolicy: ApprovalPolicy | null;
-  /** This thread's own internet access for commands, or null when it follows the app's. */
+  /** This thread's own internet access for commands, kept like its policy, or null when it follows the app's. */
   threadNetwork: NetworkAccess | null;
-  /** The thread model's prices, for showing what the thread cost. Null when the catalog doesn't list them. */
+  /** The reasoning effort this thread runs at when it has its own, or null when it follows its model's setting. */
+  threadEffort: string | null;
+  /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
+  threadSubagentModelId: string | null;
+  /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */
+  threadSubagentEffort: string | null;
+  /**
+   * The thread model's prices now. Only for pricing calls from before costs were recorded with them, which is then
+   * approximate. Null when the catalog doesn't list them.
+   */
   pricing: ModelPricing | null;
+  /** What the thread's own calls cost so far, from the usage ledger; kept current by `threadSpendChanged`. */
+  spend: ThreadSpend | null;
   sandbox: string | null;
   /** Why the agent can't run, e.g. a missing API key or source. */
   error: string | null;
@@ -672,14 +736,16 @@ export interface QueuedMessage {
 }
 
 /**
- * A tab beside a thread's conversation. Tabs belong to a checkout, the main one or a worktree, and every thread working
- * there shares them. Each kind is one case of the union; a browser tab would be the next.
+ * A tab beside a thread's conversation. Tabs are kept per checkout, the main one or a worktree, and each belongs to the
+ * thread it was opened in. Each kind is one case of the union; a browser tab would be the next.
  */
 export type ToolTab = TerminalTab;
 
 export interface TerminalTab {
   kind: 'terminal';
   id: string;
+  /** The thread it belongs to: its id, or `new:<projectId>` while opened on a new thread's page. */
+  owner: string;
   title: string;
   /** The project folder it started in, as the checkout has it. */
   folder: {name: string; path: string};
@@ -702,3 +768,12 @@ export interface TerminalSnapshot {
   /** Characters printed since it started; output pushed with a larger `end` came after this snapshot. */
   end: number;
 }
+
+/**
+ * Progress of an ephemeral `/btw` side question on a thread. Never persisted to the thread's log or history;
+ * `id` lets the client ignore stale chunks after the user asks a new question or dismisses the card.
+ */
+export type BtwEvent =
+  | {threadId: string; id: string; type: 'delta'; text: string}
+  | {threadId: string; id: string; type: 'done'}
+  | {threadId: string; id: string; type: 'error'; message: string};

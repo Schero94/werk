@@ -4,6 +4,12 @@ import {cn} from '@/lib/utils';
 
 type IconProps = SVGProps<SVGSVGElement> & {size?: number};
 
+/**
+ * The stroke is in viewBox units, so it thins as the icon shrinks: 2 units is 1px at 12px and turns grey and smeared.
+ * Below 18px it grows instead, so the line never draws thinner than 1.5px.
+ */
+const strokeFor = (size: number) => Math.max(2, (1.5 * 24) / size);
+
 function Svg({size = 16, children, ...rest}: IconProps) {
   return (
     <svg
@@ -12,7 +18,7 @@ function Svg({size = 16, children, ...rest}: IconProps) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={2}
+      strokeWidth={strokeFor(size)}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

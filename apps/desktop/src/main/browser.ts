@@ -18,6 +18,10 @@ const AGENT_LINGER_MS = 2500;
 const THUMB_WIDTH = 640;
 /** The size a page gets while it has never been shown, so it can still be captured. */
 const HIDDEN_BOUNDS = {x: 0, y: 0, width: 1280, height: 800};
+/** How many times a capture is tried before the page counts as blank. */
+const CAPTURE_ATTEMPTS = 3;
+/** Longest an aborted load waits for the page to leave the blank start page. */
+const LEAVE_HOME_MS = 5000;
 
 // Laid over the page while the agent drives it: a light veil that takes the user's clicks and keys, with a note why.
 const OVERLAY_HTML = `<!doctype html><html><head><meta charset="utf-8"><style>
@@ -53,24 +57,71 @@ function toUrl(input: string): string {
 }
 
 // Numbers what can be clicked or typed into, and returns the page's text with each one marked [ref].
-const READ_SCRIPT = `(() => {
-  const SEL = 'a[href], button, input, textarea, select, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=true], summary';
-  let n = 0;
-  document.querySelectorAll('[data-rokura-ref]').forEach(el => el.removeAttribute('data-rokura-ref'));
+// Refs are assigned once per element from a monotonic per-tab counter, so they stay stable across reads
+// on the same page and never collide with refs from an earlier page.
+const readScript = (nextRef: number) => `(() => {
+  const SEL = 'a[href], button, input, textarea, select, [role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [contenteditable=true], summary';
+  let n = ${nextRef};
   const visible = el => {
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
     const s = getComputedStyle(el);
     return s.visibility !== 'hidden' && s.display !== 'none';
   };
+  const clean = s => String(s || '').trim().replace(/\\s+/g, ' ');
+  const states = el => {
+    const flags = [];
+    const role = el.getAttribute('role');
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') flags.push('disabled');
+    if (el.type === 'checkbox' || el.type === 'radio') {
+      flags.push(el.checked ? 'checked' : 'unchecked');
+    } else if (role === 'checkbox' || role === 'radio' || role === 'switch') {
+      const ac = el.getAttribute('aria-checked');
+      if (ac === 'true') flags.push('checked');
+      else if (ac === 'false') flags.push('unchecked');
+      else if (ac === 'mixed') flags.push('mixed');
+    }
+    const exp = el.getAttribute('aria-expanded');
+    if (exp === 'true') flags.push('expanded');
+    else if (exp === 'false') flags.push('collapsed');
+    if (el.getAttribute('aria-selected') === 'true') flags.push('selected');
+    if (el.getAttribute('aria-pressed') === 'true') flags.push('pressed');
+    if (el.tagName === 'SUMMARY' && el.parentElement?.tagName === 'DETAILS') {
+      flags.push(el.parentElement.open ? 'expanded' : 'collapsed');
+    }
+    return flags.length ? ' (' + flags.join(', ') + ')' : '';
+  };
+  const selectSummary = el => {
+    const opts = [...el.options];
+    const selected = opts.find(o => o.selected);
+    const chosen = selected ? ' = "' + clean(selected.text).slice(0, 60) + '"' : '';
+    const list = opts.slice(0, 12).map(o => clean(o.text).slice(0, 40)).filter(Boolean);
+    const more = opts.length > 12 ? ', +' + (opts.length - 12) + ' more' : '';
+    return chosen + (list.length ? ' [' + list.join(' | ') + more + ']' : '');
+  };
   const label = el => {
     const t = el.tagName.toLowerCase();
-    const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.alt || el.name || '').trim().replace(/\\s+/g, ' ').slice(0, 120);
-    if (t === 'a') return 'link "' + name + '"';
-    if (t === 'input') return (el.type || 'text') + ' field "' + name + '"' + (el.value && el.type !== 'password' ? ' = "' + String(el.value).slice(0, 80) + '"' : '');
-    if (t === 'textarea') return 'text area "' + name + '"';
-    if (t === 'select') return 'select "' + name + '"';
-    return (el.getAttribute('role') || t) + ' "' + name + '"';
+    const name = clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.alt || el.name || '').slice(0, 120);
+    const st = states(el);
+    if (t === 'a') return 'link "' + name + '"' + st;
+    if (t === 'input') {
+      const type = el.type || 'text';
+      const val = el.value && type !== 'password' && type !== 'checkbox' && type !== 'radio' ? ' = "' + String(el.value).slice(0, 80) + '"' : '';
+      return type + ' field "' + name + '"' + val + st;
+    }
+    if (t === 'textarea') {
+      const val = el.value ? ' = "' + clean(el.value).slice(0, 80) + '"' : '';
+      return 'text area "' + name + '"' + val + st;
+    }
+    if (t === 'select') return 'select "' + name + '"' + selectSummary(el) + st;
+    return (el.getAttribute('role') || t) + ' "' + name + '"' + st;
+  };
+  const refOf = el => {
+    const existing = el.getAttribute('data-rokura-ref');
+    if (existing) return existing;
+    const ref = String(++n);
+    el.setAttribute('data-rokura-ref', ref);
+    return ref;
   };
   const out = [];
   const walk = node => {
@@ -84,9 +135,24 @@ const READ_SCRIPT = `(() => {
     const tag = el.tagName.toUpperCase();
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') return;
     if (!visible(el) && !el.matches('input, textarea, select')) return;
+    const isDialog = (tag === 'DIALOG' && el.open) || el.getAttribute('role') === 'dialog' || el.getAttribute('role') === 'alertdialog';
+    if (isDialog) {
+      const title = clean(el.getAttribute('aria-label') || '');
+      out.push('\\n[dialog' + (title ? ' "' + title.slice(0, 80) + '"' : '') + ']\\n');
+      for (const child of el.childNodes) walk(child);
+      if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) walk(child);
+      out.push('\\n[/dialog]\\n');
+      return;
+    }
+    if (tag === 'DETAILS' && !el.open) {
+      for (const child of el.childNodes) {
+        if (child.nodeType === 1 && child.tagName === 'SUMMARY') walk(child);
+      }
+      out.push('\\n');
+      return;
+    }
     if (el.matches(SEL) && visible(el)) {
-      const ref = String(++n);
-      el.setAttribute('data-rokura-ref', ref);
+      const ref = refOf(el);
       out.push(' [' + ref + '] ' + label(el) + ' ');
       return;
     }
@@ -98,14 +164,30 @@ const READ_SCRIPT = `(() => {
     if (block) out.push('\\n');
   };
   walk(document.body || document.documentElement);
-  return out.join('').replace(/[ \\t]+/g, ' ').replace(/ *\\n[\\n ]*/g, '\\n').trim();
+  return {
+    text: out.join('').replace(/[ \\t]+/g, ' ').replace(/ *\\n[\\n ]*/g, '\\n').trim(),
+    nextRef: n,
+  };
 })()`;
 
-const find = (target: string) =>
+const find = (target: string, pageFirstRef: number, nextRef: number) =>
   `(() => {
     const t = ${JSON.stringify(target)};
-    const el = /^\\d+$/.test(t) ? document.querySelector('[data-rokura-ref="' + t + '"]') : document.querySelector(t);
-    if (!el) throw new Error(/^\\d+$/.test(t) ? 'No element with ref ' + t + '. Refs change when the page does: call browser_read again.' : 'Nothing matches ' + t + '.');
+    const isNum = /^\\d+$/.test(t);
+    const el = isNum ? document.querySelector('[data-rokura-ref="' + t + '"]') : document.querySelector(t);
+    if (!el) {
+      if (isNum) {
+        const num = Number(t);
+        if (num > 0 && num < ${pageFirstRef}) {
+          throw new Error('Ref ' + t + ' is from a previous page; call browser_read to see the current page.');
+        }
+        if (num >= ${pageFirstRef} && num <= ${nextRef}) {
+          throw new Error('Ref ' + t + ' is no longer on the page; call browser_read to see the current page.');
+        }
+        throw new Error('No element with ref ' + t + '. Call browser_read to see available refs.');
+      }
+      throw new Error('Nothing matches ' + t + '.');
+    }
     el.scrollIntoView({block: 'center', inline: 'center'});
     return el;
   })()`;
@@ -277,6 +359,10 @@ class BrowserTabView {
   /** Agent actions in flight, and the timer that unlocks the page after the last one. */
   private agentActions = 0;
   private unlockTimer: NodeJS.Timeout | null = null;
+  /** Monotonic ref counter for this tab; never resets, so refs from earlier pages never collide. */
+  private nextRef = 0;
+  /** First ref number valid on the current document; anything smaller belongs to a previous page. */
+  private pageFirstRef = 1;
 
   constructor(
     readonly id: string,
@@ -336,19 +422,50 @@ class BrowserTabView {
 
   /** Captures the page without showing it, scaled down to a JPEG data URL. */
   async thumb(): Promise<string | null> {
+    // The peek is for a page out of sight; capturing one that's on screen makes it blink.
+    if (this.placed()) return null;
+    const image = await this.capture();
+
+    return image
+      ? `data:image/jpeg;base64,${image
+          .resize({width: THUMB_WIDTH, quality: 'good'})
+          .toJPEG(75)
+          .toString('base64')}`
+      : null;
+  }
+
+  /**
+   * Captures the page whether or not the user can see it; null when there's no page or it stays blank. Tries again,
+   * parked, when a capture comes back empty: a page just loaded, or a view just remade, may not have painted yet.
+   */
+  private async capture(): Promise<Electron.NativeImage | null> {
+    for (let attempt = 0; attempt < CAPTURE_ATTEMPTS; attempt++) {
+      const image = await this.captureOnce(attempt > 0);
+      if (image) return image;
+      if (!this.contents() || this.contents()?.getURL() === HOME) return null;
+    }
+
+    return null;
+  }
+
+  private async captureOnce(
+    retry: boolean,
+  ): Promise<Electron.NativeImage | null> {
     const wc = this.view?.webContents;
     const view = this.view;
     if (!view || !wc || wc.isDestroyed() || wc.getURL() === HOME) return null;
     // A view that has never been composited captures as an empty image, even with stayHidden, and one placed
     // wholly outside the window isn't composited either. So the first time, show it with a single column of pixels
     // inside the window's left edge; once it has painted, hidden captures stay fresh.
-    const parked = !this.bounds && !this.painted;
+    const parked = !this.bounds && (!this.painted || retry);
 
     if (parked) {
       view.setBounds({...HIDDEN_BOUNDS, x: 1 - HIDDEN_BOUNDS.width});
       view.setVisible(true);
-      await new Promise(r => setTimeout(r, 100));
     }
+
+    if (parked || retry)
+      await new Promise(r => setTimeout(r, retry ? 250 : 100));
 
     const image = await wc
       .capturePage(undefined, {stayHidden: true})
@@ -364,10 +481,7 @@ class BrowserTabView {
     if (!image || image.isEmpty()) return null;
     this.painted = true;
 
-    return `data:image/jpeg;base64,${image
-      .resize({width: THUMB_WIDTH, quality: 'good'})
-      .toJPEG(75)
-      .toString('base64')}`;
+    return image;
   }
 
   async navigate(input: string): Promise<BrowserTab> {
@@ -449,20 +563,28 @@ class BrowserTabView {
         return this.page();
       },
       read: async () => {
-        const text = (await this.run(READ_SCRIPT)) as string;
+        const result = (await this.run(readScript(this.nextRef))) as {
+          text: string;
+          nextRef: number;
+        };
 
-        return {page: this.page(), text: text || '(The page has no text.)'};
+        this.nextRef = result.nextRef;
+
+        return {
+          page: this.page(),
+          text: result.text || '(The page has no text.)',
+        };
       },
       click: async target => {
         await this.act(
-          `(() => { const el = ${find(target)}; el.focus?.(); el.click(); })()`,
+          `(() => { const el = ${find(target, this.pageFirstRef, this.nextRef)}; el.focus?.(); el.click(); })()`,
         );
 
         return this.page();
       },
       type: async (target, text, submit) => {
         await this.run(`(() => {
-        const el = ${find(target)};
+        const el = ${find(target, this.pageFirstRef, this.nextRef)};
         el.focus();
         if (el.isContentEditable) { el.textContent = ''; return; }
         const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
@@ -482,6 +604,9 @@ class BrowserTabView {
             wc.sendInputEvent({type: 'char', keyCode: '\r'});
             wc.sendInputEvent({type: 'keyUp', keyCode: 'Enter'});
           });
+        } else {
+          // Give JS-driven updates (e.g. live search / validation) a beat to paint before the tool reads.
+          await new Promise(r => setTimeout(r, 100));
         }
 
         return this.page();
@@ -503,12 +628,11 @@ class BrowserTabView {
           : JSON.stringify(value, null, 2);
       },
       screenshot: async () => {
-        const wc = this.view?.webContents;
-        if (!wc || wc.isDestroyed() || wc.getURL() === HOME) return null;
+        // The tab comes forward so the user sees what the agent looks at, but the capture doesn't wait on that.
         this.reveal();
-        const image = await wc.capturePage();
+        const image = await this.capture();
 
-        return image.isEmpty() ? null : image.toPNG();
+        return image ? image.toPNG() : null;
       },
     };
   }
@@ -593,7 +717,7 @@ class BrowserTabView {
     wc.on('before-input-event', (e, input) => {
       const key = findKey(input, process.platform);
       if (key && this.onFindKey(key)) e.preventDefault();
-      this.window.takeCloseKey(e, input);
+      this.window.takeTabKeys(e, input);
     });
 
     // The user using the page themselves; the agent's own input events come while it acts, so they don't count.
@@ -606,6 +730,10 @@ class BrowserTabView {
       if (now - lastTouch < 1000) return;
       lastTouch = now;
       this.push('touched');
+    });
+
+    wc.on('did-navigate', () => {
+      this.pageFirstRef = this.nextRef + 1;
     });
 
     const changed = () => this.push();
@@ -632,6 +760,8 @@ class BrowserTabView {
     win?.contentView.addChildView(view);
     this.host = win;
     this.view = view;
+    // A new view hasn't been composited, whatever the last one had.
+    this.painted = false;
     void wc.loadURL(HOME);
     this.place();
 
@@ -689,27 +819,58 @@ class BrowserTabView {
     const wc = this.ensure().webContents;
 
     return withTimeout(
-      wc.loadURL(url).catch((err: Error & {code?: string}) => {
-        // A redirect aborts the first load; the page that follows still loads.
-        if (err.code === 'ERR_ABORTED') return this.settle();
-        throw new Error(`Couldn't load ${url}: ${err.message}`);
-      }),
+      wc
+        .loadURL(url)
+        .catch((err: Error & {code?: string}) => {
+          // A redirect aborts the first load; the page that follows still loads.
+          if (err.code !== 'ERR_ABORTED')
+            throw new Error(`Couldn't load ${url}: ${err.message}`);
+        })
+        // In a new tab the load can finish with the blank start page's own load, before the page has left it: wait
+        // for the page to arrive, or a screenshot or read right after finds about:blank.
+        .then(() => (url === HOME ? undefined : this.leaveHome()))
+        .then(() => this.settle()),
       `Loading ${url} took over ${LOAD_TIMEOUT_MS / 1000}s; it may still be loading.`,
     );
   }
 
-  /** Runs a script in the page, returning its result or throwing the page's error. */
+  /**
+   * Runs a script in the page, returning its result or throwing the page's actual error message.
+   * Electron's executeJavaScript replaces thrown page errors with a generic "Script failed to execute"
+   * message, so we catch inside the page and return a tagged error object instead.
+   */
   private async run(script: string): Promise<unknown> {
     const wc = this.ensure().webContents;
+    const wrapped = `(async () => {
+      try {
+        return { __rokuraOk: true, value: await (${script}) };
+      } catch (e) {
+        return { __rokuraOk: false, message: e instanceof Error ? e.message : String(e) };
+      }
+    })()`;
+
+    let result: unknown;
 
     try {
-      return await withTimeout(
-        wc.executeJavaScript(script, true),
+      result = await withTimeout(
+        wc.executeJavaScript(wrapped, true),
         "The page didn't answer within 30s.",
       );
     } catch (err) {
       throw new Error(err instanceof Error ? err.message : String(err));
     }
+
+    if (result && typeof result === 'object' && '__rokuraOk' in result) {
+      const tagged = result as
+        | {__rokuraOk: true; value: unknown}
+        | {__rokuraOk: false; message: string};
+
+      if (!tagged.__rokuraOk) throw new Error(tagged.message);
+
+      return tagged.value;
+    }
+
+    return result;
   }
 
   /** Does something that may start a navigation, and waits for any it starts to finish. */
@@ -733,6 +894,29 @@ class BrowserTabView {
     }
 
     if (navigated || wc.isLoading()) await this.settle();
+  }
+
+  /** Waits, a few seconds at most, for a page still on the blank start page to navigate somewhere. */
+  private leaveHome(): Promise<void> {
+    const wc = this.ensure().webContents;
+    const url = wc.getURL();
+    if (url !== '' && url !== HOME) return Promise.resolve();
+
+    return new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        wc.off('did-navigate', onNavigate);
+        resolve();
+      };
+
+      // The start page's own navigation may still commit first; only another one counts.
+      const onNavigate = (_e: unknown, to: string) => {
+        if (to !== HOME) done();
+      };
+
+      const timer = setTimeout(done, LEAVE_HOME_MS);
+      wc.on('did-navigate', onNavigate);
+    });
   }
 
   /** Waits until the page stops loading. */

@@ -48,7 +48,7 @@ function SessionRow({
   const command = onRun && resumeCommand(session);
 
   return (
-    <div className="group flex items-center gap-2 rounded px-2 py-1.5 hover:bg-surface-card">
+    <div className="group flex items-center gap-2 rounded px-2 py-1.5 hover:bg-floor-hover">
       <button
         type="button"
         aria-label="Open session"

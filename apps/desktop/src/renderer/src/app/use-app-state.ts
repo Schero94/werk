@@ -10,7 +10,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
 import {playChime} from '@/lib/chime';
-import {host} from '@/lib/host';
+import {host, OPEN_THREAD_EVENT} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {shareStructure} from './share-structure';
@@ -18,6 +18,9 @@ import {onlyProgress, onlyStreams, TranscriptStore} from './transcript-store';
 
 /** How far behind the transcript the shell's copy may be when only subagents' progress changed. */
 const SHELL_LAG_MS = 250;
+
+/** How long a thread shown ahead of its session waits for main before asking for the session itself. */
+const OPEN_FALLBACK_MS = 3000;
 
 /** A message the user sent and then stopped before the agent did anything, to put back in the composer. */
 export interface Restored {
@@ -88,6 +91,8 @@ export function useAppState(callbacks: Callbacks) {
   const openProject = useRef<string | null>(null);
   const seenSession = useRef(false);
   const lastWorkspace = useRef<Workspace | null>(null);
+  // The projects that are bots' places: a turn finishing there chimes as a bot.
+  const botProjects = useRef<ReadonlySet<string>>(new Set());
   // A message on its way to starting a turn, before the transcript shows the agent running.
   const [sending, setSending] = useState(false);
   const attemptRef = useRef<{stopped: boolean} | null>(null);
@@ -100,6 +105,11 @@ export function useAppState(callbacks: Callbacks) {
   const turns = useRef(0);
   const restoreOnShow = useRef<Restored | null>(null);
   const [restored, setRestored] = useState<Restored | null>(null);
+  // A thread opened here and shown at once, while main switches to it and sends its session.
+  const opening = useRef<{thread: string; placeOf: Workspace} | null>(null);
+  const [openingThread, setOpeningThread] = useState<string | null>(null);
+  const shownSession = useRef(session);
+  shownSession.current = session;
 
   useEffect(() => {
     // Streamed events are applied once per frame rather than one at a time: a reply arrives token by token.
@@ -126,6 +136,8 @@ export function useAppState(callbacks: Callbacks) {
       cancelAnimationFrame(frame);
       frame = 0;
       pending = [];
+      opening.current = null;
+      setOpeningThread(null);
       // The first session is the one we launched into, even if a push beats getSession.
       const first = !seenSession.current;
       seenSession.current = true;
@@ -156,6 +168,17 @@ export function useAppState(callbacks: Callbacks) {
     });
 
     void host.getSession().then(info => showSession(info, false));
+
+    const loadBots = () =>
+      void host
+        .listBots()
+        .then(v => {
+          botProjects.current = new Set(v.bots.map(b => b.projectId));
+        })
+        .catch(() => {});
+
+    loadBots();
+    const offBots = host.onBotsChanged(loadBots);
 
     const catchUp = (threadId: string) => {
       void host
@@ -230,6 +253,9 @@ export function useAppState(callbacks: Callbacks) {
     }
 
     const offSession = host.onSessionChanged(info => {
+      // The thread shown before, refreshed while main is still switching: it would show the old thread for a moment.
+      // Should main open somewhere else instead, the fallback in onOpen asks for that.
+      if (opening.current && info.threadId !== opening.current.thread) return;
       // Main pushes the workspace before the session, so the thread that was open is already archived or gone in it.
       const was = openThread.current;
       const before = lastWorkspace.current?.threads.find(t => t.id === was);
@@ -245,7 +271,7 @@ export function useAppState(callbacks: Callbacks) {
 
       // Only settings changed: the transcript shown is still right, and output streaming into it carries on.
       if (info.eventsOmitted) {
-        if (!navigated && seenSession.current) {
+        if (!navigated && seenSession.current && !opening.current) {
           setSession(info);
           setQueued(info.queued);
         } else {
@@ -261,16 +287,101 @@ export function useAppState(callbacks: Callbacks) {
       showSession(info, navigated, replaced);
     });
 
+    // Opening a thread switches everything to it in one step: the sidebar, rail, header and tabs show it straight away
+    // with an empty transcript, rather than the old thread lingering until main has switched (a few hundred ms on a
+    // big workspace) and then everything but the sidebar jumping at once. The session fills it in when it comes.
+    let fallback: ReturnType<typeof setTimeout> | undefined;
+
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      const ws = lastWorkspace.current;
+      const t = ws?.threads.find(x => x.id === id);
+      if (!ws || !t || id === openThread.current) return;
+
+      const was = openThread.current;
+      const now = shownSession.current;
+      // Until the session comes, the thread keeps the old one's settings (model, effort) rather than showing none.
+      const info: SessionInfo | null = now && {
+        ...now,
+        threadId: id,
+        projectId: t.projectId,
+        error: null,
+        errorSource: null,
+        spend: null,
+        events: [],
+        queued: [],
+      };
+
+      if (info) setSession(info);
+
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pending = [];
+      catchingUp = null;
+      lastSeq = -1;
+      turns.current = 0;
+      openThread.current = id;
+      openProject.current = t.projectId;
+      setQueued([]);
+      dispatch({type: 'load', events: []});
+
+      const placeOf: Workspace = {
+        ...ws,
+        activeProjectId: t.projectId,
+        activeThreadId: id,
+        activeWorktreeId: t.worktreeId ?? null,
+        activePlacement: t.placement ?? 'local',
+      };
+
+      opening.current = {thread: id, placeOf};
+      setOpeningThread(id);
+      lastWorkspace.current = placeOf;
+      setWorkspace(placeOf);
+      if (info && was !== null)
+        latest.current.onSessionShown(info, true, false);
+
+      // Main normally sends the session on its own; if it doesn't (the open failed), ask for what it has.
+      clearTimeout(fallback);
+      fallback = setTimeout(() => {
+        if (opening.current?.thread !== id) return;
+        void host
+          .getSession()
+          .then(full => showSession(full, full.threadId !== id));
+      }, OPEN_FALLBACK_MS);
+    };
+
+    window.addEventListener(OPEN_THREAD_EVENT, onOpen);
+
     const offQueue = host.onQueueChanged(({threadId, queued}) => {
       if (threadId === openThread.current) setQueued(queued);
+    });
+
+    // A call of the open thread's ended: its spend moves without the rest of the session changing.
+    const offSpend = host.onThreadSpendChanged(spend => {
+      if (spend.threadId !== openThread.current) return;
+      setSession(s => (s && s.threadId === spend.threadId ? {...s, spend} : s));
     });
 
     const offWorkspace = host.onWorkspaceChanged(pushed => {
       // Unchanged threads and projects keep their objects, so their rows don't re-render; a push that changed nothing
       // renders nothing.
+      // A push from before main switched to the thread being opened still names the old one as active; the thread
+      // shown stays the one opened.
+      const o = opening.current;
+      const adjusted =
+        o && pushed.activeThreadId !== o.thread
+          ? {
+              ...pushed,
+              activeProjectId: o.placeOf.activeProjectId,
+              activeThreadId: o.placeOf.activeThreadId,
+              activeWorktreeId: o.placeOf.activeWorktreeId,
+              activePlacement: o.placeOf.activePlacement,
+            }
+          : pushed;
+
       const next = lastWorkspace.current
-        ? shareStructure(lastWorkspace.current, pushed)
-        : pushed;
+        ? shareStructure(lastWorkspace.current, adjusted)
+        : adjusted;
 
       if (next === lastWorkspace.current) return;
       // Main marks a finished turn unread only when the user wasn't watching it; that's when to chime.
@@ -278,7 +389,7 @@ export function useAppState(callbacks: Callbacks) {
         lastWorkspace.current?.threads.map(t => [t.id, t]),
       );
 
-      const finished = next.threads.some(t => {
+      const finished = next.threads.filter(t => {
         const prev = before.get(t.id);
 
         return (
@@ -290,7 +401,16 @@ export function useAppState(callbacks: Callbacks) {
         );
       });
 
-      if (finished) playChime();
+      // A bot's own work (its conversation, or a thread it keeps to itself) chimes as a bot; anything the user's
+      // projects did chimes as a thread, and wins when both finish together.
+      if (finished.length)
+        playChime(
+          finished.every(
+            t => botProjects.current.has(t.projectId) || t.privateTo,
+          )
+            ? 'bot'
+            : 'thread',
+        );
       lastWorkspace.current = next;
       setWorkspace(next);
     });
@@ -299,23 +419,29 @@ export function useAppState(callbacks: Callbacks) {
 
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(fallback);
+      window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       offEvent();
       offSession();
       offQueue();
+      offSpend();
       offWorkspace();
+      offBots();
       offSettings();
     };
   }, []);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
-   * the app wrote (with an intent) are just dropped.
+   * the app wrote (with an intent) are just dropped. With `threadId` it goes to that thread even if another one was
+   * opened since it was asked for, e.g. an agent commit that waited for git to stage its files.
    */
   const send = useCallback(
     async (
       text: string,
       attachments: PendingAttachment[],
       intent?: MessageIntent,
+      threadId?: string | null,
     ) => {
       const attempt = {stopped: false};
       attemptRef.current = attempt;
@@ -330,11 +456,15 @@ export function useAppState(callbacks: Callbacks) {
       try {
         const inputs = await toAttachmentInputs(attachments);
         if (attempt.stopped) return giveBack();
-        const started = await host.sendMessage({
+        const input = {
           text,
           attachments: inputs,
           ...(intent ? {intent} : {}),
-        });
+        };
+
+        const started = await (threadId
+          ? host.messageThread(threadId, input)
+          : host.sendMessage(input));
 
         if (!started) giveBack();
       } catch (err) {
@@ -424,6 +554,8 @@ export function useAppState(callbacks: Callbacks) {
     setSettings,
     workspace,
     session,
+    /** The thread being opened is shown and its session is on its way: the transcript is empty only until then. */
+    opening: openingThread !== null,
     transcript,
     transcriptStore: store,
     queued,

@@ -1,9 +1,11 @@
-import {generateText, type ModelMessage} from 'ai';
+import {type ModelMessage, streamText} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
-import {withTimeout} from '../../shared/signal.ts';
+import {errorMessage} from '../../shared/errors.ts';
 import {wellFormed} from '../../shared/text.ts';
 import {estimateTokens as estimate} from '../../shared/units.ts';
+import type {ModelConfig} from '../models/model-config.ts';
+import {meteredSteps} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
 import {
   notesShare,
@@ -33,6 +35,24 @@ const KEEP_SHARE = 1 / 3;
  */
 const REFLECT_SHARES = [0.2, 0.7] as const;
 
+/**
+ * Most of the log one Reflector call rewrites. A bigger log is shortened a part at a time, oldest first, one part per
+ * observation, so no call writes for long: at about 80 tokens a second, Haiku rewrites this in about a minute and a
+ * half at the most it's asked to keep. Every part is squeezed as hard as a rewrite of the whole would squeeze it.
+ */
+const REFLECT_PART_TOKENS = 10_000;
+
+/**
+ * Most one Reflector call may take, writing or not, for a model that thinks no more than `THINKING_TOKENS`; one that
+ * may think more gets that much longer, up to `REFLECT_CALL_MAX_MS`. Past it, the rewrite fails and the log is kept as
+ * it was, well before the observation as a whole runs out of time (5 minutes) and is lost with it.
+ */
+const REFLECT_CALL_MS = 120_000;
+const REFLECT_CALL_MAX_MS = 210_000;
+
+/** Fewest tokens of log a Reflector call is worth making for; a model that can write less a reply can't shorten one. */
+const MIN_PART_TOKENS = 1_000;
+
 export interface ObserveInput {
   memory: MemoryModel;
   /** The memory so far, if any. */
@@ -56,8 +76,18 @@ export interface ObserveInput {
   maxBatches?: number;
   /** Most tokens one Observer call is sent, when that's less than the memory model's window allows. */
   batchTokens?: number;
-  /** Most time one Observer or Reflector call may take; `OBSERVER_CALL_TIMEOUT_MS` when absent. */
-  callTimeoutMs?: number;
+  /**
+   * How long one Observer or Reflector call may go without writing, before its first words and between them; `STALL_MS`
+   * when absent. A call that keeps writing isn't cut short, however long it takes: only `signal` limits that.
+   */
+  stallMs?: {firstChunk: number; chunk: number};
+  /** Most one Reflector call may take; `REFLECT_CALL_MS` when absent. */
+  reflectMs?: number;
+  /**
+   * Whether a round of shortening under way, which goes on until the log is down to `reflectToTokens`, takes its next
+   * part even below `reflectAboveTokens`. True when absent; false while the Reflector rests after a failure.
+   */
+  continueReflecting?: boolean;
   /** Long-term memory as rendered for the prompt, so the Observer doesn't suggest keeping what's already kept. */
   longTerm?: string;
   signal?: AbortSignal;
@@ -67,13 +97,74 @@ export interface ObserveResult extends Memory {
   /** How many of `messages`, from the first, the observations cover; fewer than all when `maxBatches` cut them short. */
   count: number;
   reflected: boolean;
+  /** Why the Reflector failed, when it did: the log is kept as long as it was, and the observation still written. */
+  reflectError?: string;
   usage: MemoryUsage;
   /** Facts the Observer found worth keeping beyond the thread; candidates for long-term memory, not saved with it. */
   durable: DurableCandidate[];
 }
 
-/** Most time one Observer or Reflector call may take before it's given up on. */
-const OBSERVER_CALL_TIMEOUT_MS = 90_000;
+/**
+ * How long a call may go without writing before it's given up on: a stuck call fails fast, while a long rewrite, which
+ * Haiku writes at about 80 tokens a second, can take minutes. The first words wait on the whole prompt being read.
+ */
+const STALL_MS = {firstChunk: 60_000, chunk: 30_000};
+
+/**
+ * Most an Observer call may write. Its replies take up to about 5k tokens; one past this is a model repeating itself.
+ * A Reflector call may write at most what it rewrites: a longer rewrite would be thrown away anyway.
+ */
+const OBSERVER_MAX_OUTPUT_TOKENS = 16_000;
+
+/** Room in a Reflector reply for its current task and suggested response, besides the observations and any thinking. */
+const REFLECT_SECTION_TOKENS = 2_000;
+
+/**
+ * Thinking room for a model whose is unknown, and for one that thinks at low effort: Haiku 5.5 thinks up to about 4k
+ * at low effort and 10k at medium on a 10k part. Thinking counts towards a reply's limit, and one cut off is thrown away.
+ */
+const THINKING_TOKENS = 10_000;
+
+/** Thinking room by the effort a memory model is called at; more for any higher one. */
+const THINKING_BY_EFFORT: Record<string, number> = {
+  none: 0,
+  off: 0,
+  minimal: 4_000,
+  low: THINKING_TOKENS,
+  on: THINKING_TOKENS,
+  medium: 16_000,
+};
+
+const THINKING_MOST_TOKENS = 24_000;
+
+/**
+ * How long a model is given per token it may think, before its first words: some providers stream nothing while their
+ * model thinks. About 100 tokens a second.
+ */
+const THINKING_MS_PER_TOKEN = 10;
+
+/**
+ * What a memory model on `config` can write in one reply and may think in one call, at the effort it's called at (see
+ * `minimalReasoning`), for its `MemoryModel`.
+ */
+export function memoryLimits(
+  config: Pick<ModelConfig, 'maxOutput' | 'reasoning' | 'effort'>,
+): Pick<MemoryModel, 'maxOutput' | 'thinkingTokens'> {
+  const {reasoning, effort} = config;
+  let thinkingTokens = 0;
+
+  if (reasoning && effort)
+    thinkingTokens =
+      reasoning.via === 'budget'
+        ? (reasoning.budgets?.[reasoning.levels.indexOf(effort)] ??
+          THINKING_MOST_TOKENS)
+        : (THINKING_BY_EFFORT[effort] ?? THINKING_MOST_TOKENS);
+
+  return {
+    ...(config.maxOutput > 0 && {maxOutput: config.maxOutput}),
+    thinkingTokens,
+  };
+}
 
 /**
  * Runs the Observer on the new messages and appends what it observed to the log; then, if the log has grown too big,
@@ -101,25 +192,82 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   };
 
   const durable: DurableCandidate[] = [];
-  const callTimeout = input.callTimeoutMs ?? OBSERVER_CALL_TIMEOUT_MS;
+  const maxOutput = input.memory.maxOutput ?? Number.POSITIVE_INFINITY;
+  const thinkingTokens = input.memory.thinkingTokens ?? THINKING_TOKENS;
+  const thinkingMs = thinkingTokens * THINKING_MS_PER_TOKEN;
+
+  // A model that shows nothing while it thinks writes its first words only after it's done.
+  const stall = input.stallMs ?? {
+    firstChunk: STALL_MS.firstChunk + thinkingMs,
+    chunk: STALL_MS.chunk,
+  };
+
+  const reflectMs =
+    input.reflectMs ??
+    Math.min(
+      REFLECT_CALL_MAX_MS,
+      REFLECT_CALL_MS +
+        Math.max(0, thinkingTokens - THINKING_TOKENS) * THINKING_MS_PER_TOKEN,
+    );
 
   const ask = async (
     system: string,
     prompt: string,
+    {
+      maxOutputTokens = Math.min(OBSERVER_MAX_OUTPUT_TOKENS, maxOutput),
+      totalMs,
+    }: {maxOutputTokens?: number; totalMs?: number} = {},
   ): Promise<Memory & {durable: DurableCandidate[]}> => {
     const kind = system === REFLECTOR_SYSTEM ? 'reflector' : 'observer';
-    const result = await trackedCall(input.memory, kind, () =>
-      generateText({
+    const result = await trackedCall(input.memory, kind, async () => {
+      let failure: unknown;
+      // Streamed, so a call is judged by whether it's still writing rather than by how long it has taken.
+      const stream = streamText({
         model: input.memory.model,
         providerOptions: input.memory.providerOptions,
         system,
         // The transcript quotes tool output, which may hold a string cut mid-character; one would fail the request.
         messages: [{role: ROLE.user, content: wellFormed(prompt)}],
         temperature: 0.3,
-        // Each call has its own limit, so a stuck one fails fast instead of using up the whole observation's time.
-        abortSignal: withTimeout(input.signal, callTimeout),
-      }),
-    );
+        maxOutputTokens,
+        timeout: {
+          firstChunkMs: stall.firstChunk,
+          chunkMs: stall.chunk,
+          ...(totalMs !== undefined && {totalMs}),
+        },
+        abortSignal: input.signal,
+        // Keeps the failure out of the console, and its cause: a request that failed outright rejects the promises
+        // below only with "No output generated".
+        onError: ({error}) => {
+          failure ??= error;
+        },
+      });
+
+      let text: string;
+      let totalUsage: Awaited<typeof stream.totalUsage>;
+      let finishReason: Awaited<typeof stream.finishReason>;
+      let steps: Awaited<typeof stream.steps>;
+
+      try {
+        [text, totalUsage, finishReason, steps] = await Promise.all([
+          stream.text,
+          stream.totalUsage,
+          stream.finishReason,
+          stream.steps,
+        ]);
+      } catch (err) {
+        throw failure ?? err;
+      }
+
+      // Cut off at its limit, the reply is missing its end: a rewrite would lose the observations it didn't reach.
+      if (finishReason === 'length')
+        throw Object.assign(
+          new Error(`The ${kind} reply hit its ${maxOutputTokens} token limit`),
+          {usage: totalUsage, finishReason},
+        );
+
+      return {text, totalUsage, cost: meteredSteps(steps).cost};
+    });
 
     const {
       inputTokens = 0,
@@ -132,6 +280,15 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     usage.outputTokens += outputTokens;
     usage.cacheReadTokens += inputTokenDetails?.cacheReadTokens ?? 0;
     usage.cacheWriteTokens += inputTokenDetails?.cacheWriteTokens ?? 0;
+    if (outputTokenDetails?.reasoningTokens)
+      usage.reasoningTokens =
+        (usage.reasoningTokens ?? 0) + outputTokenDetails.reasoningTokens;
+
+    // Priced by the meter at the memory model's own rates, not the thread's.
+    if (result.cost) {
+      usage.cost = (usage.cost ?? 0) + result.cost.total;
+      if (result.cost.estimated) usage.costEstimated = true;
+    }
 
     // Only the observations join the log; the reply's other sections don't count towards its size.
     const tokens = Math.round(
@@ -143,30 +300,51 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   };
 
   let reflected = false;
-  // The Reflector couldn't make the log shorter; it isn't asked again for this observation.
-  let stuck = false;
+  // The Reflector runs at most once an observation, so one observation takes at most one rewrite's time.
+  let tried = false;
 
-  /** The log rewritten shorter when it's over its size, else as it is. */
+  let reflectError: string | undefined;
+  const {reflectToTokens} = input;
+
+  const due = (memory: Memory) =>
+    reflectAboveTokens !== undefined &&
+    (memory.tokens > reflectAboveTokens ||
+      (memory.reflecting !== undefined &&
+        input.continueReflecting !== false &&
+        (reflectToTokens === undefined || memory.tokens > reflectToTokens)));
+
+  /**
+   * The log with its next part rewritten shorter when it's over its size or a round of shortening is under way, else as
+   * it is. A failed rewrite keeps the log as it was: a long log is better than none, and the next observation can try
+   * again.
+   */
   const shortened = async (memory: Memory): Promise<Memory> => {
-    if (
-      stuck ||
-      reflectAboveTokens === undefined ||
-      memory.tokens <= reflectAboveTokens
-    )
-      return memory;
-    const shorter = await reflect(
-      memory,
-      budget,
-      input.reflectToTokens,
-      async prompt => {
-        const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt);
+    if (tried || !due(memory)) return memory;
+    tried = true;
+    let shorter: Memory | undefined;
 
-        return log;
-      },
-    );
+    try {
+      shorter = await reflect(
+        memory,
+        budget,
+        reflectToTokens,
+        {maxOutput, thinkingTokens},
+        async (prompt, maxOutputTokens) => {
+          const {durable: _, ...log} = await ask(REFLECTOR_SYSTEM, prompt, {
+            maxOutputTokens,
+            totalMs: reflectMs,
+          });
 
-    if (!shorter) stuck = true;
-    else reflected = true;
+          return log;
+        },
+      );
+    } catch (err) {
+      // Stopped by the caller, the whole observation is: its messages may be gone.
+      if (input.signal?.aborted) throw err;
+      reflectError = errorMessage(err);
+    }
+
+    if (shorter) reflected = true;
 
     return shorter ?? memory;
   };
@@ -215,70 +393,137 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
   memory = await shortened(memory);
 
-  return {...memory, count, reflected, usage, durable};
+  // Down to its size some other way, the round is over: the next one starts from the oldest observations again.
+  if (
+    memory.reflecting !== undefined &&
+    reflectToTokens !== undefined &&
+    memory.tokens <= reflectToTokens
+  ) {
+    const {reflecting: _, ...rest} = memory;
+    memory = rest;
+  }
+
+  return {
+    ...memory,
+    count,
+    reflected,
+    ...(reflectError !== undefined && {reflectError}),
+    usage,
+    durable,
+  };
 }
 
 /**
- * Has the Reflector rewrite the log shorter, towards `target` tokens when given: the newest observations, up to a
- * share of that size, stay as they were written, and the older ones are rewritten to fit the rest. Of a log too big
- * for the memory model to read whole, only the oldest part it can read is rewritten. The working set isn't the
- * Reflector's to rewrite. Undefined when that didn't make the log shorter.
+ * Has the Reflector rewrite the next part of the log shorter, towards `target` tokens when given: the newest
+ * observations, up to a share of that size, stay as they were written, and the older ones are rewritten to fit the
+ * rest. They're rewritten a part at a time, oldest first, at most `REFLECT_PART_TOKENS`, what the memory model can
+ * read in one call and what it can write in one reply besides its thinking, each squeezed as hard as a rewrite of them all would be; `reflecting` marks how far a round has
+ * got, so the next observation carries on from there, and is dropped when the round is over. The working set isn't
+ * the Reflector's to rewrite. Undefined when that didn't make the log shorter.
  */
 async function reflect(
   memory: Memory,
   budget: number,
   target: number | undefined,
-  ask: (prompt: string) => Promise<Memory>,
+  {maxOutput, thinkingTokens}: {maxOutput: number; thinkingTokens: number},
+  ask: (prompt: string, maxOutputTokens: number) => Promise<Memory>,
 ): Promise<Memory | undefined> {
-  const blocks = memory.observations.split(/\n{2,}/);
-  const perChar = memory.tokens / Math.max(1, memory.observations.length);
+  // What a reply has room to rewrite, besides its thinking and other sections, which count towards its limit too.
+  const writable = maxOutput - thinkingTokens - REFLECT_SECTION_TOKENS;
+
+  if (writable < MIN_PART_TOKENS)
+    throw new Error(
+      `The memory model writes at most ${maxOutput} tokens a reply, thinking included: too few to rewrite its log`,
+    );
+  const text = memory.observations;
+  const perChar = memory.tokens / Math.max(1, text.length);
   const size = (block: string) => block.length * perChar;
+  // What this round has rewritten already; not where a block ends, the log was changed some other way: start over.
+  const done =
+    memory.reflecting !== undefined &&
+    memory.reflecting > 0 &&
+    text.startsWith('\n\n', memory.reflecting)
+      ? memory.reflecting
+      : 0;
+
+  const earlier = text.slice(0, done);
+  const earlierTokens = size(earlier);
+  const blocks = text
+    .slice(done)
+    .replace(/^\n+/, '')
+    .split(/\n{2,}/);
+
   let head = blocks.length;
+  let kept = 0;
 
-  if (target !== undefined) {
-    let kept = 0;
-
+  if (target !== undefined)
     while (head > 1 && kept + size(blocks[head - 1]!) <= target * KEEP_SHARE)
       kept += size(blocks[--head]!);
-  }
 
-  let fits = 0;
-  let read = 0;
-
-  while (fits < head && read + size(blocks[fits]!) <= budget)
-    read += size(blocks[fits++]!);
-  if (fits === 0) return undefined;
-  head = fits;
-
-  const old = blocks.slice(0, head).join('\n\n');
-  const rest = blocks.slice(head).join('\n\n');
-  const oldTokens = Math.round(old.length * perChar);
-  const restTokens = memory.tokens - oldTokens;
+  // Squeezed as hard as all of what's left to rewrite would be in one call, so parts don't lose more than a whole would.
+  const oldTokens = blocks.slice(0, head).reduce((sum, b) => sum + size(b), 0);
   const [least, most] = REFLECT_SHARES;
   const share =
     target === undefined || oldTokens === 0
       ? undefined
-      : Math.min(most, Math.max(least, (target - restTokens) / oldTokens));
+      : Math.min(
+          most,
+          Math.max(least, (target - earlierTokens - kept) / oldTokens),
+        );
+
+  const limit = Math.min(budget, REFLECT_PART_TOKENS, writable);
+  let fits = 0;
+  let read = 0;
+
+  while (fits < head && read + size(blocks[fits]!) <= limit)
+    read += size(blocks[fits++]!);
+  // A block bigger than a part is still taken whole, when the memory model can read it and write it back.
+  if (fits === 0 && head > 0 && size(blocks[0]!) <= Math.min(budget, writable))
+    fits = 1;
+  if (fits === 0) return undefined;
+
+  const part = blocks.slice(0, fits).join('\n\n');
+  const after = blocks.slice(fits).join('\n\n');
+  const partTokens = Math.round(size(part));
 
   const reflection = await ask(
     reflectorPrompt(
-      {...memory, observations: old, tokens: oldTokens},
-      {share, older: Boolean(rest)},
+      {...memory, observations: part, tokens: partTokens},
+      {share, older: Boolean(after), earlier: Boolean(earlier)},
     ),
+    // A rewrite no shorter than what it replaces is thrown away below, so writing more is wasted; the rest is for
+    // thinking and the reply's other sections, which don't count towards the log.
+    Math.min(maxOutput, partTokens + thinkingTokens + REFLECT_SECTION_TOKENS),
   );
 
-  if (!reflection.observations || reflection.tokens >= oldTokens)
-    return undefined;
-  const observations = rest
-    ? `${reflection.observations}\n\n${rest}`
+  // Shorter by its text, not by token counts: a log counted by another model's tokenizer would make a rewrite look
+  // longer than it is (Haiku 5.5 counts about 40% more than 4.5 did for the same text). One that isn't is a failure,
+  // so the next observations rest instead of paying for the same rewrite again.
+  if (!reflection.observations || reflection.observations.length >= part.length)
+    throw new Error(
+      `The Reflector's rewrite wasn't shorter than the ${partTokens} tokens it rewrote`,
+    );
+  // The tokenizer that counted the rest may count more than its text: the log can't grow by a shorter rewrite.
+  const reflectionTokens = Math.min(reflection.tokens, partTokens);
+  const rewritten = earlier
+    ? `${earlier}\n\n${reflection.observations}`
     : reflection.observations;
 
-  const tokens = reflection.tokens + restTokens;
+  const observations = after ? `${rewritten}\n\n${after}` : rewritten;
+  const tokens = Math.round(
+    earlierTokens +
+      reflectionTokens +
+      (memory.tokens - earlierTokens - partTokens),
+  );
 
-  return withHints(
+  // Over when all but the newest observations are rewritten, or the log is down to its size.
+  const over = fits >= head || (target !== undefined && tokens <= target);
+  const {reflecting: _, ...shorter} = withHints(
     {...reflection, observations, tokens, workingSet: memory.workingSet},
     memory,
   );
+
+  return over ? shorter : {...shorter, reflecting: rewritten.length};
 }
 
 /**
@@ -334,7 +579,15 @@ function append(previous: Memory | undefined, observed: Memory): Memory {
   const observations = `${previous.observations}\n\n${observed.observations}`;
 
   return withHints(
-    {...observed, observations, tokens: previous.tokens + observed.tokens},
+    {
+      ...observed,
+      observations,
+      tokens: previous.tokens + observed.tokens,
+      // A round of shortening under way goes on from where it got to: new observations only join its end.
+      ...(previous.reflecting !== undefined && {
+        reflecting: previous.reflecting,
+      }),
+    },
     previous,
   );
 }
@@ -353,5 +606,6 @@ function withHints(memory: Memory, fallback: Memory): Memory {
     ...(currentTask && {currentTask}),
     ...(suggestedResponse && {suggestedResponse}),
     ...(workingSet && {workingSet}),
+    ...(memory.reflecting !== undefined && {reflecting: memory.reflecting}),
   };
 }

@@ -107,7 +107,7 @@ export function GitQueueBar({
             aria-label={open ? 'Hide the list' : 'Show the list'}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
-            className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-ink hover:bg-surface-soft hover:text-ink"
+            className="-ml-1 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-ink hover:bg-floor-hover hover:text-ink"
           >
             {open ? (
               <ChevronDownIcon size={12} />

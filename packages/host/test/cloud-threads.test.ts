@@ -34,7 +34,11 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   const {origin, work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = createHost({
-    env: {...testEnv(join(dir, 'data')), cloudProvider: boxes},
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: boxes,
+      featureFlags: {cloud: true},
+    },
     loadCatalog: false,
   });
 
@@ -117,7 +121,7 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {work} = checkout(dir);
   const host = createHost({
-    env: testEnv(join(dir, 'data')),
+    env: {...testEnv(join(dir, 'data')), featureFlags: {cloud: true}},
     loadCatalog: false,
   });
 
@@ -134,6 +138,128 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
   );
 
   host.dispose();
+});
+
+test('with the cloud flag off, cloud stays hidden even with a sandbox set up, until the flag is turned on', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const {work} = checkout(dir);
+  const host = createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+    },
+    loadCatalog: false,
+  });
+
+  await host.handlers.createProject({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const ctx = host.context;
+  const projectId = ctx.store.activeProjectId!;
+  assert.equal(ctx.settings.featureFlags.cloud, false);
+  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.throws(
+    () => host.handlers.newThread(projectId, null, 'cloud'),
+    /Cloud is turned off/,
+  );
+
+  host.handlers.updateSettings({featureFlags: {cloud: true}});
+  assert.equal(ctx.settings.featureFlags.cloud, true);
+  assert.deepEqual(ctx.workspace().placements, ['local', 'cloud']);
+
+  host.handlers.updateSettings({featureFlags: {cloud: false}});
+  assert.deepEqual(ctx.workspace().placements, ['local']);
+
+  host.dispose();
+});
+
+test('turning the cloud flag off stops the machine and hides cloud threads everywhere, until it is on again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const {work} = checkout(dir);
+  const boxes = localBoxes(join(dir, 'boxes'));
+  const host = createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: boxes,
+      featureFlags: {cloud: true},
+    },
+    loadCatalog: false,
+  });
+
+  const {handlers, context: ctx} = host;
+  await handlers.createProject({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const projectId = ctx.store.activeProjectId!;
+  const local = ctx.store.createThread(projectId, 'On the laptop').id;
+  handlers.newThread(projectId, null, 'cloud');
+  const cloud = ctx.store.createThread(
+    projectId,
+    'In the cloud',
+    undefined,
+    undefined,
+    'cloud',
+  ).id;
+
+  ctx.activate(projectId, cloud);
+  await ctx.cloud.sandbox(projectId, cloud).writeFile('README.md', 'hi\n');
+  assert.deepEqual([...boxes.boxes.values()], ['running']);
+
+  handlers.updateSettings({featureFlags: {cloud: false}});
+  await new Promise(r => setTimeout(r, 50));
+
+  // The machine is stopped, not left running until it idles out.
+  assert.deepEqual([...boxes.boxes.values()], ['stopped']);
+  // The open cloud thread gives way to a blank one on this computer.
+  assert.equal(ctx.store.activeThreadId, null);
+  assert.equal(ctx.workspace().activePlacement, 'local');
+  // No list is sent the cloud thread, and opening it by id says why.
+  const ids = ctx.workspace().threads.map(t => t.id);
+  assert.ok(ids.includes(local));
+  assert.ok(!ids.includes(cloud));
+  assert.throws(() => handlers.openThread(cloud), /Cloud is turned off/);
+  // Archiving the local thread doesn't open the hidden one next.
+  ctx.activate(projectId, local);
+  handlers.archiveThreads([local], true);
+  assert.notEqual(ctx.store.activeThreadId, cloud);
+
+  // Its data was kept: it's back with the flag.
+  handlers.updateSettings({featureFlags: {cloud: true}});
+  assert.ok(ctx.workspace().threads.some(t => t.id === cloud));
+  handlers.openThread(cloud);
+  assert.equal(ctx.store.activeThreadId, cloud);
+
+  await host.dispose();
+});
+
+test('quitting stops the cloud machines', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const {work} = checkout(dir);
+  const boxes = localBoxes(join(dir, 'boxes'));
+  const host = createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: boxes,
+      featureFlags: {cloud: true},
+    },
+    loadCatalog: false,
+  });
+
+  await host.handlers.createProject({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const projectId = host.context.store.activeProjectId!;
+  await host.context.cloud.machine(projectId).ready();
+  assert.deepEqual([...boxes.boxes.values()], ['running']);
+
+  await host.dispose();
+  assert.deepEqual([...boxes.boxes.values()], ['stopped']);
 });
 
 test('a repository known only by URL is a project for cloud threads', async () => {

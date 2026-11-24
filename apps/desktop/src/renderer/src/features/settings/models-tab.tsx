@@ -9,18 +9,21 @@ import type {
   CredentialSummary,
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {CircleAlertIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CircleAlertIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  SparklesIcon,
+} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -28,13 +31,15 @@ import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {cn} from '@/lib/utils';
 
 import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
 import {CredentialStatusDot} from './credential-status';
 import {ModelControls} from './model-controls';
-import {ProviderCard, quietOthers, RECOMMENDED_PROVIDER} from './provider-card';
+import {ProviderAvatar} from './provider-avatar';
 import {ProviderPage} from './provider-page';
+import {quietOthers, RECOMMENDED_PROVIDER} from './recommended-provider';
 import {TaskModels} from './task-models';
 
 export interface CredentialActions {
@@ -54,6 +59,9 @@ export interface ModelActions {
 export type Run = (action: () => Promise<unknown>) => Promise<void>;
 
 const CUSTOM = 'custom';
+
+/** How many providers to connect are listed before "Show all"; models.dev has a couple of hundred. */
+const PREVIEW_COUNT = 6;
 
 /** Models settings: connected providers, the providers you can connect, and the models background jobs use. */
 export function ModelsTab({
@@ -78,6 +86,7 @@ export function ModelsTab({
   const [refreshing, setRefreshing] = useState(false);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -119,7 +128,7 @@ export function ModelsTab({
   };
 
   const alert = error && (
-    <Alert variant="destructive">
+    <Alert variant="destructive" className="my-4">
       <CircleAlertIcon />
       <AlertDescription>{error}</AlertDescription>
     </Alert>
@@ -156,11 +165,23 @@ export function ModelsTab({
 
   const connectedIds = new Set(settings.credentials.map(c => c.providerId));
   const q = query.trim().toLowerCase();
-  const available = providers.filter(
-    p =>
-      !connectedIds.has(p.id) &&
-      (!q || `${p.name} ${p.id}`.toLowerCase().includes(q)),
-  );
+  const available = providers
+    .filter(
+      p =>
+        !connectedIds.has(p.id) &&
+        (!q || `${p.name} ${p.id}`.toLowerCase().includes(q)),
+    )
+    // The recommended provider leads, so it's never hidden behind "Show all".
+    .sort(
+      (a, b) =>
+        Number(b.id === RECOMMENDED_PROVIDER) -
+        Number(a.id === RECOMMENDED_PROVIDER),
+    );
+
+  const shown = q || showAll ? available : available.slice(0, PREVIEW_COUNT);
+
+  // Only for someone who hasn't connected a provider yet; after that the list is just a list.
+  const suggesting = settings.credentials.length === 0;
 
   const unconnected = settings.models.filter(m => !m.credentialId);
 
@@ -188,8 +209,10 @@ export function ModelsTab({
         </Tooltip>
       </SettingsHeader>
 
-      <SettingsGroup>
-        <SettingsGroupTitle>Connected</SettingsGroupTitle>
+      <SettingsSection
+        title="Connected"
+        hint="Open a provider to manage its key and choose its models."
+      >
         {settings.credentials.length === 0 ? (
           <SettingsCard>
             <SettingsRow
@@ -198,28 +221,41 @@ export function ModelsTab({
             />
           </SettingsCard>
         ) : (
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+          <SettingsCard>
             {settings.credentials.map(c => (
-              <ProviderCard
+              <SettingsRow
                 key={c.id}
-                providerId={c.providerId}
-                name={c.name}
-                detail={connectedDetail(c, settings)}
-                onOpen={() => setOpen(c.id)}
-                action={<CredentialStatusDot credential={c} />}
-              />
+                role="button"
+                tabIndex={0}
+                onClick={() => setOpen(c.id)}
+                onKeyDown={e => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  setOpen(c.id);
+                }}
+                className="group/row cursor-pointer rounded-(--radius-xs) focus-visible:outline-2 focus-visible:outline-ring"
+                icon={
+                  <ProviderAvatar providerId={c.providerId} name={c.name} />
+                }
+                title={c.name}
+                description={connectedDetail(c, settings)}
+              >
+                <CredentialStatusDot credential={c} />
+                <ChevronRightIcon
+                  size={14}
+                  className="text-muted-ink transition-colors group-hover/row:text-ink"
+                />
+              </SettingsRow>
             ))}
-          </div>
+          </SettingsCard>
         )}
-      </SettingsGroup>
+      </SettingsSection>
 
       {unconnected.length > 0 && (
-        <SettingsGroup>
-          <SettingsGroupTitle>Models without a provider</SettingsGroupTitle>
-          <SettingsGroupHint>
-            These use a key from your environment, or none yet. Pick a
-            credential to connect them.
-          </SettingsGroupHint>
+        <SettingsSection
+          title="Models without a provider"
+          hint="These use a key from your environment, or none yet. Pick a credential to connect them."
+        >
           <SettingsCard>
             {unconnected.map(m => (
               <SettingsRow
@@ -237,7 +273,7 @@ export function ModelsTab({
               </SettingsRow>
             ))}
           </SettingsCard>
-        </SettingsGroup>
+        </SettingsSection>
       )}
 
       <TaskModels
@@ -247,70 +283,88 @@ export function ModelsTab({
 
       {alert}
 
-      <SettingsGroup>
-        <SettingsGroupHead className="items-end">
-          <div className="flex flex-1 flex-col gap-0.5">
-            <SettingsGroupTitle>Connect a provider</SettingsGroupTitle>
-            <SettingsGroupHint>
-              {providers.length} providers from models.dev, or any
-              OpenAI-compatible endpoint.
-            </SettingsGroupHint>
-          </div>
-          <div className="relative w-48">
-            <SearchIcon
-              size={13}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-            />
-            <Input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search"
-              aria-label="Search providers"
-              className="h-8 pl-8"
-              spellCheck={false}
-            />
-          </div>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setConnecting(CUSTOM)}
-          >
-            <PlusIcon size={13} />
-            Custom provider
-          </Button>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Connect a provider"
+        hint={`${providers.length} providers from models.dev, or any OpenAI-compatible endpoint.`}
+        actions={
+          <>
+            <div className="relative flex-1">
+              <SearchIcon
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+              />
+              <Input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search"
+                aria-label="Search providers"
+                className="h-8 pl-8"
+                spellCheck={false}
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setConnecting(CUSTOM)}
+            >
+              <PlusIcon size={13} />
+              Custom provider
+            </Button>
+          </>
+        }
+      >
         {available.length === 0 ? (
           <p className="type-small text-muted-ink">
             No providers match “{query.trim()}”.
           </p>
         ) : (
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
-            {available.map(p => (
-              <ProviderCard
+          <SettingsCard>
+            {shown.map(p => (
+              <SettingsRow
                 key={p.id}
-                providerId={p.id}
-                name={p.name}
-                detail={`${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`}
-                recommended={p.id === RECOMMENDED_PROVIDER}
-                // Only for someone who hasn't connected a provider yet; after that the list is just a list.
-                quiet={
-                  settings.credentials.length === 0 &&
-                  quietOthers(available, p.id)
+                className={cn(
+                  'min-h-14 py-3',
+                  suggesting &&
+                    quietOthers(available, p.id) &&
+                    'opacity-60 grayscale transition-[opacity,filter] duration-(--duration-fast) focus-within:opacity-100 focus-within:grayscale-0 hover:opacity-100 hover:grayscale-0',
+                )}
+                icon={<ProviderAvatar providerId={p.id} name={p.name} />}
+                title={p.name}
+                description={
+                  <span className="flex items-center gap-1.5">
+                    {p.modelCount} {p.modelCount === 1 ? 'model' : 'models'}
+                    {suggesting && p.id === RECOMMENDED_PROVIDER && (
+                      <>
+                        <span aria-hidden>·</span>
+                        <SparklesIcon className="size-3 shrink-0 text-cta" />
+                        <span className="text-ink">Recommended</span>
+                      </>
+                    )}
+                  </span>
                 }
-                action={
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setConnecting(p.id)}
-                  >
-                    Connect
-                  </Button>
-                }
-              />
+              >
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setConnecting(p.id)}
+                >
+                  Connect
+                </Button>
+              </SettingsRow>
             ))}
-          </div>
+            {shown.length < available.length && (
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="flex h-11 items-center gap-1 border-t border-hairline-soft type-small text-muted-ink transition-colors hover:text-ink"
+              >
+                Show all {available.length} providers
+                <ChevronRightIcon size={13} />
+              </button>
+            )}
+          </SettingsCard>
         )}
-      </SettingsGroup>
+      </SettingsSection>
 
       {dialog}
     </>

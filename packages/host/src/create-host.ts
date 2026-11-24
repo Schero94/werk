@@ -1,10 +1,12 @@
 import {AppContext} from './app-context';
+import {fileStorage} from './data/file-storage';
+import type {Storage} from './data/storage';
 import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
 import {refreshRepoIdentities} from './git/repo-identity';
 import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
-import {automationHandlers} from './handlers/automation-handlers';
+import {botHandlers} from './handlers/bot-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {checksHandlers} from './handlers/checks-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
@@ -19,9 +21,12 @@ import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
+import {viewStateHandlers} from './handlers/view-state-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
+import {hostId} from './host-id';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
+import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {reviewHandlers} from './threads/review';
 
 function hostHandlers(ctx: AppContext) {
@@ -39,9 +44,10 @@ function hostHandlers(ctx: AppContext) {
     ...memoryHandlers(ctx),
     ...fileHandlers(ctx),
     ...usageHandlers(ctx),
+    ...viewStateHandlers(ctx),
     ...worktreeHandlers(ctx),
     ...cloudHandlers(ctx),
-    ...automationHandlers(ctx),
+    ...botHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
     ...agentSessionsHandlers(ctx),
@@ -62,6 +68,8 @@ export interface HostOptions {
   events?: HostEvents;
   /** Load the models.dev catalog in the background (default true; tests turn it off to stay offline). */
   loadCatalog?: boolean;
+  /** Where the host keeps what it saves; files in the data folder for whatever's absent. */
+  storage?: Partial<Storage>;
 }
 
 export interface Host {
@@ -88,11 +96,23 @@ export function createHost({
   env,
   events = new HostEvents(),
   loadCatalog: fetchCatalog = true,
+  storage,
 }: HostOptions): Host {
-  const settings = new SettingsStore(env);
-  const store = new WorkspaceStore(settings.takeLegacyWorkspace(), env.dataDir);
-  const context = new AppContext(settings, store, env, events);
+  const kept: Storage = {...fileStorage(env.dataDir), ...storage};
+  const settings = new SettingsStore(env, kept.documents);
+  const store = new WorkspaceStore(
+    settings.takeLegacyWorkspace(),
+    env.dataDir,
+    {
+      records: new WorkspaceRecords(kept.workspace, hostId(env.dataDir)),
+      threadLog: kept.threadLog,
+    },
+  );
+
+  const context = new AppContext(settings, store, env, events, kept);
   context.catalogFetchEnabled = fetchCatalog;
+  // Cloud may have been turned off since the app last ran with a thread open there.
+  context.cloudChanged();
   const handlers = hostHandlers(context);
 
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
@@ -113,15 +133,20 @@ export function createHost({
         .filter(t => context.threads.status(t.id) !== 'idle')
         .map(t => t.id);
 
-      context.automations.stop();
+      context.bots.stop();
       context.fileWatch.stop();
       context.threads.shutdown();
+      // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([
-        context.snapshots.flush(busy),
+        Promise.all([context.snapshots.flush(busy), context.cloud.stopAll()]),
         new Promise(resolve => setTimeout(resolve, snapshotMs).unref()),
       ]);
 
       await context.mcp.close();
+      // Whatever waits on a timer to save writes now, before storage closes: a database can't take it afterwards.
+      context.dreamer.stop();
+      context.memoryWatch.stop();
+      await kept.close();
     },
   };
 }

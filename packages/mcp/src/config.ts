@@ -57,13 +57,21 @@ export interface McpFile {
 }
 
 export function readMcpFile(file: string): McpFile {
+  return parseMcpFile(
+    file,
+    existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+  );
+}
+
+/** A config's servers from its text; `file` names where it came from. No text: no servers. */
+export function parseMcpFile(file: string, text: string | undefined): McpFile {
   const empty: McpFile = {file, servers: {}};
 
-  if (!existsSync(file)) return empty;
+  if (text === undefined) return empty;
   let raw: unknown;
 
   try {
-    raw = JSON.parse(readFileSync(file, 'utf8'));
+    raw = JSON.parse(text);
   } catch (err) {
     return {...empty, error: `Not valid JSON: ${(err as Error).message}`};
   }

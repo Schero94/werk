@@ -7,7 +7,15 @@ import {
   type SettingsHost,
   snapshotCatalog,
 } from '@n8n-loop/core';
-import {type McpProject, McpRegistry, McpService} from '@n8n-loop/mcp';
+import {
+  FileMcpConfig,
+  globalMcpFile,
+  type McpConfigStore,
+  type McpProject,
+  McpRegistry,
+  McpService,
+  SplitMcpConfig,
+} from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
@@ -15,12 +23,27 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
-import type {AutomationScheduler} from './automations/automations';
+import {botGate} from './bots/bot-gate';
+import {isOpenRequest} from './bots/bot-handoff';
+import type {Bots} from './bots/bots';
+import {
+  BotNotices,
+  startedByRoutine,
+  unansweredAfterMs,
+} from './bots/unattended';
 import {ThemeChoices} from './canvas/canvas-theme';
+import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
-import {composeAutomations} from './composition/automations';
+import {
+  botQuickReply,
+  composeBots,
+  moveOldAutomations,
+} from './composition/bots';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
+import {composeUsage} from './composition/usage';
+import {fileStorage} from './data/file-storage';
+import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {FileWatch} from './file-watch';
@@ -38,15 +61,18 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {resolveRuntime} from './runtime';
 import {applySettings} from './settings-apply';
-import {sandboxMounts} from './sources';
+import {sandboxMounts, type StoredWorktree} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
+import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
+import {UserEdits} from './threads/user-edits';
+import type {UsageLedger} from './usage-ledger';
 import {
   modelPricing,
   placements,
@@ -54,6 +80,7 @@ import {
   threadPricing,
   workspaceView,
 } from './views/workspace';
+import {WorkspaceFeed} from './workspace-feed';
 
 /** A checkout: a project's main one (`worktreeId` null) or one of its worktrees. */
 export interface Place {
@@ -107,14 +134,29 @@ export class AppContext {
   readonly memoryWatch: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls: MemoryCallLog;
+  /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
+  readonly usage: UsageLedger;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
-  /** Saved prompts that run on a schedule, each run in a thread of its own. */
-  readonly automations: AutomationScheduler;
+  /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
+  readonly bots: Bots;
   /** The canvas style the user named for each project. */
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  /** Notifications for what bots need or did while the user wasn't looking. */
+  readonly botNotices: BotNotices;
+  /** Pages and files shown before they're part of a thread, served on the preview scheme. */
+  readonly previewStage: PreviewStage;
+  /** The workspace as windows were last told it: pushes carry only what changed since. */
+  readonly workspaceFeed: WorkspaceFeed = new WorkspaceFeed(
+    () => this.workspace(),
+    update => this.events.push('workspaceChanged', update),
+  );
+  /** Files the user saved in a file tab, which each thread's agent is told about. */
+  readonly userEdits = new UserEdits();
+  /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
+  readonly agentReviews: AgentReviews = new AgentReviews(this);
   /** Settings as the agent's tool sees and changes them: through the same handler as the settings page. */
   readonly settingsHost: SettingsHost = {
     view: () => this.settings.toPublic(this.catalog),
@@ -122,6 +164,9 @@ export class AppContext {
       this.settings.modelFor(
         threadId ? this.store.thread(threadId)?.modelId : undefined,
       )?.id ?? null,
+    policyFor: threadId =>
+      (threadId ? this.store.thread(threadId)?.policy : undefined) ??
+      this.settings.policy,
     catalog: () => this.catalog,
     handle: req => applySettings(this, req),
   };
@@ -133,19 +178,45 @@ export class AppContext {
     readonly env: HostEnv,
     /** Pushes to every connected client: the window, and later remote ones. */
     readonly events: HostEvents,
+    /** Where everything the host saves is kept, apart from blobs. */
+    readonly storage: Storage = fileStorage(env.dataDir),
   ) {
     const push = events.push.bind(events);
+    // First, so every model call from here on is recorded.
+    this.usage = composeUsage(this, () => this);
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.attention = new ThreadAttention(store, env);
+    this.attention = new ThreadAttention(
+      store,
+      () => this.focused,
+      () => this.threadCovered,
+    );
+
+    const runs = {
+      events: (threadId: string) => this.threads.peekEvents(threadId),
+      bots: () => this.bots.all(),
+    };
+
+    this.botNotices = new BotNotices({
+      ...runs,
+      watching: threadId => this.attention.isWatching(threadId),
+      waitingOnOthers: bot =>
+        (this.bots.view().requests?.[bot.id] ?? []).some(isOpenRequest),
+      ...(env.desktop?.notify && {
+        notify: note => env.desktop?.notify?.(note),
+      }),
+    });
+
+    this.previewStage = new PreviewStage(stagedDir(env.dataDir));
 
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
       push('cloudProgress', {threadId, message}),
     );
 
     this.mcp = new McpService({
+      ...(storage.accountMcp && {config: splitMcpConfig(storage)}),
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
       openUrl: url => {
@@ -172,6 +243,7 @@ export class AppContext {
       memoryWatch: this.memoryWatch,
     } = composeMemory({
       env,
+      storage,
       settings,
       store,
       events,
@@ -202,14 +274,41 @@ export class AppContext {
           this.memoryWatch.observed(projectId, threadId, candidates),
       },
       extraTools: sessionTools(this),
+      ownRules: projectId => {
+        const bot = this.bots.ofProject(projectId);
+        if (!bot) return null;
+
+        return {
+          rules: () => this.bots.ofProject(projectId)?.rules ?? [],
+          remember: rules => this.bots.remember(bot.id, rules),
+        };
+      },
+      middleware: projectId =>
+        this.bots.ofProject(projectId)
+          ? [botGate(this, () => this.bots.ofProject(projectId))]
+          : [],
+      quickReply: threadId => botQuickReply(this, threadId),
+      // Cards in a run nobody watches (a bot's routine) are skipped after a while, so the run can end and say so.
+      approvalTimeout: threadId => intent =>
+        startedByRoutine(threadId, intent, runs)
+          ? unansweredAfterMs()
+          : undefined,
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
       },
       onThreadEvent: (threadId, event) => {
+        // A reviewer's work is followed by its review, and isn't the user's to remember.
+        if (store.thread(threadId)?.reviewOf) {
+          this.agentReviews.onThreadEvent(threadId, event);
+
+          return;
+        }
+
         this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
-        this.automations.onThreadEvent(threadId, event);
+        this.bots.onThreadEvent(threadId, event);
+        this.botNotices.onThreadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
@@ -222,10 +321,14 @@ export class AppContext {
           cloud.setupThreadId === threadId
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
-        // The status change that follows pushes the workspace.
-        this.attention.markUnread(threadId);
+        // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
+        if (!meta?.reviewOf) this.attention.markUnread(threadId);
+        // A bot that finished work another bot handed it sends the answer back.
+        this.bots.onTurnFinished(threadId);
+        this.botNotices.onTurnFinished(threadId);
       },
       onAttention: threadId => {
+        if (store.thread(threadId)?.reviewOf) return;
         if (this.attention.markUnread(threadId)) this.broadcastWorkspace();
       },
       // Several threads changing at once (or a turn ending, then being marked unread) go out as one workspace push.
@@ -298,11 +401,16 @@ export class AppContext {
       unsteer: (threadId, index) =>
         this.threads.session(threadId).unsteer(index),
       cancel: threadId => this.threads.session(threadId).cancel(),
-      onChanged: (threadId, queued) => push('queueChanged', {threadId, queued}),
+      onChanged: (threadId, queued) => {
+        push('queueChanged', {threadId, queued});
+        // A request waiting in a bot's queue shows in the asking bot's list.
+        if (this.bots.ofThread(threadId)) this.events.push('botsChanged', null);
+      },
     });
 
-    this.automations = composeAutomations(this);
-    this.automations.start();
+    this.bots = composeBots(this);
+    moveOldAutomations(this);
+    this.bots.start();
   }
 
   /** The ids of a project's threads working in a place: a worktree, or a machine's main checkout. */
@@ -392,14 +500,33 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live. */
-  mcpProject(projectId: string): McpProject | undefined {
+  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  mcpProject(projectId: string, threadId?: string): McpProject | undefined {
+    const worktree = threadId
+      ? this.store.worktreeOf(projectId, threadId)
+      : undefined;
+
+    return this.projectIn(projectId, worktree);
+  }
+
+  /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
+  projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
+    return this.projectIn(
+      projectId,
+      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
+    );
+  }
+
+  private projectIn(
+    projectId: string,
+    worktree: StoredWorktree | undefined,
+  ): McpProject | undefined {
     const project = this.store.project(projectId);
 
     return (
       project && {
         id: project.id,
-        dirs: sandboxMounts(project.sources).map(m => m.path),
+        dirs: sandboxMounts(project.sources, worktree).map(m => m.path),
       }
     );
   }
@@ -461,7 +588,7 @@ export class AppContext {
   }
 
   broadcastWorkspace(): void {
-    this.events.push('workspaceChanged', this.workspace());
+    this.workspaceFeed.changed();
   }
 
   /**
@@ -489,9 +616,120 @@ export class AppContext {
     this.broadcastSession();
   }
 
-  /** The window came to the front: the open thread's finished turn is now seen. */
-  windowFocused(): void {
-    if (this.attention.seen(this.store.activeThreadId))
+  /**
+   * Whether a thread or worktree is out of sight because it's in Cloud and the `cloud` flag is off. Its data stays, and
+   * it comes back when the flag does. A disconnected Cloud hides nothing: its threads show, with the error, until the
+   * user reconnects.
+   */
+  cloudHidden(item: {placement?: 'local' | 'cloud'}): boolean {
+    return item.placement === 'cloud' && !this.cloud.enabled;
+  }
+
+  /**
+   * Brings the app in line with whether Cloud can run threads now, after settings change and at startup.
+   *
+   * - A blank thread being started in Cloud (its main checkout or a cloud worktree) moves back to this computer when
+   *   Cloud is turned off or disconnected; otherwise its first message would make a thread there.
+   * - With the flag off, Cloud goes away entirely: an open cloud thread gives way to a blank one on this computer, cloud
+   *   turns and their commands stop, and the project machines are stopped rather than left running until they idle out.
+   *
+   * Returns whether the open thread changed, so the caller sends the session again.
+   */
+  cloudChanged(): boolean {
+    const {store} = this;
+    let moved = false;
+
+    if (!this.cloud.enabled) {
+      for (const t of store.threads.filter(x => x.placement === 'cloud')) {
+        if (this.threads.running(t.id))
+          void this.threads.session(t.id).cancel();
+        this.threads.stopJobs(t.id);
+      }
+
+      void this.cloud.stopAll();
+      const open = store.thread(store.activeThreadId);
+
+      if (open && this.cloudHidden(open)) {
+        store.setActive(open.projectId, null, null, 'local');
+        moved = true;
+      }
+    }
+
+    if (store.activeThreadId || this.placements().includes('cloud'))
+      return moved;
+    const worktree = store
+      .project(store.activeProjectId)
+      ?.worktrees?.find(w => w.id === store.draftWorktreeId);
+
+    if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
+      return moved;
+    store.setActive(store.activeProjectId, null, null, 'local');
+
+    return true;
+  }
+
+  /** Whether the app's window is focused, as the app last said with `windowFocus`; false until it says. */
+  focused = false;
+
+  /**
+   * The app's window came to the front or went to the back. Pushed by the app rather than asked for, so the host can
+   * run in another process. Coming to the front makes the open thread's finished turn seen.
+   */
+  windowFocus(focused: boolean): void {
+    this.focused = focused;
+    if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
   }
+
+  /** A page covers the open thread (settings, usage, the Bots list), as the app last said with `coverThread`. */
+  threadCovered = false;
+
+  /**
+   * A page came over the open thread, or went: while one does, the user isn't looking at the thread, so its finished
+   * turn turns unread. The page going makes the open thread's finished turn seen, as the window coming to the front does.
+   */
+  coverThread(covered: boolean): void {
+    this.threadCovered = covered;
+    if (
+      !covered &&
+      this.focused &&
+      this.attention.seen(this.store.activeThreadId)
+    )
+      this.broadcastWorkspace();
+  }
+
+  /** The user clicked a notification about a thread: open it. */
+  notificationClicked(threadId: string): void {
+    const meta = this.store.thread(threadId);
+    if (!meta) return;
+    this.activate(meta.projectId, threadId);
+    // In front of any page, e.g. a bot's card the user was told about while in settings.
+    this.events.push('showThread', {threadId});
+  }
+
+  /** A checkout's folders, for a terminal opened in it: a worktree's copies of git folders, if it is one. */
+  placeFolders(place: Place): {name: string; path: string}[] {
+    const project = this.store.project(place.projectId);
+    if (!project) throw new Error('Project not found.');
+    const worktree = place.worktreeId
+      ? project.worktrees?.find(w => w.id === place.worktreeId)
+      : undefined;
+
+    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+
+    return sandboxMounts(project.sources, worktree);
+  }
+}
+
+/** Remote servers in the account's documents, the ones that run a command in this computer's `mcp.json`. */
+function splitMcpConfig(storage: Storage): McpConfigStore {
+  const name = 'mcp/servers.json';
+
+  return new SplitMcpConfig(
+    {
+      read: () => storage.documents.read(name),
+      write: text => storage.documents.write(name, text),
+    },
+    new FileMcpConfig(globalMcpFile()),
+  );
 }

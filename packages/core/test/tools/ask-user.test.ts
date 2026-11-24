@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
 import {test} from 'node:test';
 
 import type {
@@ -135,6 +137,116 @@ test("answers that don't fit the questions are refused", async () => {
     resolved?.type === 'approval.resolved' && resolved.approved,
     false,
   );
+});
+
+/** A session playing `steps` that calls `onEvent` with each event, for tests that steer instead of answering. */
+function steerable(
+  steps: ReturnType<typeof textStep>[],
+  onEvent: (e: CoreEvent, session: Session) => void,
+  policy: ApprovalPolicy = 'auto',
+) {
+  const model = new MockLanguageModelV4({doStream: steps});
+  const events: CoreEvent[] = [];
+  const {sandbox, dir: root} = tempSandbox();
+  const session: Session = new Session({
+    model,
+    policy,
+    sandbox,
+    loadTools: async () => askUserTools(),
+    onEvent: e => {
+      events.push(e);
+      onEvent(e, session);
+    },
+  });
+
+  return {model, events, session, root};
+}
+
+test('steering while questions wait closes the card unanswered, and the agent reads the message', async () => {
+  const {model, events, session} = steerable(
+    [
+      callsStep(['ask_user', {questions: questions.slice(0, 1)}, 'q1']),
+      textStep('Using MySQL then.'),
+    ],
+    (e, s) => {
+      if (e.type === 'approval.request') s.steer('neither, use MySQL');
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'set it up'});
+
+  const resolved = events.find(e => e.type === 'approval.resolved');
+  assert.equal(
+    resolved?.type === 'approval.resolved' && resolved.approved,
+    false,
+  );
+
+  const finished = events.find(e => e.type === 'tool.finished');
+  assert.equal(
+    finished?.type === 'tool.finished' && finished.summary,
+    'Not answered',
+  );
+
+  const types = events.map(e => e.type);
+  assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
+  assert.equal(model.doStreamCalls.length, 2);
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(prompt, /sent you a message instead/);
+  assert.match(prompt, /neither, use MySQL/);
+  const end = events.at(-1);
+  assert.equal(end?.type === 'turn.finished' && end.status, 'completed');
+});
+
+test('questions asked after the user steered close at once, without a card', async () => {
+  const {model, events, session} = steerable(
+    [
+      callsStep(['ask_user', {questions: questions.slice(0, 1)}, 'q1']),
+      textStep('OK.'),
+    ],
+    (e, s) => {
+      if (e.type === 'tool.started') s.steer('use MySQL');
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'set it up'});
+
+  assert.equal(events.filter(e => e.type === 'approval.request').length, 0);
+  assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /use MySQL/);
+});
+
+test('steering leaves an approval for an action waiting for the user', async () => {
+  let approvalId = '';
+  const {events, session, root} = steerable(
+    [
+      callsStep(['write_file', {path: 'a.txt', content: 'hi'}, 'w1']),
+      textStep('Written.'),
+    ],
+    (e, s) => {
+      if (e.type !== 'approval.request') return;
+      approvalId = e.requestId;
+      s.steer('also add a newline');
+      // Still waiting after the steer: the user answers it a moment later.
+      setTimeout(() => {
+        assert.ok(!events.some(x => x.type === 'approval.resolved'));
+        void s.handle({
+          type: 'approval.respond',
+          requestId: approvalId,
+          decision: 'approve',
+        });
+      }, 20);
+    },
+    'ask',
+  );
+
+  await session.handle({type: 'session.message', text: 'write it'});
+
+  const resolved = events.find(e => e.type === 'approval.resolved');
+  assert.equal(
+    resolved?.type === 'approval.resolved' && resolved.approved,
+    true,
+  );
+
+  assert.equal(readFileSync(path.join(root, 'a.txt'), 'utf8'), 'hi');
 });
 
 test('the questions themselves are checked before the user sees them', async () => {

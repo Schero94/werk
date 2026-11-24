@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {markdownBlocks} from '../src/renderer/src/components/markdown-blocks';
+import {
+  markdownBlocks,
+  separateOrderedLists,
+} from '../src/renderer/src/components/markdown-blocks';
 
 test('splits paragraphs at blank lines', () => {
   assert.deepEqual(markdownBlocks('one\ntwo\n\nthree'), [
@@ -41,4 +44,33 @@ test('joining the blocks gives back the text', () => {
     '# H\n\npara\n\n```\ncode\n\n```\n\n> quote\n\n| a |\n|---|\n\nend\n';
 
   assert.equal(markdownBlocks(text).join('\n'), text);
+});
+
+test('separates a non-1 ordered list that directly follows a paragraph', () => {
+  const text =
+    '**Hard to scan**\n5. **First.** Detail.\n6. **Second.** Detail.';
+
+  assert.equal(
+    separateOrderedLists(text),
+    '**Hard to scan**\n\n5. **First.** Detail.\n6. **Second.** Detail.',
+  );
+
+  assert.deepEqual(markdownBlocks(text), [
+    '**Hard to scan**\n\n5. **First.** Detail.\n6. **Second.** Detail.',
+  ]);
+});
+
+test('leaves 1. lists, existing lists, headings, code fences and years alone', () => {
+  const cases = [
+    '**Breaks the flow**\n1. First\n2. Second',
+    '### Heading\n5. Fifth\n6. Sixth',
+    '1. First\n2. Second\n3. Third',
+    '```\npara\n5. inside fence\n```',
+    'In\n2026. That was the year.',
+    '- bullet\n5. still inside list',
+  ];
+
+  for (const text of cases) {
+    assert.equal(separateOrderedLists(text), text);
+  }
 });

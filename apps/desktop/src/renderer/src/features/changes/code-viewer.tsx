@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react';
 
 import {codeEditorOptions} from './code-theme';
-import {EDITOR_OPTIONS} from './diff-viewer';
+import {EDITOR_OPTIONS} from './editor-options';
 import {languageFor, monaco} from './monaco';
 
 /** Past this the excerpt scrolls inside its card instead of stretching the transcript. */

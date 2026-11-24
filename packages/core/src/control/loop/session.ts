@@ -15,7 +15,10 @@ import {type ModelMessage, streamText, type ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
 import {
-  resolveAttachments,
+  DEFAULT_IMAGE_BYTES,
+  DEFAULT_MAX_IMAGES,
+  fitImages,
+  type ImageLimits,
   userContent,
 } from '../../intelligence/attachments.ts';
 import {
@@ -54,6 +57,7 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {DEFAULT_MODEL_INPUTS, PART, ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
@@ -69,7 +73,17 @@ import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
 import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
-import {errorSource, staleThinking, turnErrorMessage} from './errors.ts';
+import {
+  contextOverflow,
+  errorSource,
+  refusalLimits,
+  ModelCallError,
+  staleThinking,
+  turnErrorMessage,
+} from './errors.ts';
+
+/** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
+const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
 import {
   closeUnansweredCalls,
   dropSignedThinking,
@@ -83,6 +97,15 @@ import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
+
+/**
+ * Image limits providers named when they refused a request, by model, for as long as the app runs: every thread on that
+ * model fits its requests to them from then on, without a refusal of its own.
+ */
+const learnedLimits = new Map<string, Partial<ImageLimits>>();
+
+/** Times one step is made again after the provider refused its images, each time with fewer. */
+const MAX_IMAGE_RETRIES = 2;
 
 /**
  * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
@@ -105,9 +128,14 @@ export class Session {
   private toolsStale = false;
   private abort: AbortController | undefined;
   /** Messages the user steered the running turn with, waiting for the agent's next step. */
-  private readonly steers: {text: string; attachments: Attachment[]}[] = [];
+  private readonly steers: Steer[] = [];
   /** The first steered message is being read into the conversation, so it can no longer be withdrawn. */
   private takingSteer = false;
+  /**
+   * The agent is writing its reply: a quick reply waits until it's done, so it doesn't land in the middle of the agent's
+   * own words.
+   */
+  private writing = false;
   private seq: number;
   /** How much of `messages` the last checkpoint covered. */
   private checkpointed: number;
@@ -124,6 +152,22 @@ export class Session {
   private readonly memory: MemoryScheduler;
   private readonly approvals: ApprovalFlow;
   private readonly runner: ToolRunner;
+  /** Child runs working right now, with the policy each asked for, so a change of this session's policy reaches them. */
+  private readonly children = new Map<Session, ApprovalPolicy>();
+  /**
+   * Limits lowered this turn after the provider refused a request that carried images without saying what it takes:
+   * half of what was sent, so the step made again carries less.
+   */
+  private turnLimits: Partial<ImageLimits> = {};
+  /** What the last request carried, so a refusal can be met with less. */
+  private lastSent = {images: 0, bytes: 0};
+  /**
+   * The last turn ended because the provider found the request too large, whatever it was estimated at: the next turn
+   * continues from observations, as one over the window does.
+   */
+  private overflowed = false;
+  /** What the running turn's message was for, so its cards can expire when nobody is there to answer them. */
+  private turnIntent: MessageIntent | undefined;
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -139,6 +183,7 @@ export class Session {
       messages: this.messages,
       systemPrompt: () => this.systemPrompt,
       contextWindow: () => this.opts.contextWindow,
+      maxImages: () => this.imageLimits.images,
     });
 
     this.memory = new MemoryScheduler({
@@ -159,6 +204,8 @@ export class Session {
       opts: this.opts,
       emit,
       signal: () => this.abort?.signal,
+      steered: () => this.steers.length > 0,
+      expireAfterMs: () => this.opts.approvalTimeout?.(this.turnIntent),
     });
 
     this.runner = new ToolRunner({
@@ -167,6 +214,7 @@ export class Session {
       approvals: this.approvals,
       tools: () => this.tools,
       jobs: () => this.jobs,
+      steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
       spawn: child => this.spawn(child),
@@ -188,6 +236,7 @@ export class Session {
       })),
       stepBudgetNotes(this.opts.maxSteps),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
+      ...(this.opts.notes ?? []),
     ];
 
     // Job events outside a turn (output, an ending) go out as this session's, continuing its numbering.
@@ -204,10 +253,16 @@ export class Session {
 
   /**
    * What the agent may do without asking, from its next action: the user picked another policy, maybe mid-turn.
-   * Subagents already running keep the policy they started with.
+   * Subagents running now follow it too, each still capped at the policy it asked for.
    */
   setPolicy(policy: ApprovalPolicy): void {
     this.opts.policy = policy;
+    const top = this.opts.parentPolicy ?? policy;
+
+    for (const [child, asked] of this.children) {
+      child.opts.parentPolicy = top;
+      child.setPolicy(narrowerPolicy(asked, policy));
+    }
   }
 
   /** The thread's background commands, where this session's sandbox can run them. */
@@ -255,6 +310,10 @@ export class Session {
         this.opts.jobs?.stop(msg.jobId, 'user');
 
         return;
+      case 'memory.retry':
+        this.memory.retry();
+
+        return;
     }
   }
 
@@ -294,8 +353,9 @@ export class Session {
   /** A child run on this session's engine, e.g. a subagent: same ports, no more permissive than this session. */
   private spawn(opts: ChildOptions): ChildRun {
     const deferred = opts.deferred && [...opts.deferred];
+    const asked = opts.policy ?? 'read-only';
 
-    return new Session({
+    const child = new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
       providerOptions: opts.providerOptions ?? this.opts.providerOptions,
@@ -303,8 +363,11 @@ export class Session {
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       sandbox: opts.sandbox ?? this.opts.sandbox,
-      policy: narrowerPolicy(opts.policy ?? 'read-only', this.opts.policy),
+      policy: narrowerPolicy(asked, this.opts.policy),
       maxSteps: opts.maxSteps,
+      ...(this.opts.maxImages !== undefined && {
+        maxImages: this.opts.maxImages,
+      }),
       tools: opts.tools,
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
       ...(deferred && {
@@ -324,6 +387,7 @@ export class Session {
       permissions: this.opts.permissions,
       history: opts.history,
       firstSeq: opts.firstSeq,
+      ...(opts.notes && {notes: opts.notes}),
       onEvent: opts.onEvent,
       onCheckpoint: opts.onCheckpoint,
       // The top thread's policy, so nested subagents ask exactly when the thread the user sees would.
@@ -331,22 +395,119 @@ export class Session {
       askApproval: (gate, callId, signal) =>
         this.approvals.request(gate, callId, signal),
     });
+
+    return {
+      get history() {
+        return child.history;
+      },
+      run: async (text, signal) => {
+        this.children.set(child, asked);
+
+        try {
+          return await child.run(text, signal);
+        } finally {
+          this.children.delete(child);
+        }
+      },
+    };
   }
 
   /**
    * Adds a message to the running turn without stopping it: the model gets it before its next call, once the current
-   * calls are done. Returns false when no turn is running. Messages the turn ends before taking are dropped; the
-   * `turn.steered` event says which ones it took.
+   * calls are done. Questions the agent is waiting on close unanswered, as the message stands in for the answers;
+   * otherwise the turn would sit on the card with the message unread. Returns false when no turn is running. Messages
+   * the turn ends before taking are dropped; the `turn.steered` event says which ones it took.
    */
   steer(text: string, attachments: Attachment[] = []): boolean {
     if (!this.running) return false;
     if (attachments.length && !this.opts.readAttachment)
       throw new Error("This session can't receive attachments");
-    this.steers.push({text, attachments});
+    const steer: Steer = {text, attachments};
+    this.steers.push(steer);
+    this.replyQuickly(steer);
     // An agent waiting on a command gets the message now rather than when the wait ends.
     this.jobs?.wake();
+    this.approvals.repliedInstead();
 
     return true;
+  }
+
+  /**
+   * Asks for a quick reply to a steered message, when the session gives them (bots' chats), so the user isn't left
+   * waiting for the agent's current step to end. It sees the conversation and the quick replies already shown.
+   */
+  private replyQuickly(steer: Steer): void {
+    const quickReply = this.opts.quickReply;
+    if (!quickReply) return;
+    const asking = new AbortController();
+    steer.asking = asking;
+    const shown = this.steers.flatMap((s): ModelMessage[] =>
+      s.shown && s.reply
+        ? [
+            {role: ROLE.user, content: s.text},
+            {role: ROLE.assistant, content: s.reply},
+          ]
+        : [],
+    );
+
+    void quickReply({
+      history: [...this.messages, ...shown],
+      message: steer.text,
+      signal: asking.signal,
+    })
+      .catch(() => null)
+      .then(reply => {
+        if (asking.signal.aborted || !this.steers.includes(steer)) return;
+        steer.asking = undefined;
+        if (!reply) return;
+        steer.reply = reply;
+        this.showReplies();
+      });
+  }
+
+  /**
+   * Shows the steered messages that have a quick reply, each followed by its reply, in the order they were sent: a
+   * message whose reply is ready waits for the ones before it, so the conversation reads in order and the host's queue,
+   * which takes them off in that order, stays in step. A message being read into the conversation isn't shown here;
+   * the agent answers it itself.
+   */
+  private showReplies(): void {
+    if (this.writing) return;
+
+    for (const [i, steer] of this.steers.entries()) {
+      if (steer.shown) continue;
+      if (!steer.reply || (i === 0 && this.takingSteer)) return;
+      steer.shown = true;
+      this.emit({
+        type: 'turn.steered',
+        at: Date.now(),
+        text: steer.text,
+        ...(steer.attachments.length ? {attachments: steer.attachments} : {}),
+      });
+
+      this.emit({type: 'turn.replied', at: Date.now(), text: steer.reply});
+    }
+  }
+
+  /**
+   * Steered messages already shown with a quick reply that a turn ended before reading (stopped or failed): they go
+   * into the conversation anyway, as the user saw them answered and won't send them again.
+   */
+  private keepShownSteers(): void {
+    for (const steer of this.steers.splice(0)) {
+      steer.asking?.abort();
+      if (!steer.shown) continue;
+      this.messages.push(
+        withTime(
+          {
+            role: ROLE.user,
+            content: `${steer.text}${repliedNote(steer.reply)}`,
+            providerOptions: STEERED,
+          },
+          Date.now(),
+        ),
+      );
+    }
   }
 
   /**
@@ -354,9 +515,11 @@ export class Session {
    * been taken or is being taken.
    */
   unsteer(index: number): boolean {
-    if (index < 0 || index >= this.steers.length) return false;
-    if (index === 0 && this.takingSteer) return false;
-    this.steers.splice(index, 1);
+    // Messages shown with a quick reply left the user's queue; the index counts the ones still in it.
+    const at = index + this.steers.filter(s => s.shown).length;
+    if (index < 0 || at >= this.steers.length) return false;
+    if (at === 0 && this.takingSteer) return false;
+    this.steers.splice(at, 1)[0]?.asking?.abort();
 
     return true;
   }
@@ -420,9 +583,11 @@ export class Session {
       throw new Error("This session can't receive attachments");
     const abort = new AbortController();
     this.abort = abort;
+    this.turnIntent = intent;
     const usage: Usage = {inputTokens: 0, outputTokens: 0};
     const startedAt = Date.now();
     const turnStart = this.messages.length;
+    this.turnLimits = {};
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
 
@@ -492,7 +657,8 @@ export class Session {
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.budget.overLimit() > 0;
+      const over = this.budget.overLimit() > 0 || this.overflowed;
+      this.overflowed = false;
       if (over) await this.memory.condense(turnStart);
       const resumed = await this.memory.resume(
         turnStart,
@@ -519,6 +685,9 @@ export class Session {
         mcp: prompt.mcp + (toolParts.mcp ?? 0),
       };
 
+      /** The last step came back empty and was made again. */
+      let retriedEmpty = false;
+
       for (let step = 0; step < this.opts.maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
@@ -526,20 +695,43 @@ export class Session {
           return finish('context-full', this.budget.contextFullMessage(over));
         let calls: PendingCall[] = [];
         let answered = false;
-        await chain(
-          this.opts.middleware ?? [],
-          m => m.model,
-          {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
-          async () => {
-            ({calls, answered} = await this.modelStep(
-              abort.signal,
-              usage,
-              step,
-            ));
-          },
-        );
+        let empty = false;
+        let finishReason: string | undefined;
+
+        try {
+          await chain(
+            this.opts.middleware ?? [],
+            m => m.model,
+            {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
+            async () => {
+              ({calls, answered, empty, finishReason} = await this.modelStep(
+                abort.signal,
+                usage,
+                step,
+              ));
+            },
+          );
+        } finally {
+          this.writing = false;
+        }
 
         this.checkpoint();
+
+        // The model ended its reply without a word or a call (some models do when a call fails to come out): ending the
+        // turn there would leave the user with nothing. A message the user sent meanwhile is something to answer;
+        // otherwise the step is made again once, then the turn fails with the reason, so the user sees it and can retry.
+        if (empty) {
+          if (await this.takeSteers()) continue;
+
+          if (!retriedEmpty) {
+            retriedEmpty = true;
+            continue;
+          }
+
+          return finish('failed', emptyReplyMessage(finishReason));
+        }
+
+        retriedEmpty = false;
         // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
         if (calls.length === 0 && answered) continue;
 
@@ -550,6 +742,8 @@ export class Session {
           return finish('completed');
         }
 
+        // Quick replies that came in while the agent was writing show now, before its calls run.
+        this.showReplies();
         await this.watch?.beforeTools();
         await this.runner.runTools(calls, abort.signal, usage, pending);
         await this.watch?.afterTools();
@@ -603,14 +797,24 @@ export class Session {
         abort.signal.aborted ? 'cancelled' : 'interrupted',
       );
 
-      this.checkpoint();
+      this.keepShownSteers();
 
-      return abort.signal.aborted
-        ? finish('cancelled')
-        : finish('failed', turnErrorMessage(err), false, errorSource(err));
+      this.checkpoint();
+      if (abort.signal.aborted) return finish('cancelled');
+
+      // Still too large with fewer images (see `modelStep`): what's left is the conversation itself. Ending as context-full
+      // has memory observe it, and the next turn continues from the observations.
+      if (contextOverflow(err)) {
+        this.overflowed = true;
+        this.budget.unmeasure();
+
+        return finish('context-full', turnErrorMessage(err));
+      }
+
+      return finish('failed', turnErrorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
-      this.steers.length = 0;
+      for (const steer of this.steers.splice(0)) steer.asking?.abort();
     }
   }
 
@@ -724,14 +928,19 @@ export class Session {
     ]).collect(moment, toldIn(this.messages), step, subject, whole);
   }
 
-  /** Adds the messages the user steered with to the conversation, between two steps. False when there were none. */
+  /**
+   * Adds the messages the user steered with to the conversation, between two steps. False when there were none, or the
+   * turn is being stopped: a stopped turn never reads them, so they go back to the user's queue (or out as the next
+   * turn, when the stop was to send one now) rather than vanishing into a turn that ends before answering.
+   */
   private async takeSteers(): Promise<boolean> {
-    if (this.steers.length === 0) return false;
+    if (this.steers.length === 0 || this.abort?.signal.aborted) return false;
     const read = this.opts.readAttachment;
     const inputs = this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS;
 
     while (this.steers.length) {
-      const {text, attachments} = this.steers[0]!;
+      const steer = this.steers[0]!;
+      const {text, attachments} = steer;
       this.takingSteer = true;
       let content: Awaited<ReturnType<typeof userContent>> | string;
 
@@ -744,12 +953,23 @@ export class Session {
       }
 
       this.steers.shift();
-      this.emit({
-        type: 'turn.steered',
-        at: Date.now(),
-        text,
-        ...(attachments.length ? {attachments} : {}),
-      });
+      // The agent answers it itself now: a quick reply still on its way would only repeat it.
+      steer.asking?.abort();
+
+      if (steer.shown) {
+        const note = repliedNote(steer.reply);
+        content =
+          typeof content === 'string'
+            ? `${content}${note}`
+            : [...content, {type: 'text', text: note}];
+      } else {
+        this.emit({
+          type: 'turn.steered',
+          at: Date.now(),
+          text,
+          ...(attachments.length ? {attachments} : {}),
+        });
+      }
 
       this.messages.push(
         withTime(
@@ -794,13 +1014,19 @@ export class Session {
     };
 
     const view = modelView(this.messages);
-    const messages = this.opts.readAttachment
-      ? await resolveAttachments(
-          [...view],
-          this.opts.readAttachment,
-          this.opts.modelInputs,
-        )
-      : [...view];
+    let messages = [...view];
+
+    if (this.opts.readAttachment) {
+      const fitted = await fitImages(
+        view,
+        this.opts.readAttachment,
+        this.imageLimits,
+        this.opts.modelInputs,
+      );
+
+      messages = fitted.messages;
+      this.lastSent = fitted.sent;
+    }
 
     const {tools, names} = harness.tools(
       modelToolSet(specsOf(this.tools)),
@@ -829,26 +1055,100 @@ export class Session {
     };
   }
 
+  /**
+   * What one request carries at most: the user's setting and the default bytes, as the model's harness allows, lowered
+   * to what the provider said when it refused one.
+   */
+  private get imageLimits(): ImageLimits {
+    const own = this.harness.imageLimits({
+      images: this.opts.maxImages ?? DEFAULT_MAX_IMAGES,
+      bytes: DEFAULT_IMAGE_BYTES,
+    });
+
+    const learned = learnedLimits.get(this.modelKey) ?? {};
+
+    return {
+      images: Math.min(
+        own.images,
+        learned.images ?? Infinity,
+        this.turnLimits.images ?? Infinity,
+      ),
+      bytes: Math.min(
+        own.bytes,
+        learned.bytes ?? Infinity,
+        this.turnLimits.bytes ?? Infinity,
+      ),
+    };
+  }
+
+  private get modelKey(): string {
+    return this.opts.modelId ?? '';
+  }
+
+  /**
+   * After the provider refused a request with images for its size: the limits it named are kept for the model, and when
+   * it named none below what was sent, this turn sends half as many images and bytes.
+   */
+  private lowerImageLimits(err: unknown): void {
+    const said = refusalLimits(err);
+    const sent = this.lastSent;
+
+    if (said.images !== undefined || said.bytes !== undefined) {
+      const known = learnedLimits.get(this.modelKey) ?? {};
+      learnedLimits.set(this.modelKey, {
+        images: Math.min(known.images ?? Infinity, said.images ?? Infinity),
+        bytes: Math.min(known.bytes ?? Infinity, said.bytes ?? Infinity),
+      });
+    }
+
+    const lower =
+      (said.images ?? Infinity) < sent.images ||
+      (said.bytes ?? Infinity) < sent.bytes;
+
+    if (!lower)
+      this.turnLimits = {
+        images: Math.floor(sent.images / 2),
+        bytes: Math.floor(sent.bytes / 2),
+      };
+  }
+
   /** One model call. Streams text to the client and returns the tool calls the model made. */
   private async modelStep(
     signal: AbortSignal,
     usage: Usage,
     step: number,
     retried = false,
-  ): Promise<{calls: PendingCall[]; answered: boolean}> {
+    imageRetries = 0,
+  ): Promise<{
+    calls: PendingCall[];
+    answered: boolean;
+    /** Neither text nor calls came back; nothing of it was added to the history. */
+    empty: boolean;
+    /** Why the model stopped, as its provider said it. */
+    finishReason?: string;
+  }> {
     const {params, names} = await this.request(step);
+    const callStart = Date.now();
     const result = streamText({...params, abortSignal: signal});
 
     const calls: PendingCall[] = [];
     let streamError: unknown;
     // What the model has written so far, kept if the user stops it mid-reply.
     let written = '';
+    // When the reply last moved, so a failed call can say whether the model ever answered.
+    let lastPartAt: number | undefined;
+    let finishReason: string | undefined;
+    // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
+    let cost: Metered['cost'] = null;
 
     try {
       for await (const part of result.fullStream) {
+        if (!SILENT_PARTS.has(part.type)) lastPartAt = Date.now();
+
         switch (part.type) {
           case 'text-delta':
             written += part.text;
+            this.writing = true;
             this.emit({type: 'assistant.delta', text: part.text});
             break;
           // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
@@ -872,7 +1172,12 @@ export class Session {
 
             break;
 
+          case 'finish-step':
+            cost = metered(part.providerMetadata)?.cost ?? null;
+            break;
+
           case 'finish': {
+            finishReason = part.rawFinishReason ?? part.finishReason;
             const input = part.totalUsage.inputTokens ?? 0;
             const output = part.totalUsage.outputTokens ?? 0;
             usage.inputTokens += input;
@@ -898,6 +1203,14 @@ export class Session {
                     part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
                   cacheWriteTokens:
                     part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+                  ...(part.totalUsage.outputTokenDetails?.reasoningTokens
+                    ? {
+                        reasoningTokens:
+                          part.totalUsage.outputTokenDetails.reasoningTokens,
+                      }
+                    : {}),
+                  ...(cost ? {cost: cost.total} : {}),
+                  ...(cost?.estimated ? {costEstimated: true} : {}),
                 },
               });
             }
@@ -931,12 +1244,36 @@ export class Session {
         staleThinking(streamError) &&
         this.dropThinking(0)
       )
-        return this.modelStep(signal, usage, step, true);
+        return this.modelStep(signal, usage, step, true, imageRetries);
 
-      throw streamError;
+      // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
+      // itself, and the turn ends for memory to take it in (see `runTurn`).
+      if (
+        imageRetries < MAX_IMAGE_RETRIES &&
+        !written &&
+        calls.length === 0 &&
+        this.lastSent.images > 0 &&
+        contextOverflow(streamError)
+      ) {
+        this.lowerImageLimits(streamError);
+        this.budget.unmeasure();
+
+        return this.modelStep(signal, usage, step, retried, imageRetries + 1);
+      }
+
+      const now = Date.now();
+      throw new ModelCallError(streamError, {
+        ms: now - callStart,
+        received: lastPartAt !== undefined,
+        quietMs: now - (lastPartAt ?? callStart),
+      });
     }
 
     const responseMessages = await result.responseMessages;
+
+    // Only hidden thinking, if anything: kept out of the history, so the step can be made again as it was.
+    if (!written.trim() && calls.length === 0)
+      return {calls, answered: false, empty: true, finishReason};
     this.messages.push(...responseMessages);
     if (this.budget.contextTokens > 0)
       this.budget.measuredAt = this.messages.length;
@@ -955,6 +1292,34 @@ export class Session {
     return {
       calls: calls.filter(c => !answered.has(c.toolCallId)),
       answered: answered.size > 0,
+      empty: false,
+      finishReason,
     };
   }
+}
+
+/** A message the user steered the running turn with, waiting for the agent's next step. */
+interface Steer {
+  text: string;
+  attachments: Attachment[];
+  /** The quick reply being written for it, if any (see `SessionOptions.quickReply`). */
+  asking?: AbortController;
+  /** Its quick reply, once written. */
+  reply?: string;
+  /** It and its reply are in the conversation the user sees, before the agent has read it. */
+  shown?: boolean;
+}
+
+/** Tells the agent what it already said to a message while it was busy, so it carries on rather than repeating it. */
+function repliedNote(reply: string | undefined): string {
+  return reply
+    ? `\n\n<system_reminder>You were busy when this came in, so it was answered at once on your behalf: "${reply}". The user has read that; don't repeat it. Do what it says you'd do, and fold anything still open into your answer.</system_reminder>`
+    : '';
+}
+
+/** Why a turn failed when the model kept ending its reply with nothing in it. */
+function emptyReplyMessage(finishReason: string | undefined): string {
+  return `The model ended its reply twice without writing anything or calling a tool${
+    finishReason ? ` (finish reason: ${finishReason})` : ''
+  }.`;
 }

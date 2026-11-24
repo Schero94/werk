@@ -1,5 +1,6 @@
 import {z} from 'zod';
 
+import type {BotInput} from './host-api/bots.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
@@ -74,6 +75,18 @@ export const AppProposal = z.discriminatedUnion('domain', [
     reason: z.string().max(500).optional(),
   }),
   z.object({
+    domain: z.literal('project'),
+    /** The project the thread would move to; it works in that project's main checkout. */
+    projectId: z.string(),
+    /** The project the thread is in now and the one it would move to, by name. */
+    from: z.string().max(200),
+    to: z.string().max(200),
+    /** The folders it would work in. */
+    folders: z.array(z.string().max(1000)).max(50),
+    /** Why the agent offers the move, in its words. */
+    reason: z.string().max(500).optional(),
+  }),
+  z.object({
     domain: z.literal('thread'),
     /** The id the new thread gets, chosen when it's proposed so the card can open it once it has started. */
     threadId: z.string().min(1).max(100),
@@ -86,7 +99,52 @@ export const AppProposal = z.discriminatedUnion('domain', [
     placement: z.enum(['local', 'cloud']),
     /** Every place it could run, for the card's picker. */
     places: z.array(ThreadPlace).max(500),
+    /**
+     * Make a new worktree in the project on this computer and start the thread there, instead of in one of `places`.
+     * Only the agent proposes one; the user may keep it or pick an existing place instead, which drops it.
+     */
+    newWorktree: z
+      .object({
+        /** The new branch. */
+        branch: z.string().min(1).max(200),
+        /** The branch it's cut from. */
+        base: z.string().min(1).max(200),
+      })
+      .optional(),
     /** Why the agent wants a new thread, in its words. */
+    reason: z.string().max(500).optional(),
+    /**
+     * A bot's thread for its own use rather than one the user asked for: it stays out of the user's lists until they
+     * send it a message.
+     */
+    private: z.boolean().optional(),
+  }),
+  z.object({
+    domain: z.literal('bot'),
+    /** A bot makes another bot, or changes its own settings. */
+    action: z.enum(['create', 'update']),
+    /** update: the bot that changes. */
+    botId: z.string().max(200).optional(),
+    /** The bot's name as it will be. */
+    name: z.string().min(1).max(60),
+    /**
+     * Every setting as it will be, saved as it is. Checked against `BotInput` by the host when it's applied (this module
+     * can't load that schema: it would import itself).
+     */
+    input: z.custom<BotInput>(v => typeof v === 'object' && v !== null),
+    /** What changes, in words, one line a setting, for the card: everything set for a new bot. */
+    changes: z
+      .array(
+        z.object({
+          label: z.string().max(100),
+          before: z.string().max(2000).optional(),
+          after: z.string().max(2000),
+        }),
+      )
+      .max(30),
+    /** It changes what the bot may reach or do unasked (apps, access, rules, folders, policy, making bots). */
+    sensitive: z.boolean().optional(),
+    /** Why, in the bot's words. */
     reason: z.string().max(500).optional(),
   }),
 ]);
@@ -100,7 +158,9 @@ export const APP_TOOLS = {
   settings: 'loop_settings',
   memory: 'memory',
   worktree: 'loop_worktree',
+  project: 'loop_project',
   thread: 'loop_threads',
+  bot: 'loop_bots',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
@@ -111,7 +171,15 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
-  if (p.domain === 'thread') return `Start a new thread: ${p.title}`;
+  if (p.domain === 'project') return `Move this thread to the ${p.to} project`;
+  if (p.domain === 'thread')
+    return p.newWorktree
+      ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
+      : `Start a new thread: ${p.title}`;
+  if (p.domain === 'bot')
+    return p.action === 'create'
+      ? `Make a new bot: ${p.name}`
+      : `Change ${p.name}'s settings: ${p.changes.map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`;
 
   return describeSettings(p.request, p.subject);
 }
@@ -169,21 +237,36 @@ function describeSettings(
     case 'settings.addModels':
       return `Add ${subject ?? `${r.models.length} model${r.models.length === 1 ? '' : 's'}`}`;
     case 'settings.updateModel':
-      return r.update.effort
-        ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
-        : r.update.contextLimit !== undefined
-          ? r.update.contextLimit === null
-            ? `Let ${subject ?? r.modelId} use its full context window`
-            : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
-          : `Change how ${subject ?? r.modelId} connects`;
+      return r.update.name !== undefined ||
+        r.update.modelId !== undefined ||
+        r.update.contextWindow !== undefined ||
+        r.update.reasoning !== undefined
+        ? `Edit ${subject ?? r.modelId}`
+        : r.update.effort
+          ? `Set ${subject ?? r.modelId} to ${r.update.effort} effort`
+          : r.update.contextLimit !== undefined
+            ? r.update.contextLimit === null
+              ? `Let ${subject ?? r.modelId} use its full context window`
+              : `Cap ${subject ?? r.modelId}'s context window at ${r.update.contextLimit} tokens`
+            : `Change how ${subject ?? r.modelId} connects`;
     case 'settings.setThreadContext':
       return r.contextLimit === null
         ? "Use the model's context window in this thread"
         : `Cap this thread's context window at ${r.contextLimit} tokens`;
+    case 'settings.setThreadSubagentModel':
+      return r.modelId === null
+        ? "Use the app's subagent model in this thread"
+        : `Run this thread's subagents on ${subject ?? r.modelId}`;
+    case 'settings.setThreadSubagentEffort':
+      return r.effort === null
+        ? "Run this thread's subagents at their model's effort"
+        : `Run this thread's subagents at ${r.effort} effort`;
     case 'settings.setThreadAccess':
       return r.policy
         ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`
-        : "Change this thread's internet access";
+        : r.network
+          ? "Change this thread's internet access"
+          : `Run this thread at ${r.effort} effort`;
     case 'settings.removeModel':
       return `Remove ${subject ?? r.modelId}`;
     case 'settings.addCredential':

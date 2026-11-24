@@ -13,7 +13,6 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {ChangeCard, ExcerptCard} from '@/features/changes/change-card';
 import {McpLogo} from '@/features/mcp';
 import {CommandTerminal} from '@/features/terminal';
-import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {type EditStrings, multiEditStrings} from './edit-input';
@@ -26,6 +25,13 @@ import {
   jobOfCall,
   showJobRow,
 } from './job-refs';
+import {
+  clock,
+  commandInput,
+  commandState,
+  editStrings,
+  stopJob,
+} from './tool-calls';
 import type {Item, JobInfo} from './transcript-reducer';
 
 // Results line up with the status icon's left edge, i.e. the summary's left padding.
@@ -71,6 +77,7 @@ const TOOL_LABELS: Record<string, string> = {
   browser_screenshot: 'Screenshot',
   command_output: 'Wait',
   command_stop: 'Stop',
+  message_bot: 'Asked',
 };
 
 /** A tool's label: its short name when it has one, else its ID with words split and capitalized. */
@@ -92,9 +99,14 @@ function readRange(input: unknown): string {
 /** What the call acted on: the command, the search pattern, or the path (with the line range for reads). */
 function toolSubject(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
-    const {command, pattern} = input as Record<string, unknown>;
+    const {command, pattern, bot, message} = input as Record<string, unknown>;
     if (typeof command === 'string') return command.split('\n')[0]!;
     if (typeof pattern === 'string') return pattern;
+    // A bot handing work over: whom, then what.
+    if (tool === 'message_bot' && typeof bot === 'string')
+      return typeof message === 'string'
+        ? `${bot}: ${message.split('\n')[0]}`
+        : bot;
   }
 
   const subject = toolCallSubject(input) ?? '';
@@ -136,6 +148,12 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
     <details
       ref={details}
       data-job-id={job?.id}
+      // What a quote of its output says it's of (features/comments).
+      data-quote-tool={item.tool}
+      data-quote-subject={
+        mcp ? mcp.tool : toolSubject(item.tool, item.input) || item.summary
+      }
+      data-quote-item={item.id}
       className="group/tool type-small"
       open={isOpen(expanded, keys)}
       onToggle={e => {
@@ -145,7 +163,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         if (e.currentTarget.open) setOpened(true);
       }}
     >
-      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
+      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
         {status === 'error' && (
           <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning-ink">
             <XIcon size={12} />
@@ -230,6 +248,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             streamed={shown!.streamed}
             running={status === 'running'}
             failed={status === 'error'}
+            quoteItem={item.id}
             onOpenTab={
               openCommand && (() => openCommand(item.id, command.command))
             }
@@ -336,16 +355,6 @@ function JobStatus({job}: {job: JobInfo}) {
   );
 }
 
-/** "3:25", "1:02:07": how long a command has run. */
-export function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = String(s % 60).padStart(2, '0');
-
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-}
-
 /** A running call's spinner and the seconds since this row mounted, at the row's right end. */
 function RunningIndicator() {
   const [start] = useState(() => Date.now());
@@ -364,75 +373,6 @@ function RunningIndicator() {
       </span>
     </span>
   );
-}
-
-/**
- * What a run_command call's terminal shows: the call's own result, or for a command left running in the background,
- * what the command printed and how it ended.
- */
-export function commandState(item: Extract<Item, {kind: 'tool'}>): {
-  output: string;
-  /** How many characters streamed in all while it runs; see the item's `streamed`. */
-  streamed?: number;
-  status: 'running' | 'ok' | 'error';
-  job?: JobInfo;
-} {
-  const {job} = item;
-  if (!job)
-    return {
-      output: item.output,
-      status: item.status,
-      ...(item.status === 'running' &&
-        item.streamed !== undefined && {streamed: item.streamed}),
-    };
-  if (job.state === 'running')
-    return {
-      output: job.output,
-      status: 'running',
-      job,
-      ...(job.streamed !== undefined && {streamed: job.streamed}),
-    };
-  const ending =
-    job.state === 'exited'
-      ? `exit code ${job.exitCode ?? 'null'}`
-      : job.state === 'stopped'
-        ? job.stoppedBy === 'user'
-          ? 'stopped by you'
-          : 'stopped by the agent'
-        : 'ended when the app closed';
-
-  return {
-    output: `${job.output.replace(/\s+$/, '') || '(no output)'}\n\n[${ending}]`,
-    status: job.state === 'exited' && job.exitCode !== 0 ? 'error' : 'ok',
-    job,
-  };
-}
-
-/** Stops a command running in the background. */
-export function stopJob(jobId: string): void {
-  void host.send({type: 'job.stop', jobId});
-}
-
-/** A run_command call's command and working directory, or null when the input isn't one. */
-export function commandInput(
-  input: unknown,
-): {command: string; cwd?: string} | null {
-  if (!input || typeof input !== 'object') return null;
-  const {command, cwd} = input as Record<string, unknown>;
-  if (typeof command !== 'string') return null;
-
-  return {command, cwd: typeof cwd === 'string' && cwd ? cwd : undefined};
-}
-
-export function editStrings(
-  input: unknown,
-): {oldString: string; newString: string} | null {
-  if (!input || typeof input !== 'object') return null;
-  const {old_string, new_string} = input as Record<string, unknown>;
-  if (typeof old_string !== 'string' || typeof new_string !== 'string')
-    return null;
-
-  return {oldString: old_string, newString: new_string};
 }
 
 /**

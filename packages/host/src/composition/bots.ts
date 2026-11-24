@@ -1,0 +1,253 @@
+import {mkdirSync, rmSync} from 'node:fs';
+import {join} from 'node:path';
+
+import {
+  type SessionOptions,
+  summarizeWork,
+  withUsage,
+  writeQuickReply,
+} from '@n8n-loop/core';
+import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+
+import type {AppContext} from '../app-context';
+import {smallModel} from '../bots/bot-gate';
+import {Bots, type StoredBot} from '../bots/bots';
+import {moveAutomationsToBots} from '../bots/move-automations';
+import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
+
+/** Where a bot's own files are: its folder, which is all its place has. */
+export const botFolder = (dataDir: string, botId: string) =>
+  join(dataDir, 'bots', botId);
+
+/**
+ * A bot's place: the folders it works in, then its own, each once. The first folder is where commands and relative
+ * paths start, so a bot that took over an automation keeps working in that automation's project.
+ */
+function placeSources(own: string, folders: readonly string[] = []) {
+  return [...new Set([...folders, own])].map(path => ({
+    kind: 'folder' as const,
+    path,
+  }));
+}
+
+/** Bots, each in a place of its own with one conversation. Started by the caller. */
+export function composeBots(ctx: AppContext): Bots {
+  const {store, settings, env} = ctx;
+
+  return new Bots({
+    documents: ctx.storage.documents,
+    makePlace: ({id, name, input}) => {
+      const folder = botFolder(env.dataDir, id);
+      mkdirSync(folder, {recursive: true});
+      const project = store.createProject({
+        name,
+        sources: placeSources(folder, input.folders),
+        ...(input.icon && {icon: input.icon}),
+      });
+
+      // Bots answer quick questions, so they start on the subagent model when there is one, not the big default.
+      const model =
+        settings.model(input.model) ??
+        settings.subagentModel ??
+        settings.modelFor(null);
+
+      const thread = store.createThread(
+        project.id,
+        name,
+        model?.id,
+        undefined,
+        'local',
+        {
+          ...threadOwnSettings(settings, model?.id),
+          policy: input.policy,
+          mcpServers: input.mcpServers,
+        },
+      );
+
+      store.updateThread(thread.id, {title: name});
+      ctx.broadcastWorkspace();
+
+      return {
+        projectId: project.id,
+        threadId: thread.id,
+        ...(project.icon && {icon: project.icon}),
+        ...(model && {model: model.id}),
+      };
+    },
+    syncPlace: bot => {
+      const project = store.project(bot.projectId);
+
+      if (project) {
+        const own = botFolder(env.dataDir, bot.id);
+        const byPath = new Map(
+          project.sources.flatMap(s =>
+            s.kind === 'folder' ? [[s.path, s.id] as const] : [],
+          ),
+        );
+
+        store.updateProject(bot.projectId, {
+          name: bot.name,
+          // The folders it works in, then its own; a folder it already had keeps its id.
+          sources: placeSources(own, bot.folders).map(s => {
+            const id = byPath.get(s.path);
+
+            return id ? {...s, id} : s;
+          }),
+          ...(bot.icon && {icon: bot.icon}),
+        });
+      }
+
+      const thread = store.thread(bot.threadId);
+
+      if (thread) {
+        // A model picked in its settings that's still enabled; a switch brings that model's own effort and context.
+        const model = settings.model(bot.model);
+        const switched =
+          model && settings.modelFor(thread.modelId)?.id !== model.id;
+
+        store.updateThread(bot.threadId, {
+          title: bot.name,
+          policy: bot.policy,
+          mcpServers: bot.mcpServers,
+          ...(switched && {modelId: model.id, ...modelOwnSettings(model)}),
+        });
+
+        // Its apps and job are read when the session is built: rebuilt, they apply from its next message.
+        ctx.threads.invalidate(bot.threadId);
+      }
+
+      ctx.broadcastWorkspace();
+    },
+    removePlace: (bot: StoredBot) => {
+      if (ctx.threads.status(bot.threadId) === 'running')
+        ctx.threads.session(bot.threadId).cancel();
+
+      if (store.project(bot.projectId)) {
+        for (const threadId of store.deleteProject(bot.projectId))
+          ctx.threads.discard(threadId);
+      }
+
+      rmSync(botFolder(env.dataDir, bot.id), {recursive: true, force: true});
+      // Its own threads would have nowhere left to open from: they go back in the user's lists.
+      store.updateThreads(
+        store.threads.filter(t => t.privateTo === bot.id).map(t => t.id),
+        {privateTo: undefined},
+      );
+
+      ctx.broadcastWorkspace();
+    },
+    busy: threadId => ctx.threads.status(threadId) !== 'idle',
+    send: (threadId, message) => {
+      ctx.startTurn(threadId, message);
+      if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+    },
+    post: (threadId, message) => {
+      ctx.queue.add(threadId, message);
+      if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+    },
+    events: threadId => ctx.threads.peekEvents(threadId),
+    // Messages that will join the running turn are part of what it's doing, not waiting their turn.
+    queued: threadId => ctx.queue.list(threadId).filter(m => !m.steering),
+    thread: threadId => {
+      const t = store.thread(threadId);
+
+      return (
+        t && {title: t.title, ...(t.startedBy && {startedBy: t.startedBy})}
+      );
+    },
+    changed: () => ctx.events.push('botsChanged', null),
+    describeWork: async (message, signal, bot) => {
+      const small = smallModel(ctx);
+
+      return small
+        ? withUsage(botUsage(bot), () =>
+            summarizeWork({
+              model: small.model,
+              providerOptions: small.providerOptions,
+              message,
+              abortSignal: signal,
+            }),
+          )
+        : null;
+    },
+  });
+}
+
+/** How a bot's own upkeep calls are tagged in the usage ledger: as the bot's, in its conversation. */
+export const botUsage = (
+  bot: Pick<StoredBot, 'id' | 'projectId' | 'threadId'>,
+) => ({botId: bot.id, projectId: bot.projectId, threadId: bot.threadId});
+
+/**
+ * A bot's chat answers a message sent while the bot works at once, from what's been said, rather than when its current
+ * step ends; the bot is told what was said when it reads the message. Other threads, its task threads included, don't.
+ */
+export function botQuickReply(
+  ctx: Pick<AppContext, 'settings' | 'catalog' | 'bots'>,
+  threadId: string,
+): SessionOptions['quickReply'] {
+  const bot = ctx.bots.ofThread(threadId);
+  if (!bot) return undefined;
+
+  return async ({history, message, signal}) => {
+    const small = smallModel(ctx);
+
+    return small
+      ? withUsage(botUsage(bot), () =>
+          writeQuickReply({
+            model: small.model,
+            providerOptions: small.providerOptions,
+            history,
+            message: stripHandoff(message),
+            working: ctx.bots.statusOf(threadId),
+            abortSignal: signal,
+          }),
+        )
+      : null;
+  };
+}
+
+/** Apps that are on and signed in: one that's off or failing would leave a bot without it. */
+export function usableApps(ctx: Pick<AppContext, 'mcp'>): string[] {
+  const usable = new Set(['idle', 'starting', 'connected']);
+
+  return ctx.mcp
+    .view()
+    .servers.filter(s => usable.has(s.state))
+    .map(s => s.name);
+}
+
+/**
+ * Bots took the place of automations: the ones an older Loop saved become bots at the first launch after it, each in the
+ * project it worked in, with the same schedule, apps and freedom to act, and its past runs listed as its earlier runs.
+ */
+export function moveOldAutomations(ctx: AppContext): void {
+  const {store, env} = ctx;
+
+  try {
+    const made = moveAutomationsToBots({
+      dataDir: env.dataDir,
+      projectOf: id => {
+        const p = store.project(id);
+
+        return (
+          p && {
+            name: p.name,
+            folders: p.sources.flatMap(s =>
+              s.kind === 'folder' ? [s.path] : [],
+            ),
+          }
+        );
+      },
+      enabledApps: () => usableApps(ctx),
+      botFolder: id => botFolder(env.dataDir, id),
+      saveBot: input => ctx.bots.save(null, input),
+      now: () => Date.now(),
+    });
+
+    if (made.length)
+      console.info(`[bots] moved ${made.length} automation(s) into bots`);
+  } catch (err) {
+    console.error("[bots] couldn't move automations into bots:", err);
+  }
+}

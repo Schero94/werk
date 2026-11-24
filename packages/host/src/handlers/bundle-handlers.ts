@@ -81,10 +81,11 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
           `${fileName(prepared.summary.title)}.${BUNDLE_EXTENSION}`,
         ),
         FILTER,
+        'Export thread',
       );
 
       if (!path) return null;
-      await writeFile(path, finishExport(prepared, note));
+      await writeFile(path, await finishExport(prepared, note));
       exports.drop(token);
       desktop.showItemInFolder(path);
 

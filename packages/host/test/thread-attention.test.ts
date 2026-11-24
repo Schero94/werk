@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import {ThreadAttention} from '../src/threads/thread-attention.ts';
 
-function setup(focused: boolean) {
+function setup(focused: boolean, covered = false) {
   const threads = new Map<string, {unread?: boolean; interrupted?: boolean}>([
     ['a', {}],
     ['b', {interrupted: true}],
@@ -16,9 +16,15 @@ function setup(focused: boolean) {
       void threads.set(id, {...threads.get(id), ...patch}),
   };
 
-  const env = {desktop: {isFocused: () => focused} as never};
-
-  return {threads, store, attention: new ThreadAttention(store, env)};
+  return {
+    threads,
+    store,
+    attention: new ThreadAttention(
+      store,
+      () => focused,
+      () => covered,
+    ),
+  };
 }
 
 test('a thread the user is looking at stays read; another turns unread', () => {
@@ -33,6 +39,14 @@ test('a thread the user is looking at stays read; another turns unread', () => {
 test('the open thread turns unread when the window is in the background', () => {
   const {threads, attention} = setup(false);
 
+  assert.equal(attention.markUnread('a'), true);
+  assert.equal(threads.get('a')?.unread, true);
+});
+
+test('the open thread turns unread while a page covers it', () => {
+  const {threads, attention} = setup(true, true);
+
+  assert.equal(attention.isWatching('a'), false);
   assert.equal(attention.markUnread('a'), true);
   assert.equal(threads.get('a')?.unread, true);
 });

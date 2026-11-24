@@ -15,16 +15,23 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {BRANCH_LINE} from './place-format';
+import type {PlaceAction} from './place-actions';
+import {ActionRows} from './place-actions-picker';
+import {BRANCH_LINE, PLACE_ICON_BUTTON} from './place-format';
+
+/** Why a branch can't be switched to right now. */
+const WAITING =
+  'Switching waits for the git change under way. ⌘↵ still opens it in a new worktree.';
 
 /**
  * Local's branch, as a command-menu popover: type to filter or name a new branch, arrows to move, Enter to switch
  * (or create), ⌘Enter to open the highlighted branch in a new worktree instead. When switching isn't clean (uncommitted
  * changes, or a worktree has the branch) it asks what should happen, and hands anything past a plain checkout to the
- * agent. Branches are loaded each time it opens.
+ * agent. Below the branches come the place's git actions (pull, merge from, rebase onto and merge into its base) and New worktree. Branches are loaded each time it
+ * opens.
  */
 export function BranchPicker({
-  asTitle = false,
+  icon,
   projectId,
   placement,
   repo,
@@ -37,9 +44,10 @@ export function BranchPicker({
   onGoTo,
   onAgent,
   onNewWorktree,
+  actions = [],
 }: {
-  /** Drawn as the place's name rather than a line under it: no icon of its own, in the name's type. */
-  asTitle?: boolean;
+  /** Drawn as the place row's own icon, made a button, rather than as a line under its name. */
+  icon?: ReactNode;
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
@@ -51,6 +59,7 @@ export function BranchPicker({
   current: string | null;
   /** Local's uncommitted files, which come along when it switches. */
   dirty: number;
+  /** A git change is under way: switching waits for it, but the picker still opens to make a worktree. */
   disabled: boolean;
   /** Checks a branch out in Local; with `create`, cuts it as a new branch first. */
   onSwitch: (branch: string, create?: boolean) => void;
@@ -60,6 +69,8 @@ export function BranchPicker({
   /** Asks the agent, in a new thread in this checkout, to do a git job. */
   onAgent: (text: string) => void;
   onNewWorktree: () => void;
+  /** The place's git actions, listed above New worktree. */
+  actions?: PlaceAction[];
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<LocalBranch[] | null>(null);
@@ -146,10 +157,11 @@ export function BranchPicker({
     ];
   };
 
-  // Every row the arrows walk, top to bottom: Create, the branches, New worktree; or what to do first.
+  // Every row the arrows walk, top to bottom: Create, the branches, the git actions, New worktree; or what to do first.
   type Item =
     | {kind: 'create'}
     | {kind: 'branch'; branch: LocalBranch}
+    | {kind: 'action'; action: PlaceAction}
     | {kind: 'worktree'}
     | {kind: 'choice'; choice: Choice};
   const choices = pending ? choicesFor(pending) : null;
@@ -158,6 +170,7 @@ export function BranchPicker({
     : [
         ...(canCreate ? [{kind: 'create'} as const] : []),
         ...(ordered ?? []).map(branch => ({kind: 'branch', branch}) as const),
+        ...actions.map(action => ({kind: 'action', action}) as const),
         {kind: 'worktree'},
       ];
 
@@ -179,8 +192,17 @@ export function BranchPicker({
       return then(item.choice.act)();
     }
 
-    if (item.kind === 'create') return then(() => onSwitch(q, true))();
     if (item.kind === 'worktree') return then(onNewWorktree)();
+    // A worktree for a branch (⌘) still goes ahead: the host makes it once the change under way is done.
+    if (disabled && !(item.kind === 'branch' && alt)) return;
+    if (item.kind === 'create') return then(() => onSwitch(q, true))();
+
+    if (item.kind === 'action') {
+      if (item.action.blocked) return;
+
+      return then(item.action.act)();
+    }
+
     const b = item.branch;
     if (b.name === current) return;
     if (alt && !b.heldBy) return then(() => onWorktree(b.name))();
@@ -220,24 +242,33 @@ export function BranchPicker({
           .catch(() => setBranches([]));
       }}
     >
-      <PopoverTrigger
-        disabled={disabled}
-        title={repo ? `${repo}'s branches` : 'Branches'}
-        className={cn(
-          asTitle
-            ? 'flex h-5 min-w-0 items-center gap-1 font-medium text-body-strong'
-            : cn(BRANCH_LINE, 'text-muted-ink'),
-          '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
-        )}
-      >
-        {!asTitle && <GitBranchIcon size={10} className="shrink-0" />}
-        {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
-        <span className="truncate">{current ?? 'detached HEAD'}</span>
-        {repoCount > 1 && (
-          <span className="shrink-0 text-muted-soft">· {repoCount} repos</span>
-        )}
-        <ChevronDownIcon size={10} className="shrink-0" />
-      </PopoverTrigger>
+      {icon ? (
+        <PopoverTrigger
+          className={PLACE_ICON_BUTTON}
+          title={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
+          aria-label={repo ? `Switch ${repo}'s branch` : 'Switch branch'}
+        >
+          {icon}
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          title={repo ? `${repo}'s branches` : 'Branches'}
+          className={cn(
+            BRANCH_LINE,
+            '-ml-1 cursor-pointer rounded-(--radius-xs) px-1 text-muted-ink hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink',
+          )}
+        >
+          <GitBranchIcon size={10} className="shrink-0" />
+          {repo && <span className="shrink-0 text-muted-soft">{repo}</span>}
+          <span className="truncate">{current ?? 'detached HEAD'}</span>
+          {repoCount > 1 && (
+            <span className="shrink-0 text-muted-soft">
+              · {repoCount} repos
+            </span>
+          )}
+          <ChevronDownIcon size={10} className="shrink-0" />
+        </PopoverTrigger>
+      )}
       <PopoverContent
         align="start"
         sideOffset={4}
@@ -300,8 +331,12 @@ export function BranchPicker({
                   type="button"
                   {...hover(0)}
                   onClick={() => run(items[0])}
-                  title={`Create ${q} from ${current ?? 'HEAD'} and switch ${place} to it`}
-                  className={row}
+                  title={
+                    disabled
+                      ? WAITING
+                      : `Create ${q} from ${current ?? 'HEAD'} and switch ${place} to it`
+                  }
+                  className={cn(row, disabled && 'opacity-50')}
                 >
                   <PlusIcon size={14} className="shrink-0 text-muted-ink" />
                   <span className="min-w-0 flex-1 truncate">
@@ -348,9 +383,15 @@ export function BranchPicker({
                         ? `${place} is on ${b.name}`
                         : b.heldBy
                           ? `In the ${b.heldBy} worktree`
-                          : `Check out ${b.name} in ${place}`
+                          : disabled
+                            ? WAITING
+                            : `Check out ${b.name} in ${place}`
                     }
-                    className={cn('group/branch', row)}
+                    className={cn(
+                      'group/branch',
+                      row,
+                      disabled && !isCurrent && 'text-muted-ink',
+                    )}
                   >
                     {b.heldBy ? (
                       <GitForkIcon
@@ -385,7 +426,14 @@ export function BranchPicker({
           </div>
           {!pending && (
             <>
-              <CommandLabel>Worktree</CommandLabel>
+              <CommandLabel>Actions</CommandLabel>
+              <ActionRows
+                actions={actions}
+                at={at}
+                first={items.length - 1 - actions.length}
+                onHover={setActive}
+                onRun={a => run({kind: 'action', action: a})}
+              />
               <button
                 type="button"
                 {...hover(items.length - 1)}

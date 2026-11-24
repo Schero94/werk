@@ -2,6 +2,7 @@ import {APICallError, generateText, type LanguageModel} from 'ai';
 
 import {withTimeout} from '../../shared/signal.ts';
 import type {ProviderOptions} from './model-config.ts';
+import {withUsage} from './usage/meter.ts';
 
 /**
  * The provider's own reason, from the usual `{error: {message, code|type}}` body, made safe to show:
@@ -58,14 +59,16 @@ export async function testModelConnection(opts: {
 
   try {
     signal.throwIfAborted();
-    const result = await generateText({
-      model: opts.model,
-      providerOptions: opts.providerOptions,
-      prompt: 'Reply with OK.',
-      maxOutputTokens: 32,
-      maxRetries: 0,
-      abortSignal: signal,
-    });
+    const result = await withUsage({feature: 'connection-test'}, () =>
+      generateText({
+        model: opts.model,
+        providerOptions: opts.providerOptions,
+        prompt: 'Reply with OK.',
+        maxOutputTokens: 32,
+        maxRetries: 0,
+        abortSignal: signal,
+      }),
+    );
 
     signal.throwIfAborted();
     if (result.finishReason === 'error')

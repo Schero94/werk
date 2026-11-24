@@ -1,8 +1,5 @@
 import type {CoreEvent, StepUsage} from '@n8n-loop/protocol';
-import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
 
-import {writeFileAtomic} from './stores/durable-file';
-import {readJsonFile} from './stores/json-file';
 import type {ThreadMeta} from './stores/workspace-store';
 
 /** A local calendar day as YYYY-MM-DD. */
@@ -13,8 +10,25 @@ export function dayKey(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** A thread's model calls on one day, read from its log: how usage was known before the ledger recorded each call. */
+export interface LoggedUsage {
+  day: string;
+  /** When the first of the calls' turns started, or the best guess at it. */
+  at: number;
+  threadId: string;
+  projectId: string;
+  usage: StepUsage;
+  calls: number;
+  /** Observational memory's calls, which may run on a model other than the thread's. */
+  memory?: boolean;
+  /** The model memory's calls ran on, when the log says. */
+  model?: string;
+  /** Some turns had no recorded start time, so their calls are dated from the thread. */
+  approximate: boolean;
+}
+
 /**
- * A thread's model calls summed per day, each dated by the turn it belongs to.
+ * A thread's model calls summed per day, each dated by the turn it belongs to, for importing into the usage ledger.
  * Turns from before start times were recorded take the last known time, starting from the thread's creation;
  * the thread's last turn is the one its `updatedAt` marks.
  * A fork's copied turns are left out, as the thread they came from already counts them.
@@ -25,9 +39,9 @@ export function threadUsage(
     'id' | 'projectId' | 'createdAt' | 'updatedAt' | 'inheritedTurns'
   >,
   events: readonly CoreEvent[],
-): UsageEntry[] {
+): LoggedUsage[] {
   const lastStart = events.findLastIndex(e => e.type === 'turn.started');
-  const byDay = new Map<string, UsageEntry>();
+  const byDay = new Map<string, LoggedUsage>();
   let when = meta.createdAt;
   let approximate = false;
   let turn = -1;
@@ -56,6 +70,7 @@ export function threadUsage(
     if (!entry) {
       entry = {
         day,
+        at: when,
         threadId: meta.id,
         projectId: meta.projectId,
         usage: emptyUsage(),
@@ -76,7 +91,7 @@ export function threadUsage(
   return [...byDay.values()];
 }
 
-function emptyUsage(): StepUsage {
+export function emptyUsage(): StepUsage {
   return {
     inputTokens: 0,
     outputTokens: 0,
@@ -85,86 +100,11 @@ function emptyUsage(): StepUsage {
   };
 }
 
-function addUsage(into: StepUsage, u: StepUsage): void {
+export function addUsage(into: StepUsage, u: StepUsage): void {
   into.inputTokens += u.inputTokens;
   into.outputTokens += u.outputTokens;
   into.cacheReadTokens += u.cacheReadTokens;
   into.cacheWriteTokens += u.cacheWriteTokens;
-}
-
-/** Bump when `threadUsage` changes what it computes, so cached results from before are recomputed. */
-const CACHE_FORMAT = 1;
-
-interface Cached {
-  key: string;
-  entries: UsageEntry[];
-}
-
-/**
- * Remembers each saved thread's usage until its file changes, so reopening the usage page doesn't reread every thread.
- * With a file, it's kept across launches too: otherwise the first report after launch parses every thread in full.
- */
-export class UsageCache {
-  private readonly saved = new Map<string, Cached>();
-  private dirty = false;
-
-  constructor(private readonly file?: string) {
-    if (!file) return;
-    // A damaged cache is just recomputed.
-    const data = readJsonFile<{
-      format?: number;
-      threads?: Record<string, Cached>;
-    } | null>(file, null);
-
-    if (data?.format !== CACHE_FORMAT || !data.threads) return;
-    for (const [id, c] of Object.entries(data.threads)) this.saved.set(id, c);
-  }
-
-  entries(
-    meta: ThreadMeta,
-    version: number,
-    load: () => readonly CoreEvent[],
-  ): UsageEntry[] {
-    // The file's version, plus what `threadUsage` reads from the thread's metadata.
-    const key = `${version}:${meta.createdAt}:${meta.updatedAt}:${meta.inheritedTurns ?? 0}`;
-    const hit = this.saved.get(meta.id);
-    if (hit && hit.key === key && version !== 0) return hit.entries;
-    const entries = threadUsage(meta, load());
-
-    if (version !== 0) {
-      this.saved.set(meta.id, {key, entries});
-      this.dirty = true;
-    }
-
-    return entries;
-  }
-
-  /** Forgets threads that no longer exist. */
-  keep(ids: ReadonlySet<string>): void {
-    for (const id of this.saved.keys()) {
-      if (!ids.has(id)) {
-        this.saved.delete(id);
-        this.dirty = true;
-      }
-    }
-  }
-
-  /** Writes the cache to its file, if it has one and anything changed. */
-  flush(): void {
-    if (!this.file || !this.dirty) return;
-
-    try {
-      writeFileAtomic(
-        this.file,
-        JSON.stringify({
-          format: CACHE_FORMAT,
-          threads: Object.fromEntries(this.saved),
-        }),
-      );
-
-      this.dirty = false;
-    } catch (err) {
-      console.error("Couldn't save the usage cache:", err);
-    }
-  }
+  const reasoning = (into.reasoningTokens ?? 0) + (u.reasoningTokens ?? 0);
+  if (reasoning) into.reasoningTokens = reasoning;
 }

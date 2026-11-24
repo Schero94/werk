@@ -1,6 +1,5 @@
 import type {
   BranchStatus,
-  MergeBlocked,
   Placement,
   Project,
   ThreadSummary,
@@ -8,18 +7,14 @@ import type {
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ArrowDownToLineIcon,
   CloudIcon,
-  CopyIcon,
   FolderOpenIcon,
   GitMergeIcon,
   GlobeIcon,
   KeyRoundIcon,
   LaptopIcon,
-  LayersIcon,
-  RefreshCwIcon,
 } from 'lucide-react';
-import type {ReactNode} from 'react';
+import {Fragment, type ReactNode} from 'react';
 
 import {ComposeIcon, PencilIcon, PlusIcon, TrashIcon} from '@/components/icons';
 import {
@@ -28,65 +23,61 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {host, local as localApi} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {dismissNotice, showNotice} from '@/lib/notify';
 
 import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
 
-/** A worktree's menu: new thread, rename, its folder, then its git actions (update, merge, remove). */
+/**
+ * A worktree's menu: new thread, rename, its folder, resolving conflicts, removing it. Its git actions (merge from,
+ * rebase, merge into) are in its row's actions picker.
+ */
 export function worktreeMenu({
   project,
   worktree,
   branch,
-  base,
-  defaultBranch,
   busy,
   ws,
   run,
   own,
   merged,
-  blocked,
   placement,
   onRename,
-  onRemoving,
+  onRemove,
   openConflicts,
-  openTerminal,
 }: {
   project: Project;
   worktree: Worktree;
   /** Its branches, as shown. */
   branch: string;
-  base: string | null;
-  defaultBranch: string | null;
   busy: boolean;
   ws: BranchStatus | undefined;
   run: Run;
   own: ThreadSummary[];
   /** Its work is all in its base, so removing it is the likely next step and comes first. */
   merged: boolean;
-  /** It holds the default branch, so nothing can be merged into it until it swaps with Local. */
-  blocked: boolean;
   /** The machine it's on. */
   placement: Placement;
   onRename: () => void;
-  /** Marks the worktree as being removed (its id), and unmarks it (null) once that's over. */
-  onRemoving: (worktreeId: string | null) => void;
+  /**
+   * Removes it behind the scenes, its row saying so. Never held back by other git work: the host removes it once that's
+   * done.
+   */
+  onRemove: (force: boolean) => void;
   openConflicts?: () => void;
-  /** Goes to the worktree and brings a terminal tab there to the front. */
-  openTerminal?: () => void;
 }): ReactNode {
   const usable = !busy && !worktree.problem;
-  const target = defaultBranch ?? 'the default branch';
-  const main = placement === 'cloud' ? 'Cloud' : 'Local';
   // Bringing a Cloud worktree's work here: no push to origin, Cloud is left as it is.
   const move = placement === 'cloud' && (
     <DropdownMenuItem
       disabled={!usable}
       onClick={() =>
-        void run(
-          () => host.openCloudWorktreeLocally(project.id, worktree.id),
-          null,
-        )
+        void run(() => host.openCloudWorktreeLocally(project.id, worktree.id), {
+          activity: {
+            at: worktree.id,
+            text: 'Bringing commits here…',
+            title: `Bringing ${worktree.name}'s commits to this computer`,
+          },
+        })
       }
     >
       <LaptopIcon size={13} />
@@ -97,7 +88,6 @@ export function worktreeMenu({
   const remove = (
     <DropdownMenuItem
       variant="destructive"
-      disabled={busy}
       onClick={() => {
         const dirty = ws?.dirty ?? 0;
         const threads =
@@ -119,25 +109,7 @@ export function worktreeMenu({
           )
         )
           return;
-        // Removing deletes the folder and its branch, which can take a while on a big checkout.
-        const progress = showNotice({
-          tone: 'busy',
-          title: 'Removing worktree',
-          lines: ['This might take a few seconds'],
-          sticky: true,
-        });
-
-        onRemoving(worktree.id);
-
-        // The row stays marked until the sidebar has reloaded, so it never looks idle while it's still listed.
-        void run(() =>
-          host
-            .removeWorktree(project.id, worktree.id, {
-              threads: 'archive',
-              force,
-            })
-            .finally(() => dismissNotice(progress)),
-        ).finally(() => onRemoving(null));
+        onRemove(force);
       }}
     >
       <TrashIcon size={13} />
@@ -145,7 +117,7 @@ export function worktreeMenu({
     </DropdownMenuItem>
   );
 
-  return (
+  return sections(
     <>
       <DropdownMenuItem
         onClick={() => void host.newThread(project.id, worktree.id)}
@@ -158,160 +130,74 @@ export function worktreeMenu({
         <PencilIcon size={13} />
         Rename
       </DropdownMenuItem>
-      {placement === 'local' &&
-        placeItems(
-          project.id,
-          worktree.id,
-          worktree.repos[0]?.path ?? null,
-          openTerminal,
-        )}
-      <DropdownMenuSeparator />
-      {move}
-      {move && <DropdownMenuSeparator />}
-      {merged && (
-        <>
-          {remove}
-          <DropdownMenuSeparator />
-        </>
-      )}
-      {openConflicts && ws && hasConflicts(ws) && (
-        <DropdownMenuItem onClick={openConflicts}>
-          <GitMergeIcon size={13} />
-          Resolve conflicts…
-        </DropdownMenuItem>
-      )}
-      {base && (
-        <DropdownMenuItem
-          disabled={!usable || ws?.behind === 0}
-          onClick={() => {
-            const sync = (commit: boolean) =>
-              host.syncWorktree(project.id, worktree.id, {
-                strategy: 'merge',
-                commit,
-              });
-
-            void run(
-              () => sync(false),
-              worktree.id,
-              false,
-              {
-                verb: 'update',
-                run: b => sync(b.commit),
-              },
-              placement,
-            );
-          }}
-        >
-          <RefreshCwIcon size={13} />
-          Update from {base}
-          {ws?.behind ? ` (${ws.behind} new)` : ''}
-        </DropdownMenuItem>
-      )}
-      {!blocked && (
-        <DropdownMenuItem
-          // `ahead` is counted against the worktree's base, which some worktrees don't have, so only trust a known zero.
-          disabled={!usable || (!!base && ws?.ahead === 0)}
-          onClick={() => {
-            if (
-              !confirm(
-                `Merge ${branch} into ${target}?\nThe merge happens in ${main}. Then ${worktree.name} is removed and its threads move to ${main}.`,
-              )
-            )
-              return;
-            const merge = (b: MergeBlocked) =>
-              host.mergeWorktree(project.id, worktree.id, {
-                commit: b.commit,
-                switchMain: b.switchTo !== null,
-              });
-
-            void run(
-              () => merge({commit: false, switchTo: null}),
-              worktree.id,
-              true,
-              {
-                verb: 'merge',
-                run: merge,
-              },
-              placement,
-            );
-          }}
-        >
-          <GitMergeIcon size={13} />
-          Merge into {target}
-        </DropdownMenuItem>
-      )}
-      {!merged && (
-        <>
-          <DropdownMenuSeparator />
-          {remove}
-        </>
-      )}
-    </>
+    </>,
+    placement === 'local' && reveal(project.id, worktree.id),
+    move,
+    merged && remove,
+    openConflicts && ws && hasConflicts(ws) && (
+      <DropdownMenuItem onClick={openConflicts}>
+        <GitMergeIcon size={13} />
+        Resolve conflicts…
+      </DropdownMenuItem>
+    ),
+    !merged && remove,
   );
 }
 
+/** A menu's groups, with one separator between each two that have something in them. */
+function sections(...groups: ReactNode[]): ReactNode {
+  return groups
+    .filter(g => g !== null && g !== undefined && g !== false && g !== '')
+    .map((g, i) => (
+      <Fragment key={i}>
+        {i > 0 && <DropdownMenuSeparator />}
+        {g}
+      </Fragment>
+    ));
+}
+
 /**
- * A main checkout's menu (Local's, or Cloud's): new thread or worktree, pull, its folder or Cloud's own items, then
- * resolving conflicts, and updating from and merging into its base when it's on another branch.
+ * A main checkout's menu (Local's, or Cloud's): new thread or worktree, its folder or Cloud's own items, then resolving
+ * conflicts. Its git actions (pull, merge from, rebase, merge into) are in its branch picker.
  */
 export function mainMenu({
   project,
   placement,
   status,
-  branch,
-  base,
-  busy,
-  run,
-  mergeBlocked,
   folder,
-  openTerminal,
   cloudItems,
   openConflicts,
   onNewThread,
   onNewWorktree,
-  onPull,
 }: {
   project: Project;
   placement: Placement;
   status: WorktreeStatus | null;
-  /** Its branch; null while detached. */
-  branch: string | null;
-  /** What it updates from and merges into: the default branch, unless it's on it. */
-  base: string | null;
-  busy: boolean;
-  run: Run;
-  /** A worktree holds the default branch, so nothing can be merged into it yet. */
-  mergeBlocked: boolean;
   /** Local's folder, for its folder items. */
   folder: string | null;
-  openTerminal?: () => void;
   /** Cloud's own items, in place of Local's folder items. */
   cloudItems: ReactNode;
   openConflicts?: () => void;
   onNewThread: () => void;
   onNewWorktree: () => void;
-  onPull: (branch: string) => void;
 }): ReactNode {
   const pl = placement;
-  const main = pl === 'cloud' ? 'Cloud' : 'Local';
 
   return (
     <>
-      <DropdownMenuItem onClick={onNewThread}>
-        <ComposeIcon size={13} />
-        New thread
-      </DropdownMenuItem>
-      <DropdownMenuItem disabled={busy} onClick={onNewWorktree}>
-        <PlusIcon size={13} />
-        New worktree…
-      </DropdownMenuItem>
-      {branch && (
-        <DropdownMenuItem disabled={busy} onClick={() => onPull(branch)}>
-          <ArrowDownToLineIcon size={13} />
-          Pull {branch}
-        </DropdownMenuItem>
+      {sections(
+        <>
+          <DropdownMenuItem onClick={onNewThread}>
+            <ComposeIcon size={13} />
+            New thread
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={onNewWorktree}>
+            <PlusIcon size={13} />
+            New worktree…
+          </DropdownMenuItem>
+        </>,
+        pl === 'local' && folder !== null && reveal(project.id, null),
       )}
-      {pl === 'local' && placeItems(project.id, null, folder, openTerminal)}
       {pl === 'cloud' && cloudItems}
       {openConflicts && status && hasConflicts(status.current) && (
         <>
@@ -322,73 +208,11 @@ export function mainMenu({
           </DropdownMenuItem>
         </>
       )}
-      {branch && base && status && (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            disabled={busy || status.current.behind === 0}
-            onClick={() => {
-              // Conflicts land in the main checkout, which is where the agent is sent to resolve them.
-              const sync = (commit: boolean) =>
-                host.syncCurrent(
-                  project.id,
-                  {
-                    strategy: 'merge',
-                    commit,
-                  },
-                  pl,
-                );
-
-              void run(
-                () => sync(false),
-                null,
-                true,
-                {
-                  verb: 'update',
-                  run: b => sync(b.commit),
-                },
-                pl,
-              );
-            }}
-          >
-            <RefreshCwIcon size={13} />
-            Update from {base}
-            {status.current.behind ? ` (${status.current.behind} new)` : ''}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={busy || status.current.ahead === 0 || mergeBlocked}
-            onClick={() => {
-              if (
-                !confirm(
-                  `Merge ${branch} into ${base}?\n${main} switches to ${base} for the merge and stays on it.`,
-                )
-              )
-                return;
-              const merge = (commit: boolean) =>
-                host.mergeCurrent(project.id, {commit}, pl);
-
-              void run(
-                () => merge(false),
-                null,
-                true,
-                {
-                  verb: 'merge',
-                  run: b => merge(b.commit),
-                },
-                pl,
-              );
-            }}
-          >
-            <GitMergeIcon size={13} />
-            Merge into {base}
-          </DropdownMenuItem>
-        </>
-      )}
     </>
   );
 }
 
-/** Cloud's own menu items, where Local has its folder's (terminal, Finder, path). */
+/** Cloud's own menu items, where Local has Reveal in Finder. */
 export function cloudMenuItems({
   project,
   busy,
@@ -448,43 +272,22 @@ export function cloudMenuItems({
   );
 }
 
-/** A place's folder: a terminal tab in it, shown in the file manager, or its path to paste somewhere. */
-function placeItems(
-  projectId: string,
-  worktreeId: string | null,
-  path: string | null,
-  openTerminal?: () => void,
-) {
+/** A place's folder, shown in the file manager; nothing where the app can't reach the computer's files. */
+function reveal(projectId: string, worktreeId: string | null): ReactNode {
   const local = localApi();
-  const reveal = () =>
-    void local
-      ?.openPlace({projectId, worktreeId}, 'reveal')
-      .catch(err => alert(ipcErrorMessage(err)));
-
+  if (!local) return null;
   const files = host.platform === 'darwin' ? 'Finder' : 'file manager';
 
   return (
-    <>
-      <DropdownMenuSeparator />
-      {openTerminal && (
-        <DropdownMenuItem onClick={openTerminal}>
-          <LayersIcon size={13} />
-          Open Artefacts
-        </DropdownMenuItem>
-      )}
-      {local && (
-        <DropdownMenuItem onClick={reveal}>
-          <FolderOpenIcon size={13} />
-          Reveal in {files}
-        </DropdownMenuItem>
-      )}
-      <DropdownMenuItem
-        disabled={!path}
-        onClick={() => path && void navigator.clipboard.writeText(path)}
-      >
-        <CopyIcon size={13} />
-        Copy path
-      </DropdownMenuItem>
-    </>
+    <DropdownMenuItem
+      onClick={() =>
+        void local
+          .openPlace({projectId, worktreeId}, 'reveal')
+          .catch(err => alert(ipcErrorMessage(err)))
+      }
+    >
+      <FolderOpenIcon size={13} />
+      Reveal in {files}
+    </DropdownMenuItem>
   );
 }

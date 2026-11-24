@@ -1,13 +1,8 @@
-import type {McpCatalogSecret} from '@n8n-loop/protocol';
-
 import {KeyIcon} from '@/components/icons';
 import {Input} from '@/components/ui/input';
-import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-/** A secret to ask for: its `${NAME}`, and what it is and where to get it when the catalog knows. */
-export type SecretAsk = Pick<McpCatalogSecret, 'name'> &
-  Partial<McpCatalogSecret>;
+import type {SecretAsk} from './secrets';
 
 /** Password fields for the secrets a server needs; the values go straight to the host's encrypted store. */
 export function SecretFields({
@@ -82,18 +77,4 @@ export function SecretFields({
       </p>
     </div>
   );
-}
-
-/** Saves the typed secrets on the host, before the config that refers to them. */
-export async function saveSecrets(
-  asks: SecretAsk[],
-  values: Record<string, string>,
-): Promise<void> {
-  for (const {name} of asks) {
-    await host.mcp({
-      type: 'mcp.setSecret',
-      name,
-      value: values[name]!.trim(),
-    });
-  }
 }

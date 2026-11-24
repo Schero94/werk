@@ -9,15 +9,20 @@ import {
 import {mcpAppTool} from '@n8n-loop/mcp';
 
 import type {AppContext} from '../app-context';
-import {automationRunGuidance} from '../automations/automation-run';
+import {botGuidance} from '../bots/bot-guidance';
+import {botHandoffTools} from '../bots/bot-handoff';
+import {botSettingsTools} from '../bots/bot-settings-tool';
 import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
+import {viewTools} from '../canvas/view-tools';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
+import {threadProjectHost} from '../worktrees/thread-project';
+import {usableApps} from './bots';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -28,8 +33,15 @@ type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
-  return async (projectId, threadId, sessionSandbox) => {
-    const project = ctx.mcpProject(projectId) ?? {id: projectId, dirs: []};
+  return async (projectId, threadId, sessionSandbox, opts) => {
+    // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
+    const reviewer = !!store.thread(threadId)?.reviewOf;
+
+    const project = ctx.mcpProject(projectId, threadId) ?? {
+      id: projectId,
+      dirs: [],
+    };
+
     // Every session is rebuilt, so they pick up the changed tools with their next message. MCP servers are shared by
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();
@@ -39,12 +51,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         project.dirs,
         undefined,
         env.appSkillsDir,
-        ((learned = ctx.learnedFor(projectId)) =>
+        // A reviewer may read skills but not write learned ones.
+        ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
       ),
-      // An automation's run gets only the servers it was given.
-      ctx.mcp.forSession(store.thread(threadId)?.mcpServers),
-      memoryOn(store, projectId)
+      // A bot's conversation gets only the apps it was given.
+      ctx.mcp.forSession(
+        store.thread(threadId)?.mcpServers,
+        opts?.noWait ? 0 : undefined,
+      ),
+      memoryOn(store, projectId) && !reviewer
         ? memoryTools({
             store: ctx.memory,
             threadId,
@@ -64,15 +80,34 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         : undefined,
     ]);
 
-    // Subagents run on the model picked for them, else the thread's, and save their progress with the thread
-    // so they can be resumed.
+    // Subagents run on the model and effort picked for them, else the thread's, and save their progress with the
+    // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
     const {model, modelName, providerOptions, modelHarness} =
-      resolveSubagentModel(settings) ?? runtime;
+      resolveSubagentModel(settings, store.thread(threadId)) ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
+
+    const subagents = agentTools({
+      model,
+      modelName,
+      providerOptions,
+      modelHarness,
+      sandbox,
+      services: reviewer ? [] : (mcp.deferred ?? []),
+      // A reviewer's subagents read, like it.
+      fullAgents: !reviewer && settings.subagentAccess === 'thread',
+      maxSteps: settings.subagentMaxSteps,
+      timeoutMs: settings.subagentTimeoutMinutes * 60_000,
+      maxConcurrent: settings.subagentMaxConcurrent,
+      store: store.agentStore(threadId),
+      parentId: threadId,
+    });
+
+    const review = reviewer && ctx.agentReviews.tools(threadId);
+    if (review) return mergeProviders(subagents, skills, review);
 
     return mergeProviders(
       agentTools({
@@ -81,16 +116,41 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         providerOptions,
         modelHarness,
         sandbox,
-        // The MCP servers this thread has; subagents get their read-only tools.
+        // The MCP servers this thread has; read-only subagents get their read-only tools, full ones all of them.
         services: mcp.deferred ?? [],
+        // A change rebuilds the session, so it applies from the thread's next message.
+        fullAgents: settings.subagentAccess === 'thread',
+        maxSteps: settings.subagentMaxSteps,
+        timeoutMs: settings.subagentTimeoutMinutes * 60_000,
+        maxConcurrent: settings.subagentMaxConcurrent,
         store: store.agentStore(threadId),
         parentId: threadId,
       }),
       skills,
       mcp,
       askUserTools(),
-      automationRunGuidance(() => ctx.automations.view(), threadId),
+      botGuidance(() => ctx.bots.ofThread(threadId)),
+      // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
+      botHandoffTools({
+        self: () => ctx.bots.ofThread(threadId),
+        bots: () => ctx.bots.all(),
+        events: id => ctx.threads.peekEvents(id),
+        queued: id => ctx.queue.list(id).filter(m => !m.steering),
+        send: (id, message) => ctx.bots.deliver(id, message),
+      }),
+      // Only a bot's conversation: it changes its own settings, and makes bots when asked or allowed to.
+      botSettingsTools({
+        self: () => ctx.bots.ofThread(threadId),
+        bots: () => ctx.bots.all(),
+        events: id => ctx.threads.peekEvents(id),
+        save: (id, input) => ctx.bots.save(id, input),
+        apps: () => usableApps(ctx),
+        knownModel: id => !!settings.model(id),
+        rebuild: id => ctx.threads.invalidate(id),
+      }),
+      ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
+      viewTools(),
       pageTools({
         threadId,
         threadDir: store.attachmentsDir(threadId),
@@ -114,7 +174,23 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ...(store.thread(threadId)?.placement !== 'cloud' && {
           worktree: threadWorktreeHost(ctx, threadId),
         }),
+        // Offering a move waits on a card, which nobody answers while a bot works through a routine; and a bot's
+        // conversation stays in its own place.
+        ...(store.thread(threadId)?.placement !== 'cloud' &&
+          !ctx.bots.ofThread(threadId) && {
+            project: threadProjectHost(ctx, threadId),
+          }),
         threads: threadStarterHost(ctx, threadId),
+        // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
+        // run while nobody watches, and the thread asks the user itself before anything risky.
+        ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
+        // Read on each call, so a change applies at once.
+        autoApprove: {
+          worktree: () =>
+            settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
+          threads: () =>
+            settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
+        },
       }),
       ...(memory ? [memory] : []),
     );

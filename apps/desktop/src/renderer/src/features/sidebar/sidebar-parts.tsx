@@ -1,9 +1,6 @@
-import type {ComponentProps} from 'react';
+import type {ComponentProps, ReactNode} from 'react';
 
-import {Logo} from '@/components/logo';
-import {ShareLogo} from '@/components/share-logo';
 import {Button} from '@/components/ui/button';
-import {useBranding} from '@/lib/branding';
 import {cn} from '@/lib/utils';
 
 /** The sidebar column. It keeps its width while the app's shell animates around it, and slides out when hidden. */
@@ -13,7 +10,7 @@ function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
     <aside
       data-chrome="sidebar"
       className={cn(
-        'flex h-full w-(--sidebar-width,264px) flex-col border-r border-hairline-soft [background:var(--color-canvas)] [transition:translate_var(--duration-sidebar)_var(--ease-sidebar),opacity_var(--duration-sidebar)_var(--ease-out)] group-data-[sidebar=hidden]/app:-translate-x-8 group-data-[sidebar=hidden]/app:opacity-0',
+        'flex h-full w-(--sidebar-width,250px) flex-col border-r border-hairline-soft [background:var(--color-canvas)] [transition:translate_var(--duration-sidebar)_var(--ease-sidebar),opacity_var(--duration-sidebar)_var(--ease-out)] group-data-[sidebar=hidden]/app:-translate-x-8 group-data-[sidebar=hidden]/app:opacity-0',
         className,
       )}
       {...props}
@@ -22,24 +19,34 @@ function SidebarFrame({className, ...props}: ComponentProps<'aside'>) {
 }
 
 /**
- * The app's logo and name, above the sidebar's content. The window controls live in the top bar.
- * The dev build can switch it to the old Roku bunny for sharing (see `lib/branding`).
+ * The column's header: what it shows (Home, a project, Settings), with an optional icon before the name and actions at
+ * the end. The app's logo sits on the rail, so the column names its subject instead.
  */
-function SidebarTop({className, ...props}: ComponentProps<'div'>) {
-  const share = useBranding() === 'share';
-
+function SidebarTop({
+  title,
+  icon,
+  actions,
+  className,
+  ...props
+}: Omit<ComponentProps<'div'>, 'title'> & {
+  title: ReactNode;
+  icon?: ReactNode;
+  actions?: ReactNode;
+}) {
   return (
     <div
       className={cn(
-        'flex shrink-0 items-center gap-2 px-4 pt-4 pb-6 select-none',
+        // 16px in from each side: the icon and title line up with the rows' icons and text, the actions with theirs.
+        'flex h-12 shrink-0 items-center gap-2 pr-3 pl-4 select-none',
         className,
       )}
       {...props}
     >
-      {share ? <ShareLogo size={28} /> : <Logo size={28} />}
-      <span className="truncate type-body font-semibold text-ink">
-        {share ? 'Roku' : 'Loop'}
-      </span>
+      {icon}
+      <h1 className="min-w-0 flex-1 truncate type-body font-medium text-ink">
+        {title}
+      </h1>
+      {actions && <span className="flex items-center gap-px">{actions}</span>}
     </div>
   );
 }
@@ -54,9 +61,9 @@ function SidebarNav({
     <Button
       variant="ghost"
       className={cn(
-        'flex w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-card hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
+        'flex h-[30px] w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         active &&
-          'selected bg-surface text-ink hover:bg-surface hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
+          'selected bg-selected text-ink hover:bg-selected hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
         className,
       )}
       {...props}
@@ -79,24 +86,51 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
   );
 }
 
+/**
+ * The column's scrolling body. Its scrollbar's 8px track always stands in for the right padding, so the rows sit 8px
+ * from each side whether or not the list is long enough to scroll.
+ */
 function SidebarScroll({className, ...props}: ComponentProps<'nav'>) {
   return (
     <nav
-      className={cn('flex-1 overflow-y-auto px-2 pb-4', className)}
+      className={cn(
+        'flex-1 overflow-y-auto pb-4 pl-2 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:border-2',
+        className,
+      )}
       {...props}
     />
   );
 }
 
-function SidebarSection({className, ...props}: ComponentProps<'h2'>) {
-  return (
+/** A section's caption; `action` sits at its right end, e.g. a + that adds to the section. */
+function SidebarSection({
+  className,
+  action,
+  ...props
+}: ComponentProps<'h2'> & {action?: ReactNode}) {
+  const caption = (
     <h2
       className={cn(
-        'mt-3 mb-1 px-2 type-caption font-medium text-muted-soft',
-        className,
+        'mt-3 mb-1 px-2 type-caption font-medium uppercase tracking-wide text-muted-soft',
+        action && 'm-0',
+        !action && className,
       )}
       {...props}
     />
+  );
+
+  if (!action) return caption;
+
+  return (
+    <div
+      className={cn(
+        'mt-3 mb-1 flex h-6 items-center justify-between pr-1',
+        className,
+      )}
+    >
+      {caption}
+      {action}
+    </div>
   );
 }
 
@@ -116,8 +150,8 @@ function SidebarRow({
       className={cn(
         'group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
         !header &&
-          'hover:bg-surface-card has-data-popup-open:bg-surface-card data-active:has-data-popup-open:bg-surface',
-        active && 'selected bg-surface text-ink hover:bg-surface',
+          'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-selected',
+        active && 'selected bg-selected text-ink hover:bg-selected',
         className,
       )}
       {...props}
@@ -130,7 +164,7 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
     <button
       type="button"
       className={cn(
-        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 text-left type-small',
+        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left type-small',
         className,
       )}
       {...props}
@@ -138,8 +172,35 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
   );
 }
 
-/** A row's actions. On a `header` row, which has no fill, they fade into the sidebar's background instead. */
+/**
+ * A row's actions. On a `header` row, which has no fill, they fade into the sidebar's background instead. `inline` ones
+ * take their place in the row instead of covering its end, so a thread's status mark or age after them stays in view.
+ */
 function SidebarRowActions({
+  header,
+  inline,
+  className,
+  ...props
+}: ComponentProps<'span'> & {header?: boolean; inline?: boolean}) {
+  return (
+    // Hover, keyboard focus or an open menu shows them; a click doesn't, so a thread just opened doesn't keep its
+    // actions up. Out of sight they're visually hidden rather than display:none, so they stay focusable: Tab blurs the
+    // row before it focuses the row's first action, and in that instant nothing in the row has focus, so an action
+    // hidden then can't take focus and it fell to the page instead.
+    <span className="sr-only flex shrink-0 group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only has-data-popup-open:not-sr-only">
+      {inline ? (
+        <span
+          className={cn('mr-1 flex items-center gap-px', className)}
+          {...props}
+        />
+      ) : (
+        <OverlayActions header={header} className={className} {...props} />
+      )}
+    </span>
+  );
+}
+
+function OverlayActions({
   header,
   className,
   ...props
@@ -147,12 +208,13 @@ function SidebarRowActions({
   return (
     <span
       className={cn(
-        'absolute inset-y-0 right-1 hidden items-center gap-px pl-3',
+        'absolute inset-y-0 right-1 flex items-center gap-px pl-3',
+        // Leave room for the row's indicator dot on the right so it stays visible and clickable on hover: its 16px
+        // slot and the row's 8px padding, plus 4px so 8px lies between the dot and the last action's box.
+        'group-has-[[data-need]]/row:right-7',
         header
           ? 'bg-[linear-gradient(to_right,transparent,var(--color-canvas)_10px)] [&_svg]:text-muted-ink'
-          : 'bg-[linear-gradient(to_right,transparent,var(--color-surface-card)_10px)]',
-        // Keyboard focus shows them; a click doesn't, so a thread just opened doesn't keep its actions up.
-        'group-has-[:focus-visible]/row:flex group-hover/row:flex has-data-popup-open:flex',
+          : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',
         // The selected fill is see-through in some themes, so the fade lays it over the sidebar's own colour; on its
         // own, the title would show through under the actions.
         'group-data-active/row:bg-[linear-gradient(to_right,transparent,var(--color-surface)_10px),linear-gradient(to_right,transparent,var(--color-canvas)_10px)]',

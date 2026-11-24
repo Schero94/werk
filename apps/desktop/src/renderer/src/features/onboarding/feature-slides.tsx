@@ -537,7 +537,7 @@ function NavButton({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-surface/70 hover:text-ink"
+      className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
     >
       {children}
     </button>

@@ -25,7 +25,8 @@ import {Textarea} from '@/components/ui/textarea';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CatalogPicker} from './catalog-picker';
-import {SecretFields, saveSecrets} from './secret-fields';
+import {SecretFields} from './secret-fields';
+import {saveSecrets} from './secrets';
 import {ServerTile} from './server-row';
 
 export interface ServerEntry {

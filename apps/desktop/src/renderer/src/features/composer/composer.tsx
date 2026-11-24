@@ -6,31 +6,37 @@ import {
   AttachmentChip,
   type AttachmentView,
 } from '@/components/attachment-chip';
+import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import type {MentionScope} from '@/features/mentions';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {
-  ComposerInput,
-  type ComposerInputHandle,
-  imageTokensToSegments,
-  type Segment,
-  segmentsToText,
-} from './composer-input';
+import {ComposerInput, type ComposerInputHandle} from './composer-input';
+import {keptDrafts} from './kept-drafts';
+import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
+import {parseBtw} from './use-btw';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
 export function ComposerDock({
   className,
+  bot,
   ...props
-}: React.ComponentProps<'div'>) {
-  // The page above always reserves its scrollbar's width, so the dock reserves it too and both centre alike.
+}: React.ComponentProps<'div'> & {
+  /** In a bot's conversation: its sides match the transcript's, which leave room for the bot's face (BOT_GUTTER). */
+  bot?: boolean;
+}) {
+  // The page above always reserves its scrollbar's width on both sides (so its left and right insets match), so the
+  // dock reserves it too and both centre alike.
   return (
-    <div className="w-full shrink-0 overflow-hidden [scrollbar-gutter:stable]">
+    <div className="@container/chat w-full shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
-          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 px-6 pt-2 pb-4',
+          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4',
+          COLUMN_GUTTER,
+          bot && BOT_GUTTER,
           className,
         )}
         {...props}
@@ -114,9 +120,6 @@ const WHILE_RUNNING: Record<
   },
 };
 
-/** Unsent text per thread (with its link chips), so switching threads and back keeps what was typed. */
-const textDrafts = new Map<string, Segment[]>();
-
 /** Images that already got their chip in the text, so deleting the chip doesn't bring it back. */
 const placedImages = new Set<string>();
 
@@ -132,6 +135,7 @@ export function Composer({
   attachments,
   onSend,
   onQueue,
+  onBtw,
   onStop,
   left,
   above,
@@ -142,11 +146,29 @@ export function Composer({
   awaiting = null,
   whileRunning = 'steer',
   skills,
+  mentions,
+  placeholder = 'Describe a task…',
+  sameHint = false,
+  bot = false,
+  tray,
+  comments = 0,
 }: {
+  /** Inside the box above the text, e.g. the thread's comments waiting to go out. */
+  tray?: React.ReactNode;
+  /** How many comments wait in the tray: the box can send with no text, which is then their note. */
+  comments?: number;
+  /** In a bot's conversation, where the dock lines up with its chat (see ComposerDock). */
+  bot?: boolean;
+  /** The hint in an idle, empty box; e.g. a bot's conversation says who the message goes to. */
+  placeholder?: string;
+  /** Keep that hint while the agent works too, as a chat does, instead of saying what sending would do to the run. */
+  sameHint?: boolean;
   /** What a message sent while the agent works does, so the hints say so. */
   whileRunning?: MessageWhileRunning;
   /** Skills offered when the user types `/`. */
   skills?: SkillInfo[];
+  /** Where the message is written, which decides what `@` offers: files, threads, projects, bots and apps. */
+  mentions?: MentionScope;
   /** Which thread's draft the box shows; each keeps its own unsent text. */
   draftKey: string;
   disabled: boolean;
@@ -161,6 +183,8 @@ export function Composer({
   onSend: (text: string, attachments: PendingAttachment[]) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
   onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
+  onBtw?: (question: string) => void;
   onStop: () => void;
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
@@ -179,14 +203,14 @@ export function Composer({
 }) {
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
-    segments: textDrafts.get(draftKey) ?? [],
+    segments: keptDrafts.get(draftKey) ?? [],
   }));
 
   // Another thread opened: show its draft instead (the input remounts on the key).
   if (draft.key !== draftKey)
-    setDraft({key: draftKey, segments: textDrafts.get(draftKey) ?? []});
+    setDraft({key: draftKey, segments: keptDrafts.get(draftKey) ?? []});
   const segments =
-    draft.key === draftKey ? draft.segments : (textDrafts.get(draftKey) ?? []);
+    draft.key === draftKey ? draft.segments : (keptDrafts.get(draftKey) ?? []);
 
   // The attached images, in the strip's order; their chips in the text are numbered by it.
   const images = useMemo(
@@ -203,8 +227,7 @@ export function Composer({
   const onInputChange = useCallback(
     (next: Segment[]) =>
       setDraft(d => {
-        if (next.length) textDrafts.set(d.key, next);
-        else textDrafts.delete(d.key);
+        keptDrafts.set(d.key, next);
 
         return {key: d.key, segments: next};
       }),
@@ -213,12 +236,25 @@ export function Composer({
 
   const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const canSend = Boolean(text.trim() || attachments.items.length);
+  const btwQuestion = onBtw ? parseBtw(text) : null;
+  const canSend = Boolean(
+    text.trim() || attachments.items.length || comments > 0,
+  );
+
   const queueing = running && onQueue !== undefined;
   const mode = WHILE_RUNNING[whileRunning];
 
   const submit = () => {
-    if (!canSend || disabled || (running && !onQueue)) return;
+    if (!canSend || disabled) return;
+
+    if (btwQuestion && onBtw) {
+      onBtw(btwQuestion);
+      input.current?.set([]);
+
+      return;
+    }
+
+    if (running && !onQueue) return;
     if (running) onQueue?.(text.trim(), attachments.items);
     else onSend(text.trim(), attachments.items);
     input.current?.set([]);
@@ -232,7 +268,7 @@ export function Composer({
     if (!fresh.length) return;
     for (const key of fresh) placedImages.add(key);
     const typed = (input.current?.get() ?? []).some(s =>
-      typeof s === 'string' ? s.trim() !== '' : 'url' in s,
+      typeof s === 'string' ? s.trim() !== '' : !('image' in s),
     );
 
     if (typed) input.current?.insertImages(fresh);
@@ -259,7 +295,7 @@ export function Composer({
   const Stack = docked ? ComposerDock : 'div';
 
   return (
-    <Stack className={docked ? undefined : 'flex flex-col gap-2.5'}>
+    <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
       {above}
       <div
         className={cn(
@@ -268,6 +304,7 @@ export function Composer({
           disabled && 'bg-surface-soft shadow-none',
         )}
       >
+        {tray}
         {attachments.items.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-1">
             {attachments.items.map(a => (
@@ -288,16 +325,22 @@ export function Composer({
           placeholder={
             disabled
               ? 'Starting the agent…'
-              : queueing && awaiting
-                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                : queueing
-                  ? mode.placeholder
-                  : 'Describe a task…'
+              : comments > 0
+                ? 'Add a note for these comments…'
+                : sameHint
+                  ? placeholder
+                  : queueing && awaiting
+                    ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                    : queueing
+                      ? mode.placeholder
+                      : placeholder
           }
           onChange={onInputChange}
           onSubmit={submit}
           onPasteFiles={files => attachments.add(files)}
           skills={skills}
+          allowBtw={Boolean(onBtw)}
+          mentions={mentions}
           images={images}
         />
         <div className="flex items-center justify-between gap-2">
@@ -327,8 +370,8 @@ export function Composer({
           </div>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
             {right}
-            {/* While the agent works, typing something brings back the send button, which queues it. */}
-            {(!running || (queueing && canSend)) && (
+            {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
+            {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
               <Button
                 size="icon-sm"
                 className={cn(
@@ -340,7 +383,13 @@ export function Composer({
                 )}
                 onClick={submit}
                 disabled={disabled || !canSend}
-                title={running ? mode.title : 'Send (Enter)'}
+                title={
+                  btwQuestion
+                    ? 'Ask side question (Enter)'
+                    : running
+                      ? mode.title
+                      : 'Send (Enter)'
+                }
               >
                 <ArrowUpIcon />
               </Button>

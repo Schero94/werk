@@ -32,7 +32,7 @@ export {
   withResume,
   withTime,
 } from './marks.ts';
-export {observe} from './observer.ts';
+export {memoryLimits, observe} from './observer.ts';
 export {OBSERVER_SYSTEM, parseOutput, REFLECTOR_SYSTEM} from './prompts.ts';
 export {trackedCall} from './types.ts';
 export type {

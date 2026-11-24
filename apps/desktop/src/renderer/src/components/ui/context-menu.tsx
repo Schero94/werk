@@ -3,12 +3,9 @@
 import { ContextMenu as ContextMenuPrimitive } from "@base-ui/react/context-menu"
 import { cn } from "cn"
 
-import { menuPopupClass } from "./menu-styles"
+import { menuItemClass, menuPopupClass } from "./menu-styles"
 
-/**
- * A menu opened by right-clicking its trigger. Its rows are the dropdown menu's own (DropdownMenuItem,
- * DropdownMenuSeparator, …): both are the same Base UI menu underneath.
- */
+/** A menu that opens where the user right-clicks its trigger, in the look of the app's other menus. */
 function ContextMenu({ ...props }: ContextMenuPrimitive.Root.Props) {
   return <ContextMenuPrimitive.Root data-slot="context-menu" {...props} />
 }
@@ -31,4 +28,14 @@ function ContextMenuContent({ className, ...props }: ContextMenuPrimitive.Popup.
   )
 }
 
-export { ContextMenu, ContextMenuContent, ContextMenuTrigger }
+function ContextMenuItem({ className, ...props }: ContextMenuPrimitive.Item.Props) {
+  return (
+    <ContextMenuPrimitive.Item
+      data-slot="context-menu-item"
+      className={cn(menuItemClass, className)}
+      {...props}
+    />
+  )
+}
+
+export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem }

@@ -21,7 +21,6 @@ import {
   textChunks,
   textStep,
   thinkingStep,
-  usage,
 } from '../helpers.ts';
 
 /** The signatures of the thinking in a prompt or a history, in order. */
@@ -54,17 +53,8 @@ function staleThinkingError() {
 /** An Observer that answers every call with the same observations. */
 function observer() {
   return new MockLanguageModelV4({
-    doGenerate: async () => ({
-      content: [
-        {
-          type: 'text' as const,
-          text: '<observations>\n* 🔴 (10:00) User said hello\n</observations>',
-        },
-      ],
-      finishReason: {unified: 'stop' as const, raw: 'end_turn'},
-      usage,
-      warnings: [],
-    }),
+    doStream: async () =>
+      textStep('<observations>\n* 🔴 (10:00) User said hello\n</observations>'),
   });
 }
 

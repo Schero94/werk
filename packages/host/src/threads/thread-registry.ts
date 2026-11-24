@@ -5,11 +5,18 @@ import {
   estimateContextBreakdown,
   Jobs,
   MEMORY_EVENT,
+  type Middleware,
   modelView,
   requestPreamble,
   Session,
+  type SessionOptions,
 } from '@n8n-loop/core';
-import {type CoreEvent, memoryMarks, rulesForProject} from '@n8n-loop/protocol';
+import {
+  type CoreEvent,
+  memoryMarks,
+  type PermissionRule,
+  rulesForProject,
+} from '@n8n-loop/protocol';
 import type {
   ThreadContext,
   ThreadStatus,
@@ -24,6 +31,7 @@ import type {
   ThreadData,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
 import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
@@ -35,12 +43,16 @@ interface LiveThread {
   history: History;
   events: CoreEvent[];
   status: ThreadStatus;
+  /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
+  asking: Set<string>;
   /** Rebuild the session after the current turn, because its sources or settings changed. */
   stale: boolean;
   /** The version of the thread's file this copy last read or wrote. */
   version: number;
   /** How many of `events` are on disk, in the thread's file or its journal. */
   saved: number;
+  /** The size of its file when it was loaded, to keep the loaded threads within `LOADED_BYTES`. */
+  bytes: number;
   /** Where the history stops being on disk, after a checkpoint couldn't be written; the next one covers from here. */
   unsavedFrom?: number;
 }
@@ -57,6 +69,8 @@ export interface ThreadRegistryDeps {
     threadId: string,
     /** The session's own sandbox, shared with its subagents and pages so a thread has one view of its folders. */
     sandbox?: Runtime['sandbox'],
+    /** For showing them rather than running a turn: servers not connected yet aren't waited for. */
+    opts?: {noWait?: boolean},
   ): Promise<ExtraTools>;
   /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
   longTerm?: {
@@ -67,6 +81,20 @@ export interface ThreadRegistryDeps {
       candidates: readonly DurableCandidate[],
     ): void;
   };
+  /**
+   * Rules of the project's own, kept apart from the app-wide ones, e.g. a bot's: read with them, and where "always
+   * allow" saves to instead. None for an ordinary project.
+   */
+  ownRules?(projectId: string): {
+    rules(): PermissionRule[];
+    remember(rules: PermissionRule[]): void;
+  } | null;
+  /** Extra checks on the thread's tool calls, e.g. a bot's limits on its apps. */
+  middleware?(projectId: string, threadId: string): Middleware[];
+  /** Answers messages sent while the agent works at once, e.g. in a bot's chat; see `SessionOptions.quickReply`. */
+  quickReply?(threadId: string): SessionOptions['quickReply'];
+  /** How long cards wait in runs nobody watches, e.g. a bot's routine; see `SessionOptions.approvalTimeout`. */
+  approvalTimeout?(threadId: string): SessionOptions['approvalTimeout'];
   onEvent(event: CoreEvent): void;
   /** Every event with the thread it belongs to, for background watchers such as memory watch. */
   onThreadEvent?(threadId: string, event: CoreEvent): void;
@@ -84,6 +112,9 @@ export interface ThreadRegistryDeps {
 
 /** How many recently used threads stay loaded; older idle ones are dropped and reloaded from disk when needed. */
 export const KEEP_LOADED = 5;
+
+/** How much saved thread the recently used ones may add up to; a few very long threads count for many short ones. */
+export const LOADED_BYTES = 24 * 1024 * 1024;
 
 /**
  * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by
@@ -208,6 +239,8 @@ export class ThreadRegistry {
     } = this.deps.runtime(meta.projectId, threadId);
 
     t.sandbox = sandbox;
+    const own = this.deps.ownRules?.(meta.projectId) ?? null;
+    const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
     t.session = new Session({
       id: threadId,
@@ -222,7 +255,7 @@ export class ThreadRegistry {
       ),
       // Kept out of the thread's attachment list: only the tool result refers to it.
       saveImage: async ({data, mediaType}) => {
-        const saved = saveAttachment(
+        const saved = await saveAttachment(
           this.deps.store.attachmentsDir(threadId),
           {
             name: `tool-image.${mediaType.split('/')[1] ?? 'png'}`,
@@ -236,19 +269,30 @@ export class ThreadRegistry {
       },
       modelInputs: inputs,
       ...(contextWindow ? {contextWindow} : {}),
-      // An automation's run keeps the policy it was given; other threads follow the app's.
+      // A bot's conversation keeps the policy it was given; other threads follow the app's.
       policy: meta.policy ?? this.deps.settings.policy,
+      // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
+      maxSteps: this.deps.settings.maxSteps,
+      maxImages: this.deps.settings.maxImages,
+      ...(middleware?.length && {middleware}),
+      quickReply: this.deps.quickReply?.(threadId),
+      approvalTimeout: this.deps.approvalTimeout?.(threadId),
       permissions: {
-        rules: () => rulesForProject(this.deps.settings.rules, meta.projectId),
+        rules: () => [
+          ...(own?.rules() ?? []),
+          ...rulesForProject(this.deps.settings.rules, meta.projectId),
+        ],
         // A folder outside the workspace is allowed for this project, not every project.
         remember: rules =>
-          this.deps.settings.addRules(
-            rules.map(r =>
-              r.match.kind === 'external'
-                ? {...r, match: {...r.match, project: meta.projectId}}
-                : r,
-            ),
-          ),
+          own
+            ? own.remember(rules)
+            : this.deps.settings.addRules(
+                rules.map(r =>
+                  r.match.kind === 'external'
+                    ? {...r, match: {...r.match, project: meta.projectId}}
+                    : r,
+                ),
+              ),
       },
       history: [...t.history],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
@@ -292,6 +336,8 @@ export class ThreadRegistry {
           this.persist(threadId);
         }
       },
+      // An agent review: the reviewer's role, no edit tools, nobody to ask, and no memory.
+      ...(meta.reviewOf && reviewerSession),
     });
 
     return t.session;
@@ -304,7 +350,13 @@ export class ThreadRegistry {
     const t = this.get(threadId);
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
-    const extra = await this.deps.extraTools(meta.projectId, threadId);
+    const extra = await this.deps.extraTools(
+      meta.projectId,
+      threadId,
+      undefined,
+      {noWait: true},
+    );
+
     const preamble = requestPreamble(extra);
     const messages = t.session ? t.session.history : t.history;
     const usage: ThreadContext['usage'] = [];
@@ -327,7 +379,8 @@ export class ThreadRegistry {
 
     return {
       ...preamble,
-      messages: structuredClone([...messages]) as ThreadContext['messages'],
+      // Read-only from here on (sent over IPC or written to an export), so no deep copy of a long history.
+      messages: [...messages] as ThreadContext['messages'],
       usage,
       memory,
       leads: leadsOf(messages),
@@ -362,10 +415,11 @@ export class ThreadRegistry {
   retarget(
     id: string,
     mounts: Parameters<NonNullable<Runtime['sandbox']['retarget']>>[0],
+    opts?: {unrelated?: boolean},
   ): boolean {
     const t = this.live.get(id);
     if (!t?.session || !t.sandbox?.retarget) return false;
-    t.sandbox.retarget(mounts);
+    t.sandbox.retarget(mounts, opts);
 
     return true;
   }
@@ -479,10 +533,12 @@ export class ThreadRegistry {
         history: data.history,
         events: data.events,
         status: 'idle',
+        asking: new Set(),
         stale: false,
         // Loading may have recovered an interrupted turn and saved it, changing the file.
         version: Math.max(version, this.deps.store.threadVersion(id)),
         saved: data.events.length,
+        bytes: this.deps.store.threadSize(id),
       };
 
       this.live.set(id, t);
@@ -495,14 +551,17 @@ export class ThreadRegistry {
   }
 
   /**
-   * Drops the least recently used threads beyond `KEEP_LOADED`, keeping any that are busy: running or waiting, not
-   * fully saved, or still writing a memory observation. Everything they hold is on disk, so they reload as they were.
+   * Drops the least recently used threads beyond `KEEP_LOADED`, or beyond `LOADED_BYTES` together, keeping any that
+   * are busy: running or waiting, not fully saved, or still writing a memory observation. Everything they hold is on
+   * disk, so they reload as they were.
    */
   private evict(keep: string): void {
     let excess = this.live.size - KEEP_LOADED;
+    let bytes = 0;
+    for (const t of this.live.values()) bytes += t.bytes;
 
     for (const [id, t] of this.live) {
-      if (excess <= 0) break;
+      if (excess <= 0 && bytes <= LOADED_BYTES) break;
       const busy =
         id === keep ||
         t.status !== 'idle' ||
@@ -517,6 +576,7 @@ export class ThreadRegistry {
       t.session?.dispose();
       this.live.delete(id);
       excess--;
+      bytes -= t.bytes;
     }
   }
 
@@ -542,10 +602,17 @@ export class ThreadRegistry {
       return;
     }
 
+    if (event.type === 'approval.request') t.asking.add(event.requestId);
+    else if (event.type === 'approval.resolved')
+      t.asking.delete(event.requestId);
+    else if (event.type === 'turn.finished') t.asking.clear();
+
+    // Still waiting while any card is open, whatever else the turn does meanwhile (a background command's output, a
+    // parallel call finishing, a subagent working).
     const status: ThreadStatus =
       event.type === 'turn.finished'
         ? 'idle'
-        : event.type === 'approval.request'
+        : t.asking.size
           ? 'waiting'
           : 'running';
 
@@ -689,17 +756,22 @@ function leadsOf(
   messages.forEach((m, i) => {
     const {resume} = memoryMarks(m);
     if (!resume) return;
-    const next = messages.findIndex((n, j) => j > i && n.role === 'user');
+    let next = -1;
+
+    for (let j = i + 1; j < messages.length; j++)
+      if (messages[j]?.role === 'user') {
+        next = j;
+        break;
+      }
+
     const during = modelView(messages.slice(0, i + 1))[0];
     const after =
       next === -1 ? during : modelView(messages.slice(0, next + 1))[0];
 
     if (!during || !after) return;
-    leads.push(
-      structuredClone({from: resume.from, during, after}) as NonNullable<
-        ThreadContext['leads']
-      >[number],
-    );
+    leads.push({from: resume.from, during, after} as NonNullable<
+      ThreadContext['leads']
+    >[number]);
   });
 
   return leads;

@@ -1,41 +1,18 @@
-import {
-  type AppDomain,
-  type AppProposal,
-  isMcpServerRequest,
-} from '@n8n-loop/protocol';
-import {type ComponentType, createContext, useContext} from 'react';
+import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
+import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
+import {BotProposalCard} from '@/features/bots/bot-proposal-card';
 import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
 import {SettingsProposalCard} from '@/features/settings';
 import {ThreadProposalCard} from '@/features/threads/thread-proposal-card';
+import {ProjectProposalCard} from '@/features/worktrees/project-proposal-card';
 import {WorktreeProposalCard} from '@/features/worktrees/worktree-proposal-card';
 
 import type {ApprovalItem, ToolItem} from './group-items';
-import type {Answer, Item} from './transcript-reducer';
-
-/**
- * The ids of approved proposals that show their target live: only the newest one per server, so a thread that
- * turned slack off and on again shows slack once, not once per card.
- */
-export const LiveProposals = createContext<ReadonlySet<string> | null>(null);
-
-/** The newest approved proposal for each MCP server in `items`. */
-export function liveProposalIds(items: Item[]): Set<string> {
-  const newest = new Map<string, string>();
-
-  for (const item of items) {
-    if (item.kind !== 'approval' || item.status !== 'approved') continue;
-    if (item.action.kind !== 'app') continue;
-    const {proposal} = item.action;
-    if (proposal.domain !== 'mcp' || !isMcpServerRequest(proposal.request))
-      continue;
-    newest.set(proposal.request.name, item.id);
-  }
-
-  return new Set(newest.values());
-}
+import {LiveProposals} from './live-proposals';
+import type {Answer} from './transcript-reducer';
 
 /** The card for each domain's proposals. */
 const CARDS: {
@@ -47,7 +24,9 @@ const CARDS: {
   settings: SettingsProposalCard,
   memory: MemoryProposalCard,
   worktree: WorktreeProposalCard,
+  project: ProjectProposalCard,
   thread: ThreadProposalCard,
+  bot: BotProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */
@@ -76,11 +55,11 @@ export function ProposalCard({
       status={item.status}
       live={live ? live.has(item.id) : true}
       result={call && {status: call.status, summary: call.summary}}
-      onAnswer={(approved, revised) =>
+      onAnswer={(approved, revised, note) =>
         onAnswer(
           item.id,
           approved,
-          undefined,
+          note,
           revised && {kind: 'app', proposal: revised},
         )
       }

@@ -3,6 +3,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -11,7 +12,18 @@ import {
   linkChipClass,
   linkLabel,
   useChipSelection,
-} from '@/components/link-chip';
+} from '@/components/link-chips';
+import {
+  type Mention,
+  MENTION_CHIP,
+  mentionChipNode,
+  type MentionDirectory,
+  mentionOfNode,
+  MentionPicker,
+  type MentionScope,
+  useMentionDirectory,
+  useMentionResults,
+} from '@/features/mentions';
 import {cn} from '@/lib/utils';
 
 import {
@@ -20,86 +32,20 @@ import {
   readCaret,
   type Snapshot,
 } from './composer-history';
-import {matchSkills, SkillPicker} from './skill-picker';
-
-/**
- * What the message box holds: plain text runs, link chips, which stand for their full URL, and image chips, which
- * stand for an attached image by its attachment key.
- */
-export type Segment = string | {url: string} | {image: string};
-
-/** An attached image a chip in the box can point at; chips are numbered by its place in this list. */
-export interface ImageRef {
-  key: string;
-  preview?: string;
-}
-
-/** How an image chip reads in text, e.g. `[Image 2]`, from its place among the attached images. */
-export function imageLabel(images: readonly ImageRef[], key: string): string {
-  const at = images.findIndex(i => i.key === key);
-
-  return at < 0 ? '' : `[Image ${at + 1}]`;
-}
-
-/** The message as sent and stored: each link chip becomes its full URL again, each image chip its `[Image n]`. */
-export function segmentsToText(
-  segments: Segment[],
-  images: readonly ImageRef[] = [],
-): string {
-  return segments
-    .map(s => {
-      if (typeof s === 'string') return s;
-
-      return 'url' in s ? s.url : imageLabel(images, s.image);
-    })
-    .join('');
-}
-
-/** The `[Image n]` written for each image chip, read back into chips for the given image keys, in order. */
-export function imageTokensToSegments(
-  text: string,
-  keys: readonly string[],
-): Segment[] {
-  const out: Segment[] = [];
-  let at = 0;
-
-  for (const m of text.matchAll(/\[Image (\d+)\]/g)) {
-    const key = keys[Number(m[1]) - 1];
-    if (!key) continue;
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({image: key});
-    at = m.index + m[0].length;
-  }
-
-  if (at < text.length) out.push(text.slice(at));
-
-  return out;
-}
+import {
+  type ImageRef,
+  imageLabel,
+  type Segment,
+  segmentsToText,
+} from './segments';
+import {SkillPicker} from './skill-picker';
+import {matchSkills} from './skill-search';
 
 /** Clipboard type holding the copied segments, so image chips paste back as chips in the composer. */
 const SEGMENTS_MIME = 'application/x-n8n-loop-segments';
 
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;
-
-/** A URL standing on its own between spaces or line breaks, as a chip leaves it in the text. */
-const STANDALONE_URL_RE = /(?<=^|\s)https?:\/\/[^\s<>"'`]+(?=\s|$)/g;
-
-/** Saved text back into segments: each URL standing on its own becomes a chip again. */
-export function textToSegments(text: string): Segment[] {
-  const out: Segment[] = [];
-  let at = 0;
-
-  for (const m of text.matchAll(STANDALONE_URL_RE)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({url: m[0]});
-    at = m.index + m[0].length;
-  }
-
-  if (at < text.length) out.push(text.slice(at));
-
-  return out;
-}
 
 const LINK_ICON_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
@@ -156,6 +102,8 @@ function imageChipNode(key: string): HTMLElement {
 }
 
 const IMAGE_CHIP = '[data-image-key]';
+/** The chips the box draws itself, besides link chips. */
+const OWN_CHIPS = `${IMAGE_CHIP}, ${MENTION_CHIP}`;
 const NO_IMAGES: readonly ImageRef[] = [];
 
 /**
@@ -241,14 +189,15 @@ function dropImages(
   return out.filter(s => s !== '');
 }
 
-function segmentNode(s: Segment): Node {
+function segmentNode(s: Segment, dir: MentionDirectory): Node {
   if (typeof s === 'string') return document.createTextNode(s);
+  if ('mention' in s) return mentionChipNode(s.mention, dir);
 
   return 'url' in s ? chipNode(s.url) : imageChipNode(s.image);
 }
 
-function render(el: HTMLElement, segments: Segment[]) {
-  el.replaceChildren(...segments.map(segmentNode));
+function render(el: HTMLElement, segments: Segment[], dir: MentionDirectory) {
+  el.replaceChildren(...segments.map(s => segmentNode(s, dir)));
 }
 
 /** Reads the box back into segments; line breaks the browser added as elements become newlines. */
@@ -266,7 +215,10 @@ function read(el: HTMLElement): Segment[] {
     node.childNodes.forEach(child => {
       if (child.nodeType === Node.TEXT_NODE) push(child.textContent ?? '');
       else if (child instanceof HTMLElement) {
-        if (child.dataset.url) push({url: child.dataset.url});
+        const mention = mentionOfNode(child);
+
+        if (mention) push({mention});
+        else if (child.dataset.url) push({url: child.dataset.url});
         else if (child.dataset.imageKey) push({image: child.dataset.imageKey});
         else if (child.tagName === 'BR') push('\n');
         else {
@@ -323,7 +275,7 @@ function insertAtCaret(el: HTMLElement, nodes: Node[]) {
 function wholeChips(el: HTMLElement, range: Range) {
   const chipOf = (n: Node) => {
     const chip = (n instanceof HTMLElement ? n : n.parentElement)?.closest(
-      `[data-url], ${IMAGE_CHIP}`,
+      `[data-url], ${OWN_CHIPS}`,
     );
 
     return chip && chip !== el && el.contains(chip) ? chip : null;
@@ -372,7 +324,7 @@ function selectedSegments(root: HTMLElement): Segment[] | null {
   const common = range.commonAncestorContainer;
   const inside = (
     common instanceof HTMLElement ? common : common.parentElement
-  )?.closest<HTMLElement>(`[data-url], ${IMAGE_CHIP}`);
+  )?.closest<HTMLElement>(`[data-url], ${OWN_CHIPS}`);
 
   const holder = document.createElement('div');
   holder.append(
@@ -382,23 +334,33 @@ function selectedSegments(root: HTMLElement): Segment[] | null {
   return read(holder);
 }
 
-/** A `/` at the start of a word, typed up to the caret: the skills search. */
+/** A `/` or `@` at the start of a word, typed up to the caret: the skills search, or the mentions search. */
 interface Slash {
-  /** Covers the `/` and the query, so a pick replaces both. */
+  /** `/` for skills, `@` for mentions. */
+  char: '/' | '@';
+  /** Covers the `/` or `@` and the query, so a pick replaces both. */
   range: Range;
   query: string;
-  /** Where the `/` is, so Esc keeps the picker shut for that one. */
+  /** Where the `/` or `@` is, so Esc keeps the picker shut for that one. */
   node: Node;
   offset: number;
 }
 
-/** The `/word` right before a collapsed caret, if it starts a word. */
-function slashBeforeCaret(el: HTMLElement): Slash | null {
+/**
+ * The `/word` or `@word` right before a collapsed caret, if it starts a word. A mention's query may hold `/` and `.`,
+ * so a path can be typed after the `@`.
+ */
+function slashBeforeCaret(
+  el: HTMLElement,
+  chars: {slash: boolean; at: boolean},
+): Slash | null {
   const sel = window.getSelection();
   if (!sel?.rangeCount || !sel.isCollapsed) return null;
   const {startContainer: node, startOffset: end} = sel.getRangeAt(0);
   if (node.nodeType !== Node.TEXT_NODE || !el.contains(node)) return null;
-  const m = /(?:^|\s)\/([^\s/]*)$/.exec((node.textContent ?? '').slice(0, end));
+  const before = (node.textContent ?? '').slice(0, end);
+  const at = chars.at ? /(?:^|\s)@([^\s@]*)$/.exec(before) : null;
+  const m = at ?? (chars.slash ? /(?:^|\s)\/([^\s/]*)$/.exec(before) : null);
 
   if (!m) return null;
   const query = m[1] ?? '';
@@ -407,7 +369,7 @@ function slashBeforeCaret(el: HTMLElement): Slash | null {
   range.setStart(node, offset);
   range.setEnd(node, end);
 
-  return {range, query, node, offset};
+  return {char: at ? '@' : '/', range, query, node, offset};
 }
 
 export interface ComposerInputHandle {
@@ -417,6 +379,16 @@ export interface ComposerInputHandle {
   /** Puts a chip for each image where the caret is, or at the end when the box isn't being typed in. */
   insertImages(keys: string[]): void;
 }
+
+const BTW_COMMAND: SkillInfo = {
+  name: 'btw',
+  description:
+    'Ask a quick side question about this conversation without interrupting the agent or saving to the transcript.',
+  preview: '',
+  scope: 'app',
+  file: '',
+  location: '',
+};
 
 /**
  * The composer's text box. Rich enough to hold link chips among the text; the DOM is the source of truth while
@@ -435,10 +407,14 @@ export const ComposerInput = forwardRef<
     onPasteFiles: (files: FileList) => void;
     /** What a screen reader calls the box. */
     label?: string;
-    /** Taller boxes for longer writing, e.g. an automation's instructions. */
+    /** Taller boxes for longer writing, e.g. a bot's job. */
     minLines?: 2 | 4;
     /** Offered in a picker when `/` is typed at the start of a word. */
     skills?: SkillInfo[];
+    /** Whether `/btw` is offered in the `/` picker. */
+    allowBtw?: boolean;
+    /** Where the message is written, which decides what `@` offers; without it, `@` is plain text. */
+    mentions?: MentionScope;
     /** The attached images, which image chips point at; a chip whose image goes is taken out. */
     images?: readonly ImageRef[];
   }
@@ -452,6 +428,8 @@ export const ComposerInput = forwardRef<
     onSubmit,
     onPasteFiles,
     skills,
+    allowBtw = false,
+    mentions,
     images = NO_IMAGES,
     label = 'Message',
     minLines = 2,
@@ -460,7 +438,10 @@ export const ComposerInput = forwardRef<
 ) {
   const el = useRef<HTMLDivElement>(null);
   const changed = useRef(onChange);
-  useChipSelection(el, IMAGE_CHIP);
+  useChipSelection(el, OWN_CHIPS);
+  const directory = useMentionDirectory();
+  const dir = useRef(directory);
+  dir.current = directory;
   changed.current = onChange;
   const imagesRef = useRef(images);
   imagesRef.current = images;
@@ -477,13 +458,35 @@ export const ComposerInput = forwardRef<
   const [active, setActive] = useState(0);
   /** The `/` the picker was closed for with Esc or a click away; it stays shut until another `/`. */
   const dismissed = useRef<{node: Node; offset: number} | null>(null);
-  const matches = slash && skills ? matchSkills(skills, slash.query) : [];
-  const at = Math.max(0, Math.min(active, matches.length - 1));
+  const slashItems = useMemo(() => {
+    const base = skills ?? [];
+    if (!allowBtw) return base;
+    if (base.some(s => s.name === 'btw')) return base;
+
+    return [BTW_COMMAND, ...base];
+  }, [skills, allowBtw]);
+
+  const matches =
+    slash?.char === '/' && slashItems.length > 0
+      ? matchSkills(slashItems, slash.query)
+      : [];
+
+  const mentioned = useMentionResults(
+    mentions,
+    slash?.char === '@' ? slash.query : null,
+  );
+
+  const mentionRows = mentioned.sections.flatMap(s => s.rows);
+  const count = slash?.char === '@' ? mentionRows.length : matches.length;
+  const at = Math.max(0, Math.min(active, count - 1));
 
   /** Opens, updates or closes the picker from the text before the caret. */
   const detect = () => {
     const node = el.current;
-    const found = node && skills?.length ? slashBeforeCaret(node) : null;
+    const chars = {slash: slashItems.length > 0, at: Boolean(mentions)};
+    const found =
+      node && (chars.slash || chars.at) ? slashBeforeCaret(node, chars) : null;
+
     const shut =
       found &&
       dismissed.current?.node === found.node &&
@@ -491,7 +494,8 @@ export const ComposerInput = forwardRef<
 
     const next = found && !shut ? found : null;
     setSlash(prev => {
-      if (next?.query !== prev?.query) setActive(0);
+      if (next?.query !== prev?.query || next?.char !== prev?.char)
+        setActive(0);
 
       return next;
     });
@@ -583,7 +587,7 @@ export const ComposerInput = forwardRef<
     if (!node || !step) return;
     node.focus();
     keepUndoRedoEnabled(node);
-    render(node, step.segments);
+    render(node, step.segments, dir.current);
     refreshImageChips(node, imagesRef.current);
     placeCaret(node, step.caret);
     changed.current(read(node));
@@ -605,6 +609,34 @@ export const ComposerInput = forwardRef<
     document.execCommand('insertText', false, `/${skill.name} `);
   };
 
+  /** Replaces the typed `@query` with the mention's chip and a space after it. */
+  const pickMention = (mention: Mention) => {
+    const node = el.current;
+    if (!slash || !node) return;
+    setSlash(null);
+    node.focus();
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(slash.range);
+    insertAtCaret(node, [
+      mentionChipNode(mention, dir.current),
+      document.createTextNode(' '),
+    ]);
+
+    sync('insertMention');
+  };
+
+  /** Picks the highlighted row of whichever list is open. */
+  const pickAt = (i: number) => {
+    if (slash?.char === '@') {
+      const row = mentionRows[i];
+      if (row) pickMention(row.mention);
+    } else {
+      const skill = matches[i];
+      if (skill) pick(skill);
+    }
+  };
+
   const dismiss = () => {
     if (slash) dismissed.current = {node: slash.node, offset: slash.offset};
     setSlash(null);
@@ -613,7 +645,7 @@ export const ComposerInput = forwardRef<
   useImperativeHandle(ref, () => ({
     set(segments) {
       if (!el.current) return;
-      render(el.current, segments);
+      render(el.current, segments, dir.current);
       const now = read(el.current);
       // Something else filled the box, e.g. it was cleared after sending: undo starts over from here.
       history.reset({segments: now, caret: null});
@@ -641,7 +673,7 @@ export const ComposerInput = forwardRef<
     const node = el.current;
 
     if (node) {
-      render(node, initial);
+      render(node, initial, dir.current);
 
       if (refreshImageChips(node, imagesRef.current)) {
         const now = read(node);
@@ -745,7 +777,7 @@ export const ComposerInput = forwardRef<
       'image' in s &&
       !imagesRef.current.some(i => i.key === s.image)
         ? document.createTextNode('label' in s ? s.label : '')
-        : segmentNode(s),
+        : segmentNode(s, dir.current),
     );
 
     insertAtCaret(node, nodes);
@@ -757,11 +789,22 @@ export const ComposerInput = forwardRef<
 
   return (
     <>
-      {skills && slash && (
+      {mentions && slash?.char === '@' && (
+        <MentionPicker
+          anchor={el.current?.parentElement ?? null}
+          sections={mentioned.sections}
+          searching={mentioned.searching}
+          active={at}
+          onActive={setActive}
+          onPick={pickMention}
+          onDismiss={dismiss}
+        />
+      )}
+      {slashItems.length > 0 && slash?.char === '/' && (
         <SkillPicker
           // The composer box, so the picker lines up with its left edge.
           anchor={el.current?.parentElement ?? null}
-          skills={skills}
+          skills={slashItems}
           matches={matches}
           active={at}
           onActive={setActive}
@@ -873,22 +916,17 @@ export const ComposerInput = forwardRef<
           if (/^(Arrow|Home|End|Page)/.test(e.key)) history.breakRun();
 
           if (slash) {
-            if (
-              (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
-              matches.length
-            ) {
+            if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && count) {
               e.preventDefault();
               const step = e.key === 'ArrowDown' ? 1 : -1;
-              setActive((at + step + matches.length) % matches.length);
+              setActive((at + step + count) % count);
 
               return;
             }
 
-            const selected = matches[at];
-
-            if ((e.key === 'Enter' || e.key === 'Tab') && selected) {
+            if ((e.key === 'Enter' || e.key === 'Tab') && count) {
               e.preventDefault();
-              pick(selected);
+              pickAt(at);
 
               return;
             }

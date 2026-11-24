@@ -1,38 +1,38 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
+import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
+  QueuedMessage,
   SessionInfo,
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import type {ComponentProps, ReactNode} from 'react';
+import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
-import {
-  HubPages,
-  type HubView,
-  StartedBy,
-  type useAutomations,
-} from '@/features/automations';
-import {browserTitle} from '@/features/browser/browser-view';
+import {BotHeader, BotHello} from '@/features/bots/bot-hello';
+import {botLook} from '@/features/bots/bot-look';
+import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
+import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
+import {commentsMessage} from '@/features/comments';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
 import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
+import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
 import {ProjectPage, type ProjectTabId} from '@/features/projects';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
-import {NewArtifactPage} from '@/features/tabs';
+import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
+import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
+import {ThreadsContext} from '@/features/threads/threads-context';
 import type {Answer} from '@/features/transcript';
-import {
-  KeyErrorCard,
-  KeyFixContext,
-  type KeyFix,
-} from '@/features/transcript/key-error-card';
+import {KeyErrorCard} from '@/features/transcript/key-error-card';
+import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {host} from '@/lib/host';
@@ -81,10 +81,14 @@ type Send = (
   text: string,
   files: [],
   intent?: MessageIntent,
+  /** The thread it's for, when another may have been opened since it was asked for. */
+  threadId?: string | null,
 ) => Promise<unknown>;
 
 interface Props {
   kind: MainPageKind;
+  /** The element the page scrolls in, shared by every kind. */
+  scroller: HTMLElement | null;
   workspace: Workspace;
   settings: AppSettings;
   setSettings(settings: AppSettings): void;
@@ -101,7 +105,9 @@ interface Props {
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
   usage: ReturnType<typeof useUsage>;
-  automations: ReturnType<typeof useAutomations>;
+  bots: BotsView | null;
+  /** Messages the open thread's running turn hasn't taken yet. */
+  queued: QueuedMessage[];
   hub: HubView | null;
   mcpIcons: Record<string, string>;
   place: ReturnType<typeof usePlace>;
@@ -129,8 +135,11 @@ interface Props {
   fork(turns: number): Promise<unknown>;
   nav: {
     openHub(hub: HubView): void;
-    openRunThread(id: string): void;
-    openMemory(): void;
+    /** Leaves a Bots page for a bot's conversation, never the one `gone` names (just deleted). */
+    leaveBotPage(gone?: string): void;
+    /** Opens a thread from a page over the thread view, e.g. Bots. */
+    openThread(id: string): void;
+    openBot(bot: Bot): void;
     openSettings(tab?: SettingsTabId): void;
     openProject(project: Project | null): void;
     closeProject(): void;
@@ -138,11 +147,13 @@ interface Props {
     uncover(kind: Cover['kind']): void;
     openPage(page: ThreadPage): void;
     closePage(kind: ThreadPage['kind']): void;
+    /** Starts a new thread where the open one works; absent without a project. */
+    newThread?: () => void;
     showFiles(): void;
     /** Brings a tab to the front without making it the one Ctrl+` returns to. */
     showTab(id: string): void;
-    /** An agent commit was asked for from the review page. */
-    onAgentCommitAsked(): void;
+    /** An agent commit was asked for from the review page, in this thread. */
+    onAgentCommitAsked(threadId: string): void;
   };
 }
 
@@ -150,6 +161,14 @@ interface Props {
 export function MainPage(props: Props): ReactNode {
   const {kind, workspace, settings, setSettings, session, nav, project} = props;
   const error = session.error;
+  const {scroller} = props;
+
+  // Every kind scrolls in the same element, so a page opened over the transcript would start wherever the transcript
+  // was scrolled to. Each page, and the same page in another thread, starts at its top; the transcript puts itself
+  // at its end.
+  useLayoutEffect(() => {
+    if (scroller && kind !== 'transcript') scroller.scrollTop = 0;
+  }, [scroller, kind, session.threadId]);
 
   const save = async (update: Parameters<typeof host.updateSettings>[0]) => {
     setSettings(await host.updateSettings(update));
@@ -205,6 +224,7 @@ export function MainPage(props: Props): ReactNode {
           entries={props.usage.entries}
           error={props.usage.error}
           workspace={workspace}
+          bots={props.bots?.bots ?? []}
           onOpenThread={id => {
             nav.uncover('usage');
             void host.openThread(id);
@@ -218,13 +238,10 @@ export function MainPage(props: Props): ReactNode {
           <McpIconsContext.Provider value={props.mcpIcons}>
             <HubPages
               hub={props.hub}
-              onHub={nav.openHub}
-              view={props.automations}
-              workspace={workspace}
-              settings={settings}
-              memory={props.memory}
-              onOpenThread={nav.openRunThread}
-              onOpenMemory={nav.openMemory}
+              onLeave={nav.leaveBotPage}
+              bots={props.bots}
+              threads={workspace.threads}
+              onOpenBot={nav.openBot}
             />
           </McpIconsContext.Provider>
         )
@@ -258,14 +275,26 @@ export function MainPage(props: Props): ReactNode {
           onMode={review.onMode}
           running={props.running}
           git={review.git}
+          onCommitted={() => nav.closePage('changes')}
           onAskAgent={({text, intent}) => {
-            void props.send(text, [], intent);
-            if (intent.kind === 'commit') nav.onAgentCommitAsked();
+            // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+            const threadId = props.session.threadId;
+            void props.send(text, [], intent, threadId);
+            if (intent.kind === 'commit' && threadId)
+              nav.onAgentCommitAsked(threadId);
             nav.closePage('changes');
           }}
           onSend={summary => {
-            void props.send(formatReview(review.state.comments, summary), []);
-            review.state.clearComments();
+            // Everything pending goes as one message: the diff comments and the thread's quotes, the summary as the
+            // note. A summary alone is still a plain review.
+            const s = review.state;
+            const pending = s.comments.length + s.quotes.length > 0;
+            void props.send(
+              pending ? commentsMessage(s, summary) : formatReview([], summary),
+              [],
+            );
+
+            s.clearAll();
             nav.closePage('changes');
           }}
         />
@@ -299,9 +328,13 @@ export function MainPage(props: Props): ReactNode {
           project={editingProject ?? undefined}
           threads={
             editingProject
-              ? // Automation runs aren't project threads until forked; they live in the Inbox.
+              ? // Runs of the old automations are listed with the bot that took each over.
                 workspace.threads.filter(
-                  t => t.projectId === editingProject.id && !t.automationId,
+                  t =>
+                    t.projectId === editingProject.id &&
+                    !t.automationId &&
+                    !t.reviewOf &&
+                    !t.privateTo,
                 )
               : []
           }
@@ -351,6 +384,23 @@ export function MainPage(props: Props): ReactNode {
 
     case 'new-thread': {
       if (!project) return null;
+      const {worktreeId, placement} = props.place;
+      const bot = props.bots?.bots.find(b => b.projectId === project.id);
+
+      // A bot's place has its one conversation, so an empty one greets you as the bot instead of offering projects.
+      if (bot)
+        return (
+          <BotHello
+            bot={bot}
+            composer={props.composer}
+            onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
+            onRunRoutine={r =>
+              void host
+                .runBotRoutine(bot.id, r.id)
+                .catch((err: unknown) => console.error(err))
+            }
+          />
+        );
 
       return (
         <McpIconsContext.Provider value={props.mcpIcons}>
@@ -361,8 +411,23 @@ export function MainPage(props: Props): ReactNode {
               if (id !== project.id) void host.newThread(id);
             }}
             onNewProject={() => nav.openProject(null)}
+            worktreeId={worktreeId}
+            placement={placement}
+            onPlace={id =>
+              void host.newThread(project.id, id ?? undefined, placement)
+            }
+            onNewWorktree={
+              canNewWorktree(project.id)
+                ? () => requestNewWorktree(project.id)
+                : undefined
+            }
             composer={props.composer}
-            threads={workspace.threads}
+            // Only the place the new thread starts in: its worktree, or the main checkout here or in the cloud.
+            threads={workspace.threads.filter(t =>
+              worktreeId
+                ? t.worktreeId === worktreeId
+                : !t.worktreeId && (t.placement ?? 'local') === placement,
+            )}
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
@@ -385,8 +450,28 @@ function NewArtifact({
   nav,
 }: Props) {
   const threadId = session.threadId ?? null;
-  const {artifactTabs, fileTabs, commandTabs, browserTabs} = tabs;
+  const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
   const showTab = nav.showTab;
+
+  // Every tab open in the thread, as the tab strip lists them; artifacts are listed below, open or not.
+  const open = new Map<string, OpenTabChoice>();
+  for (const t of browserTabs.tabs)
+    open.set(t.id, {id: t.id, title: browserTitle(t), kind: 'browser'});
+  for (const t of fileTabs.tabs)
+    open.set(t.id, {
+      id: t.id,
+      title: t.title,
+      kind: t.pick ? 'explorer' : 'file',
+    });
+  for (const t of commandTabs.tabs)
+    open.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+  for (const t of toolTabs)
+    open.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+  const openTabs = tabs.order.flatMap(id => {
+    const t = open.get(id);
+
+    return t ? [t] : [];
+  });
 
   // Leaves the page for what it opened.
   const leaving =
@@ -398,24 +483,9 @@ function NewArtifact({
 
   return (
     <NewArtifactPage
-      openTabs={[
-        ...browserTabs.tabs.map(t => ({
-          id: t.id,
-          title: browserTitle(t),
-          kind: 'browser' as const,
-        })),
-        ...fileTabs.tabs.map(t => ({
-          id: t.id,
-          title: t.title,
-          kind: 'file' as const,
-        })),
-        ...commandTabs.tabs.map(t => ({
-          id: t.id,
-          title: t.title,
-          kind: 'command' as const,
-        })),
-      ]}
+      openTabs={openTabs}
       onOpenTab={leaving((id: string) => showTab(id))}
+      onNewThread={nav.newThread && leaving(nav.newThread)}
       folders={
         project?.sources.filter(a => a.kind === 'folder').map(a => a.name) ?? []
       }
@@ -445,9 +515,14 @@ function NewArtifact({
             )
           : undefined
       }
+      // Files open on a new thread's page too, and go with the thread when it starts.
       onOpenExplorer={
-        threadId && place.placement !== 'cloud'
-          ? leaving(() => nav.showFiles())
+        place.placement !== 'cloud'
+          ? leaving(() => {
+              // A tab that says to pick a file opens in front; the file picked takes its place.
+              showTab(fileTabs.openPicker());
+              nav.showFiles();
+            })
           : undefined
       }
       onOpenArtifact={leaving((group: string) => {
@@ -464,7 +539,6 @@ function Transcript({
   thread,
   workspace,
   settings,
-  automations,
   transcriptStore,
   threadContext,
   keyFix,
@@ -473,59 +547,84 @@ function Transcript({
   fork,
   mcpIcons,
   nav,
+  bots,
+  queued,
 }: Props) {
+  const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
+
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <LiveTranscriptView
-        store={transcriptStore}
-        threadId={session.threadId}
-        pricing={session.pricing}
-        onShowCost={turnsAfter => {
-          threadContext.selectFromEnd(turnsAfter);
-          nav.openPage({kind: 'context'});
-        }}
-        onFork={session.threadId ? turns => void fork(turns) : undefined}
-        onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
-        onContinue={() =>
-          void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
-        }
-        onRetry={() =>
-          void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
-        }
-        onCondense={() =>
-          void send(CONDENSE_MESSAGE, [], {
-            kind: 'resume',
-            after: 'context-full',
-          })
-        }
-        keyFix={keyFix}
-        onEditWorkingWords={() => nav.openSettings('editor')}
-        onAnswer={answer}
-        header={
-          session.threadId && thread?.automationId ? (
-            <StartedBy
-              threadId={session.threadId}
-              automationId={thread.automationId}
-              view={automations}
-              onOpen={id => nav.openHub({page: 'automation', id})}
-            />
-          ) : session.threadId && thread?.startedBy ? (
-            <StartedByThread
-              parentId={thread.startedBy}
-              threads={workspace.threads}
-              onOpen={id => void host.openThread(id)}
-            />
-          ) : session.threadId && thread?.imported ? (
-            <ImportedBanner
-              key={session.threadId}
-              threadId={session.threadId}
-              imported={thread.imported}
-              settings={settings}
-              modelId={session.modelId}
-            />
-          ) : undefined
-        }
-      />
+      <ThreadsContext.Provider value={workspace.threads}>
+        <LiveTranscriptView
+          store={transcriptStore}
+          threadId={session.threadId}
+          pricing={session.pricing}
+          onShowCost={turnsAfter => {
+            threadContext.selectFromEnd(turnsAfter);
+            nav.openPage({kind: 'context'});
+          }}
+          // A bot keeps one conversation, so it can't be forked into a second.
+          onFork={
+            session.threadId && !bot ? turns => void fork(turns) : undefined
+          }
+          onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
+          onContinue={() =>
+            void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
+          }
+          onRetry={() =>
+            void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
+          }
+          onCondense={() =>
+            void send(CONDENSE_MESSAGE, [], {
+              kind: 'resume',
+              after: 'context-full',
+            })
+          }
+          onRetryMemory={
+            session.threadId
+              ? () => void host.send({type: 'memory.retry'})
+              : undefined
+          }
+          keyFix={keyFix}
+          onEditWorkingWords={() => nav.openSettings('editor')}
+          onAnswer={answer}
+          bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
+          pinned={
+            bot && (
+              <BotHeader
+                bot={bot}
+                onSettings={() => nav.openHub({page: 'bot', id: bot.id})}
+                onRunRoutine={r => runRoutineNow(bot, r)}
+                busyReason={routineBusyReason(bot, thread)}
+              />
+            )
+          }
+          header={
+            bot ? undefined : session.threadId && thread?.reviewOf ? (
+              <StartedByThread
+                parentId={thread.reviewOf}
+                threads={workspace.threads}
+                verb="Review of"
+                onOpen={id => void host.openThread(id)}
+              />
+            ) : session.threadId && thread?.startedBy ? (
+              <StartedByThread
+                parentId={thread.startedBy}
+                threads={workspace.threads}
+                onOpen={id => void host.openThread(id)}
+              />
+            ) : session.threadId && thread?.imported ? (
+              <ImportedBanner
+                key={session.threadId}
+                threadId={session.threadId}
+                imported={thread.imported}
+                settings={settings}
+                modelId={session.modelId}
+              />
+            ) : undefined
+          }
+        />
+      </ThreadsContext.Provider>
     </McpIconsContext.Provider>
   );
 }

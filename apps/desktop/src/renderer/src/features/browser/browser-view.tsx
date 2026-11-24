@@ -1,33 +1,24 @@
 import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {cn} from 'cn';
-import {ArrowLeftIcon, ArrowRightIcon, RotateCwIcon, XIcon} from 'lucide-react';
 import {
-  useCallback,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ExternalLinkIcon,
+  RotateCwIcon,
+  XIcon,
+} from 'lucide-react';
+import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react';
 
-import {ArtifactIcon, IconButton, KindTag} from '@/features/artifacts/parts';
+import {IconButton} from '@/features/artifacts/parts';
 import {local as localApi} from '@/lib/host';
 
-export const isBrowserTabId = (id: string): boolean =>
-  id.startsWith('browser:');
-
-/** What a browser tab is called in the path and its header. */
-export const browserTitle = (t: BrowserTab): string =>
-  t.title || hostOf(t.url) || 'New browser';
-
-const hostOf = (url: string) => {
-  try {
-    return url ? new URL(url).host : '';
-  } catch {
-    return '';
-  }
-};
+import {browserTitle} from './browser-tabs';
 
 const POPUPS =
   '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [role="menu"], [role="listbox"]';
@@ -50,82 +41,6 @@ const popupOverlaps = (area: DOMRect): boolean => {
 };
 
 /**
- * The browser tabs open in a thread. Main keeps every thread's tabs, like artifact tabs are kept while the app runs;
- * `onReveal` runs when the agent opens a page in the current thread, with the tab to bring to the front.
- */
-export function useBrowserTabs(
-  threadId: string | null,
-  onReveal: (id: string) => void,
-  /** The user clicked, typed or scrolled in a page of the current thread themselves. */
-  onTouched?: () => void,
-) {
-  const [all, setAll] = useState<readonly BrowserTab[]>([]);
-  const reveal = useRef(onReveal);
-  reveal.current = onReveal;
-  const touched = useRef(onTouched);
-  touched.current = onTouched;
-  const thread = useRef(threadId);
-  thread.current = threadId;
-
-  useEffect(() => {
-    const local = localApi();
-    if (!local) return;
-    let live = true;
-    const off = local.onBrowserChanged(
-      ({tab, closed, reveal: show, touched: byUser}) => {
-        setAll(prev => {
-          const rest = prev.filter(t => t.id !== tab.id);
-          if (closed) return rest;
-          const at = prev.findIndex(t => t.id === tab.id);
-
-          return at < 0
-            ? [...prev, tab]
-            : [...rest.slice(0, at), tab, ...rest.slice(at)];
-        });
-
-        if (show && !closed && tab.threadId === thread.current)
-          reveal.current(tab.id);
-        if (byUser && tab.threadId === thread.current) touched.current?.();
-      },
-    );
-
-    local
-      .browserTabs()
-      .then(tabs => live && setAll(tabs))
-      .catch(() => undefined);
-
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
-
-  const tabs = useMemo(
-    () => (threadId ? all.filter(t => t.threadId === threadId) : []),
-    [all, threadId],
-  );
-
-  /** Opens an empty browser tab in the thread; resolves to its id. */
-  const open = useCallback(async (): Promise<string | null> => {
-    const local = localApi();
-    if (!local || !threadId) return null;
-    const tab = await local.browserOpen(threadId);
-    setAll(prev => (prev.some(t => t.id === tab.id) ? prev : [...prev, tab]));
-
-    return tab.id;
-  }, [threadId]);
-
-  const close = useCallback((id: string) => {
-    setAll(prev => prev.filter(t => t.id !== id));
-    void localApi()
-      ?.browserClose(id)
-      .catch((err: unknown) => console.error(err));
-  }, []);
-
-  return {tabs, open, close};
-}
-
-/**
  * A browser tab, laid out like every artifact: the header names it, and the page sits in the same framed area. The
  * page is a native view over the window, so its slot reports where it sits whenever it moves, and nothing while the
  * tab is hidden.
@@ -135,7 +50,6 @@ export function BrowserView({
   active,
   aside,
   onBack,
-  onClose,
 }: {
   tab: BrowserTab;
   active: boolean;
@@ -143,7 +57,6 @@ export function BrowserView({
   aside?: ReactNode;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
-  onClose: () => void;
 }) {
   const local = localApi();
   const root = useRef<HTMLDivElement>(null);
@@ -238,12 +151,8 @@ export function BrowserView({
       }}
       className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
     >
+      {/* The tab names the page and closes it; this bar moves around in it. */}
       <div className="flex items-center gap-3 px-4 py-2">
-        <ArtifactIcon kind="browser" className="text-muted-ink" />
-        <span className="min-w-0 max-w-[30%] shrink-0 truncate type-small font-medium text-ink">
-          {browserTitle(tab)}
-        </span>
-        <KindTag kind="browser" />
         <form
           className="flex min-w-0 flex-1 items-center gap-1"
           onSubmit={e => {
@@ -297,9 +206,16 @@ export function BrowserView({
             }}
           />
         </form>
-        <IconButton label="Close tab" onClick={onClose} className="size-7">
-          <XIcon size={15} />
-        </IconButton>
+        {/^https?:\/\//.test(tab.url) && (
+          // The window's open handler sends http(s) links to the system browser.
+          <IconButton
+            label="Open in your browser"
+            onClick={() => window.open(tab.url, '_blank')}
+            className="size-7"
+          >
+            <ExternalLinkIcon size={14} />
+          </IconButton>
+        )}
       </div>
 
       {/* The same frame as an artifact's page. */}

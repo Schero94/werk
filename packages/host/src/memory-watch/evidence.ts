@@ -1,11 +1,10 @@
 import {randomUUID} from 'node:crypto';
-import {mkdirSync} from 'node:fs';
-import {join} from 'node:path';
 
 import {z} from 'zod';
 
-import {writeFileAtomic} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 import {WATCH_LIMITS} from './limits';
 import {normalize, overlap} from './text';
 import type {WatchCandidate} from './types';
@@ -116,22 +115,17 @@ export function strengthOf(
 }
 
 export class Evidence {
-  private readonly file: string;
+  private readonly doc: JsonDoc<State>;
   private state: State;
 
   constructor(
-    dataDir: string,
+    /** The data folder, or the storage to keep the evidence in. */
+    where: string | DocumentStorage,
     private readonly now: () => number,
   ) {
-    const dir = join(dataDir, 'memory');
-    mkdirSync(dir, {recursive: true});
-    this.file = join(dir, 'evidence.json');
-    this.state = this.load();
-  }
-
-  private load(): State {
-    return readJsonFile<State>(
-      this.file,
+    this.doc = new JsonDoc<State>(
+      documentStorage(where).documents,
+      'memory/evidence.json',
       () => ({version: 1, signals: [], entries: {}}),
       {
         parse: raw => State.parse(raw),
@@ -143,6 +137,8 @@ export class Evidence {
           ),
       },
     );
+
+    this.state = this.doc.read();
   }
 
   private save(): void {
@@ -158,7 +154,7 @@ export class Evidence {
       .sort((a, b) => a.lastAt - b.lastAt)
       .slice(-WATCH_LIMITS.keepSignals);
 
-    writeFileAtomic(this.file, JSON.stringify(this.state));
+    this.doc.write(this.state);
   }
 
   /** Signals a candidate could be another sighting of: the same kind of memory, for the same project or system. */

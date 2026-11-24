@@ -1,14 +1,8 @@
-import {mkdirSync, renameSync} from 'node:fs';
-import {join} from 'node:path';
-
 import {z} from 'zod';
 
-import {
-  appendLineDurable,
-  readLines,
-  writeFileAtomic,
-} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 import {WATCH_LIMITS} from './limits';
 import {normalize} from './text';
 import type {LedgerView, WatchDecision, WatchSource} from './types';
@@ -82,21 +76,36 @@ const empty = (day: string): State => ({
   usage: {inputTokens: 0, outputTokens: 0, calls: 0},
 });
 
+/** The watch's state, and its log of decisions. */
+const WATCH = 'memory/watch.json';
+const AUDIT = 'memory/watch-audit.jsonl';
+
 export class Ledger implements LedgerView {
-  private readonly stateFile: string;
-  private readonly auditFile: string;
+  private readonly store: DocumentStorage;
+  private readonly doc: JsonDoc<State>;
   private state: State;
   private auditLines: number;
 
   constructor(
-    dataDir: string,
+    /** The data folder, or the storage to keep the watch's state in. */
+    where: string | DocumentStorage,
     private readonly now: () => number,
   ) {
-    const dir = join(dataDir, 'memory');
-    mkdirSync(dir, {recursive: true});
-    this.stateFile = join(dir, 'watch.json');
-    this.auditFile = join(dir, 'watch-audit.jsonl');
-    this.state = this.load();
+    this.store = documentStorage(where);
+    this.doc = new JsonDoc<State>(
+      this.store.documents,
+      WATCH,
+      () => empty(this.today()),
+      {
+        parse: raw => State.parse(raw),
+        onError: error => {
+          console.warn('[memory-watch] state unreadable, set aside:', error);
+          this.store.documents.setAside(WATCH, String(error));
+        },
+      },
+    );
+
+    this.state = this.doc.read();
     this.auditLines = this.compactAudit();
   }
 
@@ -108,40 +117,21 @@ export class Ledger implements LedgerView {
    * The saved state. A file that doesn't validate is set aside rather than overwritten, so what it held (rejections
    * above all) can be recovered by hand, and the watch starts from a clean state instead of guessing.
    */
-  private load(): State {
-    return readJsonFile<State>(this.stateFile, () => empty(this.today()), {
-      parse: raw => State.parse(raw),
-      onError: error => {
-        const aside = `${this.stateFile}.invalid-${this.now()}`;
-        console.warn(
-          `[memory-watch] state unreadable, moved to ${aside}:`,
-          error,
-        );
-
-        try {
-          renameSync(this.stateFile, aside);
-        } catch {}
-      },
-    });
-  }
 
   private save(): void {
     this.state.tombstones = this.state.tombstones.slice(
       -WATCH_LIMITS.keepTombstones,
     );
 
-    writeFileAtomic(this.stateFile, JSON.stringify(this.state));
+    this.doc.write(this.state);
   }
 
   /** Keeps the audit log to its last `keepDecisions` lines; returns how many it holds. */
   private compactAudit(): number {
-    const lines = readLines<WatchDecision>(this.auditFile);
+    const lines = this.store.logs.read<WatchDecision>(AUDIT);
     if (lines.length <= WATCH_LIMITS.keepDecisions * 2) return lines.length;
     const kept = lines.slice(-WATCH_LIMITS.keepDecisions);
-    writeFileAtomic(
-      this.auditFile,
-      kept.map(l => JSON.stringify(l)).join('\n') + '\n',
-    );
+    this.store.logs.replace(AUDIT, kept);
 
     return kept.length;
   }
@@ -222,7 +212,7 @@ export class Ledger implements LedgerView {
   // Writes
 
   audit(decision: WatchDecision): void {
-    appendLineDurable(this.auditFile, JSON.stringify(decision));
+    this.store.logs.append(AUDIT, [decision]);
     if (++this.auditLines > WATCH_LIMITS.keepDecisions * 2)
       this.auditLines = this.compactAudit();
   }
@@ -307,7 +297,7 @@ export class Ledger implements LedgerView {
   }
 
   decisions(): WatchDecision[] {
-    return readLines<WatchDecision>(this.auditFile);
+    return this.store.logs.read<WatchDecision>(AUDIT);
   }
 
   usage(): State['usage'] {

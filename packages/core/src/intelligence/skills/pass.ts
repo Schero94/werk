@@ -18,6 +18,7 @@ import {
 import {frontmatter} from '../../skills/skills.ts';
 import {memoryEntryLine} from '../memory/entry-line.ts';
 import type {MemoryModel} from '../memory/types.ts';
+import {withUsage} from '../models/usage/meter.ts';
 import {CHECK_SYSTEM, CREATE_SYSTEM, IMPROVE_SYSTEM} from './prompts.ts';
 
 /**
@@ -130,10 +131,12 @@ const CreateSchema = z.object({
     .max(1),
 });
 
-/** Runs the pass over one scope's learned skills. */
-export async function skillPass(
-  input: SkillPassInput,
-): Promise<SkillPassResult> {
+/** Runs the pass over one scope's learned skills. Its calls are recorded in the usage ledger as the skills pass's. */
+export function skillPass(input: SkillPassInput): Promise<SkillPassResult> {
+  return withUsage({feature: 'skills'}, () => runSkillPass(input));
+}
+
+async function runSkillPass(input: SkillPassInput): Promise<SkillPassResult> {
   const now = input.now ?? Date.now();
   const actor = `dream:${input.runId}` as const;
   const result: SkillPassResult = {

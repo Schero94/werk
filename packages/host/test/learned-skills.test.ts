@@ -211,6 +211,103 @@ test('the agent creates, changes, notes on and restores a learned skill, and loa
   assert.deepEqual(await store.files('run-migrations'), ['scripts/check.sh']);
 });
 
+test('a repo skill whose name no folder can take loads, takes notes and shows no state folder', async () => {
+  const {store, project} = setup();
+
+  // Two names that clean up alike, and a learned skill named like the cleaned-up one.
+  for (const [folder, name] of [
+    ['foo', 'n8n:foo'],
+    ['foo2', 'n8n.foo'],
+  ]) {
+    mkdirSync(join(project, `.agents/skills/${folder}`), {recursive: true});
+    writeFileSync(
+      join(project, `.agents/skills/${folder}/SKILL.md`),
+      `---\nname: ${name}\ndescription: Foo.\n---\nDo foo.`,
+    );
+  }
+
+  await store.writeSkill(
+    'n8n-foo',
+    {description: 'Learned foo.', body: '1. Foo.'},
+    thread,
+  );
+
+  const {tools} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {store, threadId: 't1'},
+  );
+
+  const load = tools[LOAD_SKILL]!;
+  const skill = tools[WRITE_SKILL]!;
+
+  const first = await load.run({name: 'n8n:foo'}, ctx);
+  assert.ok(first.ok, first.output);
+  assert.match(first.output, /Do foo\./);
+  assert.doesNotMatch(first.output, /State folder/);
+
+  const noted = await skill.run(
+    {action: 'note', name: 'n8n:foo', text: 'Run it twice.'},
+    ctx,
+  );
+
+  assert.ok(noted.ok, noted.output);
+  const again = await load.run({name: 'n8n:foo'}, ctx);
+  assert.match(again.output, /Run it twice\./);
+
+  // The notes stay with that skill alone.
+  assert.equal(await store.notes('n8n.foo'), '');
+  assert.equal(await store.notes('n8n-foo'), '');
+  assert.match((await load.run({name: 'n8n-foo'}, ctx)).output, /State folder/);
+
+  assert.deepEqual(await store.tracked(), ['n8n-foo', 'n8n:foo']);
+});
+
+test('a note on a namespaced skill by its bare name is kept under the listed name and shown on load; a learned skill still needs a plain name', async () => {
+  const {store, project} = setup();
+  mkdirSync(join(project, '.agents/skills/create-pr'), {recursive: true});
+  writeFileSync(
+    join(project, '.agents/skills/create-pr/SKILL.md'),
+    '---\nname: n8n:create-pr\ndescription: Opens a PR.\n---\nOpen it.',
+  );
+
+  const {tools} = await skillsForSession(
+    [project],
+    join(project, 'no-home'),
+    undefined,
+    {store, threadId: 't1'},
+  );
+
+  const load = tools[LOAD_SKILL]!;
+  const skill = tools[WRITE_SKILL]!;
+
+  const noted = await skill.run(
+    {action: 'note', name: 'create-pr', text: 'Draft first.'},
+    ctx,
+  );
+
+  assert.ok(noted.ok, noted.output);
+  assert.equal(noted.summary, 'Noted on skill n8n:create-pr');
+  assert.match(await store.notes('n8n:create-pr'), /Draft first\./);
+  assert.equal(await store.notes('create-pr'), '');
+
+  for (const name of ['create-pr', 'n8n:create-pr']) {
+    const loaded = await load.run({name}, ctx);
+    assert.ok(loaded.ok, loaded.output);
+    assert.match(loaded.output, /Draft first\./);
+  }
+
+  const created = await skill.run(
+    {action: 'create', name: 'a:b', description: 'A.', body: 'B.'},
+    ctx,
+  );
+
+  assert.equal(created.ok, false);
+  assert.match(created.output, /lowercase words joined by -/);
+  assert.deepEqual(await store.names(), []);
+});
+
 test('the tool refuses what it must: repo skills, secrets, paths outside the folder', async () => {
   const {store, project} = setup();
   mkdirSync(join(project, '.agents/skills/team'), {recursive: true});
@@ -345,6 +442,34 @@ test('the watch records each use: used when the turn ran to its end, corrected w
     (await store.evals('deploy')).map(e => e.task),
     ['Deploy to staging', 'Deploy to prod'],
   );
+});
+
+test('the watch records a use under the name the skill is listed by, when the agent left off its namespace', async () => {
+  const {store} = setup();
+  const watch = new SkillWatch({storeFor: () => store});
+  const base = {threadId: 't1', turnId: 'u1'} as const;
+
+  for (const e of [
+    {type: 'turn.started', text: 'Open a PR'},
+    {
+      type: 'tool.started',
+      callId: 'c1',
+      tool: LOAD_SKILL,
+      input: {name: 'create-pr'},
+    },
+    {
+      type: 'tool.finished',
+      callId: 'c1',
+      ok: true,
+      summary: 'Loaded skill n8n:create-pr',
+    },
+    {type: 'turn.finished', status: 'completed'},
+  ] as Partial<CoreEvent>[])
+    watch.onEvent('t1', {...base, ...e} as CoreEvent);
+
+  await new Promise(r => setTimeout(r, 50));
+  assert.equal((await store.runs('n8n:create-pr')).length, 1);
+  assert.deepEqual(await store.runs('create-pr'), []);
 });
 
 test('the daily pass rolls back a version that does clearly worse, and retires what nobody uses', async () => {

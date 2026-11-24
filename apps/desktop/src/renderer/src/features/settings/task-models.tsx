@@ -2,11 +2,8 @@ import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 
@@ -27,16 +24,10 @@ export function TaskModels({
   if (settings.models.length === 0) return null;
 
   return (
-    <SettingsGroup>
-      <SettingsGroupHead>
-        <div className="flex flex-col gap-0.5">
-          <SettingsGroupTitle>Default models</SettingsGroupTitle>
-          <SettingsGroupHint>
-            Pick from your enabled models. Applies to every project from the
-            next message.
-          </SettingsGroupHint>
-        </div>
-      </SettingsGroupHead>
+    <SettingsSection
+      title="Default models"
+      hint="Pick from your enabled models. Applies to every project from the next message."
+    >
       <SettingsCard>
         <TaskModelRow
           name="Small model"
@@ -66,7 +57,7 @@ export function TaskModels({
           onChange={id => onSave({observerModelId: id})}
         />
       </SettingsCard>
-    </SettingsGroup>
+    </SettingsSection>
   );
 }
 

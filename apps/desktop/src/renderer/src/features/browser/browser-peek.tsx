@@ -1,10 +1,10 @@
 import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
-import {GlobeIcon, Maximize2Icon, Minimize2Icon} from 'lucide-react';
+import {GlobeIcon, Maximize2Icon, Minimize2Icon, XIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {local as localApi} from '@/lib/host';
 
-import {browserTitle} from './browser-view';
+import {browserTitle} from './browser-tabs';
 
 /** How often the picture of the page refreshes while the peek shows. */
 const REFRESH_MS = 1500;
@@ -12,14 +12,16 @@ const REFRESH_MS = 1500;
 /**
  * A live picture of the agent's browser page over the bottom-right of the chat while the agent works there; clicking
  * it opens that browser tab. It can be minimized to its title bar and maximized back; the header shows whichever of
- * the two applies, never both.
+ * the two applies, never both. Closing it only hides the peek; the page stays open in its tab.
  */
 export function BrowserPeek({
   tab,
   onOpen,
+  onClose,
 }: {
   tab: BrowserTab;
   onOpen: () => void;
+  onClose: () => void;
 }): React.JSX.Element {
   const title = browserTitle(tab);
   const [minimized, setMinimized] = useState(false);
@@ -47,9 +49,18 @@ export function BrowserPeek({
           onClick={() => setMinimized(m => !m)}
           aria-label={minimized ? 'Maximize' : 'Minimize'}
           title={minimized ? 'Maximize' : 'Minimize'}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-muted hover:text-ink"
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-floor-hover hover:text-ink"
         >
           <ToggleIcon size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          title="Close (stays open in its tab)"
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-soft hover:bg-floor-hover hover:text-ink"
+        >
+          <XIcon size={13} />
         </button>
       </div>
       {!minimized && (

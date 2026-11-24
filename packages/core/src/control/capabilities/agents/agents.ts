@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import {
   type AgentEventInput,
+  type ApprovalPolicy,
   type CoreEvent,
   SPAWN_AGENT,
   type TurnStatus,
@@ -12,14 +13,19 @@ import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
 import type {Sandbox} from '../../../execution/sandbox.ts';
+import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
+import {withUsage} from '../../../intelligence/models/usage/meter.ts';
 import {
+  EDIT_FILE,
   LIST_FILES,
+  MULTI_EDIT,
   READ_FILE,
   RUN_COMMAND,
   SEARCH,
+  WRITE_FILE,
 } from '../../../shared/tool-names.ts';
 import {agentIdFor} from '../../loop/history.ts';
 import type {ToolProvider} from '../providers.ts';
@@ -41,8 +47,15 @@ export interface AgentType {
   description: string;
   role: AgentRole;
   tools: Tools;
-  /** It also gets the connected services' tools that only read, in a tool catalog of its own. */
-  services?: boolean;
+  /**
+   * The connected services' tools it gets, in a tool catalog of its own: `read` only the ones that read, allowed without
+   * asking; `all` every one, under its policy.
+   */
+  services?: 'read' | 'all';
+  /** The most it may do without asking; the thread's own policy caps it. Read-only when absent. */
+  policy?: ApprovalPolicy;
+  /** It changes things, so it's offered only where the user lets subagents (`AgentToolsOptions.fullAgents`). */
+  writes?: boolean;
   maxSteps: number;
 }
 
@@ -64,7 +77,34 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
     tools: pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
-    services: true,
+    services: 'read',
+    maxSteps: 200,
+  },
+  general: {
+    description:
+      "A full agent for a self-contained piece of work: it reads and edits files, runs commands and uses connected services, under this thread's approval policy (the user is asked where the policy says to). Returns a report of what it did.",
+    role: {
+      intro: SUBAGENT_INTRO,
+      howToWork: `- You work under the thread's approval policy: edits, commands and service calls it doesn't allow on their own are put to the user, and what they reject comes back refused. Don't try to get round a refusal; say in your report what you couldn't do.
+- Look before you act: read the files or records the task touches before changing them. Make focused changes in the style already there.
+- Do only the task you were given. Other subagents may be working in the same workspace at the same time: keep to the files and records the task is about, and never revert changes you didn't make.
+- In connected services, check something isn't there already before creating it. Don't send messages to people, delete, or change many things at once unless the task says to.
+- Check your work where it landed: run the project's build, typecheck or tests when it has them, read back what you changed in a service.
+- Your final message is all the main agent gets, so make it the report: lead with what you did or couldn't do, then what you changed (files as paths, records by their link or id) and how you checked it. Keep it under about 400 words unless the task asks for more.`,
+    },
+    tools: pick(
+      READ_FILE,
+      LIST_FILES,
+      SEARCH,
+      EDIT_FILE,
+      MULTI_EDIT,
+      WRITE_FILE,
+      RUN_COMMAND,
+    ),
+    services: 'all',
+    // As much as the thread may do, and no more.
+    policy: 'yolo',
+    writes: true,
     maxSteps: 200,
   },
 };
@@ -87,6 +127,8 @@ export interface AgentRecord {
   /** Its final message, once it finished. */
   report?: string;
   error?: string;
+  /** Times it was continued because the main agent asked for the same work again, rather than by its id. */
+  autoResumes?: number;
   /** Tokens over all its runs. */
   usage: Usage;
   startedAt: number;
@@ -123,16 +165,23 @@ export interface AgentToolsOptions {
   /** Where subagents work; the parent session's sandbox by default. */
   sandbox?: Sandbox;
   /**
-   * The connected services, as the parent's tool catalog has them. Subagents that work in services get each one's
-   * read-only tools, allowed without asking; without this they work in the workspace only.
+   * The connected services, as the parent's tool catalog has them. Read-only subagents get each one's read-only tools,
+   * allowed without asking; full ones get them all. Without this they work in the workspace only.
    */
   services?: readonly ToolNamespace[];
+  /**
+   * Also offer subagents that change things (`AgentType.writes`), under the thread's approval policy. Off by default:
+   * subagents only read.
+   */
+  fullAgents?: boolean;
   store: AgentStore;
   /** The parent session's id; subagents of the same kind share a prompt cache key under it. */
   parentId: string;
   /** Subagents running at once; more wait for a free slot. */
   maxConcurrent?: number;
-  /** How long one run may take before it stops, to be resumed if needed. */
+  /** Model calls one run may make before it stops, to be resumed if needed; each type's own `maxSteps` by default. */
+  maxSteps?: number;
+  /** How long one run may take before it stops, to be resumed if needed; 10 minutes by default. */
   timeoutMs?: number;
 }
 
@@ -141,10 +190,153 @@ const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 const RESUME_MESSAGE =
   'You were interrupted before you finished. Carry on with the task from where you left off, then give your final report.';
 
-const SECTION = `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
+/** Times a stopped subagent is continued automatically before asking for the same work again is refused. */
+const MAX_AUTO_RESUMES = 2;
+
+/** Share of a run's time limit after which the subagent is told to stop and write its report. */
+const TIME_WARNING = 0.8;
+/** How a run ended that leaves work worth resuming rather than starting over: out of steps, out of time, or stopped. */
+const STOPPED: ReadonlySet<string> = new Set(['step-limit', 'cancelled']);
+
+/** What a stopped subagent is recognised by when the main agent asks for the same work again. */
+interface StoppedRun {
+  agent: string;
+  description: string;
+  task: string;
+}
+
+/**
+ * Subagents that stopped before finishing, by the thread that started them, oldest first. Kept for as long as the
+ * process runs rather than with one `agentTools`, which is built again whenever the thread's tools reload; the store
+ * is checked before one is resumed, so an entry it no longer backs is ignored.
+ */
+const stoppedRuns = new Map<string, Map<string, StoppedRun>>();
+
+/** Text compared loosely: case, spacing and trailing punctuation don't count. */
+const normalize = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?:;,]+$/, '')
+    .trim();
+
+/** The same kind of subagent on the same work: the same description, or the same task once normalized. */
+const sameWork = (a: StoppedRun, b: StoppedRun) =>
+  a.agent === b.agent &&
+  (normalize(a.description) === normalize(b.description) ||
+    normalize(a.task) === normalize(b.task));
+
+/** Notes `id` as stopped (so asking again resumes it), or as no longer resumable; says whether it was listed before. */
+function markStopped(
+  parentId: string,
+  id: string,
+  run: StoppedRun | undefined,
+): boolean {
+  const runs = stoppedRuns.get(parentId) ?? new Map<string, StoppedRun>();
+  const listed = runs.delete(id);
+  if (run) runs.set(id, run);
+  if (runs.size) stoppedRuns.set(parentId, runs);
+  else stoppedRuns.delete(parentId);
+
+  return listed;
+}
+
+/**
+ * The newest stopped subagent of this thread doing the same work as `input`, taken off the list so a call made at the
+ * same time can't take it too.
+ */
+function takeStopped(
+  opts: AgentToolsOptions,
+  input: StoppedRun,
+  active: ReadonlySet<string>,
+): AgentRecord | undefined {
+  const runs = stoppedRuns.get(opts.parentId);
+  if (!runs) return undefined;
+
+  for (const [id, run] of [...runs].reverse()) {
+    if (active.has(id) || !sameWork(run, input)) continue;
+    const record = opts.store.load(id);
+    markStopped(opts.parentId, id, undefined);
+    if (record && STOPPED.has(record.status) && sameWork(record, input))
+      return record;
+  }
+
+  return undefined;
+}
+
+/**
+ * Lists `record` as stopped when it ended with work worth resuming, and off the list otherwise. One the user stopped
+ * isn't listed: it carries on only when the main agent names it with `resume`.
+ */
+function noteOutcome(
+  parentId: string,
+  record: AgentRecord,
+  resumable = STOPPED.has(record.status),
+): void {
+  const {agent, description, task} = record;
+  markStopped(
+    parentId,
+    record.id,
+    resumable ? {agent, description, task} : undefined,
+  );
+}
+
+/** What the main agent is told when it asks yet again for work a subagent keeps stopping partway through. */
+function tooManyResumes(record: AgentRecord): string {
+  return `Subagent ${record.id} already stopped partway through this work and was continued ${record.autoResumes ?? 0} times; it won't be continued or started over again. Use the notes it gave when it stopped. If something is still missing, start a subagent with a narrower brief and a new description covering only that, or do the rest yourself.`;
+}
+
+/** What a resumed subagent is told; asked again with a different brief, it reads what the main agent wants now. */
+function resumeMessage(saved: AgentRecord, task: string): string {
+  if (normalize(task) === normalize(saved.task)) return RESUME_MESSAGE;
+
+  return `${RESUME_MESSAGE}\n\nThe main agent sent the task again, now as:\n\n${task}`;
+}
+
+/** "about 2 minutes", "about 40 seconds". */
+function roughly(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 90) return `about ${s} second${s === 1 ? '' : 's'}`;
+
+  return `about ${Math.round(s / 60)} minutes`;
+}
+
+/**
+ * Tells the subagent, between steps, once most of this run's time is gone: stop exploring and write the report, which
+ * is all the main agent gets. The hard stop at the limit stays as the backstop. Keyed by the run, so a resumed run is
+ * warned again.
+ */
+function timeLimitNotes(startedAt: number, timeoutMs: number): NoteSource {
+  const warnAt = startedAt + timeoutMs * TIME_WARNING;
+  const key = String(startedAt);
+
+  return {
+    id: 'subagent-time',
+    at: ['step'],
+    check({last}) {
+      const now = Date.now();
+      if (now < warnAt || last === key) return undefined;
+
+      return {
+        key,
+        text: `Your time on this task is nearly up: ${roughly(startedAt + timeoutMs - now)} left before you are stopped mid-step, and the main agent gets only your final message. Stop exploring now. Make no more calls unless one is needed to finish; write your final report with what you have found so far, and say what you didn't get to.`,
+      };
+    },
+  };
+}
+
+/** What subagents may change, as the section tells the main agent: nothing, or with full agents offered, what `general` may. */
+const READ_ONLY_LINE = `- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.`;
+const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or when you already know where to look.
+- explore subagents are read-only (of a service's tools they have only the ones its server marks as reading). A general subagent can change files and services under this thread's approval policy, and the user is asked where the policy says to: use it for a self-contained piece of work you can brief completely, such as a change confined to one area, or tasks independent of each other in parallel. Never run two at once on the same files.
+- You answer for what a general subagent changed: check its work (read the diff, run the checks) before you report it.`;
+
+const section = (
+  changes: string,
+) => `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
 - Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
-- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.
+${changes}
 - A subagent can't see this conversation. Brief it like a colleague who just walked in: the goal, what you already know, where to start, and what its report should contain.
 - Its report is a lead, not a fact: check what you rely on before acting on it.
 - Its report is notes for you, not your answer: don't paste it to the user. Work out what matters and say it in your own words, as Your reply describes.`;
@@ -156,11 +348,15 @@ const HOW_TO_WORK = `Hand exploration that would mean reading across many files,
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
-  const names = Object.keys(AGENT_TYPES) as [string, ...string[]];
+  const offered: Record<string, AgentType> = Object.fromEntries(
+    Object.entries(AGENT_TYPES).filter(([, t]) => !t.writes || opts.fullAgents),
+  );
+
+  const names = Object.keys(offered) as [string, ...string[]];
 
   const spawnAgent = toolFromDef({
     description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
-      AGENT_TYPES,
+      offered,
     )
       .map(([name, t]) => `- ${name}: ${t.description}`)
       .join('\n')}`,
@@ -186,15 +382,38 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         ),
     }),
     async run(input, ctx) {
-      const type = AGENT_TYPES[input.agent];
-      if (!type)
-        return fail(
-          `No agent type "${input.agent}". Types: ${names.join(', ')}`,
-        );
-      const saved = input.resume ? opts.store.load(input.resume) : undefined;
+      // Asked again for work a subagent stopped partway through: it carries on rather than a new one redoing its reading.
+      const match =
+        input.resume === undefined
+          ? takeStopped(opts, input, active)
+          : undefined;
+
+      const saved = input.resume ? opts.store.load(input.resume) : match;
       if (input.resume && !saved)
         return fail(
           `There's no saved subagent "${input.resume}". Start a new one instead.`,
+        );
+      // Off the list while it runs, and back on if it never gets to.
+      const wasListed =
+        match !== undefined ||
+        (input.resume !== undefined &&
+          markStopped(opts.parentId, input.resume, undefined));
+
+      if (match && (match.autoResumes ?? 0) >= MAX_AUTO_RESUMES) {
+        // Kept on the list, so asking yet again gets this answer too rather than a new subagent starting over.
+        noteOutcome(opts.parentId, match);
+
+        return fail(tooManyResumes(match));
+      }
+
+      // A resumed subagent goes on as the kind it started as, if that's still offered.
+      const kind = saved?.agent ?? input.agent;
+      const type = Object.hasOwn(offered, kind) ? offered[kind] : undefined;
+      if (!type)
+        return fail(
+          AGENT_TYPES[kind]
+            ? `"${kind}" subagents are turned off in settings: subagents may only read. Types: ${names.join(', ')}`
+            : `No agent type "${kind}". Types: ${names.join(', ')}`,
         );
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
@@ -234,12 +453,31 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         await limit.acquire(ctx.signal);
       } catch {
         active.delete(id);
+        // Never ran: it's still there to resume.
+        if (saved && wasListed) noteOutcome(opts.parentId, saved);
 
         return fail('Cancelled before the subagent started.');
       }
 
+      if (match) match.autoResumes = (match.autoResumes ?? 0) + 1;
+
       try {
-        return await runAgent(opts, type, input, saved, id, ctx, report);
+        const result = await runAgent(
+          opts,
+          type,
+          input,
+          saved,
+          id,
+          ctx,
+          report,
+        );
+
+        if (!match) return result;
+
+        return {
+          ...result,
+          output: `This continued subagent ${id}, which had stopped partway through the same work; it kept what it had already done.\n\n${result.output}`,
+        };
       } finally {
         limit.release();
         active.delete(id);
@@ -253,21 +491,26 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       {
         slot: 'agents',
         title: 'Subagents',
-        body: SECTION,
+        body: section(opts.fullAgents ? FULL_AGENT_LINES : READ_ONLY_LINE),
         howToWork: HOW_TO_WORK,
       },
     ],
   };
 }
 
-/** The connected services' read-only tools, for a kind of subagent that works in services, where there are any. */
+/** The connected services' tools a kind of subagent that works in services gets, where there are any. */
 function servicesFor(
   type: AgentType,
   opts: AgentToolsOptions,
 ): {deferred?: ToolNamespace[]} {
-  return type.services && opts.services
-    ? {deferred: readOnlyNamespaces(opts.services)}
-    : {};
+  if (!type.services || !opts.services) return {};
+
+  return {
+    deferred:
+      type.services === 'all'
+        ? [...opts.services]
+        : readOnlyNamespaces(opts.services),
+  };
 }
 
 async function runAgent(
@@ -308,20 +551,23 @@ async function runAgent(
   const history = [...record.history];
   if (record.pending.length)
     history.push({role: 'tool', content: record.pending});
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const runStartedAt = Date.now();
   const child = ctx.spawn({
     id,
     ...(opts.model ? {model: opts.model} : {}),
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
-    policy: 'read-only',
-    maxSteps: type.maxSteps,
+    policy: type.policy ?? 'read-only',
+    maxSteps: opts.maxSteps ?? type.maxSteps,
     tools: type.tools,
     ...servicesFor(type, opts),
     role: type.role,
     cacheKey: `${opts.parentId}:${record.agent}`,
     history,
     firstSeq: (record.events.at(-1)?.seq ?? -1) + 1,
+    notes: [timeLimitNotes(runStartedAt, timeoutMs)],
     onEvent: e => {
       record.events.push(e);
       forward(e);
@@ -376,10 +622,16 @@ async function runAgent(
     ...(record.model ? {model: record.model} : {}),
   });
 
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  const result = await child.run(
-    saved ? RESUME_MESSAGE : record.task,
-    AbortSignal.any([ctx.signal, timeout]),
+  // Warned at TIME_WARNING of this (see timeLimitNotes), stopped at all of it.
+  const timeout = AbortSignal.timeout(timeoutMs);
+  // Its calls are the thread's spend, kept apart as the subagent's.
+  const result = await withUsage({feature: 'subagent', agentId: id}, () =>
+    child.run(
+      // Stopped before it said or did anything, it kept nothing, not even its brief (the turn was taken back): resumed,
+      // it's given the brief again rather than told to carry on with a task it never saw.
+      saved && history.length ? resumeMessage(saved, input.task) : input.task,
+      AbortSignal.any([ctx.signal, timeout]),
+    ),
   );
 
   const timedOut = timeout.aborted && !ctx.signal.aborted;
@@ -392,6 +644,13 @@ async function runAgent(
   if (result.status === 'completed') record.report = result.text;
   if (result.error) record.error = result.error;
   save();
+  // Stopped by the user (the turn was cancelled), not by its limits: continued only when named with `resume`.
+  noteOutcome(
+    opts.parentId,
+    record,
+    STOPPED.has(record.status) && !ctx.signal.aborted,
+  );
+
   report({
     type: 'agent.finished',
     agentId: id,
@@ -421,7 +680,7 @@ async function runAgent(
   return {
     ok: false,
     output: [
-      `The subagent stopped before finishing: ${why}. Its progress was saved; call ${SPAWN_AGENT} with resume: "${id}" to let it continue.`,
+      `The subagent stopped before finishing: ${why}. Everything it read and did so far was saved. If its notes below don't already answer what you need, call ${SPAWN_AGENT} with resume: "${id}" to let it continue from there. Don't start a new subagent on this work: it would begin from nothing and redo all of this one's reading.`,
       `Its last notes:\n${result.text ? clip(result.text, MAX_REPORT_CHARS) : '(none)'}`,
     ].join('\n\n'),
     summary: `${record.description}: stopped, ${why}`,

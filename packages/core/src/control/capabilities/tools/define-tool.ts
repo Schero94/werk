@@ -39,6 +39,8 @@ export interface RunContext {
   approved?: PendingAction;
   /** The thread's background commands; absent where commands can't outlive their call (subagents, cloud sandboxes). */
   jobs?: Jobs;
+  /** Whether the user steered the turn with a message the agent hasn't read yet. */
+  steered?: () => boolean;
 }
 
 /**
@@ -58,6 +60,10 @@ export const canSpawn = (ctx: RunContext): ctx is SpawnContext =>
 export interface Gate {
   decision: Decision;
   action: PendingAction;
+  /** With a "deny" decision: why the policy refuses it, told to the model in place of the generic reason. */
+  refusal?: string;
+  /** The call only reads, by its source's own account; lets middleware tell reads from changes, even through the catalog. */
+  readOnly?: boolean;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
 }

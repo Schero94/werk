@@ -1,6 +1,6 @@
 {
   "name": "@n8n-loop/desktop",
-  "version": "0.1.19",
+  "version": "0.1.35",
   "private": true,
   "description": "n8n Loop, a coding agent for your repositories",
   "author": "Riqwan",
@@ -22,6 +22,9 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json"
   },
   "dependencies": {
+    "@electric-sql/pglite": "0.5.17",
+    "@json-render/core": "0.23.2",
+    "@json-render/react": "0.23.2",
     "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0"
   },

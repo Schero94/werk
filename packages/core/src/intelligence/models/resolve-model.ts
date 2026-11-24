@@ -1,3 +1,5 @@
+import {wrapLanguageModel} from 'ai';
+
 import {adapters} from './adapters/registry.ts';
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
@@ -9,16 +11,20 @@ import {
   type ModelKeys,
   type ResolvedModel,
 } from './model-config.ts';
+import {meteringMiddleware, type UsageTags} from './usage/meter.ts';
 
 /**
  * Builds the callable model for a config. Throws a user-readable error when no key can be found. `use` says how it
- * will be called, when not for a thread's turns.
+ * will be called, when not for a thread's turns. Every call to it is recorded in the usage ledger, tagged with `tags`
+ * and then the scope it's called in (see `withUsage`): give the thread a model is built for, so its calls are the
+ * thread's wherever they're made.
  */
 export function resolveModel(
   config: ModelConfig,
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
   use: ModelUse = {},
+  tags: UsageTags = {},
 ): ResolvedModel {
   const found = findApiKey(config, keys, env);
 
@@ -28,10 +34,13 @@ export function resolveModel(
 
   const adapter = adapters[config.adapter];
   const effort = validEffort(config.reasoning, config.effort);
-  const model = adapter.create(config.modelId, {
-    apiKey: found.key,
-    baseURL: keys.baseURL || config.baseURL,
-    providerName: config.providerName,
+  const model = wrapLanguageModel({
+    model: adapter.create(config.modelId, {
+      apiKey: found.key,
+      baseURL: keys.baseURL || config.baseURL,
+      providerName: config.providerName,
+    }),
+    middleware: meteringMiddleware(config, tags),
   });
 
   const modelHarness = modelHarnessFor(config);

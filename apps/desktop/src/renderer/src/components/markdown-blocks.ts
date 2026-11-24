@@ -4,6 +4,81 @@ const CONTINUES = /^(\s|[-*+]\s|\d+[.)]\s|>|\|)/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** A reference definition or footnote, which may be used from any other block. */
 const DEFINITION = /^ {0,3}\[[^\]]+\]:/m;
+/** A list item of any kind (bullet or ordered). */
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+/** An ordered list item with content, 1–3 digits (excludes 4-digit years like "2026."). */
+const ORDERED_ITEM = /^ {0,3}(\d{1,3})[.)][ \t]+\S/;
+const ORDERED_ITEM_ANY = /^ {0,3}\d{1,3}[.)][ \t]+\S/m;
+/** An ATX heading, which already ends its own block in CommonMark. */
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+
+/**
+ * CommonMark only lets ordered lists starting with `1.` interrupt a paragraph without a blank line, so
+ * `**Section**\n5. item` collapses into one paragraph. Outside code fences and existing lists, insert a blank line
+ * before a non-1 ordered list item that directly follows a paragraph line.
+ */
+export function separateOrderedLists(text: string): string {
+  if (!ORDERED_ITEM_ANY.test(text)) return text;
+
+  const out: string[] = [];
+  let fence: string | null = null;
+  let blank = true;
+  let inList = false;
+  let prevHeading = false;
+  let changed = false;
+
+  for (const line of text.split('\n')) {
+    const marker = FENCE.exec(line)?.[1];
+
+    if (fence) {
+      out.push(line);
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length)
+        fence = null;
+      blank = false;
+      prevHeading = false;
+      continue;
+    }
+
+    if (marker) {
+      fence = marker;
+      if (!/^\s/.test(line)) inList = false;
+      blank = false;
+      prevHeading = false;
+      out.push(line);
+      continue;
+    }
+
+    if (!line.trim()) {
+      blank = true;
+      prevHeading = false;
+      out.push(line);
+      continue;
+    }
+
+    const isList = LIST_ITEM.test(line);
+    if (blank && !isList && !/^\s/.test(line)) inList = false;
+
+    const ordered = ORDERED_ITEM.exec(line);
+
+    if (
+      !blank &&
+      !inList &&
+      !prevHeading &&
+      ordered &&
+      Number(ordered[1]) !== 1
+    ) {
+      out.push('');
+      changed = true;
+    }
+
+    if (isList) inList = true;
+    blank = false;
+    prevHeading = HEADING.test(line);
+    out.push(line);
+  }
+
+  return changed ? out.join('\n') : text;
+}
 
 /**
  * Splits markdown into top-level blocks that each render the same on their own as within the whole, so a streamed reply
@@ -11,13 +86,14 @@ const DEFINITION = /^ {0,3}\[[^\]]+\]:/m;
  * on the block above (a list's next item, an indented line). Text with reference links or footnotes stays whole.
  */
 export function markdownBlocks(text: string): string[] {
-  if (DEFINITION.test(text)) return [text];
+  const normalized = separateOrderedLists(text);
+  if (DEFINITION.test(normalized)) return [normalized];
   const blocks: string[] = [];
   let current: string[] = [];
   let fence: string | null = null;
   let blank = false;
 
-  for (const line of text.split('\n')) {
+  for (const line of normalized.split('\n')) {
     const marker = FENCE.exec(line)?.[1];
 
     if (fence) {

@@ -100,7 +100,7 @@ export function ToolList({
                 </span>
                 <button
                   type="button"
-                  className="-mr-1 inline-flex size-5 items-center justify-center rounded-full text-muted-ink hover:bg-surface-card hover:text-ink"
+                  className="-mr-1 inline-flex size-5 items-center justify-center rounded-full text-muted-ink hover:bg-floor-hover hover:text-ink"
                   aria-label="Clear search"
                   onClick={() => setQuery('')}
                 >
@@ -303,8 +303,8 @@ function ToolRow({
       <button
         type="button"
         className={cn(
-          'group flex w-full items-start gap-2.5 rounded-(--radius-xs) px-2 py-1.5 text-left transition-colors duration-(--duration-fast) hover:bg-surface focus-visible:bg-surface focus-visible:outline-none',
-          open && 'bg-surface',
+          'group flex w-full items-start gap-2.5 rounded-(--radius-xs) px-2 py-1.5 text-left transition-colors duration-(--duration-fast) hover:bg-floor-hover focus-visible:bg-floor-hover focus-visible:outline-none',
+          open && 'bg-floor-hover',
         )}
         aria-expanded={open}
         onClick={onToggle}

@@ -1,6 +1,7 @@
 import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
 import {useEffect, useState} from 'react';
 
+import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
@@ -12,10 +13,18 @@ interface Options {
   canQuickOpen: boolean;
   /** Ctrl+`: between the conversation and a terminal. */
   onToggleTerminal(): void;
-  /** Cmd+W: leaves what sits over the thread, or closes the window. */
+  /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
   onCloseKey(): void;
   /** The right panel's keys (panel-shortcut.ts); false when there's no panel to act on, so the key goes on. */
   onPanelKey(action: PanelShortcut): boolean;
+  /** Cmd+N: a new thread where the open one is. */
+  onNewKey(): void;
+  /** Cmd+T: the new-artefact tab. */
+  onNewTabKey(): void;
+  /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
+  onCycleTab(step: 1 | -1): void;
+  /** Cmd+1 to Cmd+8: that tab of the strip, the chat being the first; Cmd+9: the last. */
+  onPickTab(n: number | 'last'): void;
 }
 
 const isMac = () => navigator.platform.startsWith('Mac');
@@ -40,10 +49,18 @@ export function useAppShortcuts({
   onToggleTerminal,
   onCloseKey,
   onPanelKey,
+  onNewKey,
+  onNewTabKey,
+  onCycleTab,
+  onPickTab,
 }: Options) {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // The palette row whose list the palette opened on: "Threads…" for Cmd+E, none for Cmd+K.
+  const [paletteStart, setPaletteStart] = useState<string | undefined>();
   const [quickOpen, setQuickOpen] = useState(false);
   const closeKey = useLatest(onCloseKey);
+  const newKey = useLatest(onNewKey);
+  const newTabKey = useLatest(onNewTabKey);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
@@ -53,12 +70,37 @@ export function useAppShortcuts({
     onToggleTerminal();
   });
 
-  // Cmd+W leaves what sits over the thread (an artifact, a tab, code review) before it closes the window. Main sends
-  // the key, since a focused frame or browser tab keeps it from this page.
+  // Cmd+W closes the tab in front, Cmd+N starts a new thread and Cmd+T opens a new tab. Main sends the keys, since a
+  // focused frame or browser tab keeps them from this page.
   useEffect(
     () => local?.onCloseKey(() => closeKey.current()),
     [local, closeKey],
   );
+
+  useEffect(() => local?.onNewKey(() => newKey.current()), [local, newKey]);
+
+  useEffect(
+    () => local?.onNewTabKey(() => newTabKey.current()),
+    [local, newTabKey],
+  );
+
+  // Ctrl+Tab moves along the tab strip and Cmd+1…9 jumps to a tab, as in a browser.
+  useCaptureKey(e => {
+    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
+      e.preventDefault();
+      e.stopPropagation();
+      onCycleTab(e.shiftKey ? -1 : 1);
+
+      return;
+    }
+
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const n = Number(e.code.slice(5));
+    onPickTab(n === 9 ? 'last' : n);
+  });
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {
@@ -66,6 +108,20 @@ export function useAppShortcuts({
     if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
     e.preventDefault();
     e.stopPropagation();
+    setPaletteStart(undefined);
+    setPaletteOpen(open => !open);
+  });
+
+  // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.
+  useCaptureKey(e => {
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.shiftKey || e.code !== 'KeyE') return;
+    // A terminal's Ctrl+E is the shell's (end of line).
+    if (!isMac() && (e.target as Element | null)?.closest?.('.xterm')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setQuickOpen(false);
+    setPaletteStart(THREADS_PAGE);
     setPaletteOpen(open => !open);
   });
 
@@ -92,5 +148,11 @@ export function useAppShortcuts({
     setQuickOpen(open => !open);
   }, canQuickOpen);
 
-  return {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen};
+  return {
+    paletteOpen,
+    setPaletteOpen,
+    paletteStart,
+    quickOpen,
+    setQuickOpen,
+  };
 }

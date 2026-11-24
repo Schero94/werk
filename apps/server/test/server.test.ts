@@ -6,6 +6,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
+import {
+  API_VERSION_HEADER,
+  HOST_API_VERSION,
+} from '@n8n-loop/protocol/host-api/wire';
 import {localBoxes} from '@n8n-loop/sandbox';
 
 import {type CloudServer, createCloudServer} from '../src/server';
@@ -36,11 +40,19 @@ after(async () => {
   rmSync(dir, {recursive: true, force: true});
 });
 
-const post = (path: string, body: unknown, token?: string) =>
+const version = {[API_VERSION_HEADER]: String(HOST_API_VERSION)};
+
+const post = (
+  path: string,
+  body: unknown,
+  token?: string,
+  headers: Record<string, string> = version,
+) =>
   fetch(base + path, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
+      ...headers,
       ...(token ? {authorization: `Bearer ${token}`} : {}),
     },
     body: JSON.stringify(body),
@@ -149,7 +161,7 @@ test('pushes stream to paired devices', async () => {
   const {token} = await pair();
   const controller = new AbortController();
   const res = await fetch(`${base}/api/events`, {
-    headers: {authorization: `Bearer ${token}`},
+    headers: {authorization: `Bearer ${token}`, ...version},
     signal: controller.signal,
   });
 
@@ -172,6 +184,52 @@ test('pushes stream to paired devices', async () => {
 
   controller.abort();
   assert.match(text, /"workspaceChanged"/);
+});
+
+test('a client on an older contract, or none, is told to update, and the host says its own', async () => {
+  const {token} = await pair();
+  const none = await post(
+    '/api/call',
+    {name: 'getWorkspace', args: []},
+    token,
+    {},
+  );
+
+  assert.equal(none.status, 426);
+  assert.match(
+    ((await none.json()) as {error: string}).error,
+    /Update the app/,
+  );
+
+  const stream = await fetch(`${base}/api/events`, {
+    headers: {authorization: `Bearer ${token}`, [API_VERSION_HEADER]: '0'},
+  });
+
+  assert.equal(stream.status, 426);
+
+  const ok = await post('/api/call', {name: 'getWorkspace', args: []}, token);
+  assert.equal(ok.headers.get(API_VERSION_HEADER), String(HOST_API_VERSION));
+});
+
+test('bytes in a call arrive as bytes, not as an object of numbered keys', async () => {
+  const {token} = await pair();
+  const message = (data: unknown) =>
+    call(token, 'sendMessage', [
+      {
+        text: 'read this',
+        attachments: [{name: 'a.txt', mediaType: 'text/plain', data}],
+      },
+    ]);
+
+  // Plain JSON turns bytes into {"0":…}, which the contract rejects before the call runs.
+  const raw = await message({0: 104, 1: 105});
+  assert.equal(raw.ok, false);
+  assert.equal(raw.error, 'Invalid input');
+
+  // Encoded, the bytes pass the contract; the call then fails only for want of a thread to send to.
+  const encoded = await message({$bytes: Buffer.from('hi').toString('base64')});
+  assert.notEqual(encoded.error, 'Invalid input');
+  assert.ok(encoded.error, 'still fails, but for another reason');
 });
 
 test('a revoked device is shut out', async () => {

@@ -5,7 +5,7 @@ import {
 import {SearchIcon} from 'lucide-react';
 import {type KeyboardEvent, type ReactNode, useState} from 'react';
 
-import {TerminalIcon} from '@/components/icons';
+import {ComposeIcon, TerminalIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
 
 /** One of the thread's artifacts, as the page lists it. */
@@ -16,11 +16,11 @@ export interface ArtifactChoice {
   versions: number;
 }
 
-/** A browser or file tab open in the thread. */
+/** A tab open in the thread: a browser page, file, command's output or terminal. */
 export interface OpenTabChoice {
   id: string;
   title: string;
-  kind: ArtifactKind;
+  kind: ArtifactKind | 'terminal';
 }
 
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
@@ -36,6 +36,7 @@ const ROW =
 export function NewArtifactPage({
   openTabs,
   onOpenTab,
+  onNewThread,
   folders,
   artifacts,
   onNewTerminal,
@@ -45,6 +46,8 @@ export function NewArtifactPage({
 }: {
   openTabs: OpenTabChoice[];
   onOpenTab: (id: string) => void;
+  /** Starts a new thread beside this one. Absent outside a project. */
+  onNewThread?: () => void;
   folders: string[];
   artifacts: ArtifactChoice[];
   /** Absent when the host can't run terminals. */
@@ -52,7 +55,7 @@ export function NewArtifactPage({
   /** Absent when the host has no built-in browser, or the thread isn't saved yet. */
   onNewBrowser?: () => void;
   onOpenArtifact: (group: string) => void;
-  /** Absent when the thread isn't saved yet. */
+  /** Absent where the project's files aren't at hand, as in the cloud. */
   onOpenExplorer?: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -61,16 +64,29 @@ export function NewArtifactPage({
   const q = query.trim().toLowerCase();
   const matches = (s: string) => s.toLowerCase().includes(q);
 
+  const create: Item[] = onNewThread
+    ? [
+        {
+          key: 'thread',
+          icon: <ComposeIcon size={16} />,
+          title: 'New thread',
+          note: '',
+          run: onNewThread,
+        },
+      ]
+    : [];
+
   // Folders are addressed by position, and names can repeat.
-  const create: Item[] = onNewTerminal
-    ? (folders.length <= 1 ? [null] : folders).map((name, i) => ({
+  if (onNewTerminal)
+    create.push(
+      ...(folders.length <= 1 ? [null] : folders).map((name, i) => ({
         key: `terminal:${i}`,
         icon: <TerminalIcon size={16} />,
         title: name ? `New terminal in ${name}` : 'New terminal',
         note: '',
         run: () => onNewTerminal(i),
-      }))
-    : [];
+      })),
+    );
 
   if (onNewBrowser)
     create.push({
@@ -90,9 +106,14 @@ export function NewArtifactPage({
     });
   const tabs: Item[] = openTabs.map(t => ({
     key: t.id,
-    icon: <ArtifactIcon kind={t.kind} size={16} />,
+    icon:
+      t.kind === 'terminal' ? (
+        <TerminalIcon size={16} />
+      ) : (
+        <ArtifactIcon kind={t.kind} size={16} />
+      ),
     title: t.title,
-    note: `${ARTIFACT_KIND_LABEL[t.kind]} · open`,
+    note: `${t.kind === 'terminal' ? 'Terminal' : ARTIFACT_KIND_LABEL[t.kind]} · open`,
     run: () => onOpenTab(t.id),
   }));
 
@@ -174,7 +195,7 @@ export function NewArtifactPage({
             render(shownExisting, shownCreate.length)
           ) : (
             <p className="px-3 py-2 text-muted-soft">
-              No previews, canvases or tabs in this thread yet.
+              Nothing open in this thread yet.
             </p>
           )}
         </Section>
@@ -218,7 +239,7 @@ function Row({
     <button
       type="button"
       tabIndex={-1}
-      className={`${ROW} ${active ? 'bg-surface-soft' : ''}`}
+      className={`${ROW} ${active ? 'bg-floor-hover' : ''}`}
       onMouseMove={onHover}
       onClick={item.run}
     >

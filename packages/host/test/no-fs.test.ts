@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import {readdirSync, readFileSync, statSync} from 'node:fs';
+import path from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+
+// What the host saves goes through Storage, so a database (and later the cloud) can keep it. Only these files may touch
+// the disk, each for a reason that isn't the host's records: the file backend itself, blobs, git and worktrees, the
+// user's own folders, or what only means something on this computer.
+const ALLOWED: Record<string, string> = {
+  // The file backend
+  'data/file-documents.ts': 'file backend',
+  'stores/durable-file.ts': 'file backend',
+  'stores/file-version.ts': 'file backend',
+  'stores/json-file.ts': 'file backend',
+  'stores/workspace/workspace-file.ts': 'file backend',
+  'stores/workspace/thread-log.ts': 'file backend',
+  'data/pg/open-storage.ts':
+    'database backend: its folder and the mark saying it holds the newest data',
+
+  // Blobs: attachments, pages, skills' folders, turn snapshots
+  'threads/attachments.ts': 'blobs',
+  'threads/turn-history.ts': 'blobs',
+  'threads/review.ts': 'blobs',
+  'stores/workspace/thread-files.ts': 'blobs',
+  'stores/skill-store.ts': "blobs: skills' folders the agent runs scripts from",
+  'composition/bots.ts': "blobs: bots' attached files",
+  'bots/move-automations.ts':
+    "host: an older app's automations.json, moved into bots once",
+  'canvas/canvas-assets.ts': 'blobs',
+  'canvas/canvas-theme.ts': 'blobs',
+  'canvas/code-guide.ts': 'blobs',
+  'canvas/page.ts': 'blobs',
+  'canvas/preview-files.ts': 'blobs',
+  'canvas/preview.ts': 'blobs',
+  'thread-bundle/export.ts': 'blobs: a thread written out for the user',
+  'thread-bundle/import.ts': 'blobs: a thread the user brings in',
+  'handlers/bundle-handlers.ts': 'blobs: a thread written out for the user',
+
+  // Git, worktrees and the user's folders
+  'git/git-host.ts': 'git',
+  'git/git-locks.ts': 'git',
+  'git/ref-cache.ts': 'git',
+  'git/thread-commit.ts': 'git',
+  'git/thread-git/local.ts': 'git',
+  'worktrees/thread-project.ts': 'worktrees',
+  'worktrees/worktree-service.ts': 'worktrees',
+  'stores/workspace-store.ts':
+    "the project's folders: a deleted thread's pages and snapshots",
+  'sources.ts': "the project's folders",
+  'locate-file.ts': "the project's folders",
+  'handlers/file-handlers.ts': "the project's folders",
+  'file-watch.ts':
+    "the project's folders: watched so the explorer shows changes",
+  'handlers/ports-handlers.ts':
+    "the project's folders: matching a server's working folder to a checkout",
+  'handlers/project-handlers.ts': 'the Personal folder',
+  'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
+  'cloud/cloud-move.ts': 'worktrees',
+  'handlers/cloud-handlers.ts': 'worktrees',
+
+  // This computer only
+  'data-lock.ts': 'host: one app per data folder',
+  'host-id.ts': "host: this computer's id",
+  'platform.ts': 'host',
+  'browser.ts': 'host',
+  'app-context.ts': "host: learned skills' state folder, opened to the sandbox",
+  'stores/settings-store.ts':
+    'host: whether the workspace folder it names exists',
+  'import-sources.ts': "host: other apps' data, read once on import",
+  'handlers/import-handlers.ts': "host: other apps' data, read once on import",
+  'memory/memory-import.ts':
+    "host: an earlier copy of the app's data, read once",
+  'memory/memory-source.ts': "host: other apps' memory files, read once",
+  'handlers/agent-sessions-scan.ts':
+    "host: other agents' session files, only read",
+};
+
+// The file backend's own helpers count too: writing through them is writing to the disk.
+const importsFs =
+  /from\s+['"](?:(?:node:)?fs(?:\/promises)?|[./]*(?:stores\/)?(?:durable-file|json-file|file-version))['"]/;
+
+const srcDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../src',
+);
+
+function* sourceFiles(dir: string): Generator<string> {
+  for (const name of readdirSync(dir)) {
+    const full = path.join(dir, name);
+    if (statSync(full).isDirectory()) yield* sourceFiles(full);
+    else if (name.endsWith('.ts')) yield full;
+  }
+}
+
+test('only the file backend, blobs, git and host-only code touch the disk', () => {
+  const found = [...sourceFiles(srcDir)]
+    .filter(f =>
+      importsFs.test(
+        readFileSync(f, 'utf8').replaceAll(/^import type [^;]*;/gm, ''),
+      ),
+    )
+    .map(f => path.relative(srcDir, f).split(path.sep).join('/'));
+
+  assert.deepEqual(
+    found.filter(f => !(f in ALLOWED)),
+    [],
+    'save through Storage, or add the file to ALLOWED with why it must use the disk',
+  );
+
+  assert.deepEqual(
+    Object.keys(ALLOWED).filter(f => !found.includes(f)),
+    [],
+    'no longer uses the disk: take it off ALLOWED',
+  );
+});

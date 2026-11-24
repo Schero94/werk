@@ -12,14 +12,21 @@ export function threadModel(
 ): ResolvedModel {
   const {store, settings} = ctx;
   const config =
-    (preferSubagent ? settings.subagentModel : undefined) ??
-    settings.modelFor(store.thread(threadId)?.modelId);
+    (preferSubagent
+      ? settings.subagentModelFor(store.thread(threadId)?.subagentModelId)
+      : undefined) ?? settings.modelFor(store.thread(threadId)?.modelId);
 
   const connection = config && settings.connection(config.id);
   if (!connection)
     throw new Error('There is no model to use. Add one in Settings.');
 
-  return resolveModel(connection.config, connection.keys, connection.env);
+  return resolveModel(
+    connection.config,
+    connection.keys,
+    connection.env,
+    {},
+    {threadId, projectId: store.thread(threadId)?.projectId},
+  );
 }
 
 /** The model for a quick task (a title, a commit message): the small model the user picked, else the thread provider's own small one; null when there's none. */
@@ -37,5 +44,11 @@ export function smallThreadModel(
     ? minimalReasoning(connection.config)
     : titleModelConfig(ctx.catalog, connection.config);
 
-  return resolveModel(small, connection.keys, connection.env);
+  return resolveModel(
+    small,
+    connection.keys,
+    connection.env,
+    {},
+    {threadId, projectId: store.thread(threadId)?.projectId},
+  );
 }

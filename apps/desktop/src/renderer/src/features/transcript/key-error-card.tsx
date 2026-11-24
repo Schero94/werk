@@ -1,23 +1,11 @@
 import {cn} from 'cn';
-import {createContext, useContext, useId, useState} from 'react';
+import {useContext, useId, useState} from 'react';
 
 import {TAB_ACTION, TAB_ACTION_PRIMARY} from '@/components/composer-tab';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {KeyFixContext} from './key-fix';
 import {TranscriptNotice} from './transcript-notice';
-
-/** How a rejected API key can be fixed from the transcript; absent where it can't, e.g. in a subagent's transcript. */
-export interface KeyFix {
-  /** The provider of the thread's model, e.g. "Anthropic". */
-  provider: string;
-  /** Tests the key, then saves it for the thread's model. Never sends a chat message. */
-  save: (apiKey: string) => Promise<void>;
-  openSettings: () => void;
-  /** Opens the settings where cloud sandbox keys live, for turns the sandbox failed rather than the model. */
-  openCloudSettings: () => void;
-}
-
-export const KeyFixContext = createContext<KeyFix | undefined>(undefined);
 
 const linkClass =
   'cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';

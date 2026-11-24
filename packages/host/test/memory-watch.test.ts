@@ -352,7 +352,7 @@ test('the ledger survives a restart, and an invalid state file is set aside', as
   freshOn(memory, classifier().fn, dir);
   assert.ok(
     readdirSync(path.join(dir, 'memory')).some(f =>
-      f.startsWith('watch.json.invalid-'),
+      f.startsWith('watch.json.corrupt-'),
     ),
   );
 });

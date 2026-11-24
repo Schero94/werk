@@ -35,6 +35,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     server: z.string(),
     tool: z.string(),
     input: z.unknown(),
+    /** What the call would do, in one plain sentence, when one was written for the card. */
+    summary: z.string().max(300).optional(),
   }),
   /**
    * Reaching a folder outside the workspace: `path` is what the tool asked for, `directory` the folder approving it opens
@@ -93,8 +95,131 @@ export const StepUsage = z.object({
   outputTokens: z.number().int().nonnegative(),
   cacheReadTokens: z.number().int().nonnegative(),
   cacheWriteTokens: z.number().int().nonnegative(),
+  /** Of `outputTokens`, how many the model spent thinking, when its provider says. */
+  reasoningTokens: z.number().int().nonnegative().optional(),
+  /**
+   * What the call (or calls) cost in USD, priced when they ran at the rates of the model that made them: the same
+   * figure the usage ledger holds. Absent for calls from before costs were recorded, and for models without prices.
+   */
+  cost: z.number().nonnegative().optional(),
+  /** Some of `cost` is a lower bound: a price the catalog doesn't list was taken from another (see `CallCost`). */
+  costEstimated: z.boolean().optional(),
 });
 export type StepUsage = z.infer<typeof StepUsage>;
+
+/**
+ * One model call's token use, as its provider reported it. `input` counts every input token, cached or not; `output`
+ * counts every output token, thinking included.
+ */
+export const CallUsage = z.object({
+  input: z.number().int().nonnegative(),
+  /** Of `input`, the tokens neither read from nor written to the cache. */
+  noCache: z.number().int().nonnegative(),
+  cacheRead: z.number().int().nonnegative(),
+  cacheWrite: z.number().int().nonnegative(),
+  /** Of `cacheWrite`, the tokens written to an hour-long cache, when the provider says (Anthropic). */
+  cacheWrite1h: z.number().int().nonnegative().optional(),
+  output: z.number().int().nonnegative(),
+  /** Of `output`, the thinking tokens, when the provider says. */
+  reasoning: z.number().int().nonnegative().optional(),
+});
+export type CallUsage = z.infer<typeof CallUsage>;
+
+/** USD per million tokens, as models.dev lists them for one model. */
+const PriceRates = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative().optional(),
+  cacheWrite: z.number().nonnegative().optional(),
+  /** Thinking tokens, when billed apart from other output. */
+  reasoning: z.number().nonnegative().optional(),
+});
+
+export const ModelPrice = PriceRates.extend({
+  /**
+   * Rates for calls whose input is over `above` tokens, when the model charges more for long contexts; lowest first.
+   * A rate a tier doesn't list is the base one.
+   */
+  tiers: z
+    .array(PriceRates.partial().extend({above: z.number().int().positive()}))
+    .optional(),
+});
+export type ModelPrice = z.infer<typeof ModelPrice>;
+
+/** What a call cost in USD, by part. `cacheWrite` covers both cache lengths. */
+export const CallCost = z.object({
+  input: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  total: z.number().nonnegative(),
+  /**
+   * A lower bound: some tokens had no listed price and were priced at another, e.g. cache reads at the input rate, or
+   * hour-long cache writes at the 5-minute rate models.dev lists.
+   */
+  estimated: z.boolean(),
+});
+export type CallCost = z.infer<typeof CallCost>;
+
+/** What a model call was made for, so the usage page can say where spend went. */
+export const UsageFeature = z.enum([
+  'agent',
+  'subagent',
+  'memory.observer',
+  'memory.reflector',
+  'memory.review',
+  'memory.classify',
+  'memory.dream',
+  'skills',
+  'title',
+  'review-guide',
+  'bot-draft',
+  'action-summary',
+  'bot-status',
+  'bot-reply',
+  'btw',
+  'connection-test',
+  'other',
+]);
+export type UsageFeature = z.infer<typeof UsageFeature>;
+
+/**
+ * One line of the usage ledger: a model call, or for calls imported from before the ledger, a day's calls summed.
+ * Written once, when the call ends, with the price it was charged at, and never changed: switching, forking or
+ * deleting a thread doesn't change what was spent.
+ */
+export const UsageRecord = z.object({
+  v: z.literal(1),
+  /** When the call ended (ms since epoch). */
+  at: z.number(),
+  feature: UsageFeature,
+  threadId: z.string().optional(),
+  projectId: z.string().optional(),
+  /** The subagent that made it, when one did. */
+  agentId: z.string().optional(),
+  /**
+   * The bot it was for: its conversation, a thread it started for itself, or its own upkeep (status lines, quick
+   * replies, action summaries). Kept when the bot is deleted or the user takes one of its threads over.
+   */
+  botId: z.string().optional(),
+  /** The model's id in settings, e.g. "anthropic/claude-sonnet-5-5"; the id the provider was sent is `apiModel`. */
+  modelId: z.string(),
+  modelName: z.string(),
+  providerId: z.string(),
+  apiModel: z.string(),
+  /** `aborted`: stopped before the provider reported usage; `error`: failed. Neither has usage. */
+  status: z.enum(['ok', 'aborted', 'error']),
+  /** Null when the call ended before its provider reported what it used. */
+  usage: CallUsage.nullable(),
+  /** The rates it was priced at; null when the model has none listed (e.g. custom models). */
+  price: ModelPrice.nullable(),
+  cost: CallCost.nullable(),
+  /** How many calls this line sums; 1 when absent. Only imported lines sum several. */
+  calls: z.number().int().positive().optional(),
+  /** Imported from a thread's log: its date may be the thread's, and it was priced at the thread's model then. */
+  approximate: z.boolean().optional(),
+});
+export type UsageRecord = z.infer<typeof UsageRecord>;
 
 export const Attachment = z.object({
   /** Names the stored file, so it can't contain path separators. */
@@ -129,6 +254,50 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('resume'),
     after: z.enum(['context-full', 'stopped', 'failed']).optional(),
   }),
+  /** A bot's routine sent it on its schedule; nobody typed it. */
+  z.object({
+    kind: z.literal('routine'),
+    routineId: z.string().max(200),
+  }),
+  /**
+   * Another bot handed it work. `chain` is every bot the request passed through, the sender last, so a bot can't be
+   * asked back into a chain it's already in.
+   */
+  z.object({
+    kind: z.literal('bot'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+    chain: z.array(z.string().max(200)).max(20),
+    /** How many answers the request has already come back with, so two bots can't trade messages without end. */
+    round: z.number().int().min(0).max(100).optional(),
+  }),
+  /**
+   * Another bot's answer to work this bot handed it, arriving as a message of its own once that bot is done. `chain` is
+   * the bots the request went through before this one, as it was when this bot asked.
+   */
+  z.object({
+    kind: z.literal('bot-reply'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+    chain: z.array(z.string().max(200)).max(20),
+    round: z.number().int().min(0).max(100).optional(),
+    /** It couldn't finish: what the sender reads is why, not an answer. */
+    failed: z.boolean().optional(),
+  }),
+  /** A bot handed this thread work too long for its conversation; the thread's answer goes back to it when done. */
+  z.object({
+    kind: z.literal('task'),
+    fromId: z.string().max(200),
+    fromName: z.string().max(200),
+  }),
+  /** A thread this bot handed work to is done: its answer, as a message of its own. */
+  z.object({
+    kind: z.literal('task-reply'),
+    threadId: z.string().max(200),
+    title: z.string().max(200),
+    /** It couldn't finish: what the bot reads is why, not an answer. */
+    failed: z.boolean().optional(),
+  }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
@@ -159,6 +328,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
   z.object({type: z.literal('session.cancel')}),
   /** Stops a command running in the background. Stopping the turn doesn't; this does. */
   z.object({type: z.literal('job.stop'), jobId: z.string()}),
+  /** Tries a failed observational memory save again on demand. */
+  z.object({type: z.literal('memory.retry')}),
 ]);
 export type ClientMsg = z.infer<typeof ClientMsg>;
 
@@ -244,6 +415,17 @@ export const CoreEvent = z.discriminatedUnion('type', [
     attachments: z.array(Attachment).optional(),
   }),
   /**
+   * A chat's quick answer to a message the user sent while the agent was busy, written by a quick model so the reply
+   * comes at once rather than when the agent's current step ends (see SessionOptions.quickReply). Shown as the agent's
+   * own message; the agent is told it was sent when it reads the message it answers.
+   */
+  z.object({
+    ...base,
+    type: z.literal('turn.replied'),
+    at: z.number().int().nonnegative(),
+    text: z.string(),
+  }),
+  /**
    * Observational memory changed what the agent's context is made of: the Observer started or finished writing
    * observations (`reflected` when the Reflector condensed the log), or a turn continued from observations instead of
    * the earlier messages (`reason: "limit"` when that was to fit the context window, not because the cache expired;
@@ -272,6 +454,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     forced: z.boolean().optional(),
     /** When `failed`, failures in a row, this one included. */
     failures: z.number().optional(),
+    /** When `failed`, whether an automatic retry is scheduled before the next turn. */
+    retrying: z.boolean().optional(),
   }),
   /**
    * Long-term memory entries were brought up for the agent because the turn's work touched them: on the user's
@@ -360,6 +544,19 @@ export const CoreEvent = z.discriminatedUnion('type', [
     approved: z.boolean(),
     /** The action that was approved, when the user changed it from the one requested. */
     action: PendingAction.optional(),
+    /** Nobody answered in time while nobody was watching the run (a bot's routine): the call was skipped, not refused. */
+    expired: z.literal(true).optional(),
+  }),
+  /**
+   * A change to Rokura's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
+   * rule). Clients can still show what it did, as they show one the user approved.
+   */
+  z.object({
+    ...base,
+    type: z.literal('approval.granted'),
+    /** The tool call it let run. */
+    callId: z.string(),
+    action: PendingAction,
   }),
   z.object({
     ...base,

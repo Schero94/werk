@@ -7,7 +7,7 @@ export const PRIMARY_ACTION =
 
 /** A way out rather than a step forward, e.g. Skip: just text. */
 export const TEXT_ACTION =
-  'bg-transparent px-0 text-xs font-normal text-muted-ink hover:bg-transparent hover:text-ink dark:hover:bg-transparent';
+  'bg-transparent px-0 text-xs font-normal text-muted-ink hover:bg-transparent hover:text-ink';
 
 export const OUTLINE_ACTION =
-  'border-hairline bg-transparent font-medium text-ink hover:bg-surface-soft hover:text-ink dark:hover:bg-surface-soft';
+  'border-hairline bg-transparent font-medium text-ink hover:bg-floor-hover hover:text-ink';

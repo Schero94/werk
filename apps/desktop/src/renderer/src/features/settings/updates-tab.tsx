@@ -5,10 +5,9 @@ import {useEffect, useState} from 'react';
 import {Markdown} from '@/components/markdown';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
@@ -16,7 +15,7 @@ import {local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /** The app's update state, kept current by main's pushes; null where the host can't update (the web client). */
-export function useUpdateState(): UpdateState | null {
+function useUpdateState(): UpdateState | null {
   const local = localApi();
   const [state, setState] = useState<UpdateState | null>(null);
 
@@ -130,7 +129,10 @@ export function UpdatesTab({blurb}: {blurb: string}) {
   return (
     <>
       <SettingsHeader title="Updates" description={blurb} />
-      <SettingsGroup>
+      <SettingsSection
+        title="This version"
+        hint="Updates download on their own and install when you restart."
+      >
         <SettingsCard>
           <SettingsRow
             title={state ? `Version ${state.version}` : 'Updates'}
@@ -161,17 +163,19 @@ export function UpdatesTab({blurb}: {blurb: string}) {
             )}
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
       {state?.releases && state.releases.length > 0 && (
-        <SettingsGroup>
-          <SettingsGroupTitle>Recent releases</SettingsGroupTitle>
+        <SettingsSection
+          title="Recent releases"
+          hint="What changed in recent versions."
+        >
           <SettingsCard>
             {state.releases.map(r => (
               <ReleaseRow key={r.version} release={r} state={state} />
             ))}
           </SettingsCard>
-        </SettingsGroup>
+        </SettingsSection>
       )}
     </>
   );

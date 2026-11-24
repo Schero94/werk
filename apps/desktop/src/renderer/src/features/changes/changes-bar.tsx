@@ -1,5 +1,6 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {
+  ArchiveIcon,
   ArrowUpIcon,
   CheckIcon,
   ClockIcon,
@@ -16,10 +17,12 @@ import {
   TAB_ICON_ACTION_LAST,
   TabIconAction,
 } from '@/components/composer-tab';
+import {archiveThreads} from '@/lib/archive';
 import {cn} from '@/lib/utils';
 
-import {CommitWarning, useCommitFlow} from './commit-flow';
+import {CommitWarning} from './commit-flow';
 import type {FileChange} from './file-changes';
+import {useCommitFlow} from './use-commit-flow';
 import {type LoadedDiff, totalStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 
@@ -39,6 +42,8 @@ export function ChangesBar({
   onAskAgent,
   agentCommitAsked = false,
   onAgentCommitSeen,
+  onCommitted,
+  threadId,
 }: {
   changes: FileChange[];
   diffs: Map<string, LoadedDiff>;
@@ -51,6 +56,10 @@ export function ChangesBar({
   /** The agent was asked to commit from elsewhere (the review page), so the bar shows it committing; cleared via `onAgentCommitSeen`. */
   agentCommitAsked?: boolean;
   onAgentCommitSeen?: () => void;
+  /** A commit went through, or the agent was asked to make it. */
+  onCommitted?: () => void;
+  /** The thread, which Archive puts away once everything is committed; none hides Archive. */
+  threadId?: string | null;
 }) {
   const [message, setMessage] = useState<string | null>(null);
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
@@ -71,7 +80,10 @@ export function ChangesBar({
       setAgentCommitting(true);
       onAskAgent(request);
     },
-    () => setMessage(null),
+    () => {
+      setMessage(null);
+      onCommitted?.();
+    },
   );
 
   const {state, busy} = git;
@@ -97,6 +109,8 @@ export function ChangesBar({
   }, [agentCommitting, running, uncommitted]);
 
   const canPush = state !== null && state.unpushed > 0 && state.canPush;
+  // Until git answers, the bar would show every file the thread touched and swap its actions once it does.
+  if (git.loading) return null;
   if (changes.length === 0 && !canPush) return null;
   const {additions, deletions} = totalStats(changes, diffs);
   const canCommit = state !== null && state.uncommitted > 0 && !queued;
@@ -186,6 +200,16 @@ export function ChangesBar({
             onClick={() => setMessage('')}
           >
             <GitCommitHorizontalIcon size={13} />
+          </TabIconAction>
+        )}
+        {changes.length === 0 && threadId && (
+          // The work is done and committed: pushing is optional, so the thread can be put away from here.
+          <TabIconAction
+            label="Archive thread"
+            disabled={running || busy !== null}
+            onClick={() => void archiveThreads([threadId])}
+          >
+            <ArchiveIcon size={13} />
           </TabIconAction>
         )}
         {canPush && (

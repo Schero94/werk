@@ -268,6 +268,101 @@ test('a steered message joins the running turn after the current calls, without 
   );
 });
 
+test('a turn stopped while a steered message waits leaves the message untaken', async () => {
+  // A command returns its output when the turn stops it, rather than failing, so the step ends normally.
+  const {events, session} = setup(
+    [
+      toolCallStep('run_command', {command: 'echo started; sleep 5'}),
+      textStep('Using tabs.'),
+    ],
+    'approve',
+  );
+
+  const push = events.push.bind(events);
+  let stopped = false;
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.output' && !stopped) {
+        stopped = true;
+        // "Send now" on a steering message: it steers, then the turn is stopped to send it as the next one.
+        session.steer('use tabs');
+        session.cancel();
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'format it'});
+
+  assert.ok(stopped);
+  const types = events.map(e => e.type);
+  assert.ok(!types.includes('turn.steered'));
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'cancelled',
+  );
+
+  assert.ok(!session.history.some(m => isSteered(m)));
+});
+
+/** A reply with only hidden thinking: no text, no calls. */
+function emptyStep() {
+  const chunks: LanguageModelV4StreamPart[] = [
+    {type: 'reasoning-start', id: 'r'},
+    {type: 'reasoning-delta', id: 'r', delta: 'Let me write the skill'},
+    {type: 'reasoning-end', id: 'r'},
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'other', raw: 'MALFORMED_FUNCTION_CALL'},
+    },
+  ];
+
+  return {stream: simulateReadableStream({chunks})};
+}
+
+test('an empty reply is asked for again once, and the turn goes on when the second one answers', async () => {
+  const {model, events, session} = setup(
+    [emptyStep(), textStep('Done.')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 2);
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
+
+  // The empty reply left nothing in the history: the retry saw the conversation as it was.
+  assert.deepEqual(
+    session.history.map(m => m.role),
+    ['user', 'assistant'],
+  );
+});
+
+test('a turn whose replies stay empty fails with the reason, instead of finishing silently', async () => {
+  const {model, events, session} = setup(
+    [emptyStep(), emptyStep(), textStep('never asked for')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 2);
+  const finished = events.at(-1);
+  assert.ok(finished?.type === 'turn.finished');
+  assert.equal(finished.status, 'failed');
+  assert.match(
+    finished.error ?? '',
+    /without writing anything or calling a tool \(finish reason: MALFORMED_FUNCTION_CALL\)/,
+  );
+});
+
 test('steering during the final reply makes the agent answer it before the turn finishes', async () => {
   const {model, events, session} = setup(
     [textStep('Done.'), textStep('Also done.')],
@@ -297,6 +392,92 @@ test('steering during the final reply makes the agent answer it before the turn 
     finished?.type === 'turn.finished' && finished.status,
     'completed',
   );
+});
+
+function quickSetup(
+  steps: ReturnType<typeof textStep>[],
+  quickReply: (message: string) => Promise<string | null>,
+) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const model = new MockLanguageModelV4({doStream: steps});
+  const events: CoreEvent[] = [];
+  const session: Session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    quickReply: ({message}) => quickReply(message),
+    onEvent: e => events.push(e),
+  });
+
+  return {model, events, session};
+}
+
+test('a message sent while a command runs is answered at once, in order, and the agent is told what was said', async () => {
+  const {model, events, session} = quickSetup(
+    [
+      toolCallStep('run_command', {command: 'sleep 1'}),
+      textStep('Friday and Monday: done.'),
+    ],
+    async message => `On it, adding ${message}.`,
+  );
+
+  let sent = false;
+  const push = events.push.bind(events);
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started' && !sent) {
+        sent = true;
+        session.steer('monday');
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'friday'});
+
+  const types = events.map(e => e.type);
+  const steered = types.indexOf('turn.steered');
+  // Shown with its reply while the command still runs, and only once.
+  assert.ok(steered > -1 && steered < types.indexOf('tool.finished'));
+  assert.equal(types[steered + 1], 'turn.replied');
+  assert.equal(types.filter(t => t === 'turn.steered').length, 1);
+  const replied = events.find(e => e.type === 'turn.replied');
+  assert.equal(
+    replied?.type === 'turn.replied' && replied.text,
+    'On it, adding monday.',
+  );
+
+  const prompt = JSON.stringify(model.doStreamCalls[1]?.prompt);
+  assert.match(prompt, /monday/);
+  assert.match(prompt, /answered at once on your behalf/);
+  assert.match(prompt, /On it, adding monday/);
+});
+
+test('a message whose quick reply is skipped is shown when the agent reads it', async () => {
+  const {events, session} = quickSetup(
+    [toolCallStep('run_command', {command: 'sleep 0.3'}), textStep('Done.')],
+    async () => null,
+  );
+
+  const push = events.push.bind(events);
+  let sent = false;
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started' && !sent) {
+        sent = true;
+        session.steer('also this');
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'go'});
+
+  const types = events.map(e => e.type);
+  assert.ok(!types.includes('turn.replied'));
+  assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
 });
 
 test('steering an idle session does nothing', () => {

@@ -4,20 +4,24 @@ import type {
   CredentialSummary,
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
+import {EllipsisIcon, InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {PlusIcon} from '@/components/icons';
+import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
+import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -25,7 +29,9 @@ import {host} from '@/lib/host';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {credentialStatus, CredentialStatusDot} from './credential-status';
+import {credentialStatus} from './credential-state';
+import {CredentialStatusDot} from './credential-status';
+import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
 import {ProviderAvatar} from './provider-avatar';
@@ -50,6 +56,7 @@ export function ProviderPage({
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<ModelSummary | null>(null);
 
   useEffect(() => {
     void host
@@ -137,10 +144,13 @@ export function ProviderPage({
           </span>
         }
         description={`${on} of ${total} models in the model picker.`}
+        onBack={onBack}
       />
 
-      <SettingsGroup>
-        <SettingsGroupTitle>Connection</SettingsGroupTitle>
+      <SettingsSection
+        title="Connection"
+        hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
+      >
         <SettingsCard>
           <EditableRow
             title="API key"
@@ -236,20 +246,16 @@ export function ProviderPage({
             </Button>
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead className="items-end">
-          <div className="flex flex-1 flex-col gap-0.5">
-            <SettingsGroupTitle>Models</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Turned-on models appear in the model picker in the chat window.
-            </SettingsGroupHint>
-          </div>
-          <div className="flex items-center gap-1.5">
+      <SettingsSection
+        title="Models"
+        hint="Turned-on models appear in the model picker in the chat window."
+        actions={
+          <>
             {catalog.length > 0 && (
               <>
-                <div className="relative w-48">
+                <div className="relative flex-1">
                   <SearchIcon
                     size={13}
                     className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
@@ -284,26 +290,85 @@ export function ProviderPage({
                 </Tooltip>
               </>
             )}
-            <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
-              <PlusIcon size={13} />
-              Custom model
-            </Button>
-          </div>
-        </SettingsGroupHead>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    aria-label="Custom model"
+                    onClick={() => setAdding(true)}
+                  />
+                }
+              >
+                <PlusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Custom model</TooltipContent>
+            </Tooltip>
+          </>
+        }
+      >
         <SettingsCard>
           {customRows.map(m => (
             <SettingsRow
               key={m.id}
-              title={m.name}
+              title={
+                <span className="flex items-center gap-2">
+                  {m.name}
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={<Badge variant="secondary" tabIndex={0} />}
+                    >
+                      Custom
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-64">
+                      You added this model by its ID. Edit or remove it from its
+                      menu.
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              }
               icon={<ProviderAvatar providerId="" name={m.name} />}
-              description={`${m.modelId} · ${formatTokens(m.contextWindow)} context · custom`}
+              description={[
+                m.modelId,
+                `${formatTokens(m.contextWindow)} context`,
+                m.price &&
+                  `$${m.price.input} / $${m.price.output} per 1M tokens`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             >
               {controls(m)}
-              <Switch
-                checked
-                aria-label={`Remove ${m.name}`}
-                onCheckedChange={() => void run(() => onModels.remove(m.id))}
-              />
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      title="More"
+                      aria-label={`More for ${m.name}`}
+                    />
+                  }
+                >
+                  <EllipsisIcon size={15} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-44">
+                  <DropdownMenuItem onClick={() => setEditing(m)}>
+                    <PencilIcon size={13} />
+                    Edit
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => {
+                      if (confirm(`Remove "${m.name}"?`))
+                        void run(() => onModels.remove(m.id));
+                    }}
+                  >
+                    <XIcon size={13} />
+                    Remove
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </SettingsRow>
           ))}
           {rows.map(cm => {
@@ -368,7 +433,16 @@ export function ProviderPage({
             </SettingsRow>
           )}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
+
+      {editing && (
+        <EditModelDialog
+          model={editing}
+          credentials={settings.credentials}
+          onClose={() => setEditing(null)}
+          onSave={update => onModels.update(editing.id, update)}
+        />
+      )}
 
       {adding && (
         <AddModelDialog

@@ -60,7 +60,7 @@ function PortRow({
     <ContextMenu>
       <ContextMenuTrigger
         render={
-          <div className="group flex items-center gap-2 rounded px-2 py-1.5 hover:bg-surface-card" />
+          <div className="group flex items-center gap-2 rounded px-2 py-1.5 hover:bg-floor-hover" />
         }
       >
         <div className="min-w-0 flex-1">

@@ -5,22 +5,6 @@ import {cn} from '@/lib/utils';
 
 import {ProviderAvatar} from './provider-avatar';
 
-/** The provider suggested to someone who hasn't chosen one yet, in onboarding and on the Models page. */
-export const RECOMMENDED_PROVIDER = 'anthropic';
-
-/** Whether a card steps back: when the recommended provider is in the same list and this card is neither it nor the one chosen. */
-export function quietOthers(
-  list: readonly {id: string}[],
-  id: string,
-  selected?: string,
-): boolean {
-  return (
-    id !== RECOMMENDED_PROVIDER &&
-    id !== selected &&
-    list.some(p => p.id === RECOMMENDED_PROVIDER)
-  );
-}
-
 /** A provider in the Models grid: its logo and action on top, then its name and a detail line. */
 export function ProviderCard({
   providerId,
@@ -82,10 +66,10 @@ export function ProviderCard({
           className={cn(
             'flex h-full w-full flex-col gap-3 rounded-(--radius-card) border p-3.5 text-left transition-colors duration-(--duration-fast) focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default',
             selected
-              ? 'border-ink bg-surface-soft'
+              ? 'border-ink bg-selected'
               : cn(
                   recommended ? 'border-hairline-strong' : 'border-hairline',
-                  'hover:border-hairline-strong hover:bg-surface-soft disabled:opacity-50',
+                  'hover:border-hairline-strong hover:bg-floor-hover disabled:opacity-50',
                 ),
           )}
         >

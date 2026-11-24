@@ -2,6 +2,7 @@ import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
+  BranchPr,
   ChangeStage,
   FileDiff,
   GitState,
@@ -40,6 +41,8 @@ export interface ThreadGit {
   discard(paths: string[], stage?: 'unstaged'): Promise<string[]>;
   /** The branch of the thread's first repository and its latest commits, against `base` when given; null when there's none to show. */
   branchLog(base?: string): Promise<BranchLog | null>;
+  /** The pull request opened from that branch; null when there's none or it can't be told. */
+  branchPr(): Promise<BranchPr | null>;
   /** What's in the real index of each repository, the thread's own files named as `paths` names them. */
   staged(paths: string[]): Promise<StagedChange[]>;
   /** What git hasn't staged, untracked files included, named like {@link staged}. */

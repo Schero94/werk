@@ -11,6 +11,20 @@ export class GitLocks {
   private readonly tails = new Map<string, Promise<void>>();
   /** How many holders and waiters each key has. */
   private readonly users = new Map<string, number>();
+  private changes = 0;
+
+  /**
+   * Goes up whenever locked git work starts or finishes, so a read can tell whether a change the host made could have
+   * happened since it began.
+   */
+  get version(): number {
+    return this.changes;
+  }
+
+  /** Whether any git work holds or waits for a lock. */
+  anyBusy(): boolean {
+    return this.users.size > 0;
+  }
 
   /** The key a project's worktree operations on a machine hold. */
   static project(projectId: string, placement: 'local' | 'cloud'): string {
@@ -49,7 +63,11 @@ export class GitLocks {
       this.users.set(key, (this.users.get(key) ?? 0) + 1);
     }
 
-    const result = Promise.all(before).then(work);
+    const result = Promise.all(before).then(() => {
+      this.changes++;
+
+      return work();
+    });
 
     void result
       .catch(() => undefined)
@@ -61,6 +79,7 @@ export class GitLocks {
           if (this.tails.get(key) === done) this.tails.delete(key);
         }
 
+        this.changes++;
         release();
       });
 
@@ -73,16 +92,17 @@ export class GitLocks {
   }
 
   /**
-   * A worktree operation: refused while another runs on the same project and machine, then held over the project and
-   * the keys of every repository folder it may touch (resolved by `repos`, while the project is already marked busy),
-   * so commits there wait for it and it waits for ones already under way.
+   * A worktree operation: refused while another runs on the same project and machine (or, with `wait`, run after it),
+   * then held over the project and the keys of every repository folder it may touch (resolved by `repos`, while the
+   * project is already marked busy), so commits there wait for it and it waits for ones already under way.
    */
   async exclusive<T>(
     projectKey: string,
     repos: () => Promise<readonly string[]>,
     work: () => Promise<T>,
+    wait = false,
   ): Promise<T> {
-    if (this.busy(projectKey))
+    if (!wait && this.busy(projectKey))
       throw new Error(
         'Another worktree operation on this project is still running.',
       );

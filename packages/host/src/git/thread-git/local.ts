@@ -7,6 +7,7 @@ import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   BranchLog,
+  BranchPr,
   ChangeStage,
   FileDiff,
   GitState,
@@ -17,6 +18,7 @@ import type {
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
+import {branchPr} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch,
@@ -300,6 +302,21 @@ export class LocalThreadGit implements ThreadGit {
           base,
           this.folders.length > 1 ? `${f.name}/` : '',
         );
+
+    return null;
+  }
+
+  async branchPr(): Promise<BranchPr | null> {
+    for (const f of this.folders) {
+      if (!(await isRepo(f.path))) continue;
+      const [branch, base] = await Promise.all([
+        currentBranch(f.path),
+        defaultBranch(f.path),
+      ]);
+
+      // The default branch is what pull requests go into, not where one comes from.
+      return branch && branch !== base ? branchPr(f.path, branch) : null;
+    }
 
     return null;
   }
@@ -649,13 +666,13 @@ async function gitState(folders: Folder[], paths: string[]): Promise<GitState> {
 async function changedFiles(root: string): Promise<Set<string> | null> {
   try {
     const prefix = (await git(root, ['rev-parse', '--show-prefix'])).trim();
+    // At the repository's top no pathspec is needed, and git uses its untracked cache only without one (see
+    // Git.statusAll); below the top, status walks just that folder anyway.
     const out = await git(root, [
-      'status',
+      ...(await localRepos.statusAll(root)),
       '--porcelain',
       '-z',
-      '--untracked-files=all',
-      '--',
-      '.',
+      ...(prefix ? ['--', '.'] : []),
     ]);
 
     const files = new Set<string>();

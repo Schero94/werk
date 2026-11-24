@@ -33,7 +33,6 @@ import type {
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
-import {stageLocalFile, stagePendingPage} from '../canvas/preview';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
@@ -278,12 +277,17 @@ function realPath(p: string): string {
 }
 
 export function fileHandlers(
-  ctx: Pick<AppContext, 'store' | 'cloud' | 'env' | 'fileWatch'>,
+  ctx: Pick<
+    AppContext,
+    'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage'
+  > &
+    Partial<Pick<AppContext, 'userEdits'>>,
 ): Pick<
   Handlers,
   | 'findFile'
   | 'openFile'
   | 'readFile'
+  | 'saveFile'
   | 'listDir'
   | 'searchCode'
   | 'watchFiles'
@@ -348,12 +352,13 @@ export function fileHandlers(
         : [];
   }
 
-  function find(path: string) {
+  /** The file in the open local project, or null; one that isn't there yet only with `missingToo`, for creating it. */
+  function find(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     if (!projectId || !store.project(projectId)) return null;
     const mounts = store.mounts(projectId, store.activeThreadId);
     const file = locateFile(mounts, path);
-    if (!file || !existsSync(file.absolute)) return null;
+    if (!file || (!missingToo && !existsSync(file.absolute))) return null;
 
     return {
       ...file,
@@ -361,8 +366,21 @@ export function fileHandlers(
     };
   }
 
-  /** The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. */
-  async function findInCloud(path: string) {
+  /** One of the open local project's folders, given by its path or name: its absolute path, or undefined. */
+  function projectFolder(path: string) {
+    const projectId = store.activeProjectId;
+    if (!projectId || !store.project(projectId)) return undefined;
+
+    return store
+      .mounts(projectId, store.activeThreadId)
+      .find(m => m.path === path || m.name === path)?.path;
+  }
+
+  /**
+   * The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. A file that
+   * isn't there yet is found only with `missingToo`, for creating it; its `info` is then undefined.
+   */
+  async function findInCloud(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
     if (!projectId || store.placement(threadId) !== 'cloud') return undefined;
@@ -383,7 +401,7 @@ export function fileHandlers(
     if (!mount || !threadId || store.thread(threadId)?.placement !== 'cloud')
       return null;
     const info = await box.stat(abs).catch(() => undefined);
-    if (!info) return null;
+    if (!info && !missingToo) return null;
 
     return {
       box,
@@ -404,6 +422,10 @@ export function fileHandlers(
       return {
         folder: file.folder,
         relative: relative(file.root, file.absolute).split('\\').join('/'),
+        // A folder is shown in the file tree rather than opened in a tab.
+        ...(statSync(file.absolute, {throwIfNoEntry: false})?.isDirectory() && {
+          dir: true,
+        }),
       };
     },
 
@@ -427,7 +449,7 @@ export function fileHandlers(
             type: 'unsupported',
             reason: `${kind === 'pdf' ? 'PDFs' : 'Video and audio files'} in a cloud sandbox can't be shown yet.`,
           };
-        if (info.size > MAX_TEXT_BYTES)
+        if (info!.size > MAX_TEXT_BYTES)
           return {
             ...where,
             type: 'unsupported',
@@ -435,7 +457,12 @@ export function fileHandlers(
           };
         const text = await box.readAbsolute(abs).catch(() => null);
         if (text === null)
-          return {...where, type: 'unsupported', reason: "It's a folder."};
+          return {
+            ...where,
+            type: 'unsupported',
+            reason: "It's a folder.",
+            dir: true,
+          };
         if (text.slice(0, 8192).includes('\0'))
           return {
             ...where,
@@ -455,7 +482,12 @@ export function fileHandlers(
 
       const info = await stat(file.absolute);
       if (!info.isFile())
-        return {...where, type: 'unsupported', reason: "It's a folder."};
+        return {
+          ...where,
+          type: 'unsupported',
+          reason: "It's a folder.",
+          dir: true,
+        };
       const ext = extname(file.absolute).toLowerCase();
       const image = IMAGE_TYPES[ext];
 
@@ -467,7 +499,7 @@ export function fileHandlers(
         view?.kind === 'video' ||
         view?.kind === 'audio'
       ) {
-        const url = stageLocalFile(file.absolute);
+        const url = ctx.previewStage.localFile(file.absolute);
         if (url) return {...where, type: view.kind, url};
       }
 
@@ -500,9 +532,73 @@ export function fileHandlers(
 
       // Pages are served sandboxed with no network, like an attached HTML file, so the file can't reach the app.
       if (ext === '.html' || ext === '.htm')
-        return {...where, type: 'html', url: stagePendingPage(text)};
+        return {...where, type: 'html', url: ctx.previewStage.page(text)};
 
       return {...where, type: 'text', text};
+    },
+
+    async saveFile(path, text, expected) {
+      const threadId = store.activeThreadId;
+      // null: a file the user is creating, written only if nothing is there yet.
+      const creating = expected === null;
+      const cloud = await findInCloud(path, creating);
+      if (cloud === null) throw new Error(`${path} isn't in this thread.`);
+      let where: {folder: string; relative: string};
+      let folders: number;
+
+      if (cloud) {
+        // The box can't write only-if-missing, so creating checks first; the gap is a moment, not an edit session.
+        if (!creating || cloud.info) {
+          const now = await cloud.box.readAbsolute(cloud.abs);
+          if (now !== expected) return {saved: false, text: now};
+        }
+
+        await cloud.box.writeFile(cloud.abs, text);
+        where = cloud.where;
+        folders = cloud.box.mounts.length;
+      } else {
+        const file = find(path, creating);
+        if (!file) throw new Error(`${path} isn't in this project.`);
+
+        if (creating) {
+          await mkdir(dirname(file.absolute), {recursive: true});
+
+          try {
+            await writeFile(file.absolute, text, {
+              encoding: 'utf8',
+              flag: 'wx',
+            });
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+            if ((await stat(file.absolute)).isDirectory())
+              throw new Error(`${path} is a folder.`);
+
+            // Made by someone else (the agent, most likely) since it was named: the user picks which to keep.
+            return {saved: false, text: await readFile(file.absolute, 'utf8')};
+          }
+        } else {
+          const now = await readFile(file.absolute, 'utf8');
+          if (now !== expected) return {saved: false, text: now};
+          await writeFile(file.absolute, text, 'utf8');
+        }
+
+        where = {
+          folder: file.folder,
+          relative: relative(file.root, file.absolute).split('\\').join('/'),
+        };
+
+        folders = store.mounts(store.activeProjectId!, threadId).length;
+      }
+
+      // Named as the agent names it: inside a folder, unless the workspace has several.
+      if (threadId)
+        ctx.userEdits?.add(
+          threadId,
+          folders > 1 ? `${where.folder}/${where.relative}` : where.relative,
+          creating,
+        );
+
+      return {saved: true};
     },
 
     async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
@@ -605,6 +701,10 @@ export function fileHandlers(
     },
 
     async openFile(path, action) {
+      // One of the project's own folders, by path or name, which find() doesn't return: it only finds what's inside.
+      const root = action === 'reveal' ? projectFolder(path) : undefined;
+      if (root) return requireDesktop(ctx.env).showItemInFolder(root);
+
       const file = find(path);
       if (!file) throw new Error(`${path} isn't in this project.`);
       const shell = requireDesktop(ctx.env);

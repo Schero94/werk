@@ -4,10 +4,15 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 
-type SkillDeps = Pick<AppContext, 'env' | 'learnedFor' | 'mcpProject'>;
+type SkillDeps = Pick<AppContext, 'env' | 'learnedFor' | 'projectAt'>;
 
-function skillsFor(ctx: SkillDeps, projectId: string | undefined) {
-  const project = projectId ? ctx.mcpProject(projectId) : undefined;
+/** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
+function skillsFor(
+  ctx: SkillDeps,
+  projectId: string | undefined,
+  worktreeId: string | undefined,
+) {
+  const project = projectId ? ctx.projectAt(projectId, worktreeId) : undefined;
   if (projectId && !project) throw new Error('Project not found.');
 
   return listSkills(
@@ -25,11 +30,11 @@ export function skillHandlers(
   ctx: SkillDeps,
 ): Pick<Handlers, 'skills' | 'openSkill'> {
   return {
-    async skills({projectId}) {
-      return skillsFor(ctx, projectId);
+    async skills({projectId, worktreeId}) {
+      return skillsFor(ctx, projectId, worktreeId);
     },
-    async openSkill({projectId, file, action}) {
-      const view = await skillsFor(ctx, projectId);
+    async openSkill({projectId, worktreeId, file, action}) {
+      const view = await skillsFor(ctx, projectId, worktreeId);
       // Only files the listing shows, so the renderer can't open arbitrary paths.
       if (![...view.skills, ...view.problems].some(s => s.file === file))
         throw new Error('Skill not found.');

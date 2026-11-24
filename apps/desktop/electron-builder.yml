@@ -29,6 +29,8 @@ extraResources:
 # node-pty is a native module; it has to live outside the asar archive to be loaded.
 asarUnpack:
   - '**/node_modules/node-pty/**'
+  # PGlite (the `database` flag) loads its WebAssembly and data files from beside its code.
+  - '**/node_modules/@electric-sql/pglite/**'
 npmRebuild: true
 # The UI is English-only; Electron's other locale packs are dead weight for the first-launch scan.
 electronLanguages: [en]

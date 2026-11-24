@@ -1,8 +1,42 @@
 import {isAbsolute, join} from 'node:path';
 
 import {type GitHost, localGit} from './git-host';
+import {porcelainCounts, UNMERGED_CODES} from './parse';
 
 export type Strategy = 'merge' | 'rebase';
+
+/**
+ * `git status` listing every untracked file, with git's untracked cache on. Finding untracked files is most of what
+ * status costs in a large repository (it opens every folder: ~400ms of ~450ms on n8n); the cache, kept in the index,
+ * remembers each folder's listing by its modified and changed times so later calls open only folders that changed
+ * (~90ms). git only uses the cache for the mode set in config, never one given as a flag, hence
+ * `status.showUntrackedFiles` rather than `--untracked-files=all`, and never with a pathspec. The first call, and
+ * the first after the user's own `git status` in another mode, builds it at the old speed; when the index is locked
+ * git just doesn't save it.
+ */
+const CACHED_STATUS = [
+  '-c',
+  'core.untrackedCache=true',
+  '-c',
+  'status.showUntrackedFiles=all',
+  'status',
+];
+
+const PLAIN_STATUS = ['status', '--untracked-files=all'];
+
+/**
+ * Whether git is 2.37 or later: the first that uses the untracked cache when every untracked file is listed (before,
+ * it's skipped, so it only costs), and well past 2.31's fix to how the cache was sized in memory.
+ */
+export function cachesUntracked(version: string): boolean {
+  const m = /(\d+)\.(\d+)/.exec(version);
+
+  return (
+    !!m && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 37))
+  );
+}
+
+const untrackedCacheOk = new WeakMap<GitHost, Promise<boolean>>();
 
 /**
  * The git work Rokura does on a place's checkouts, on whichever machine holds them: `localRepos` for this computer, or
@@ -129,36 +163,73 @@ export class Git {
 
   /** `main` or whatever the remote calls its default, else `main` or `master` if there is one, else null. */
   async defaultBranch(cwd: string): Promise<string | null> {
-    try {
-      const ref = (
-        await this.git(cwd, [
-          'symbolic-ref',
-          '--short',
-          'refs/remotes/origin/HEAD',
-        ])
-      ).trim();
+    // Asked all at once: each is a git process, and this is on the path of every status the UI shows.
+    const [remote, hasMain, hasMaster] = await Promise.all([
+      this.git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+        .then(ref => ref.trim().replace(/^origin\//, ''))
+        // No remote default; the usual names then.
+        .catch(() => ''),
+      this.branchExists(cwd, 'main'),
+      this.branchExists(cwd, 'master'),
+    ]);
 
-      const name = ref.replace(/^origin\//, '');
-      if (name && (await this.branchExists(cwd, name))) return name;
-    } catch {
-      // No remote default; look for the usual names.
+    if (remote) {
+      if (
+        remote === 'main'
+          ? hasMain
+          : remote === 'master'
+            ? hasMaster
+            : await this.branchExists(cwd, remote)
+      )
+        return remote;
     }
 
-    for (const name of ['main', 'master'])
-      if (await this.branchExists(cwd, name)) return name;
+    return hasMain ? 'main' : hasMaster ? 'master' : null;
+  }
 
-    return null;
+  /**
+   * The start of a `git status` that lists every untracked file, with the untracked cache when this git has it (see
+   * CACHED_STATUS). Add `--porcelain` and the like after it, and no pathspec when the cache should be used.
+   */
+  async statusAll(cwd: string): Promise<string[]> {
+    let ok = untrackedCacheOk.get(this.host);
+
+    if (!ok) {
+      ok = this.host
+        .gitRaw(cwd, ['--version'])
+        .then(cachesUntracked, () => false);
+
+      untrackedCacheOk.set(this.host, ok);
+    }
+
+    return [...((await ok) ? CACHED_STATUS : PLAIN_STATUS)];
   }
 
   /** Files with uncommitted changes, untracked ones included. */
   async changedFiles(cwd: string): Promise<string[]> {
     const out = await this.git(cwd, [
-      'status',
+      ...(await this.statusAll(cwd)),
       '--porcelain',
-      '--untracked-files=all',
     ]);
 
     return out.split('\n').filter(l => l.trim());
+  }
+
+  /**
+   * How many files `changedFiles` would list, and how many of them have conflicts. Status is the slow part of reading a
+   * checkout in a large repository (it looks at every file), so the conflicts come from the same call rather than a
+   * second pass over the files. Nothing changed when git can't tell.
+   */
+  async changeCounts(
+    cwd: string,
+  ): Promise<{changed: number; unmerged: number}> {
+    try {
+      return porcelainCounts(
+        await this.git(cwd, [...(await this.statusAll(cwd)), '--porcelain']),
+      );
+    } catch {
+      return {changed: 0, unmerged: 0};
+    }
   }
 
   /** Commits on `branch` that `base` lacks (`ahead`), and the other way round (`behind`). */
@@ -370,26 +441,34 @@ export class Git {
     ]).catch(() => undefined);
   }
 
-  /** A git-internal path for this checkout (worktrees have their own), made absolute. */
-  private async gitPath(cwd: string, name: string): Promise<string> {
-    const p = (await this.git(cwd, ['rev-parse', '--git-path', name])).trim();
-
-    return isAbsolute(p) ? p : join(cwd, p);
-  }
-
   /** The merge or rebase waiting to be finished in a checkout, if any. */
   async integrationInProgress(cwd: string): Promise<Strategy | null> {
     try {
-      if (
-        (await this.host.exists(await this.gitPath(cwd, 'rebase-merge'))) ||
-        (await this.host.exists(await this.gitPath(cwd, 'rebase-apply')))
-      ) {
-        return 'rebase';
-      }
+      // One git call for the three paths, then the checks side by side.
+      const out = await this.git(cwd, [
+        'rev-parse',
+        '--git-path',
+        'rebase-merge',
+        '--git-path',
+        'rebase-apply',
+        '--git-path',
+        'MERGE_HEAD',
+      ]);
 
-      return (await this.host.exists(await this.gitPath(cwd, 'MERGE_HEAD')))
-        ? 'merge'
-        : null;
+      const paths = out
+        .split('\n')
+        .map(p => p.trim())
+        .filter(Boolean)
+        .map(p => (isAbsolute(p) ? p : join(cwd, p)));
+
+      if (paths.length !== 3) return null;
+      const [rebaseMerge, rebaseApply, merge] = await Promise.all(
+        paths.map(p => this.host.exists(p)),
+      );
+
+      if (rebaseMerge || rebaseApply) return 'rebase';
+
+      return merge ? 'merge' : null;
     } catch {
       return null;
     }
@@ -441,7 +520,7 @@ export class Git {
       const code = entry.slice(0, 2);
       // Renames carry their old path as the next entry.
       if (code[0] === 'R' || code[0] === 'C') i++;
-      if (!['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'].includes(code)) continue;
+      if (!UNMERGED_CODES.has(code)) continue;
       const ours = code[0] === 'D';
       const theirs = code[1] === 'D';
       const [mine, other] =

@@ -8,15 +8,16 @@ export async function gitRoots(
   p: StoredProject,
   g: Git = localRepos,
 ): Promise<string[]> {
-  const roots = new Set<string>();
+  const found = await Promise.all(
+    p.sources.map(async a =>
+      a.kind === 'folder' && (await g.exists(a.path))
+        ? g.repoRoot(a.path)
+        : null,
+    ),
+  );
 
-  for (const a of p.sources) {
-    if (a.kind !== 'folder') continue;
-    const root = (await g.exists(a.path)) ? await g.repoRoot(a.path) : null;
-    if (root) roots.add(root);
-  }
-
-  return [...roots];
+  // A Set keeps the folders' order, each repository once.
+  return [...new Set(found.filter((r): r is string => Boolean(r)))];
 }
 
 /**

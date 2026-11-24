@@ -10,6 +10,11 @@ export {
 } from './control/capabilities/app/app-tool.ts';
 export {appTools} from './control/capabilities/app/app-tools.ts';
 export {memoryTools} from './control/capabilities/app/memory-tool.ts';
+export type {
+  OtherPlace,
+  ProjectHost,
+  ProjectPlan,
+} from './control/capabilities/app/project-tool.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export type {
   ThreadPlan,
@@ -28,6 +33,7 @@ export {
   type Catalog,
   listProviders,
   loadCatalog,
+  parsePrice,
   snapshotCatalog,
   validEffort,
 } from './intelligence/models/catalog.ts';
@@ -49,11 +55,40 @@ export {
   generateCommitMessage,
 } from './intelligence/models/commit-message.ts';
 export {
+  metered,
+  meteredSteps,
+  meteringMiddleware,
+  setUsageMeter,
+  type UsageMeter,
+  type UsageTags,
+  usageTags,
+  withUsage,
+} from './intelligence/models/usage/meter.ts';
+export {
+  addCallUsage,
+  addCosts,
+  callUsage,
+  priceCall,
+  ratesFor,
+  stepUsage,
+} from './intelligence/models/usage/price.ts';
+export {
   answerReviewQuestion,
   generateReviewFindings,
   generateReviewGuideSteps,
 } from './intelligence/models/review-guide.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
+export {
+  type BotDraft,
+  generateBotDraft,
+} from './intelligence/models/bot-draft.ts';
+export {summarizeAction} from './intelligence/models/action-summary.ts';
+export {summarizeWork} from './intelligence/models/work-status.ts';
+export {buildBtwMessages, streamBtwAnswer} from './intelligence/models/btw.ts';
+export {
+  chatTranscript,
+  writeQuickReply,
+} from './intelligence/models/quick-reply.ts';
 export {
   generateThreadTitle,
   minimalReasoning,
@@ -64,9 +99,10 @@ export {
   checkRules,
   type Permissions,
 } from './control/policy/permission-rules.ts';
-export type {
-  AttachmentReader,
-  ModelInputs,
+export {
+  type AttachmentReader,
+  DEFAULT_MAX_IMAGES,
+  type ModelInputs,
 } from './intelligence/attachments.ts';
 export {MEMORY_EVENT, ROLE} from './shared/constants.ts';
 export {rankBM25, searchWords} from './shared/bm25.ts';
@@ -104,13 +140,17 @@ export {
   type MemoryEvent,
   type MemoryCall,
   type MemoryModel,
+  memoryLimits,
   modelView,
+  observe,
   type Observation,
   type Resume,
   trackedCall,
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
+export type {AgentRole} from './intelligence/context/system-prompt.ts';
+export type {AskApproval} from './control/policy/approval-flow.ts';
 export type {Checkpoint} from './control/loop/types.ts';
 export {
   type ExtraTools,

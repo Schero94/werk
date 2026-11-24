@@ -3,6 +3,18 @@ import {
   invokeChannels,
   pushChannels,
 } from '@n8n-loop/protocol/host-api/ipc-channels';
+import {
+  API_VERSION_HEADER,
+  decodeWire,
+  encodeWire,
+  HOST_API_VERSION,
+  OUTDATED_CLIENT_MESSAGE,
+} from '@n8n-loop/protocol/host-api/wire';
+import {
+  type WorkspaceChanges,
+  type WorkspaceUpdate,
+  workspaceClient,
+} from '@n8n-loop/protocol/host-api/workspace-delta';
 
 type Listener = (payload: unknown) => void;
 
@@ -13,6 +25,8 @@ export interface RemoteHostOptions {
   token: string;
   /** The host no longer knows the token (revoked, or its data was reset). */
   onUnauthorized: () => void;
+  /** The host no longer serves this version of the app; it has to be updated (or the page reloaded) first. */
+  onOutdated?: (message: string) => void;
 }
 
 /** Longest wait between attempts to reopen the event stream. */
@@ -21,14 +35,25 @@ const MAX_RETRY_MS = 15_000;
 /**
  * The host API over HTTP to a cloud host: each call is a `POST /api/call`, and pushes arrive on one server-sent event
  * stream that reopens itself when it drops. Missed thread events are fetched by the transcript with
- * `threadEventsSince` once it sees a gap; the workspace is fetched again on reconnect, since its pushes are whole views.
+ * `threadEventsSince` once it sees a gap; the workspace comes as changes, and on reconnect only those missed are fetched.
  */
 export function remoteHost({
   base,
   token,
   onUnauthorized,
+  onOutdated,
 }: RemoteHostOptions): N8nLoopApi {
-  const auth = {authorization: `Bearer ${token}`};
+  const auth = {
+    authorization: `Bearer ${token}`,
+    [API_VERSION_HEADER]: String(HOST_API_VERSION),
+  };
+
+  const outdated = () => {
+    onOutdated?.(OUTDATED_CLIENT_MESSAGE);
+
+    return new Error(OUTDATED_CLIENT_MESSAGE);
+  };
+
   const listeners = new Map<string, Set<Listener>>();
 
   const emit = (name: string, payload: unknown) => {
@@ -47,10 +72,11 @@ export function remoteHost({
     const res = await fetch(`${base}/api/call`, {
       method: 'POST',
       headers: {...auth, 'content-type': 'application/json'},
-      body: JSON.stringify({name, args: sent}),
+      body: JSON.stringify({name, args: encodeWire(sent)}),
     });
 
     if (res.status === 401) onUnauthorized();
+    if (res.status === 426) throw outdated();
     if (!res.ok) throw new Error(`The host answered ${res.status}.`);
     const body = (await res.json()) as {
       ok: boolean;
@@ -60,7 +86,7 @@ export function remoteHost({
 
     if (!body.ok) throw new Error(body.error ?? 'The call failed.');
 
-    return body.value ?? undefined;
+    return decodeWire(body.value) ?? undefined;
   };
 
   // One stream for every push, opened on load and reopened with backoff.
@@ -72,12 +98,11 @@ export function remoteHost({
       try {
         const res = await fetch(`${base}/api/events`, {headers: auth});
         if (res.status === 401) return onUnauthorized();
+        if (res.status === 426) return void outdated();
         if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
         retry = 500;
         if (!first)
-          void call('getWorkspace', []).then(ws =>
-            emit('workspaceChanged', ws),
-          );
+          void workspace.get().then(ws => emit('workspaceChanged', ws));
         first = false;
 
         const reader = res.body
@@ -107,7 +132,15 @@ export function remoteHost({
               payload: unknown;
             };
 
-            emit(name, payload);
+            const value = decodeWire(payload);
+            // Session events come a frame at a time, as an array; listeners still get them one by one.
+            if (name === 'event' && Array.isArray(value))
+              for (const event of value) emit(name, event);
+            else if (name === 'workspaceChanged')
+              void workspace
+                .received(value as WorkspaceUpdate)
+                .then(ws => emit(name, ws));
+            else emit(name, value);
           }
         }
       } catch (err) {
@@ -118,6 +151,11 @@ export function remoteHost({
       retry = Math.min(retry * 2, MAX_RETRY_MS);
     }
   };
+
+  const workspace = workspaceClient(
+    cursor =>
+      call('getWorkspaceChanges', [cursor]) as Promise<WorkspaceChanges>,
+  );
 
   void listen();
 
@@ -130,6 +168,7 @@ export function remoteHost({
 
   for (const name of Object.keys(invokeChannels))
     api[name] = (...args: unknown[]) => call(name, args);
+  api.getWorkspace = () => workspace.get();
 
   for (const name of Object.keys(pushChannels)) {
     api[`on${name[0]!.toUpperCase()}${name.slice(1)}`] = (

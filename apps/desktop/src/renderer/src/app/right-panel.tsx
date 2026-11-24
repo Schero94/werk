@@ -1,10 +1,12 @@
 import {
   FilesIcon,
+  FolderIcon,
   GitBranchIcon,
   HistoryIcon,
   ListChecksIcon,
   type LucideIcon,
   PlugIcon,
+  SendIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -20,23 +22,17 @@ import {
   DropdownMenuRadioItem,
 } from '@/components/ui/dropdown-menu';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
-import {SidebarResizeHandle, useSidebarWidth} from '@/features/sidebar';
+import {SidebarResizeHandle} from '@/features/sidebar';
 import {cn} from '@/lib/utils';
 
 import {type PanelShortcut, panelShortcutLabel} from './panel-shortcut';
-
-export const PANEL_TABS = [
-  'files',
-  'agents',
-  'changes',
-  'checks',
-  'ports',
-] as const;
-export type PanelTab = (typeof PANEL_TABS)[number];
-
-/** Where the panel's tabs sit: in the window bar above it, or in a strip down its right edge. */
-export const BAR_POSITIONS = ['top', 'side'] as const;
-export type BarPosition = (typeof BAR_POSITIONS)[number];
+import {
+  type BarPosition,
+  type BotPanelTab,
+  PANEL_TABS,
+  type PanelTab,
+  type usePanelWidth,
+} from './panel-state';
 
 /** A tab's badge: a count (changed files), or how its checks stand, as a dot. */
 export type PanelBadge =
@@ -72,13 +68,6 @@ const tabLabel = (tab: PanelTab) => {
 
   return keys ? `${title} (${keys})` : title;
 };
-
-const MIN_WIDTH = 280;
-const MAX_WIDTH = 640;
-
-/** The panel's width, kept across launches. The app holds it so the window bar can line the panel's tabs up above it. */
-export const usePanelWidth = () =>
-  useSidebarWidth({key: 'rokura.panel.width', min: MIN_WIDTH, max: MAX_WIDTH});
 
 /**
  * The panel's tabs as icons: across the window bar above the panel (`top`), or down its right edge (`side`). Right-click
@@ -176,6 +165,28 @@ export function PanelTitle({tab}: {tab: PanelTab}) {
   );
 }
 
+/** A bot's panel tabs as icons: the requests it handed other bots, and the folders it works in. */
+export function BotPanelTabs({
+  tab,
+  onTab,
+}: {
+  tab: BotPanelTab;
+  onTab: (tab: BotPanelTab) => void;
+}) {
+  return (
+    <Tabs value={tab} onValueChange={v => onTab(v as BotPanelTab)}>
+      <TabsList variant="line">
+        <TabsTrigger value="requests" aria-label="Requests" title="Requests">
+          <SendIcon size={15} />
+        </TabsTrigger>
+        <TabsTrigger value="folders" aria-label="Folders" title="Folders">
+          <FolderIcon size={15} />
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
+  );
+}
+
 /**
  * The panel on the page's right, as in an editor: the project's files, past agent sessions, source control, the
  * branch's pull request checks and the ports its servers listen on. Its tabs are in the window bar above it, or down
@@ -201,6 +212,33 @@ export function RightPanel({
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
 
   return (
+    <PanelAside size={size} tabs={tabs}>
+      {PANEL_TABS.filter(id => opened.has(id)).map(id => (
+        <div
+          key={id}
+          className={cn('flex min-h-0 flex-1 flex-col', id !== tab && 'hidden')}
+        >
+          {panels[id]}
+        </div>
+      ))}
+    </PanelAside>
+  );
+}
+
+/**
+ * The right panel's frame, its left edge dragging to resize it: the files and changes, or a bot's requests; with
+ * `tabs`, the tab strip down its right edge.
+ */
+export function PanelAside({
+  size,
+  tabs,
+  children,
+}: {
+  size: ReturnType<typeof usePanelWidth>;
+  tabs?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
     <aside
       style={{width: size.width}}
       className="relative flex shrink-0 border-l border-hairline-soft [background:var(--color-canvas)]"
@@ -208,25 +246,11 @@ export function RightPanel({
       <SidebarResizeHandle
         edge="left"
         label="Resize right panel"
-        min={MIN_WIDTH}
-        max={MAX_WIDTH}
         width={size.width}
         onWidth={size.setWidth}
         onResizing={size.setResizing}
       />
-      <div className="flex min-w-0 flex-1 flex-col pt-3">
-        {PANEL_TABS.filter(id => opened.has(id)).map(id => (
-          <div
-            key={id}
-            className={cn(
-              'flex min-h-0 flex-1 flex-col',
-              id !== tab && 'hidden',
-            )}
-          >
-            {panels[id]}
-          </div>
-        ))}
-      </div>
+      <div className="flex min-w-0 flex-1 flex-col pt-3">{children}</div>
       {tabs && (
         <div className="flex shrink-0 border-l border-hairline-soft">
           {tabs}

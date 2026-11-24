@@ -1,12 +1,14 @@
 import type {AppProposal} from '@n8n-loop/protocol';
+import {GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
-import {AlertIcon, CheckIcon, SpinnerIcon, XIcon} from '@/components/icons';
+import {AlertIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
   Kbd,
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
+import {BranchLine, RunCard, RunMark} from '@/features/threads/started-card';
 import {cn} from '@/lib/utils';
 
 type WorktreeProposal = Extract<AppProposal, {domain: 'worktree'}>;
@@ -60,19 +62,7 @@ export function WorktreeProposalCard({
       );
 
     return (
-      <ProposalNote
-        icon={
-          result?.status === 'running' ? (
-            <SpinnerIcon size={12} />
-          ) : (
-            <CheckIcon size={12} />
-          )
-        }
-      >
-        {result?.status === 'running'
-          ? `Moving to ${proposal.to}…`
-          : `Working in ${proposal.to} on ${proposal.branch}${proposal.carry ? ', with your edits' : ''}`}
-      </ProposalNote>
+      <MovedCard proposal={proposal} moving={result?.status === 'running'} />
     );
   }
 
@@ -88,7 +78,9 @@ export function WorktreeProposalCard({
   const choices: Choice[] = [
     {
       label: 'Move',
-      description: changes.length ? `Your ${files} stay here` : undefined,
+      description: changes.length
+        ? `Your ${files} ${changes.length === 1 ? 'stays' : 'stay'} here`
+        : undefined,
       approved: true,
     },
     ...(changes.length
@@ -187,10 +179,75 @@ export function WorktreeProposalCard({
         <span className="flex items-center gap-1">
           <Kbd>↵</Kbd> Pick
         </span>
-        <span className="ml-auto">
-          You can move back from the workspace bar
-        </span>
       </div>
     </div>
+  );
+}
+
+/**
+ * The move, once approved: the subagent card's frame with one row for where the thread works now, its branch, and
+ * whether the uncommitted edits came along.
+ */
+function MovedCard({
+  proposal,
+  moving,
+}: {
+  proposal: WorktreeProposal;
+  moving: boolean;
+}) {
+  const {changes, carry} = proposal;
+  const files = `${changes.length} uncommitted ${changes.length === 1 ? 'file' : 'files'}`;
+  const fresh = proposal.action === 'create' && !proposal.existing;
+  const made = fresh && proposal.base ? `from ${proposal.base}` : undefined;
+
+  // Into a worktree, or back to the main checkout (a switch with no worktree).
+  const kind =
+    proposal.action === 'create' || proposal.worktreeId ? 'worktree' : 'branch';
+
+  // The branch line under it names the branch, so the title says only the place.
+  const title =
+    proposal.action === 'create'
+      ? fresh
+        ? 'New worktree'
+        : 'Worktree'
+      : kind === 'worktree'
+        ? proposal.to
+        : 'Main checkout';
+
+  const edits = moving ? (
+    <span className="truncate animate-thinking">Moving…</span>
+  ) : !changes.length ? null : carry ? (
+    <span className="truncate">{files} came along</span>
+  ) : (
+    <span className="truncate">Your {files} stayed behind</span>
+  );
+
+  return (
+    <RunCard
+      icon={
+        kind === 'worktree' ? (
+          <GitForkIcon size={14} />
+        ) : (
+          <GitBranchIcon size={14} />
+        )
+      }
+      label="Moved this thread"
+      progress={moving ? 'moving' : undefined}
+    >
+      <div className="flex items-start gap-2.5 px-3 py-2.5">
+        <RunMark state={moving ? 'running' : 'done'} />
+        <span className="flex min-w-0 flex-1 flex-col gap-px">
+          <span className="truncate type-small font-medium text-ink">
+            {title}
+          </span>
+          {edits && (
+            <span className="flex min-w-0 type-caption text-muted-ink">
+              {edits}
+            </span>
+          )}
+          <BranchLine branch={proposal.branch} kind={kind} note={made} />
+        </span>
+      </div>
+    </RunCard>
   );
 }

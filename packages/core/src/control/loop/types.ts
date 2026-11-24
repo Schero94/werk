@@ -7,6 +7,7 @@ import type {
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
+import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
@@ -61,6 +62,8 @@ export interface ChildOptions {
   cacheKey?: string;
   history?: ModelMessage[];
   firstSeq?: number;
+  /** Notes it gets between steps beside its session's own, e.g. that its time is nearly up. */
+  notes?: readonly NoteSource[];
   onEvent: (event: CoreEvent) => void;
   onCheckpoint?: (checkpoint: Checkpoint) => void;
 }

@@ -21,6 +21,11 @@ export interface PaletteCommand {
   icon?: ReactNode;
   /** Shown on the right: a shortcut, a project name, the current value. */
   meta?: ReactNode;
+  /**
+   * Shown instead of `meta` while something is typed. Matches are ranked across groups without their headings, so a
+   * row whose group says where it is (a thread under its project) can say it here instead.
+   */
+  searchMeta?: ReactNode;
   keywords?: string;
   run?: () => void;
   /** In a nested list: after `run`, go back to the list above instead of closing the palette. */
@@ -37,6 +42,11 @@ export interface PaletteCommand {
   emptyHint?: string;
   /** Hidden until something is typed: rows also reachable through a group, like each thread under "Threads". */
   searchOnly?: boolean;
+  /**
+   * Matches only when what's typed appears whole in the label or keywords, not letter by letter: for rows with long
+   * keyword lists (each settings tab), which a scattered-letters match would find for almost anything.
+   */
+  wholeWords?: boolean;
   /** A second, quieter line under the label, e.g. where a code match is. */
   detail?: ReactNode;
   /** More to show under the row when it's expanded (Tab, or its chevron), e.g. the code around a match. */
@@ -57,14 +67,18 @@ export const paletteItemClass =
 
 export const paletteFooterClass = 'bg-black/[0.03] dark:bg-white/[0.03]';
 
-/** Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. */
-function score(query: string, text: string): number {
+/**
+ * Subsequence match, scored so prefix and word-start hits rank first. Returns -1 for no match. `whole` drops the
+ * subsequence fallback: only a match of what's typed as one piece counts.
+ */
+function score(query: string, text: string, whole = false): number {
   const q = query.toLowerCase().trim();
   if (!q) return 0;
   const t = text.toLowerCase();
   const at = t.indexOf(q);
   if (at === 0) return 1000;
   if (at > 0) return (/\s|\//.test(t[at - 1]!) ? 800 : 500) - at;
+  if (whole) return -1;
   let i = 0;
   let s = 0;
 
@@ -81,10 +95,13 @@ export function CommandPalette({
   open,
   onOpenChange,
   commands,
+  startAt,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   commands: () => PaletteCommand[];
+  /** A row with `items` to open on, e.g. "Threads…" for its own shortcut; esc goes up to the whole palette. */
+  startAt?: string;
 }) {
   const [query, setQuery] = useState('');
   const [stack, setStack] = useState<PaletteCommand[]>([]);
@@ -96,20 +113,35 @@ export function CommandPalette({
   );
 
   const list = useRef<HTMLDivElement>(null);
-  // Where each level of the stack was left: its search and the row that was opened, so going back lands there.
-  const trail = useRef<{query: string; id: string}[]>([]);
-  // The row to select once the list gone back to has it (a nested list may still be loading).
+  // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
+  // given focus to something of its own (the file tree's name field).
+  const isOpen = useRef(open);
+  useEffect(() => {
+    isOpen.current = open;
+  }, [open]);
+
+  // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
+  // so going back lands exactly there.
+  const trail = useRef<{query: string; id: string; scroll: number}[]>([]);
+  // The row to select once the list gone back to has it (a nested list may still be loading), and its scroll.
   const reselect = useRef<string | undefined>(undefined);
+  const rescroll = useRef<number | undefined>(undefined);
 
-  // Each opening starts fresh, at the top level with an empty search.
+  // Each opening starts fresh, at the top level (or `startAt`'s list) with an empty search.
   const [wasOpen, setWasOpen] = useState(open);
+  const [wasStart, setWasStart] = useState(startAt);
 
-  if (open !== wasOpen) {
+  if (open !== wasOpen || (open && startAt !== wasStart)) {
     setWasOpen(open);
+    setWasStart(startAt);
 
     if (open) {
+      const start = startAt
+        ? commands().find(c => c.id === startAt && c.items)
+        : undefined;
+
       setQuery('');
-      setStack([]);
+      setStack(start ? [start] : []);
       setActive(0);
       setExpanded(new Set());
       setDetails(new Map());
@@ -191,7 +223,10 @@ export function CommandPalette({
     if (!term) return source.filter(c => !c.searchOnly);
 
     const ranked = source
-      .map(c => ({c, s: score(term, `${c.label} ${c.keywords ?? ''}`)}))
+      .map(c => ({
+        c,
+        s: score(term, `${c.label} ${c.keywords ?? ''}`, c.wholeWords),
+      }))
       .filter(x => x.s >= 0)
       .sort((a, b) => b.s - a.s)
       .map(x => x.c);
@@ -205,8 +240,12 @@ export function CommandPalette({
 
   // A fresh opening forgets a row still waiting to be reselected.
   useEffect(() => {
-    if (open) reselect.current = undefined;
-  }, [open]);
+    if (!open) return;
+    // Going up from a list opened on (`startAt`) lands on the top level, not where an earlier opening was left.
+    if (startAt) trail.current = [];
+    reselect.current = undefined;
+    rescroll.current = undefined;
+  }, [open, startAt]);
 
   useEffect(() => {
     if (!reselect.current) setActive(0);
@@ -217,6 +256,10 @@ export function CommandPalette({
     const i = shown.findIndex(c => c.id === reselect.current);
     if (i < 0) return;
     reselect.current = undefined;
+    // Rows are on screen by now: put the list back where it was, so the selected row is where it was left.
+    if (list.current && rescroll.current !== undefined)
+      list.current.scrollTop = rescroll.current;
+    rescroll.current = undefined;
     setActive(i);
   }, [shown]);
 
@@ -233,10 +276,12 @@ export function CommandPalette({
       // Cut to the stack's depth: a fresh opening starts with an empty stack but keeps the old trail.
       trail.current = [
         ...trail.current.slice(0, stack.length),
-        {query, id: c.id},
+        {query, id: c.id, scroll: list.current?.scrollTop ?? 0},
       ];
 
       reselect.current = undefined;
+      rescroll.current = undefined;
+      if (list.current) list.current.scrollTop = 0;
       setStack(s => [...s, c]);
       setQuery('');
 
@@ -250,6 +295,7 @@ export function CommandPalette({
       return;
     }
 
+    isOpen.current = false;
     onOpenChange(false);
     c.run?.();
   };
@@ -259,6 +305,7 @@ export function CommandPalette({
     const left = trail.current.at(-1);
     trail.current = trail.current.slice(0, -1);
     reselect.current = left?.id;
+    rescroll.current = left?.scroll;
     setStack(s => s.slice(0, -1));
     setQuery(left?.query ?? '');
   };
@@ -343,11 +390,14 @@ export function CommandPalette({
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
             if (!dialog?.contains(e.relatedTarget as Node | null))
-              requestAnimationFrame(() => input.isConnected && input.focus());
+              requestAnimationFrame(
+                () => isOpen.current && input.isConnected && input.focus(),
+              );
           }}
           value={query}
           onChange={e => {
             reselect.current = undefined;
+            rescroll.current = undefined;
             setQuery(e.target.value);
           }}
           placeholder={parent?.placeholder ?? 'Search commands and projects…'}
@@ -367,6 +417,7 @@ export function CommandPalette({
                 : undefined;
 
             lastGroup = c.group;
+            const meta = term ? (c.searchMeta ?? c.meta) : c.meta;
 
             return (
               <div key={c.id}>
@@ -381,6 +432,8 @@ export function CommandPalette({
                       c.expand && 'pr-9',
                     )}
                     onMouseMove={() => setActive(i)}
+                    // Focus stays in the search box, so typing still filters after a click opens or leaves a list.
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => choose(c)}
                   >
                     {c.icon}
@@ -394,7 +447,7 @@ export function CommandPalette({
                         </span>
                       )}
                     </span>
-                    {c.meta && <CommandMeta>{c.meta}</CommandMeta>}
+                    {meta && <CommandMeta>{meta}</CommandMeta>}
                     {c.items && (
                       <ChevronRightIcon className="size-3.5 text-muted-ink" />
                     )}

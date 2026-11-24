@@ -2,32 +2,109 @@ import {randomUUID} from 'node:crypto';
 
 import type {ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
 import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
-import {
-  answerSummary,
-  runDigest,
-} from '@n8n-loop/protocol/host-api/automations';
+import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
+import {localRepos} from '../git/git';
+import {requireRoots} from '../worktrees/place-machine';
+import {worktreePlaces} from '../worktrees/worktree-service';
+import * as wt from '../worktrees/worktrees';
+import {threadOwnSettings} from './thread-defaults';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;
 
+/** How many of the user's threads `list` names, most recently active first. */
+const LIST_LIMIT = 30;
+
 /**
  * Lets the agent in one thread start others: a thread in a place the user picks on the card (this thread's own by
  * default), on this thread's model, whose first turn starts without opening it. The new thread remembers which one
- * started it.
+ * started it. The agent may also ask for a new worktree for it, on this computer, which is made only once the user
+ * approves, right before the thread starts there.
  */
 export function threadStarterHost(
   ctx: AppContext,
   parentId: string,
 ): ThreadStarterHost {
   const {store} = ctx;
+  const {exclusive, machineFor} = worktreePlaces(ctx);
+
+  /** The branch a new worktree for a thread in `projectId` is cut from, checked against the project's repositories. */
+  async function baseFor(
+    projectId: string,
+    branch: string,
+    from: string | undefined,
+  ): Promise<string> {
+    const roots = await requireRoots(machineFor(projectId, 'local'));
+    const first = roots[0]!;
+    const g = localRepos;
+    if (await g.branchExists(first, branch))
+      throw new Error(
+        `There's a branch called ${branch} already. Pick another name, or start the thread in an existing place.`,
+      );
+
+    if (from) {
+      if (
+        !(await g.branchExists(first, from)) &&
+        !(await g.remoteBranchExists(first, from))
+      )
+        throw new Error(`There's no branch called ${from}.`);
+
+      return from;
+    }
+
+    // The branch this thread works on, when the new one is in the same project here; else the default one.
+    const parent = own();
+    const here =
+      parent?.projectId === projectId && parent.placement === 'local'
+        ? parent.worktreeId
+          ? store
+              .project(projectId)
+              ?.worktrees?.find(w => w.id === parent.worktreeId)?.repos[0]
+              ?.branch
+          : await g.currentBranch(first)
+        : null;
+
+    const base = here ?? (await g.defaultBranch(first));
+    if (!base) throw new Error('That project has no commits to branch from.');
+
+    return base;
+  }
+
+  /** Makes the approved new worktree, under the project's git lock so handoffs side by side take turns. */
+  function makeWorktree(
+    projectId: string,
+    {branch, base}: {branch: string; base: string},
+  ) {
+    return exclusive(projectId, 'local', async () => {
+      const m = machineFor(projectId, 'local');
+      const roots = await requireRoots(m);
+      const id = randomUUID();
+      const repos = await wt.createWorktrees(
+        roots,
+        m.dirFor(id),
+        branch,
+        base,
+        m.g,
+      );
+
+      store.addWorktree(projectId, {id, createdAt: Date.now(), repos});
+
+      return {id, repos};
+    });
+  }
+
+  /** A bot's place holds its one conversation and nothing else, so no thread starts there. */
+  const isBotPlace = (projectId: string) =>
+    Boolean(ctx.bots.ofProject(projectId));
 
   const places = (): ThreadPlace[] => {
     const cloudReady = ctx.placements().includes('cloud');
 
     // The projects as clients see them: worktrees with their names and what's wrong with them.
     return store.projects
+      .filter(p => !isBotPlace(p.id))
       .map(p => store.toPublicProject(p))
       .flatMap(p => {
         // The main checkout goes by its repository's default branch, e.g. "main"; a project outside git by its folder.
@@ -98,7 +175,7 @@ export function threadStarterHost(
   };
 
   return {
-    plan({title, prompt, project}): ThreadPlan {
+    async plan({title, prompt, project, branch, from}): Promise<ThreadPlan> {
       const parent = own();
       if (!parent) throw new Error('This thread is gone.');
       const all = places();
@@ -106,15 +183,22 @@ export function threadStarterHost(
         throw new Error('There is nowhere to run a new thread on this host.');
 
       const named = project?.trim().toLowerCase();
+      const projects = store.projects.filter(p => !isBotPlace(p.id));
+      const names = projects.map(p => p.name).join(', ');
+      // A bot names one of the user's projects: its own place keeps only its conversation.
+      if (!named && isBotPlace(parent.projectId))
+        throw new Error(
+          `Name the project to start it in. Projects: ${names || 'none yet'}.`,
+        );
+
       const projectId = named
-        ? store.projects.find(
-            p => p.id === project || p.name.toLowerCase() === named,
-          )?.id
+        ? projects.find(p => p.id === project || p.name.toLowerCase() === named)
+            ?.id
         : parent.projectId;
 
       if (!projectId)
         throw new Error(
-          `There is no project called ${project}. Projects: ${store.projects.map(p => p.name).join(', ')}.`,
+          `There is no project called ${project}. Projects: ${names}.`,
         );
 
       const {placement} = parent;
@@ -133,6 +217,32 @@ export function threadStarterHost(
       if (!place)
         throw new Error('That project has nowhere to run a thread right now.');
 
+      if (branch) {
+        // A new worktree goes on this computer, next to the project's main checkout.
+        const main = all.find(
+          p =>
+            p.projectId === projectId &&
+            p.worktreeId === null &&
+            p.placement === 'local',
+        );
+
+        if (!main)
+          throw new Error(
+            "A new worktree for a thread can only be made on this computer, and this project can't run one here. Leave out branch.",
+          );
+
+        return {
+          threadId: randomUUID(),
+          title,
+          prompt,
+          projectId,
+          worktreeId: null,
+          placement: 'local',
+          places: all,
+          newWorktree: {branch, base: await baseFor(projectId, branch, from)},
+        };
+      }
+
       return {
         threadId: randomUUID(),
         title,
@@ -144,7 +254,7 @@ export function threadStarterHost(
       };
     },
 
-    start(p: Extract<AppProposal, {domain: 'thread'}>): string {
+    async start(p: Extract<AppProposal, {domain: 'thread'}>): Promise<string> {
       const parent = own();
       if (!parent) throw new Error('This thread is gone.');
       if (store.thread(p.threadId))
@@ -153,8 +263,9 @@ export function threadStarterHost(
       const place = places().find(
         x =>
           x.projectId === p.projectId &&
-          x.worktreeId === p.worktreeId &&
-          x.placement === p.placement,
+          (p.newWorktree
+            ? x.worktreeId === null && x.placement === 'local'
+            : x.worktreeId === p.worktreeId && x.placement === p.placement),
       );
 
       if (!place)
@@ -162,40 +273,157 @@ export function threadStarterHost(
           `${p.worktreeId ? 'That worktree' : 'That project'} isn't there anymore.`,
         );
 
-      const model = ctx.settings.modelFor(parent.modelId);
+      // A bot answers on a quick model; the work it hands off (code, long research) gets the default one.
+      const bot = ctx.bots.ofThread(parentId);
+      const model = ctx.settings.modelFor(bot ? null : parent.modelId);
 
       if (!model) throw new Error('There is no model to run it on.');
       // Throws, saying why, when the project has no folder or the model has no key.
       ctx.runtime(p.projectId, null);
 
-      const thread = store.createThread(
-        p.projectId,
-        p.title,
-        model.id,
-        p.worktreeId ?? undefined,
-        p.placement,
-        {id: p.threadId, startedBy: parentId},
-      );
+      const made = p.newWorktree
+        ? await makeWorktree(p.projectId, p.newWorktree)
+        : null;
+
+      // Made just for this thread and still empty, so it goes again when the thread can't start.
+      const unmake = async () => {
+        if (!made) return;
+        store.removeWorktree(p.projectId, made.id);
+        await wt
+          .removeWorktrees(made.repos, {deleteBranch: true, force: true})
+          .catch(() => {});
+      };
+
+      let threadId: string | null = null;
 
       try {
-        const message = {text: p.prompt, attachments: []};
+        const thread = store.createThread(
+          p.projectId,
+          p.title,
+          model.id,
+          made?.id ?? p.worktreeId ?? undefined,
+          p.placement,
+          // It runs as the thread that started it does: same access, and the same effort on the same model.
+          {
+            ...threadOwnSettings(ctx.settings, model.id, parent),
+            id: p.threadId,
+            startedBy: parentId,
+            // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
+            ...(bot && p.private && {privateTo: bot.id}),
+          },
+        );
+
+        threadId = thread.id;
+        const message = {
+          text: p.prompt,
+          attachments: [],
+          // So its answer goes back to the bot, and the thread shows who asked.
+          ...(bot && {
+            intent: {
+              kind: 'task' as const,
+              fromId: bot.id,
+              fromName: bot.name,
+            },
+          }),
+        };
+
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
         else ctx.startTurn(thread.id, message);
       } catch (err) {
-        ctx.threads.discard(thread.id);
-        store.deleteThread(thread.id);
+        if (threadId) {
+          ctx.threads.discard(threadId);
+          store.deleteThread(threadId);
+        }
+
+        await unmake();
+        ctx.broadcastWorkspace();
         throw err;
       }
 
       ctx.broadcastWorkspace();
+      const name = p.newWorktree
+        ? `a new worktree on ${p.newWorktree.branch}, cut from ${p.newWorktree.base}`
+        : place.name;
+
       const where =
         place.projectId === parent.projectId
-          ? place.name
-          : `${place.projectName}, ${place.name}`;
+          ? name
+          : `${place.projectName}, ${name}`;
 
-      return `Started the thread "${p.title}" (id ${thread.id}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
+      return bot
+        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
+        : `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
     },
+
+    // Only a bot's conversation lists the user's threads and sends them work, which comes back to it when done.
+    ...(ctx.bots.ofThread(parentId) && {
+      list(project?: string) {
+        const self = ctx.bots.ofThread(parentId);
+        const named = project?.toLowerCase();
+        const projects = store.projects.filter(
+          p =>
+            !isBotPlace(p.id) &&
+            (!named || p.id === project || p.name.toLowerCase() === named),
+        );
+
+        if (named && !projects.length)
+          throw new Error(`There is no project called ${project}.`);
+        const names = new Map(projects.map(p => [p.id, p.name]));
+        const threads = store.threads
+          .filter(
+            t =>
+              names.has(t.projectId) &&
+              !t.archivedAt &&
+              !t.automationId &&
+              !t.reviewOf &&
+              // Another bot's own threads are its business; this bot's own it can list.
+              (!t.privateTo || t.privateTo === self?.id),
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, LIST_LIMIT);
+
+        if (!threads.length)
+          return named
+            ? `There are no threads in ${projects[0]!.name}.`
+            : 'There are no threads in your projects.';
+
+        return threads
+          .map(
+            t =>
+              `- ${t.title} (id ${t.id}), in ${names.get(t.projectId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
+          )
+          .join('\n');
+      },
+
+      message(threadId: string, text: string) {
+        const bot = ctx.bots.ofThread(parentId);
+        if (!bot) throw new Error('This bot is gone.');
+        const t = store.thread(threadId);
+        if (!t || t.archivedAt)
+          throw new Error(
+            `There is no thread with id ${threadId}. List them with action list.`,
+          );
+
+        if (threadId === parentId)
+          throw new Error('That is this conversation.');
+        if (isBotPlace(t.projectId))
+          throw new Error(
+            "That is a bot's conversation: hand it work with message_bot.",
+          );
+
+        // Waits for a turn running there; its answer goes back to the bot, as a thread it started does.
+        ctx.queue.add(threadId, {
+          text,
+          attachments: [],
+          intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
+        });
+
+        if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+        return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
+      },
+    }),
 
     check(threadId) {
       if (threadId) {

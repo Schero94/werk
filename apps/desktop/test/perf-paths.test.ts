@@ -58,6 +58,88 @@ test('batched events build the same transcript as one at a time', () => {
   assert.deepEqual(strip(batched.items), strip(oneByOne.items));
 });
 
+test('a batch changes its own item list in place, never the one it started from', () => {
+  const before = reduce(emptyTranscript, {
+    type: 'load',
+    events: turn('one', ['Hel', 'lo']),
+  });
+
+  const items = before.items.slice();
+  const last = items.at(-1);
+  const after = reduce(before, {
+    type: 'events',
+    events: [
+      ev({type: 'turn.started', text: 'two', at: 2}),
+      ev({type: 'tool.started', callId: 'x', tool: 'read_file', input: {}}),
+      ev({type: 'tool.finished', callId: 'x', ok: true}),
+      ev({type: 'assistant.delta', text: 'a'}),
+      ev({type: 'assistant.delta', text: 'b'}),
+      ev({type: 'memory.updated', phase: 'observing'}),
+    ],
+  });
+
+  assert.deepEqual(before.items, items);
+  assert.equal(before.items.at(-1), last);
+  assert.notEqual(after.items, before.items);
+  // Unchanged items keep their identity.
+  assert.equal(after.items[0], before.items[0]);
+  assert.equal(emptyTranscript.items.length, 0);
+
+  // A later batch copies again rather than changing the list the last one returned.
+  const shown = after.items.slice();
+  reduce(after, {
+    type: 'events',
+    events: [ev({type: 'tool.started', callId: 'y', tool: 'read_file'})],
+  });
+
+  assert.deepEqual(after.items, shown);
+});
+
+test('a call being written gets its input in place, and a call taken back with its turn can start again', () => {
+  const write = ev({type: 'tool.started', callId: 'w', tool: 'edit'});
+  const run = ev({
+    type: 'tool.started',
+    callId: 'w',
+    tool: 'edit_file',
+    input: {path: 'a'},
+  });
+
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [ev({type: 'turn.started', text: 'a', at: 1}), write, run],
+  });
+
+  const tools = t.items.filter(i => i.kind === 'tool');
+  assert.equal(tools.length, 1);
+  assert.deepEqual(tools[0], {
+    kind: 'tool',
+    id: 'w',
+    tool: 'edit_file',
+    input: {path: 'a'},
+    output: '',
+    status: 'running',
+    writing: undefined,
+  });
+
+  // Withdrawn turns leave the transcript; the same call id starting again is a new row, one event at a time or batched.
+  const withdrawn = ev({
+    type: 'turn.finished',
+    status: 'cancelled',
+    withdrawn: true,
+    usage,
+  });
+
+  const again = ev({type: 'turn.started', text: 'b', at: 2});
+  for (const next of [
+    [withdrawn, again, run].reduce(
+      (s, event) => reduce(s, {type: 'event', event}),
+      t,
+    ),
+    reduce(t, {type: 'events', events: [withdrawn, again, run]}),
+  ])
+    assert.equal(next.items.filter(i => i.kind === 'tool').length, 1);
+});
+
 test('cached grouping matches grouping the whole thread, and reuses earlier turns', () => {
   const cache: {current: GroupCache | null} = {current: null};
   let state = reduce(emptyTranscript, {

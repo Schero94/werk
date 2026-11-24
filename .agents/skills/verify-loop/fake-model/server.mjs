@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {
   chunks,
   contentText,
+  imageShape,
   lastInput,
   matchesExpect,
   validateScript,
@@ -30,6 +31,16 @@ export const BACKGROUND_JSON = {
   facts: [],
   labels: [],
   steps: [],
+  // A bot drafted from a description of its job.
+  name: 'Ledger',
+  job: 'You keep my receipts in Drive. Ask me before deleting anything.',
+  apps: [],
+  routines: [
+    {
+      prompt: 'Tell me what I spent this month',
+      schedule: {kind: 'weekly', day: 1, time: '09:00'},
+    },
+  ],
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -126,6 +137,33 @@ export function createFakeModel({log} = {}) {
     // @ai-sdk/openai-compatible sends no schema with json_object, so answer every background job's shape at once.
     if (format?.type === 'json_object') return JSON.stringify(BACKGROUND_JSON);
 
+    const system = JSON.stringify(body.messages?.[0]?.content ?? '');
+
+    // Approval cards' one-line summary of an app call.
+    if (system.includes('what an assistant is about to do'))
+      return 'Fake summary: do this in the app?';
+
+    // The line under a working bot's name: names each day asked about, so a rewrite after a new message shows.
+    if (system.includes('under an assistant')) {
+      const asked = JSON.stringify(body.messages?.at(-1)?.content ?? '');
+      const days = ['Friday', 'Monday', 'Tuesday'].filter(d =>
+        asked.toLowerCase().includes(d.toLowerCase()),
+      );
+
+      return days.length > 1
+        ? `Checking ${days.slice(0, -1).join(', ')} and ${days.at(-1)}`
+        : "Checking Friday's work";
+    }
+
+    // A bot's quick reply to a message sent while it works: echoes the message, so the run shows which it answered.
+    if (system.includes('in the middle of some work')) {
+      const message = /<message>\\n([\s\S]*?)\\n<\/message>/.exec(
+        JSON.stringify(body.messages?.at(-1)?.content ?? ''),
+      )?.[1];
+
+      return message ? `On it, adding "${message.trim()}" too.` : 'SKIP';
+    }
+
     return 'Fake title';
   }
 
@@ -147,6 +185,10 @@ export function createFakeModel({log} = {}) {
       last: {role: input.role, text: input.text.slice(0, 500)},
       tools: offered,
       responseFormat: body.response_format?.type,
+      // The reasoning effort the app asked for, to check a thread's or its subagents' effort reached the model.
+      effort: body.reasoning_effort ?? body.reasoning?.effort,
+      // Where images went and how big the request is, to check images arrive as images rather than as text.
+      ...imageShape(body.messages ?? []),
       turn: null,
       flags: [],
       status: 'streaming',
@@ -161,6 +203,23 @@ export function createFakeModel({log} = {}) {
       turn = {say: OUT_OF_TURNS};
       entry.flags.push('out-of-turns');
     } else {
+      // Threads that run at once (a bot and the one it asked) reach the model in either order: when the next turn's
+      // `expect` doesn't match but a later one's does, that one plays now and the skipped one stays next.
+      if (
+        turns[cursor].expect &&
+        !matchesExpect(turns[cursor].expect, input.text)
+      ) {
+        const later = turns.findIndex(
+          (t, i) =>
+            i > cursor && t.expect && matchesExpect(t.expect, input.text),
+        );
+
+        if (later > cursor) {
+          turns.splice(cursor, 0, ...turns.splice(later, 1));
+          entry.reordered = later;
+        }
+      }
+
       entry.turn = cursor;
       turn = turns[cursor++];
 

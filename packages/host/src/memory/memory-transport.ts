@@ -4,6 +4,7 @@ import type {
   InvokeResult,
   Pushes,
 } from '@n8n-loop/protocol/host-api/ipc';
+import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
 import type {DispatchOptions, Dispatcher} from '../dispatcher.ts';
 import type {HostEvents, PushName} from '../events.ts';
@@ -20,6 +21,18 @@ export interface HostClient {
   close(): void;
 }
 
+export interface InMemoryOptions extends DispatchOptions {
+  /**
+   * Copy as JSON does, the way HTTP and server-sent events carry it, instead of by structured clone the way Electron
+   * IPC and a `MessagePort` do.
+   */
+  json?: boolean;
+}
+
+/** A copy of a value as it arrives after crossing JSON, with the wire encoding a JSON transport applies. */
+const jsonCopy = (value: unknown): unknown =>
+  decodeWire(JSON.parse(JSON.stringify(encodeWire(value) ?? null)));
+
 /**
  * A client connected in the same process, with everything copied as if it had crossed a wire: what a WebSocket client
  * will see, without the socket. Used in tests to prove the host doesn't depend on Electron IPC.
@@ -27,26 +40,27 @@ export interface HostClient {
 export function connectInMemory(
   dispatcher: Dispatcher,
   events: HostEvents,
-  options: DispatchOptions = {},
+  {json = false, ...options}: InMemoryOptions = {},
 ): HostClient {
+  const copy = json ? jsonCopy : structuredClone;
   const listeners = new Map<PushName, Set<(payload: unknown) => void>>();
   const unsubscribe = events.subscribe((name, payload) => {
     if (options.remote && pushCapability(name) === 'local-only') return;
     const set = listeners.get(name);
     if (!set?.size) return;
-    const copy = structuredClone(payload);
-    for (const listener of set) listener(copy);
+    const copied = copy(payload);
+    for (const listener of set) listener(copied);
   });
 
   return {
     async invoke(name, ...args) {
       const result = await dispatcher.call(
         name,
-        structuredClone(args),
+        copy(args) as unknown[],
         options,
       );
 
-      return structuredClone(result) as never;
+      return (result === undefined ? undefined : copy(result)) as never;
     },
     on(name, listener) {
       const set = listeners.get(name) ?? new Set();

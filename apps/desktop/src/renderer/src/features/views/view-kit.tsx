@@ -1,0 +1,477 @@
+// The subagent card's parts, made generic for views: header (icon, title, "· meta", quiet right side), an inset panel
+// of bands split by soft hairlines, rows with a leading mark or tile, a title and grey line, quiet values on the right,
+// and a chevron that opens details under a 42px indent. Matches features/transcript/agent-row.tsx so views and
+// subagents read as one family.
+import {ArrowRightIcon, ChevronRightIcon, type LucideIcon} from 'lucide-react';
+import {type ReactNode, useState} from 'react';
+
+import {Button} from '@/components/ui/button';
+import {cn} from '@/lib/utils';
+
+import type {Tone} from './view-shared';
+
+/** Marks in text: " · " as a quiet dot, " → " as a quiet arrow, ^x^ raised ("+1" day), `code`, and a quiet ★. */
+export function Inline({text}: {text: string}): ReactNode {
+  return text.split(/(`[^`]+`|\^[^^]+\^| → | · |★)/g).map((part, i) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2)
+      return (
+        <code key={i} className="font-mono text-[0.92em]">
+          {part.slice(1, -1)}
+        </code>
+      );
+    if (part.startsWith('^') && part.endsWith('^') && part.length > 2)
+      return (
+        <sup
+          key={i}
+          className="ml-0.5 text-[9.5px] font-normal text-muted-soft"
+        >
+          {part.slice(1, -1)}
+        </sup>
+      );
+    if (part === ' → ')
+      return (
+        <ArrowRightIcon
+          key={i}
+          aria-label="to"
+          className="mx-1 inline size-[0.85em] -translate-y-px text-muted-soft"
+        />
+      );
+    if (part === ' · ')
+      return (
+        <span key={i} aria-hidden className="mx-1 text-muted-soft">
+          ·
+        </span>
+      );
+    if (part === '★')
+      return (
+        <span key={i} className="mr-0.5 text-muted-soft">
+          ★
+        </span>
+      );
+
+    return part;
+  });
+}
+
+export function Card({
+  icon: Icon,
+  title,
+  meta,
+  right,
+  children,
+}: {
+  icon: LucideIcon;
+  title: ReactNode;
+  meta?: ReactNode;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className="w-full max-w-[600px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <Icon size={14} className="shrink-0 text-muted-ink" />
+        <span className="flex min-w-0 items-center truncate">{title}</span>
+        {meta && (
+          <span className="min-w-0 truncate type-caption font-normal text-muted-ink">
+            · {meta}
+          </span>
+        )}
+        {right && (
+          <span className="ml-auto flex shrink-0 items-center gap-2 type-caption font-normal text-muted-soft">
+            {right}
+          </span>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** The inset surface a card's content sits on. */
+export function Panel({children}: {children: ReactNode}) {
+  return (
+    <div className="mx-2 mb-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
+      {children}
+    </div>
+  );
+}
+
+/** A band inside the panel; bands after the first get a soft hairline. */
+export function Band({
+  children,
+  flush,
+}: {
+  children: ReactNode;
+  flush?: boolean;
+}) {
+  return (
+    <div
+      className={cn(
+        '[&+&]:border-t [&+&]:border-hairline-soft',
+        !flush && 'px-3 py-2.5',
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A caption line heading a group of rows ("In Progress 2"). */
+export function Group({label, count}: {label: string; count?: number}) {
+  return (
+    <li className="flex items-center gap-1.5 bg-surface-soft/60 px-3 py-1.5 type-caption font-medium text-muted-soft [&+*]:border-t [&+*]:border-hairline-soft [*+&]:border-t [*+&]:border-hairline-soft">
+      {label}
+      {count !== undefined && (
+        <span className="font-normal tabular-nums">{count}</span>
+      )}
+    </li>
+  );
+}
+
+export function Row({
+  lead,
+  title,
+  qualifier,
+  tag,
+  sub,
+  value,
+  valueSub,
+  quiet,
+  open: startOpen = false,
+  action,
+  onPress,
+  children,
+}: {
+  lead?: ReactNode;
+  title: ReactNode;
+  qualifier?: ReactNode;
+  tag?: ReactNode;
+  sub?: ReactNode;
+  value?: ReactNode;
+  valueSub?: ReactNode;
+  quiet?: boolean;
+  open?: boolean;
+  action?: ReactNode;
+  onPress?: () => void;
+  children?: ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const expandable = Boolean(children);
+  const clickable = expandable || Boolean(onPress);
+  const body = (
+    <>
+      {lead}
+      <span className="flex min-w-0 flex-1 flex-col gap-px">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            className={cn(
+              'truncate type-small',
+              quiet ? 'text-muted-ink' : 'font-medium text-ink',
+            )}
+          >
+            {title}
+          </span>
+          {qualifier && (
+            <span className="truncate type-small text-muted-ink">
+              {qualifier}
+            </span>
+          )}
+          {tag}
+        </span>
+        {sub && (
+          <span className="min-w-0 truncate type-caption text-muted-ink">
+            {sub}
+          </span>
+        )}
+      </span>
+      {(value || valueSub) && (
+        <span className="flex shrink-0 flex-col items-end gap-px">
+          {value && (
+            <span className="type-small font-medium text-ink tabular-nums">
+              {value}
+            </span>
+          )}
+          {valueSub && (
+            <span className="type-caption text-muted-soft tabular-nums">
+              {valueSub}
+            </span>
+          )}
+        </span>
+      )}
+      {action}
+      {expandable && (
+        <ChevronRightIcon
+          size={14}
+          className={cn(
+            'shrink-0 self-center text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
+            open && 'rotate-90',
+          )}
+        />
+      )}
+    </>
+  );
+
+  const cls = cn(
+    'group flex w-full gap-2.5 px-3 py-2.5 text-left',
+    sub ? 'items-start' : 'items-center',
+    clickable &&
+      'cursor-pointer transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+  );
+
+  return (
+    <li className="[&+&]:border-t [&+&]:border-hairline-soft">
+      {clickable ? (
+        <button
+          type="button"
+          aria-expanded={expandable ? open : undefined}
+          onClick={() => (expandable ? setOpen(!open) : onPress?.())}
+          className={cls}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className={cls}>{body}</div>
+      )}
+      {open && expandable && (
+        <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-[42px]">
+          {children}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The 20px round mark subagent rows lead with: an icon on a faint fill. */
+export function Mark({icon: Icon, tone}: {icon: LucideIcon; tone?: Tone}) {
+  return (
+    <span
+      className={cn(
+        'mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full',
+        tone === 'good'
+          ? 'bg-success-soft text-success-ink'
+          : tone === 'warn'
+            ? 'bg-warning-soft text-warning-ink'
+            : tone === 'bad'
+              ? 'bg-error-soft text-error-ink'
+              : 'bg-ink/10 text-ink',
+      )}
+    >
+      <Icon size={11} />
+    </span>
+  );
+}
+
+const TILE: Record<string, string> = {
+  red: 'bg-[#c8333c]',
+  orange: 'bg-[#d9702b]',
+  green: 'bg-[#2f8f57]',
+  teal: 'bg-[#1e8a8a]',
+  blue: 'bg-[#3a64c8]',
+  purple: 'bg-[#6e4fc0]',
+  pink: 'bg-[#c4457f]',
+  grey: 'bg-ink/15',
+};
+
+/** A leading square for things with an identity (an airline, a place, a service): letters or an icon. */
+export function Tile({
+  text,
+  icon: Icon,
+  color = 'grey',
+}: {
+  text?: string;
+  icon?: LucideIcon;
+  color?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-[10.5px] font-semibold tracking-wide',
+        TILE[color] ?? TILE.grey,
+        color === 'grey' || !TILE[color] ? 'text-ink' : 'text-white',
+      )}
+    >
+      {Icon ? <Icon size={13} /> : text}
+    </span>
+  );
+}
+
+/** The model chip from the subagent header, for tags like "Fastest", and as tabs. */
+export function Chip({
+  children,
+  tone,
+  active,
+  onClick,
+}: {
+  children: ReactNode;
+  tone?: Tone;
+  active?: boolean;
+  onClick?: () => void;
+}) {
+  const cls = cn(
+    'inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 type-caption font-normal whitespace-nowrap',
+    tone === 'good'
+      ? 'border-transparent bg-success-soft text-success-ink'
+      : tone === 'warn'
+        ? 'border-transparent bg-warning-soft text-warning-ink'
+        : tone === 'bad'
+          ? 'border-transparent bg-error-soft text-error-ink'
+          : active
+            ? 'border-hairline bg-ink/10 text-ink'
+            : 'border-hairline-soft bg-surface text-muted-ink',
+    onClick &&
+      'cursor-pointer transition-[background-color,color] duration-(--duration-fast) hover:text-ink',
+  );
+
+  return onClick ? (
+    <button type="button" className={cls} onClick={onClick}>
+      {children}
+    </button>
+  ) : (
+    <span className={cls}>{children}</span>
+  );
+}
+
+export function TabChips({
+  tabs,
+  value,
+  onChange,
+  className,
+}: {
+  tabs: {label: string; value?: string}[];
+  value: number;
+  onChange: (n: number) => void;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-wrap gap-1', className)}>
+      {tabs.map((t, n) => (
+        <Chip
+          key={`${n}-${t.label}`}
+          active={n === value}
+          onClick={() => onChange(n)}
+        >
+          {t.label}
+          {t.value && <span className="text-ink tabular-nums">{t.value}</span>}
+        </Chip>
+      ))}
+    </div>
+  );
+}
+
+/** Under the panel: where it came from on the left, the card's actions on the right. */
+export function Footer({
+  source,
+  children,
+}: {
+  source?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="-mt-0.5 flex min-h-9 items-center gap-2 px-4 pb-2 type-caption text-muted-soft">
+      <span className="min-w-0 truncate">{source}</span>
+      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+        {children}
+      </span>
+    </div>
+  );
+}
+
+export function Act({
+  children,
+  primary,
+  onClick,
+}: {
+  children: ReactNode;
+  primary?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <Button
+      size="xs"
+      variant={primary ? 'default' : 'ghost'}
+      className={
+        primary ? 'bg-ink text-canvas hover:bg-ink/85' : 'text-muted-ink'
+      }
+      onClick={e => {
+        e.stopPropagation();
+        onClick?.();
+      }}
+    >
+      {children}
+    </Button>
+  );
+}
+
+/** A low–high bar on a shared scale (temperatures, price ranges). */
+export function Range({
+  lo,
+  hi,
+  min,
+  max,
+}: {
+  lo: number;
+  hi: number;
+  min: number;
+  max: number;
+}) {
+  const span = max - min || 1;
+
+  return (
+    <span className="relative h-1 flex-1 rounded-full bg-ink/8">
+      <span
+        className="absolute inset-y-0 rounded-full bg-ink/55"
+        style={{
+          left: `${((lo - min) / span) * 100}%`,
+          right: `${((max - hi) / span) * 100}%`,
+        }}
+      />
+    </span>
+  );
+}
+
+/** Steps along a bar: done ones in ink, the current one ringed, the rest faint. */
+export function Steps({steps, at}: {steps: string[]; at: number}) {
+  const now = Math.min(at, steps.length - 1);
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="relative flex items-center justify-between">
+        <span className="absolute inset-x-1 top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-ink/8" />
+        <span
+          className="absolute top-1/2 left-1 h-0.5 -translate-y-1/2 rounded-full bg-ink/60"
+          style={{width: `calc(${(now / (steps.length - 1)) * 100}% - 8px)`}}
+        />
+        {steps.map((s, n) => (
+          <span
+            key={`${n}-${s}`}
+            className={cn(
+              'relative size-2.5 rounded-full border-2',
+              n < now
+                ? 'border-ink/60 bg-ink/60'
+                : n === now
+                  ? 'border-ink bg-surface'
+                  : 'border-hairline-strong bg-surface',
+            )}
+          />
+        ))}
+      </div>
+      <div className="flex justify-between type-caption">
+        {steps.map((s, n) => (
+          <span
+            key={`${n}-${s}`}
+            className={cn(
+              n === now ? 'text-ink' : 'text-muted-soft',
+              n === 0
+                ? 'text-left'
+                : n === steps.length - 1
+                  ? 'text-right'
+                  : 'text-center',
+            )}
+          >
+            {s}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}

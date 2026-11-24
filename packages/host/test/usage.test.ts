@@ -3,7 +3,7 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 
-import {dayKey, threadUsage, UsageCache} from '../src/usage.ts';
+import {dayKey, threadUsage} from '../src/usage.ts';
 
 const base = {sessionId: 't1'};
 let seq = 0;
@@ -131,36 +131,6 @@ test("observational memory's calls are kept apart, by the model they ran on", ()
       [true, undefined, 1, 200],
     ],
   );
-});
-
-test('the usage cache survives a relaunch, and recomputes a thread whose file changed', async () => {
-  const {mkdtempSync} = await import('node:fs');
-  const {tmpdir} = await import('node:os');
-  const path = await import('node:path');
-  const file = path.join(
-    mkdtempSync(path.join(tmpdir(), 'rokura-usage-')),
-    'usage-cache.json',
-  );
-
-  const events = [started(day1), call(100, 10)];
-  const m = {...meta, archivedAt: null} as never;
-  const first = new UsageCache(file);
-  const expected = first.entries(m, 1, () => events);
-  first.flush();
-
-  let loads = 0;
-
-  const load = () => {
-    loads++;
-
-    return events;
-  };
-
-  const relaunched = new UsageCache(file);
-  assert.deepEqual(relaunched.entries(m, 1, load), expected);
-  assert.equal(loads, 0);
-  relaunched.entries(m, 2, load);
-  assert.equal(loads, 1);
 });
 
 test('turns without recorded usage add nothing', () => {

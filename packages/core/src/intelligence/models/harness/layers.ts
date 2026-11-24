@@ -2,6 +2,11 @@ import type {JSONObject} from '@ai-sdk/provider';
 
 import type {ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {moveToolMedia} from './tool-media.ts';
+
+/** Anthropic refuses a request with more images than this, or over 32 MB (images in base64, about 24 MB of them). */
+const ANTHROPIC_MAX_IMAGES = 100;
+const ANTHROPIC_MAX_IMAGE_BYTES = 22 * 1024 * 1024;
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
@@ -27,6 +32,10 @@ export const anthropic: ModelHarnessLayer = {
       ...(oneShot ? {} : {cacheControl: {type: 'ephemeral'}}),
       ...thinking(config),
     },
+  }),
+  imageLimits: ({images, bytes}) => ({
+    images: Math.min(images, ANTHROPIC_MAX_IMAGES),
+    bytes: Math.min(bytes, ANTHROPIC_MAX_IMAGE_BYTES),
   }),
   // The tools and system prompt rarely change, so they get a cache point of their own that lasts an hour: after a
   // break longer than the conversation's 5 minutes, only the conversation is cached again. Hour-long points must come
@@ -55,6 +64,9 @@ export const openai: ModelHarnessLayer = {
 export const openaiCompatible: ModelHarnessLayer = {
   name: 'openai-compatible',
   match: {adapter: 'openai-compatible'},
+  // Chat completions' tool results take only text: an image left there would be sent as its base64, a token for every
+  // few bytes. Images in a user message are standard, so they go in one right after the results.
+  messages: messages => moveToolMedia(messages),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
   providerOptions: ({reasoning, effort}, prev) =>
     reasoning?.via === 'effort' && effort

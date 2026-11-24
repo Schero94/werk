@@ -1,4 +1,9 @@
-import type {ApprovalPolicy, CoreEvent, TurnRuntime} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  MessageIntent,
+  TurnRuntime,
+} from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
@@ -7,6 +12,7 @@ import type {
   AttachmentReader,
   ModelInputs,
 } from '../../intelligence/attachments.ts';
+import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {MemoryEvent} from '../../intelligence/memory/index.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
@@ -40,6 +46,11 @@ export interface SessionOptions {
   policy?: ApprovalPolicy;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
+  /**
+   * The most images and PDFs one request sends; older ones are swapped for a note naming where they came from. 50 by
+   * default, and lowered to what the model's provider allows. Subagents get the same.
+   */
+  maxImages?: number;
   id?: string;
   /** Conversation to resume, as previously read from `history`. */
   history?: ModelMessage[];
@@ -73,6 +84,16 @@ export interface SessionOptions {
   /** The model's context window in tokens, so the agent can be told when the conversation nears it. */
   contextWindow?: number;
   /**
+   * Answers a message the user steers the running turn with at once, as a chat does, rather than when the agent's
+   * current step ends: a quick model's few lines from the conversation so far, or null to say nothing. The reply shows
+   * as the agent's own (`turn.replied`), and the agent is told what it said when it reads the message. Bots' chats only.
+   */
+  quickReply?: (input: {
+    history: readonly ModelMessage[];
+    message: string;
+    signal: AbortSignal;
+  }) => Promise<string | null>;
+  /**
    * Tell the agent which files changed between its turns, and during a turn between its steps, which the user or
    * another program did. On by default for sessions with extra tools (the main agent's), off for subagents.
    * `intervalMs` is the least time between checks during a turn.
@@ -83,6 +104,8 @@ export interface SessionOptions {
    * expires. On by default for sessions with extra tools (the main agent's), off for subagents.
    */
   memory?: boolean | MemoryOptions;
+  /** Sources of notes beyond the session's own, asked alongside them; e.g. a subagent's time limit. */
+  notes?: readonly NoteSource[];
   /** What the memory did and what it cost, e.g. for logging. */
   onMemory?: (event: MemoryEvent) => void;
   /** Wraps model calls, tool runs and approval decisions, first one outermost. Subagents get the same. */
@@ -102,4 +125,10 @@ export interface SessionOptions {
    * don't reach the client, so its questions go to the parent, whose card the user can see and answer.
    */
   askApproval?: AskApproval;
+  /**
+   * How long a card (an approval or a question) of a turn started by `intent` waits for an answer before its call is
+   * skipped, or undefined to wait for as long as it takes. For runs nobody watches, e.g. a bot's routine, which would
+   * otherwise wait for ever. Asked when each card is shown.
+   */
+  approvalTimeout?: (intent: MessageIntent | undefined) => number | undefined;
 }

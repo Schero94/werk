@@ -8,7 +8,12 @@
   --color-canvas: oklch(27% 0 89.88);
   --color-surface: oklch(31% 0 89.88);
   --color-surface-soft: oklch(31.71% 0 89.88);
-  --color-surface-card: oklch(31.71% 0 89.88);
+  /* The same lift as the `raised` settings cards, so cards in the chat stand off the page instead of matching it. */
+  --color-surface-card: color-mix(
+    in srgb,
+    var(--color-ink) 4%,
+    var(--color-surface)
+  );
   --color-surface-strong: oklch(38.67% 0 89.88);
   --color-floor: oklch(27% 0 89.88);
   --color-floor-hover: rgb(255 255 255 / 10%);

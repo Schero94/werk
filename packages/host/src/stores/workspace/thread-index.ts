@@ -2,9 +2,8 @@ import {randomUUID} from 'node:crypto';
 
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 
-import {hostId} from '../../host-id';
 import type {ThreadMeta, ThreadRunOptions} from './types';
-import type {WorkspaceFile} from './workspace-file';
+import type {WorkspaceRecords} from './workspace-records';
 
 const MAX_TITLE = 60;
 
@@ -16,6 +15,8 @@ export type ThreadPatch = Partial<
     | 'updatedAt'
     | 'modelId'
     | 'contextLimit'
+    | 'subagentModelId'
+    | 'subagentEffort'
     | 'archivedAt'
     | 'unread'
     | 'interrupted'
@@ -24,6 +25,7 @@ export type ThreadPatch = Partial<
     | 'network'
     | 'mcpServers'
     | 'effort'
+    | 'privateTo'
   >
 >;
 
@@ -38,7 +40,7 @@ export interface ImportedMeta {
 
 /** The threads listed in workspace.json: their metadata, not their conversations (see ThreadFiles). */
 export class ThreadIndex {
-  constructor(private readonly file: WorkspaceFile) {}
+  constructor(private readonly file: WorkspaceRecords) {}
 
   get all(): readonly ThreadMeta[] {
     return this.file.data.threads;
@@ -85,10 +87,13 @@ export class ThreadIndex {
       owner: this.owner(now),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
+      ...(run?.privateTo && {privateTo: run.privateTo}),
+      ...(run?.reviewOf && {reviewOf: run.reviewOf}),
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
       ...(run?.effort && {effort: run.effort}),
       ...(run?.network && {network: run.network}),
+      ...(run?.contextLimit && {contextLimit: run.contextLimit}),
     };
 
     this.file.data.threads.push(thread);
@@ -115,6 +120,11 @@ export class ThreadIndex {
       createdAt: now,
       updatedAt: now,
       modelId: source.modelId,
+      // It runs as the thread it came from does, whatever Settings say now.
+      ...(source.policy && {policy: source.policy}),
+      ...(source.network && {network: source.network}),
+      ...(source.effort && {effort: source.effort}),
+      ...(source.contextLimit && {contextLimit: source.contextLimit}),
       forkedFrom: source.id,
       inheritedTurns: turns,
       // A fork of an import still starts with their turns, so it keeps where they came from.
@@ -124,6 +134,7 @@ export class ThreadIndex {
           turns: Math.min(turns, source.imported.turns),
         },
       }),
+      owner: this.owner(now),
     };
 
     this.file.data.threads.push(thread);
@@ -159,14 +170,26 @@ export class ThreadIndex {
   }
 
   update(id: string, patch: ThreadPatch): void {
+    this.updateMany([id], patch);
+  }
+
+  /** Applies `patch` to each of the threads, saving the file once. Returns whether any changed. */
+  updateMany(ids: readonly string[], patch: ThreadPatch): boolean {
     this.file.refresh();
-    const thread = this.get(id);
-    if (!thread) return;
-    // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
     const keys = Object.keys(patch) as (keyof ThreadPatch)[];
-    if (keys.every(k => thread[k] === patch[k])) return;
-    Object.assign(thread, patch);
-    this.file.save();
+    let changed = false;
+
+    for (const id of ids) {
+      const thread = this.get(id);
+      // Marking a thread read that already is, and the like, happens often and needn't rewrite the file.
+      if (!thread || keys.every(k => thread[k] === patch[k])) continue;
+      Object.assign(thread, patch);
+      changed = true;
+    }
+
+    if (changed) this.file.save();
+
+    return changed;
   }
 
   /** Points threads at a worktree, or at Local with null. */
@@ -178,6 +201,16 @@ export class ThreadIndex {
       if (t) t.worktreeId = worktreeId;
     }
 
+    this.file.save();
+  }
+
+  /** Moves a thread to another project's main checkout. */
+  setProject(threadId: string, projectId: string): void {
+    this.file.refresh();
+    const t = this.get(threadId);
+    if (!t) return;
+    t.projectId = projectId;
+    t.worktreeId = null;
     this.file.save();
   }
 
@@ -210,6 +243,6 @@ export class ThreadIndex {
   }
 
   private owner(now: number): ThreadMeta['owner'] {
-    return {hostId: hostId(this.file.dataDir), since: now};
+    return {hostId: this.file.hostId, since: now};
   }
 }

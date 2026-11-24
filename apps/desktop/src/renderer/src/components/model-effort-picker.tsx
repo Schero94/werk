@@ -19,26 +19,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {capitalize, effortBars} from '@/lib/model-format';
+import {capitalize, effectiveEffort, effortBars} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
-
-/** The level a model runs at: its own pick when the model offers it, else the model's setting. */
-export function effectiveEffort(
-  model: ModelSummary | undefined,
-  effort: string | null,
-): string | null {
-  if (!model?.reasoning) return null;
-
-  return effort && model.reasoning.levels.includes(effort)
-    ? effort
-    : model.effort;
-}
 
 const effortLabel = (model: ModelSummary, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
 
 /**
- * The app's one model menu, used by the composer and automations: an optional "follow the default" entry,
+ * The app's one model menu, used by the composer and bots: an optional "follow the default" entry,
  * then every model by provider, each with a submenu of its effort levels. A level equal to the model's own is saved
  * as null, "follow the model".
  */

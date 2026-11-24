@@ -1,5 +1,6 @@
+import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -8,7 +9,7 @@ import {
   LayersIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import type {CSSProperties} from 'react';
+import type {CSSProperties, ReactNode} from 'react';
 
 import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -22,20 +23,28 @@ import {
   shapesArtifacts,
   CommandView,
   FileView,
+  PickFileView,
   ProjectTree,
+  startNewFile,
+  useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
 import {
-  HubNav,
-  type HubView,
-  inboxCounts,
-  inboxItems,
-  runNumber,
-  useAutomations,
-} from '@/features/automations';
+  BotRequestsScope,
+  BotsNav,
+  confirmDeleteBot,
+  FoldersPanel,
+  lastBot,
+  RequestsLine,
+  RequestsPanel,
+  rememberBot,
+  useBotProjectIds,
+  useBots,
+} from '@/features/bots';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {browserTitle, BrowserView} from '@/features/browser/browser-view';
+import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
+import {BrowserView} from '@/features/browser/browser-view';
 import {
   anchor,
   ChangesBar,
@@ -44,7 +53,6 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
-  ReviewNav,
   SourceControl,
   useFileDiffs,
   useGitState,
@@ -57,12 +65,21 @@ import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
 import {
+  commentsMessage,
+  CommentsTray,
+  pendingCount,
+  QuoteCapture,
+  ThreadCommentsContext,
+} from '@/features/comments';
+import {
+  BtwCard,
   Composer,
   ComposerControls,
   ComposerDock,
   GitQueueBar,
   QueueBar,
   useAttachments,
+  useBtw,
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
@@ -76,20 +93,43 @@ import {
 } from '@/features/context-meter';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {BackdropHostContext} from '@/features/home';
+import {type HubView, isBotsPage} from '@/features/hub';
 import {useMcpIcons} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
+import {
+  EMPTY_DIRECTORY,
+  type MentionDirectory,
+  MentionDirectoryContext,
+  useMentionApps,
+} from '@/features/mentions';
 import {Onboarding} from '@/features/onboarding';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import type {ProjectTabId} from '@/features/projects';
-import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
 import {
+  SETTINGS_TABS,
+  type SettingsTabId,
+  useSettingsTabs,
+} from '@/features/settings';
+import {tabToOpen} from '@/features/settings/shown-tabs';
+import {
+  cachedWorktreeStatus,
+  sideNeed,
+  canNewWorktree,
+  requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
   useSidebarOpen,
+  useSidebarSection,
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
-import {TabPath, ToolView} from '@/features/tabs';
+import {
+  type StripItem,
+  type StripPage,
+  TabPath,
+  TabStrip,
+  ToolView,
+} from '@/features/tabs';
 import {
   canExport,
   ExportDialog,
@@ -98,37 +138,50 @@ import {
   openImport,
 } from '@/features/thread-bundle';
 import {awaitingUser, JobBar} from '@/features/transcript';
-import {
-  KeyErrorCard,
-  KeyFixContext,
-} from '@/features/transcript/key-error-card';
+import {KeyErrorCard} from '@/features/transcript/key-error-card';
+import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsageCard, useUsage} from '@/features/usage';
-import {totalCost} from '@/lib/cost';
+import {useArchiveWorkspace} from '@/lib/archive';
+import {threadCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
-import {openPlace, type Place, placeKey, samePlace} from '@/lib/places';
+import {
+  newThreadKey,
+  type Place,
+  placeKey,
+  returnToPlace,
+  samePlace,
+} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
-import {AppRail} from './app-rail';
+import {AppRail, type RailView} from './app-rail';
 import {MainPage, type MainPageKind} from './main-page';
 import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
   type BarPosition,
-  type PanelBadge,
+  BOT_PANEL_TABS,
+  type BotPanelTab,
   PANEL_TABS,
   type PanelTab,
+  usePanelWidth,
+} from './panel-state';
+import {useRecentStops} from './recent-stops';
+import {
+  BotPanelTabs,
+  PanelAside,
+  type PanelBadge,
   PanelTabs,
   PanelTitle,
   RightPanel,
-  usePanelWidth,
 } from './right-panel';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
+import {useLocalGit} from './use-local-git';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
 import {usePlace} from './use-place';
 import {useScrollFade} from './use-scroll-fade';
@@ -156,8 +209,18 @@ export function App() {
   const showUsage = Boolean(coverOf(view, 'usage'));
   const editor = coverOf(view, 'project')?.editor;
   const activeTabId = view.tab;
-  const showChanges = view.page.kind === 'changes';
-  const showContext = view.page.kind === 'context';
+  // The thread's open pages: the one in front, and code review kept open under another.
+  const pageOf = <K extends ThreadPage['kind']>(kind: K) =>
+    [view.page, view.under].find(
+      (p): p is Extract<ThreadPage, {kind: K}> => p?.kind === kind,
+    );
+
+  /** A page of the thread is in front of the conversation (it can still sit behind a tab). */
+  const pageInFront = (kind: ThreadPage['kind']) =>
+    view.page.kind === kind && !view.behind;
+
+  const showChanges = Boolean(pageOf('changes'));
+  const showContext = Boolean(pageOf('context'));
 
   const setActiveTabId = useCallback(
     (tab: string | null) => dispatch({type: 'tab', tab}),
@@ -171,10 +234,17 @@ export function App() {
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
 
-  const [settingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
+  const [storedSettingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
     'rokura.settingsTab',
     'models',
     oneOf(SETTINGS_TABS.map(t => t.id)),
+  );
+
+  // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
+  const settingsTab = tabToOpen<SettingsTabId>(
+    storedSettingsTab,
+    useSettingsTabs(),
+    'flags',
   );
 
   // The provider page open under Models, by credential id.
@@ -196,9 +266,9 @@ export function App() {
   const [contextOpen, setContextOpen] = useState(false);
   // A finished browser task's panel the user closed; a new task shows again.
   const [hiddenAsk, setHiddenAsk] = useState<string | null>(null);
-  // An agent commit asked for from the review page, for the changes bar to show once it's back.
-  const [agentCommitAsked, setAgentCommitAsked] = useState(false);
-  const [pageRef, pageFade] = useScrollFade<HTMLElement>();
+  // The thread an agent commit was asked for in from the review page, for its changes bar to show once it's back.
+  const [agentCommitAsked, setAgentCommitAsked] = useState<string | null>(null);
+  const [pageRef, pageFade, pageEl] = useScrollFade<HTMLElement>();
   // An artifact's tab puts its versions over the sidebar while it's in front.
   const [artifactSidebarHost, setArtifactSidebarHost] =
     useState<HTMLDivElement | null>(null);
@@ -210,8 +280,14 @@ export function App() {
   // The project the sidebar asked to open the artefacts page in: it opens once that project's thread is shown,
   // since showing another thread closes the conversation's pages.
   const artifactsAfterSwitch = useRef<string | null>(null);
+  // The tab each thread had in front, so coming back to a thread shows it again.
+  const lastTab = useRef(new Map<string, string>());
+  // The threads with code review open, and how it was left: it stays open until it's closed, committed or sent.
+  const openReviews = useRef(
+    new Map<string, {behind: boolean; mode: ReviewMode}>(),
+  );
 
-  const [sidebarOpen, toggleSidebar] = useSidebarOpen();
+  const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
   const [panelOpen, setPanelOpen] = useStoredState(
@@ -244,12 +320,41 @@ export function App() {
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
+  // In a bot's conversation the right panel holds the requests it handed other bots, opened apart from the files panel.
+  const [requestsOpen, setRequestsOpen] = useStoredState(
+    'rokura.bot.requests',
+    false,
+    isBoolean,
+  );
 
-  // Code review lists its files in the right panel, so opening it opens the panel on them.
-  const openChanges = () => {
-    openPage({kind: 'changes'});
+  // Beside the requests, the folders the bot works in.
+  const [botPanelTab, setBotPanelTab] = useStoredState<BotPanelTab>(
+    'rokura.bot.panel.tab',
+    'requests',
+    oneOf(BOT_PANEL_TABS),
+  );
+
+  // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
+  // back the way the user had it.
+  const panelBeforeReview = useRef<{open: boolean; tab: PanelTab} | null>(null);
+
+  const showPanelForReview = () => {
+    panelBeforeReview.current ??= {open: panelOpen, tab: panelTab};
     setPanelOpen(true);
     setPanelTab('changes');
+  };
+
+  useEffect(() => {
+    const before = panelBeforeReview.current;
+    if (showChanges || !before) return;
+    panelBeforeReview.current = null;
+    setPanelOpen(before.open);
+    setPanelTab(before.tab);
+  }, [showChanges, setPanelOpen, setPanelTab]);
+
+  const openChanges = () => {
+    openPage({kind: 'changes'});
+    showPanelForReview();
   };
 
   const {
@@ -257,6 +362,7 @@ export function App() {
     setSettings,
     workspace,
     session,
+    opening,
     transcript,
     transcriptStore,
     queued,
@@ -264,7 +370,7 @@ export function App() {
     restored,
     clearRestored,
     draft,
-    send,
+    send: sendMessage,
     queue,
     actOnQueued,
     answer,
@@ -276,11 +382,22 @@ export function App() {
     },
     onSessionShown: (info, navigated, replaced) => {
       // A session refresh (settings, a running turn) stays on this page. Opening another thread leaves it, except
-      // that archiving or deleting the open thread from a list (the project page, the inbox) keeps that list in view.
+      // that archiving or deleting the open thread from a list (the project page, Bots) keeps that list in view.
       if (!navigated) return;
-      dispatch({type: 'thread-shown', keepCovers: replaced});
+      const kept = info.threadId
+        ? openReviews.current.get(info.threadId)
+        : undefined;
+
+      dispatch({
+        type: 'thread-shown',
+        keepCovers: replaced,
+        tab: info.threadId ? lastTab.current.get(info.threadId) : null,
+        ...(kept && {page: {kind: 'changes'}, behind: kept.behind}),
+      });
+
       setContextOpen(false);
-      setReviewMode('files');
+      setReviewMode(kept?.mode ?? 'files');
+      if (kept) showPanelForReview();
 
       if (
         artifactsAfterSwitch.current &&
@@ -292,14 +409,60 @@ export function App() {
     },
   });
 
-  // Each thread keeps its own unsent text and files; a blank thread keeps one per project.
-  const draftKey = session?.threadId ?? `new:${session?.projectId ?? ''}`;
+  useArchiveWorkspace(workspace);
+
+  // A message sent from a new thread's page starts a thread, which takes what was open on that page (files,
+  // terminals): the page's key and when it was sent, so only a thread started then takes them.
+  const startedFrom = useRef<{key: string; at: number} | null>(null);
+  const where = usePlace(workspace, session, transcript.running);
+  const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+  // What the rail picked for the project column: Home, or a project.
+  const botsView = useBots();
+  const botProjectIds = useBotProjectIds(botsView);
+  const column = useSidebarSection(workspace, botProjectIds);
+
+  /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
+  const blankKey = session?.projectId
+    ? newThreadKey(session.projectId, placeWorktreeId, placement)
+    : null;
+
+  const send: typeof sendMessage = useCallback(
+    (...args) => {
+      if (blankKey && !session?.threadId)
+        startedFrom.current = {key: blankKey, at: Date.now()};
+
+      return sendMessage(...args);
+    },
+    [session, blankKey, sendMessage],
+  );
+
+  // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
+  const draftKey = session?.threadId ?? blankKey ?? 'new:';
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons();
-  const {view: skillsView} = useSkills(session?.projectId ?? null);
+  // What `@` can name in the composer, and what the chips in sent messages draw with.
+  const mentionApps = useMentionApps();
+  const mentionDirectory = useMemo(
+    (): MentionDirectory =>
+      workspace
+        ? {
+            bots: botsView?.bots ?? [],
+            projects: workspace.projects,
+            threads: workspace.threads,
+            apps: mentionApps,
+          }
+        : EMPTY_DIRECTORY,
+    [workspace, botsView?.bots, mentionApps],
+  );
+
+  // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
+  const {view: skillsView} = useSkills(
+    session?.projectId ?? null,
+    placeWorktreeId,
+  );
+
   const usage = useUsage(workspace);
-  const automations = useAutomations();
   const memory = useMemory();
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined
@@ -342,13 +505,9 @@ export function App() {
     collectArtifacts,
   );
 
-  // The right panel's file tree and the file tabs it opens are keyed by thread, or by project on a new thread's page,
+  // The right panel's file tree and the file tabs it opens are keyed by thread, or by place on a new thread's page,
   // so files can be browsed before the first message.
-  const explorerKey =
-    threadId ?? (session?.projectId ? `new:${session.projectId}` : null);
-
-  const where = usePlace(workspace, session, transcript.running);
-  const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
+  const explorerKey = threadId ?? blankKey;
   const conflicts = where.conflicts;
   const projectId = session?.projectId ?? null;
   const currentProject = workspace?.projects.find(p => p.id === projectId);
@@ -356,6 +515,41 @@ export function App() {
 
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
   const cloudHere = cloudThread || placement === 'cloud';
+
+  // The path names the branch only for a git checkout; worktrees and Cloud always are one.
+  const localGit = useLocalGit(
+    currentProject?.id ?? null,
+    !!currentProject && placeWorktreeId === null && placement === 'local',
+    `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
+  );
+
+  // Kept as the user moves between tabs, for onSessionShown above.
+  useEffect(() => {
+    if (!threadId) return;
+    if (activeTabId) lastTab.current.set(threadId, activeTabId);
+    else lastTab.current.delete(threadId);
+  }, [threadId, activeTabId]);
+
+  const reviewBehind = !pageInFront('changes');
+  useEffect(() => {
+    if (!threadId) return;
+    if (showChanges)
+      openReviews.current.set(threadId, {
+        behind: reviewBehind,
+        mode: reviewMode,
+      });
+    else openReviews.current.delete(threadId);
+  }, [threadId, showChanges, reviewBehind, reviewMode]);
+
+  // The strip's stop in front (as `stops` below names them): a tab, a page, or the chat. Closing it goes back to the
+  // one it was switched to from, as in a browser.
+  const recentStops = useRecentStops(
+    explorerKey,
+    view.tab ??
+      (view.page.kind !== 'conversation' && !view.behind
+        ? `page:${view.page.kind}`
+        : 'chat'),
+  );
 
   const tabs = useThreadTabs({
     threadId,
@@ -383,8 +577,32 @@ export function App() {
   } = tabs;
 
   const openArtifactTab = artifactTabs.open;
+
+  // The thread a new thread's page started takes what was open there; any other thread shown leaves it be.
+  const adoptTabs = tabs.adopt;
+  useEffect(() => {
+    const started = startedFrom.current;
+    if (!started || !threadId) return;
+    startedFrom.current = null;
+    const thread = workspace?.threads.find(t => t.id === threadId);
+    if (
+      thread &&
+      started.key ===
+        newThreadKey(
+          thread.projectId,
+          thread.worktreeId ?? null,
+          thread.placement ?? 'local',
+        ) &&
+      thread.createdAt >= started.at - 1000
+    )
+      adoptTabs(started.key, threadId);
+    // Once per thread shown; the tabs are read as they are then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId]);
+
   const openFileTab = fileTabs.open;
   const openCommandTab = commandTabs.open;
+  const revealPath = tabs.revealPath;
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
@@ -393,7 +611,8 @@ export function App() {
       onDraft: draft,
       fix: artifactFix,
       open: at => setActiveTabId(openArtifactTab(at)),
-      // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given.
+      // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
+      // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
       openFile: threadId
         ? path => {
             if (cloudThread) {
@@ -403,12 +622,23 @@ export function App() {
             }
 
             void host.findFile(path).then(
-              found =>
+              found => {
+                if (found?.dir) {
+                  const dir = `${found.folder}/${found.relative}`;
+                  setPanelOpen(true);
+                  setPanelTab('files');
+                  revealPath(dir, true);
+                  setActiveTabId(openFileTab(dir));
+
+                  return;
+                }
+
                 setActiveTabId(
                   found
                     ? openProjectFile(`${found.folder}/${found.relative}`)
                     : openFileTab(path),
-                ),
+                );
+              },
               () => setActiveTabId(openFileTab(path)),
             );
           }
@@ -426,6 +656,9 @@ export function App() {
       openFileTab,
       openCommandTab,
       openProjectFile,
+      revealPath,
+      setPanelOpen,
+      setPanelTab,
       cloudThread,
       setActiveTabId,
     ],
@@ -436,6 +669,53 @@ export function App() {
     touchesFiles,
     fileChanges,
   );
+
+  // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
+  // command may have changed one too).
+  const fileEdits = useItemsDerived(
+    transcript.items,
+    touchesFiles,
+    e => e.length,
+  );
+
+  const filePulse = fileEdits * 2 + (transcript.running ? 1 : 0);
+
+  // Files with unsaved edits, and the one whose tab asks whether to save them before it closes.
+  const unsavedPaths = useDirtyPaths(explorerKey);
+  const [askingClose, setAskingClose] = useState<string | null>(null);
+  const {
+    btw,
+    ask: askBtw,
+    dismiss: dismissBtw,
+  } = useBtw(session?.threadId ?? null);
+
+  // Files the user created, which the tree reads its open folders again for, and the palette's New file, which opens
+  // the tree's name field.
+  const [filesAdded, setFilesAdded] = useState(0);
+  const [askNewFile, setAskNewFile] = useState(false);
+
+  /**
+   * Opens a new file named in the tree ("folder-name/rest") as an unsaved tab; nothing is written until it's saved.
+   * Returns why it can't be, when the name is taken.
+   */
+  const createFile = async (path: string): Promise<string | null> => {
+    const at = path.lastIndexOf('/');
+    const name = path.slice(at + 1);
+    // Its folder may not exist yet (the name made it); then nothing in it can be in the way.
+    const there = await host
+      .listDir(path.slice(0, Math.max(at, 0)))
+      .then(list => list.find(e => e.name === name))
+      .catch(() => undefined);
+
+    if (there)
+      return there.dir
+        ? `${name} is a folder there`
+        : `${name} already exists there`;
+    startNewFile(explorerKey ?? '', path);
+    setActiveTabId(openFileTab(path, {from: 'tree'}));
+
+    return null;
+  };
 
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   // What git works on: the thread, or before a new thread starts, the checkout it will work in.
@@ -484,6 +764,10 @@ export function App() {
 
   const review = reviewState.comments;
   const viewed = reviewState.viewed;
+  // The thread's quotes and diff comments, for the transcript, the composer's tray and the Changes page alike; none
+  // until there's a thread to keep them.
+  const threadComments = session?.threadId ? reviewState : null;
+  const pendingComments = pendingCount(threadComments);
 
   const statuses = useMemo(
     () =>
@@ -515,7 +799,7 @@ export function App() {
       const projectEditor = coverOf(l.view, 'project')?.editor;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
-      // Inbox and Automations pages don't need theirs: they come back over whatever thread is open.
+      // Bots pages don't need theirs: they come back over whatever thread is open.
       return (
         (isHubPage(l) ||
           (l.thread === null
@@ -534,10 +818,8 @@ export function App() {
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
       dispatch({type: 'restore', view: {...l.view, tab}});
 
-      if (l.view.page.kind === 'changes') {
-        setPanelOpen(true);
-        setPanelTab('changes');
-      }
+      if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
+        showPanelForReview();
     },
   );
 
@@ -549,20 +831,32 @@ export function App() {
   const keys = useRef<{
     toggleTerminal(): void;
     close(): void;
+    newThread(): void;
+    newTab(): void;
+    cycleTab(step: 1 | -1): void;
+    pickTab(n: number | 'last'): void;
     panel(action: PanelShortcut): boolean;
   }>({
     toggleTerminal: () => {},
-    close: () => window.close(),
+    close: () => {},
+    newThread: () => {},
+    newTab: () => {},
+    cycleTab: () => {},
+    pickTab: () => {},
     panel: () => false,
   });
 
-  const {paletteOpen, setPaletteOpen, quickOpen, setQuickOpen} =
+  const {paletteOpen, setPaletteOpen, paletteStart, quickOpen, setQuickOpen} =
     useAppShortcuts({
       local,
       canQuickOpen,
       onToggleTerminal: () => keys.current.toggleTerminal(),
       onCloseKey: () => keys.current.close(),
       onPanelKey: action => keys.current.panel(action),
+      onNewKey: () => keys.current.newThread(),
+      onNewTabKey: () => keys.current.newTab(),
+      onCycleTab: step => keys.current.cycleTab(step),
+      onPickTab: n => keys.current.pickTab(n),
     });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
@@ -588,13 +882,25 @@ export function App() {
 
   useUpdateNotice(local, () => openSettings('updates'));
 
-  // Starting a thread from anywhere leaves the page covering the thread view (Inbox, Automations, Usage, Settings).
+  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings).
   useEffect(() => {
     const leave = () => dispatch({type: 'leave'});
     window.addEventListener(NEW_THREAD_EVENT, leave);
 
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [dispatch]);
+
+  // The host notifies about a bot's cards only while the user can't see its conversation: a page over it counts.
+  const threadCovered = Boolean(frontCover(view));
+  useEffect(() => {
+    void host.coverThread(threadCovered);
+  }, [threadCovered]);
+
+  // A notification the user clicked opens its thread in front of whatever page was showing.
+  useEffect(
+    () => host.onShowThread(() => dispatch({type: 'leave'})),
+    [dispatch],
+  );
 
   if (!settings || !workspace || !session) return <AppLoading />;
   if (onboarding)
@@ -620,34 +926,50 @@ export function App() {
   const front = frontCover(view);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = front?.kind === 'usage';
-  // The Inbox and Automations pages cover the thread the same way.
+  // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
   // Tabs and the thread's pages sit in the thread area; any cover hides them.
   const showingThreadArea = Boolean(project) && !front;
 
-  // While a page covers the thread (Inbox, Automations, Usage), the sidebar shows no thread or project as open.
+  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
+  // project as open.
+  // Bots' places and conversations live under Bots, not in the project lists.
+  const listedWorkspace =
+    botProjectIds.size === 0
+      ? workspace
+      : {
+          ...workspace,
+          projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+          threads: workspace.threads.filter(
+            t => !botProjectIds.has(t.projectId),
+          ),
+        };
+
   const sidebarWorkspace =
-    hubPage || showingUsage
-      ? {...workspace, activeProjectId: null, activeThreadId: null}
-      : workspace;
+    hubPage || showingUsage || editingProject === null
+      ? {...listedWorkspace, activeProjectId: null, activeThreadId: null}
+      : listedWorkspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
-  const showingConflicts =
-    showingThreadArea &&
-    view.page.kind === 'conflicts' &&
-    view.page.place === where.key;
+  const conflictsOpen =
+    showingThreadArea && pageOf('conflicts')?.place === where.key;
 
-  const showingNewArtifact =
-    showingThreadArea && view.page.kind === 'new-artifact';
+  const newArtifactOpen = showingThreadArea && Boolean(pageOf('new-artifact'));
 
-  const showingContextPage =
+  const contextPageOpen =
     showingThreadArea && showContext && Boolean(session.threadId);
 
-  const showingChanges =
+  const changesOpen =
     showingThreadArea &&
     showChanges &&
     pageChanges.length > 0 &&
     Boolean(session.threadId);
+
+  // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
+  const showingConflicts = conflictsOpen && pageInFront('conflicts');
+  const showingNewArtifact = newArtifactOpen && pageInFront('new-artifact');
+  const showingContextPage = contextPageOpen && pageInFront('context');
+  const showingChanges = changesOpen && pageInFront('changes');
 
   const {active} = tabs;
   const showingTool = showingThreadArea && Boolean(active.tool);
@@ -679,6 +1001,8 @@ export function App() {
     if (showingChanges) return 'changes';
     if (showingContextPage) return 'context';
     if (!project) return 'welcome';
+    // A thread being opened is a conversation whose turns are on their way, not a new thread's page.
+    if (opening) return 'transcript';
     if (session.error && !hasItems) return 'start-error';
 
     if (
@@ -692,17 +1016,141 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  const inbox = inboxCounts(inboxItems(automations, workspace, memory.pending));
+  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review, and a bot's own
+  // threads in its conversation.
+  const threadsByProject = new Map<string, ThreadSummary[]>();
 
-  const openHub = (next: HubView) =>
+  const botThreads: ThreadSummary[] = [];
+
+  for (const t of workspace.threads) {
+    if (t.archivedAt || t.reviewOf || t.privateTo) continue;
+
+    if (botProjectIds.has(t.projectId)) {
+      botThreads.push(t);
+      continue;
+    }
+
+    const list = threadsByProject.get(t.projectId);
+    if (list) list.push(t);
+    else threadsByProject.set(t.projectId, [t]);
+  }
+
+  // The bot whose conversation is open, if one is.
+  const openBotOf =
+    thread && botProjectIds.has(thread.projectId)
+      ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
+  // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
+  const panelAllowed = showingThreadArea && !openBotOf;
+  // Its panel lists the requests it handed other bots instead.
+  const requestsAllowed = showingThreadArea && Boolean(openBotOf);
+  const botRequests = openBotOf
+    ? botsView?.requests?.[openBotOf.id]
+    : undefined;
+
+  const rightOpen =
+    (panelOpen && panelAllowed) || (requestsOpen && requestsAllowed);
+
+  // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
+  // bot's name instead. Folders the bot was given to work in keep theirs.
+  const placeBot =
+    project && botProjectIds.has(project.id)
+      ? botsView?.bots.find(b => b.projectId === project.id)
+      : undefined;
+
+  const sourceNames =
+    placeBot && project
+      ? new Map(
+          project.sources.flatMap(s =>
+            s.kind === 'folder' && !placeBot.folders?.includes(s.path)
+              ? [[s.id, placeBot.name] as const]
+              : [],
+          ),
+        )
+      : undefined;
+
+  // The column lists the bots while a Bots page, or a bot's conversation opened from there, is in front.
+  const botsColumn =
+    !showingMemory &&
+    !showSettings &&
+    (isBotsPage(hubPage) ||
+      (column.bots &&
+        !hubPage &&
+        Boolean(openBotOf) &&
+        !showingUsage &&
+        editingProject === undefined));
+
+  // Bots remember whether the sidebar is shown apart from the rest of the app.
+  const sidebarScope = botsColumn ? 'bots' : 'main';
+  const columnShown = isSidebarOpen(sidebarScope);
+  const toggleSidebar = () => toggleSidebarIn(sidebarScope);
+
+  // The bot Bots is on: the one whose settings or conversation are open. None on a new bot.
+  const pickedBot = !botsColumn
+    ? undefined
+    : hubPage?.page === 'bot'
+      ? hubPage.id
+        ? botsView?.bots.find(b => b.id === hubPage.id)
+        : undefined
+      : hubPage
+        ? undefined
+        : openBotOf;
+
+  // What the rail marks: the page in front, else what the column lists.
+  const railView: RailView = showingMemory
+    ? {kind: 'memory'}
+    : showSettings
+      ? {kind: 'settings'}
+      : botsColumn
+        ? {
+            kind: 'bots',
+            botId: pickedBot?.id ?? null,
+            creating: hubPage?.page === 'bot' && hubPage.id === null,
+          }
+        : showingUsage || editingProject !== undefined
+          ? {kind: 'none'}
+          : column.section.kind === 'home'
+            ? {kind: 'home'}
+            : {kind: 'project', projectId: column.section.projectId};
+
+  const openHub = (next: HubView) => {
+    if (isBotsPage(next)) column.openBots();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
+  };
 
-  // From the Inbox or an automation to one of its runs.
-  const openRunThread = (id: string) => {
+  // A thread opened from a page over the thread view, e.g. Bots.
+  const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
-    // the page and the run, so Back would land there instead of on the page.
+    // the page and the thread, so Back would land there instead of on the page.
     if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
     void host.openThread(id);
+  };
+
+  // A bot's conversation, which stays under Bots.
+  const openBot = (bot: Bot) => {
+    column.openBots();
+    rememberBot(bot.id);
+    if (bot.threadId === session?.threadId)
+      dispatch({type: 'uncover', kind: 'hub'});
+    void host.openThread(bot.threadId);
+  };
+
+  // Bots opens on a conversation: the one open, else the last one, else a new bot. Nothing until the bots are read.
+  const openBots = () => {
+    if (!botsView) return;
+    const bot = openBotOf ?? lastBot(botsView);
+    if (bot) openBot(bot);
+    else openHub({page: 'bot', id: null});
+  };
+
+  // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on what was under the page.
+  const leaveBotPage = (gone?: string) => {
+    const bot =
+      openBotOf && openBotOf.id !== gone ? openBotOf : lastBot(botsView, gone);
+
+    if (bot) openBot(bot);
+    else dispatch({type: 'uncover', kind: 'hub'});
   };
 
   // Opens on what needs the user, if anything does.
@@ -747,10 +1195,28 @@ export function App() {
   };
 
   const newThread = () => {
+    // A bot's place keeps its one conversation: there's no second thread to start there.
+    if (project && botProjectIds.has(project.id)) return;
     dispatch({type: 'uncover', kind: 'usage'});
     // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
-    if (project) void host.newThread(project.id, placeWorktreeId ?? undefined);
+    if (project)
+      void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
   };
+
+  // The path's place step, for a git checkout only: a project without git never reads of branches.
+  const placeWorktree = placeWorktreeId
+    ? project?.worktrees.find(w => w.id === placeWorktreeId)
+    : undefined;
+
+  const placeStep = !place
+    ? null
+    : placeWorktree
+      ? {kind: 'worktree' as const, label: placeWorktree.name}
+      : placement === 'cloud'
+        ? {kind: 'cloud' as const, label: 'Cloud'}
+        : localGit?.git && localGit.branch
+          ? {kind: 'branch' as const, label: localGit.branch}
+          : null;
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
     dispatch({
@@ -760,7 +1226,7 @@ export function App() {
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
 
-  /** Opens the conflicts page for a checkout, going to it first (its latest thread, or a new one) if it isn't in view. */
+  /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
     dispatch({type: 'to-thread'});
     openPage({
@@ -774,7 +1240,7 @@ export function App() {
       return;
     }
 
-    void openPlace(workspace.threads, target);
+    void returnToPlace(workspace.threads, target);
   };
 
   const selectProjectTab = (tab: ProjectTabId) => {
@@ -794,14 +1260,35 @@ export function App() {
       if (showingTool) selectTab(null);
       else tabs.showTerminal();
     },
+    // As in a browser, Cmd+W closes the tab in front. With a thread's chat in front it goes to a new thread in the
+    // project; on a new thread's page, with nothing left to leave, it does nothing: closing the window there read as
+    // the app quitting. Cmd+Q quits.
     close: () => {
-      if (showingTab) selectTab(null);
-      else if (showingNewArtifact) closePage('new-artifact');
-      else if (showingChanges) closePage('changes');
-      else window.close();
+      if (showingTab && activeTabId) closeStripTab(activeTabId);
+      else if (shownPage) shownPage.close();
+      else if (showingStrip && session.threadId && project) newThread();
+    },
+    // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
+    newThread: () => {
+      if (project) newThread();
+    },
+    // Cmd+T opens the new-artefact tab, from the chat or any other tab.
+    newTab: () => {
+      if (showingStrip) openPage({kind: 'new-artifact'});
+    },
+    cycleTab: step => {
+      if (!showingStrip) return;
+      const at = Math.max(0, stops.indexOf(frontStop));
+      goToStop(stops[(at + step + stops.length) % stops.length]!);
+    },
+    pickTab: n => {
+      if (!showingStrip) return;
+      const stop = n === 'last' ? stops.at(-1) : stops[n - 1];
+      if (stop) goToStop(stop);
     },
     panel: action => {
-      if (!showingThreadArea) return false;
+      // Not in a bot's conversation, which has no files panel.
+      if (!panelAllowed) return false;
 
       if (action === 'toggle') setPanelOpen(open => !open);
       // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
@@ -819,10 +1306,10 @@ export function App() {
 
   /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
   const runInTerminal = async (command: string) => {
-    if (!place || !local) return;
+    if (!place || !local || !explorerKey) return;
 
     try {
-      const tab = await local.openTerminalTab(place);
+      const tab = await local.openTerminalTab(place, explorerKey);
       selectTab(tab.id);
       // The shell starts once its tab is drawn; what's written before then is typed when it does.
       await local.terminalWrite(tab.terminalId, `${command}\r`);
@@ -845,7 +1332,7 @@ export function App() {
   };
 
   /**
-   * From the sidebar: goes to a checkout (its latest thread, or a new one there) and opens the artefacts page there.
+   * From the sidebar: goes to a checkout (as it was left) and opens the artefacts page there.
    */
   const openArtifactsAt = async (target: Place) => {
     if (!local) return;
@@ -855,11 +1342,20 @@ export function App() {
       openPage({kind: 'new-artifact'});
       if (place && samePlace(place, target)) return;
       artifactsAfterSwitch.current = target.projectId;
-      await openPlace(workspace.threads, target);
+      await returnToPlace(workspace.threads, target);
     } catch (err) {
       artifactsAfterSwitch.current = null;
       console.error(err);
     }
+  };
+
+  /** What the box sends: with comments waiting, all of them as one message, what was typed as their note. */
+  const withComments = (text: string) => {
+    if (!threadComments || pendingComments === 0) return text;
+    const message = commentsMessage(threadComments, text);
+    threadComments.clearAll();
+
+    return message;
   };
 
   const composer = (docked: boolean) => (
@@ -868,6 +1364,15 @@ export function App() {
       docked={docked}
       focusOnMount={!session?.threadId}
       skills={skillsView?.skills}
+      mentions={{
+        chat: openBotOf ? 'bot' : 'project',
+        projectId: session.projectId,
+        threadId: session.threadId,
+      }}
+      placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
+      // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
+      sameHint={Boolean(openBotOf)}
+      bot={Boolean(openBotOf)}
       disabled={!ready}
       running={transcript.running}
       awaiting={awaitingUser(transcript.items)}
@@ -876,78 +1381,129 @@ export function App() {
       restored={restored}
       onRestored={clearRestored}
       attachments={attachments}
-      onSend={(text, files) => void send(text, files)}
+      onSend={(text, files) => void send(withComments(text), files)}
       // A blank thread has no turn to wait for, so only a real one queues.
       onQueue={
-        session.threadId ? (text, files) => void queue(text, files) : undefined
+        session.threadId
+          ? (text, files) => void queue(withComments(text), files)
+          : undefined
       }
+      onBtw={session.threadId ? askBtw : undefined}
+      tray={
+        threadComments && (
+          <ThreadCommentsContext.Provider value={threadComments}>
+            <CommentsTray />
+          </ThreadCommentsContext.Provider>
+        )
+      }
+      comments={pendingComments}
       onStop={stop}
       left={
-        <ComposerControls
-          settings={settings}
-          session={session}
-          onSettings={setSettings}
-          onAddModel={() => {
-            setSettingsTab('models');
-            openSettings();
-          }}
-        />
+        openBotOf ? undefined : (
+          <ComposerControls
+            settings={settings}
+            session={session}
+            onSettings={setSettings}
+            onAddModel={() => {
+              setSettingsTab('models');
+              openSettings();
+            }}
+          />
+        )
       }
       above={
-        <>
-          {/* First, so the commands stack above the queue and changes like the other tabs. */}
-          <JobBar items={transcript.items} />
-          {cloudProgress && (
-            <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
-              <SpinnerIcon size={12} />
-              {cloudProgress}
-            </div>
-          )}
-          <GitQueueBar
-            jobs={where.gitJobs}
-            threads={where.gitThreads}
-            threadId={session.threadId}
-            onAction={(id, action) =>
-              void host
-                .gitJob(id, action)
-                .catch((err: unknown) => console.error(err))
-            }
-          />
-          <QueueBar
-            queued={queued}
-            running={transcript.running}
-            held={where.gitJobs.length > 0}
-            onAction={(id, action) => void actOnQueued(id, action)}
-          />
-          <ChangesBar
-            // A commit queued behind one thread's run mustn't go off in another thread.
-            key={session.threadId ?? 'new'}
-            changes={changes}
-            diffs={diffs}
-            git={git}
-            running={transcript.running}
-            onOpen={openChanges}
-            onAskAgent={({text, intent}) => void send(text, [], intent)}
-            agentCommitAsked={agentCommitAsked}
-            onAgentCommitSeen={() => setAgentCommitAsked(false)}
-          />
-          {contextOpen && session.contextWindow ? (
-            <ContextPanel
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              breakdown={transcript.contextBreakdown}
-              onNewChat={newThread}
-              onShowDetails={() => {
-                setContextOpen(false);
-                openPage({kind: 'context'});
-              }}
+        openBotOf ? (
+          // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
+          // show in the conversation, as sent.
+          <>
+            <BtwCard btw={btw} onDismiss={dismissBtw} />
+            <BotRequestsScope
+              bot={openBotOf}
+              view={botsView}
+              threads={workspace.threads}
+            >
+              <RequestsLine
+                requests={botRequests}
+                open={requestsOpen && botPanelTab === 'requests'}
+                onOpen={() => {
+                  const showing = requestsOpen && botPanelTab === 'requests';
+                  setBotPanelTab('requests');
+                  setRequestsOpen(!showing);
+                }}
+              />
+            </BotRequestsScope>
+            <QueueBar
+              queued={queued.filter(m => !m.steering)}
+              running={transcript.running}
+              held={false}
+              onAction={(id, action) => void actOnQueued(id, action)}
             />
-          ) : null}
-        </>
+          </>
+        ) : (
+          <>
+            <BtwCard btw={btw} onDismiss={dismissBtw} />
+            {/* First, so the commands stack above the queue and changes like the other tabs. */}
+            <JobBar items={transcript.items} />
+            {cloudProgress && (
+              <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
+                <SpinnerIcon size={12} />
+                {cloudProgress}
+              </div>
+            )}
+            <GitQueueBar
+              jobs={where.gitJobs}
+              threads={where.gitThreads}
+              threadId={session.threadId}
+              onAction={(id, action) =>
+                void host
+                  .gitJob(id, action)
+                  .catch((err: unknown) => console.error(err))
+              }
+            />
+            <QueueBar
+              queued={queued}
+              running={transcript.running}
+              held={where.gitJobs.length > 0}
+              onAction={(id, action) => void actOnQueued(id, action)}
+            />
+            <ChangesBar
+              // A commit queued behind one thread's run mustn't go off in another thread.
+              key={session.threadId ?? 'new'}
+              changes={changes}
+              diffs={diffs}
+              git={git}
+              running={transcript.running}
+              onOpen={openChanges}
+              // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+              onAskAgent={({text, intent}) =>
+                void send(text, [], intent, session.threadId)
+              }
+              agentCommitAsked={
+                agentCommitAsked !== null &&
+                agentCommitAsked === session.threadId
+              }
+              onAgentCommitSeen={() => setAgentCommitAsked(null)}
+              onCommitted={() => closePage('changes')}
+              threadId={session.threadId}
+            />
+            {contextOpen && session.contextWindow ? (
+              <ContextPanel
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                breakdown={transcript.contextBreakdown}
+                onNewChat={newThread}
+                onShowDetails={() => {
+                  setContextOpen(false);
+                  openPage({kind: 'context'});
+                }}
+              />
+            ) : null}
+          </>
+        )
       }
       right={
         <>
-          {session.contextWindow ? (
+          {session.contextWindow && !openBotOf ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
               contextWindow={session.contextWindow}
@@ -958,9 +1514,10 @@ export function App() {
         </>
       }
       below={
-        project ? (
+        project && !openBotOf ? (
           <WorkspaceLine
             project={project}
+            sourceNames={sourceNames}
             worktreeId={placeWorktreeId}
             placement={placement}
             // Only a blank thread can still change where it runs.
@@ -969,6 +1526,13 @@ export function App() {
             onOpenTerminal={
               local && placement === 'local' ? tabs.showTerminal : undefined
             }
+            // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
+            // now. A fork's copied turns are its source's spend, not this thread's.
+            cost={threadCost(session.spend)}
+            onShowCost={() => {
+              threadContext.selectFromEnd(0);
+              openPage({kind: 'context'});
+            }}
           />
         ) : null
       }
@@ -979,20 +1543,38 @@ export function App() {
   const showFiles = (dir?: string) => {
     setPanelOpen(true);
     setPanelTab('files');
-    if (dir) tabs.revealPath(dir);
+    if (dir) tabs.revealPath(dir, true);
   };
 
   // Leaves overlays and pages so whatever the palette opens is what's in front.
   const toThread = () => dispatch({type: 'to-thread'});
 
+  const openThreadId = session.threadId;
   const paletteCommands = () =>
     appCommands({
       settings,
       modelId: session.modelId,
+      threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
       projectName: id => workspace?.projects.find(p => p.id === id)?.name,
-      projects: workspace?.projects,
+      placeName: t => {
+        const p = workspace?.projects.find(x => x.id === t.projectId);
+        if (!p) return undefined;
+        if (t.worktreeId)
+          return p.worktrees.find(w => w.id === t.worktreeId)?.name;
+        if (t.placement === 'cloud') return 'Cloud';
+
+        // Local only needs saying when the project has somewhere else to be.
+        if (!p.worktrees.length && !p.cloud) return undefined;
+
+        // Named as the sidebar names it: by its branch, unless its repositories are on different ones.
+        const status = cachedWorktreeStatus(p.id, 'local');
+        const branches = new Set(status?.current.repos?.map(r => r.branch));
+
+        return (branches.size < 2 && status?.branch) || 'Local';
+      },
+      projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
         toThread();
@@ -1009,6 +1591,11 @@ export function App() {
                 toThread();
                 showFiles(dir);
               },
+              create: () => {
+                toThread();
+                showFiles();
+                setAskNewFile(true);
+              },
             }
           : undefined,
       openChanges:
@@ -1018,14 +1605,23 @@ export function App() {
               openChanges();
             }
           : undefined,
+      openBots,
       toggleTerminal:
         project && local ? () => keys.current.toggleTerminal() : undefined,
-      newThread: project
-        ? () => {
-            toThread();
-            newThread();
-          }
-        : undefined,
+      newThread:
+        project && !botProjectIds.has(project.id)
+          ? () => {
+              toThread();
+              newThread();
+            }
+          : undefined,
+      newWorktree:
+        project && canNewWorktree(project.id)
+          ? () => {
+              toThread();
+              requestNewWorktree(project.id);
+            }
+          : undefined,
       openThread: id => {
         toThread();
         void host.openThread(id);
@@ -1033,9 +1629,40 @@ export function App() {
       toggleSidebar,
       openMemory,
       openSettings,
+      threadSubagentModelId: session.threadSubagentModelId,
       selectModel: id => void host.selectModel(id).then(setSettings),
+      // In a thread, that thread's effort alone; otherwise the model's, which new threads start with.
       setEffort: (id, effort) =>
-        void host.updateModel(id, {effort}).then(setSettings),
+        void (
+          openThreadId
+            ? host.settings({
+                type: 'settings.setThreadAccess',
+                threadId: openThreadId,
+                effort,
+              })
+            : host.updateModel(id, {effort})
+        ).then(setSettings),
+      setSubagentModel: openThreadId
+        ? modelId =>
+            void host
+              .settings({
+                type: 'settings.setThreadSubagentModel',
+                threadId: openThreadId,
+                modelId,
+              })
+              .then(setSettings)
+        : undefined,
+      threadSubagentEffort: session.threadSubagentEffort,
+      setSubagentEffort: openThreadId
+        ? effort =>
+            void host
+              .settings({
+                type: 'settings.setThreadSubagentEffort',
+                threadId: openThreadId,
+                effort,
+              })
+              .then(setSettings)
+        : undefined,
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
@@ -1044,766 +1671,968 @@ export function App() {
   const scrollToFile = (path: string) =>
     document.getElementById(anchor(path))?.scrollIntoView({block: 'start'});
 
+  /** The chat to the front; an open page stays open behind it, as a tab. */
+  const toChat = () => dispatch({type: 'chat'});
+
+  // A page of the conversation (Context, Code Review, …), a tab of its own until it's closed.
+  const pageTab = (
+    label: string,
+    icon: ReactNode,
+    kind: ThreadPage['kind'],
+    shown: boolean,
+  ): StripPage => ({
+    id: `page:${kind}`,
+    label,
+    icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
+    shown: shown && !showingTab,
+    show: () => dispatch({type: 'show-page', kind}),
+    close: () => closeStop(`page:${kind}`, () => closePage(kind)),
+  });
+
+  // Code review first: it stays open while another page opens and closes beside it.
+  const threadPages: StripPage[] = [
+    ...(changesOpen
+      ? [
+          pageTab(
+            'Code Review',
+            <FileDiffIcon size={14} />,
+            'changes',
+            showingChanges,
+          ),
+        ]
+      : []),
+    ...(conflictsOpen
+      ? [
+          pageTab(
+            'Conflicts',
+            <GitMergeIcon size={14} />,
+            'conflicts',
+            showingConflicts,
+          ),
+        ]
+      : newArtifactOpen
+        ? [
+            pageTab(
+              'New artefact',
+              <LayersIcon size={14} />,
+              'new-artifact',
+              showingNewArtifact,
+            ),
+          ]
+        : contextPageOpen
+          ? [
+              pageTab(
+                'Context',
+                <GaugeIcon size={14} />,
+                'context',
+                showingContextPage,
+              ),
+            ]
+          : []),
+  ];
+
+  const shownPage = threadPages.find(p => p.shown);
+
+  // What the thread has open besides the conversation, by id, listed in the order it was opened.
+  const stripItems = new Map<string, StripItem>();
+
+  for (const t of artifactTabs.tabs) {
+    const a = artifacts.byGroup.get(t.group);
+    if (!a) continue;
+    const v = versionAt(a, t.n);
+    stripItems.set(t.id, {id: t.id, title: v.title, kind: v.kind});
+  }
+
+  for (const t of fileTabs.tabs) {
+    const slash = t.path.lastIndexOf('/');
+    stripItems.set(t.id, {
+      id: t.id,
+      title: t.title,
+      kind: t.pick ? 'explorer' : 'file',
+      ...(slash > 0 && {hint: t.path.slice(0, slash)}),
+      ...(!t.pick && unsavedPaths.has(t.path) && {unsaved: true}),
+    });
+  }
+
+  for (const t of commandTabs.tabs)
+    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'command'});
+
+  for (const t of browserTabs.tabs)
+    stripItems.set(t.id, {
+      id: t.id,
+      title: browserTitle(t),
+      kind: 'browser',
+      hint: hostOf(t.url) || undefined,
+    });
+
+  for (const t of toolTabs)
+    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+
+  const openItems = tabs.order.flatMap(id => {
+    const item = stripItems.get(id);
+
+    return item ? [item] : [];
+  });
+
+  // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it.
+  // A file with unsaved edits comes to the front and asks whether to save them first.
+  const closeStripTab = (id: string) => {
+    if (id === tabs.peekBrowser?.id) return toChat();
+    const file = fileTabs.tabs.find(t => t.id === id);
+
+    if (file && !file.pick && unsavedPaths.has(file.path)) {
+      selectTab(id);
+      setAskingClose(id);
+
+      return;
+    }
+
+    closeTabNow(id);
+  };
+
+  // Closing the stop in front goes back to the one it was switched to from, wherever it sits in the strip, as a
+  // browser does; only once, so closing on from there takes neighbours. Closing one behind leaves the front as it is.
+  const closeStop = (stop: string, close: () => void) => {
+    const inFront = stop === frontStop;
+    const next = inFront ? recentStops.before(stop, stops) : undefined;
+
+    if (inFront) recentStops.closing(stop);
+    close();
+    if (next) goToStop(next);
+  };
+
+  const closeTabNow = (id: string) => closeStop(id, () => closeTab(id));
+
+  // The strip from left to right, for the keys that move along it: the chat, the tabs, then the open pages.
+  const stops = [
+    'chat',
+    ...openItems.map(i => i.id),
+    ...threadPages.map(p => p.id),
+  ];
+
+  const frontStop =
+    showingTab && activeTabId ? activeTabId : (shownPage?.id ?? 'chat');
+
+  const goToStop = (stop: string) => {
+    const page = threadPages.find(p => p.id === stop);
+    if (stop === 'chat') toChat();
+    else if (page) page.show();
+    else selectTab(stop);
+  };
+
+  // The strip shows in every thread, with just Chat and + until something else opens. A bot's conversation is a chat
+  // and only gets it once something (a page it showed, a file) opens beside it.
+  const showingStrip =
+    Boolean(place) &&
+    showingThreadArea &&
+    !showSettings &&
+    editingProject === undefined &&
+    (!openBotOf || stops.length > 1);
+
   return (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
-      <div
-        data-sidebar={sidebarOpen ? 'open' : 'hidden'}
-        className={cn(
-          'group/app flex h-full flex-col',
-          sidebarWidth.resizing && 'cursor-col-resize select-none',
-        )}
-        style={
-          {
-            '--sidebar-width': `${sidebarWidth.width}px`,
-            '--panel-width': `${panelWidth.width}px`,
-          } as CSSProperties
-        }
-      >
-        <WindowBar
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={toggleSidebar}
-          canGoBack={history.canGoBack}
-          canGoForward={history.canGoForward}
-          onBack={history.back}
-          onForward={history.forward}
-          onNewThread={project ? newThread : undefined}
-          panelOpen={panelOpen && showingThreadArea}
-          onTogglePanel={
-            showingThreadArea ? () => setPanelOpen(open => !open) : undefined
-          }
-          panelTabs={
-            barPosition === 'top' ? (
-              <PanelTabs
-                tab={panelTab}
-                onTab={setPanelTab}
-                badges={panelBadges}
-                position={barPosition}
-                onPosition={setBarPosition}
-              />
-            ) : (
-              <PanelTitle tab={panelTab} />
-            )
+      <MentionDirectoryContext.Provider value={mentionDirectory}>
+        {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
+        <ThreadCommentsContext.Provider value={threadComments}>
+          <QuoteCapture />
+        </ThreadCommentsContext.Provider>
+        <div
+          data-sidebar={columnShown ? 'open' : 'hidden'}
+          data-resizing={sidebarWidth.resizing || undefined}
+          className={cn(
+            'group/app flex h-full flex-col',
+            sidebarWidth.resizing && 'cursor-col-resize select-none',
+          )}
+          style={
+            {
+              '--sidebar-width': `${sidebarWidth.width}px`,
+              '--panel-width': `${panelWidth.width}px`,
+            } as CSSProperties
           }
         >
-          <Titlebar
-            settingsTab={showSettings && !showingMemory ? settingsTab : null}
-            settingsPage={
-              settingsTab === 'models'
-                ? settings?.credentials.find(c => c.id === settingsProvider)
-                    ?.name
-                : undefined
+          <WindowBar
+            sidebarOpen={columnShown}
+            onToggleSidebar={toggleSidebar}
+            canGoBack={history.canGoBack}
+            canGoForward={history.canGoForward}
+            onBack={history.back}
+            onForward={history.forward}
+            panelOpen={rightOpen}
+            onTogglePanel={
+              panelAllowed
+                ? () => setPanelOpen(open => !open)
+                : requestsAllowed
+                  ? () => setRequestsOpen(open => !open)
+                  : undefined
             }
-            onSettingsTab={tab => {
-              setSettingsProvider(null);
-              setSettingsTab(tab);
-            }}
-            memory={showingMemory ? memoryLabel : null}
-            hub={
-              hubPage && {
-                section: hubPage.page === 'inbox' ? 'inbox' : 'automations',
-                page:
-                  hubPage.page === 'automation'
-                    ? automations?.automations.find(a => a.id === hubPage.id)
-                        ?.name
-                    : hubPage.page === 'edit'
-                      ? hubPage.id
-                        ? 'Edit'
-                        : 'New automation'
-                      : undefined,
-                onSection: () => openHub({page: 'automations'}),
-              }
-            }
-            automation={(() => {
-              // A run thread comes from its automation, so the path leads back there rather than to the project.
-              const a =
-                thread?.automationId &&
-                automations?.automations.find(
-                  x => x.id === thread.automationId,
-                );
-
-              return a
-                ? {
-                    name: a.name,
-                    onOpen: () => openHub({page: 'automation', id: a.id}),
-                    onAutomations: () => openHub({page: 'automations'}),
-                  }
-                : null;
-            })()}
-            projectTab={editingProject ? projectTab : null}
-            projectSettings={editingProject ?? undefined}
-            project={project}
-            tabs={
-              place && (
-                <TabPath
-                  threadId={thread?.id}
-                  threadTitle={(() => {
-                    // A run is named for its automation, which the path already shows, so it reads as its number.
-                    const n =
-                      thread?.automationId && automations
-                        ? runNumber(
-                            automations.runs,
-                            thread.automationId,
-                            thread.id,
-                          )
-                        : null;
-
-                    return n ? `Run #${n}` : (thread?.title ?? 'New thread');
-                  })()}
-                  subpage={
-                    showingConflicts
-                      ? {
-                          label: 'Conflicts',
-                          icon: <GitMergeIcon size={14} className="shrink-0" />,
-                          close: () => closePage('conflicts'),
-                        }
-                      : showingNewArtifact
-                        ? {
-                            label: 'New artefact',
-                            icon: <LayersIcon size={14} className="shrink-0" />,
-                            close: () => closePage('new-artifact'),
-                          }
-                        : showingContextPage
-                          ? {
-                              label: 'Context',
-                              icon: (
-                                <GaugeIcon size={14} className="shrink-0" />
-                              ),
-                              close: () => closePage('context'),
-                            }
-                          : showingChanges
-                            ? {
-                                label: 'Code Review',
-                                icon: (
-                                  <FileDiffIcon
-                                    size={14}
-                                    className="shrink-0"
-                                  />
-                                ),
-                                close: () => closePage('changes'),
-                              }
-                            : null
-                  }
-                  conflicts={
-                    conflicts.active && !showingConflicts
-                      ? {
-                          count: conflicts.count,
-                          open: () => openConflicts(place),
-                        }
-                      : null
-                  }
-                  artifacts={[
-                    ...artifactTabs.tabs.flatMap(t => {
-                      const a = artifacts.byGroup.get(t.group);
-                      if (!a) return [];
-                      const v = versionAt(a, t.n);
-
-                      return [{id: t.id, title: v.title, kind: v.kind}];
-                    }),
-                    ...fileTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: t.title,
-                      kind: 'file' as const,
-                    })),
-                    ...commandTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: t.title,
-                      kind: 'command' as const,
-                    })),
-                    ...browserTabs.tabs.map(t => ({
-                      id: t.id,
-                      title: browserTitle(t),
-                      kind: 'browser' as const,
-                    })),
-                  ]}
-                  tabs={toolTabs}
-                  activeId={showingTab ? activeTabId : null}
-                  onSelect={selectTab}
-                  onNewArtifact={() => openPage({kind: 'new-artifact'})}
-                  onRename={(id, title) =>
-                    void local
-                      ?.renameTab(place, id, title)
-                      .catch((err: unknown) => console.error(err))
-                  }
-                  onClose={closeTab}
+            panelTabs={
+              requestsAllowed ? (
+                <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
+              ) : barPosition === 'top' ? (
+                <PanelTabs
+                  tab={panelTab}
+                  onTab={setPanelTab}
+                  badges={panelBadges}
+                  position={barPosition}
+                  onPosition={setBarPosition}
                 />
+              ) : (
+                <PanelTitle tab={panelTab} />
               )
             }
-            showingUsage={showingUsage}
-            cost={
-              showingThreadArea &&
-              session.pricing &&
-              transcript.steps.length > 0
-                ? totalCost(transcript.steps, session.pricing)
-                : undefined
-            }
-            onShowCost={() => {
-              threadContext.selectFromEnd(0);
-              openPage({kind: 'context'});
-            }}
-            onNewThread={newThread}
-          />
-        </WindowBar>
-        {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
-        half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
-        <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
-          <AppRail
-            view={rail ? rail.page : 'chat'}
-            // Back to the conversation from any page shown over it.
-            onChat={() => dispatch({type: 'leave'})}
-            onMemory={openMemory}
-            onSettings={() => openSettings()}
-          />
-          {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
-          width while the sidebar keeps its own, so content slides out instead of reflowing. */}
-          <div
-            className={cn(
-              'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
-              sidebarWidth.resizing && 'transition-none',
-            )}
-            inert={!sidebarOpen}
           >
-            <SidebarResizeHandle
-              width={sidebarWidth.width}
-              onWidth={sidebarWidth.setWidth}
-              onResizing={sidebarWidth.setResizing}
-            />
-            <Sidebar
-              workspace={sidebarWorkspace}
-              creatingProject={editingProject === null}
-              onNewProject={() => openProject(null)}
-              onEditProject={openProject}
-              onOpenCloudSettings={() => openSettings('cloud')}
+            <Titlebar
               settingsTab={showSettings && !showingMemory ? settingsTab : null}
+              settingsPage={
+                settingsTab === 'models'
+                  ? settings?.credentials.find(c => c.id === settingsProvider)
+                      ?.name
+                  : undefined
+              }
               onSettingsTab={tab => {
                 setSettingsProvider(null);
                 setSettingsTab(tab);
               }}
-              memoryNav={
-                showingMemory ? (
-                  <MemoryNav
-                    data={memory}
-                    view={memoryView}
-                    onView={setMemoryView}
-                  />
-                ) : null
+              memory={showingMemory ? memoryLabel : null}
+              hub={
+                hubPage &&
+                (() => {
+                  const editing =
+                    hubPage.page === 'bot' && hubPage.id
+                      ? botsView?.bots.find(b => b.id === hubPage.id)
+                      : undefined;
+
+                  return {
+                    // A bot's settings read Bots / its name / Settings, its name leading back to its chat.
+                    page:
+                      hubPage.page !== 'bot'
+                        ? undefined
+                        : hubPage.id
+                          ? editing && 'Settings'
+                          : 'New bot',
+                    bot: editing && {
+                      name: editing.name,
+                      onOpen: () => openBot(editing),
+                    },
+                    onSection: () => leaveBotPage(),
+                  };
+                })()
               }
-              onCloseSettings={() => dispatch({type: 'uncover', kind: 'rail'})}
+              // A bot's conversation names Bots rather than its hidden place.
+              bot={Boolean(openBotOf)}
               projectTab={editingProject ? projectTab : null}
-              projectName={editingProject?.name ?? ''}
-              onProjectTab={selectProjectTab}
-              onCloseProject={closeProject}
-              usage={
-                <UsageCard
-                  entries={usage.entries}
-                  active={showingUsage}
-                  // The card toggles: open the page, or fold it back to where the user was.
-                  onOpen={() =>
-                    dispatch(
-                      showingUsage
-                        ? {type: 'uncover', kind: 'usage'}
-                        : {type: 'cover', cover: {kind: 'usage'}},
-                    )
-                  }
-                />
-              }
-              hubNav={
-                <HubNav
-                  page={
-                    hubPage?.page === 'inbox'
-                      ? 'inbox'
-                      : hubPage ||
-                          // An automation's run thread belongs under Automations.
-                          (thread?.automationId &&
-                            !showingUsage &&
-                            !showSettings &&
-                            editingProject === undefined)
-                        ? 'automations'
+              creatingProject={editingProject === null}
+              projectSettings={editingProject ?? undefined}
+              project={project}
+              place={placeStep && {...placeStep, onNewThread: newThread}}
+              tabs={
+                place && (
+                  <TabPath
+                    threadId={thread?.id}
+                    threadTitle={(() => {
+                      // An untitled thread is stored as 'New thread'; the path reads it as just 'New'.
+                      const title = thread?.title;
+
+                      return title && title !== 'New thread' ? title : 'New';
+                    })()}
+                    covered={showingTab || threadPages.length > 0}
+                    onConversation={toChat}
+                    // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
+                    onNewThread={openBotOf ? undefined : newThread}
+                    archivable={!openBotOf}
+                    conflicts={
+                      conflicts.active && !showingConflicts
+                        ? {
+                            count: conflicts.count,
+                            open: () => openConflicts(place),
+                          }
                         : null
-                  }
-                  unread={inbox.unread}
-                  waiting={inbox.waiting}
-                  onInbox={() => openHub({page: 'inbox'})}
-                  onAutomations={() => openHub({page: 'automations'})}
-                />
-              }
-              onOpenThread={() => {
-                dispatch({type: 'uncover', kind: 'usage'});
-                dispatch({type: 'uncover', kind: 'hub'});
-              }}
-              onOpenConflicts={openConflicts}
-              onOpenTerminal={
-                local ? target => void openArtifactsAt(target) : undefined
-              }
-              changesView={
-                // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
-                showingChanges && reviewMode === 'guide' && reviewState.guide
-                  ? {
-                      files: (
-                        <GuideNav
-                          review={reviewState}
-                          changes={changes}
-                          diffs={diffs}
-                          onSelect={scrollToFile}
-                        />
-                      ),
-                      onClose: () => closePage('changes'),
                     }
-                  : showingChanges &&
-                      reviewMode === 'review' &&
-                      reviewState.findings
+                  />
+                )
+              }
+              showingUsage={showingUsage}
+              onNewThread={newThread}
+            />
+          </WindowBar>
+          {/* Sidebar and page are one card on the floor: rounded on the outside, split only by the sidebar's hairline. Each
+        half has the card's edge shadow, clipped off on the side where they meet so the seam doesn't stack three lines. */}
+          <div className="flex min-h-0 flex-1 [background:var(--color-floor)]">
+            <AppRail
+              view={railView}
+              projects={listedWorkspace.projects}
+              threadsByProject={threadsByProject}
+              memorySuggestions={memory.pending.length}
+              creatingProject={editingProject === null}
+              onHome={() => {
+                column.openHome();
+                dispatch({type: 'leave'});
+                if (!openBotOf) return;
+
+                // Leaving a bot's conversation for Projects opens the latest thread, so the page matches the column.
+                let latest: ThreadSummary | null = null;
+
+                for (const t of listedWorkspace.threads) {
+                  if (
+                    t.archivedAt ||
+                    t.automationId ||
+                    t.reviewOf ||
+                    t.privateTo
+                  )
+                    continue;
+                  if (!latest || t.updatedAt > latest.updatedAt) latest = t;
+                }
+
+                const first = listedWorkspace.projects[0];
+                if (latest) void host.openThread(latest.id);
+                else if (first) void host.newThread(first.id);
+              }}
+              onProject={id => {
+                column.openProject(id);
+                dispatch({type: 'leave'});
+              }}
+              onFind={() => setPaletteOpen(true)}
+              onNewProject={() => openProject(null)}
+              onBots={openBots}
+              botsNeed={sideNeed(botThreads)}
+              // The column lists the bots while it shows; hidden, the rail lists them instead.
+              bots={
+                columnShown
+                  ? undefined
+                  : (botsView?.bots ?? []).map(b => ({
+                      id: b.id,
+                      name: b.name,
+                      face: b.face,
+                      shape: b.shape,
+                      thread: botThreads.find(t => t.id === b.threadId),
+                    }))
+              }
+              onBot={id => {
+                const bot = botsView?.bots.find(b => b.id === id);
+                if (bot) openBot(bot);
+              }}
+              onNewBot={() => openHub({page: 'bot', id: null})}
+              onMemory={openMemory}
+              onSettings={() => openSettings()}
+            />
+            {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
+          width while the sidebar keeps its own, so content slides out instead of reflowing. */}
+            <div
+              className={cn(
+                'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
+                sidebarWidth.resizing && 'transition-none',
+              )}
+              inert={!columnShown}
+            >
+              <SidebarResizeHandle
+                width={sidebarWidth.width}
+                onWidth={sidebarWidth.setWidth}
+                onResizing={sidebarWidth.setResizing}
+              />
+              <Sidebar
+                workspace={sidebarWorkspace}
+                section={column.section}
+                currentProjectId={workspace.activeProjectId}
+                onNewThread={newThread}
+                onEditProject={openProject}
+                onOpenCloudSettings={() => openSettings('cloud')}
+                settingsTab={
+                  showSettings && !showingMemory ? settingsTab : null
+                }
+                onSettingsTab={tab => {
+                  setSettingsProvider(null);
+                  setSettingsTab(tab);
+                }}
+                botsNav={
+                  botsColumn ? (
+                    <BotsNav
+                      view={botsView}
+                      threads={botThreads}
+                      botId={pickedBot?.id ?? null}
+                      creating={hubPage?.page === 'bot' && hubPage.id === null}
+                      onOpenBot={openBot}
+                      onNewBot={() => openHub({page: 'bot', id: null})}
+                      onSettings={bot => openHub({page: 'bot', id: bot.id})}
+                      // Deleting the bot in front moves to another; any other leaves the page as it is.
+                      onDelete={bot =>
+                        confirmDeleteBot(bot, () => {
+                          if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
+                        })
+                      }
+                    />
+                  ) : null
+                }
+                memoryNav={
+                  showingMemory ? (
+                    <MemoryNav
+                      data={memory}
+                      view={memoryView}
+                      onView={setMemoryView}
+                    />
+                  ) : null
+                }
+                projectTab={editingProject ? projectTab : null}
+                projectName={editingProject?.name ?? ''}
+                onProjectTab={selectProjectTab}
+                onCloseProject={closeProject}
+                usage={
+                  <UsageCard
+                    entries={usage.entries}
+                    active={showingUsage}
+                    // The card toggles: open the page, or fold it back to where the user was.
+                    onOpen={() =>
+                      dispatch(
+                        showingUsage
+                          ? {type: 'uncover', kind: 'usage'}
+                          : {type: 'cover', cover: {kind: 'usage'}},
+                      )
+                    }
+                  />
+                }
+                onOpenThread={() => {
+                  dispatch({type: 'uncover', kind: 'usage'});
+                  dispatch({type: 'uncover', kind: 'project'});
+                  dispatch({type: 'uncover', kind: 'hub'});
+                }}
+                onOpenConflicts={openConflicts}
+                onOpenTerminal={
+                  local ? target => void openArtifactsAt(target) : undefined
+                }
+                changesView={
+                  // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
+                  showingChanges && reviewMode === 'guide' && reviewState.guide
                     ? {
                         files: (
-                          <ReviewNav
+                          <GuideNav
                             review={reviewState}
-                            paths={changes.map(c => c.path)}
+                            changes={changes}
+                            diffs={diffs}
                             onSelect={scrollToFile}
                           />
                         ),
                         onClose: () => closePage('changes'),
                       }
                     : null
-              }
-              contextView={
-                showingContextPage
-                  ? {
-                      turns: threadContext.turns.map((t, i, all) => ({
-                        text: threadContext.context?.messages[t.user]
-                          ? textOf(threadContext.context.messages[t.user]!)
-                          : '',
-                        window: windowAt(
-                          threadContext.context,
-                          i +
-                            (threadContext.context?.usage.length ?? 0) -
-                            all.length,
-                        ),
-                        observations: observationsAt(
-                          threadContext.context,
-                          t.user,
-                          all[i + 1]?.user ??
-                            threadContext.context?.messages.length ??
-                            0,
-                        ),
-                      })),
-                      selected: threadContext.selected,
-                      onSelect: threadContext.setSelected,
-                      onClose: () => closePage('context'),
-                    }
-                  : null
-              }
-            />
-            {/* An artifact's tab puts its versions and controls here, over the sidebar. */}
-            <div
-              ref={setArtifactSidebarHost}
-              className="absolute inset-0 z-10 empty:hidden"
-            />
-          </div>
-
-          {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
-          sidebar hidden the page is the whole card, so its left corners round too. */}
-          <div
-            data-chrome="main"
-            className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
-            {...(canAttach ? drop.handlers : {})}
-          >
-            {canAttach && drop.dragging && (
-              <div className="pointer-events-none absolute inset-0 z-50 flex animate-in items-center justify-center bg-surface-soft/50 duration-150 fade-in-0 supports-backdrop-filter:backdrop-blur-[1.5px]">
-                <div className="flex animate-in items-center gap-2 rounded-full bg-surface py-2 pr-4 pl-3 type-small text-ink shadow-(--shadow-md) ring-1 ring-hairline duration-200 ease-out zoom-in-95 slide-in-from-bottom-1">
-                  <PaperclipIcon size={14} className="text-muted-ink" />
-                  Drop to attach
-                </div>
-              </div>
-            )}
-
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
+                }
+                contextView={
+                  showingContextPage
+                    ? {
+                        turns: threadContext.turns.map((t, i, all) => ({
+                          text: threadContext.context?.messages[t.user]
+                            ? textOf(threadContext.context.messages[t.user]!)
+                            : '',
+                          window: windowAt(
+                            threadContext.context,
+                            i +
+                              (threadContext.context?.usage.length ?? 0) -
+                              all.length,
+                          ),
+                          observations: observationsAt(
+                            threadContext.context,
+                            t.user,
+                            all[i + 1]?.user ??
+                              threadContext.context?.messages.length ??
+                              0,
+                          ),
+                        })),
+                        selected: threadContext.selected,
+                        onSelect: threadContext.setSelected,
+                        onClose: () => closePage('context'),
+                      }
+                    : null
+                }
+              />
+              {/* An artifact's tab puts its versions and controls here, over the sidebar. */}
               <div
-                className={cn(
-                  'flex min-h-0 flex-1 flex-col',
-                  showingTab && 'invisible',
-                )}
-                inert={showingTab}
-              >
-                <div className="relative flex min-h-0 flex-1 flex-col">
-                  <div
-                    ref={setBackdropHost}
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0"
-                  />
-                  <BackdropHostContext.Provider value={backdropHost}>
-                    <main
-                      ref={pageRef}
-                      style={pageFade}
-                      className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
-                    >
-                      <MainPage
-                        kind={mainKind}
-                        workspace={workspace}
-                        settings={settings}
-                        setSettings={setSettings}
-                        session={session}
-                        project={project}
-                        thread={thread}
-                        editingProject={editingProject}
-                        projectTab={projectTab}
-                        settingsTab={settingsTab}
-                        settingsProvider={settingsProvider}
-                        onSettingsProvider={setSettingsProvider}
-                        memory={memory}
-                        memoryView={memoryView}
-                        onMemoryView={setMemoryView}
-                        usage={usage}
-                        automations={automations}
-                        hub={hubPage}
-                        mcpIcons={mcpIcons}
-                        place={where}
-                        tabs={tabs}
-                        artifacts={artifacts}
-                        review={{
-                          diffs,
-                          changes: pageChanges,
-                          state: reviewState,
-                          git,
-                          mode: reviewMode,
-                          onMode: setReviewMode,
-                        }}
-                        threadContext={threadContext}
-                        running={transcript.running}
-                        transcriptStore={transcriptStore}
-                        hasItems={hasItems}
-                        keyFix={keyFix}
-                        sessionKeyFix={sessionKeyFix}
-                        composer={mainKind === 'new-thread' && composer(true)}
-                        local={Boolean(local)}
-                        send={send}
-                        answer={answer}
-                        fork={fork}
-                        nav={{
-                          openHub,
-                          openRunThread,
-                          openMemory,
-                          openSettings,
-                          openProject,
-                          closeProject,
-                          editProject,
-                          uncover: kind => dispatch({type: 'uncover', kind}),
-                          openPage,
-                          closePage,
-                          showFiles: () => showFiles(),
-                          showTab: setActiveTabId,
-                          onAgentCommitAsked: () => setAgentCommitAsked(true),
-                        }}
-                      />
-                    </main>
-                  </BackdropHostContext.Provider>
+                ref={setArtifactSidebarHost}
+                className="absolute inset-0 z-10 empty:hidden"
+              />
+            </div>
 
-                  {tabs.peekBrowser &&
-                    !showingProjectPage &&
-                    project &&
-                    hasItems && (
-                      // Lined up with the composer's right edge, just above it.
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable]">
-                        <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
-                          <BrowserPeek
-                            tab={tabs.peekBrowser}
-                            onOpen={() => selectTab(tabs.peekBrowser!.id)}
-                          />
-                        </div>
-                      </div>
-                    )}
+            {/* The background shorthand also overrides the paper layers the mailchimp theme gives [data-chrome]. With the
+          sidebar hidden the page is the whole card, so its left corners round too. */}
+            <div
+              data-chrome="main"
+              className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+              {...(canAttach ? drop.handlers : {})}
+            >
+              {canAttach && drop.dragging && (
+                <div className="pointer-events-none absolute inset-0 z-50 flex animate-in items-center justify-center bg-surface-soft/50 duration-150 fade-in-0 supports-backdrop-filter:backdrop-blur-[1.5px]">
+                  <div className="flex animate-in items-center gap-2 rounded-full bg-surface py-2 pr-4 pl-3 type-small text-ink shadow-(--shadow-md) ring-1 ring-hairline duration-200 ease-out zoom-in-95 slide-in-from-bottom-1">
+                    <PaperclipIcon size={14} className="text-muted-ink" />
+                    Drop to attach
+                  </div>
                 </div>
-
-                {!showingProjectPage &&
-                  project &&
-                  session.error &&
-                  hasItems && (
-                    <ComposerDock>
-                      {session.errorSource === 'settings' &&
-                      isAuthError(session.error) ? (
-                        <KeyFixContext.Provider value={sessionKeyFix}>
-                          <KeyErrorCard
-                            text={session.error}
-                            offer
-                            resends={false}
-                          />
-                        </KeyFixContext.Provider>
-                      ) : (
-                        <Alert variant="destructive">
-                          <CircleAlertIcon />
-                          <AlertDescription>{session.error}</AlertDescription>
-                        </Alert>
-                      )}
-                    </ComposerDock>
-                  )}
-
-                {!showingProjectPage &&
-                  project &&
-                  !session.error &&
-                  hasItems &&
-                  composer(true)}
-              </div>
-
-              {project && place && toolTabs.length > 0 && (
-                <ToolView
-                  tabs={toolTabs}
-                  activeId={active.tool?.id ?? null}
-                  className={cn('absolute inset-0', !showingTool && 'hidden')}
-                  onRestart={id =>
-                    void local
-                      ?.restartTab(place, id)
-                      .catch((err: unknown) => console.error(err))
-                  }
-                />
               )}
 
-              {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-              {artifactTabs.tabs.length +
-                fileTabs.tabs.length +
-                commandTabs.tabs.length +
-                browserTabs.tabs.length >
-                0 && (
-                <div
-                  className={cn(
-                    'absolute inset-0 overflow-hidden',
-                    !showingArtifact && 'hidden',
-                  )}
-                >
-                  {artifactTabs.tabs.map(t => {
-                    const a = artifacts.byGroup.get(t.group);
-                    const isActive = showingArtifact && t.id === activeTabId;
-
-                    return (
-                      a && (
-                        <div
-                          key={t.id}
-                          className={cn(
-                            'absolute inset-0',
-                            !isActive && 'hidden',
-                          )}
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {showingStrip && place && (
+                  <TabStrip
+                    items={openItems}
+                    activeId={showingTab ? activeTabId : null}
+                    pages={threadPages}
+                    onChat={toChat}
+                    onSelect={selectTab}
+                    onNewArtifact={() => openPage({kind: 'new-artifact'})}
+                    onRename={(id, title) =>
+                      void local
+                        ?.renameTab(place, id, title)
+                        .catch((err: unknown) => console.error(err))
+                    }
+                    onClose={closeStripTab}
+                  />
+                )}
+                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                  {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
+                  <div
+                    className={cn(
+                      'flex min-h-0 flex-1 flex-col',
+                      showingTab && 'invisible',
+                    )}
+                    inert={showingTab}
+                  >
+                    <div className="relative flex min-h-0 flex-1 flex-col">
+                      <div
+                        ref={setBackdropHost}
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0"
+                      />
+                      <BackdropHostContext.Provider value={backdropHost}>
+                        <main
+                          ref={pageRef}
+                          style={pageFade}
+                          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
                         >
-                          <ArtifactView
-                            artifact={a}
-                            at={t}
-                            active={isActive}
-                            sidebarHost={
-                              sidebarOpen ? artifactSidebarHost : null
+                          <MainPage
+                            kind={mainKind}
+                            scroller={pageEl}
+                            workspace={workspace}
+                            settings={settings}
+                            setSettings={setSettings}
+                            session={session}
+                            project={project}
+                            thread={thread}
+                            editingProject={editingProject}
+                            projectTab={projectTab}
+                            settingsTab={settingsTab}
+                            settingsProvider={settingsProvider}
+                            onSettingsProvider={setSettingsProvider}
+                            memory={memory}
+                            memoryView={memoryView}
+                            onMemoryView={setMemoryView}
+                            usage={usage}
+                            bots={botsView}
+                            queued={queued}
+                            hub={hubPage}
+                            mcpIcons={mcpIcons}
+                            place={where}
+                            tabs={tabs}
+                            artifacts={artifacts}
+                            review={{
+                              diffs,
+                              changes: pageChanges,
+                              state: reviewState,
+                              git,
+                              mode: reviewMode,
+                              onMode: setReviewMode,
+                            }}
+                            threadContext={threadContext}
+                            running={transcript.running}
+                            transcriptStore={transcriptStore}
+                            hasItems={hasItems}
+                            keyFix={keyFix}
+                            sessionKeyFix={sessionKeyFix}
+                            composer={
+                              mainKind === 'new-thread' && composer(true)
                             }
-                            onMove={openArtifactTab}
-                            onBack={() => selectTab(null)}
-                            onClose={() => closeTab(t.id)}
+                            local={Boolean(local)}
+                            send={send}
+                            answer={answer}
+                            fork={fork}
+                            nav={{
+                              openHub,
+                              leaveBotPage,
+                              openThread: openFromPage,
+                              openBot,
+                              openSettings,
+                              openProject,
+                              closeProject,
+                              editProject,
+                              uncover: kind =>
+                                dispatch({type: 'uncover', kind}),
+                              openPage,
+                              closePage,
+                              newThread: project ? newThread : undefined,
+                              showFiles: () => showFiles(),
+                              showTab: setActiveTabId,
+                              onAgentCommitAsked: setAgentCommitAsked,
+                            }}
                           />
-                        </div>
-                      )
-                    );
-                  })}
-                  {fileTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
+                        </main>
+                      </BackdropHostContext.Provider>
 
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
+                      {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
+                        capture the page every second or so, and capturing a page that's on screen makes it blink. */}
+                      {tabs.peekBrowser &&
+                        !showingTab &&
+                        !showingProjectPage &&
+                        project &&
+                        hasItems && (
+                          // Lined up with the composer's right edge, just above it.
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
+                            <div className="mx-auto flex w-full max-w-(--content-width) justify-end px-6 pt-4 pb-2">
+                              <BrowserPeek
+                                tab={tabs.peekBrowser}
+                                onOpen={() => selectTab(tabs.peekBrowser!.id)}
+                                onClose={tabs.closePeek}
+                              />
+                            </div>
+                          </div>
                         )}
-                      >
-                        <FileView
-                          tab={t}
-                          at={gitAt}
-                          version={git.version + git.indexVersion}
-                          active={isActive}
-                          viewed={viewed.has(t.path)}
-                          onToggleViewed={
-                            typeof gitAt === 'string'
-                              ? () => reviewState.toggleViewed(t.path)
-                              : undefined
-                          }
-                          onBack={() => selectTab(null)}
-                          onClose={() => closeTab(t.id)}
-                        />
-                      </div>
-                    );
-                  })}
-                  {commandTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
+                    </div>
 
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
-                        )}
-                      >
-                        <CommandView
-                          tab={t}
-                          call={tabs.commandCalls.get(t.callId)}
-                          active={isActive}
-                          onBack={() => selectTab(null)}
-                          onClose={() => closeTab(t.id)}
-                        />
-                      </div>
-                    );
-                  })}
-                  {browserTabs.tabs.map(t => {
-                    const isActive = showingArtifact && t.id === activeTabId;
+                    {!showingProjectPage &&
+                      project &&
+                      session.error &&
+                      hasItems && (
+                        <ComposerDock bot={Boolean(openBotOf)}>
+                          {session.errorSource === 'settings' &&
+                          isAuthError(session.error) ? (
+                            <KeyFixContext.Provider value={sessionKeyFix}>
+                              <KeyErrorCard
+                                text={session.error}
+                                offer
+                                resends={false}
+                              />
+                            </KeyFixContext.Provider>
+                          ) : (
+                            <Alert variant="destructive">
+                              <CircleAlertIcon />
+                              <AlertDescription>
+                                {session.error}
+                              </AlertDescription>
+                            </Alert>
+                          )}
+                        </ComposerDock>
+                      )}
 
-                    return (
-                      <div
-                        key={t.id}
-                        className={cn(
-                          'absolute inset-0',
-                          !isActive && 'hidden',
-                        )}
-                      >
-                        <BrowserView
-                          tab={t}
-                          active={isActive}
-                          aside={
-                            tabs.browserAsk &&
-                            !(
-                              tabs.browserAsk.kind === 'done' &&
-                              tabs.browserAsk.id === hiddenAsk
-                            ) && (
-                              <AgentPanel
-                                ask={tabs.browserAsk}
-                                onAnswer={answer}
-                                onOpenChat={() => selectTab(null)}
-                                onDismiss={() =>
-                                  tabs.browserAsk?.kind === 'done' &&
-                                  setHiddenAsk(tabs.browserAsk.id)
+                    {!showingProjectPage &&
+                      project &&
+                      !session.error &&
+                      (hasItems || opening) &&
+                      composer(true)}
+                  </div>
+
+                  {project && place && toolTabs.length > 0 && (
+                    <ToolView
+                      tabs={toolTabs}
+                      activeId={active.tool?.id ?? null}
+                      className={cn(
+                        'absolute inset-0',
+                        !showingTool && 'hidden',
+                      )}
+                      onRestart={id =>
+                        void local
+                          ?.restartTab(place, id)
+                          .catch((err: unknown) => console.error(err))
+                      }
+                    />
+                  )}
+
+                  {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
+                  {artifactTabs.tabs.length +
+                    fileTabs.tabs.length +
+                    commandTabs.tabs.length +
+                    browserTabs.tabs.length >
+                    0 && (
+                    <div
+                      className={cn(
+                        'absolute inset-0 overflow-hidden',
+                        !showingArtifact && 'hidden',
+                      )}
+                    >
+                      {artifactTabs.tabs.map(t => {
+                        const a = artifacts.byGroup.get(t.group);
+                        const isActive =
+                          showingArtifact && t.id === activeTabId;
+
+                        return (
+                          a && (
+                            <div
+                              key={t.id}
+                              className={cn(
+                                'absolute inset-0',
+                                !isActive && 'hidden',
+                              )}
+                            >
+                              <ArtifactView
+                                artifact={a}
+                                at={t}
+                                active={isActive}
+                                sidebarHost={
+                                  columnShown ? artifactSidebarHost : null
+                                }
+                                onMove={openArtifactTab}
+                                onBack={toChat}
+                                onClose={() => closeTabNow(t.id)}
+                              />
+                            </div>
+                          )
+                        );
+                      })}
+                      {fileTabs.tabs.map(t => {
+                        const isActive =
+                          showingArtifact && t.id === activeTabId;
+
+                        return (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              'absolute inset-0',
+                              !isActive && 'hidden',
+                            )}
+                          >
+                            {t.pick ? (
+                              <PickFileView active={isActive} onBack={toChat} />
+                            ) : (
+                              <FileView
+                                tab={t}
+                                at={gitAt}
+                                version={git.version + git.indexVersion}
+                                scope={explorerKey ?? ''}
+                                active={isActive}
+                                viewed={viewed.has(t.path)}
+                                onToggleViewed={
+                                  typeof gitAt === 'string'
+                                    ? () => reviewState.toggleViewed(t.path)
+                                    : undefined
+                                }
+                                pulse={filePulse}
+                                askClose={askingClose === t.id}
+                                onBack={toChat}
+                                onClose={() => {
+                                  setAskingClose(null);
+                                  closeTabNow(t.id);
+                                }}
+                                onCancelClose={() => setAskingClose(null)}
+                                onCreated={path => {
+                                  setFilesAdded(n => n + 1);
+                                  tabs.revealPath(path);
+                                }}
+                                onShowFolder={
+                                  cloudThread
+                                    ? undefined
+                                    : dir => showFiles(dir)
                                 }
                               />
-                            )
-                          }
-                          onBack={() => selectTab(null)}
-                          // Opened from the peek while the agent still works there, X folds it back into the
-                          // peek rather than closing the page out from under the agent.
-                          onClose={() =>
-                            t.id === tabs.peekBrowser?.id
-                              ? selectTab(null)
-                              : closeTab(t.id)
-                          }
-                        />
-                      </div>
-                    );
-                  })}
+                            )}
+                          </div>
+                        );
+                      })}
+                      {commandTabs.tabs.map(t => {
+                        const isActive =
+                          showingArtifact && t.id === activeTabId;
+
+                        return (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              'absolute inset-0',
+                              !isActive && 'hidden',
+                            )}
+                          >
+                            <CommandView
+                              tab={t}
+                              call={tabs.commandCalls.get(t.callId)}
+                              active={isActive}
+                              onBack={toChat}
+                              onClose={() => closeTabNow(t.id)}
+                            />
+                          </div>
+                        );
+                      })}
+                      {browserTabs.tabs.map(t => {
+                        const isActive =
+                          showingArtifact && t.id === activeTabId;
+
+                        return (
+                          <div
+                            key={t.id}
+                            className={cn(
+                              'absolute inset-0',
+                              !isActive && 'hidden',
+                            )}
+                          >
+                            <BrowserView
+                              tab={t}
+                              active={isActive}
+                              aside={
+                                tabs.browserAsk &&
+                                !(
+                                  tabs.browserAsk.kind === 'done' &&
+                                  tabs.browserAsk.id === hiddenAsk
+                                ) && (
+                                  <AgentPanel
+                                    ask={tabs.browserAsk}
+                                    onAnswer={answer}
+                                    onOpenChat={toChat}
+                                    onDismiss={() =>
+                                      tabs.browserAsk?.kind === 'done' &&
+                                      setHiddenAsk(tabs.browserAsk.id)
+                                    }
+                                  />
+                                )
+                              }
+                              onBack={toChat}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
+              </div>
+              {requestsOpen && requestsAllowed && openBotOf && (
+                <PanelAside size={panelWidth}>
+                  {botPanelTab === 'folders' ? (
+                    <FoldersPanel
+                      bot={openBotOf}
+                      sources={project?.sources ?? []}
+                    />
+                  ) : (
+                    <BotRequestsScope
+                      bot={openBotOf}
+                      view={botsView}
+                      threads={workspace.threads}
+                    >
+                      <RequestsPanel requests={botRequests} />
+                    </BotRequestsScope>
+                  )}
+                </PanelAside>
+              )}
+              {panelOpen && panelAllowed && (
+                <RightPanel
+                  tab={panelTab}
+                  size={panelWidth}
+                  tabs={
+                    barPosition === 'side' && (
+                      <PanelTabs
+                        tab={panelTab}
+                        onTab={setPanelTab}
+                        badges={panelBadges}
+                        position={barPosition}
+                        onPosition={setBarPosition}
+                      />
+                    )
+                  }
+                  panels={{
+                    files: cloudHere ? (
+                      <p className="px-4 py-2 type-small text-muted-ink">
+                        A cloud thread's files aren't on this machine.
+                      </p>
+                    ) : (
+                      // Keyed by thread, so each thread's tree starts at its own project.
+                      <ProjectTree
+                        key={explorerKey}
+                        active={panelTab === 'files'}
+                        reveal={
+                          tabs.reveal?.key === explorerKey ? tabs.reveal : null
+                        }
+                        // Re-read when the user made a file, or the agent may have.
+                        refresh={filesAdded + fileEdits}
+                        askNew={askNewFile}
+                        onAskedNew={() => setAskNewFile(false)}
+                        onCreate={createFile}
+                        selected={
+                          showingArtifact && activeFile ? activeFile.path : null
+                        }
+                        onSelect={path =>
+                          setActiveTabId(openFileTab(path, {from: 'tree'}))
+                        }
+                        search={fileSearch}
+                      />
+                    ),
+                    agents: (
+                      <AgentSessionsPanel
+                        place={place}
+                        active={panelTab === 'agents'}
+                        onRun={
+                          local && !cloudHere
+                            ? command => void runInTerminal(command)
+                            : undefined
+                        }
+                      />
+                    ),
+                    changes: (
+                      <SourceControl
+                        at={gitAt}
+                        place={cloudHere ? undefined : (place ?? undefined)}
+                        changes={changes}
+                        diffs={diffs}
+                        statuses={statuses}
+                        comments={review}
+                        viewed={viewed}
+                        git={git}
+                        cloud={cloudHere}
+                        worktrees={project?.worktrees ?? []}
+                        hasPr={hasPr}
+                        onOpenFile={(path, stage, base) =>
+                          setActiveTabId(openFileTab(path, {diff: stage, base}))
+                        }
+                        onViewAll={() => openPage({kind: 'changes', all: true})}
+                        onCreatePr={() => setPanelTab('checks')}
+                      />
+                    ),
+                    checks: (
+                      <ChecksPanel
+                        place={place}
+                        active={panelTab === 'checks'}
+                        onStatus={setChecksStatus}
+                        onHasPr={setHasPr}
+                      />
+                    ),
+                    ports: (
+                      <PortsPanel
+                        place={cloudHere ? null : place}
+                        active={panelTab === 'ports'}
+                        onOpenUrl={url => void openInBrowserTab(url)}
+                      />
+                    ),
+                  }}
+                />
               )}
             </div>
-            {panelOpen && showingThreadArea && (
-              <RightPanel
-                tab={panelTab}
-                size={panelWidth}
-                tabs={
-                  barPosition === 'side' && (
-                    <PanelTabs
-                      tab={panelTab}
-                      onTab={setPanelTab}
-                      badges={panelBadges}
-                      position={barPosition}
-                      onPosition={setBarPosition}
-                    />
-                  )
-                }
-                panels={{
-                  files: cloudHere ? (
-                    <p className="px-4 py-2 type-small text-muted-ink">
-                      A cloud thread's files aren't on this machine.
-                    </p>
-                  ) : (
-                    // Keyed by thread, so each thread's tree starts at its own project.
-                    <ProjectTree
-                      key={explorerKey}
-                      active={panelTab === 'files'}
-                      reveal={
-                        tabs.reveal?.key === explorerKey ? tabs.reveal : null
-                      }
-                      selected={
-                        showingArtifact && activeFile ? activeFile.path : null
-                      }
-                      onSelect={path => setActiveTabId(openFileTab(path))}
-                      search={fileSearch}
-                    />
-                  ),
-                  agents: (
-                    <AgentSessionsPanel
-                      place={place}
-                      active={panelTab === 'agents'}
-                      onRun={
-                        local && !cloudHere
-                          ? command => void runInTerminal(command)
-                          : undefined
-                      }
-                    />
-                  ),
-                  changes: (
-                    <SourceControl
-                      at={gitAt}
-                      place={cloudHere ? undefined : (place ?? undefined)}
-                      changes={changes}
-                      diffs={diffs}
-                      statuses={statuses}
-                      comments={review}
-                      viewed={viewed}
-                      git={git}
-                      cloud={cloudHere}
-                      worktrees={project?.worktrees ?? []}
-                      hasPr={hasPr}
-                      onOpenFile={(path, stage, base) =>
-                        setActiveTabId(openFileTab(path, stage, base))
-                      }
-                      onViewAll={() => openPage({kind: 'changes', all: true})}
-                      onCreatePr={() => setPanelTab('checks')}
-                    />
-                  ),
-                  checks: (
-                    <ChecksPanel
-                      place={place}
-                      active={panelTab === 'checks'}
-                      onStatus={setChecksStatus}
-                      onHasPr={setHasPr}
-                    />
-                  ),
-                  ports: (
-                    <PortsPanel
-                      place={cloudHere ? null : place}
-                      active={panelTab === 'ports'}
-                      onOpenUrl={url => void openInBrowserTab(url)}
-                    />
-                  ),
-                }}
-              />
-            )}
           </div>
         </div>
-      </div>
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        commands={paletteCommands}
-      />
-      <QuickOpen
-        open={quickOpen && canQuickOpen}
-        onOpenChange={setQuickOpen}
-        recent={fileTabs.tabs.map(t => t.path)}
-        projects={workspace.projects}
-        currentProjectId={project?.id ?? null}
-        onSwitchProject={id => {
-          toThread();
-          void host.newThread(id);
-        }}
-        onOpen={path => {
-          toThread();
-          setActiveTabId(openProjectFile(path));
-        }}
-      />
-      <ExportDialog />
-      <ImportDialog
-        projects={workspace.projects}
-        activeProjectId={workspace.activeProjectId}
-        settings={settings}
-      />
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          commands={paletteCommands}
+          startAt={paletteStart}
+        />
+        <QuickOpen
+          open={quickOpen && canQuickOpen}
+          onOpenChange={setQuickOpen}
+          recent={fileTabs.tabs.flatMap(t => (t.pick ? [] : [t.path]))}
+          projects={listedWorkspace.projects}
+          currentProjectId={project?.id ?? null}
+          onSwitchProject={id => {
+            toThread();
+            void host.newThread(id);
+          }}
+          onOpen={path => {
+            toThread();
+            setActiveTabId(openProjectFile(path));
+          }}
+        />
+        <ExportDialog />
+        <ImportDialog
+          projects={workspace.projects}
+          activeProjectId={workspace.activeProjectId}
+          settings={settings}
+        />
+      </MentionDirectoryContext.Provider>
     </ArtifactsContext.Provider>
   );
 }

@@ -21,7 +21,7 @@ export interface NavLocation {
 
 /**
  * Only the parts that are on screen count, so changing a hidden setting (e.g. the remembered settings tab while in a
- * thread) adds no entry. The Inbox and Automations pages hide the thread entirely, so it isn't part of where they are:
+ * thread) adds no entry. The Bots pages hide the thread entirely, so it isn't part of where they are:
  * opening one of their runs and going back lands on the page whatever thread was under it.
  */
 function visible(l: NavLocation): string {
@@ -47,7 +47,7 @@ function visible(l: NavLocation): string {
   return JSON.stringify({thread: l.thread, ...page});
 }
 
-/** Whether the Inbox or an Automations page is what's on screen, rather than a page over it. */
+/** Whether a Bots page is what's on screen, rather than a page over it. */
 export function isHubPage(l: NavLocation): boolean {
   return frontCover(l.view)?.kind === 'hub';
 }

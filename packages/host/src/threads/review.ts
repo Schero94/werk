@@ -1,11 +1,7 @@
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {
-  answerReviewQuestion,
-  generateReviewFindings,
-  generateReviewGuideSteps,
-} from '@n8n-loop/core';
+import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-loop/core';
 import {
   EMPTY_REVIEW,
   type ReviewFindings,
@@ -40,7 +36,51 @@ export async function writeReview(
   await rename(tmp, reviewPath(threadDir));
 }
 
-type Diffs = (
+// One write at a time per review file, so a slow save never lands over a newer one.
+const writes = new Map<string, Promise<void>>();
+
+/** Changes a thread's saved review, after any change to it still being written. */
+export function updateReview(
+  threadDir: string,
+  change: (s: ReviewState) => ReviewState,
+): Promise<ReviewState> {
+  let saved = EMPTY_REVIEW;
+  const next = (writes.get(threadDir) ?? Promise.resolve()).then(async () => {
+    saved = change(await readReview(threadDir));
+    await writeReview(threadDir, saved);
+  });
+
+  const settled = next.catch(() => {});
+  writes.set(threadDir, settled);
+  void settled.then(() => {
+    if (writes.get(threadDir) === settled) writes.delete(threadDir);
+  });
+
+  return next.then(() => saved);
+}
+
+/**
+ * The findings the host keeps, with the decisions a client made on them: a client that loaded before the agent review
+ * found more mustn't drop what it found, and the host never decides for the reviewer.
+ */
+function withDecisions(
+  host: ReviewFindings | null,
+  client: ReviewFindings | null,
+): ReviewFindings | null {
+  if (!host || !client) return host ?? client;
+  const decided = new Map(client.findings.map(f => [f.id, f]));
+
+  return {
+    ...host,
+    findings: host.findings.map(f => {
+      const c = decided.get(f.id);
+
+      return c ? {...f, decision: c.decision, commentId: c.commentId} : f;
+    }),
+  };
+}
+
+export type Diffs = (
   threadId: string,
   paths: string[],
 ) => (FileDiff | {error: string})[] | Promise<(FileDiff | {error: string})[]>;
@@ -180,7 +220,7 @@ export function numberedDiff(original: string, modified: string): string {
   return out.join('\n');
 }
 
-function diffText(
+export function diffText(
   paths: string[],
   diffs: (FileDiff | {error: string})[],
   format: (original: string, modified: string) => string = compactDiff,
@@ -208,7 +248,11 @@ function diffText(
 }
 
 /** The end of the conversation, which says what the change was for. */
-async function conversation(ctx: AppContext, threadId: string, max = 12_000) {
+export async function conversation(
+  ctx: AppContext,
+  threadId: string,
+  max = 12_000,
+) {
   try {
     const text = eventsTranscript(ctx.store.loadThread(threadId).events);
 
@@ -230,32 +274,32 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
   const model = (threadId: string, preferSubagent: boolean) =>
     threadModel(ctx, threadId, preferSubagent);
 
-  // One write at a time per thread, so a slow save never lands over a newer one.
-  const writes = new Map<string, Promise<void>>();
+  const save = (threadId: string, change: (s: ReviewState) => ReviewState) =>
+    updateReview(dir(threadId), change).then(() => {});
 
-  const save = (threadId: string, change: (s: ReviewState) => ReviewState) => {
-    const next = (writes.get(threadId) ?? Promise.resolve()).then(async () =>
-      writeReview(dir(threadId), change(await readReview(dir(threadId)))),
-    );
-
-    writes.set(
-      threadId,
-      next.catch(() => {}),
-    );
-
-    return next;
-  };
+  ctx.agentReviews.diffs = diffs;
 
   return {
-    getReview: (threadId: string) => readReview(dir(threadId)),
+    getReview: async (threadId: string) =>
+      ctx.agentReviews.settled(await readReview(dir(threadId))),
 
     saveReview: (threadId: string, state: ReviewState) =>
-      // The guide and the findings are the host's to make; a page that loaded before they were made mustn't drop them.
+      // The guide, the findings and the agent review are the host's to make; a page that loaded before they were made
+      // mustn't drop them. The decisions on findings are the page's.
       save(threadId, prev => ({
         ...state,
         guide: state.guide ?? prev.guide,
-        findings: state.findings ?? prev.findings,
+        findings: withDecisions(prev.findings, state.findings),
+        agentReview: prev.agentReview,
       })),
+
+    startAgentReview: (
+      threadId: string,
+      paths: string[],
+      fingerprint: string,
+    ) => ctx.agentReviews.start(threadId, paths, fingerprint, diffs),
+
+    stopAgentReview: (threadId: string) => ctx.agentReviews.stop(threadId),
 
     async generateReviewGuide(
       threadId: string,
@@ -303,60 +347,6 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       await save(threadId, prev => ({...prev, guide}));
 
       return guide;
-    },
-
-    async reviewChanges(
-      threadId: string,
-      paths: string[],
-      fingerprint: string,
-    ): Promise<ReviewFindings> {
-      const loaded = await diffs(threadId, paths);
-      const {model: m, providerOptions} = model(threadId, false);
-      const proposed = await generateReviewFindings({
-        model: m,
-        providerOptions,
-        conversation: await conversation(ctx, threadId),
-        diff: diffText(paths, loaded, numberedDiff),
-        paths,
-      });
-
-      // Keep findings on lines that exist in a changed file as it is now; a deleted file has no lines to put them on.
-      const lineCount = new Map<string, number>();
-      paths.forEach((path, i) => {
-        const d = loaded[i];
-        if (d && !('error' in d) && d.modified !== '')
-          lineCount.set(path, d.modified.split('\n').length);
-      });
-
-      const findings: ReviewFindings['findings'] = proposed.findings.flatMap(
-        (f, i) => {
-          const lines = lineCount.get(f.path);
-          if (!lines) return [];
-          const clamp = (n: number) =>
-            Math.min(lines, Math.max(1, Math.round(n) || 1));
-
-          const startLine = clamp(Math.min(f.startLine, f.endLine));
-          const endLine = clamp(Math.max(f.startLine, f.endLine));
-
-          return [
-            {
-              id: `f${i + 1}`,
-              path: f.path,
-              startLine,
-              endLine,
-              severity: f.severity,
-              title: f.title,
-              comment: f.comment,
-              suggestion: f.suggestion.trim() ? f.suggestion : undefined,
-            },
-          ];
-        },
-      );
-
-      const result = {fingerprint, summary: proposed.summary, findings};
-      await save(threadId, prev => ({...prev, findings: result}));
-
-      return result;
     },
 
     async askReview(threadId: string, q: ReviewQuestion): Promise<string> {

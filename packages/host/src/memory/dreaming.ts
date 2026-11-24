@@ -1,6 +1,3 @@
-import {mkdirSync} from 'node:fs';
-import {join} from 'node:path';
-
 import {
   dream,
   type LearnedSkills,
@@ -13,17 +10,20 @@ import {
   type MemoryStore,
   memoryScopeKey,
 } from '@n8n-loop/protocol';
-import type {UsageEntry} from '@n8n-loop/protocol/host-api/types';
+import type {StepUsage} from '@n8n-loop/protocol';
 
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 import type {HostEnv} from '../env';
-import {writeFileAtomic} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
-import {dayKey} from '../usage';
 
-/** Dreaming's model calls show on the usage page under this pseudo-thread. */
-const DREAM_THREAD_ID = 'memory-dreaming';
-/** Days of dreaming usage kept. */
-const KEEP_USAGE_DAYS = 400;
+/** What a day's dreaming used, as kept before the usage ledger recorded each call; read only to import it there. */
+export interface LegacyDreamUsage {
+  day: string;
+  usage: StepUsage;
+  calls: number;
+  model?: string;
+}
 
 /** How often memory is tidied, and how often the host checks whether it's time. */
 const EVERY_MS = 24 * 60 * 60_000;
@@ -55,12 +55,14 @@ interface DreamState {
   lastRun?: number;
   /** Which copy of the app is dreaming, and until when its claim holds. */
   lease?: {owner: string; until: number};
-  /** What each day's runs cost, for the usage page. */
-  usage?: UsageEntry[];
+  /** What each day's runs used, from before the usage ledger; kept until it's imported there. */
+  usage?: LegacyDreamUsage[];
 }
 
 export interface DreamerDeps {
   env: Pick<HostEnv, 'dataDir'>;
+  /** Where dreaming keeps its state; files in the data folder when absent. */
+  storage?: DocumentStorage;
   memory: MemoryStore;
   /** Every scope worth tidying: the user's, each project's and each outside system's. */
   scopes(): MemoryScope[] | Promise<MemoryScope[]>;
@@ -107,35 +109,41 @@ export interface DreamReport {
  * a lease on it, so only one dreams at a time. A server would call `runOnce` from a cron instead.
  */
 export class Dreamer {
-  private readonly file: string;
+  private readonly doc: JsonDoc<DreamState>;
   /** `<pid>-<start>`: the pid lets a later copy see that the lease's holder has exited. */
   private readonly owner = `${process.pid}-${Date.now()}`;
   private timer: NodeJS.Timeout | undefined;
   private running = false;
 
   constructor(private readonly deps: DreamerDeps) {
-    const dir = join(deps.env.dataDir, 'memory');
-    mkdirSync(dir, {recursive: true});
-    this.file = join(dir, 'dreaming.json');
+    this.doc = new JsonDoc<DreamState>(
+      documentStorage(deps.storage ?? deps.env.dataDir).documents,
+      'memory/dreaming.json',
+      () => ({}),
+    );
   }
 
   start(): void {
     // Not right at launch: the app has better things to do while it starts.
     this.timer = setInterval(() => void this.tick(), CHECK_MS);
     this.timer.unref();
-    setTimeout(() => void this.tick(), 5 * 60_000).unref();
+    this.first = setTimeout(() => void this.tick(), 5 * 60_000);
+    this.first.unref();
   }
+
+  private first: NodeJS.Timeout | undefined;
 
   stop(): void {
     clearInterval(this.timer);
+    clearTimeout(this.first);
   }
 
   private read(): DreamState {
-    return readJsonFile<DreamState>(this.file, () => ({}));
+    return this.doc.read();
   }
 
-  /** Dreaming's model calls, a usage entry per day and model. */
-  usage(): UsageEntry[] {
+  /** Dreaming's model calls from before the usage ledger, per day and model, to import there. */
+  legacyUsage(): LegacyDreamUsage[] {
     return this.read().usage ?? [];
   }
 
@@ -178,22 +186,16 @@ export class Dreamer {
     if (!model) return none;
 
     this.running = true;
-    writeFileAtomic(
-      this.file,
-      JSON.stringify({
-        ...state,
-        lease: {owner: this.owner, until: now + LEASE_MS},
-      }),
-    );
+    this.doc.write({
+      ...state,
+      lease: {owner: this.owner, until: now + LEASE_MS},
+    });
 
     let proposed = 0;
     let applied = 0;
     let checked = 0;
     const runId = new Date(now).toISOString().slice(0, 10);
     const seen = new Set<string>();
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let calls = 0;
 
     try {
       const since = state.lastRun ?? now - EVERY_MS;
@@ -223,9 +225,6 @@ export class Dreamer {
           proposed += result.proposed;
           applied += result.applied;
           checked += result.checked;
-          if (result.usage.inputTokens || result.usage.outputTokens) calls++;
-          inputTokens += result.usage.inputTokens;
-          outputTokens += result.usage.outputTokens;
         } catch (err) {
           console.warn(`[memory] dreaming over ${key} failed:`, err);
         }
@@ -245,9 +244,6 @@ export class Dreamer {
             });
 
             applied += result.applied;
-            calls += result.calls;
-            inputTokens += result.usage.inputTokens;
-            outputTokens += result.usage.outputTokens;
             for (const line of result.log)
               console.info(`[skills] ${key}: ${line}`);
           }
@@ -257,48 +253,15 @@ export class Dreamer {
       }
     } finally {
       this.running = false;
-      const usage = this.read().usage ?? [];
-
-      if (calls) {
-        const day = dayKey(now);
-        let entry = usage.find(u => u.day === day && u.model === model.id);
-
-        if (!entry) {
-          entry = {
-            day,
-            threadId: DREAM_THREAD_ID,
-            projectId: '',
-            usage: {
-              inputTokens: 0,
-              outputTokens: 0,
-              cacheReadTokens: 0,
-              cacheWriteTokens: 0,
-            },
-            calls: 0,
-            memory: true,
-            approximate: false,
-            ...(model.id && {model: model.id}),
-          };
-
-          usage.push(entry);
-        }
-
-        entry.usage.inputTokens += inputTokens;
-        entry.usage.outputTokens += outputTokens;
-        entry.calls += calls;
-      }
-
-      const oldest = dayKey(now - KEEP_USAGE_DAYS * 24 * 60 * 60_000);
-      writeFileAtomic(
-        this.file,
-        JSON.stringify({
-          // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
-          ...(only
-            ? state.lastRun !== undefined && {lastRun: state.lastRun}
-            : {lastRun: now}),
-          usage: usage.filter(u => u.day >= oldest),
-        }),
-      );
+      // Its model calls are in the usage ledger, each recorded as it ends, whether or not the run gets this far.
+      const usage = this.read().usage;
+      this.doc.write({
+        // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
+        ...(only
+          ? state.lastRun !== undefined && {lastRun: state.lastRun}
+          : {lastRun: now}),
+        ...(usage?.length && {usage}),
+      });
     }
 
     if (proposed || applied || checked)

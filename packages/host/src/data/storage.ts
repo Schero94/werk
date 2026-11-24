@@ -1,0 +1,55 @@
+import type {ThreadLog} from '../stores/workspace/thread-log';
+import type {DataBackend} from './backend';
+
+/**
+ * Whole documents kept by name, such as settings and memory. A name is the document's path in the data folder
+ * (`settings.json`, `memory/memory.json`), so the file backend keeps the files exactly where they always were and a
+ * database keeps one row per name.
+ */
+export interface DocumentStore {
+  /** The document's text; undefined when there's none. */
+  read(name: string): string | undefined;
+  /** Replaces the document; it's kept before this returns. */
+  write(name: string, text: string): void;
+  /** Changes whenever the document does; 0 when there's none. */
+  version(name: string): number;
+  /** Keeps a document that couldn't be read under another name, so the next write can't lose what it held. */
+  setAside(name: string, reason: string): void;
+}
+
+/**
+ * Append-only logs of JSON entries, such as the usage ledger and memory's history. A stream is named like a document
+ * (`usage/2026-11.jsonl`).
+ */
+export interface EntryLog {
+  /** Adds entries in one write; they're kept before this returns. */
+  append(stream: string, entries: readonly unknown[]): void;
+  /** Replaces the stream's entries, e.g. to keep only the newest; it's kept before this returns. */
+  replace(stream: string, entries: readonly unknown[]): void;
+  /** The stream's entries in the order they were added; `[]` when there are none. */
+  read<T>(stream: string): T[];
+  /** The streams whose names start with `prefix`, sorted. */
+  streams(prefix: string): string[];
+}
+
+/**
+ * Where a host keeps everything it saves, apart from blobs (attachments, skills' files, turn history), which stay
+ * files in the data folder. Files are the first backend, memory the reference tests use, and Postgres the next.
+ */
+export interface Storage {
+  /** Projects, thread metadata and what's open. */
+  workspace: DataBackend;
+  threadLog: ThreadLog;
+  documents: DocumentStore;
+  logs: EntryLog;
+  /**
+   * Whether remote MCP servers follow the account, kept as the `mcp/servers.json` document, while servers that run a
+   * command stay in this computer's `mcp.json`. Off for files, where `mcp.json` holds every server as it always has.
+   */
+  accountMcp?: boolean;
+  /** Saves what's queued and lets go. */
+  close(): Promise<void>;
+}
+
+/** The parts of Storage a store of documents and logs needs. */
+export type DocumentStorage = Pick<Storage, 'documents' | 'logs'>;

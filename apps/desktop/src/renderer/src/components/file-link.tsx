@@ -1,6 +1,7 @@
 import {
   CopyIcon,
   ExternalLinkIcon,
+  FolderTreeIcon,
   GlobeIcon,
   PanelTopIcon,
 } from 'lucide-react';
@@ -20,47 +21,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-/** "src/app.ts:42:7" or "src/app.ts#L42" names the file src/app.ts. */
-const stripLocation = (text: string) =>
-  text.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, '');
-
-/**
- * Whether text could be a file path: one word with a slash or a file extension, and not a URL.
- * Only a guess; the file is looked up before it is shown as openable.
- */
-export function looksLikePath(text: string): boolean {
-  const path = stripLocation(text.trim());
-  if (
-    !path ||
-    path.length > 1024 ||
-    /[\s`'"<>|*?]/.test(path) ||
-    /^[a-z][\w+.-]*:\/\//i.test(path)
-  )
-    return false;
-
-  return path.includes('/') || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(path);
-}
-
-/** A local path from a link's href, or null for web and mail links. */
-export function hrefPath(href: string | undefined): string | null {
-  if (!href || href.startsWith('#')) return null;
-
-  if (href.startsWith('file://')) {
-    try {
-      return decodeURIComponent(new URL(href).pathname);
-    } catch {
-      return null;
-    }
-  }
-
-  if (/^[a-z][\w+.-]*:/i.test(href)) return null;
-
-  try {
-    return decodeURIComponent(href);
-  } catch {
-    return href;
-  }
-}
+import {stripLocation} from './file-paths';
 
 function revealLabel(): string {
   const platform = host.platform;
@@ -95,6 +56,7 @@ export function FileLink({
   const [found, setFound] = useState<{
     folder: string;
     relative: string;
+    dir?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -118,13 +80,18 @@ export function FileLink({
 
   return (
     <DropdownMenu>
+      {/*
+        A span, not a <button>: Chromium lays a button out as an inline-block box, so a path longer than the rest of
+        the line drops below the sentence as a centred block. A span wraps with the text around it; Base UI still gives
+        it the button role, focus and Enter/Space.
+      */}
       <DropdownMenuTrigger
+        nativeButton={false}
         render={
-          <button
-            type="button"
+          <span
             title={`${found.folder}/${found.relative}`}
             className={cn(
-              'cursor-pointer underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
+              'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
               className,
             )}
           />
@@ -139,16 +106,18 @@ export function FileLink({
           </DropdownMenuLabel>
           {openFile && (
             <DropdownMenuItem onClick={() => openFile(file)}>
-              <PanelTopIcon />
-              Open as artifact
+              {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
+              {found.dir ? 'Show in Files' : 'Open as artifact'}
             </DropdownMenuItem>
           )}
           {local && (
             <>
-              <DropdownMenuItem onClick={() => open('browser')}>
-                <GlobeIcon />
-                Open in browser
-              </DropdownMenuItem>
+              {!found.dir && (
+                <DropdownMenuItem onClick={() => open('browser')}>
+                  <GlobeIcon />
+                  Open in browser
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={() => open('reveal')}>
                 <FolderIcon />
                 {revealLabel()}

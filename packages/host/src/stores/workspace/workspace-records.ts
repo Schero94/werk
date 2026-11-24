@@ -1,0 +1,126 @@
+import type {DataBackend} from '../../data/backend';
+import {DataStore} from '../../data/data-store';
+import {hostId} from '../../host-id';
+import {WORKSPACE_VERSION} from './migrations';
+import type {StoredProject, ThreadMeta, WorkspaceData} from './types';
+import {
+  SELECTION_ID,
+  type SelectionRecord,
+  WorkspaceFile,
+} from './workspace-file';
+
+/** The workspace's collections: projects and threads follow the account, what's open stays on this host. */
+export const WORKSPACE_COLLECTIONS = [
+  {kind: 'projects', scope: 'account', ordered: true},
+  {kind: 'threads', scope: 'account', ordered: true},
+  {kind: 'selection', scope: 'host'},
+] as const;
+
+/**
+ * Projects, thread metadata and what's open, as records in a DataStore. Every part of the workspace reads `data` and
+ * changes it in place, then calls `save`, which saves only the records that changed.
+ */
+export class WorkspaceRecords {
+  readonly store: DataStore;
+  readonly data: WorkspaceData;
+
+  /** Called after `refresh` took in another copy's save, to check what's open still exists. */
+  onReload: () => void = () => {};
+
+  constructor(
+    readonly backend: DataBackend,
+    /** This host, which owns the threads it makes. */
+    readonly hostId: string,
+  ) {
+    this.store = new DataStore(backend, WORKSPACE_COLLECTIONS);
+    this.data = this.view();
+  }
+
+  /** The workspace kept in workspace.json in the data folder. */
+  static inFolder(dataDir: string): WorkspaceRecords {
+    return new WorkspaceRecords(new WorkspaceFile(dataDir), hostId(dataDir));
+  }
+
+  /** Whether there was anything saved to start from. */
+  get exists(): boolean {
+    return this.backend instanceof WorkspaceFile
+      ? this.backend.exists
+      : this.store.records('projects').length > 0;
+  }
+
+  /**
+   * Picks up what another running copy of the app saved to the same file, such as an older build. This copy keeps its
+   * own open project and thread while they still exist.
+   */
+  refresh(): void {
+    if (!(this.backend instanceof WorkspaceFile)) return;
+    if (!this.backend.changedOnDisk()) return;
+    this.store.reload('projects');
+    this.store.reload('threads');
+    this.onReload();
+  }
+
+  save(): void {
+    this.store.commit();
+  }
+
+  private get selection(): SelectionRecord {
+    const rows = this.store.records<SelectionRecord>('selection');
+    if (!rows[0])
+      rows.push({
+        id: SELECTION_ID,
+        activeProjectId: null,
+        activeThreadId: null,
+      });
+
+    return rows[0]!;
+  }
+
+  /** `data` reads and writes through to the store's records, so callers keep working on one object. */
+  private view(): WorkspaceData {
+    const store = this.store;
+    const selection = () => this.selection;
+
+    return {
+      version: WORKSPACE_VERSION,
+      get projects() {
+        return store.records<StoredProject>('projects');
+      },
+      set projects(rows) {
+        store.replace('projects', rows);
+      },
+      get threads() {
+        return store.records<ThreadMeta>('threads');
+      },
+      set threads(rows) {
+        store.replace('threads', rows);
+      },
+      get activeProjectId() {
+        return selection().activeProjectId;
+      },
+      set activeProjectId(id) {
+        selection().activeProjectId = id;
+      },
+      get activeThreadId() {
+        return selection().activeThreadId;
+      },
+      set activeThreadId(id) {
+        selection().activeThreadId = id;
+      },
+      get draftWorktreeId() {
+        return selection().draftWorktreeId;
+      },
+      set draftWorktreeId(id) {
+        if (id === undefined) delete selection().draftWorktreeId;
+        else selection().draftWorktreeId = id;
+      },
+      get draftPlacement() {
+        return selection().draftPlacement;
+      },
+      set draftPlacement(p) {
+        if (p === undefined) delete selection().draftPlacement;
+        else selection().draftPlacement = p;
+      },
+    };
+  }
+}

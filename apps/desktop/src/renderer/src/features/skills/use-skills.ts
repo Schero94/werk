@@ -4,8 +4,14 @@ import {useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-/** The skills for a project (or the global settings when null), read again whenever the window regains focus. */
-export function useSkills(projectId: string | null) {
+/**
+ * The skills for a project (or the global settings when null), read again whenever the window regains focus. With a
+ * worktree, the project's own skills are that worktree's, as its threads see them.
+ */
+export function useSkills(
+  projectId: string | null,
+  worktreeId?: string | null,
+) {
   const [view, setView] = useState<SkillsView | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -14,7 +20,10 @@ export function useSkills(projectId: string | null) {
 
     const refresh = async () => {
       try {
-        const next = await host.skills(projectId ? {projectId} : {});
+        const next = await host.skills(
+          projectId ? {projectId, ...(worktreeId ? {worktreeId} : {})} : {},
+        );
+
         if (!live) return;
         setView(next);
         setError(null);
@@ -30,7 +39,7 @@ export function useSkills(projectId: string | null) {
       live = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [projectId]);
+  }, [projectId, worktreeId]);
 
   return {view, error};
 }

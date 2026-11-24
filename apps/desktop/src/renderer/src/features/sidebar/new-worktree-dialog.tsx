@@ -31,7 +31,6 @@ import {
   paletteOverlayClass,
 } from '@/features/command-palette/command-palette';
 import {host} from '@/lib/host';
-import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 
 type Fetch = 'fetching' | 'done' | 'failed';
@@ -163,13 +162,11 @@ export function NewWorktreeDialog({
   /** Local's branch, which a new branch starts from. */
   current: string | null;
   onClose: () => void;
-  /** Creates it; a failure is shown in the dialog, which stays open. */
-  onCreate: (input: CreateWorktreeInput) => Promise<void>;
+  /** Starts making it. The dialog closes at once: making a worktree can take a while, so its progress is a notice. */
+  onCreate: (input: CreateWorktreeInput) => void;
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
   const list = useRef<HTMLDivElement>(null);
 
   const fetched = useFetch(projectId, placement);
@@ -195,24 +192,15 @@ export function NewWorktreeDialog({
       ?.scrollIntoView({block: 'nearest'});
   }, [at]);
 
-  const choose = async (r: Row | undefined) => {
-    if (!r || pending) return;
-    setPending(true);
-    setError(null);
+  const choose = (r: Row | undefined) => {
+    if (!r) return;
+    onCreate(
+      r.kind === 'create'
+        ? {branch: r.name, ...(current && {from: current}), placement}
+        : {existing: r.branch.ref, placement},
+    );
 
-    try {
-      await onCreate(
-        r.kind === 'create'
-          ? {branch: r.name, ...(current && {from: current}), placement}
-          : {existing: r.branch.ref, placement},
-      );
-
-      onClose();
-    } catch (err) {
-      setError(ipcErrorMessage(err));
-    } finally {
-      setPending(false);
-    }
+    onClose();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -226,7 +214,7 @@ export function NewWorktreeDialog({
       setActive(n ? (at - 1 + n) % n : 0);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      void choose(row);
+      choose(row);
     }
   };
 
@@ -256,10 +244,7 @@ export function NewWorktreeDialog({
     return r.branch.remote ? <CloudDownloadIcon /> : <GitBranchIcon />;
   };
 
-  let enter: ReactNode = row?.kind === 'create' ? 'Create' : 'Open';
-  // Inline, so the hint keeps its line: the spinner is a block otherwise.
-  if (pending)
-    enter = <SpinnerIcon size={11} className="inline-block align-[-1px]" />;
+  const enter = row?.kind === 'create' ? 'Create' : 'Open';
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
@@ -288,7 +273,6 @@ export function NewWorktreeDialog({
           onChange={e => {
             setQuery(e.target.value);
             setActive(0);
-            setError(null);
           }}
           placeholder="Find a branch, or name a new one…"
         />
@@ -311,7 +295,7 @@ export function NewWorktreeDialog({
                   active={i === at}
                   className={paletteItemClass}
                   onMouseMove={() => setActive(i)}
-                  onClick={() => void choose(r)}
+                  onClick={() => choose(r)}
                 >
                   {icon(r)}
                   <span className="min-w-0 flex-1 truncate text-left">
@@ -328,7 +312,6 @@ export function NewWorktreeDialog({
               </Fragment>
             );
           })}
-          {error && <CommandNote className="text-danger">{error}</CommandNote>}
         </div>
         <CommandFooter
           className={paletteFooterClass}

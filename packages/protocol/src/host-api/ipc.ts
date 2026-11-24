@@ -34,10 +34,12 @@ import type {
   ThreadArtifact,
 } from './artifacts.ts';
 import {
-  type Automation,
-  AutomationInput,
-  type AutomationsView,
-} from './automations.ts';
+  type Bot,
+  type BotActivity,
+  BotInput,
+  type BotPace,
+  type BotsView,
+} from './bots.ts';
 import type {
   HostCapabilities,
   LocalInvokeName,
@@ -80,7 +82,7 @@ import {
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
-  type ReviewFindings,
+  type AgentReviewRun,
   type ReviewGuide,
   ReviewQuestion,
   ReviewState,
@@ -95,6 +97,8 @@ import type {
   AppSettings,
   BranchChoice,
   BranchLog,
+  BranchPr,
+  BtwEvent,
   CatalogProviderSummary,
   ConflictState,
   DevDataState,
@@ -107,6 +111,7 @@ import type {
   QueuedMessage,
   SecretFileChoice,
   SessionInfo,
+  ThreadSpend,
   SharedFile,
   StagedChange,
   ThreadEventsSince,
@@ -120,6 +125,7 @@ import type {
   WorktreeResult,
   WorktreeStatus,
 } from './types.ts';
+import type {WorkspaceChanges, WorkspaceUpdate} from './workspace-delta.ts';
 
 /**
  * The renderer <-> main contract. Each entry is one `ipcRenderer.invoke` call on the channel of
@@ -176,6 +182,14 @@ export const invokes = {
   /** Any settings change, as every client sends it, e.g. a proposal card saving the API key the user typed. */
   settings: returns<AppSettings>()(z.tuple([SettingsRequest])),
   getWorkspace: returns<Workspace>()(none),
+  /** The way from a workspace a window has (null for none) to now; see workspace-delta.ts. Transports call it, not views. */
+  getWorkspaceChanges: returns<WorkspaceChanges>()(
+    z.tuple([
+      z
+        .object({epoch: z.string().max(100), seq: z.number().int().min(0)})
+        .nullable(),
+    ]),
+  ),
   pickFolders: returns<string[]>()(none),
   createProject: returns()(z.tuple([ProjectInput])),
   /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
@@ -192,6 +206,8 @@ export const invokes = {
     z.tuple([Id, Id.nullable().optional(), Placement.optional()]),
   ),
   openThread: returns()(z.tuple([Id])),
+  /** A page covers the open thread (true) or no longer does, so the host knows whether the user can see it. */
+  coverThread: returns()(z.tuple([z.boolean()])),
   renameThread: returns()(z.tuple([Id, z.string().max(200)])),
   deleteThread: returns()(z.tuple([Id])),
   /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
@@ -211,8 +227,14 @@ export const invokes = {
   /** Adds a read export to a project as a new thread and opens it. */
   importThread: returns()(z.tuple([Id, Id])),
   discardThreadImport: returns()(z.tuple([Id])),
-  /** Archives the threads, stopping any that are running, or brings them back with `false`. */
-  archiveThreads: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
+  /**
+   * Archives the threads, stopping any that are running, or brings them back with `false`. When the open one is
+   * archived, `next` opens in its place: the row below it in the list it was archived from. Without it, the host picks
+   * the one below in the thread's project.
+   */
+  archiveThreads: returns()(
+    z.tuple([z.array(Id).max(10_000), z.boolean(), Id.nullable().optional()]),
+  ),
   getSession: returns<SessionInfo>()(none),
   /**
    * A thread's events after `seq` (-1 for all), as the host holds them: a client that missed pushes (a reload, a dropped
@@ -234,27 +256,35 @@ export const invokes = {
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
   ),
-  /** Approvals and cancels for a thread that isn't the open one, e.g. a run answered from the Inbox. */
+  /**
+   * Asks an ephemeral `/btw` side question against a thread's conversation without adding it to the thread's
+   * history or interrupting a running turn. Returns the request id; the answer streams on `btwEvent`.
+   */
+  askBtw: returns<string>()(
+    z.tuple([Id, z.string().trim().min(1).max(10_000)]),
+  ),
+  /** Cancels an in-flight `/btw` side question on a thread, if one is running. */
+  cancelBtw: returns()(z.tuple([Id])),
+  /** Approvals and cancels for a thread that isn't the open one, e.g. a bot's peer answered from the conversation that asked. */
   sendToThread: returns()(z.tuple([Id, ClientMsg])),
-  /** Starts a turn in a thread that isn't the open one, e.g. a reply from the Inbox. Resolves like `sendMessage`. */
+  /** Starts a turn in a thread that isn't the open one, e.g. one sent to a specific thread. Resolves like `sendMessage`. */
   messageThread: returns<boolean>()(z.tuple([Id, MessageInput])),
   /** Marks threads read, or (`false`) unread again. */
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
-  /** Every automation and its recent runs. */
-  listAutomations: returns<AutomationsView>()(none),
-  /** Creates an automation (null id) or replaces one's settings. */
-  saveAutomation: returns<Automation>()(
-    z.tuple([Id.nullable(), AutomationInput]),
-  ),
-  /** Deletes an automation; its past runs stay as threads. */
-  deleteAutomation: returns()(z.tuple([Id])),
-  /**
-   * Runs an automation now, whatever its schedule. Resolves to the run's thread, or null when it couldn't start. Throws
-   * while its last run is still going, unless `anyway`, which starts another alongside it.
-   */
-  runAutomation: returns<string | null>()(
-    z.tuple([Id, z.boolean().optional()]),
-  ),
+  /** Every bot. */
+  listBots: returns<BotsView>()(none),
+  /** Makes a bot (null id), with a folder and a conversation of its own, or changes one. */
+  saveBot: returns<Bot>()(z.tuple([Id.nullable(), BotInput])),
+  /** Deletes a bot, its folder and its conversation. */
+  deleteBot: returns()(z.tuple([Id])),
+  /** Sends a bot's routine now, whatever its schedule. Throws while the bot is busy. */
+  runBotRoutine: returns()(z.tuple([Id, Id])),
+  /** A bot proposed from one sentence about the job, for the user to look over before saving it. */
+  draftBot: returns<BotInput>()(z.tuple([z.string().trim().min(1).max(4000)])),
+  /** What a bot did in its conversation, newest first: each thing it did or tried in an app, a file or a command. */
+  botActivity: returns<BotActivity[]>()(z.tuple([Id])),
+  /** How long a bot takes to answer the user, over its recent answers; null before it has answered any. */
+  botPace: returns<BotPace | null>()(z.tuple([Id])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),
@@ -270,6 +300,15 @@ export const invokes = {
    * doesn't show its kind of file.
    */
   stagePendingFile: returns<string | null>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .instanceof(Uint8Array)
+        .refine(d => d.byteLength <= MAX_ATTACHMENT_BYTES),
+    ]),
+  ),
+  /** Asks where to save an image the user is viewing, suggesting its name, and writes it there; null when they cancel. */
+  saveImage: returns<string | null>()(
     z.tuple([
       z.string().max(500),
       z
@@ -296,10 +335,15 @@ export const invokes = {
   generateReviewGuide: returns<ReviewGuide>()(
     z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
   ),
-  /** Reviews these changed files with the thread's model for bugs and risks, and saves it under the fingerprint. */
-  reviewChanges: returns<ReviewFindings>()(
+  /**
+   * Starts an agent review of these changed files in a hidden thread of its own, replacing the last one's findings.
+   * Returns at once; the run and its findings are saved in the thread's review as they come.
+   */
+  startAgentReview: returns<AgentReviewRun>()(
     z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
   ),
+  /** Stops the thread's running agent review, keeping what it found so far. */
+  stopAgentReview: returns()(z.tuple([Id])),
   /** Answers a question about the thread's change on the side, without touching the conversation. */
   askReview: returns<string>()(z.tuple([Id, ReviewQuestion])),
   /** Artifacts the project's other recent threads showed, newest thread first; `except` is left out. */
@@ -379,6 +423,11 @@ export const invokes = {
   getBranchLog: returns<BranchLog | null>()(
     z.tuple([Checkout, z.string().max(300).optional()]),
   ),
+  /**
+   * The pull request opened from the thread's branch, found with the GitHub CLI; null when there is none, on the default
+   * branch, without `gh` or its sign-in, and for cloud threads.
+   */
+  getBranchPr: returns<BranchPr | null>()(z.tuple([Id])),
   /**
    * The files in the real git index of the thread's folders, across their repositories. `paths` are the thread's changed
    * files, so staged ones come back named as the thread names them. Empty for cloud threads.
@@ -579,11 +628,17 @@ export const invokes = {
     skipped: number;
     tidied: number;
   }>()(z.tuple([Id])),
-  /** Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. */
-  findFile: returns<{folder: string; relative: string} | null>()(
+  /**
+   * Where a path the agent mentioned is in the open project, or null when it isn't an existing file there. `dir` is set
+   * when it's a folder (local projects only).
+   */
+  findFile: returns<{folder: string; relative: string; dir?: boolean} | null>()(
     z.tuple([z.string().min(1).max(4096)]),
   ),
-  /** Opens a file of the open project: shown in Finder, in the default browser, or in its default app. */
+  /**
+   * Opens a file of the open project: shown in Finder, in the default browser, or in its default app. `reveal` also
+   * takes one of the project's own folders.
+   */
   openFile: returns()(
     z.tuple([
       z.string().min(1).max(4096),
@@ -592,6 +647,21 @@ export const invokes = {
   ),
   /** Reads a file of the open project to show in a tab, as an artifact. */
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
+  /**
+   * Saves a text file edited in its tab, given as for readFile: the new text, then the text it was edited from. When
+   * the file no longer holds that (the agent changed it meanwhile), nothing is written and what it holds comes back.
+   * null creates the file (and the folders above it), only if nothing is there yet; if something is, it comes back.
+   */
+  saveFile: returns<{saved: true} | {saved: false; text: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z.string().max(5 * 1024 * 1024),
+      z
+        .string()
+        .max(5 * 1024 * 1024)
+        .nullable(),
+    ]),
+  ),
   /**
    * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
    * a folder inside one. Folders first, then files, each by name. `options` defaults to showing dotfiles and
@@ -642,17 +712,37 @@ export const invokes = {
   deletePath: returns()(z.tuple([z.string().min(1).max(4096)])),
   /** Token use across every thread, by day, with each thread's prices. */
   getUsage: returns<UsageReport>()(none),
+  /**
+   * What the app was left showing that's worth keeping across restarts and devices: unsent drafts, what each place
+   * last showed, each project's place and side. Keyed by name; each value is the client's own JSON.
+   */
+  getViewState: returns<Record<string, unknown>>()(none),
+  /** Keeps one view-state value; null forgets it. */
+  setViewState: returns()(
+    z.tuple([z.string().regex(/^[\w.-]{1,100}$/), z.unknown()]),
+  ),
   /** The tabs beside the threads of a checkout: the project's main one, or a worktree. */
   getTabs: returns<ToolTab[]>()(z.tuple([Place])),
-  /** A new terminal tab in a checkout, in its folder at this index of the project's folders (default: the first). */
+  /**
+   * A new terminal tab in a checkout for one thread (its id, or `new:<projectId>` on a new thread's page), in its
+   * folder at this index of the project's folders (default: the first).
+   */
   openTerminalTab: returns<TerminalTab>()(
-    z.tuple([Place, z.number().int().min(0).max(10_000).optional()]),
+    z.tuple([
+      Place,
+      z.string().min(1).max(200),
+      z.number().int().min(0).max(10_000).optional(),
+    ]),
   ),
   /** Starts a fresh shell for a terminal tab whose shell ended. */
   restartTab: returns<ToolTab>()(z.tuple([Place, Id])),
   renameTab: returns()(z.tuple([Place, Id, z.string().trim().min(1).max(100)])),
   /** Closes a tab, ending its shell. */
   closeTab: returns()(z.tuple([Place, Id])),
+  /** Hands a checkout's tabs from one owner to another: a new thread's page to the thread its first message started. */
+  adoptTabs: returns()(
+    z.tuple([Place, z.string().min(1).max(200), z.string().min(1).max(200)]),
+  ),
   /** What a shell has printed so far, or null once its tab is closed. */
   terminalSnapshot: returns<TerminalSnapshot | null>()(z.tuple([Id])),
   /** Keystrokes and pastes for a shell. */
@@ -799,9 +889,16 @@ export const invokes = {
 export interface Pushes {
   event: CoreEvent;
   sessionChanged: SessionInfo;
-  workspaceChanged: Workspace;
+  /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
+  workspaceChanged: WorkspaceUpdate;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
+  btwEvent: BtwEvent;
+  /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
+  threadSpendChanged: ThreadSpend;
+  /** The host changed a thread's review: an agent review started, found something, or ended. */
+  reviewChanged: {threadId: string; review: ReviewState};
   /** A queued git job ran (or failed): its result, to show like any git action's. */
   gitJobFinished: GitJobOutcome;
   /** Settings changed, from any client or the agent. */
@@ -812,8 +909,12 @@ export interface Pushes {
   filesChanged: {dirs: string[]} | {failed: true};
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
-  /** An automation or a run changed; automation views should fetch again. */
-  automationsChanged: null;
+  /** A view-state value changed from another window or device. */
+  viewStateChanged: {key: string; value: unknown};
+  /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
+  botsChanged: null;
+  /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
+  showThread: {threadId: string};
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */
   terminalData: {id: string; data: string; end: number};
   /** A shell exited by itself. */
@@ -830,10 +931,14 @@ export interface Pushes {
    */
   frameEscape: null;
   /**
-   * Cmd+W (Ctrl+W elsewhere) was pressed anywhere in the window; the page goes back to the thread from whatever sits
-   * over it, or closes the window.
+   * Cmd+W (Ctrl+W elsewhere) was pressed anywhere in the window; the page closes the tab in front, or with the chat in
+   * front goes to a new thread in the project.
    */
   closeKey: null;
+  /** Cmd+N (Ctrl+N elsewhere) was pressed anywhere in the window; the page starts a new thread where the open one is. */
+  newKey: null;
+  /** Cmd+T (Ctrl+T elsewhere) was pressed anywhere in the window; the page opens the new-artefact tab. */
+  newTabKey: null;
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves.
@@ -931,14 +1036,21 @@ export type N8nLoopApi = {
   capabilities: HostCapabilities;
   /** The path of a dropped or picked file, or "" for one with no path, such as a pasted image. */
   pathForFile(file: File): string;
+  /** The host is copying the data into its database before it answers, which can take a while on first start. */
+  movingData?: boolean;
 } & {
   [K in InvokeName]: (
     ...args: z.input<Invokes[K]['args']>
   ) => Promise<InvokeResult<K>>;
 } & {
   [K in PushName as `on${Capitalize<K>}`]: (
-    listener: (payload: Pushes[K]) => void,
+    listener: (payload: ViewPushes[K]) => void,
   ) => () => void;
+};
+
+/** Pushes as views get them: transports turn the workspace's changes back into the whole workspace. */
+export type ViewPushes = Omit<Pushes, 'workspaceChanged'> & {
+  workspaceChanged: Workspace;
 };
 
 /** The members of `N8nLoopApi` that need the user's own machine: native dialogs, terminals, dropped-file paths, dev tools. */

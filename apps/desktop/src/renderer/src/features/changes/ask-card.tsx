@@ -29,16 +29,6 @@ export function Inline({text}: {text: string}) {
   );
 }
 
-/** A question's whole thread as a review comment's text, for the agent to act on. */
-export function askAsComment(ask: ReviewAsk): string {
-  const turns = [ask, ...(ask.replies ?? [])];
-  const log = turns
-    .map(t => `Q: ${t.question}\nA: ${t.answer ?? '(no answer)'}`)
-    .join('\n\n');
-
-  return `${turns.at(-1)!.question}\n\n(What I asked while reviewing, and the answers I got:\n${log})`;
-}
-
 /** One answer in the thread: waiting, failed, missing or the text. */
 function Answer({turn, pending}: {turn: ReviewAskReply; pending: boolean}) {
   return (

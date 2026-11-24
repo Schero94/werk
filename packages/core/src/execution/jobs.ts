@@ -204,10 +204,14 @@ export class Job {
   }
 
   /**
-   * Waits for it to end, at most `ms`; returns early when it's been quiet for `QUIET_MS`, when the user sends a message
-   * (`Jobs.wake`) or when `signal` aborts.
+   * Waits for it to end, at most `ms`; returns early when it's been quiet for `QUIET_MS` (unless `quiet` is false), when
+   * the user sends a message (`Jobs.wake`) or when `signal` aborts.
    */
-  wait(ms: number, signal?: AbortSignal): Promise<WaitResult> {
+  wait(
+    ms: number,
+    signal?: AbortSignal,
+    {quiet: watchQuiet = true}: {quiet?: boolean} = {},
+  ): Promise<WaitResult> {
     if (!this.running) return Promise.resolve('ended');
     if (signal?.aborted) return Promise.resolve('aborted');
 
@@ -224,6 +228,7 @@ export class Job {
       const timer = setTimeout(() => finish('timeout'), ms);
       const since = Date.now();
       const quiet = setInterval(() => {
+        if (!watchQuiet) return;
         // Quiet only counts from when the wait began, so a wait right after a long silence still gets its time.
         if (Date.now() - Math.max(this.lastOutputAt, since) >= QUIET_MS)
           finish('quiet');

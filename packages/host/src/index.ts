@@ -16,7 +16,8 @@ export {
 export {
   type PageThumbnailer,
   previewHandler,
-  stagePendingPage,
+  PreviewStage,
+  stagedDir,
 } from './canvas/preview.ts';
 export {pageTools} from './canvas/page.ts';
 export {
@@ -39,11 +40,24 @@ export {
   requireDesktop,
   type SecretCipher,
 } from './env.ts';
+export {type DataLock, lockDataDir, tryLockDataDir} from './data-lock.ts';
 export {HostEvents, type PushListener, type PushName} from './events.ts';
+export {
+  type BatchedClient,
+  EventBatcher,
+  subscribeBatched,
+} from './event-batcher.ts';
+export {type PortClient, servePort} from './port-server.ts';
+export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
 export {KeyCipher, plainCipher} from './key-cipher.ts';
-export {cloudBranch, cloudRepos, CloudThreads} from './cloud/cloud.ts';
+export {
+  cloudBranch,
+  CloudOffError,
+  cloudRepos,
+  CloudThreads,
+} from './cloud/cloud.ts';
 export {adoptLoginShellPath} from './platform.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';
@@ -74,3 +88,14 @@ export {
   snapshotRef,
   snapshotThread,
 } from './git/snapshot.ts';
+export {copyStorage, type CopyCount} from './data/copy-storage.ts';
+export {fileStorage} from './data/file-storage.ts';
+export {
+  DATABASE_DIR,
+  databaseInUse,
+  dataState,
+  type OpenedStorage,
+  openDatabase,
+  openStorage,
+} from './data/pg/open-storage.ts';
+export type {Storage} from './data/storage.ts';

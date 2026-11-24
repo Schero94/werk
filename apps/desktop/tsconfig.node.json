@@ -4,6 +4,8 @@
     "electron.vite.config.ts",
     "src/main",
     "src/preload",
+    "src/server",
+    "src/shared",
     "src/renderer/src/env.d.ts",
     "test"
   ]

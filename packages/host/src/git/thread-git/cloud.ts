@@ -55,6 +55,10 @@ export class CloudThreadGit implements ThreadGit {
     return null;
   }
 
+  async branchPr(): Promise<null> {
+    return null;
+  }
+
   async staged(): Promise<StagedChange[]> {
     return [];
   }

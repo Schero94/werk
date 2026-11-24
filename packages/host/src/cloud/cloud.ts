@@ -19,6 +19,13 @@ import type {SettingsStore} from '../stores/settings-store';
 import type {StoredProject, WorkspaceStore} from '../stores/workspace-store';
 import type {LiveRepo} from '../threads/turn-history';
 
+/** Cloud is behind its feature flag and the flag is off. */
+export class CloudOffError extends Error {
+  constructor() {
+    super('Cloud is turned off. Turn it on in Settings → Feature flags.');
+  }
+}
+
 /** The branch a cloud thread from before project machines worked on, in its own box. */
 export const cloudBranch = (threadId: string) =>
   `rokura/${threadId.slice(0, 8)}`;
@@ -47,13 +54,24 @@ export class CloudThreads {
     private readonly onProgress?: (threadId: string, message: string) => void,
   ) {}
 
-  /** Whether threads can run in the cloud here: a provider was given, or Daytona is set up in settings. */
+  /**
+   * Whether Cloud is turned on here: always on a cloud-only host, which has nowhere else to run threads; elsewhere
+   * behind the `cloud` feature flag. Off, nothing reaches a cloud provider.
+   */
+  get enabled(): boolean {
+    return Boolean(this.env.cloudOnly) || this.settings.featureFlag('cloud');
+  }
+
+  /** Whether threads can run in the cloud here: Cloud is on, and a provider was given or Daytona is set up in settings. */
   get available(): boolean {
-    return Boolean(this.env.cloudProvider || this.settings.daytona);
+    return (
+      this.enabled && Boolean(this.env.cloudProvider || this.settings.daytona)
+    );
   }
 
   /** The provider, made again when the settings behind it change; open machines are dropped with the old one. */
   provider(): CloudProvider {
+    if (!this.enabled) throw new CloudOffError();
     if (this.env.cloudProvider) return this.env.cloudProvider;
     const conn = this.settings.daytona;
     if (!conn)

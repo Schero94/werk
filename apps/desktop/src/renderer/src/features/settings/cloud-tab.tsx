@@ -3,12 +3,9 @@ import {useState} from 'react';
 
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -31,16 +28,10 @@ export function CloudTab({
     <>
       <SettingsHeader title="Cloud" description={blurb} />
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Daytona</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Each cloud thread gets its own Daytona sandbox. Keys are stored
-              encrypted on the host and never shown again.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Daytona"
+        hint="Each cloud thread gets its own Daytona sandbox. Keys are stored encrypted on the host and never shown again."
+      >
         <SettingsCard>
           <SecretRow
             title="API key"
@@ -56,18 +47,12 @@ export function CloudTab({
             onSave={value => onSave({daytonaApiUrl: value || null})}
           />
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Git</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Sandboxes clone and push over HTTPS. Public repositories need no
-              token.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Git"
+        hint="Sandboxes clone and push over HTTPS. Public repositories need no token."
+      >
         <SettingsCard>
           <SecretRow
             title="Git token"
@@ -76,7 +61,7 @@ export function CloudTab({
             onSave={value => onSave({gitToken: value})}
           />
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }

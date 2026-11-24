@@ -140,7 +140,7 @@ test("load_skill returns the instructions and files, and only reads inside the s
   assert.ok(loaded.ok);
   assert.equal(
     loaded.output,
-    `Skill folder: ${dir}\n\nRun scripts/ship.sh.\n\nOther files, read with ${LOAD_SKILL}'s file:\n- scripts/ship.sh`,
+    `Skill: deploy\n\nSkill folder: ${dir}\n\nRun scripts/ship.sh.\n\nOther files, read with ${LOAD_SKILL}'s file:\n- scripts/ship.sh`,
   );
 
   const script = await load.run({name: 'deploy', file: 'scripts/ship.sh'}, ctx);
@@ -157,4 +157,39 @@ test("load_skill returns the instructions and files, and only reads inside the s
   const missing = await load.run({name: 'nope'}, ctx);
   assert.equal(missing.ok, false);
   assert.match(missing.output, /Skills: deploy/);
+});
+
+test('load_skill finds a namespaced skill by its bare name, and the reverse, and names the candidates when several match', async () => {
+  const {home, project} = setup();
+  const skill = (folder: string, name: string, body: string) =>
+    write(
+      path.join(project, `.agents/skills/${folder}/SKILL.md`),
+      `---\nname: ${name}\ndescription: ${body}\n---\n${body}`,
+    );
+
+  skill('create-pr', 'n8n:create-pr', 'Opens a PR.');
+  skill('review-a', 'n8n:review', 'Reviews A.');
+  skill('review-b', 'acme:review', 'Reviews B.');
+  skill('deploy', 'deploy', 'Ships it.');
+
+  const {tools} = await skillsForSession([project], home);
+  const load = tools[LOAD_SKILL]!;
+
+  const bare = await load.run({name: 'create-pr'}, ctx);
+  assert.ok(bare.ok, bare.output);
+  assert.match(bare.output, /Opens a PR\./);
+  // The agent learns the name as listed, though it asked by the folder's.
+  assert.match(bare.output, /^Skill: n8n:create-pr\n/);
+  assert.equal(bare.summary, 'Loaded skill n8n:create-pr');
+
+  const prefixed = await load.run({name: 'n8n:deploy'}, ctx);
+  assert.ok(prefixed.ok, prefixed.output);
+  assert.match(prefixed.output, /Ships it\./);
+
+  const ambiguous = await load.run({name: 'review'}, ctx);
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.output, /could be any of: acme:review, n8n:review/);
+
+  // A namespaced name only reaches a skill listed without one, not one under another namespace.
+  assert.equal((await load.run({name: 'other:create-pr'}, ctx)).ok, false);
 });

@@ -4,6 +4,11 @@ import {z} from 'zod';
 import {withTimeout} from '../../shared/signal.ts';
 import type {ProviderOptions} from './model-config.ts';
 import {ASK_SYSTEM, FINDINGS_SYSTEM, GUIDE_SYSTEM} from './review-prompts.ts';
+import {withUsage} from './usage/meter.ts';
+
+/** Review's calls, recorded in the usage ledger as its own. */
+const review: typeof generateText = opts =>
+  withUsage({feature: 'review-guide'}, () => generateText(opts));
 
 const GuideOutput = z.object({
   steps: z.array(
@@ -26,7 +31,7 @@ export async function generateReviewGuideSteps(opts: {
   diff: string;
   paths: string[];
 }): Promise<ReviewGuideSteps> {
-  const {output} = await generateText({
+  const {output} = await review({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: GUIDE_SYSTEM,
@@ -64,7 +69,7 @@ export async function generateReviewFindings(opts: {
   diff: string;
   paths: string[];
 }): Promise<ReviewFindingsOutput> {
-  const {output} = await generateText({
+  const {output} = await review({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: FINDINGS_SYSTEM,
@@ -92,7 +97,7 @@ export async function answerReviewQuestion(opts: {
     ? `<earlier>\n${opts.earlier.map(e => `Question: ${e.question}\nAnswer: ${e.answer}`).join('\n\n')}\n</earlier>\n\nThis is a follow-up: answer it in light of the earlier exchange, without repeating it.\n\n`
     : '';
 
-  const {text} = await generateText({
+  const {text} = await review({
     model: opts.model,
     providerOptions: opts.providerOptions,
     system: ASK_SYSTEM,

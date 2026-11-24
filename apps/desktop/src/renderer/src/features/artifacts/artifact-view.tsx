@@ -49,11 +49,12 @@ import {
   type Artifact,
   type ArtifactAt,
   type ArtifactVersion,
+  choiceText,
   latest,
   versionAt,
 } from './model';
 import {useColorMode, usePageMessages} from './page-frame';
-import {ArtifactIcon, choiceText, IconButton, KindTag, Thumb} from './parts';
+import {ArtifactIcon, IconButton, KindTag, Thumb} from './parts';
 
 /** Which artifact a frame shows, for naming it in a fix. */
 interface FrameOf {
@@ -502,7 +503,7 @@ function VersionsPanel({
                       'group/thumb flex cursor-pointer flex-col gap-1.5 rounded-(--radius-sm) p-1.5 text-left transition-colors',
                       active
                         ? 'bg-surface shadow-(--shadow-sm) ring-1 ring-hairline'
-                        : 'hover:bg-surface-card',
+                        : 'hover:bg-floor-hover',
                     )}
                   >
                     <Thumb
@@ -551,7 +552,7 @@ function VersionsPanel({
               onDraft(choiceText(page, v, versions.length));
               onBack();
             }}
-            className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-surface type-small font-medium text-ink shadow-(--shadow-sm) transition-colors hover:bg-surface-card"
+            className="flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-surface type-small font-medium text-ink shadow-(--shadow-sm) transition-colors hover:bg-[linear-gradient(var(--color-floor-hover),var(--color-floor-hover))]"
           >
             <CheckIcon size={13} className="shrink-0 text-muted-ink" />
             <span className="truncate">Choose this version</span>
@@ -697,7 +698,7 @@ function PageArtifactView({
         active &&
         createPortal(
           <SidebarFrame className="animate-in duration-150 fade-in-0">
-            <SidebarTop />
+            <SidebarTop title={v.title} />
             {panel}
           </SidebarFrame>,
           sidebarHost,

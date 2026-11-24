@@ -8,6 +8,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
+import {CloudOffError} from '../cloud/cloud';
 import {
   type Carried,
   fetchCheckout,
@@ -19,6 +20,7 @@ import {
 import type {Handlers} from '../dispatcher';
 import {localRepos} from '../git/git';
 import type {StoredProject} from '../stores/workspace-store';
+import {threadOwnSettings} from '../threads/thread-defaults';
 import * as wt from '../worktrees/worktrees';
 
 type CloudHandlers = Pick<
@@ -129,17 +131,20 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
 
     setupCloud(projectId, secretFiles) {
       const p = project(projectId);
+      if (!ctx.cloud.enabled) throw new CloudOffError();
       if (!ctx.cloud.available)
         throw new Error('Connect Daytona in Settings → Cloud first.');
       if (!folderOf(p) && !p.sources.some(s => s.kind === 'repo'))
         throw new Error('Cloud needs a git repository with a remote.');
       store.updateCloud(projectId, {state: 'setting-up', secretFiles});
+      const modelId = ctx.settings.modelFor(null)?.id;
       const thread = store.createThread(
         projectId,
         'Set up cloud',
-        ctx.settings.modelFor(null)?.id,
+        modelId,
         undefined,
         'cloud',
+        threadOwnSettings(ctx.settings, modelId),
       );
 
       store.updateCloud(projectId, {setupThreadId: thread.id});

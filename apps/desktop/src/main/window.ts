@@ -76,13 +76,21 @@ function inPdfViewer(frame: Electron.WebFrameMain | null): boolean {
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
-  /** Called whenever the window comes to the front. */
-  onFocus: (() => void) | null = null;
+
+  /** `preloadArgs` reach the page's preload as `process.argv`, e.g. that the host runs in the local server. */
+  constructor(private readonly preloadArgs: string[] = []) {}
+  /** Called whenever the window comes to the front (true) or goes to the back or closes (false). */
+  onFocusChange: ((focused: boolean) => void) | null = null;
   /** The window closed, whichever one the app has opened. */
   onClosed: (() => void) | null = null;
 
   get browserWindow(): BrowserWindow | null {
     return this.win;
+  }
+
+  /** Whether the window is at the front now, for a host that starts after it last changed. */
+  get focused(): boolean {
+    return !!this.win && !this.win.isDestroyed() && this.win.isFocused();
   }
 
   open(): void {
@@ -115,6 +123,7 @@ export class MainWindow {
         : {}),
       webPreferences: {
         preload: PRELOAD,
+        additionalArguments: this.preloadArgs,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -149,7 +158,7 @@ export class MainWindow {
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
-      this.takeCloseKey(e, input);
+      this.takeTabKeys(e, input);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)
@@ -158,11 +167,13 @@ export class MainWindow {
 
     win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
 
-    win.on('focus', () => this.onFocus?.());
+    win.on('focus', () => this.onFocusChange?.(true));
+    win.on('blur', () => this.onFocusChange?.(false));
     win.on('enter-full-screen', () => this.push('fullscreenChanged', true));
     win.on('leave-full-screen', () => this.push('fullscreenChanged', false));
     win.on('closed', () => {
       this.win = null;
+      this.onFocusChange?.(false);
       this.onClosed?.();
     });
 
@@ -170,17 +181,18 @@ export class MainWindow {
   }
 
   /**
-   * Cmd+W (Ctrl+W elsewhere) goes to the app's page instead of the menu, which would close the window: the page leaves
-   * whatever sits over the thread first, and closes the window itself when nothing does. Taken here, in main, because
-   * a focused frame or browser tab keeps its keys from the page.
+   * Cmd+W, Cmd+N and Cmd+T (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window:
+   * the page closes a tab, starts a thread or opens a tab. Taken here, in main, because a focused frame or browser tab
+   * keeps its keys from the page.
    */
-  takeCloseKey(e: Electron.Event, input: Electron.Input): void {
+  takeTabKeys(e: Electron.Event, input: Electron.Input): void {
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     const other = process.platform === 'darwin' ? input.control : input.meta;
+    const key = input.key.toLowerCase();
 
     if (
       input.type !== 'keyDown' ||
-      input.key.toLowerCase() !== 'w' ||
+      (key !== 'w' && key !== 'n' && key !== 't') ||
       !mod ||
       other ||
       input.alt ||
@@ -188,7 +200,11 @@ export class MainWindow {
     )
       return;
     e.preventDefault();
-    if (!input.isAutoRepeat) this.push('closeKey', null);
+    if (!input.isAutoRepeat)
+      this.push(
+        key === 'w' ? 'closeKey' : key === 'n' ? 'newKey' : 'newTabKey',
+        null,
+      );
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {decideExternal} from '../../src/control/policy/approval-policy.ts';
+import {
+  chainParts,
+  commandParts,
+  decideExternal,
+  execRefusal,
+} from '../../src/control/policy/approval-policy.ts';
 import {decideExec, decideMcp} from '../../src/index.ts';
 
 test('read-only allows chains of safe commands', () => {
@@ -10,6 +15,10 @@ test('read-only allows chains of safe commands', () => {
     'cd x; ls -la',
     'rg foo | head -20',
     'git log --oneline | wc -l',
+    'cd a && ls && ls b c 2>/dev/null; wc -l x/*.ts 2>/dev/null | tail -40',
+    'rg foo 2>&1 | head',
+    'ls missing >/dev/null 2>&1',
+    'cat a &> /dev/null',
   ]) {
     assert.equal(decideExec('read-only', cmd), 'allow', cmd);
   }
@@ -19,6 +28,10 @@ test("read-only still refuses anything in a chain that isn't safe, and redirects
   for (const cmd of [
     'ls && rm x',
     'cat a > b',
+    'cat a 2>/dev/nullx',
+    'cat a > /dev/null/x',
+    'cat a 2>/dev/null > b',
+    'ls 2>&1 &',
     'echo $(whoami)',
     'ls `pwd`',
     'sleep 1 &',
@@ -27,6 +40,168 @@ test("read-only still refuses anything in a chain that isn't safe, and redirects
   ]) {
     assert.equal(decideExec('read-only', cmd), 'deny', cmd);
   }
+});
+
+test('shell characters inside quotes are only data', () => {
+  for (const cmd of [
+    'rg "isPending\\(" src',
+    "rg 'isPending\\(' src",
+    "grep '$foo' a.ts",
+    "rg 'a|b' src | head",
+    "echo '>'",
+    'rg "a && b; c" .',
+    'rg \\$x src',
+    "rg 'x' 2>/dev/null | head",
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'allow', cmd);
+  }
+
+  assert.deepEqual(chainParts("rg 'a|b' x | head"), ["rg 'a|b' x", 'head']);
+  assert.deepEqual(chainParts('rg "a;b"  x;ls'), ['rg "a;b" x', 'ls']);
+  assert.deepEqual(commandParts('ls\nrm x'), ['ls', 'rm x']);
+});
+
+test('substitution, redirects and unfinished quotes are refused outside single quotes', () => {
+  for (const cmd of [
+    'echo "$(rm x)"',
+    'echo $(rm x)',
+    'echo "$HOME"',
+    'echo "`rm x`"',
+    "echo '>' > out",
+    'rg x >out',
+    'cat < a',
+    "rg 'x",
+    'ls\nrm x',
+    'rg x 2>/dev/null"x"',
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'deny', cmd);
+  }
+});
+
+test('more read-only tools are allowed, without the options that write or run', () => {
+  for (const cmd of [
+    "sed -n '1,20p' f",
+    "sed -n -e '/foo/,/bar/p' f",
+    "sed -En 's/a/b/gp' f",
+    "sed --quiet '$p' f",
+    'git grep -n foo',
+    'git -C ../other log --oneline',
+    'git --no-pager diff',
+    'git branch',
+    'git branch -a -v',
+    "git branch --list 'feat/*'",
+    'git branch --contains HEAD',
+    'git ls-tree HEAD src',
+    'git cat-file -p HEAD',
+    'git rev-list --count HEAD',
+    'git describe --tags',
+    'git shortlog -sn',
+    "jq '.scripts' package.json",
+    'sort a | uniq -c | sort -rn',
+    'cut -d: -f1 /etc/passwd',
+    'readlink -f x && realpath x && basename a/b && dirname a/b',
+    'nl a | tr a-z A-Z',
+    'diff a b; cmp a b; od -c a',
+    "printf '%s\\n' a",
+    "sed '1,20p' f",
+    "sed 's/^/+1 /' f",
+    'git merge-base --is-ancestor a HEAD',
+    'git check-ignore -v x',
+    "git for-each-ref --format='%(refname:short)' refs/tags",
+    'git show-ref --tags',
+    "git tag -l 'v2*'",
+    'git tag --list v2* --sort=-creatordate',
+    'git tag',
+    'find . -name x | xargs wc -l',
+    'find . -print0 | xargs -0 -n 10 ls -la',
+    'rg -l x | xargs -I {} grep -c y {}',
+    'ls a; ls b;',
+    'ls {a,b}/src',
+    'git show HEAD@{1}',
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'allow', cmd);
+  }
+
+  for (const cmd of [
+    "sed -i 's/a/b/' f",
+    "sed -ni 's/a/b/p' f",
+    "sed -n --in-place 'p' f",
+    "sed -n 'w out' f",
+    "sed -n '1p;W out' f",
+    "sed -n 's/a/b/w out' f",
+    "sed -n 's/a/b/e' f",
+    "sed -n '1e rm x' f",
+    'sed -n -f script f',
+    'git branch -D x',
+    'git branch -d x',
+    'git branch -m a b',
+    'git branch new-branch',
+    'git branch --set-upstream-to=origin/main',
+    'git diff --output=x',
+    'git grep -O foo',
+    'git -c core.pager=x log',
+    'git push',
+    'sort -o out a',
+    'sort --compress-program=sh a',
+    'uniq a out',
+    'rg --pre ./x foo',
+    'fd -x rm',
+    'tree -o out',
+    "find . '-delete'",
+    'rg --hostname-bin=./x --hyperlink-format=default y',
+    'git tag v1',
+    'git tag -d v1',
+    'git tag -l --delete v1',
+    'rg -l x | xargs rg y',
+    'ls | xargs find',
+    'ls | xargs -p wc',
+    'ls | xargs sh -c x',
+    ';',
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'deny', cmd);
+  }
+});
+
+test('options the policy would refuse are refused however they are spelled', () => {
+  for (const cmd of [
+    // brace expansion builds them
+    'find . -name a {-delete,}',
+    'find a {-exec,./x,\\;}',
+    'git log -1 --{output=x,stat}',
+    'rg {--pre=./x,-n} y',
+    'sort -{o..o} out a',
+    'find . -name a -dele{t,}e',
+    // long options abbreviated, as getopt_long and git allow
+    'sort --outp=x a',
+    'sort --o=x a',
+    'sort --compress-prog=sh a',
+    'git grep --open-files=./x y',
+    'git branch --set-upstream-t=main',
+    'git branch --del x',
+    'git log --outp=x',
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'deny', cmd);
+  }
+
+  for (const cmd of [
+    "find . -name '{-delete,}'",
+    'find . -name \\{-delete,\\}',
+    'git log --oneline --output-indicator-new=+',
+  ]) {
+    assert.equal(decideExec('read-only', cmd), 'allow', cmd);
+  }
+});
+
+test('a read-only refusal says what to change', () => {
+  assert.match(execRefusal('cat a > b'), /redirects/);
+  assert.match(execRefusal('ls && npm install'), /`npm install`/);
+  assert.doesNotMatch(execRefusal('ls && npm install'), /`ls`/);
+  assert.match(
+    execRefusal('for f in *.ts; do wc -l "$f"; done'),
+    /loops.*one at a time/,
+  );
+
+  assert.match(execRefusal('while read x; do ls; done < a'), /loops/);
 });
 
 test("an MCP server's read-only hint isn't trusted alone under the read-only policy", () => {

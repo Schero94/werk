@@ -104,11 +104,39 @@ test('an interrupted turn offers to continue until another turn starts', () => {
 
   t = reduce(t, {
     type: 'event',
-    event: ev({type: 'turn.started', text: 'go on', intent: {kind: 'resume'}}),
+    event: ev({
+      type: 'turn.started',
+      text: 'go on',
+      intent: {kind: 'resume'},
+    }),
   });
 
   const after = t.items.find(i => i.kind === 'notice');
   assert.equal(after?.kind === 'notice' && after.resumable, false);
+});
+
+test('a subagent the user stopped before it started reads as stopped, not failed', () => {
+  const finished = (status: string) =>
+    reduce(emptyTranscript, {
+      type: 'load',
+      events: [
+        ev({type: 'turn.started', text: 'plan it'}),
+        // Stopped while the model was still writing the call: no input, and no subagent ever reported in.
+        ev({type: 'tool.started', callId: 'w1', tool: 'spawn_agent'}),
+        ev({
+          type: 'turn.finished',
+          status,
+          usage: {inputTokens: 1, outputTokens: 1},
+        }),
+      ],
+    }).items.find(i => i.kind === 'tool');
+
+  const stopped = finished('cancelled');
+  assert.equal(stopped?.kind === 'tool' && stopped.status, 'error');
+  assert.equal(stopped?.kind === 'tool' && stopped.stopped, true);
+
+  const failed = finished('failed');
+  assert.equal(failed?.kind === 'tool' && failed.stopped, undefined);
 });
 
 test('subagents started together share one card; one started later gets its own', () => {
@@ -138,6 +166,91 @@ test('subagents started together share one card; one started later gets its own'
   );
 });
 
+const start = (id: string, ok = true) => [
+  ev({
+    type: 'tool.started',
+    callId: id,
+    tool: 'loop_threads',
+    input: {title: id},
+  }),
+  ev({
+    type: 'approval.granted',
+    callId: id,
+    action: {
+      kind: 'app',
+      proposal: {
+        domain: 'thread',
+        threadId: `t-${id}`,
+        title: id,
+        prompt: 'go',
+        projectId: 'p',
+        worktreeId: null,
+        placement: 'local',
+        places: [],
+      },
+    },
+  }),
+  ev({type: 'tool.finished', callId: id, ok, summary: ok ? 'Started' : 'No'}),
+];
+
+test('threads started one after another share one card; a failed start stays on its own', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'split it up'}),
+      ...start('s1'),
+      ...start('s2'),
+      ...start('s3', false),
+      ev({
+        type: 'tool.started',
+        callId: 'r1',
+        tool: 'read_file',
+        input: {path: 'x'},
+      }),
+      ...start('s4'),
+    ],
+  });
+
+  assert.deepEqual(
+    groupItems(t.items)
+      .filter(g => g.kind === 'threads' || g.kind === 'proposal')
+      .map(g =>
+        g.kind === 'threads'
+          ? g.items.map(i => i.call?.id)
+          : g.kind === 'proposal'
+            ? g.call?.id
+            : null,
+      ),
+    [['s1', 's2'], 's3', ['s4']],
+  );
+});
+
+test('started threads stay in view when the finished turn folds its work', () => {
+  const t = reduce(emptyTranscript, {
+    type: 'load',
+    events: [
+      ev({type: 'turn.started', text: 'split it up', at: 1}),
+      ...start('f1'),
+      ...start('f2'),
+      ...start('f3', false),
+      ev({type: 'assistant.delta', text: 'Done.'}),
+      ev({type: 'turn.finished', status: 'completed', usage: step}),
+    ],
+  });
+
+  const grouped = groupItems(t.items);
+  assert.deepEqual(
+    grouped.map(g => g.kind),
+    ['user', 'worked', 'threads', 'assistant', 'fork-point'],
+  );
+
+  const threads = grouped[2];
+  assert.deepEqual(
+    threads?.kind === 'threads' && threads.items.map(i => i.call?.id),
+    ['f1', 'f2'],
+  );
+});
+
 test('a call shows while the model writes it, and the same row gets its input when it runs', () => {
   const writing = reduce(emptyTranscript, {
     type: 'load',
@@ -150,6 +263,7 @@ test('a call shows while the model writes it, and the same row gets its input wh
   const row = writing.items.find(i => i.kind === 'tool');
   assert.equal(row?.kind === 'tool' && row.writing, true);
   const [group] = groupItems(writing.items).filter(g => g.kind === 'activity');
+
   assert.deepEqual(group?.kind === 'activity' && activityLabel(group.items), [
     {text: 'Drawing canvas…'},
   ]);

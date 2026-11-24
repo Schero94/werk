@@ -6,32 +6,49 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+const cacheKeyOf = (projectId: string, placement: Placement) =>
+  placement === 'cloud'
+    ? `rokura.worktreeStatus.cloud.${projectId}`
+    : `rokura.worktreeStatus.${projectId}`;
+
+/**
+ * The git state last read for a project, without asking git again: what the sidebar showed, for places that name a
+ * checkout the way the sidebar does (e.g. Local by its branch). Null when it was never read.
+ */
+export function cachedWorktreeStatus(
+  projectId: string,
+  placement: Placement,
+): WorktreeStatus | null {
+  try {
+    const saved = localStorage.getItem(cacheKeyOf(projectId, placement));
+
+    return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A project's git state on one machine: its main checkout and worktrees. Read again when `signature` changes (after a
- * pause, as changes come in bursts) and when the window regains focus.
+ * pause, as changes come in bursts) and when the window regains focus. `enabled` may depend on the state last read,
+ * e.g. to keep reading a project that has no git yet.
  */
 export function useWorktreeStatus(
   projectId: string,
-  enabled: boolean,
+  enabledWhen: boolean | ((status: WorktreeStatus | null) => boolean),
   signature: string,
   placement: Placement,
 ): readonly [WorktreeStatus | null, () => Promise<void>] {
   // Starts from the last status seen, so after a reload the project keeps its shape (Local, branch, badges) while
   // git is asked again, instead of showing a flat list that jumps once the answer lands.
-  const cacheKey =
-    placement === 'cloud'
-      ? `rokura.worktreeStatus.cloud.${projectId}`
-      : `rokura.worktreeStatus.${projectId}`;
+  const cacheKey = cacheKeyOf(projectId, placement);
 
-  const [status, setStatus] = useState<WorktreeStatus | null>(() => {
-    try {
-      const saved = localStorage.getItem(cacheKey);
+  const [status, setStatus] = useState<WorktreeStatus | null>(() =>
+    cachedWorktreeStatus(projectId, placement),
+  );
 
-      return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
-    } catch {
-      return null;
-    }
-  });
+  const enabled =
+    typeof enabledWhen === 'function' ? enabledWhen(status) : enabledWhen;
 
   const latest = useRef(0);
   const load = useCallback(async () => {

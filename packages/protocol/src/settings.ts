@@ -58,6 +58,21 @@ export const ModelReasoning = z.object({
 });
 export type ModelReasoning = z.infer<typeof ModelReasoning>;
 
+/** One price in USD per million tokens, as a user types it for a custom model. */
+const Rate = z.number().nonnegative().max(10_000);
+
+/**
+ * What a custom model costs, in USD per million tokens, as the user entered it. Cache rates are optional: tokens without
+ * one are charged at the input rate, as for catalog models that don't list them.
+ */
+export const CustomModelPrice = z.strictObject({
+  input: Rate,
+  output: Rate,
+  cacheRead: Rate.optional(),
+  cacheWrite: Rate.optional(),
+});
+export type CustomModelPrice = z.infer<typeof CustomModelPrice>;
+
 /** `credential`: the model's credential holds a key. `env`: from an environment variable. */
 export const ModelKeySource = z.enum(['credential', 'env', 'missing']);
 export type ModelKeySource = z.infer<typeof ModelKeySource>;
@@ -81,6 +96,8 @@ export const ModelSummary = z.object({
   effort: z.string().nullable(),
   /** The credential this model connects with, or null when none is chosen. */
   credentialId: z.string().nullable(),
+  /** Custom models: the price the user entered, or null when none was. Catalog models are priced from models.dev. */
+  price: CustomModelPrice.nullable(),
   /** Where this model's key comes from right now. */
   keySource: ModelKeySource,
 });
@@ -117,6 +134,42 @@ export type CredentialSummary = z.infer<typeof CredentialSummary>;
 export const MessageWhileRunning = z.enum(['steer', 'queue', 'interrupt']);
 export type MessageWhileRunning = z.infer<typeof MessageWhileRunning>;
 
+/**
+ * What subagents may do: only read (`read-only`), or, with `thread`, also run as full agents that change things under the
+ * approval policy of the thread that started them.
+ */
+export const SubagentAccess = z.enum(['read-only', 'thread']);
+export type SubagentAccess = z.infer<typeof SubagentAccess>;
+
+/**
+ * Features still being built, kept by the host so it can refuse what's turned off rather than only hiding it. Each is
+ * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on (the desktop
+ * starts with `server` on and `cloud` off); the user's choice always wins. Adding an id here is all it takes to ship something
+ * unfinished without showing it.
+ */
+export const FeatureFlagId = z.enum(['cloud', 'server']);
+export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
+
+export const FEATURE_FLAGS: Record<
+  FeatureFlagId,
+  {label: string; description: string}
+> = {
+  cloud: {
+    label: 'Cloud',
+    description:
+      'Run threads on a cloud machine, with its own copy of the code. Adds Cloud to the sidebar and Settings.',
+  },
+  server: {
+    label: 'Local server',
+    description:
+      'Run threads, settings and storage in a process of their own, with the data in a database inside the data folder, as the cloud will. Turning it on copies the files in and leaves them; turning it off copies everything back. Takes effect the next time the app starts.',
+  },
+};
+
+/** Which feature flags are on, as the host resolves them; every flag is listed. */
+export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
+export type FeatureFlags = z.infer<typeof FeatureFlags>;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -131,6 +184,14 @@ export const SettingsView = z.object({
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */
   subagentModelId: z.string().nullable(),
+  /** What subagents may do. */
+  subagentAccess: SubagentAccess,
+  /** The most model calls one subagent run makes before it stops, to be resumed if needed. */
+  subagentMaxSteps: z.number(),
+  /** How long one subagent run may take before it stops, to be resumed if needed, in minutes. */
+  subagentTimeoutMinutes: z.number(),
+  /** How many subagents one thread runs at the same time; more wait for a free slot. */
+  subagentMaxConcurrent: z.number(),
   /** The model observational memory's Observer and Reflector run on; null uses the small model. */
   observerModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
@@ -139,8 +200,21 @@ export const SettingsView = z.object({
   messageWhileRunning: MessageWhileRunning,
   /** Memory changes wait in Memory for the user's approval; off saves them at once. */
   memoryAskFirst: z.boolean(),
+  /**
+   * The agent moves its thread into a worktree (or between them) without a card, unless there are uncommitted
+   * changes, whose fate stays the user's call. Off by default.
+   */
+  autoWorktrees: z.boolean(),
+  /** The agent starts new threads without a card, where it proposed them. Off by default. */
+  autoThreads: z.boolean(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
+  /** The most model calls the agent makes in one turn before it stops. */
+  maxSteps: z.number(),
+  /** The most images and PDFs one request to the model carries; older ones are swapped for a note. */
+  maxImages: z.number(),
+  /** Which features still being built are on. */
+  featureFlags: FeatureFlags,
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),
@@ -189,6 +263,8 @@ export const AddModelInput = z.discriminatedUnion('kind', [
     contextWindow: z.number().int().min(1000).max(100_000_000),
     /** Levels the model accepts, lowest first; empty for none. */
     reasoning: z.union([z.literal('toggle'), z.array(text(40)).max(20)]),
+    /** What it costs; without one, its calls count tokens but no spend. */
+    price: CustomModelPrice.optional(),
   }),
 ]);
 export type AddModelInput = z.infer<typeof AddModelInput>;
@@ -202,6 +278,15 @@ export const ModelUpdate = z.strictObject({
   contextLimit: ContextLimit.nullable().optional(),
   /** The credential to connect with; null disconnects it. */
   credentialId: Id.nullable().optional(),
+  /** Custom models only: what was entered when adding it. */
+  name: text(200).optional(),
+  modelId: text(200).optional(),
+  contextWindow: z.number().int().min(1000).max(100_000_000).optional(),
+  reasoning: z
+    .union([z.literal('toggle'), z.array(text(40)).max(20)])
+    .optional(),
+  /** Custom models only: what it costs; null clears it. Applies to calls from then on. */
+  price: CustomModelPrice.nullable().optional(),
 });
 export type ModelUpdate = z.infer<typeof ModelUpdate>;
 
@@ -210,7 +295,10 @@ export const SettingsRequest = z.discriminatedUnion('type', [
   z.object({type: z.literal('settings.setPolicy'), policy: ApprovalPolicy}),
   z.object({type: z.literal('settings.addRule'), rule: PermissionRule}),
   z.object({type: z.literal('settings.removeRule'), rule: PermissionRule}),
-  /** Runs the thread on the model, at `effort` when given, and makes it the default for new threads. */
+  /**
+   * Runs the thread on the model and makes it the default for new threads. In a thread, the thread takes the model's
+   * effort and context window as they are now, or `effort` when given; without one, `effort` becomes the model's.
+   */
   z.object({
     type: z.literal('settings.selectModel'),
     modelId: Id,
@@ -223,15 +311,31 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     threadId: Id,
     contextLimit: ContextLimit.nullable(),
   }),
+  /** Runs the thread's subagents on the model; null goes back to the app's subagent model. */
+  z.object({
+    type: z.literal('settings.setThreadSubagentModel'),
+    threadId: Id,
+    modelId: Id.nullable(),
+  }),
   /**
-   * Changes the approval policy or network of a thread that has its own (an automation's run), in place of the app's.
-   * The policy applies from the agent's next action, even mid-turn; the network from the next message.
+   * Runs the thread's subagents at this reasoning effort, in place of their model's setting; null goes back to it. A level
+   * their model doesn't offer is ignored.
+   */
+  z.object({
+    type: z.literal('settings.setThreadSubagentEffort'),
+    threadId: Id,
+    effort: text(40).nullable(),
+  }),
+  /**
+   * Changes the approval policy, network or reasoning effort of one thread, which keeps its own from when it started.
+   * The policy applies from the agent's next action, even mid-turn; the network and effort from the next message.
    */
   z.object({
     type: z.literal('settings.setThreadAccess'),
     threadId: Id,
     policy: ApprovalPolicy.optional(),
     network: NetworkAccess.optional(),
+    effort: text(40).optional(),
   }),
   z.object({
     type: z.literal('settings.addModels'),

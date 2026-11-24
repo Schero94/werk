@@ -74,7 +74,7 @@ export function ContextToggle({
   return (
     <button
       type="button"
-      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft aria-expanded:bg-surface-soft"
+      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover aria-expanded:bg-selected"
       aria-label={`Context ${percent}% full`}
       aria-expanded={open}
       title={open ? 'Hide context usage' : 'Show context usage'}

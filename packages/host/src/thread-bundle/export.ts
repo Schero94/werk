@@ -1,4 +1,5 @@
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {join, relative, sep} from 'node:path';
 
 import type {Catalog} from '@n8n-loop/core';
@@ -16,9 +17,10 @@ import {threadPagesRoot} from '../canvas/preview-files';
 import {readJsonFile} from '../stores/json-file';
 import type {SettingsStore} from '../stores/settings-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
+import {Pace, prettyJsonBytes} from './pace';
 import {bundleRuntime} from './runtime';
 import {Scrubber} from './scrub';
-import {type BundleFiles, writeZip} from './zip';
+import {type BundleFiles, writeZipAsync, zipSize} from './zip';
 
 export interface ExportDeps {
   store: WorkspaceStore;
@@ -68,45 +70,69 @@ export async function buildThreadExport(
     project?.sources.flatMap(s => (s.kind === 'folder' ? [s.path] : [])) ?? [];
 
   const projects = [...new Set([...mounts, ...sourceFolders])];
+  // A long thread is tens of megabytes of JSON to clean and write, all in the main process, so it's done in slices.
+  const pace = new Pace();
   const src = store.threadSources(threadId);
   const scrub = new Scrubber(
     {home: deps.homeDir, projects, thread: src.attachments},
     [...deps.settings.secretValues()],
   );
 
+  // The slow lookups start now and run while the files are read.
+  const contextP = deps.context().then(
+    value => ({ok: true as const, value}),
+    (err: Error) => ({ok: false as const, err}),
+  );
+
+  const reposP = Promise.all(
+    projects.map((dir, i) =>
+      deps
+        .repo(dir)
+        .catch(() => null)
+        .then((state): BundleRepo => ({
+          folder: i === 0 ? '$project' : `$project${i + 1}`,
+          branch: state?.branch ?? null,
+          commit: state?.commit ?? null,
+        })),
+    ),
+  );
+
   const files: BundleFiles = new Map();
   const parts = new Map<string, number>();
   const missing: string[] = [];
   const encoder = new TextEncoder();
+  // Reading a long thread's file is a slice of its own.
+  await pace.due();
 
   const add = (path: string, bytes: Uint8Array, part: string) => {
     files.set(path, bytes);
     parts.set(part, (parts.get(part) ?? 0) + bytes.byteLength);
   };
 
-  const addJson = (path: string, value: unknown, part: string) =>
+  const addJson = async (path: string, value: unknown, part: string) =>
     add(
       path,
-      encoder.encode(JSON.stringify(scrub.json(value, path), null, 1)),
+      await prettyJsonBytes(await scrub.jsonPaced(value, path, pace), pace),
       part,
     );
 
   // The conversation, and a running turn's progress as it's been written so far.
-  addJson('thread.json', src.saved, 'Conversation');
+  await addJson('thread.json', src.saved, 'Conversation');
   const running = src.journal.length > 0;
-  if (running)
-    add(
-      'journal.jsonl',
-      encoder.encode(
-        src.journal
-          .map(entry => JSON.stringify(scrub.json(entry, 'journal.jsonl')))
-          .join('\n'),
-      ),
-      'Conversation',
-    );
+
+  if (running) {
+    const lines: string[] = [];
+
+    for (const entry of src.journal)
+      lines.push(
+        JSON.stringify(await scrub.jsonPaced(entry, 'journal.jsonl', pace)),
+      );
+
+    add('journal.jsonl', encoder.encode(lines.join('\n')), 'Conversation');
+  }
 
   // Its own record, without where it lived on this computer.
-  addJson(
+  await addJson(
     'meta.json',
     {
       title: meta.title,
@@ -122,26 +148,26 @@ export async function buildThreadExport(
     'Conversation',
   );
 
-  addFolder(src.agents, 'agents', 'Subagents');
-  addFolder(src.turns, 'turns', 'File changes');
-  addFolder(src.attachments, 'attachments', 'Attachments');
+  await addFolder(src.agents, 'agents', 'Subagents');
+  await addFolder(src.turns, 'turns', 'File changes');
+  await addFolder(src.attachments, 'attachments', 'Attachments');
   const pagesDir = mounts[0] && threadPagesRoot(mounts[0], threadId);
-  if (pagesDir) addFolder(pagesDir, 'pages', 'Pages');
+  if (pagesDir) await addFolder(pagesDir, 'pages', 'Pages');
   // An import being sent on keeps what it came with: who made it, and their settings and Context.
-  if (meta.imported) addFolder(src.imported, 'origin', 'Context');
+  if (meta.imported) await addFolder(src.imported, 'origin', 'Context');
 
   // The Context page as the user sees it now.
-  let context: ThreadContext | undefined;
+  const context = await contextP;
+  if (context.ok)
+    await addJson(
+      'context/thread-context.json',
+      withoutSavedHistory(context.value, src.saved.history, running),
+      'Context',
+    );
+  else missing.push(`Context page (${context.err.message})`);
 
   try {
-    context = await deps.context();
-    addJson('context/thread-context.json', context, 'Context');
-  } catch (err) {
-    missing.push(`Context page (${(err as Error).message})`);
-  }
-
-  try {
-    addJson(
+    await addJson(
       'context/runtime.json',
       bundleRuntime(deps.settings, deps.catalog, meta, deps.mcp),
       'Settings',
@@ -152,34 +178,28 @@ export async function buildThreadExport(
 
   // The long-term memory entries the thread read, by the ids that appear in it.
   const ids = new Set<string>();
+  const decoder = new TextDecoder();
 
   for (const [path, bytes] of files) {
     if (!path.endsWith('.json') && !path.endsWith('.jsonl')) continue;
-    for (const m of new TextDecoder().decode(bytes).matchAll(MEMORY_ID))
-      ids.add(m[0]);
+    for (const m of decoder.decode(bytes).matchAll(MEMORY_ID)) ids.add(m[0]);
+    await pace.due();
   }
 
-  const entries: MemoryEntry[] = [];
+  // What's left to clean is small; the text kept to skip repeats would otherwise be held as long as the export is.
+  scrub.forget();
 
-  for (const id of ids) {
-    const entry = await deps.memory.get(id).catch(() => undefined);
-    if (entry) entries.push(entry);
-  }
+  const entries = (
+    await Promise.all(
+      [...ids].map(id => deps.memory.get(id).catch(() => undefined)),
+    )
+  ).filter((e): e is MemoryEntry => Boolean(e));
 
-  if (entries.length) addJson('context/memory.json', entries, 'Context');
+  if (entries.length) await addJson('context/memory.json', entries, 'Context');
   const log = join(deps.dataDir, 'startup.log');
   if (existsSync(log)) addText('logs/startup.log', tail(log), 'Logs');
 
-  const repos: BundleRepo[] = [];
-
-  for (const [i, dir] of projects.entries()) {
-    const state = await deps.repo(dir).catch(() => null);
-    repos.push({
-      folder: i === 0 ? '$project' : `$project${i + 1}`,
-      branch: state?.branch ?? null,
-      commit: state?.commit ?? null,
-    });
-  }
+  const repos = await reposP;
 
   const turns = src.saved.events.filter(e => e.type === 'turn.started').length;
   // Where it came from first: the bundle it was imported from, or that bundle's own origin.
@@ -205,7 +225,7 @@ export async function buildThreadExport(
     ...(origin && {importedFrom: origin}),
   };
 
-  const size = writeZip(files).byteLength;
+  const size = await zipSize(files);
 
   return {
     files,
@@ -227,19 +247,19 @@ export async function buildThreadExport(
   }
 
   /** Every file under `dir` as `prefix/…`; text is cleaned, other files go as they are. */
-  function addFolder(dir: string, prefix: string, part: string) {
+  async function addFolder(dir: string, prefix: string, part: string) {
     if (!existsSync(dir)) return;
 
     for (const file of walk(dir)) {
       const name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
 
       try {
-        const raw = readFileSync(file);
+        const raw = await readFile(file);
         const text = asText(raw);
         if (text === null) add(name, raw, part);
         else if (name.endsWith('.json')) {
           try {
-            addJson(name, JSON.parse(text), part);
+            await addJson(name, JSON.parse(text), part);
           } catch {
             addText(name, text, part);
           }
@@ -247,6 +267,8 @@ export async function buildThreadExport(
       } catch {
         missing.push(`${name} (unreadable)`);
       }
+
+      await pace.due();
     }
   }
 }
@@ -255,7 +277,7 @@ export async function buildThreadExport(
 export function finishExport(
   prepared: PreparedExport,
   note: string | undefined,
-): Uint8Array {
+): Promise<Uint8Array> {
   const trimmed = note?.trim().slice(0, 10_000);
   const manifest: BundleManifest = {
     ...prepared.manifest,
@@ -268,7 +290,7 @@ export function finishExport(
     new TextEncoder().encode(JSON.stringify(manifest, null, 1)),
   );
 
-  return writeZip(files);
+  return writeZipAsync(files);
 }
 
 function walk(dir: string): string[] {
@@ -312,6 +334,27 @@ function tail(path: string): string {
   const text = readFileSync(path, 'utf8');
 
   return size > 200_000 ? text.slice(-200_000) : text;
+}
+
+/**
+ * The Context page without its messages when they're the conversation `thread.json` already holds, which they are
+ * whenever no turn is running: on a long thread that's half the export, cleaned and compressed a second time. Mid-turn
+ * the page's messages are ahead of the saved ones, so they're kept. History only grows, so the same length and the same
+ * last message mean the same messages.
+ */
+function withoutSavedHistory(
+  context: ThreadContext,
+  saved: readonly unknown[],
+  running: boolean,
+): ThreadContext | (Omit<ThreadContext, 'messages'> & {messagesIn: string}) {
+  const {messages, ...rest} = context;
+  const same =
+    !running &&
+    Array.isArray(messages) &&
+    messages.length === saved.length &&
+    JSON.stringify(messages.at(-1)) === JSON.stringify(saved.at(-1));
+
+  return same ? {...rest, messagesIn: 'thread.json history'} : context;
 }
 
 /** Turns started in a running turn's journal that the saved file doesn't have yet. */

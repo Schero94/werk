@@ -1,0 +1,30 @@
+{
+  "turns": [
+    {
+      "expect": "flights to Lisbon",
+      "say": "I'll ask Scout.",
+      "tools": [
+        {
+          "name": "message_bot",
+          "args": {
+            "bot": "Scout",
+            "message": "Find flights to Lisbon next Friday under €300."
+          }
+        }
+      ]
+    },
+    {
+      "expect": "Sent to Scout",
+      "say": "Asked Scout to look. I'll come back with what they find."
+    },
+    {
+      "expect": "/\\[From Mira\\]/",
+      "say": "TAP 08:10 for €212, Lufthansa 13:40 for €246.",
+      "firstTokenDelayMs": 1500
+    },
+    {
+      "expect": "/\\[Answer from Scout\\]/",
+      "say": "Scout found two: TAP at 08:10 for €212 and Lufthansa at 13:40 for €246. Want me to book the TAP one?"
+    }
+  ]
+}

@@ -4,15 +4,18 @@ import {MessagesSquareIcon} from 'lucide-react';
 import {ChevronRightIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 
-/** Where a thread another thread's agent started came from, linking back to it; like an automation run's banner. */
+/** Where a thread another thread's agent started came from, linking back to it. */
 export function StartedByThread({
   parentId,
   threads,
   onOpen,
+  verb = 'Started by',
 }: {
   parentId: string;
   threads: readonly ThreadSummary[];
   onOpen: (threadId: string) => void;
+  /** How it came from the parent, e.g. "Review of" for an agent review. */
+  verb?: string;
 }) {
   const parent = threads.find(t => t.id === parentId);
 
@@ -27,9 +30,7 @@ export function StartedByThread({
       >
         <MessagesSquareIcon size={12} />
         <span className="min-w-0 truncate">
-          {parent
-            ? `Started by ${parent.title}`
-            : 'Started by a deleted thread'}
+          {parent ? `${verb} ${parent.title}` : `${verb} a deleted thread`}
         </span>
         {parent && <ChevronRightIcon size={11} />}
       </Button>

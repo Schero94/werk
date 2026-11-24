@@ -1,146 +1,72 @@
 import {
-  ARTIFACT_KIND_LABEL,
-  type ArtifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
-import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
-import {
-  BotIcon,
-  CheckIcon,
+  ArchiveIcon,
   ChevronDownIcon,
   CopyIcon,
   GitMergeIcon,
-  PencilIcon,
+  LifeBuoyIcon,
 } from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {useState} from 'react';
 
-import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {ComposeIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {ArtifactIcon} from '@/features/artifacts';
+import {canExport, openExport} from '@/features/thread-bundle';
+import {archiveThreads} from '@/lib/archive';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
-
-/** A thread's artifact open in a tab, as the path shows it. */
-export interface ArtifactTabItem {
-  id: string;
-  title: string;
-  kind: ArtifactKind;
-}
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
 const ITEM =
   'inline-flex h-7 min-w-0 items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium text-muted-ink [&_svg]:shrink-0';
 
 const LINK =
-  // Focus shows as the hover fill, not the app's focus ring, which framed the title after its menu closed.
+  // Focus shows as the hover fill, not the app's focus ring.
   'cursor-pointer outline-none transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover focus-visible:text-ink focus-visible:outline-none [-webkit-app-region:no-drag]';
 
-interface PathItem {
-  id: string;
-  title: string;
-  icon: ReactNode;
-  note?: string;
-  /** Tool tabs can be renamed; artifacts take their title from the thread. */
-  renamable: boolean;
-}
-
 /**
- * The end of the title bar's path, Linear-style: the thread, then the open page or tab as the current step. The
- * current step is the one menu: it switches between what's open, opens a terminal, and acts on what's shown.
+ * The end of the title bar's path: the thread's title, which shows the conversation. The other threads where it works
+ * are in the right panel's Threads tab. What the thread has open isn't part of the path: it's in the tab strip over the
+ * page.
  */
 export function TabPath({
   threadId,
   threadTitle,
-  subpage,
+  covered,
+  onConversation,
+  onNewThread,
+  archivable = true,
   conflicts,
-  artifacts,
-  tabs,
-  activeId,
-  onSelect,
-  onNewArtifact,
-  onRename,
-  onClose,
 }: {
-  /** The thread's id, which the menu copies. Absent for a new thread. */
+  /** The thread's id, for renaming it. Absent for a new thread. */
   threadId?: string;
   threadTitle: string;
-  /** A page of the conversation that's open, e.g. Context; clicking the thread's step leaves it. */
-  subpage: {label: string; icon: ReactNode; close: () => void} | null;
+  /** Something covers the conversation: an artifact, a terminal, or one of its pages (Context, Code Review, …). */
+  covered: boolean;
+  /** Brings the conversation back to the front. */
+  onConversation: () => void;
+  /** Starts a new thread in the same place, from the thread's menu. */
+  onNewThread?: () => void;
+  /** Whether the thread's menu offers to archive it; a bot's conversation can't be. */
+  archivable?: boolean;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
-  /** The thread's artifacts open in tabs. */
-  artifacts: ArtifactTabItem[];
-  tabs: ToolTab[];
-  /** The artifact or tool tab in front, or null for the conversation. */
-  activeId: string | null;
-  onSelect: (id: string | null) => void;
-  /** Opens the page to start a terminal or open any of the thread's artifacts. */
-  onNewArtifact: () => void;
-  onRename: (id: string, title: string) => void;
-  onClose: (id: string) => void;
 }) {
-  const [renaming, setRenaming] = useState(false);
-  const items: PathItem[] = [
-    ...artifacts.map(a => ({
-      id: a.id,
-      title: a.title,
-      note: ARTIFACT_KIND_LABEL[a.kind],
-      icon: <ArtifactIcon kind={a.kind} size={14} />,
-      renamable: false,
-    })),
-    ...tabs.map(t => ({
-      id: t.id,
-      title: t.title,
-      icon: <TerminalIcon size={14} />,
-      renamable: true,
-    })),
-  ];
-
-  const active = items.find(i => i.id === activeId);
-  const current = active
-    ? {title: active.title, icon: active.icon}
-    : subpage && {title: subpage.label, icon: subpage.icon};
-
   return (
     <>
-      {current ? (
-        <>
-          <button
-            type="button"
-            title={threadTitle}
-            className={cn(ITEM, LINK, 'max-w-[300px]')}
-            onClick={() => (active ? onSelect(null) : subpage?.close())}
-          >
-            <span className="truncate">{threadTitle}</span>
-          </button>
-          <Separator />
-          {renaming && active ? (
-            <RenameField
-              initial={active.title}
-              onDone={title => {
-                setRenaming(false);
-                if (title && title !== active.title) onRename(active.id, title);
-              }}
-            />
-          ) : (
-            menu(
-              <>
-                {current.icon}
-                <span className="truncate">{current.title}</span>
-              </>,
-              'max-w-[260px]',
-            )
-          )}
-        </>
-      ) : (
-        menu(<span className="truncate">{threadTitle}</span>, 'max-w-[380px]')
-      )}
+      <ThreadStep
+        title={threadTitle}
+        threadId={threadId}
+        covered={covered}
+        onConversation={onConversation}
+        onNewThread={onNewThread}
+        archivable={archivable}
+      />
+      {conflicts && <Separator />}
       {conflicts && (
         <button
           type="button"
@@ -166,98 +92,116 @@ export function TabPath({
       )}
     </>
   );
+}
 
-  /** The current step, as the trigger of the thread's one menu. */
-  function menu(label: ReactNode, width: string) {
-    const others = items.filter(i => i !== active).length;
+/**
+ * The thread's step: its title, which brings the conversation to the front. Double-click renames it. A saved thread
+ * gets a menu next to it, to start a new thread in the same place, copy its id, report a problem with it, or archive it.
+ */
+function ThreadStep({
+  title,
+  threadId,
+  covered,
+  onConversation,
+  onNewThread,
+  archivable,
+}: {
+  title: string;
+  threadId?: string;
+  covered: boolean;
+  onConversation: () => void;
+  onNewThread?: () => void;
+  archivable: boolean;
+}) {
+  const [renaming, setRenaming] = useState(false);
 
+  if (renaming && threadId)
     return (
+      <RenameField
+        initial={title}
+        onDone={next => {
+          setRenaming(false);
+          if (next && next !== title) void host.renameThread(threadId, next);
+        }}
+      />
+    );
+
+  // A new thread's step does nothing while the conversation is in front: it can't be renamed yet, so it's plain text.
+  if (!threadId && !covered)
+    return (
+      <span className={cn(ITEM, 'max-w-[340px] text-ink')} title={title}>
+        <span className="truncate">{title}</span>
+      </span>
+    );
+
+  const step = (
+    <button
+      type="button"
+      className={cn(
+        ITEM,
+        LINK,
+        'max-w-[340px]',
+        covered ? 'text-muted-ink' : 'text-ink',
+      )}
+      title={
+        covered
+          ? 'Show the conversation'
+          : threadId
+            ? `${title}\nDouble-click to rename.`
+            : title
+      }
+      onClick={onConversation}
+      onDoubleClick={() => threadId && setRenaming(true)}
+    >
+      <span className="truncate">{title}</span>
+    </button>
+  );
+
+  if (!threadId) return step;
+
+  return (
+    <>
+      {step}
       <DropdownMenu>
         <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              title={others ? `${others} more open in this thread` : undefined}
-              className={cn(ITEM, LINK, 'gap-1 text-ink', width)}
-            />
-          }
+          className={cn(ITEM, LINK, '-ml-1.5 px-1')}
+          title="Thread actions"
+          aria-label="Thread actions"
         >
-          {label}
-          {others > 0 && (
-            <span className="ml-0.5 shrink-0 text-muted-soft">+{others}</span>
-          )}
-          <ChevronDownIcon size={12} className="text-muted-soft" />
+          <ChevronDownIcon size={14} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="min-w-56">
-          {items.length > 0 && (
+        <DropdownMenuContent align="start" sideOffset={6} className="min-w-48">
+          {onNewThread && (
             <>
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Open in this thread</DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => {
-                    subpage?.close();
-                    onSelect(null);
-                  }}
-                >
-                  <BotIcon size={14} />
-                  <span className="truncate">{threadTitle}</span>
-                  {!active && <CheckIcon size={14} className="ml-auto" />}
-                </DropdownMenuItem>
-                {items.map(i => (
-                  <DropdownMenuItem key={i.id} onClick={() => onSelect(i.id)}>
-                    {i.icon}
-                    <span className="truncate">{i.title}</span>
-                    {i === active ? (
-                      <CheckIcon size={14} className="ml-auto" />
-                    ) : (
-                      i.note && (
-                        <span className="ml-auto pl-3 text-muted-soft">
-                          {i.note}
-                        </span>
-                      )
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
+              <DropdownMenuItem onClick={onNewThread}>
+                <ComposeIcon size={13} />
+                New thread
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem onClick={onNewArtifact}>
-            <PlusIcon size={14} />
-            New artefact
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
           <DropdownMenuItem
-            disabled={!threadId}
-            onClick={() =>
-              threadId && void navigator.clipboard.writeText(threadId)
-            }
+            onClick={() => void navigator.clipboard.writeText(threadId)}
           >
-            <CopyIcon size={14} />
+            <CopyIcon size={13} />
             Copy thread ID
           </DropdownMenuItem>
-          {active?.renamable && (
-            <DropdownMenuItem onClick={() => setRenaming(true)}>
-              <PencilIcon size={14} />
-              Rename {active.title}
+          {canExport() && (
+            <DropdownMenuItem onClick={() => openExport(threadId)}>
+              <LifeBuoyIcon size={13} />
+              Report a problem…
             </DropdownMenuItem>
           )}
-          {active && (
-            <DropdownMenuItem onClick={() => onClose(active.id)}>
-              <XIcon size={14} />
-              Close {active.title}
-            </DropdownMenuItem>
-          )}
-          {!active && subpage && (
-            <DropdownMenuItem onClick={subpage.close}>
-              <XIcon size={14} />
-              Close {subpage.label}
+          {archivable && (
+            <DropdownMenuItem onClick={() => void archiveThreads([threadId])}>
+              <ArchiveIcon size={13} />
+              Archive
             </DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-    );
-  }
+    </>
+  );
 }
 
 function Separator() {
@@ -268,7 +212,7 @@ function Separator() {
   );
 }
 
-function RenameField({
+export function RenameField({
   initial,
   onDone,
 }: {

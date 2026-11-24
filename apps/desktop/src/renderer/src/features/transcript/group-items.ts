@@ -9,6 +9,7 @@ import {
 import {ARTIFACT_TOOLS} from '@n8n-loop/protocol/host-api/artifacts';
 import {SHOW_CANVAS, SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {SHOW_PREVIEW} from '@n8n-loop/protocol/host-api/preview';
+import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
 
 import {JOB_TOOLS, jobOfCall} from './job-refs';
 import type {Item} from './transcript-reducer';
@@ -28,6 +29,8 @@ export type Grouped =
       /** How many turns come after this one, to find it where turns are counted differently. */
       turnsAfter: number;
       items: Grouped[];
+      /** A bot's turn: its work sits under the answer, out of sight until asked for (see `bot-turns.ts`). */
+      bot?: true;
     }
   | {kind: 'activity'; id: string; items: ActivityItem[]}
   /**
@@ -35,6 +38,20 @@ export type Grouped =
    * progress is worth seeing.
    */
   | {kind: 'agents'; id: string; calls: ToolItem[]}
+  /** Threads the agent started one after another, approved and not failed, shown together as one card. */
+  | {
+      kind: 'threads';
+      id: string;
+      items: {approval: ApprovalItem; call?: ToolItem}[];
+    }
+  /** In a bot's conversation: another bot it handed work to, shown as who it asked (see `bot-turns.ts`). */
+  | {
+      kind: 'asked-bot';
+      id: string;
+      call: ToolItem;
+      answered?: true;
+      reply?: true;
+    }
   /** A change to Rokura the agent proposed, with the tool call applying it. */
   | {kind: 'proposal'; id: string; approval: ApprovalItem; call?: ToolItem}
   /** Questions the agent asked, standing in for the `ask_user` call; they stay in place once answered. */
@@ -103,13 +120,14 @@ export interface GroupCache {
 export function groupItemsCached(
   items: Item[],
   cache: {current: GroupCache | null},
+  group: (items: Item[], finishedBefore?: number) => Grouped[] = groupItems,
 ): Grouped[] {
   const start = items.findLastIndex(startsTurn);
 
   if (start <= 0) {
     cache.current = null;
 
-    return groupItems(items);
+    return group(items);
   }
 
   const prev = cache.current;
@@ -122,7 +140,7 @@ export function groupItemsCached(
     cache.current = {
       prefix,
       // Turns after each prefix turn are counted from the whole thread: the prefix is followed by one more.
-      grouped: groupItems(prefix).map(g =>
+      grouped: group(prefix).map(g =>
         g.kind === 'worked' ? {...g, turnsAfter: g.turnsAfter + 1} : g,
       ),
       finished: prefix.filter(i => i.kind === 'turn-end').length,
@@ -131,7 +149,7 @@ export function groupItemsCached(
 
   const c = cache.current!;
 
-  return [...c.grouped, ...groupItems(items.slice(start), c.finished)];
+  return [...c.grouped, ...group(items.slice(start), c.finished)];
 }
 
 function foldTurn(
@@ -139,16 +157,20 @@ function foldTurn(
   end: Extract<Item, {kind: 'turn-end'}>,
   turnsAfter: number,
 ): Grouped[] {
+  // A stopped turn has no reply to sum it up: folding would hide what it did, and any message that steered it.
+  if (end.stopped) return groupActivity(turn);
   const lastReply = turn.findLastIndex(i => i.kind === 'assistant');
   const before =
     lastReply === -1
       ? turn.filter(i => i.kind !== 'notice')
       : turn.slice(0, lastReply);
 
-  const previews = before.filter(isPreview);
-  const body = before.filter(i => !isPreview(i));
+  // Previews, and threads started or moved (they go on after the turn), stay in view with the calls drawing them.
+  const kept = keptInView(before);
+  const inView = before.filter(i => kept.has(i));
+  const body = before.filter(i => !kept.has(i));
   const tail = [
-    ...previews,
+    ...inView,
     ...(lastReply === -1
       ? turn.filter(i => i.kind === 'notice')
       : turn.slice(lastReply)),
@@ -170,9 +192,45 @@ function foldTurn(
   ];
 }
 
+/**
+ * What a finished turn leaves out of its "Worked for…" block: previews it showed, threads it started or moved into
+ * another checkout, and bots it made or changed, each with the tool call applying it. One that was declined or failed
+ * folds like any other work.
+ */
+export function keptInView(items: Item[]): Set<Item> {
+  const calls = new Map(
+    items.flatMap(i => (i.kind === 'tool' ? [[i.id, i] as const] : [])),
+  );
+
+  // A card skipped because nobody answered stays in view, so the user can still run it now.
+  const kept = new Set<Item>(
+    items.filter(i => isPreview(i) || (i.kind === 'approval' && i.expired)),
+  );
+
+  for (const i of items) {
+    if (
+      i.kind !== 'approval' ||
+      i.status !== 'approved' ||
+      i.action.kind !== 'app' ||
+      (i.action.proposal.domain !== 'thread' &&
+        i.action.proposal.domain !== 'worktree' &&
+        i.action.proposal.domain !== 'bot')
+    )
+      continue;
+    const call = i.callId ? calls.get(i.callId) : undefined;
+    if (call?.status === 'error') continue;
+    kept.add(i);
+    if (call) kept.add(call);
+  }
+
+  return kept;
+}
+
 /** A preview that was shown; one that failed stays a tool row, with the reason. */
 const isPreview = (i: Item): boolean =>
-  i.kind === 'tool' && ARTIFACT_TOOLS.has(i.tool) && i.status === 'ok';
+  i.kind === 'tool' &&
+  (ARTIFACT_TOOLS.has(i.tool) || i.tool === SHOW_VIEW) &&
+  i.status === 'ok';
 
 /** "1m 23s", "45s", "2h 5m". */
 export function formatDuration(ms: number): string {
@@ -188,7 +246,7 @@ export function formatDuration(ms: number): string {
  * Folds runs of tool calls (and already-answered approvals) into one collapsible line; pending approvals stay
  * prominent, and proposals stay as cards that stand in for their tool call.
  */
-function groupActivity(items: Item[]): Grouped[] {
+export function groupActivity(items: Item[]): Grouped[] {
   // Calls drawn by their approval's card instead of a tool row.
   const proposalCalls = new Set(
     items.flatMap(i =>
@@ -228,12 +286,25 @@ function groupActivity(items: Item[]): Grouped[] {
     }
 
     if (item.kind === 'approval' && item.action.kind === 'app') {
-      out.push({
-        kind: 'proposal',
-        id: item.id,
-        approval: item,
-        call: item.callId ? calls.get(item.callId) : undefined,
-      });
+      const call = item.callId ? calls.get(item.callId) : undefined;
+
+      if (
+        item.action.proposal.domain === 'thread' &&
+        item.status === 'approved' &&
+        call?.status !== 'error'
+      ) {
+        const last = out.at(-1);
+        if (last?.kind === 'threads') last.items.push({approval: item, call});
+        else
+          out.push({
+            kind: 'threads',
+            id: `threads-${item.id}`,
+            items: [{approval: item, call}],
+          });
+        continue;
+      }
+
+      out.push({kind: 'proposal', id: item.id, approval: item, call});
 
       continue;
     }
@@ -245,7 +316,7 @@ function groupActivity(items: Item[]): Grouped[] {
 
     const quiet =
       item.kind === 'tool' ||
-      (item.kind === 'approval' && item.status !== 'pending');
+      (item.kind === 'approval' && item.status !== 'pending' && !item.expired);
 
     if (!quiet) {
       out.push(item as Grouped);
@@ -305,6 +376,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   [SHOW_PAGE]: ['showed', 'page'],
   [SHOW_PREVIEW]: ['showed', 'page'],
   [SHOW_CANVAS]: ['showed', 'page'],
+  [SHOW_VIEW]: ['showed', 'card'],
   ask_user: ['asked', 'question'],
   memory: ['checked memory', 'time'],
   browser_open: ['opened', 'page'],
@@ -333,6 +405,7 @@ const TOOL_PROGRESS: Record<string, string> = {
   [SHOW_PAGE]: 'checking page',
   [SHOW_PREVIEW]: 'building preview',
   [SHOW_CANVAS]: 'drawing canvas',
+  [SHOW_VIEW]: 'drawing card',
   [LOAD_SKILL]: 'loading skill',
   [FIND_TOOLS]: 'looking up tools',
   ask_user: 'asking',
@@ -365,6 +438,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   [APP_TOOLS.mcp]: 'checked MCP servers',
   [APP_TOOLS.settings]: 'checked settings',
   [APP_TOOLS.worktree]: 'checked worktrees',
+  [APP_TOOLS.project]: 'checked projects',
   [APP_TOOLS.thread]: 'checked threads',
   // Their names before the rename, so older threads still read the same.
   rokura_mcp: 'checked MCP servers',
@@ -404,7 +478,11 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
     const mcp = parseMcpToolName(i.tool);
 
     if (mcp) {
-      const s = servers.get(mcp.server) ?? {tools: new Set<string>(), count: 0};
+      const s = servers.get(mcp.server) ?? {
+        tools: new Set<string>(),
+        count: 0,
+      };
+
       s.tools.add(mcp.tool.replace(/_/g, ' '));
       s.count++;
       servers.set(mcp.server, s);
@@ -441,6 +519,31 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
       };
     }
 
+    // A bot handing work over reads as whom it asked: "asked Scout".
+    if (tool === 'message_bot') {
+      const names = new Set(
+        items.flatMap(i => {
+          const bot =
+            i.kind === 'tool' && i.tool === tool
+              ? (i.input as {bot?: unknown})?.bot
+              : undefined;
+
+          return typeof bot === 'string' ? [bot] : [];
+        }),
+      );
+
+      const answers = items.every(
+        i =>
+          i.kind === 'tool' &&
+          i.tool === tool &&
+          (i.input as {answering?: unknown})?.answering === true,
+      );
+
+      return {
+        text: `${answers ? 'replied to' : 'asked'} ${[...names].join(', ') || 'another bot'}`,
+      };
+    }
+
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];
     const n = paths.size > 0 ? paths.size : calls;
 
@@ -460,7 +563,9 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
   if (parts.length === 0) return [{text: 'Reviewed changes'}];
   const first = parts[0]!;
   if (!first.mcp)
-    parts[0] = {text: first.text.charAt(0).toUpperCase() + first.text.slice(1)};
+    parts[0] = {
+      text: first.text.charAt(0).toUpperCase() + first.text.slice(1),
+    };
 
   return parts;
 }

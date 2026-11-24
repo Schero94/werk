@@ -42,7 +42,12 @@ export type FileArtifact = {relative: string; folder: string} & (
   | {type: 'pdf'; url: string}
   | {type: 'video'; url: string}
   | {type: 'audio'; url: string}
-  | {type: 'unsupported'; reason: string}
+  | {
+      type: 'unsupported';
+      reason: string;
+      /** The path is a folder. */
+      dir?: true;
+    }
 );
 
 /** One entry of a project folder, as the file explorer lists it. */

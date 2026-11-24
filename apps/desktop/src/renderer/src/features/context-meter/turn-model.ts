@@ -213,7 +213,7 @@ export function analyseTurn(
     steps.push({
       n: i + 1,
       calls: callsOf(messages[s.reply]!),
-      cost: u && context.pricing ? stepCost(u, context.pricing) : null,
+      cost: u ? stepCost(u, context.pricing) : null,
       input,
       parts,
       cache: {read, written, uncached: Math.max(input - read - written, 0)},

@@ -20,7 +20,7 @@ export function CodeGuideCard({
       <button
         type="button"
         onClick={onOpen}
-        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] border border-hairline-soft px-3 py-2 text-left transition-colors hover:bg-surface-card"
+        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] border border-hairline-soft px-3 py-2 text-left transition-colors hover:bg-floor-hover"
       >
         <ArtifactIcon kind="code-guide" className="text-muted-ink" />
         <span className="min-w-0 truncate type-small text-ink">

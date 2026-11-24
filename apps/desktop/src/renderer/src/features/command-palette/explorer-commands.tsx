@@ -1,5 +1,6 @@
 import {
   FileIcon,
+  FilePlusIcon,
   FileSearchIcon,
   FolderIcon,
   FolderTreeIcon,
@@ -71,6 +72,8 @@ async function around(path: string, line: number, query: string) {
 export interface ProjectFiles {
   open: (path: string) => void;
   show: (dir?: string) => void;
+  /** Opens the file tree's name field for a new file. */
+  create: () => void;
 }
 
 /** Lines inside the folder's files that contain the text; picking one opens its file. */
@@ -186,6 +189,14 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       placeholder: 'Search files by name or contents…',
       items: folder('', files),
       search: searchIn('', files.open),
+    },
+    {
+      id: 'explorer:new',
+      group: 'Explorer',
+      label: 'New file…',
+      icon: <FilePlusIcon />,
+      keywords: 'create add file',
+      run: () => files.create(),
     },
     {
       id: 'explorer:open',

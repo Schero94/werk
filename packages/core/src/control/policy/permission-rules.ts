@@ -101,6 +101,9 @@ export function suggestRules(action: PendingAction): PermissionRule[] {
     case 'mcp':
       return [allow({kind: 'mcp', server: action.server, tool: action.tool})];
     case 'app':
+      // A bot's own settings and new bots are asked about each time: a standing yes would let it widen its own reach.
+      if (action.proposal.domain === 'bot') return [];
+
       // Memory is offered per scope: keeping preferences about the user is a different call from project facts.
       return action.proposal.domain === 'memory'
         ? [

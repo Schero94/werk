@@ -4,6 +4,11 @@ import type {ToolProvider} from '../providers.ts';
 import type {Tool} from '../tools/define-tool.ts';
 import type {Tools} from '../tools/registry.ts';
 import type {ToolNamespace} from '../tools/tool-catalog.ts';
+import {
+  otherPlaceNotes,
+  type ProjectHost,
+  projectAppTool,
+} from './project-tool.ts';
 import {type SettingsAppToolOptions, settingsAppTool} from './settings-tool.ts';
 import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
@@ -19,8 +24,17 @@ export interface AppToolsOptions {
   settings?: SettingsAppToolOptions;
   /** Moving the thread into worktrees; only for hosts that make them, and threads in a git project. */
   worktree?: WorktreeHost;
+  /**
+   * Moving the thread to another project, and noticing (once a thread) that it works in another project or checkout;
+   * only for hosts that keep projects, and never for subagents, which work for a thread they can't move.
+   */
+  project?: ProjectHost;
   /** Starting other threads; only for hosts that keep threads. */
   threads?: ThreadStarterHost;
+  /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
+  threadsReportBack?: boolean;
+  /** Which of these changes the user lets run without a card; each asks when absent or false. */
+  autoApprove?: {worktree?: () => boolean; threads?: () => boolean};
 }
 
 /**
@@ -34,9 +48,29 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   if (opts.settings)
     deferred[APP_TOOLS.settings] = settingsAppTool(opts.settings);
   if (opts.worktree)
-    deferred[APP_TOOLS.worktree] = worktreeAppTool(opts.worktree);
-  if (opts.threads) deferred[APP_TOOLS.thread] = threadAppTool(opts.threads);
-  if (!opts.mcp && !opts.settings && !opts.worktree && !opts.threads)
+    deferred[APP_TOOLS.worktree] = worktreeAppTool(opts.worktree, {
+      ...(opts.autoApprove?.worktree && {
+        autoApprove: opts.autoApprove.worktree,
+      }),
+    });
+  if (opts.project) deferred[APP_TOOLS.project] = projectAppTool(opts.project);
+  if (opts.threads)
+    deferred[APP_TOOLS.thread] = threadAppTool(opts.threads, {
+      ...(opts.threadsReportBack && {reportsBack: true}),
+      ...(opts.autoApprove?.threads && {
+        autoApprove: opts.autoApprove.threads,
+      }),
+      ...(opts.autoApprove?.worktree && {
+        autoApproveWorktree: opts.autoApprove.worktree,
+      }),
+    });
+  if (
+    !opts.mcp &&
+    !opts.settings &&
+    !opts.worktree &&
+    !opts.project &&
+    !opts.threads
+  )
     return {tools};
   const where = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -48,21 +82,29 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
     : '';
 
-  const threads = opts.threads
-    ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). The user approves each new thread on a card.`
+  const threads = opts.threadsReportBack
+    ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
+    : opts.threads
+      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). When that work needs its own branch, pass branch so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card, unless they chose to start threads without asking.`
+      : '';
+
+  // The renderer opens these in place (components/markdown.tsx), hidden threads included.
+  const threadLinks = threads
+    ? ` To point the user to a thread, link it by its id as a markdown link, [its title](loop://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}`;
 
   const namespace: ToolNamespace = {
     name: ROKURA_NAMESPACE,
     summary:
       "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys" +
       (opts.worktree ? '; moving this thread into a git worktree' : '') +
+      (opts.project ? '; moving this thread to another project' : '') +
       (opts.threads ? '; starting new threads' : ''),
     tools: deferred,
   };
@@ -71,5 +113,6 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     tools,
     ...(Object.keys(deferred).length ? {deferred: [namespace]} : {}),
     sections: [{slot: 'app', title: "n8n Loop's own setup", body}],
+    ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
   };
 }

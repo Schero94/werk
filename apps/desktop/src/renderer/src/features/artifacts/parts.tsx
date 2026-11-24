@@ -5,7 +5,6 @@ import {
 import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
-  type PreviewPage,
 } from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {
@@ -19,8 +18,6 @@ import {
 import {type ReactNode, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-
-import type {ArtifactVersion} from './model';
 
 /** A page the agent showed (a canvas or a built prototype), a project file the user opened, a browser tab or a command's output. */
 export function ArtifactIcon({
@@ -75,9 +72,9 @@ export function KindTag({
 }
 
 export const pillClass =
-  'shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-surface-soft';
+  'shrink-0 cursor-pointer rounded-full border border-hairline-soft bg-surface px-2 type-caption leading-5 text-ink transition-colors hover:bg-[linear-gradient(var(--color-floor-hover),var(--color-floor-hover))]';
 const iconButtonClass =
-  'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-surface-soft hover:text-ink';
+  'inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-ink hover:bg-floor-hover hover:text-ink';
 
 export function IconButton({
   label,
@@ -107,15 +104,6 @@ export function IconButton({
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
-}
-
-/** The message Choose puts in the composer. */
-export function choiceText(
-  page: PreviewPage,
-  v: ArtifactVersion,
-  versions: number,
-): string {
-  return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ''}.`;
 }
 
 /** A page as it first renders, captured once; a quiet placeholder while it's made or if it can't be. */

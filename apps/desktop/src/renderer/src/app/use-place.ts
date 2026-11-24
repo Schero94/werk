@@ -2,7 +2,7 @@ import type {SessionInfo, Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useMemo} from 'react';
 
 import {useConflicts} from '@/features/conflicts';
-import {placeKey} from '@/lib/places';
+import {placeKey, rememberPlaceView} from '@/lib/places';
 
 /**
  * Where the open thread works (its worktree or Local, on this computer or in the cloud), the git jobs waiting there,
@@ -30,6 +30,45 @@ export function usePlace(
     : (workspace?.activePlacement ?? 'local');
 
   const cloudThread = thread?.placement === 'cloud';
+
+  // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
+  // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.
+  useEffect(() => {
+    if (!workspace?.activeProjectId) return;
+    const {activeProjectId, activeThreadId} = workspace;
+
+    if (activeThreadId === null) {
+      rememberPlaceView(
+        {
+          projectId: activeProjectId,
+          worktreeId: workspace.activeWorktreeId,
+          placement: workspace.activePlacement ?? 'local',
+        },
+        null,
+      );
+
+      return;
+    }
+
+    const open = workspace.threads.find(t => t.id === activeThreadId);
+    if (
+      !open ||
+      open.archivedAt ||
+      open.automationId ||
+      open.reviewOf ||
+      open.privateTo
+    )
+      return;
+
+    rememberPlaceView(
+      {
+        projectId: open.projectId,
+        worktreeId: open.worktreeId ?? null,
+        placement: open.placement ?? 'local',
+      },
+      open.id,
+    );
+  }, [workspace]);
 
   // Git changes waiting in the open thread's place, and the threads there they wait for.
   const gitJobs = useMemo(

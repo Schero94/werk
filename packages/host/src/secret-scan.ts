@@ -16,6 +16,11 @@ const PATTERNS: [kind: string, pattern: RegExp][] = [
   ],
 ];
 
+/** PATTERNS made global once, for `redactSecrets`, which runs on every string of an export. `replace` starts each from 0. */
+const GLOBAL_PATTERNS = PATTERNS.map(
+  ([kind, p]) => [kind, new RegExp(p.source, `${p.flags}g`)] as const,
+);
+
 /**
  * The kinds of secret `text` seems to contain, or an empty list. `known` are values the host already keeps secret
  * (saved API keys and tokens), found wherever they appear.
@@ -54,9 +59,7 @@ export function redactSecrets(
     out = parts.join(placeholder);
   }
 
-  for (const [kind, pattern] of PATTERNS) {
-    const global = new RegExp(pattern.source, `${pattern.flags}g`);
-
+  for (const [kind, global] of GLOBAL_PATTERNS) {
     out = out.replace(global, match => {
       if (match.includes(placeholder)) return match;
       count++;

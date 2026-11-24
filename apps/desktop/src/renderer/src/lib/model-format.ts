@@ -1,4 +1,17 @@
+import type {ModelSummary} from '@n8n-loop/protocol';
 import type {ModelReasoning} from '@n8n-loop/protocol/host-api/types';
+
+/** The level a model runs at: its own pick when the model offers it, else the model's setting. */
+export function effectiveEffort(
+  model: ModelSummary | undefined,
+  effort: string | null,
+): string | null {
+  if (!model?.reasoning) return null;
+
+  return effort && model.reasoning.levels.includes(effort)
+    ? effort
+    : model.effort;
+}
 
 /** 1_050_000 -> "1.05M", 200_000 -> "200K" */
 export function formatTokens(n: number): string {

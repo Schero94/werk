@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
-import {readFile, stat} from 'node:fs/promises';
+import {readFile, stat, writeFile} from 'node:fs/promises';
 import {basename, extname, join} from 'node:path';
 
 import type {AttachmentReader} from '@n8n-loop/core';
@@ -15,6 +15,11 @@ import type {DesktopShell, ImageCodec} from '../env';
 
 /** Longest image edge sent to the model; larger images cost more tokens without helping it. */
 const MAX_IMAGE_EDGE = 1568;
+/**
+ * Heaviest image stored for the model: at this weight the 50 images one request carries by default stay within its
+ * 20 MB of images (see `DEFAULT_IMAGE_BYTES` in the core). A screenshot is well under it as a PNG.
+ */
+const MAX_IMAGE_BYTES = 400 * 1024;
 const PREVIEW_EDGE = 320;
 
 const MEDIA_TYPES: Record<string, string> = {
@@ -47,16 +52,31 @@ const MEDIA_TYPES: Record<string, string> = {
 /** Text files bigger than this aren't shown in the app; they open in their own app instead. */
 const MAX_VIEWED_TEXT = 5 * 1024 * 1024;
 
+const EXTENSIONS: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+};
+
 function mediaTypeOf(name: string): string {
   return MEDIA_TYPES[extname(name).toLowerCase()] ?? 'application/octet-stream';
 }
 
-/** Copies an attachment into a thread's folder, so the thread keeps it if the original moves. */
-export function saveAttachment(
-  dir: string,
+/** An attachment read and downscaled, ready to be written into a folder with `writeAttachment`. */
+export interface PreparedAttachment {
+  name: string;
+  mediaType: string;
+  bytes: Buffer;
+  path?: string;
+}
+
+/**
+ * Reads an attachment and fits images to what the model takes. The only part that waits (on the image codec, which in the
+ * server process is a call to Electron main), so callers do it before anything that must happen in one go.
+ */
+export async function prepareAttachment(
   input: AttachmentInput,
   images: ImageCodec,
-): Attachment {
+): Promise<PreparedAttachment> {
   let name: string;
   let mediaType: string;
   let bytes: Buffer;
@@ -80,9 +100,30 @@ export function saveAttachment(
   }
 
   if (mediaType === 'image/png' || mediaType === 'image/jpeg')
-    bytes = images.downscale(bytes, mediaType, MAX_IMAGE_EDGE);
+    ({bytes, mediaType} = await images.downscale(bytes, mediaType, {
+      edge: MAX_IMAGE_EDGE,
+      maxBytes: MAX_IMAGE_BYTES,
+    }));
 
-  const ext = extname(name).toLowerCase();
+  return {
+    name,
+    mediaType,
+    bytes,
+    ...('path' in input ? {path: input.path} : {}),
+  };
+}
+
+/** Writes a prepared attachment into a thread's (or automation's) folder under a new id. */
+export function writeAttachment(
+  dir: string,
+  {name, mediaType, bytes, path}: PreparedAttachment,
+): Attachment {
+  // The stored file's extension follows its type, which differs from the name's when an image was made a JPEG.
+  const ext =
+    mediaTypeOf(name) === mediaType || !EXTENSIONS[mediaType]
+      ? extname(name).toLowerCase()
+      : EXTENSIONS[mediaType];
+
   const id = `${randomUUID()}${/^\.\w{1,10}$/.test(ext) ? ext : ''}`;
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, id), bytes, {mode: 0o600});
@@ -92,8 +133,17 @@ export function saveAttachment(
     name,
     mediaType,
     size: bytes.length,
-    ...('path' in input ? {path: input.path} : {}),
+    ...(path !== undefined ? {path} : {}),
   };
+}
+
+/** Copies an attachment into a thread's folder, so the thread keeps it if the original moves. */
+export async function saveAttachment(
+  dir: string,
+  input: AttachmentInput,
+  images: ImageCodec,
+): Promise<Attachment> {
+  return writeAttachment(dir, await prepareAttachment(input, images));
 }
 
 export function attachmentReader(dir: string): AttachmentReader {
@@ -104,7 +154,7 @@ export function attachmentPreview(
   dir: string,
   id: string,
   images: ImageCodec,
-): string | null {
+): Promise<string | null> {
   return images.dataUrl(storedFile(dir, id), PREVIEW_EDGE);
 }
 
@@ -159,6 +209,38 @@ export async function openAttachment(
     throw new Error("This kind of file can't be opened from here.");
   const error = await desktop.openPath(storedFile(dir, id));
   if (error) throw new Error(error);
+}
+
+/**
+ * Asks where to save an image the user is viewing, starting in their Downloads folder under `name`, and writes it
+ * there. Null when they cancel.
+ */
+export async function saveImage(
+  name: string,
+  bytes: Uint8Array,
+  homeDir: string,
+  desktop: DesktopShell,
+): Promise<string | null> {
+  if (!desktop.pickSaveFile)
+    throw new Error('Saving files needs the desktop app.');
+  // Only a file name: no folders, and nothing Finder or Explorer refuse.
+  const file =
+    [...basename(name)]
+      .map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c) ? ' ' : c))
+      .join('')
+      .trim() || 'image.png';
+
+  const ext = extname(file).slice(1).toLowerCase();
+  const path = await desktop.pickSaveFile(
+    join(homeDir, 'Downloads', file),
+    {name: 'Image', extensions: ext ? [ext] : ['png']},
+    'Save image',
+  );
+
+  if (!path) return null;
+  await writeFile(path, bytes);
+
+  return path;
 }
 
 function storedFile(dir: string, id: string): string {

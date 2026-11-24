@@ -260,7 +260,7 @@ function Group({
 
   return (
     <details className="group/part type-small" open={open}>
-      <summary className="group/head flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
+      <summary className="group/head flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
         <span className={cn('size-1.5 shrink-0 rounded-full', group.color)} />
         <span className="font-medium text-ink">{group.label}</span>
         {noun && (
@@ -319,7 +319,7 @@ function ItemRow({item, total}: {item: Item; total: number}) {
       className="group/tool type-small"
       onToggle={e => e.currentTarget.open && setOpened(true)}
     >
-      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-surface-soft [&::-webkit-details-marker]:hidden">
+      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
         <span
           className={cn(
             'size-1.5 shrink-0 rounded-full opacity-75',

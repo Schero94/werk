@@ -1,7 +1,7 @@
 import type {Handlers} from '@n8n-loop/host';
 import {app, nativeTheme, shell} from 'electron';
 
-import {DevData} from '../dev-data';
+import {DataInUseError, DevData} from '../dev-data';
 
 type DevHandlers = Pick<
   Handlers,
@@ -30,13 +30,29 @@ export function devDataHandlers(
   return {
     devData: () => dev.state(),
     async devDataUse(id) {
+      if (id === 'stable') {
+        // A manual takeover: only for this session, and only while the stable app is closed.
+        try {
+          dev.useStable(true);
+          await restart();
+        } catch (error) {
+          dev.useStable(false);
+          // restart only refuses before it stops anything, when the folder is locked.
+          throw error instanceof DataInUseError
+            ? new Error('Quit the stable app first: it has its data open.')
+            : error;
+        }
+
+        return;
+      }
+
       if (id === 'fresh') dev.createFresh();
       else dev.select(id);
       await restart();
     },
     async devDataDelete(id) {
-      // The database in use is open: move back to the shared one, and delete it once the stores let go.
-      if (id === dev.active) {
+      // The database in use is open: move back to dev's own, and delete it once the stores let go.
+      if (id === dev.active && !dev.state().onStable) {
         dev.select(null);
         await restart();
       }

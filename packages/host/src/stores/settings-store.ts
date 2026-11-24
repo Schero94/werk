@@ -1,12 +1,12 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync, readFileSync, renameSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync} from 'node:fs';
 
 import {
   baseURLProblem,
   type Catalog,
   configFromCatalog,
   configFromCustom,
+  DEFAULT_MAX_IMAGES,
   DEFAULT_MODELS,
   findApiKey,
   listProviders,
@@ -20,10 +20,13 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  FeatureFlagId,
+  type FeatureFlags,
   type MessageWhileRunning,
   type NetworkAccess,
   PermissionRule,
   sameRule,
+  type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {
   AddModelInput,
@@ -39,9 +42,9 @@ import type {
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {FileDocuments} from '../data/file-documents';
+import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
-import {writeFileAtomic} from './durable-file';
-import {fileVersion} from './file-version';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
@@ -74,6 +77,14 @@ interface StoredSettings {
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
+  /** What subagents may do; `read-only` when absent. */
+  subagentAccess?: SubagentAccess;
+  /** Model calls one subagent run may make; 200 when absent. */
+  subagentMaxSteps?: number;
+  /** Minutes one subagent run may take; 10 when absent. */
+  subagentTimeoutMinutes?: number;
+  /** Subagents one thread runs at once; 4 when absent. */
+  subagentMaxConcurrent?: number;
   observerModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
@@ -81,10 +92,20 @@ interface StoredSettings {
   messageWhileRunning?: MessageWhileRunning;
   /** Memory changes wait for the user's approval; saved at once when absent. */
   memoryAskFirst?: boolean;
+  /** The agent moves its thread into worktrees without a card; off when absent. */
+  autoWorktrees?: boolean;
+  /** The agent starts new threads without a card; off when absent. */
+  autoThreads?: boolean;
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
+  /** Model calls the agent may make per turn; 200 when absent. */
+  maxSteps?: number;
+  /** Images and PDFs one request to the model may carry; `DEFAULT_MAX_IMAGES` when absent. */
+  maxImages?: number;
+  /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
+  featureFlags?: Partial<Record<string, boolean>>;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
@@ -120,44 +141,52 @@ const DEFAULTS: StoredSettings = {
   defaultModelId: null,
 };
 
+/** The documents settings are kept in. */
+const SETTINGS = 'settings.json';
+const AUTH = 'auth.json';
+
 export class SettingsStore {
-  private readonly file: string;
-  private readonly authFile: string;
+  private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
+  private readonly flagDefaults: HostEnv['featureFlags'];
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
   private version = 0;
   private authVersion = 0;
 
-  constructor(env: Pick<HostEnv, 'dataDir' | 'cipher'>) {
-    this.file = join(env.dataDir, 'settings.json');
-    this.authFile = join(env.dataDir, 'auth.json');
+  /** `docs` keeps settings.json and auth.json; files in the data folder when absent. */
+  constructor(
+    env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
+    docs?: DocumentStore,
+  ) {
+    this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
+    this.flagDefaults = env.featureFlags;
     this.data = {...DEFAULTS, credentials: [], models: []};
     this.loadAuth();
-    if (existsSync(this.file)) this.load();
+    if (this.docs.version(SETTINGS) !== 0) this.load();
   }
 
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
   refresh(): boolean {
     let changed = false;
 
-    if (fileVersion(this.authFile) !== this.authVersion) {
+    if (this.docs.version(AUTH) !== this.authVersion) {
       this.loadAuth();
       changed = true;
     }
 
-    if (fileVersion(this.file) !== this.version)
+    if (this.docs.version(SETTINGS) !== this.version)
       changed = this.load() || changed;
 
     return changed;
   }
 
   private loadAuth(): void {
-    this.authVersion = fileVersion(this.authFile);
+    this.authVersion = this.docs.version(AUTH);
 
-    const text = readIfThere(this.authFile);
+    const text = this.docs.read(AUTH);
 
     if (text === undefined) {
       this.auth = {};
@@ -168,15 +197,15 @@ export class SettingsStore {
     try {
       this.auth = JSON.parse(text) ?? {};
     } catch (err) {
-      setAside(this.authFile, err);
+      this.docs.setAside(AUTH, (err as Error).message);
       this.authVersion = 0;
       this.auth = {};
     }
   }
 
   private load(): boolean {
-    this.version = fileVersion(this.file);
-    const text = readIfThere(this.file);
+    this.version = this.docs.version(SETTINGS);
+    const text = this.docs.read(SETTINGS);
     if (text === undefined) return false;
 
     try {
@@ -189,11 +218,18 @@ export class SettingsStore {
       };
     } catch (err) {
       // What's already loaded stays; the unreadable file is kept for rescue rather than overwritten by the next save.
-      setAside(this.file, err);
+      this.docs.setAside(SETTINGS, (err as Error).message);
       this.version = 0;
 
       return false;
     }
+
+    // Builds that kept flags as a list of the ids turned on: each listed id was on.
+    const flags: unknown = this.data.featureFlags;
+    if (Array.isArray(flags))
+      this.data.featureFlags = Object.fromEntries(
+        flags.filter(id => typeof id === 'string').map(id => [id, true]),
+      );
 
     if (this.data.version < VERSION) this.migrate();
 
@@ -258,6 +294,13 @@ export class SettingsStore {
     return this.model(this.data.subagentModelId);
   }
 
+  /** The model a thread's subagents run on: its own pick if still enabled, else the app's; undefined for the thread's. */
+  subagentModelFor(
+    threadPick: string | null | undefined,
+  ): ModelConfig | undefined {
+    return this.model(threadPick) ?? this.subagentModel;
+  }
+
   get messageWhileRunning(): MessageWhileRunning {
     return this.data.messageWhileRunning ?? 'steer';
   }
@@ -266,12 +309,55 @@ export class SettingsStore {
     return this.data.pushSnapshots ?? false;
   }
 
+  get subagentAccess(): SubagentAccess {
+    return this.data.subagentAccess ?? 'read-only';
+  }
+
+  get subagentMaxSteps(): number {
+    return this.data.subagentMaxSteps ?? 200;
+  }
+
+  get subagentTimeoutMinutes(): number {
+    return this.data.subagentTimeoutMinutes ?? 10;
+  }
+
+  get subagentMaxConcurrent(): number {
+    return this.data.subagentMaxConcurrent ?? 4;
+  }
+
   get memoryAskFirst(): boolean {
     return this.data.memoryAskFirst ?? false;
   }
 
+  get autoWorktrees(): boolean {
+    return this.data.autoWorktrees ?? false;
+  }
+
+  get autoThreads(): boolean {
+    return this.data.autoThreads ?? false;
+  }
+
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
+  }
+
+  get maxSteps(): number {
+    return this.data.maxSteps ?? 200;
+  }
+
+  get maxImages(): number {
+    return this.data.maxImages ?? DEFAULT_MAX_IMAGES;
+  }
+
+  /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
+  featureFlag(id: FeatureFlagId): boolean {
+    return this.data.featureFlags?.[id] ?? this.flagDefaults?.[id] ?? false;
+  }
+
+  get featureFlags(): FeatureFlags {
+    return Object.fromEntries(
+      FeatureFlagId.options.map(id => [id, this.featureFlag(id)]),
+    ) as FeatureFlags;
   }
 
   get turnHistoryBytes(): number {
@@ -380,10 +466,25 @@ export class SettingsStore {
       this.data.messageWhileRunning = u.messageWhileRunning;
     if (u.pushSnapshots !== undefined)
       this.data.pushSnapshots = u.pushSnapshots;
+    if (u.subagentAccess !== undefined)
+      this.data.subagentAccess = u.subagentAccess;
+    if (u.subagentMaxSteps !== undefined)
+      this.data.subagentMaxSteps = u.subagentMaxSteps;
+    if (u.subagentTimeoutMinutes !== undefined)
+      this.data.subagentTimeoutMinutes = u.subagentTimeoutMinutes;
+    if (u.subagentMaxConcurrent !== undefined)
+      this.data.subagentMaxConcurrent = u.subagentMaxConcurrent;
     if (u.memoryAskFirst !== undefined)
       this.data.memoryAskFirst = u.memoryAskFirst;
+    if (u.autoWorktrees !== undefined)
+      this.data.autoWorktrees = u.autoWorktrees;
+    if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
+    if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
+    if (u.maxImages !== undefined) this.data.maxImages = u.maxImages;
+    if (u.featureFlags)
+      this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
 
     if (
       u.daytonaApiKey !== undefined ||
@@ -567,6 +668,7 @@ export class SettingsStore {
           adapter: credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
+          price: input.price,
         });
 
         config.credentialId = credential.id;
@@ -587,6 +689,56 @@ export class SettingsStore {
     this.refresh();
     const model = this.data.models.find(m => m.id === id);
     if (!model) throw new Error('Model not found.');
+
+    if (
+      u.name !== undefined ||
+      u.modelId !== undefined ||
+      u.contextWindow !== undefined ||
+      u.reasoning !== undefined ||
+      u.price !== undefined
+    ) {
+      if (model.source !== 'custom')
+        throw new Error(
+          `${model.name} comes from the catalog; only custom models can be edited.`,
+        );
+      const name = (u.name ?? model.name).trim();
+      const modelId = (u.modelId ?? model.modelId).trim();
+      if (!name || !modelId)
+        throw new Error('A custom model needs a name and a model ID.');
+      const next = configFromCustom(model.id, {
+        name,
+        modelId,
+        adapter: model.adapter,
+        contextWindow: Math.floor(u.contextWindow ?? model.contextWindow),
+        reasoning:
+          u.reasoning ??
+          (model.reasoning?.via === 'toggle'
+            ? 'toggle'
+            : (model.reasoning?.levels ?? [])),
+      });
+
+      model.name = next.name;
+      model.modelId = next.modelId;
+      model.reasoning = next.reasoning;
+      if (u.price === null) delete model.price;
+      else if (u.price) model.price = u.price;
+      if (!model.effort || !next.reasoning?.levels.includes(model.effort))
+        model.effort = next.effort;
+
+      if (next.contextWindow !== model.contextWindow) {
+        // Keep the user's cap while it still lowers the window; otherwise start from the default a new model gets.
+        const keep =
+          model.contextLimit !== undefined &&
+          model.contextLimit < next.contextWindow;
+
+        model.contextWindow = next.contextWindow;
+
+        if (!keep) {
+          if (next.contextLimit === undefined) delete model.contextLimit;
+          else model.contextLimit = next.contextLimit;
+        }
+      }
+    }
 
     if (u.effort !== undefined) {
       if (!model.reasoning?.levels.includes(u.effort))
@@ -722,6 +874,7 @@ export class SettingsStore {
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,
+        price: config.source === 'custom' ? (config.price ?? null) : null,
         keySource: !found
           ? 'missing'
           : found.source === 'env'
@@ -739,11 +892,20 @@ export class SettingsStore {
       defaultModelId: this.data.defaultModelId,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
+      subagentAccess: this.subagentAccess,
+      subagentMaxSteps: this.subagentMaxSteps,
+      subagentTimeoutMinutes: this.subagentTimeoutMinutes,
+      subagentMaxConcurrent: this.subagentMaxConcurrent,
       observerModelId: this.observerModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
+      autoWorktrees: this.autoWorktrees,
+      autoThreads: this.autoThreads,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
+      maxSteps: this.maxSteps,
+      maxImages: this.maxImages,
+      featureFlags: this.featureFlags,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
@@ -962,10 +1124,10 @@ export class SettingsStore {
 
   private save(): void {
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
-    writeFileAtomic(this.authFile, JSON.stringify(this.auth, null, 2));
-    this.authVersion = fileVersion(this.authFile);
-    writeFileAtomic(this.file, JSON.stringify(this.data, null, 2));
-    this.version = fileVersion(this.file);
+    this.docs.write(AUTH, JSON.stringify(this.auth, null, 2));
+    this.authVersion = this.docs.version(AUTH);
+    this.docs.write(SETTINGS, JSON.stringify(this.data, null, 2));
+    this.version = this.docs.version(SETTINGS);
   }
 
   private encrypt(value: string): string | undefined {
@@ -983,25 +1145,4 @@ export class SettingsStore {
       return undefined;
     }
   }
-}
-
-/** A file's text, or undefined when there's none to read. */
-function readIfThere(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-/** Moves a file that won't parse beside itself, so the next save can't overwrite what it held. */
-function setAside(path: string, err: unknown): void {
-  const aside = `${path}.corrupt-${Date.now()}`;
-  console.error(
-    `${path} couldn't be read (${(err as Error).message}); moved it to ${aside}.`,
-  );
-
-  try {
-    renameSync(path, aside);
-  } catch {}
 }

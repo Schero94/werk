@@ -1,0 +1,525 @@
+import {randomUUID} from 'node:crypto';
+
+import type {CoreEvent, PermissionRule} from '@n8n-loop/protocol';
+import {
+  type Bot,
+  type BotInput,
+  type BotRoutine,
+  type BotsView,
+  MAX_BOT_RULES,
+  randomBotFace,
+  stripHandoff,
+} from '@n8n-loop/protocol/host-api/bots';
+import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
+
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStore} from '../data/storage';
+import type {OutgoingMessage} from '../threads/message-queue';
+import {
+  botRequests,
+  currentRequests,
+  handoffReply,
+  taskAsker,
+  taskReply,
+} from './bot-handoff';
+
+/** How often the scheduler looks for routines that are due. */
+const TICK_MS = 30_000;
+
+interface BotsFile {
+  bots: StoredBot[];
+}
+
+/** A bot as kept; clients see all of it. */
+export type StoredBot = Bot;
+
+/** What the bots need from the rest of the host. */
+export interface BotsDeps {
+  /** Where `bots.json` is kept: the data folder's files, or a database. */
+  documents: DocumentStore;
+  /** Makes the bot's place (a project on a folder of its own) and its conversation; returns their ids. */
+  makePlace(bot: {id: string; name: string; input: BotInput}): {
+    projectId: string;
+    threadId: string;
+    /** The icon its place got, picked for it when the input had none. */
+    icon?: Bot['icon'];
+    /** The model its conversation started on, picked for it when the input had none. */
+    model?: string;
+  };
+  /** Brings the place and conversation in line with the bot: name, icon, apps and what it may do. */
+  syncPlace(bot: StoredBot): void;
+  /** Deletes the place, its folder and its conversation. */
+  removePlace(bot: StoredBot): void;
+  /** Whether the conversation has a turn running or waiting on the user. */
+  busy(threadId: string): boolean;
+  /** Starts a turn in the conversation. Throws, saying why, when it can't. */
+  send(threadId: string, message: OutgoingMessage): void;
+  /** Sends the message as the conversation's next turn: at once when it's idle, after the current turn when not. */
+  post(threadId: string, message: OutgoingMessage): void;
+  /** The conversation's history. */
+  events(threadId: string): readonly CoreEvent[];
+  /** Messages waiting to go into a conversation once its current turn ends. */
+  queued?(threadId: string): readonly OutgoingMessage[];
+  /** A thread's title, and the thread that started it, if one did. */
+  thread(threadId: string): {title: string; startedBy?: string} | undefined;
+  /** Tells clients the bots changed. */
+  changed(): void;
+  /** A few words on what a message asks for ("Checking Friday's work"), for the line under the bot while it works. */
+  describeWork?(
+    message: string,
+    signal: AbortSignal,
+    bot: StoredBot,
+  ): Promise<string | null>;
+  now?(): number;
+}
+
+/**
+ * Bots, in the `bots.json` document. A bot is a name, a job and one ongoing conversation in a place of its own; its
+ * routines post into that conversation on their schedules, so what it did on its own reads in line with what it was
+ * asked. Read afresh on every call, so two copies of the app on one folder agree.
+ */
+export class Bots {
+  private readonly doc: JsonDoc<Partial<BotsFile>>;
+  private timer: NodeJS.Timeout | undefined;
+  private first: NodeJS.Timeout | undefined;
+  private ticking = false;
+  /** What each working bot is doing, by bot id; kept in memory only, as it lasts one turn. */
+  private readonly status = new Map<string, string>();
+  /** The status being written for each working bot's turn, to drop when the turn ends first. */
+  private readonly describing = new Map<string, AbortController>();
+  /** The messages each working bot's turn is about: the one that started it and those sent while it works. */
+  private readonly asked = new Map<string, string[]>();
+  /** Each bot's latest line, by conversation, read once from its history and dropped when a message comes or goes. */
+  private readonly lastLines = new Map<string, string | null>();
+
+  constructor(private readonly deps: BotsDeps) {
+    this.doc = new JsonDoc<Partial<BotsFile>>(
+      deps.documents,
+      'bots.json',
+      {},
+      {onError: err => deps.documents.setAside('bots.json', String(err))},
+    );
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private read(): BotsFile {
+    const data = this.doc.read();
+    const file = {bots: Array.isArray(data.bots) ? data.bots : []};
+
+    // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
+    if (file.bots.some(b => !b.face)) {
+      for (const bot of file.bots) {
+        bot.face ??= randomBotFace(file.bots.map(b => b.face));
+      }
+
+      this.doc.write(file, 2);
+    }
+
+    return file;
+  }
+
+  private update<T>(change: (data: BotsFile) => T): T {
+    const data = this.read();
+    const result = change(data);
+    this.doc.write(data, 2);
+
+    return result;
+  }
+
+  start(): void {
+    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer.unref();
+    this.first = setTimeout(() => this.tick(), 5_000);
+    this.first.unref();
+  }
+
+  stop(): void {
+    clearInterval(this.timer);
+    clearTimeout(this.first);
+    this.timer = undefined;
+    this.first = undefined;
+  }
+
+  view(): BotsView {
+    const bots = this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt);
+    const last = Object.fromEntries(
+      bots.flatMap(b => {
+        const line = this.lastLine(b.threadId);
+
+        return line ? [[b.id, line] as const] : [];
+      }),
+    );
+
+    const now = this.now();
+    const requests = Object.fromEntries(
+      bots.flatMap(b => {
+        const list = currentRequests(
+          botRequests(b, bots, {
+            events: this.deps.events,
+            ...(this.deps.queued && {queued: this.deps.queued}),
+            status: id => this.status.get(id),
+          }),
+          now,
+        );
+
+        return list.length > 0 ? [[b.id, list] as const] : [];
+      }),
+    );
+
+    return {
+      bots,
+      ...(this.status.size > 0 && {status: Object.fromEntries(this.status)}),
+      ...(Object.keys(last).length > 0 && {last}),
+      ...(Object.keys(requests).length > 0 && {requests}),
+    };
+  }
+
+  /** The conversation's latest line: the first of its last answer, else the last message it got. */
+  private lastLine(threadId: string): string | null {
+    const kept = this.lastLines.get(threadId);
+    if (kept !== undefined) return kept;
+    const events = this.deps.events(threadId);
+    const asked = events.findLast(
+      e => e.type === 'turn.started' || e.type === 'turn.steered',
+    );
+
+    const line =
+      answerSummary(runDigest(events).answer) ??
+      (asked && 'text' in asked
+        ? answerSummary(stripHandoff(asked.text))
+        : null);
+
+    this.lastLines.set(threadId, line);
+
+    return line;
+  }
+
+  /**
+   * Follows bots' conversations to say what each is doing: a turn starting gets a few words written for it, shown under
+   * the bot's name until the turn ends.
+   */
+  onThreadEvent(threadId: string, event: CoreEvent): void {
+    // A card coming or going moves a request between working and needing the user, in the asking bot's list.
+    if (
+      event.type === 'approval.request' ||
+      event.type === 'approval.resolved'
+    ) {
+      if (this.ofThread(threadId)) this.deps.changed();
+
+      return;
+    }
+
+    if (
+      event.type !== 'turn.started' &&
+      event.type !== 'turn.steered' &&
+      event.type !== 'turn.finished'
+    )
+      return;
+    const bot = this.ofThread(threadId);
+    if (!bot) return;
+
+    // A message in or an answer out changes the line the bot's row shows.
+    this.lastLines.delete(threadId);
+    this.describing.get(bot.id)?.abort();
+    this.describing.delete(bot.id);
+
+    // A message sent while the bot works joins its turn: the line is written again for everything the turn is now
+    // about, and the old one stays up until the new one comes.
+    if (event.type === 'turn.steered') {
+      const asked = [
+        ...(this.asked.get(bot.id) ?? []),
+        stripHandoff(event.text),
+      ];
+
+      this.asked.set(bot.id, asked);
+      this.deps.changed();
+      this.describe(bot, asked);
+
+      return;
+    }
+
+    this.status.delete(bot.id);
+    this.asked.delete(bot.id);
+    this.deps.changed();
+
+    if (event.type === 'turn.finished' || !this.deps.describeWork) return;
+
+    const asked = [stripHandoff(event.text)];
+    this.asked.set(bot.id, asked);
+    this.describe(bot, asked);
+  }
+
+  /** What the bot of this conversation is doing, as its status line says, while it works. */
+  statusOf(threadId: string): string | undefined {
+    const bot = this.ofThread(threadId);
+
+    return bot && this.status.get(bot.id);
+  }
+
+  /** Writes the line under a working bot for the messages its turn is about. */
+  private describe(bot: StoredBot, asked: readonly string[]): void {
+    if (!this.deps.describeWork) return;
+    const botId = bot.id;
+    const abort = new AbortController();
+    this.describing.set(botId, abort);
+    const message =
+      asked.length === 1
+        ? asked[0]!
+        : asked.map((m, i) => `Message ${i + 1}: ${m}`).join('\n\n');
+
+    this.deps
+      .describeWork(message, abort.signal, bot)
+      .then(text => {
+        if (abort.signal.aborted || !text) return;
+        this.status.set(botId, text);
+        this.deps.changed();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.describing.get(botId) === abort) this.describing.delete(botId);
+      });
+  }
+
+  /** The bot whose conversation this is, if any. */
+  ofThread(threadId: string): StoredBot | undefined {
+    return this.read().bots.find(b => b.threadId === threadId);
+  }
+
+  all(): readonly StoredBot[] {
+    return this.read().bots;
+  }
+
+  /**
+   * Sends a message the user didn't type into a bot's conversation, e.g. another bot's request or answer; it waits for
+   * the turn running there, if any, and shows as unread.
+   */
+  deliver(threadId: string, message: OutgoingMessage): void {
+    this.deps.post(threadId, message);
+    this.deps.changed();
+  }
+
+  /**
+   * A turn ended in some conversation: if it was a bot doing work another bot handed it, or a thread doing work a bot
+   * handed it, the answer goes back to the bot that asked.
+   */
+  onTurnFinished(threadId: string): void {
+    const bots = this.read().bots;
+    const me = bots.find(b => b.threadId === threadId);
+    const reply = me
+      ? handoffReply(me, this.deps.events(threadId), bots)
+      : this.taskAnswer(threadId, bots);
+
+    if (!reply) return;
+
+    try {
+      this.deliver(reply.threadId, reply.message);
+    } catch (err) {
+      console.error(
+        `[bots] the answer from ${me?.name ?? `thread ${threadId}`} couldn't be sent back:`,
+        err,
+      );
+    }
+  }
+
+  /** The answer of a thread a bot started, or sent a message to, for that bot. */
+  private taskAnswer(threadId: string, bots: readonly StoredBot[]) {
+    const task = this.deps.thread(threadId);
+    if (!task) return null;
+    const events = this.deps.events(threadId);
+    const asker = taskAsker(events);
+    const bot = asker && bots.find(b => b.id === asker);
+    if (!bot) return null;
+
+    return taskReply({id: threadId, title: task.title}, events, bot);
+  }
+
+  /** The bot that lives in this project, if any. */
+  ofProject(projectId: string): StoredBot | undefined {
+    return this.read().bots.find(b => b.projectId === projectId);
+  }
+
+  save(id: string | null, input: BotInput): Bot {
+    const now = this.now();
+    const old = id ? this.read().bots.find(b => b.id === id) : undefined;
+    if (id && !old) throw new Error('Bot not found.');
+    const botId = old?.id ?? randomUUID();
+    // A new bot's place is made before it's saved, so a bot on file always has one.
+    const place =
+      old ?? this.deps.makePlace({id: botId, name: input.name, input});
+
+    const routines: BotRoutine[] = input.routines.map(r => {
+      const had = r.id ? old?.routines.find(x => x.id === r.id) : undefined;
+      const sameSchedule =
+        had && JSON.stringify(had.schedule) === JSON.stringify(r.schedule);
+
+      return {
+        id: had?.id ?? randomUUID(),
+        prompt: r.prompt,
+        schedule: r.schedule,
+        enabled: r.enabled,
+        nextRunAt: r.enabled
+          ? sameSchedule && had.enabled && had.nextRunAt !== null
+            ? had.nextRunAt
+            : nextRunAt(r.schedule, now)
+          : null,
+        lastRunAt: had?.lastRunAt ?? null,
+      };
+    });
+
+    const {
+      icon,
+      face: chosenFace,
+      shape: chosenShape,
+      routines: _,
+      model: __,
+      ...rest
+    } = input;
+
+    const face =
+      chosenFace ??
+      old?.face ??
+      randomBotFace(this.read().bots.map(b => b.face));
+
+    const shape = chosenShape ?? old?.shape;
+
+    // An edit without one keeps its model; a new bot records the one its conversation started on.
+    const model = input.model ?? place.model;
+    const bot: StoredBot = {
+      ...rest,
+      ...((icon ?? place.icon) && {icon: icon ?? place.icon}),
+      face,
+      ...(shape && {shape}),
+      ...(model && {model}),
+      id: botId,
+      projectId: place.projectId,
+      threadId: place.threadId,
+      routines,
+      createdAt: old?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    this.update(data => {
+      data.bots = old
+        ? data.bots.map(b => (b.id === old.id ? bot : b))
+        : [...data.bots, bot];
+    });
+
+    if (old) this.deps.syncPlace(bot);
+    this.deps.changed();
+
+    return bot;
+  }
+
+  /** Adds standing answers given on one of the bot's approval cards to its own rules, newest first. */
+  remember(botId: string, rules: readonly PermissionRule[]): void {
+    if (!rules.length) return;
+    const key = (r: PermissionRule) => JSON.stringify(r.match);
+    this.update(data => {
+      const bot = data.bots.find(b => b.id === botId);
+      if (!bot) return;
+      const fresh = new Set(rules.map(key));
+      bot.rules = [
+        ...rules,
+        ...(bot.rules ?? []).filter(r => !fresh.has(key(r))),
+      ].slice(0, MAX_BOT_RULES);
+
+      bot.updatedAt = this.now();
+    });
+
+    this.deps.changed();
+  }
+
+  delete(id: string): void {
+    const bot = this.read().bots.find(b => b.id === id);
+    if (!bot) return;
+    this.update(data => {
+      data.bots = data.bots.filter(b => b.id !== id);
+    });
+
+    this.deps.removePlace(bot);
+    this.deps.changed();
+  }
+
+  /** Sends a routine now, whatever its schedule. */
+  runRoutine(botId: string, routineId: string): void {
+    const bot = this.read().bots.find(b => b.id === botId);
+    const routine = bot?.routines.find(r => r.id === routineId);
+    if (!bot || !routine) throw new Error('Routine not found.');
+    if (this.deps.busy(bot.threadId))
+      throw new Error(`${bot.name} is busy. Try again when it's done.`);
+    this.deps.send(bot.threadId, routineMessage(routine));
+    this.update(data => {
+      const r = data.bots
+        .find(b => b.id === botId)
+        ?.routines.find(x => x.id === routineId);
+
+      if (r) r.lastRunAt = this.now();
+    });
+
+    this.deps.changed();
+  }
+
+  /**
+   * Sends every routine that's due. One whose bot is busy waits for a later tick rather than being skipped, so a long
+   * conversation doesn't lose the morning brief; one due while the app was closed runs once when it opens.
+   */
+  tick(): void {
+    if (this.ticking) return;
+    this.ticking = true;
+
+    try {
+      const now = this.now();
+      let sent = false;
+
+      for (const bot of this.read().bots)
+        for (const routine of bot.routines) {
+          if (
+            !routine.enabled ||
+            routine.nextRunAt === null ||
+            routine.nextRunAt > now ||
+            this.deps.busy(bot.threadId)
+          )
+            continue;
+
+          // Claimed before it's sent, so another copy of the app reading the file next sees it isn't due any more.
+          const claimed = this.update(data => {
+            const r = data.bots
+              .find(b => b.id === bot.id)
+              ?.routines.find(x => x.id === routine.id);
+
+            if (!r?.enabled || r.nextRunAt === null || r.nextRunAt > now)
+              return false;
+            r.nextRunAt = nextRunAt(r.schedule, now);
+            r.lastRunAt = now;
+
+            return true;
+          });
+
+          if (!claimed) continue;
+
+          try {
+            this.deps.send(bot.threadId, routineMessage(routine));
+            sent = true;
+          } catch (err) {
+            console.error(`[bots] ${bot.name}'s routine failed to run:`, err);
+          }
+        }
+
+      if (sent) this.deps.changed();
+    } finally {
+      this.ticking = false;
+    }
+  }
+}
+
+function routineMessage(routine: BotRoutine): OutgoingMessage {
+  return {
+    text: routine.prompt,
+    attachments: [],
+    intent: {kind: 'routine', routineId: routine.id},
+  };
+}

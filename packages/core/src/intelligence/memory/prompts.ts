@@ -171,7 +171,11 @@ export function observerPrompt(
  */
 export function reflectorPrompt(
   memory: Memory,
-  {share, older}: {share?: number; older?: boolean} = {},
+  {
+    share,
+    older,
+    earlier,
+  }: {share?: number; older?: boolean; earlier?: boolean} = {},
 ): string {
   const length =
     share === undefined
@@ -185,8 +189,13 @@ export function reflectorPrompt(
       `## Suggested Response\n\n${memory.suggestedResponse}`,
     '---',
     `## Your Task\n\nRewrite these observations as your reflection, ${length} but without losing any specifics, in the format in your instructions.`,
-    older &&
-      'These are the oldest observations: the most recent ones are kept as they are and follow your reflection, so end where these end.',
+    // Without a floor, Haiku cuts parts to half the asked size and the facts go with them.
+    share !== undefined &&
+      `Keep it to at least ${Math.round(share * 100)}% of the current length: a shorter reflection has lost specifics. Shorten by merging and rewording, not by leaving things out.`,
+    earlier
+      ? `These are a stretch from the middle of the log: older observations, already condensed, come before your reflection${older ? ', and the more recent ones follow it as they are' : ''}, so start where these start and end where these end.`
+      : older &&
+          'These are the oldest observations: the most recent ones are kept as they are and follow your reflection, so end where these end.',
   );
 }
 

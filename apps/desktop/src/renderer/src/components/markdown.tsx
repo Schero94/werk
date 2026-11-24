@@ -1,12 +1,27 @@
-import {Children, createElement, type JSX, memo, type ReactNode} from 'react';
-import ReactMarkdown, {type Components, type ExtraProps} from 'react-markdown';
+import {
+  Children,
+  createElement,
+  type JSX,
+  memo,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import ReactMarkdown, {
+  type Components,
+  defaultUrlTransform,
+  type ExtraProps,
+} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {kindOf, targetId} from '@/features/mentions/mention';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {CodeBlock, languageFor} from './code-block';
+import {CodeBlock} from './code-block';
+import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
-import {FileLink, hrefPath, looksLikePath} from './file-link';
+import {FileLink} from './file-link';
+import {hrefPath, looksLikePath} from './file-paths';
 import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 
@@ -41,6 +56,12 @@ interface HastNode {
 const textLength = (node: HastNode): number =>
   (node.value?.length ?? 0) +
   (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
+
+const textOf = (node: HastNode): string =>
+  (node.value ?? '') + (node.children ?? []).map(textOf).join('');
+
+/** A bold phrase that ends like a title or label ("For engineers:", "Split Settings."), not mid-sentence. */
+const LEAD_END = /[.:!?)。：！？]\s*$/;
 
 /** A list with a point over this many characters (about 1.5 lines) is a list of findings, not a short list. */
 const LONG_POINT = 100;
@@ -124,7 +145,8 @@ function renderCode(
   const block = text.replace(/\n$/, '');
 
   return (
-    <div className={cn('group/code relative', BLOCK)}>
+    // Its language, for a quote of code in it (features/comments).
+    <div className={cn('group/code relative', BLOCK)} data-lang={tag}>
       <CodeBlock
         code={block}
         language={highlight ? languageFor(tag) : undefined}
@@ -138,10 +160,38 @@ function renderCode(
   );
 }
 
+const LINK =
+  'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current';
+
+/** react-markdown drops links of schemes it doesn't know; a thread's `loop://thread/<id>` is kept, so it can be opened. */
+const urlTransform = (url: string) =>
+  kindOf(url) === 'thread' ? url : defaultUrlTransform(url);
+
 const components: Components = {
   // Opening in a new window routes the link through the main process, which hands it to the system browser.
   // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
+  // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
   a: ({node: _node, className, ...props}) => {
+    const thread =
+      props.href && kindOf(props.href) === 'thread'
+        ? targetId(props.href)
+        : undefined;
+
+    if (thread) {
+      return (
+        <a
+          className={cn(LINK, 'cursor-pointer', className)}
+          href={props.href}
+          onClick={e => {
+            e.preventDefault();
+            void host.openThread(thread);
+          }}
+        >
+          {props.children}
+        </a>
+      );
+    }
+
     const path = hrefPath(props.href);
 
     if (path) {
@@ -158,10 +208,7 @@ const components: Components = {
 
     return (
       <a
-        className={cn(
-          'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current',
-          className,
-        )}
+        className={cn(LINK, className)}
         {...props}
         target="_blank"
         rel="noreferrer"
@@ -178,10 +225,18 @@ const components: Components = {
     'list-disc [li>&]:list-[circle] [&.contains-task-list]:list-none',
   ),
   ol: list('ol', 'list-decimal'),
-  // In a roomy list (see `list`), a point opening with a bold phrase gets it as a line of its own.
+  // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
   li: ({node, className, ...props}) => {
     const first = node?.children.find(c => c.type !== 'text' || c.value.trim());
-    const lead = first?.type === 'element' && first.tagName === 'strong';
+    // Only a lead that ends its own thought: one that runs on ("**Add a button**, and…") stays inline, else the
+    // sentence is split across lines and its rest reads as a stray fragment.
+    // A title the author put on its own line ("**Missing auth check**\nThe route…") is one too.
+    const after = first && node?.children[node.children.indexOf(first) + 1];
+    const lead =
+      first?.type === 'element' &&
+      first.tagName === 'strong' &&
+      (LEAD_END.test(textOf(first)) ||
+        (after?.type === 'text' && after.value.startsWith('\n')));
 
     return (
       <li
@@ -230,25 +285,65 @@ const plainComponents: Components = {
 
 const plugins = [remarkGfm, remarkFileLinks];
 
+/** How many parsed blocks are kept, so going back to a thread doesn't parse its replies again. */
+const CACHED_BLOCKS = 3000;
+const parsed = new Map<string, ReactElement>();
+
+/**
+ * A block's elements, parsed once. react-markdown's `Markdown` is a plain function of its text (no hooks), and the
+ * elements it returns can be rendered again anywhere, so they're kept by text, least recently used dropped first.
+ */
+function parsedBlock(text: string): ReactElement {
+  const hit = parsed.get(text);
+
+  if (hit) {
+    parsed.delete(text);
+    parsed.set(text, hit);
+
+    return hit;
+  }
+
+  const element = ReactMarkdown({
+    children: text,
+    remarkPlugins: plugins,
+    components,
+    urlTransform,
+  });
+
+  parsed.set(text, element);
+  if (parsed.size > CACHED_BLOCKS)
+    parsed.delete(parsed.keys().next().value as string);
+
+  return element;
+}
+
 /** One top-level block; unchanged blocks skip parsing and highlighting while the reply streams. */
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   plainCode,
   skipHtml,
+  live,
 }: {
   text: string;
   plainCode?: boolean;
   skipHtml?: boolean;
+  /** Still being streamed: it changes every token, so it isn't worth keeping. */
+  live?: boolean;
 }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={plugins}
-      components={plainCode ? plainComponents : components}
-      skipHtml={skipHtml}
-    >
-      {text}
-    </ReactMarkdown>
-  );
+  // Kept blocks show raw HTML as text; a comment that skips it is parsed on its own.
+  if (plainCode || live || skipHtml)
+    return (
+      <ReactMarkdown
+        remarkPlugins={plugins}
+        components={plainCode ? plainComponents : components}
+        urlTransform={urlTransform}
+        skipHtml={skipHtml}
+      >
+        {text}
+      </ReactMarkdown>
+    );
+
+  return parsedBlock(text);
 });
 
 /**
@@ -277,6 +372,7 @@ export const Markdown = memo(function Markdown({
           text={block}
           plainCode={plainLast && i === last}
           skipHtml={skipHtml}
+          live={streaming && i === last}
         />
       ))}
     </div>

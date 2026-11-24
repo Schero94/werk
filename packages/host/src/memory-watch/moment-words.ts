@@ -1,12 +1,10 @@
-import {mkdirSync} from 'node:fs';
-import {join} from 'node:path';
-
 import {callsSubject, searchWords} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
-import {writeFileAtomic} from '../stores/durable-file';
-import {readJsonFile} from '../stores/json-file';
+import {documentStorage} from '../data/file-documents';
+import {JsonDoc} from '../data/json-doc';
+import type {DocumentStorage} from '../data/storage';
 
 /**
  * How many threads each word turned up in, in the user's messages (`turn`) and in what the agent's commands did
@@ -48,23 +46,24 @@ const empty = (): State => ({
 });
 
 export class MomentWordStats {
-  private readonly file: string;
+  private readonly doc: JsonDoc<State>;
   private state: State;
   /** Words seen in each open thread so far, by kind, so a thread counts once per word. */
   private readonly open = new Map<string, Record<MomentKind, Set<string>>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(dataDir: string) {
-    const dir = join(dataDir, 'memory');
-    mkdirSync(dir, {recursive: true});
-    this.file = join(dir, 'moment-words.json');
-    this.state = this.load();
-  }
+  constructor(
+    /** The data folder, or the storage to keep the counts in. */
+    where: string | DocumentStorage,
+  ) {
+    this.doc = new JsonDoc<State>(
+      documentStorage(where).documents,
+      'memory/moment-words.json',
+      empty,
+      {parse: raw => State.parse(raw)},
+    );
 
-  private load(): State {
-    return readJsonFile<State>(this.file, empty, {
-      parse: raw => State.parse(raw),
-    });
+    this.state = this.doc.read();
   }
 
   /** Counts the words of a thread's event: the user's own messages, and the commands the agent ran. */
@@ -140,7 +139,7 @@ export class MomentWordStats {
     }
 
     try {
-      writeFileAtomic(this.file, JSON.stringify(this.state));
+      this.doc.write(this.state);
     } catch (error) {
       console.warn('[memory-watch] moment words not saved:', error);
     }

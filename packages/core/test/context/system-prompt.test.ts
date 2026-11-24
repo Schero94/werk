@@ -32,7 +32,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     [
       {slot: 'app', title: "n8n Loop's own setup", body: 'app'},
       {slot: 'mcp', title: 'MCP servers', context: '- fx: connected'},
-      {slot: 'automation', title: 'Automation runs', body: 'runs'},
+      {slot: 'bot', title: 'Bots', body: 'bots'},
       {
         slot: 'skills',
         title: 'Skills',
@@ -53,7 +53,7 @@ test('the system prompt holds fixed guidance in a fixed order, and nothing about
     '# Context',
     '# Tool catalog',
     '# Skills',
-    '# Automation runs',
+    '# Bots',
     "# n8n Loop's own setup",
   ]);
 

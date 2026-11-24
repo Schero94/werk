@@ -11,8 +11,8 @@ export interface ProposalCardProps<P extends AppProposal = AppProposal> {
   live?: boolean;
   /** The tool call applying it: still running, or how it went. */
   result?: {status: 'running' | 'ok' | 'error'; summary?: string};
-  /** Approves (with `revised` when the user changed the proposal) or declines it. */
-  onAnswer: (approved: boolean, revised?: P) => Promise<void>;
+  /** Approves (with `revised` when the user changed the proposal) or declines it, with a note for the agent. */
+  onAnswer: (approved: boolean, revised?: P, note?: string) => Promise<void>;
 }
 
 /**

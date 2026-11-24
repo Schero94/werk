@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -7,15 +8,35 @@ import {test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../src/app-context.ts';
+import {GitLocks} from '../src/git/git-locks.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {threadStarterHost} from '../src/threads/thread-starter.ts';
 
-function setup() {
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
+
+function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));
   const store = new WorkspaceStore(null, dir);
+  // App's folder is a git checkout on main, with one commit.
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'a-')));
+  git(repo, 'init', '-q', '-b', 'main');
+  writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+  git(repo, 'add', '.');
+  git(
+    repo,
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  );
+
   const app = store.createProject({
     name: 'App',
-    sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'a-'))}],
+    sources: [{kind: 'folder', path: repo}],
   });
 
   // App is a git checkout; Docs is a plain folder.
@@ -34,21 +55,63 @@ function setup() {
     sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'd-'))}],
   });
 
-  const parent = store.createThread(app.id, 'Plan the release', 'model-1');
+  // A bot lives in a place of its own, with its one conversation; another bot, Scout, in another.
+  const place = (name: string) =>
+    store.createProject({
+      name,
+      sources: [{kind: 'folder', path: mkdtempSync(path.join(tmpdir(), 'b-'))}],
+    });
+
+  const miraPlace = place('Mira');
+  const scoutPlace = place('Scout');
+  const mira = {
+    id: 'bot-mira',
+    name: 'Mira',
+    projectId: miraPlace.id,
+    threadId: store.createThread(miraPlace.id, 'Mira', 'model-1').id,
+  };
+
+  const scout = {
+    id: 'bot-scout',
+    name: 'Scout',
+    projectId: scoutPlace.id,
+    threadId: store.createThread(scoutPlace.id, 'Scout', 'model-1').id,
+  };
+
+  const bots = [mira, scout];
+  const parent = opts.asBot
+    ? store.thread(mira.threadId)!
+    : store.createThread(app.id, 'Plan the release', 'model-1');
+
   const started: {threadId: string; text: string}[] = [];
+  const queued: {threadId: string; text: string; intent?: unknown}[] = [];
   const events = new Map<string, CoreEvent[]>();
 
   const ctx = {
     store,
-    env: {},
+    env: {dataDir: path.join(dir, 'data')},
+    gitLocks: new GitLocks(),
     settings: {modelFor: (id?: string) => ({id: id ?? 'default'})},
     placements: () => ['local'],
     runtime: () => ({}),
     gitQueue: {holds: () => false},
-    queue: {add: () => null},
+    queue: {
+      add: (threadId: string, m: {text: string; intent?: unknown}) => {
+        queued.push({threadId, text: m.text, intent: m.intent});
+
+        return null;
+      },
+    },
+    attention: {markUnread: () => false},
+    bots: {
+      ofThread: (id: string) => bots.find(b => b.threadId === id),
+      ofProject: (id: string) => bots.find(b => b.projectId === id),
+    },
     broadcastWorkspace: () => {},
-    startTurn: (threadId: string, m: {text: string}) =>
-      started.push({threadId, text: m.text}),
+    startTurn: (threadId: string, m: {text: string}) => {
+      if (opts.failStart) throw new Error('No key for that model.');
+      started.push({threadId, text: m.text});
+    },
     threads: {
       status: () => 'idle',
       peekEvents: (id: string) => events.get(id) ?? [],
@@ -57,19 +120,26 @@ function setup() {
   } as unknown as AppContext;
 
   return {
+    repo,
     store,
     app,
     docs,
     parent,
     started,
+    queued,
     events,
+    scout,
     host: threadStarterHost(ctx, parent.id),
   };
 }
 
-test('a new thread runs where this one does by default, and can go to any project; checkouts go by their default branch', () => {
+test('a new thread runs where this one does by default, and can go to any project; checkouts go by their default branch', async () => {
   const {host, app, docs} = setup();
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft the notes.'});
+  const plan = await host.plan({
+    title: 'Write notes',
+    prompt: 'Draft the notes.',
+  });
+
   assert.equal(plan.projectId, app.id);
   assert.equal(plan.worktreeId, null);
   assert.equal(plan.placement, 'local');
@@ -78,18 +148,22 @@ test('a new thread runs where this one does by default, and can go to any projec
     ['App/main', 'Docs/Project folder'],
   );
 
-  const elsewhere = host.plan({title: 't', prompt: 'p', project: 'docs'});
+  const elsewhere = await host.plan({title: 't', prompt: 'p', project: 'docs'});
   assert.equal(elsewhere.projectId, docs.id);
-  assert.throws(
-    () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
     /no project called Nope/,
   );
 });
 
-test('starting a thread makes it with the planned id, links it to its parent and sends the prompt', () => {
+test('starting a thread makes it with the planned id, links it to its parent and sends the prompt', async () => {
   const {host, store, parent, started} = setup();
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft the notes.'});
-  const text = host.start({domain: 'thread', ...plan});
+  const plan = await host.plan({
+    title: 'Write notes',
+    prompt: 'Draft the notes.',
+  });
+
+  const text = await host.start({domain: 'thread', ...plan});
 
   const child = store.thread(plan.threadId);
   assert.ok(child);
@@ -101,27 +175,89 @@ test('starting a thread makes it with the planned id, links it to its parent and
   ]);
 
   assert.match(text, /Started the thread "Write notes"/);
-  assert.throws(
-    () => host.start({domain: 'thread', ...plan}),
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan}),
     /already been started/,
   );
 });
 
-test('a place that is not offered is refused', () => {
+test('a place that is not offered is refused', async () => {
   const {host} = setup();
-  const plan = host.plan({title: 't', prompt: 'p'});
-  assert.throws(
-    () => host.start({domain: 'thread', ...plan, worktreeId: 'gone'}),
+  const plan = await host.plan({title: 't', prompt: 'p'});
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan, worktreeId: 'gone'}),
     /isn't there anymore/,
   );
 });
 
-test('check reports only the threads this one started, with what they last wrote', () => {
+test('with a branch, the thread starts in a new worktree cut from the branch this thread is on', async () => {
+  const {host, store, app, repo, started} = setup();
+  git(repo, 'switch', '-q', '-c', 'spike');
+
+  const plan = await host.plan({
+    title: 'Login fix',
+    prompt: 'Fix login.',
+    branch: 'fix/login',
+  });
+
+  assert.deepEqual(plan.newWorktree, {branch: 'fix/login', base: 'spike'});
+  assert.equal(plan.worktreeId, null);
+  // Nothing is made until the user approves.
+  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+
+  const text = await host.start({domain: 'thread', ...plan});
+  const [made] = store.project(app.id)!.worktrees!;
+  assert.ok(made);
+  assert.equal(made.repos[0]!.branch, 'fix/login');
+  assert.ok(existsSync(made.repos[0]!.path));
+  assert.equal(store.thread(plan.threadId)!.worktreeId, made.id);
+  assert.deepEqual(started, [{threadId: plan.threadId, text: 'Fix login.'}]);
+  assert.match(text, /a new worktree on fix\/login, cut from spike/);
+});
+
+test('with a branch, from picks the base; a taken or unknown branch is refused when planned', async () => {
+  const {host, repo} = setup();
+  git(repo, 'branch', 'taken');
+
+  const plan = await host.plan({
+    title: 't',
+    prompt: 'p',
+    branch: 'fix/a',
+    from: 'taken',
+  });
+
+  assert.equal(plan.newWorktree?.base, 'taken');
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', branch: 'taken'}),
+    /a branch called taken already/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({title: 't', prompt: 'p', branch: 'fix/b', from: 'nope'}),
+    /no branch called nope/,
+  );
+});
+
+test('a new worktree goes again when its thread cannot start', async () => {
+  const {host, store, app, repo} = setup({failStart: true});
+  const plan = await host.plan({title: 't', prompt: 'p', branch: 'fix/c'});
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan}),
+    /No key/,
+  );
+
+  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.thread(plan.threadId), undefined);
+  assert.equal(git(repo, 'branch', '--list', 'fix/c'), '');
+});
+
+test('check reports only the threads this one started, with what they last wrote', async () => {
   const {host, store, app, events} = setup();
   assert.equal(host.check(), "This thread hasn't started any threads.");
 
-  const plan = host.plan({title: 'Write notes', prompt: 'Draft.'});
-  host.start({domain: 'thread', ...plan});
+  const plan = await host.plan({title: 'Write notes', prompt: 'Draft.'});
+  await host.start({domain: 'thread', ...plan});
   events.set(plan.threadId, [
     {type: 'turn.started'},
     {type: 'assistant.delta', text: 'Notes are in NOTES.md.'},
@@ -140,4 +276,93 @@ test('check reports only the threads this one started, with what they last wrote
 
   const other = store.createThread(app.id, 'Unrelated');
   assert.throws(() => host.check(other.id), /didn't start a thread/);
+  // Only a bot lists or messages the user's threads.
+  assert.equal(host.list, undefined);
+  assert.equal(host.message, undefined);
+});
+
+test("no thread starts in a bot's place: a bot names one of the user's projects", async () => {
+  const {host, app} = setup({asBot: true});
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p'}),
+    /Name the project to start it in\. Projects: App, Docs\./,
+  );
+
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', project: 'Scout'}),
+    /no project called Scout/,
+  );
+
+  const plan = await host.plan({title: 't', prompt: 'p', project: 'app'});
+  assert.equal(plan.projectId, app.id);
+  assert.deepEqual(
+    plan.places.map(p => p.projectName),
+    ['App', 'Docs'],
+  );
+});
+
+test("a bot lists the user's threads and sends one work, whose answer comes back to it; never a bot's conversation", async () => {
+  const {host, store, app, queued, scout} = setup({asBot: true});
+  const notes = store.createThread(app.id, 'Release notes', 'model-1');
+
+  const listed = host.list!();
+  assert.match(
+    listed,
+    new RegExp(`Release notes \\(id ${notes.id}\\), in App: idle`),
+  );
+
+  assert.doesNotMatch(listed, /Scout|Mira/);
+  assert.match(host.list!('docs'), /no threads in Docs/);
+
+  const text = await host.message!(notes.id, 'Add the June fixes.');
+  assert.match(text, /answer arrives as a new message/);
+  assert.deepEqual(queued, [
+    {
+      threadId: notes.id,
+      text: 'Add the June fixes.',
+      intent: {kind: 'task', fromId: 'bot-mira', fromName: 'Mira'},
+    },
+  ]);
+
+  await assert.rejects(
+    async () => host.message!(scout.threadId, 'hi'),
+    /message_bot/,
+  );
+
+  await assert.rejects(async () => host.message!('nope', 'hi'), /no thread/);
+});
+
+test("a bot's own thread is kept to it; one the user asked for is theirs", async () => {
+  const {host, store, app} = setup({asBot: true});
+  const own = await host.plan({title: 'Scratch', prompt: 'p', project: 'app'});
+  await host.start({domain: 'thread', ...own, private: true});
+  assert.equal(store.thread(own.threadId)!.privateTo, 'bot-mira');
+
+  const asked = await host.plan({title: 'Asked', prompt: 'p', project: 'app'});
+  await host.start({domain: 'thread', ...asked});
+  assert.equal(store.thread(asked.threadId)!.privateTo, undefined);
+
+  // It lists its own; another bot's own threads aren't its business.
+  const scouts = store.createThread(
+    app.id,
+    'Scout scratch',
+    'model-1',
+    undefined,
+    'local',
+    {
+      privateTo: 'bot-scout',
+    },
+  );
+
+  const listed = host.list!();
+  assert.match(listed, /Scratch/);
+  assert.match(listed, /Asked/);
+  assert.doesNotMatch(listed, new RegExp(scouts.id));
+});
+
+test('only a bot keeps a thread to itself', async () => {
+  const {host, store} = setup();
+  const plan = await host.plan({title: 't', prompt: 'p'});
+  await host.start({domain: 'thread', ...plan, private: true});
+  assert.equal(store.thread(plan.threadId)!.privateTo, undefined);
 });

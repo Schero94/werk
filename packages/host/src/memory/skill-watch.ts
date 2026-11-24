@@ -1,6 +1,14 @@
 import type {LearnedSkills} from '@n8n-loop/core';
 import {type CoreEvent, LOAD_SKILL, WRITE_SKILL} from '@n8n-loop/protocol';
 
+/**
+ * The skill's name as listed, from a call's summary (`Loaded skill n8n:create-pr`, `Noted on skill …`): the agent may
+ * have named it without its namespace, and its uses and notes belong under the listed name.
+ */
+function listedName(summary: string): string | undefined {
+  return /^.*\bskill (.+)$/.exec(summary)?.[1]?.trim() || undefined;
+}
+
 /** How much of what the user asked or said is kept with a use. */
 const TASK_CHARS = 2000;
 const STEER_CHARS = 500;
@@ -74,14 +82,15 @@ export class SkillWatch {
         if (!t || !call) break;
         t.calls.delete(event.callId);
         if (!event.ok) break;
+        const name = listedName(event.summary) ?? call.name;
 
-        if (!call.load) t.changed.add(call.name);
-        else if (!t.loaded.has(call.name)) {
+        if (!call.load) t.changed.add(name);
+        else if (!t.loaded.has(name)) {
           const store = this.deps.storeFor(threadId);
           if (store)
             t.loaded.set(
-              call.name,
-              store.version(call.name).catch(() => 0),
+              name,
+              store.version(name).catch(() => 0),
             );
         }
 

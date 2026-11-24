@@ -8,6 +8,7 @@ import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
+import {NotThreadOwner} from '../data/record';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import type {JournalEntry} from '../threads/thread-recovery';
@@ -20,6 +21,7 @@ import {
   ThreadIndex,
   type ThreadPatch,
 } from './workspace/thread-index';
+import type {ThreadLog} from './workspace/thread-log';
 import type {
   History,
   StoredCloud,
@@ -28,7 +30,7 @@ import type {
   ThreadMeta,
   ThreadRunOptions,
 } from './workspace/types';
-import {WorkspaceFile} from './workspace/workspace-file';
+import {WorkspaceRecords} from './workspace/workspace-records';
 
 export type {
   History,
@@ -44,7 +46,7 @@ export type {
  * together in workspace.json, and each thread's own files (ThreadFiles). Its methods are the operations that span them.
  */
 export class WorkspaceStore {
-  readonly file: WorkspaceFile;
+  readonly file: WorkspaceRecords;
   readonly projectRepo: ProjectRepo;
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
@@ -54,15 +56,16 @@ export class WorkspaceStore {
     legacyWorkspace: string | null,
     /** The host's data folder. */
     readonly dataDir: string,
+    /** Where records and conversations are kept; files in the data folder for what's absent. */
+    backends: {records?: WorkspaceRecords; threadLog?: ThreadLog} = {},
   ) {
-    this.file = new WorkspaceFile(dataDir);
+    this.file = backends.records ?? WorkspaceRecords.inFolder(dataDir);
     this.projectRepo = new ProjectRepo(this.file);
     this.threadIndex = new ThreadIndex(this.file);
     this.selection = new SelectionState(this.file);
     this.file.onReload = () => this.selection.check();
 
-    if (this.file.exists) this.file.load();
-    else if (legacyWorkspace) {
+    if (!this.file.exists && legacyWorkspace) {
       this.projectRepo.create({
         name: basename(legacyWorkspace),
         sources: [{kind: 'folder', path: legacyWorkspace}],
@@ -70,7 +73,7 @@ export class WorkspaceStore {
     }
 
     this.selection.check();
-    this.files = new ThreadFiles(join(dataDir, 'threads'));
+    this.files = new ThreadFiles(join(dataDir, 'threads'), backends.threadLog);
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
     this.threadIndex.markInterrupted(id => this.files.interrupted(id));
   }
@@ -212,8 +215,24 @@ export class WorkspaceStore {
     this.threadIndex.setWorktree(threadIds, worktreeId);
   }
 
+  /** Moves a thread to another project, working in its main checkout; callers tell the windows. */
+  setThreadProject(threadId: string, projectId: string): void {
+    this.threadIndex.setProject(threadId, projectId);
+  }
+
   createProject(input: ProjectInput): StoredProject {
     return this.projectRepo.create(input);
+  }
+
+  /** An account project's folder for `remote` that has no place on this host yet. */
+  unboundFolder(
+    remote: string,
+  ): {projectId: string; sourceId: string} | undefined {
+    return this.projectRepo.unboundFolder(remote);
+  }
+
+  bindFolder(projectId: string, sourceId: string, path: string): void {
+    this.projectRepo.bindFolder(projectId, sourceId, path);
   }
 
   updateProject(id: string, input: ProjectInput): boolean {
@@ -263,6 +282,11 @@ export class WorkspaceStore {
 
   updateThread(id: string, patch: ThreadPatch): void {
     this.threadIndex.update(id, patch);
+  }
+
+  /** Applies `patch` to each of the threads, saving once. Returns whether any changed. */
+  updateThreads(ids: readonly string[], patch: ThreadPatch): boolean {
+    return this.threadIndex.updateMany(ids, patch);
   }
 
   /**
@@ -384,6 +408,10 @@ export class WorkspaceStore {
     return this.files.version(id);
   }
 
+  threadSize(id: string): number {
+    return this.files.size(id);
+  }
+
   eventsVersion(id: string): string {
     return this.files.eventsVersion(id);
   }
@@ -391,14 +419,28 @@ export class WorkspaceStore {
   /** Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in, so it can be cleared after. */
   saveThread(id: string, data: ThreadData): void {
     this.file.refresh();
-    if (!this.thread(id)) return;
+    const thread = this.thread(id);
+    if (!thread) return;
+    this.ensureOwner(thread);
     this.files.write(id, data);
   }
 
   /** Saves a running turn's progress, flushed to disk before it returns, when the thread is still listed. */
   appendJournal(id: string, entry: JournalEntry): void {
-    if (!this.thread(id)) return;
+    const thread = this.thread(id);
+    if (!thread) return;
+    this.ensureOwner(thread);
     this.files.appendJournal(id, entry);
+  }
+
+  /**
+   * Only the host that owns a thread writes its conversation, so two computers on one account can't both run it. A
+   * thread from before owners were recorded belongs to whoever has it.
+   */
+  private ensureOwner(thread: ThreadMeta): void {
+    const owner = thread.owner?.hostId;
+    if (owner && owner !== this.file.hostId)
+      throw new NotThreadOwner(thread.id, owner);
   }
 
   clearJournal(id: string): void {

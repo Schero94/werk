@@ -69,7 +69,13 @@ export type Item =
       /** The model and effort this turn switched to, when they differ from the thread's previous stamped turn. */
       switchedTo?: {model: string; effort: string | null};
     }
-  | {kind: 'assistant'; id: string; text: string}
+  | {
+      kind: 'assistant';
+      id: string;
+      text: string;
+      /** A quick reply to a message sent while the agent was busy (`turn.replied`); the agent's next words start anew. */
+      quick?: true;
+    }
   | {
       kind: 'tool';
       id: string;
@@ -85,6 +91,8 @@ export type Item =
       summary?: string;
       /** The model is still writing the call; it hasn't run yet. */
       writing?: boolean;
+      /** The user stopped the turn while the call ran, so it never finished rather than failed. */
+      stopped?: boolean;
       /** The subagent a `spawn_agent` call runs. */
       agent?: AgentInfo;
       /** The command a `run_command` call left running in the background. */
@@ -98,6 +106,8 @@ export type Item =
       /** What was asked, or what was approved when the user changed it. */
       action: PendingAction;
       status: 'pending' | 'approved' | 'rejected';
+      /** Nobody answered it in time in a run nobody watched (a bot's routine), so its call was skipped. */
+      expired?: boolean;
       /** Rules the user can save with the approval so the agent doesn't ask again. */
       suggest?: PermissionRule[];
     }
@@ -138,6 +148,8 @@ export type Item =
       tokensAfter?: number;
       /** When `failed`, why. */
       error?: string;
+      /** When `failed`, whether an automatic retry is scheduled before the next turn. */
+      retrying?: boolean;
       /** When `observing`, a turn too full to go on is waiting for it. */
       forced?: boolean;
     }
@@ -151,6 +163,8 @@ export type Item =
       at?: number;
       /** Long-term memory entries brought up for the agent during the turn, in the order they were. */
       recalled?: RecalledEntry[];
+      /** The user stopped it: it has no closing reply, so its work stays in view rather than folding away. */
+      stopped?: boolean;
     };
 
 /** Answers an approval; `revised` carries the action as the user changed it, for actions that allow it. */
@@ -235,10 +249,75 @@ function appendOutput(output: string, chunk: string): string {
     : next;
 }
 
+/**
+ * While a batch of events is applied, the item list the batch has made so far. Only the batch's own in-between states
+ * hold it, so later events in the batch change it in place rather than copying it again: copying the whole list once
+ * per event made loading a thread of thousands of events quadratic, the bulk of the stall when opening a long one.
+ */
+let batchItems: Item[] | null = null;
+let batching = false;
+
+/** Applies events in order; the item list is copied at most once, however many of them change it. */
+function applyBatch(state: Transcript, events: CoreEvent[]): Transcript {
+  batching = true;
+
+  try {
+    return coalesce(events).reduce(applyEvent, state);
+  } finally {
+    batching = false;
+    batchItems = null;
+  }
+}
+
+/**
+ * The ids of one item list's tool calls, so checking whether a call is already shown doesn't scan the whole list: it
+ * did for every call that started, which was most of the time spent loading a long thread. Kept for the last list
+ * asked about, and carried over to copies of it and to calls added to it; any other list builds its own when asked.
+ */
+let toolIds: {items: Item[]; ids: Set<string>} | null = null;
+
+/** Whether `items` has a tool call with this id. */
+function hasTool(items: Item[], id: string): boolean {
+  if (toolIds?.items !== items) {
+    const ids = new Set<string>();
+    for (const item of items) if (item.kind === 'tool') ids.add(item.id);
+    toolIds = {items, ids};
+  }
+
+  return toolIds.ids.has(id);
+}
+
+/** `items` to change: itself when the running batch made it and no one else has seen it, otherwise a copy. */
+function own(items: Item[]): Item[] {
+  if (items === batchItems) return items;
+  const copy = items.slice();
+  if (batching) batchItems = copy;
+  // The copy has the same calls; changes made to it in place never add or remove one except through `append`.
+  if (toolIds?.items === items) toolIds.items = copy;
+
+  return copy;
+}
+
+/** A list the running batch just made, so later events in the batch may change it in place. */
+function adopt(items: Item[]): Item[] {
+  if (batching) batchItems = items;
+
+  return items;
+}
+
+/** `items` with `item` added at the end, copied or not as `own` decides. */
+function append(items: Item[], item: Item): Item[] {
+  const next = own(items);
+  next.push(item);
+  if (item.kind === 'tool' && toolIds?.items === next) toolIds.ids.add(item.id);
+
+  return next;
+}
+
 export function reduce(state: Transcript, action: Action): Transcript {
   switch (action.type) {
     case 'load':
-      return coalesce(action.events).reduce(applyEvent, emptyTranscript);
+      return applyBatch(emptyTranscript, action.events);
     case 'error':
       return {
         ...state,
@@ -258,7 +337,7 @@ export function reduce(state: Transcript, action: Action): Transcript {
     case 'event':
       return applyEvent(state, action.event);
     case 'events':
-      return coalesce(action.events).reduce(applyEvent, state);
+      return applyBatch(state, action.events);
   }
 }
 
@@ -309,7 +388,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         turnRecalled: undefined,
         turnStartedAt: e.at,
         runtime: next ?? prev,
-        items: [
+        items: adopt([
           // A new turn takes over from an interrupted or full one, so it can't be continued any more.
           ...state.items.map((item): Item =>
             item.kind === 'notice' &&
@@ -350,24 +429,33 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               switchedTo: {model: next.model.name, effort: next.effort},
             }),
           },
-        ],
+        ]),
       };
     }
 
     case 'turn.steered':
       return {
         ...state,
-        items: [
-          ...state.items,
-          {
-            kind: 'user',
-            id: localId(),
-            text: e.text,
-            threadId: e.sessionId,
-            attachments: e.attachments ?? [],
-            steered: true,
-          },
-        ],
+        items: append(state.items, {
+          kind: 'user',
+          id: localId(),
+          text: e.text,
+          threadId: e.sessionId,
+          attachments: e.attachments ?? [],
+          steered: true,
+        }),
+      };
+
+    // A chat's quick answer to that message, written while the agent was busy: the agent's own words.
+    case 'turn.replied':
+      return {
+        ...state,
+        items: append(state.items, {
+          kind: 'assistant',
+          id: localId(),
+          text: e.text,
+          quick: true,
+        }),
       };
 
     // Shown with the turn once it ends (see `turn-end`), not as a row: it says what the agent was given, not what
@@ -393,10 +481,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...(e.tokensBefore !== undefined && {tokensBefore: e.tokensBefore}),
         ...(e.tokensAfter !== undefined && {tokensAfter: e.tokensAfter}),
         ...(e.error && {error: e.error}),
+        ...(e.retrying && {retrying: true}),
         ...(e.forced && {forced: true}),
       };
 
-      const items = [...state.items];
+      const items = own(state.items);
       // Writing finished (or failed): the "writing" divider becomes the result, a failure included, so it shows.
       const writing = items.findLastIndex(
         i => i.kind === 'memory' && i.phase === 'observing',
@@ -404,6 +493,21 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
       if (e.phase !== 'observing' && e.phase !== 'resumed' && writing !== -1) {
         items[writing] = {...item, id: items[writing]!.id};
+
+        return {...state, items};
+      }
+
+      // Retrying a failed save right after it failed: replace the failure in place so the chip flips back to "Saving memory…".
+      const failedAt = items.findLastIndex(
+        i => i.kind === 'memory' && i.phase === 'failed',
+      );
+
+      if (
+        e.phase === 'observing' &&
+        failedAt !== -1 &&
+        failedAt === items.length - 1
+      ) {
+        items[failedAt] = {...item, id: items[failedAt]!.id};
 
         return {...state, items};
       }
@@ -434,36 +538,36 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
     case 'assistant.delta': {
       const last = state.items.at(-1);
 
-      if (last?.kind === 'assistant') {
-        return {
-          ...state,
-          items: [
-            ...state.items.slice(0, -1),
-            {...last, text: last.text + e.text},
-          ],
-        };
+      if (last?.kind === 'assistant' && !last.quick) {
+        const items = own(state.items);
+        items[items.length - 1] = {...last, text: last.text + e.text};
+
+        return {...state, items};
       }
 
-      return {
-        ...state,
-        items: [
-          // A reply means the provider accepted the key, so earlier key errors show as fixed.
-          ...state.items.map((item): Item =>
-            item.kind === 'notice' &&
-            item.authFailed &&
-            !item.authFailed.resolved
-              ? {...item, authFailed: {...item.authFailed, resolved: true}}
-              : item,
-          ),
-          {kind: 'assistant', id: localId(), text: e.text},
-        ],
-      };
+      const items = own(state.items);
+      // A reply means the provider accepted the key, so earlier key errors show as fixed.
+      items.forEach((item, i) => {
+        if (
+          item.kind === 'notice' &&
+          item.authFailed &&
+          !item.authFailed.resolved
+        )
+          items[i] = {
+            ...item,
+            authFailed: {...item.authFailed, resolved: true},
+          };
+      });
+
+      items.push({kind: 'assistant', id: localId(), text: e.text});
+
+      return {...state, items};
     }
 
     case 'tool.started': {
       const writing = !('input' in e);
       // A call shown while it was being written gets its input, and its final name, when it runs.
-      if (state.items.some(i => i.kind === 'tool' && i.id === e.callId))
+      if (hasTool(state.items, e.callId))
         return update(state, e.callId, item =>
           item.kind === 'tool' && !writing
             ? {...item, tool: e.tool, input: e.input, writing: undefined}
@@ -472,18 +576,15 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
       return {
         ...state,
-        items: [
-          ...state.items,
-          {
-            kind: 'tool',
-            id: e.callId,
-            tool: e.tool,
-            input: e.input,
-            output: '',
-            status: 'running',
-            ...(writing && {writing: true}),
-          },
-        ],
+        items: append(state.items, {
+          kind: 'tool',
+          id: e.callId,
+          tool: e.tool,
+          input: e.input,
+          output: '',
+          status: 'running',
+          ...(writing && {writing: true}),
+        }),
       };
     }
 
@@ -572,18 +673,34 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
     case 'approval.request':
       return {
         ...state,
-        items: [
-          ...state.items,
-          {
-            kind: 'approval',
-            id: e.requestId,
-            callId: e.callId,
-            action: e.action,
-            status: 'pending',
-            ...(e.suggest?.length ? {suggest: e.suggest} : {}),
-          },
-        ],
+        items: append(state.items, {
+          kind: 'approval',
+          id: e.requestId,
+          callId: e.callId,
+          action: e.action,
+          status: 'pending',
+          ...(e.suggest?.length ? {suggest: e.suggest} : {}),
+        }),
       };
+
+    // Only threads, worktrees and bots it made or changed get their card; other changes that ran without asking stay
+    // tool calls.
+    case 'approval.granted':
+      return e.action.kind === 'app' &&
+        (e.action.proposal.domain === 'thread' ||
+          e.action.proposal.domain === 'worktree' ||
+          e.action.proposal.domain === 'bot')
+        ? {
+            ...state,
+            items: append(state.items, {
+              kind: 'approval',
+              id: `granted-${e.callId}`,
+              callId: e.callId,
+              action: e.action,
+              status: 'approved',
+            }),
+          }
+        : state;
 
     case 'approval.resolved':
       return update(state, e.requestId, item =>
@@ -592,6 +709,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
               ...item,
               status: e.approved ? 'approved' : 'rejected',
               action: e.action ?? item.action,
+              ...(e.expired && {expired: true}),
             }
           : item,
       );
@@ -678,26 +796,34 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       };
 
       // Anything still pending can no longer be answered, and nothing still running will report back.
-      const items = state.items.map((item): Item => {
-        if (item.kind === 'approval' && item.status === 'pending')
-          return {...item, status: 'rejected'};
-        if (item.kind !== 'tool') return item;
-        const agent =
-          item.agent?.status === 'running'
-            ? {
-                ...item.agent,
-                status:
-                  e.status === 'completed'
-                    ? ('interrupted' as const)
-                    : e.status,
-              }
-            : item.agent;
+      const items = adopt(
+        state.items.map((item): Item => {
+          if (item.kind === 'approval' && item.status === 'pending')
+            return {...item, status: 'rejected'};
+          if (item.kind !== 'tool') return item;
+          const agent =
+            item.agent?.status === 'running'
+              ? {
+                  ...item.agent,
+                  status:
+                    e.status === 'completed'
+                      ? ('interrupted' as const)
+                      : e.status,
+                }
+              : item.agent;
 
-        if (item.status === 'running') return {...item, status: 'error', agent};
+          if (item.status === 'running')
+            return {
+              ...item,
+              status: 'error',
+              agent,
+              ...(e.status === 'cancelled' && {stopped: true}),
+            };
 
-        // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
-        return agent === item.agent ? item : {...item, agent};
-      });
+          // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
+          return agent === item.agent ? item : {...item, agent};
+        }),
+      );
 
       if (e.status === 'failed') {
         const text = e.error ?? 'The turn failed.';
@@ -766,6 +892,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         steps: state.turnSteps,
         at,
         ...(state.turnRecalled?.length && {recalled: state.turnRecalled}),
+        ...(e.status === 'cancelled' && {stopped: true}),
       });
 
       return {
@@ -800,7 +927,7 @@ function update(
   // Usually the item is near the end, so search from there and copy the array once.
   const i = state.items.findLastIndex(item => item.id === id);
   if (i === -1) return state;
-  const items = state.items.slice();
+  const items = own(state.items);
   items[i] = fn(items[i]!);
 
   return {...state, items};

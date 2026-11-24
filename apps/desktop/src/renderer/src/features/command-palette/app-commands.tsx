@@ -3,11 +3,13 @@ import type {
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  BotIcon,
   BrainIcon,
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
   FolderIcon,
+  GitBranchPlusIcon,
   LifeBuoyIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
@@ -18,10 +20,40 @@ import {
   TerminalIcon,
 } from 'lucide-react';
 
+import {
+  SETTINGS_TABS,
+  type SettingsTabId,
+} from '@/features/settings/settings-tabs';
+import {shownTabs} from '@/features/settings/shown-tabs';
+import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {capitalize} from '@/lib/model-format';
 
 import type {PaletteCommand} from './command-palette';
 import {explorerCommands, type ProjectFiles} from './explorer-commands';
+
+/** What a thread needs, so typing "waiting" or "running" finds it; empty once it's settled and read. */
+function statusWords(t: ThreadSummary) {
+  if (t.status === 'waiting') return 'waiting';
+  if (t.status === 'running') return 'running working';
+  if (t.interrupted) return 'interrupted';
+  if (t.unread) return 'unread';
+
+  return '';
+}
+
+/**
+ * A thread's row icon: its status mark, as the Threads tab shows it, when it's working or needs you, so the one waiting
+ * on you stands out from the finished ones; the plain thread icon otherwise. The mark sits in an icon-sized box, so
+ * titles line up whichever a row has.
+ */
+const threadIcon = (t: ThreadSummary) =>
+  statusWords(t) ? (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      <ThreadStatusMark thread={t} />
+    </span>
+  ) : (
+    <MessageSquareIcon />
+  );
 
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60_000);
@@ -32,12 +64,30 @@ const ago = (t: number) => {
   return `${Math.round(m / 60 / 24)}d`;
 };
 
+/** The palette row that lists every thread, which Cmd+E (Ctrl+E elsewhere) opens straight onto. */
+export const THREADS_PAGE = 'threads';
+
+const THREADS_KEY = navigator.platform.startsWith('Mac') ? '⌘E' : 'Ctrl+E';
+
+/** Threads listed under each project before the rest fold into a "more" row. */
+const THREADS_PER_PROJECT = 4;
+
+type ModelInfo = AppSettings['models'][number];
+
 export interface AppCommandsInput {
   settings: AppSettings | null | undefined;
   modelId: string | null | undefined;
+  /** The effort the open thread runs at when it has its own, in place of its model's. */
+  threadEffort?: string | null;
+  /** The open thread's own subagent model, if it has one. */
+  threadSubagentModelId?: string | null;
+  /** The open thread's own subagent effort, if it has one. */
+  threadSubagentEffort?: string | null;
   threads: ThreadSummary[];
   currentThreadId: string | null;
   projectName: (projectId: string) => string | undefined;
+  /** Which checkout a thread works in, e.g. a worktree's name; undefined when there's only one to tell apart. */
+  placeName?: (thread: ThreadSummary) => string | undefined;
   /** Every project, for the switcher. */
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
@@ -50,22 +100,64 @@ export interface AppCommandsInput {
   /** Set when a terminal can open here. */
   toggleTerminal?: () => void;
   newThread?: () => void;
+  /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
+  newWorktree?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
   openMemory: () => void;
-  openSettings: (tab?: 'mcp') => void;
+  /** Absent while the Bots feature flag is off. */
+  openBots?: () => void;
+  openSettings: (tab?: SettingsTabId) => void;
   selectModel: (id: string) => void;
   setEffort: (modelId: string, effort: string) => void;
+  /** Set when a thread is open: null goes back to the app's subagent model. */
+  setSubagentModel?: (modelId: string | null) => void;
+  /** Set when a thread is open: null goes back to the subagent model's own effort. */
+  setSubagentEffort?: (effort: string | null) => void;
   /** Set when the open thread can be saved to a file as a problem report. */
   reportProblem?: () => void;
   /** Set when threads can be imported from a file here. */
   importThread?: () => void;
 }
 
+/** A row that lists a model's reasoning efforts; none when the model has no levels. */
+function effortCommand(
+  id: string,
+  label: string,
+  model: ModelInfo | undefined,
+  setEffort: (modelId: string, effort: string) => void,
+  /** The level in use when it isn't the model's own, e.g. the thread's. */
+  own?: string | null,
+): PaletteCommand[] {
+  const levels = model?.reasoning?.levels ?? [];
+  if (!model || !levels.length) return [];
+  const current = own && levels.includes(own) ? own : model.effort;
+
+  return [
+    {
+      id,
+      group: 'Thread',
+      label,
+      icon: <BrainIcon />,
+      keywords: 'thinking',
+      meta: capitalize(current ?? ''),
+      placeholder: 'Pick an effort…',
+      items: () =>
+        levels.map(l => ({
+          id: l,
+          group: 'Effort',
+          label: capitalize(l),
+          meta: l === current ? 'Current' : undefined,
+          back: true,
+          run: () => setEffort(model.id, l),
+        })),
+    },
+  ];
+}
+
 /** Everything the Cmd+K palette offers, given what's open now. */
 export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const model = a.settings?.models.find(m => m.id === a.modelId);
-  const levels = model?.reasoning?.levels ?? [];
   const actions: PaletteCommand[] = [];
   // Each project, found from the top level once something is typed (it's also under "Switch project").
   const projects: PaletteCommand[] = [];
@@ -77,6 +169,16 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'New thread',
       icon: <PlusIcon />,
       run: a.newThread,
+    });
+
+  if (a.newWorktree)
+    actions.push({
+      id: 'worktree',
+      group: 'Actions',
+      label: 'New worktree…',
+      icon: <GitBranchPlusIcon />,
+      keywords: 'git branch checkout',
+      run: a.newWorktree,
     });
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {
@@ -118,10 +220,13 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       });
   }
 
+  // The open thread's model and subagents: their own group, apart from app-wide actions.
+  const thread: PaletteCommand[] = [];
+
   if (a.settings?.models.length)
-    actions.push({
+    thread.push({
       id: 'model',
-      group: 'Actions',
+      group: 'Thread',
       label: 'Change model',
       icon: <CpuIcon />,
       meta: model?.name,
@@ -133,27 +238,102 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           label: m.name,
           keywords: m.providerName,
           meta: m.id === model?.id ? 'Current' : m.providerName,
+          back: true,
           run: () => a.selectModel(m.id),
         })),
     });
-  if (model && levels.length)
-    actions.push({
-      id: 'effort',
-      group: 'Actions',
-      label: 'Change reasoning effort',
-      icon: <BrainIcon />,
-      keywords: 'thinking',
-      meta: capitalize(model.effort ?? ''),
-      placeholder: 'Pick an effort…',
-      items: () =>
-        levels.map(l => ({
-          id: l,
-          group: 'Effort',
-          label: capitalize(l),
-          meta: l === model.effort ? 'Current' : undefined,
-          run: () => a.setEffort(model.id, l),
+  thread.push(
+    ...effortCommand(
+      'effort',
+      'Change reasoning effort',
+      model,
+      a.setEffort,
+      a.threadEffort,
+    ),
+  );
+
+  if (a.setSubagentModel && a.settings?.models.length) {
+    const own = a.settings.models.find(m => m.id === a.threadSubagentModelId);
+    const app = a.settings.models.find(
+      m => m.id === a.settings!.subagentModelId,
+    );
+
+    const fallback = app?.name ?? "Thread's model";
+
+    thread.push({
+      id: 'subagent',
+      group: 'Thread',
+      label: 'Change subagent model',
+      icon: <BotIcon />,
+      keywords: 'agents delegate',
+      meta: own?.name ?? fallback,
+      placeholder: 'Pick a subagent model…',
+      items: () => [
+        {
+          id: 'default',
+          group: 'Subagent model',
+          label: 'App default',
+          keywords: fallback,
+          meta: own ? fallback : 'Current',
+          back: true,
+          run: () => a.setSubagentModel!(null),
+        },
+        ...a.settings!.models.map(m => ({
+          id: m.id,
+          group: 'Subagent model',
+          label: m.name,
+          keywords: m.providerName,
+          meta: m.id === own?.id ? 'Current' : m.providerName,
+          back: true,
+          run: () => a.setSubagentModel!(m.id),
         })),
+      ],
     });
+  }
+
+  // The thread's own effort for its subagents, on the model they run on: the thread's pick, else the app's, else the
+  // thread's own model. Only that model's levels are offered; a pick it doesn't offer runs at its own effort.
+  if (a.setSubagentEffort && a.settings?.models.length) {
+    const runsOn =
+      a.settings.models.find(m => m.id === a.threadSubagentModelId) ??
+      a.settings.models.find(m => m.id === a.settings!.subagentModelId) ??
+      model;
+
+    const levels = runsOn?.reasoning?.levels ?? [];
+    const own = levels.find(l => l === a.threadSubagentEffort);
+    const modelEffort = capitalize(runsOn?.effort ?? '');
+
+    if (runsOn && levels.length)
+      thread.push({
+        id: 'subagent-effort',
+        group: 'Thread',
+        label: 'Change subagent reasoning effort',
+        icon: <BrainIcon />,
+        keywords: 'thinking agents delegate',
+        meta: own ? capitalize(own) : modelEffort,
+        placeholder: 'Pick an effort…',
+        items: () => [
+          {
+            id: 'default',
+            group: 'Subagent effort',
+            label: `${runsOn.name} default`,
+            keywords: modelEffort,
+            meta: own ? modelEffort : 'Current',
+            back: true,
+            run: () => a.setSubagentEffort!(null),
+          },
+          ...levels.map(l => ({
+            id: l,
+            group: 'Subagent effort',
+            label: capitalize(l),
+            meta: l === own ? 'Current' : undefined,
+            back: true,
+            run: () => a.setSubagentEffort!(l),
+          })),
+        ],
+      });
+  }
+
   if (a.toggleTerminal)
     actions.push({
       id: 'terminal',
@@ -191,30 +371,94 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     run: a.toggleSidebar,
   });
 
-  const threads = a.threads
-    .filter(t => !t.archivedAt && t.id !== a.currentThreadId)
-    .sort((x, y) => y.updatedAt - x.updatedAt)
-    .map((t): PaletteCommand => {
-      const project = a.projectName(t.projectId);
+  // Threads under their project: the open project first, then the others by their newest thread. A bot's own threads
+  // are opened from its conversation.
+  const open = a.threads.filter(
+    t => !t.archivedAt && !t.privateTo && t.id !== a.currentThreadId,
+  );
 
-      return {
-        id: `thread:${t.id}`,
-        group: 'Threads',
-        label: t.title || 'Untitled thread',
-        keywords: project,
-        icon: <MessageSquareIcon />,
-        meta: [project, ago(t.updatedAt)].filter(Boolean).join(' · '),
-        run: () => a.openThread(t.id),
-      };
+  const newest = new Map<string, number>();
+
+  for (const t of open)
+    newest.set(
+      t.projectId,
+      Math.max(newest.get(t.projectId) ?? 0, t.updatedAt),
+    );
+
+  const rank = (id: string) =>
+    id === a.currentProjectId ? Infinity : (newest.get(id) ?? 0);
+
+  const sorted = open.sort(
+    (x, y) =>
+      rank(y.projectId) - rank(x.projectId) ||
+      x.projectId.localeCompare(y.projectId) ||
+      y.updatedAt - x.updatedAt,
+  );
+
+  const byProject = new Map<string, PaletteCommand[]>();
+
+  for (const t of sorted) {
+    const project = a.projectName(t.projectId) ?? 'Threads';
+    // Where it works, so two threads with the same title in different worktrees can be told apart. The project is
+    // the group's heading, so only a search, which drops the headings, needs it on the row.
+    const place = a.placeName?.(t);
+    const age = ago(t.updatedAt);
+    const where = [project, place].filter(Boolean).join(' / ');
+    const rows = byProject.get(t.projectId) ?? [];
+    byProject.set(t.projectId, rows);
+    rows.push({
+      id: `thread:${t.id}`,
+      group: project,
+      label: t.title || 'Untitled thread',
+      keywords: [where, statusWords(t)].filter(Boolean).join(' '),
+      icon: threadIcon(t),
+      meta: [place, age].filter(Boolean).join(' · '),
+      searchMeta: [where, age].filter(Boolean).join(' · '),
+      run: () => a.openThread(t.id),
     });
+  }
+
+  // A few of each project, so every project shows without scrolling past the open one; the rest are found by typing,
+  // or in the project's own list from its last row.
+  const threads: PaletteCommand[] = [];
+
+  for (const [projectId, rows] of byProject) {
+    threads.push(
+      ...rows.map((r, i) =>
+        i < THREADS_PER_PROJECT ? r : {...r, searchOnly: true},
+      ),
+    );
+
+    const project = rows[0]?.group;
+
+    if (project && rows.length > THREADS_PER_PROJECT)
+      threads.push({
+        id: `threads:${projectId}`,
+        group: project,
+        label: `${rows.length - THREADS_PER_PROJECT} more in ${project}…`,
+        icon: <MessagesSquareIcon />,
+        placeholder: `Search threads in ${project}…`,
+        items: () => rows,
+      });
+  }
+
+  // Each thread, also found from the top level once something is typed, without opening "Threads…" first.
+  const threadMatches = [...byProject.values()]
+    .flat()
+    .map((t): PaletteCommand => ({
+      ...t,
+      id: `find-${t.id}`,
+      searchOnly: true,
+    }));
 
   const pages: PaletteCommand[] = [
     {
-      id: 'threads',
+      id: THREADS_PAGE,
       group: 'Go to',
       label: 'Threads…',
       icon: <MessagesSquareIcon />,
       keywords: 'recent history conversations switch',
+      meta: THREADS_KEY,
       placeholder: 'Search threads…',
       items: () => threads,
     },
@@ -226,6 +470,17 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             label: 'Changes',
             icon: <FileDiffIcon />,
             run: a.openChanges,
+          },
+        ]
+      : []),
+    ...(a.openBots
+      ? [
+          {
+            id: 'bots',
+            group: 'Go to',
+            label: 'Bots',
+            icon: <BotIcon />,
+            run: a.openBots,
           },
         ]
       : []),
@@ -253,10 +508,30 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     },
   ];
 
+  // Each settings tab, found by what someone wants to change ("slack", "dark mode", "api key") once they type.
+  // A tab behind a feature flag that's off isn't offered.
+  const flags = a.settings?.featureFlags;
+  const settingsTabs = shownTabs(SETTINGS_TABS, id => flags?.[id] ?? false).map(
+    (tab): PaletteCommand => ({
+      id: `settings:${tab.id}`,
+      group: 'Settings',
+      label: tab.label,
+      icon: <tab.icon />,
+      keywords: `settings ${tab.keywords}`,
+      meta: 'Settings',
+      searchOnly: true,
+      wholeWords: true,
+      run: () => a.openSettings(tab.id),
+    }),
+  );
+
   return [
     ...(a.files ? explorerCommands(a.files) : []),
     ...actions,
+    ...thread,
     ...pages,
     ...projects,
+    ...settingsTabs,
+    ...threadMatches,
   ];
 }

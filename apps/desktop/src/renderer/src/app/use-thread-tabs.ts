@@ -1,5 +1,5 @@
 import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type Artifacts,
@@ -11,14 +11,35 @@ import {
   useCommandTabs,
   useFileTabs,
 } from '@/features/artifacts';
-import {agentAsk, browsingNow} from '@/features/browser/agent-panel';
-import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-view';
+import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
+import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
+import {useKeptByKey} from '@/lib/kept-tabs';
+
+const isString = (v: unknown): v is string => typeof v === 'string';
+
+/**
+ * The tabs in the order they were opened: `kept` as last seen, then any new ones. A file picked in the file tree takes
+ * the place of the file tab it replaced, so it stays where that tab was. Other tabs missing from `ids` keep their
+ * place, since terminals and artifacts arrive a moment after the thread does; closing a tab forgets it.
+ */
+export function arrange(kept: readonly string[], ids: readonly string[]) {
+  const now = new Set(ids);
+  const fresh = ids.filter(id => !kept.includes(id));
+  const placed = kept.flatMap(id => {
+    if (now.has(id) || !isFileTabId(id)) return [id];
+    const at = fresh.findIndex(isFileTabId);
+
+    return at === -1 ? [] : fresh.splice(at, 1);
+  });
+
+  return [...placed, ...fresh];
+}
 
 interface Options {
   threadId: string | null;
-  /** What the file tree and file tabs are kept by: the thread, or the project on a new thread's page. */
+  /** What the file tree, file tabs and terminals are kept by: the thread, or the project on a new thread's page. */
   explorerKey: string | null;
   place: {projectId: string; worktreeId: string | null} | null;
   projectId: string | null;
@@ -34,7 +55,7 @@ interface Options {
 
 /**
  * The tabs over the thread: its artifacts, project files, commands' output and browser pages, and the tool tabs
- * (terminals) of its checkout. Which one is in front lives with the rest of the view.
+ * (terminals) it opened in its checkout. Which one is in front lives with the rest of the view.
  */
 export function useThreadTabs({
   threadId,
@@ -57,7 +78,12 @@ export function useThreadTabs({
   const commandTabs = useCommandTabs(threadId);
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
-  const toolTabs = usePlaceTabs(projectId, worktreeId);
+  // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
+  const placeTabs = usePlaceTabs(projectId, worktreeId);
+  const toolTabs = useMemo(
+    () => placeTabs.filter(t => t.owner === explorerKey),
+    [placeTabs, explorerKey],
+  );
 
   // What each open command tab shows: its call as the transcript has it now, live while it runs.
   const commandCalls = useMemo(() => {
@@ -84,17 +110,23 @@ export function useThreadTabs({
     return calls;
   }, [commandTabs.tabs, items]);
 
-  // A file or folder the file tree was asked to show, for the tree it was asked in.
+  // A file or folder the file tree was asked to show, for the tree it was asked in; a folder shown open, with `open`.
   const [reveal, setReveal] = useState<{
     key: string | null;
     path: string;
+    open?: boolean;
     n: number;
   } | null>(null);
 
-  /** Shows a project path ("folder-name/rest") in the file tree. */
+  /** Shows a project path ("folder-name/rest") in the file tree; with `open`, a folder with its contents listed. */
   const revealPath = useCallback(
-    (path: string) =>
-      setReveal(prev => ({key: explorerKey, path, n: (prev?.n ?? 0) + 1})),
+    (path: string, open?: boolean) =>
+      setReveal(prev => ({
+        key: explorerKey,
+        path,
+        ...(open && {open}),
+        n: (prev?.n ?? 0) + 1,
+      })),
     [explorerKey],
   );
 
@@ -118,10 +150,70 @@ export function useThreadTabs({
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
 
   // While the agent works in the browser and the chat is in front, a peek over the chat opens its page.
-  const peekBrowser = browsingNow(items, running)
+  const browsing = browsingNow(items, running);
+  const peekTab = browsing
     ? (browserTabs.tabs.find(t => t.id === agentBrowserId) ??
       browserTabs.tabs.at(-1))
     : undefined;
+
+  // The page whose peek the user closed: it stays a tab, just not over the chat, until the agent stops browsing or
+  // moves to another page.
+  const [peekClosedId, setPeekClosedId] = useState<string | null>(null);
+  if (!browsing && peekClosedId !== null) setPeekClosedId(null);
+  const peekBrowser =
+    peekTab && peekTab.id !== peekClosedId ? peekTab : undefined;
+
+  const closePeek = useCallback(() => {
+    if (peekTab) setPeekClosedId(peekTab.id);
+  }, [peekTab]);
+
+  // The order the tab strip lists them in: as they were opened, kept per thread like the tabs themselves.
+  const [orderBy, setOrderBy] = useKeptByKey('rokura.tabOrder', isString);
+  const ids = [
+    ...artifactTabs.tabs,
+    ...fileTabs.tabs,
+    ...commandTabs.tabs,
+    ...browserTabs.tabs,
+    ...toolTabs,
+  ].map(t => t.id);
+
+  const idsKey = ids.join('\n');
+  const arranged = useMemo(
+    () => arrange(explorerKey ? (orderBy.get(explorerKey) ?? []) : [], ids),
+    // ids is read through its key, so a new array of the same tabs doesn't re-arrange.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderBy, explorerKey, idsKey],
+  );
+
+  const order = useMemo(() => {
+    const now = new Set(idsKey.split('\n'));
+
+    return arranged.filter(id => now.has(id));
+  }, [arranged, idsKey]);
+
+  useEffect(() => {
+    if (!explorerKey) return;
+    setOrderBy(prev =>
+      (prev.get(explorerKey) ?? []).join('\n') === arranged.join('\n')
+        ? prev
+        : new Map(prev).set(explorerKey, arranged),
+    );
+  }, [explorerKey, arranged, setOrderBy]);
+
+  /** Drops a closed tab from the kept order, so opening it again puts it at the end. */
+  const forget = (id: string) => {
+    if (!explorerKey) return;
+    setOrderBy(prev => {
+      const kept = prev.get(explorerKey);
+
+      return kept?.includes(id)
+        ? new Map(prev).set(
+            explorerKey,
+            kept.filter(k => k !== id),
+          )
+        : prev;
+    });
+  };
 
   /** Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown. */
   const tabOpen = (tab: string) =>
@@ -140,7 +232,10 @@ export function useThreadTabs({
     if (!place || !local) return;
 
     try {
-      selectTab((await local.openTerminalTab(place, folderIndex)).id);
+      if (!explorerKey) return;
+      selectTab(
+        (await local.openTerminalTab(place, explorerKey, folderIndex)).id,
+      );
     } catch (err) {
       console.error(err);
     }
@@ -158,17 +253,8 @@ export function useThreadTabs({
 
   const closeTab = (id: string) => {
     // The neighbour to the left takes its place, or the conversation when it was the first.
-    if (id === activeTabId) {
-      const order = [
-        ...artifactTabs.tabs.map(t => t.id),
-        ...fileTabs.tabs.map(t => t.id),
-        ...commandTabs.tabs.map(t => t.id),
-        ...browserTabs.tabs.map(t => t.id),
-        ...toolTabs.map(t => t.id),
-      ];
-
-      selectTab(order[order.indexOf(id) - 1] ?? null);
-    }
+    if (id === activeTabId) selectTab(order[order.indexOf(id) - 1] ?? null);
+    forget(id);
 
     if (isBrowserTabId(id)) browserTabs.close(id);
     else if (isArtifactTabId(id)) artifactTabs.close(id);
@@ -180,7 +266,30 @@ export function useThreadTabs({
         .catch((err: unknown) => console.error(err));
   };
 
+  /** Hands what was open under one key (a new thread's page) to another (the thread it started): files and terminals. */
+  const adopt = (from: string, to: string) => {
+    fileTabs.adopt(from, to);
+    setOrderBy(prev => {
+      const moving = prev.get(from);
+      if (!moving?.length) return prev;
+      const next = new Map(prev);
+      next.delete(from);
+      const kept = prev.get(to) ?? [];
+
+      return next.set(to, [
+        ...moving.filter(id => !kept.includes(id)),
+        ...kept,
+      ]);
+    });
+
+    if (place && local)
+      void local
+        .adoptTabs(place, from, to)
+        .catch((err: unknown) => console.error(err));
+  };
+
   return {
+    adopt,
     artifactTabs,
     fileTabs,
     commandTabs,
@@ -189,6 +298,7 @@ export function useThreadTabs({
     commandCalls,
     browserAsk,
     peekBrowser,
+    closePeek,
     reveal,
     revealPath,
     openProjectFile,
@@ -197,6 +307,8 @@ export function useThreadTabs({
     openTerminalTab,
     showTerminal,
     closeTab,
+    /** Every open tab's id, in the order the tab strip lists them. */
+    order,
     /** The tab in front, by what it shows. */
     active: {
       tool: toolTabs.find(t => t.id === activeTabId),

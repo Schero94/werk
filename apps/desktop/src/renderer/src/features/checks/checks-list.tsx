@@ -112,7 +112,7 @@ export function ChecksList({
         <button
           type="button"
           onClick={() => setCollapsed(c => !c)}
-          className="flex items-center gap-1.5 px-4 py-2 type-small text-ink hover:bg-surface"
+          className="flex items-center gap-1.5 px-4 py-2 type-small text-ink hover:bg-floor-hover"
         >
           <ChevronRightIcon
             size={12}
@@ -134,7 +134,7 @@ export function ChecksList({
             return (
               <li
                 key={`${check.name}-${i}`}
-                className="rounded-xs px-2 py-1.5 hover:bg-surface"
+                className="rounded-xs px-2 py-1.5 hover:bg-floor-hover"
               >
                 <div className="flex items-center gap-2">
                   <Icon size={14} className={cn('shrink-0', cls)} />

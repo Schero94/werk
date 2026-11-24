@@ -45,8 +45,15 @@ export interface ThreadMeta {
   updatedAt: number;
   /** The model this thread runs on; absent for threads from before models were per-thread. */
   modelId?: string;
-  /** Caps this thread's context window below its model's setting; absent to use the model's. */
+  /**
+   * This thread's context window, kept from its model's when it started (or the user's pick for it); absent, on older
+   * threads, to follow the model's setting.
+   */
   contextLimit?: number;
+  /** The model this thread's subagents run on; absent to use the app's subagent model. */
+  subagentModelId?: string;
+  /** The reasoning effort this thread's subagents run at, in place of their model's setting. */
+  subagentEffort?: string;
   archivedAt?: number;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread?: boolean;
@@ -58,24 +65,30 @@ export interface ThreadMeta {
   inheritedTurns?: number;
   /** Where it came from, when it was imported from someone's export; its first `imported.turns` turns ran there. */
   imported?: ImportedFrom;
-  /** How many of its events have been sent to a sync store. Nothing syncs yet; the cursor is kept for when it does. */
-  lastSyncedSeq?: number;
   /**
-   * The host allowed to run the thread's turns, so a sync store can keep a single writer. Every thread is owned by the
-   * host that made it; absent on threads from before this was recorded, which this host owns.
+   * The host allowed to run the thread's turns: only it writes the conversation, so one shared store keeps a single
+   * writer. Every thread is owned by the host that made (or forked, or imported) it; absent on threads from before this
+   * was recorded, which whoever has them owns.
    */
   owner?: {hostId: string; since: number};
-  /** The automation that started it, when it's an automation's run. */
+  /** The automation that started it, for runs of the automations Loop had before Bots. */
   automationId?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
-  /** What it may do without asking, in place of the app's policy; set on automations' runs. */
+  /** The bot that started it for its own use: hidden from the user's lists until they send it a message. */
+  privateTo?: string;
+  /** The thread whose changes it reviews, when it's an agent review: hidden from lists, opened from that thread. */
+  reviewOf?: string;
+  /**
+   * What it may do without asking, kept from the app's when it started (or a bot's), so a change in Settings
+   * doesn't reach it. Absent on threads from before this was kept, which follow the app's.
+   */
   policy?: ApprovalPolicy;
-  /** The MCP servers it gets, by name, in place of every enabled one; set on automations' runs. */
+  /** The MCP servers it gets, by name, in place of every enabled one; set on bots' conversations. */
   mcpServers?: string[];
-  /** Its model's reasoning effort, in place of the model's setting; set on automations' runs. */
+  /** Its model's reasoning effort, kept like `policy`; ignored on a model that doesn't offer it. */
   effort?: string;
-  /** Internet access for its commands, in place of the app's; set on automations' runs. */
+  /** Internet access for its commands, kept like `policy`. */
   network?: NetworkAccess;
 }
 
@@ -88,10 +101,18 @@ export type StoredThreadMeta = Omit<ThreadMeta, 'worktreeId' | 'placement'> & {
   placement?: 'cloud';
 };
 
-/** What a thread started by something other than the user (an automation, another thread) sets when it's made. */
+/** What a thread keeps of its own when it's made: the settings it runs with, and who started it if not the user. */
 export type ThreadRunOptions = Pick<
   ThreadMeta,
-  'automationId' | 'startedBy' | 'policy' | 'mcpServers' | 'effort' | 'network'
+  | 'automationId'
+  | 'startedBy'
+  | 'privateTo'
+  | 'reviewOf'
+  | 'policy'
+  | 'mcpServers'
+  | 'effort'
+  | 'network'
+  | 'contextLimit'
 > & {
   /** The id to give it, when the caller picked one already; a new one when absent. */
   id?: string;

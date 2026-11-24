@@ -2,94 +2,338 @@ import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {cn} from 'cn';
-import {ExternalLinkIcon, RotateCwIcon, XIcon} from 'lucide-react';
+import {
+  ExternalLinkIcon,
+  FolderOpenIcon,
+  GitCompareIcon,
+  RotateCcwIcon,
+  RotateCwIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {Markdown} from '@/components/markdown';
+import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {ViewedToggle} from '@/features/changes/changes-page';
-import {CodeViewer, DiffViewer} from '@/features/changes/lazy-viewers';
+import {
+  CompareEditor,
+  DiffViewer,
+  FileEditor,
+} from '@/features/changes/lazy-viewers';
 import {LineStat} from '@/features/changes/source-control';
 import {host, local as localApi} from '@/lib/host';
 
-import {ArtifactIcon, IconButton, KindTag} from './parts';
+import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
+import {ArtifactIcon, IconButton} from './parts';
 import type {FileTab} from './use-file-tabs';
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 
 type Rendered = 'rendered' | 'source';
 
+/** A word in the bar about what just happened, gone after a moment. */
+type Note = 'saved' | 'updated' | null;
+
+/** What a new file's tab shows until it's on disk: an empty text file at its path ("folder-name/rest"). */
+function blankFile(path: string): FileArtifact {
+  const cut = path.indexOf('/');
+
+  return {
+    type: 'text',
+    folder: cut < 0 ? '' : path.slice(0, cut),
+    relative: path.slice(cut + 1),
+    text: '',
+  };
+}
+
 /**
- * A project file open in its own tab: Markdown rendered (or as source), code in the read-only editor, an HTML page
- * live in a sandbox like a preview, an image as itself; or, for a diff tab, its uncommitted changes or what the branch
- * committed to it. It's read when
- * the tab opens and again on Reload.
+ * A project file open in its own tab: Markdown rendered (or as source), an HTML page live in a sandbox like a
+ * preview, an image as itself, and code (or Markdown's source) in the editor, where it can be changed and saved.
+ *
+ * It's read when the tab opens, when it comes to the front, on Reload and whenever the agent edits a file: a file
+ * with no unsaved edits takes the agent's changes as they come. One with unsaved edits keeps them and asks which
+ * version to keep, and can't be saved over the agent's until one is picked.
+ *
+ * A new file the user named has a draft marked `created` and nothing on disk: the tab opens empty in the editor and
+ * the first save creates it. If the agent makes the same file first, the user picks which version to keep.
+ *
+ * A diff tab shows the file's uncommitted changes, or what the branch committed to it, instead.
  */
 export function FileView({
   tab,
   at,
   version,
+  scope,
   active,
+  pulse,
+  askClose,
   viewed,
   onToggleViewed,
   onBack,
   onClose,
+  onCancelClose,
+  onCreated,
+  onShowFolder,
 }: {
   tab: FileTab;
   /** The thread, or the checkout with no thread yet, whose folders a diff tab's file is in. */
   at: Checkout | null;
   /** Bumps when the app changed git's index or HEAD, so the tab reads its file or diff again. */
   version: number;
-  active: boolean;
   /** A diff tab's mark in the thread's review; absent with no thread to keep it. */
   viewed?: boolean;
   onToggleViewed?: () => void;
+  /** The thread the tab belongs to: its unsaved edits are kept under it. */
+  scope: string;
+  active: boolean;
+  /** Changes whenever the agent edits a file, so the tab can check whether this one changed. */
+  pulse: number;
+  /** Closing was asked for while the file had unsaved edits: ask whether to save them. */
+  askClose: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
-  /** Absent when the file is shown inside another tab, such as the explorer. */
-  onClose?: () => void;
+  onClose: () => void;
+  onCancelClose: () => void;
+  /** A new file was saved for the first time: it's on disk now. */
+  onCreated?: (path: string) => void;
+  /** Shows a folder ("folder-name/rest") open in the file tree; absent where there's no tree (a cloud thread). */
+  onShowFolder?: (path: string) => void;
 }) {
-  const [file, setFile] = useState<FileArtifact | null>(null);
+  // A new file has nothing to read yet; its tab starts on an empty one, in the editor (a Markdown file's source).
+  const [file, setFile] = useState<FileArtifact | null>(() =>
+    getDraft(scope, tab.path)?.created ? blankFile(tab.path) : null,
+  );
+
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<Rendered>('rendered');
+  const [view, setView] = useState<Rendered>(() =>
+    getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
+  );
+
+  const [note, setNote] = useState<Note>(null);
+  const [flash, setFlash] = useState<{start: number; end: number}[]>([]);
+  const [comparing, setComparing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const draft = useDraft(scope, tab.path);
+
+  // Read in effects and callbacks without re-subscribing them on every keystroke.
+  const latest = useRef({file, draft});
+  latest.current = {file, draft};
+  // Counts saves: a read begun before the last save may have seen the file before it, so what it got is dropped.
+  const saves = useRef(0);
 
   const local = localApi();
-  const load = useCallback(() => {
-    let live = true;
-    const fail = (err: Error) => live && setError(err.message);
 
-    if (tab.diff && at) {
-      host.getFileDiff(at, tab.path, tab.diff, tab.base).then(d => {
-        if (!live) return;
-        // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
-        setDiff(d.binary ? null : d);
-        setError(
-          d.binary
-            ? "Binary file changed; there's no text diff to show."
-            : null,
+  /** Reads the file again: fresh on a new tab or Reload, or checking for the agent's changes (`quiet`). */
+  const load = useCallback(
+    (quiet = false) => {
+      let live = true;
+
+      const stop = () => {
+        live = false;
+      };
+
+      const saved = saves.current;
+      const current = () => live && saved === saves.current;
+
+      if (tab.diff && at) {
+        host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
+          d => {
+            if (!current()) return;
+            // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
+            setDiff(d.binary ? null : d);
+            setError(
+              d.binary
+                ? "Binary file changed; there's no text diff to show."
+                : null,
+            );
+          },
+          (err: Error) => current() && setError(err.message),
         );
-      }, fail);
-    } else {
-      host.readFile(tab.path).then(f => {
-        if (!live) return;
-        setFile(f);
-        setError(null);
-      }, fail);
-    }
 
-    return () => {
-      live = false;
-    };
-  }, [tab.path, tab.diff, tab.base, at]);
+        return stop;
+      }
+
+      host.readFile(tab.path).then(
+        f => {
+          if (!current()) return;
+          setError(null);
+          const {file: was, draft: d} = latest.current;
+
+          // A new file is on disk before the user saved it: the agent made it too. The same text, or something that
+          // can't be edited, is simply taken; otherwise the user picks which to keep.
+          if (d?.created) {
+            setFile(f);
+            if (f.type !== 'text' || f.text === d.text)
+              setDraft(scope, tab.path, null);
+            else if (f.text !== d.theirs)
+              setDraft(scope, tab.path, {...d, theirs: f.text});
+
+            return;
+          }
+
+          if (f.type !== 'text' || !quiet || was?.type !== 'text') {
+            setFile(f);
+
+            return;
+          }
+
+          if (d) {
+            // The agent made the same change as the user: nothing is left to pick.
+            if (f.text === d.text) {
+              setFile(f);
+              setDraft(scope, tab.path, null);
+            } else if (f.text !== d.base && f.text !== d.theirs) {
+              setDraft(scope, tab.path, {...d, theirs: f.text});
+            }
+
+            return;
+          }
+
+          const lines = changedLines(was.text, f.text);
+          if (!lines) return;
+          setFile(f);
+          setFlash([lines]);
+          setNote('updated');
+        },
+        (err: Error) => {
+          if (!current()) return;
+          const d = latest.current.draft;
+
+          if (!d?.created) {
+            setError(err.message);
+
+            return;
+          }
+
+          // A new file not on disk (yet, or again: one the agent made and removed leaves nothing to pick).
+          setError(null);
+          setFile(blankFile(tab.path));
+          if (d.theirs !== undefined)
+            setDraft(scope, tab.path, {...d, theirs: undefined});
+        },
+      );
+
+      return stop;
+    },
+    [tab.path, tab.diff, tab.base, at, scope],
+  );
 
   // `version` only triggers a read.
-  useEffect(load, [load, version]);
+  useEffect(() => load(), [load, version]);
+
+  // The agent edited something, or the tab came back to the front: see whether the file changed under it.
+  const checked = useRef({pulse, active});
   useEffect(() => {
-    if (active) root.current?.focus();
+    const was = checked.current;
+    checked.current = {pulse, active};
+    if (pulse !== was.pulse || (active && !was.active)) return load(true);
+  }, [pulse, active, load]);
+
+  // Unless something in the tab has it already (a new file's editor).
+  useEffect(() => {
+    if (active && !root.current?.contains(document.activeElement))
+      root.current?.focus();
   }, [active]);
 
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 2500);
+
+    return () => clearTimeout(t);
+  }, [note]);
+
+  const text = file?.type === 'text' ? file.text : null;
+  const shown = draft?.text ?? text;
+  const dirty = !!draft && (draft.text !== draft.base || !!draft.created);
+  const created = !!draft?.created;
+  const conflict = draft?.theirs !== undefined;
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
+
+  const edit = useCallback(
+    (next: string) => {
+      const {file: f, draft: d} = latest.current;
+      if (f?.type !== 'text') return;
+      setDraft(scope, tab.path, {...d, base: d?.base ?? f.text, text: next});
+      setNote(null);
+    },
+    [scope, tab.path],
+  );
+
+  /**
+   * Writes the draft, over what the file held when the edits began (or over the agent's version, to keep the user's).
+   * If the file changed again since, nothing is written and the user is asked to pick.
+   */
+  const save = useCallback(
+    async (over?: string) => {
+      const {file: f, draft: d} = latest.current;
+      if (f?.type !== 'text' || !d || busy) return false;
+      // Saving would overwrite the agent's changes: one version has to be picked first.
+      if (d.theirs !== undefined && over === undefined) return false;
+      setBusy(true);
+
+      try {
+        // A new file is created, never written over one that's there by now (null: only if nothing is).
+        const result = await host.saveFile(
+          tab.path,
+          d.text,
+          over ?? (d.created ? null : d.base),
+        );
+
+        if (!result.saved) {
+          setDraft(scope, tab.path, {...d, theirs: result.text});
+
+          return false;
+        }
+
+        saves.current++;
+        setFile({...f, text: d.text});
+        setDraft(scope, tab.path, null);
+        setComparing(false);
+        setNote('saved');
+        if (d.created) onCreated?.(tab.path);
+
+        return true;
+      } catch (err) {
+        setError((err as Error).message);
+
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [busy, scope, tab.path, onCreated],
+  );
+
+  const keepMine = () => {
+    if (draft?.theirs !== undefined) void save(draft.theirs);
+  };
+
+  const takeTheirs = () => {
+    const {file: f, draft: d} = latest.current;
+    if (f?.type !== 'text' || d?.theirs === undefined) return;
+    const lines = changedLines(d.text, d.theirs);
+    setFile({...f, text: d.theirs});
+    setDraft(scope, tab.path, null);
+    setComparing(false);
+    if (lines) setFlash([lines]);
+    // The agent's new file is the one kept: it's on disk.
+    if (d.created) onCreated?.(tab.path);
+  };
+
+  const revert = () => {
+    setDraft(scope, tab.path, null);
+    setComparing(false);
+  };
 
   let body: React.ReactNode = null;
 
@@ -108,6 +352,34 @@ export function FileView({
     );
   } else if (!file) {
     body = null;
+  } else if (file.type === 'unsupported' && file.dir) {
+    // A folder has nothing to show in a tab: its files are in the tree, which this says how to get to.
+    const name = file.relative.split('/').pop() || file.folder;
+    body = (
+      <div className="flex size-full flex-col items-center justify-center gap-2 p-6 text-center">
+        <FolderOpenIcon size={20} className="text-muted-soft" />
+        <p className="type-small font-medium text-ink">{name} is a folder</p>
+        <p className="type-caption text-muted-ink">
+          {onShowFolder
+            ? 'Its files are listed in Files, in the right panel. Pick one to open it here.'
+            : 'Open one of its files from the chat to see it here.'}
+        </p>
+        {onShowFolder && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={() =>
+              onShowFolder(
+                file.relative ? `${file.folder}/${file.relative}` : file.folder,
+              )
+            }
+          >
+            Show in Files
+          </Button>
+        )}
+      </div>
+    );
   } else if (file.type === 'unsupported') {
     body = <Notice>{file.reason}</Notice>;
   } else if (file.type === 'image') {
@@ -164,18 +436,37 @@ export function FileView({
         </audio>
       </div>
     );
-  } else if (markdown && view === 'rendered') {
+  } else if (markdown && view === 'rendered' && !comparing) {
     body = (
       <div className="size-full overflow-y-auto">
         <article className="mx-auto max-w-3xl px-10 pt-4 pb-16">
-          <Markdown text={file.text} />
+          <Markdown text={shown ?? file.text} />
         </article>
+      </div>
+    );
+  } else if (conflict && comparing && draft) {
+    body = (
+      <div className="size-full overflow-hidden bg-surface">
+        <CompareEditor
+          path={file.relative}
+          theirs={draft.theirs!}
+          mine={draft.text}
+          onChange={edit}
+          onSave={keepMine}
+        />
       </div>
     );
   } else {
     body = (
       <div className="size-full overflow-hidden bg-surface">
-        <CodeViewer path={file.relative} code={file.text} fill />
+        <FileEditor
+          path={file.relative}
+          value={shown ?? file.text}
+          onChange={edit}
+          onSave={() => void save()}
+          flash={flash}
+          autoFocus={active && created}
+        />
       </div>
     );
   }
@@ -187,78 +478,250 @@ export function FileView({
       role="tabpanel"
       aria-label={tab.title}
       onKeyDown={e => {
-        if (e.key !== 'Escape') return;
+        // The editor's own Escape (closing find, a suggestion) comes first.
+        if (e.key !== 'Escape' || e.defaultPrevented) return;
         e.preventDefault();
         onBack();
       }}
       className="absolute inset-0 flex flex-col bg-surface-soft outline-none"
     >
-      <div className="flex items-center gap-3 px-4 py-2">
-        <ArtifactIcon kind="file" className="text-muted-ink" />
+      {/* The tab names the file and closes it; this bar says where it lives and what can be done with it. */}
+      <div className="flex h-11 shrink-0 items-center gap-3 px-4">
         <span
-          className="min-w-0 truncate type-small font-medium text-ink"
+          className="min-w-0 truncate type-small text-muted-ink"
           title={file ? `${file.folder}/${file.relative}` : undefined}
         >
           {file?.relative ?? tab.path}
         </span>
-        {tab.diff ? (
-          diff && (
-            <LineStat
-              additions={diff.additions}
-              deletions={diff.deletions}
-              className="type-caption"
-            />
-          )
-        ) : (
-          <KindTag kind="file" />
+        {tab.diff && diff && (
+          <LineStat
+            additions={diff.additions}
+            deletions={diff.deletions}
+            className="type-caption"
+          />
         )}
         <span className="flex-1" />
         {tab.diff && onToggleViewed && (
           <ViewedToggle viewed={!!viewed} onToggle={onToggleViewed} />
         )}
-        {markdown && (
-          <div className="grid grid-cols-2 rounded-(--radius-sm) bg-surface-card p-0.5">
-            {(['rendered', 'source'] as const).map(v => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={v === view}
-                onClick={() => setView(v)}
-                className={cn(
-                  'cursor-pointer rounded-[calc(var(--radius-sm)-2px)] px-2 type-caption leading-6 transition-colors',
-                  v === view
-                    ? 'bg-surface font-medium text-ink shadow-(--shadow-sm)'
-                    : 'text-muted-ink hover:text-ink',
-                )}
+        {created && !conflict && !note && (
+          <span className="shrink-0 type-caption text-muted-soft">
+            New file · not on disk until you save
+          </span>
+        )}
+        {note && (
+          <span className="shrink-0 type-caption text-muted-soft">
+            {note === 'saved' ? 'Saved' : 'Updated by the agent'}
+          </span>
+        )}
+        {markdown && !comparing && (
+          <Segmented
+            options={[
+              {value: 'rendered', label: 'Preview'},
+              {value: 'source', label: 'Source'},
+            ]}
+            value={view}
+            onChange={setView}
+          />
+        )}
+        {dirty && !conflict ? (
+          <>
+            {/* A new file has nothing to go back to: closing it without saving drops it. */}
+            {!created && (
+              <Button variant="outline" size="sm" onClick={revert}>
+                <RotateCcwIcon size={13} />
+                Revert
+              </Button>
+            )}
+            <Button size="sm" disabled={busy} onClick={() => void save()}>
+              Save
+              <span className="font-normal opacity-60">⌘S</span>
+            </Button>
+          </>
+        ) : (
+          !dirty && (
+            <>
+              <IconButton
+                label="Reload"
+                onClick={() => load()}
+                className="size-7"
               >
-                {v === 'rendered' ? 'Preview' : 'Source'}
-              </button>
-            ))}
-          </div>
-        )}
-        <IconButton label="Reload" onClick={load} className="size-7">
-          <RotateCwIcon size={14} />
-        </IconButton>
-        {local && (
-          <IconButton
-            label="Open in default app"
-            onClick={() =>
-              void local
-                .openFile(tab.path, 'default')
-                .catch((err: Error) => console.error(err.message))
-            }
-            className="size-7"
-          >
-            <ExternalLinkIcon size={14} />
-          </IconButton>
-        )}
-        {onClose && (
-          <IconButton label="Close tab" onClick={onClose} className="size-7">
-            <XIcon size={15} />
-          </IconButton>
+                <RotateCwIcon size={14} />
+              </IconButton>
+              {local && (
+                <IconButton
+                  label="Open in default app"
+                  onClick={() =>
+                    void local
+                      .openFile(tab.path, 'default')
+                      .catch((err: Error) => console.error(err.message))
+                  }
+                  className="size-7"
+                >
+                  <ExternalLinkIcon size={14} />
+                </IconButton>
+              )}
+            </>
+          )
         )}
       </div>
+
+      {/* Like a conflicted file's header on the Conflicts page: a warning, why, then the sides as equal outline buttons. */}
+      {conflict && (
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-y border-hairline bg-surface px-4 py-1.5">
+          <TriangleAlertIcon size={14} className="shrink-0 text-warning-ink" />
+          <span className="min-w-0 flex-1 type-small text-muted-ink">
+            {created
+              ? 'The agent created this file while you were writing it.'
+              : 'The agent changed this file while you were editing it.'}
+          </span>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              className="aria-pressed:bg-selected"
+              aria-pressed={comparing}
+              onClick={() => setComparing(c => !c)}
+            >
+              <GitCompareIcon size={13} />
+              Compare
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              title="Drop your edits and take the agent's version"
+              onClick={takeTheirs}
+            >
+              Use the agent's
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              title="Save your version over the agent's"
+              onClick={keepMine}
+            >
+              Keep mine
+            </Button>
+          </span>
+        </div>
+      )}
+
       <div className="relative min-h-0 flex-1">{body}</div>
+
+      <Dialog open={askClose} onOpenChange={open => !open && onCancelClose()}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Save changes to {tab.title}?</DialogTitle>
+            <DialogDescription>
+              {conflict
+                ? created
+                  ? 'The agent created it too. Your text is lost if you close it now.'
+                  : 'The agent changed it too. Your edits are lost if you close it now.'
+                : created
+                  ? "It isn't on disk yet: closing without saving leaves nothing behind."
+                  : 'Your edits are lost if you close it without saving.'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={onCancelClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setDraft(scope, tab.path, null);
+                onClose();
+              }}
+            >
+              Don't save
+            </Button>
+            {!conflict && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void save().then(ok => (ok ? onClose() : onCancelClose()))
+                }
+              >
+                Save
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/** Two or more views of one thing, like the Markdown bar's Preview and Source. */
+function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: {value: T; label: string}[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div
+      className="grid shrink-0 rounded-(--radius-sm) bg-surface-card p-0.5"
+      style={{gridTemplateColumns: `repeat(${options.length}, auto)`}}
+    >
+      {options.map(o => (
+        <button
+          key={o.value}
+          type="button"
+          aria-pressed={o.value === value}
+          onClick={() => onChange(o.value)}
+          className={cn(
+            'cursor-pointer rounded-[calc(var(--radius-sm)-2px)] px-2 type-caption leading-6 transition-colors',
+            o.value === value
+              ? 'bg-surface font-medium text-ink shadow-(--shadow-sm)'
+              : 'text-muted-ink hover:text-ink',
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The tab the file explorer opens before a file is picked: it says what to do, and the picked file takes its place. */
+export function PickFileView({
+  active,
+  onBack,
+}: {
+  active: boolean;
+  /** Brings the conversation to the front, leaving the tab open. */
+  onBack: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) root.current?.focus();
+  }, [active]);
+
+  return (
+    <div
+      ref={root}
+      tabIndex={-1}
+      role="tabpanel"
+      aria-label="Pick a file"
+      onKeyDown={e => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        onBack();
+      }}
+      className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface-soft p-6 text-center outline-none"
+    >
+      <ArtifactIcon kind="explorer" size={20} className="text-muted-soft" />
+      <p className="type-small font-medium text-ink">
+        Pick a file in the explorer
+      </p>
+      <p className="type-caption text-muted-ink">It opens here.</p>
     </div>
   );
 }

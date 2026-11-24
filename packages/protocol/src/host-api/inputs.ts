@@ -2,10 +2,12 @@ import {z} from 'zod';
 
 import {
   ApprovalPolicy,
+  FeatureFlagId,
   MAX_ATTACHMENTS,
   MessageIntent,
   MessageWhileRunning,
   NetworkAccess,
+  SubagentAccess,
 } from '../index.ts';
 import {MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS} from './types.ts';
 
@@ -53,11 +55,22 @@ export const SettingsUpdate = z.strictObject({
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
+  subagentAccess: SubagentAccess.optional(),
+  subagentMaxSteps: z.number().int().min(10).max(10_000).optional(),
+  /** Up to a day. */
+  subagentTimeoutMinutes: z.number().int().min(1).max(1440).optional(),
+  subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
+  autoWorktrees: z.boolean().optional(),
+  autoThreads: z.boolean().optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
+  maxSteps: z.number().int().min(10).max(10_000).optional(),
+  maxImages: z.number().int().min(1).max(500).optional(),
+  /** Turns the named feature flags on or off; flags left out keep their state. */
+  featureFlags: z.partialRecord(FeatureFlagId, z.boolean()).optional(),
   /** Empty or null clears the saved value. */
   daytonaApiKey: text(4096).nullable().optional(),
   daytonaApiUrl: text(2048).nullable().optional(),
@@ -120,7 +133,7 @@ export const MessageInput = z
   );
 export type MessageInput = z.infer<typeof MessageInput>;
 
-const ProjectIconInput = z.strictObject({
+export const ProjectIconInput = z.strictObject({
   glyph: z.string().trim().min(1).max(32),
   color: z.enum(PROJECT_COLORS),
   image: z

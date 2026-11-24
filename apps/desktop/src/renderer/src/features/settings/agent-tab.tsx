@@ -5,6 +5,7 @@ import {
   NETWORK_ACCESS,
   type NetworkAccess,
   type PermissionRule,
+  type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
@@ -14,12 +15,9 @@ import {useEffect, useState} from 'react';
 import {XIcon} from '@/components/icons';
 import {
   SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupHint,
-  SettingsGroupTitle,
   SettingsHeader,
   SettingsRow,
+  SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
@@ -55,6 +53,73 @@ const MESSAGE_MODES: {
   },
 ];
 
+const SUBAGENT_ACCESS: {
+  value: SubagentAccess;
+  label: string;
+  detail: string;
+}[] = [
+  {
+    value: 'read-only',
+    label: 'Read only',
+    detail:
+      'Subagents only look things up in your files and connected services, and never change anything.',
+  },
+  {
+    value: 'thread',
+    label: 'Same as thread',
+    detail:
+      "Subagents can also edit files, run commands and use connected services, under the thread's approval policy. They ask where the thread would.",
+  },
+];
+
+/** Model calls per turn to choose from; 200 is the default. */
+const MAX_STEPS = [50, 100, 200, 500, 1000, 1500, 2000];
+
+const stepOptions = (current: number) =>
+  [...new Set([...MAX_STEPS, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 200 ? `${n} (default)` : String(n),
+    }));
+
+/** Images per request to choose from; 50 is the default. */
+const MAX_IMAGES = [10, 20, 50, 100, 200];
+const DEFAULT_MAX_IMAGES = 50;
+
+const imageOptions = (current: number) =>
+  [...new Set([...MAX_IMAGES, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === DEFAULT_MAX_IMAGES ? `${n} (default)` : String(n),
+    }));
+
+/** Minutes a subagent run may take to choose from; 10 is the default. */
+const SUBAGENT_MINUTES = [5, 10, 20, 30, 60, 120, 240];
+
+const minutes = (n: number) =>
+  n % 60 === 0 ? `${n / 60} hour${n === 60 ? '' : 's'}` : `${n} min`;
+
+const minuteOptions = (current: number) =>
+  [...new Set([...SUBAGENT_MINUTES, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 10 ? `${minutes(n)} (default)` : minutes(n),
+    }));
+
+/** Subagents one thread runs at once to choose from; 4 is the default. */
+const CONCURRENT = [2, 4, 8, 16, 32, 64];
+
+const concurrentOptions = (current: number) =>
+  [...new Set([...CONCURRENT, current])]
+    .sort((a, b) => a - b)
+    .map(n => ({
+      value: String(n),
+      label: n === 4 ? `${n} (default)` : String(n),
+    }));
+
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
 
@@ -82,6 +147,13 @@ export function AgentTab({
   onSave: Save;
 }) {
   const current = POLICIES.find(p => p.value === settings.policy);
+  const subagents = SUBAGENT_ACCESS.find(
+    a => a.value === settings.subagentAccess,
+  );
+
+  // "Same as thread" shows the policy it follows now.
+  const ReadOnlyIcon = POLICIES[0]!.icon;
+  const ThreadIcon = current?.icon ?? ReadOnlyIcon;
   const projects = useProjects();
 
   const outcome = (rule: PermissionRule) => {
@@ -98,15 +170,10 @@ export function AgentTab({
     <>
       <SettingsHeader title="Agent" description={blurb} />
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Permissions</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Applies to every project and takes effect immediately.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Permissions"
+        hint="What new threads start with, in every project. A thread keeps its own, changed in its composer."
+      >
         <SettingsCard>
           <SettingsRow
             title="Approval policy"
@@ -151,6 +218,52 @@ export function AgentTab({
               }))}
             />
           </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Worktrees and threads"
+        hint="When the agent moves to its own branch or hands work to a new thread."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Create worktrees without asking"
+            description="The agent moves its thread into a new or existing worktree without a card. It still asks when there are uncommitted changes."
+          >
+            <Switch
+              checked={settings.autoWorktrees}
+              aria-label="Create worktrees without asking"
+              onCheckedChange={on => void onSave({autoWorktrees: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Start threads without asking"
+            description="The agent starts new threads without a card, in the project and worktree it picked. A thread in a new worktree also needs worktrees to be allowed."
+          >
+            <Switch
+              checked={settings.autoThreads}
+              aria-label="Start threads without asking"
+              onCheckedChange={on => void onSave({autoThreads: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Push thread snapshots"
+            description="After each turn, worktree threads save their files to refs/rokura/… in the repository. When on, those refs are also pushed to origin."
+          >
+            <Switch
+              checked={settings.pushSnapshots}
+              aria-label="Push thread snapshots"
+              onCheckedChange={on => void onSave({pushSnapshots: on})}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Turns"
+        hint="How the agent handles each message you send."
+      >
+        <SettingsCard>
           <SettingsRow
             title="Message while the agent is working"
             description={
@@ -179,28 +292,113 @@ export function AgentTab({
             />
           </SettingsRow>
           <SettingsRow
-            title="Push thread snapshots"
-            description="After each turn, worktree threads save their files to refs/rokura/… in the repository. When on, those refs are also pushed to origin."
+            title="Steps per turn"
+            description="The most model calls the agent makes for one message before it stops and reports back. Applies from each thread's next message."
           >
-            <Switch
-              checked={settings.pushSnapshots}
-              aria-label="Push thread snapshots"
-              onCheckedChange={on => void onSave({pushSnapshots: on})}
+            <SettingsSelect
+              title="Steps per turn"
+              label={String(settings.maxSteps)}
+              value={String(settings.maxSteps)}
+              aria-label="Steps per turn"
+              onValueChange={value => void onSave({maxSteps: Number(value)})}
+              options={stepOptions(settings.maxSteps)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Images per request"
+            description="The most screenshots and images the model sees at once. Older ones are left out with a note saying where they came from, so the agent can look again. Anthropic models take at most 100."
+          >
+            <SettingsSelect
+              title="Images per request"
+              label={String(settings.maxImages)}
+              value={String(settings.maxImages)}
+              aria-label="Images per request"
+              onValueChange={value => void onSave({maxImages: Number(value)})}
+              options={imageOptions(settings.maxImages)}
             />
           </SettingsRow>
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
 
-      <SettingsGroup>
-        <SettingsGroupHead>
-          <div className="flex flex-col gap-0.5">
-            <SettingsGroupTitle>Saved answers</SettingsGroupTitle>
-            <SettingsGroupHint>
-              Actions you chose “Don’t ask again” for. Deny wins over allow, and
-              allow never lifts the read-only policy.
-            </SettingsGroupHint>
-          </div>
-        </SettingsGroupHead>
+      <SettingsSection
+        title="Subagents"
+        hint="Helpers the agent sends off to look things up or work in parallel."
+      >
+        <SettingsCard>
+          <SettingsRow title="Access" description={subagents?.detail}>
+            <SettingsSelect
+              title="Subagents"
+              label={subagents?.label ?? settings.subagentAccess}
+              value={settings.subagentAccess}
+              aria-label="Subagents"
+              onValueChange={value =>
+                void onSave({subagentAccess: value as SubagentAccess})
+              }
+              options={SUBAGENT_ACCESS.map(a => ({
+                value: a.value,
+                label: a.label,
+                description: a.detail,
+                icon:
+                  a.value === 'thread' ? (
+                    <ThreadIcon size={12} />
+                  ) : (
+                    <ReadOnlyIcon size={12} />
+                  ),
+              }))}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Steps"
+            description="The most model calls one subagent makes before it stops. Its progress is kept, and the agent can resume it."
+          >
+            <SettingsSelect
+              title="Subagent steps"
+              label={String(settings.subagentMaxSteps)}
+              value={String(settings.subagentMaxSteps)}
+              aria-label="Subagent steps"
+              onValueChange={value =>
+                void onSave({subagentMaxSteps: Number(value)})
+              }
+              options={stepOptions(settings.subagentMaxSteps)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Time limit"
+            description="How long one subagent works before it stops. Its progress is kept, and the agent can resume it."
+          >
+            <SettingsSelect
+              title="Subagent time limit"
+              label={minutes(settings.subagentTimeoutMinutes)}
+              value={String(settings.subagentTimeoutMinutes)}
+              aria-label="Subagent time limit"
+              onValueChange={value =>
+                void onSave({subagentTimeoutMinutes: Number(value)})
+              }
+              options={minuteOptions(settings.subagentTimeoutMinutes)}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Running at once"
+            description="How many subagents one thread runs at the same time. More wait for a free slot."
+          >
+            <SettingsSelect
+              title="Subagents at once"
+              label={String(settings.subagentMaxConcurrent)}
+              value={String(settings.subagentMaxConcurrent)}
+              aria-label="Subagents at once"
+              onValueChange={value =>
+                void onSave({subagentMaxConcurrent: Number(value)})
+              }
+              options={concurrentOptions(settings.subagentMaxConcurrent)}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Saved answers"
+        hint="Actions you chose “Don’t ask again” for. Deny wins over allow, and allow never lifts the read-only policy."
+      >
         <SettingsCard>
           {settings.rules.length === 0 ? (
             <SettingsRow
@@ -226,7 +424,7 @@ export function AgentTab({
             ))
           )}
         </SettingsCard>
-      </SettingsGroup>
+      </SettingsSection>
     </>
   );
 }

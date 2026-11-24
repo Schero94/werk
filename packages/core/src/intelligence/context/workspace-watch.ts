@@ -182,17 +182,34 @@ async function folderState(
   let status: string;
 
   try {
-    [top, status] = await Promise.all([
-      git(['rev-parse', '--show-toplevel']).then(r => r.stdout.trim()),
-      git([
-        'status',
+    const [[toplevel, prefix = ''], cached] = await Promise.all([
+      git(['rev-parse', '--show-toplevel', '--show-prefix']).then(r =>
+        r.stdout.split('\n'),
+      ),
+      cachesUntracked(sandbox, git),
+    ]);
+
+    top = toplevel!.trim();
+    // git's untracked cache saves opening every folder in a large repository (~450ms to ~90ms on n8n), but it's used
+    // only with the untracked mode set in config and no pathspec, so the folder is named only below the top, where
+    // status walks just that folder anyway. With --no-optional-locks the cache is read, never saved; the app's own
+    // status calls keep it up to date.
+    status = (
+      await git([
+        ...(cached
+          ? [
+              '-c',
+              'core.untrackedCache=true',
+              '-c',
+              'status.showUntrackedFiles=all',
+              'status',
+            ]
+          : ['status', '--untracked-files=all']),
         '--porcelain=v1',
         '-z',
-        '--untracked-files=all',
-        '--',
-        '.',
-      ]).then(r => r.stdout),
-    ]);
+        ...(cached && !prefix.trim() ? [] : ['--', '.']),
+      ])
+    ).stdout;
   } catch {
     return undefined;
   }
@@ -227,6 +244,37 @@ async function folderState(
   );
 
   return {head, files};
+}
+
+const untrackedCacheOk = new WeakMap<WorkspaceView, Promise<boolean>>();
+
+/**
+ * Whether the sandbox's git is 2.37 or later: the first that uses the untracked cache when every untracked file is
+ * listed, and well past 2.31's fix to how the cache was sized in memory. Asked once per sandbox.
+ */
+function cachesUntracked(
+  sandbox: WorkspaceView,
+  git: (args: string[]) => Promise<{stdout: string}>,
+): Promise<boolean> {
+  let ok = untrackedCacheOk.get(sandbox);
+
+  if (!ok) {
+    ok = git(['--version']).then(
+      r => {
+        const m = /(\d+)\.(\d+)/.exec(r.stdout);
+
+        return (
+          !!m &&
+          (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 37))
+        );
+      },
+      () => false,
+    );
+
+    untrackedCacheOk.set(sandbox, ok);
+  }
+
+  return ok;
 }
 
 /** How a file stands now, from its signature; undefined when it's no longer changed. */

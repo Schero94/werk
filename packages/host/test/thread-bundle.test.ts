@@ -89,7 +89,7 @@ async function exportIt(sam: Awaited<ReturnType<typeof samsThread>>) {
   );
 
   return {
-    bytes: finishExport(prepared, ' tests fail after the fix\n'),
+    bytes: await finishExport(prepared, ' tests fail after the fix\n'),
     summary: prepared.summary,
   };
 }
@@ -233,6 +233,202 @@ test('a damaged, foreign or newer file is refused with a reason, and nothing is 
   );
 
   assert.equal(me.store.threads.length, before);
+});
+
+test('a long thread exports what one JSON.stringify of the cleaned thread gives, letting other work run meanwhile', async () => {
+  const sam = await samsThread();
+  const {buildThreadExport, finishExport} =
+    await import('../src/thread-bundle/export.ts');
+
+  const {Scrubber} = await import('../src/thread-bundle/scrub.ts');
+  const {readThreadBundle} = await import('../src/thread-bundle/import.ts');
+
+  // Enough repeated text, with paths, keys and email addresses, for the export to take more than one slice.
+  const history = Array.from({length: 3000}, (_, i) => ({
+    role: i % 2 ? 'assistant' : 'user',
+    content: [
+      {type: 'text', text: `step ${i} in ${sam.repo}/src/pay.ts`},
+      {
+        type: 'text',
+        text: `ANTHROPIC_API_KEY=${sam.key} mail sam@example.com\n${'log line\n'.repeat(50)}`,
+      },
+    ],
+  }));
+
+  sam.store.saveThread(sam.thread.id, {
+    history: history as never,
+    events: [ev({type: 'turn.started', text: 'go', at: 1})],
+  });
+
+  const context = {system: `cwd ${sam.repo}`, messages: history, usage: []};
+  let ticks = 0;
+  const timer = setInterval(() => ticks++, 0);
+
+  const prepared = await buildThreadExport(
+    {
+      store: sam.store,
+      settings: sam.settings,
+      catalog: {} as never,
+      mcp: {servers: []} as never,
+      memory: {get: async () => undefined} as never,
+      homeDir: sam.home,
+      dataDir: path.join(sam.home, 'data'),
+      app: {version: '0.1.5', os: 'darwin', arch: 'arm64'},
+      context: async () => context as never,
+      repo: async () => ({branch: 'main', commit: 'abc1234'}),
+    },
+    sam.thread.id,
+  );
+
+  clearInterval(timer);
+  assert.ok(ticks > 0, 'timers ran while it exported');
+
+  // What it wrote before it was split into slices: each file cleaned and stringified whole, in the same order.
+  const reference = new Scrubber(
+    {
+      home: sam.home,
+      projects: [sam.repo],
+      thread: sam.store.attachmentsDir(sam.thread.id),
+    },
+    [],
+  );
+
+  const whole = (value: unknown, where: string) =>
+    JSON.stringify(reference.json(value, where), null, 1);
+
+  const bundle = readThreadBundle(await finishExport(prepared, undefined));
+  const text = (name: string) =>
+    new TextDecoder().decode(bundle.files.get(name));
+
+  assert.equal(
+    text('thread.json'),
+    whole(sam.store.threadSources(sam.thread.id).saved, 'thread.json'),
+  );
+
+  // The Context page's messages are the saved conversation, so they're pointed to rather than written again.
+  const {messages: _, ...page} = context;
+  assert.equal(
+    text('context/thread-context.json'),
+    whole(
+      {...page, messagesIn: 'thread.json history'},
+      'context/thread-context.json',
+    ),
+  );
+
+  // Repeated text is cleaned once, but still counted every time it appears: once per message.
+  assert.equal(prepared.summary.secretsRedacted, reference.secrets);
+  assert.equal(prepared.summary.secretsRedacted, 3000);
+  assert.equal(prepared.summary.personal.length, reference.personal.length);
+  assert.ok(!text('thread.json').includes(sam.key));
+
+  // The size shown is the zip's, worked out without building it.
+  const {writeZipAsync} = await import('../src/thread-bundle/zip.ts');
+  assert.equal(
+    prepared.summary.bytes,
+    (await writeZipAsync(prepared.files)).byteLength,
+  );
+});
+
+test("a zip's size is worked out exactly, whatever its names and contents", async () => {
+  const {writeZipAsync, zipSize} = await import('../src/thread-bundle/zip.ts');
+  const files = new Map([
+    ['thread.json', enc.encode('{"a":1}'.repeat(5000))],
+    ['attachments/schéma größe.png', new Uint8Array([0x89, 1, 2, 3])],
+    ['empty.txt', new Uint8Array()],
+  ]);
+
+  assert.equal(await zipSize(files), (await writeZipAsync(files)).byteLength);
+});
+
+test("the Context page keeps its messages when they aren't the saved conversation", async () => {
+  const sam = await samsThread();
+  const {buildThreadExport} = await import('../src/thread-bundle/export.ts');
+  const ahead = [{role: 'user', content: 'not saved yet'}];
+
+  const prepared = await buildThreadExport(
+    {
+      store: sam.store,
+      settings: sam.settings,
+      catalog: {} as never,
+      mcp: {servers: []} as never,
+      memory: {get: async () => undefined} as never,
+      homeDir: sam.home,
+      dataDir: path.join(sam.home, 'data'),
+      app: {version: '0.1.5', os: 'darwin', arch: 'arm64'},
+      context: async () => ({system: 'x', messages: ahead, usage: []}) as never,
+      repo: async () => null,
+    },
+    sam.thread.id,
+  );
+
+  const page = JSON.parse(
+    new TextDecoder().decode(prepared.files.get('context/thread-context.json')),
+  );
+
+  assert.deepEqual(page.messages, ahead);
+  assert.equal(page.messagesIn, undefined);
+});
+
+test('the sliced JSON writer gives the same bytes as JSON.stringify, at every depth', async () => {
+  const {Pace, prettyJsonBytes} = await import('../src/thread-bundle/pace.ts');
+  const values: unknown[] = [
+    {},
+    [],
+    'text',
+    42,
+    null,
+    {
+      a: [1, 'two\nlines', {b: []}, {}, [[]], undefined, () => 1],
+      skipped: undefined,
+      fn: () => 1,
+      when: new Date(0),
+      unicode: 'émoji 🎉 \u2028 "quoted" \\',
+      ['__proto__']: {x: 1},
+      nested: {deep: {deeper: {deepest: [{k: 'v'}, [1, [2, [3]]]]}}},
+      n: [NaN, Infinity, -0, 1.5e300],
+    },
+    [undefined, {only: undefined}, {first: undefined, second: 2}],
+  ];
+
+  for (const value of values)
+    for (const depth of [0, 1, 2, 3, 4, 8]) {
+      const bytes = await prettyJsonBytes(value, new Pace(), depth);
+      assert.equal(
+        new TextDecoder().decode(bytes),
+        JSON.stringify(value, null, 1) ?? '',
+        `depth ${depth}: ${JSON.stringify(value)}`,
+      );
+    }
+});
+
+test('the paced string mapper gives what mapStrings gives, mapping strings in the same order', async () => {
+  const {mapStrings, mapStringsPaced} =
+    await import('../src/thread-bundle/scrub.ts');
+
+  const {Pace} = await import('../src/thread-bundle/pace.ts');
+  const value = {
+    a: ['x', {b: 'y', c: [1, null, 'z']}, []],
+    d: {},
+    e: 'w',
+    f: true,
+    ['__proto__']: {g: 'v'},
+  };
+
+  const recorder = (seen: string[]) => (s: string) => {
+    seen.push(s);
+
+    return s.toUpperCase();
+  };
+
+  const syncSeen: string[] = [];
+  const pacedSeen: string[] = [];
+  const sync = mapStrings(value, recorder(syncSeen));
+  const paced = await mapStringsPaced(value, recorder(pacedSeen), new Pace());
+
+  assert.deepEqual(paced, sync);
+  assert.deepEqual(pacedSeen, syncSeen);
+  // Same keys in the same order, `__proto__` included as a key of its own.
+  assert.equal(JSON.stringify(paced), JSON.stringify(sync));
 });
 
 test('re-exporting an import keeps where it came from first', async () => {

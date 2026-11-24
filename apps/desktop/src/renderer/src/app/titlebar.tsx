@@ -1,8 +1,14 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
-import {CalendarClockIcon, ChartColumnIcon, InboxIcon} from 'lucide-react';
+import {
+  BotIcon,
+  ChartColumnIcon,
+  CloudIcon,
+  FolderPlusIcon,
+  GitBranchIcon,
+  GitForkIcon,
+} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
-import {CostTag} from '@/components/cost-tag';
 import {BrainIcon, SettingsIcon} from '@/components/icons';
 import {
   PROJECT_TABS,
@@ -15,35 +21,32 @@ import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
 
-/** Where you are, and the thread's cost. Sits in the window's top bar, after its navigation buttons. */
+/** Where you are. Sits in the window's top bar, after its navigation buttons. */
 export function Titlebar({
   settingsTab,
   settingsPage,
   onSettingsTab,
   projectTab,
   projectSettings,
+  creatingProject = false,
   project,
+  place,
   tabs,
   showingUsage = false,
   memory,
   hub,
-  automation,
-  cost,
-  onShowCost,
+  bot,
   onNewThread,
 }: {
-  /** The Inbox or an Automations page is open: its section, the page under it, and the way back to the section. */
+  /** A Bots page is open: the page under Bots, and the way back to a bot's conversation. */
   hub?: {
-    section: 'inbox' | 'automations';
     page?: string;
     onSection: () => void;
+    /** The bot the page belongs to, e.g. its settings: a step between Bots and the page, back to its chat. */
+    bot?: {name: string; onOpen: () => void};
   } | null;
-  /** The open thread is an automation's run: the breadcrumb leads back through Automations and that automation instead of the project. */
-  automation?: {
-    name: string;
-    onOpen: () => void;
-    onAutomations: () => void;
-  } | null;
+  /** The open thread is a bot's conversation: the breadcrumb names Bots instead of the project. */
+  bot?: boolean;
   /** The settings tab being shown, or null outside settings. */
   settingsTab: SettingsTabId | null;
   /** A page under the settings tab, such as a provider; the tab's crumb then leads back to it. */
@@ -53,17 +56,25 @@ export function Titlebar({
   projectTab: ProjectTabId | null;
   /** The project being edited, if any. */
   projectSettings: Project | undefined;
+  /** The new-project form is open; the breadcrumb names it instead of the thread. */
+  creatingProject?: boolean;
   project: Project | undefined;
+  /**
+   * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
+   * the same step, which then starts a new thread there. Absent for a project without git, so its path says nothing
+   * about branches.
+   */
+  place?: {
+    kind: 'branch' | 'worktree' | 'cloud';
+    label: string;
+    onNewThread: () => void;
+  } | null;
   /** The thread's tabs, which end the breadcrumb after the project name. */
   tabs: ReactNode;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
   showingUsage?: boolean;
   /** The Memory page is open, at this section; the breadcrumb names it. */
   memory?: string | null;
-  /** What the thread has cost so far in USD; hidden when absent. */
-  cost?: number;
-  /** Opens the cost breakdown, from the thread cost. */
-  onShowCost?: () => void;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -87,24 +98,30 @@ export function Titlebar({
                 className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
                 onClick={hub.onSection}
               >
-                <CalendarClockIcon size={14} />
-                <BreadcrumbText className="text-inherit">
-                  Automations
-                </BreadcrumbText>
+                <BotIcon size={14} />
+                <BreadcrumbText className="text-inherit">Bots</BreadcrumbText>
               </button>
               <BreadcrumbSeparator />
+              {hub.bot && (
+                <>
+                  <button
+                    type="button"
+                    className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
+                    onClick={hub.bot.onOpen}
+                  >
+                    <BreadcrumbText className="text-inherit">
+                      {hub.bot.name}
+                    </BreadcrumbText>
+                  </button>
+                  <BreadcrumbSeparator />
+                </>
+              )}
               <BreadcrumbCurrent>{hub.page}</BreadcrumbCurrent>
             </>
           ) : (
             <span className={BREADCRUMB_ITEM}>
-              {hub.section === 'inbox' ? (
-                <InboxIcon size={14} />
-              ) : (
-                <CalendarClockIcon size={14} />
-              )}
-              <BreadcrumbText className="text-ink">
-                {hub.section === 'inbox' ? 'Inbox' : 'Automations'}
-              </BreadcrumbText>
+              <BotIcon size={14} />
+              <BreadcrumbText className="text-ink">Bots</BreadcrumbText>
             </span>
           )}
         </Breadcrumb>
@@ -153,45 +170,62 @@ export function Titlebar({
             {PROJECT_TABS.find(t => t.id === projectTab)?.label}
           </BreadcrumbCurrent>
         </Breadcrumb>
-      ) : automation ? (
+      ) : creatingProject ? (
         <Breadcrumb>
-          <button
-            type="button"
-            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-            onClick={automation.onAutomations}
-          >
-            <CalendarClockIcon size={14} />
-            <BreadcrumbText className="text-inherit">
-              Automations
-            </BreadcrumbText>
-          </button>
+          <span className={BREADCRUMB_ITEM}>
+            <FolderPlusIcon size={14} />
+            <BreadcrumbText className="text-ink">New project</BreadcrumbText>
+          </span>
+        </Breadcrumb>
+      ) : bot ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <BotIcon size={14} />
+            <BreadcrumbText>Bots</BreadcrumbText>
+          </span>
           <BreadcrumbSeparator />
-          <button
-            type="button"
-            className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-            onClick={automation.onOpen}
-          >
-            <BreadcrumbText className="text-inherit">
-              {automation.name}
-            </BreadcrumbText>
-          </button>
-          <BreadcrumbSeparator />
+          {/* A bot's conversation is titled with its name already, so the tabs say it once. */}
           {tabs}
         </Breadcrumb>
       ) : (
         project && (
           <Breadcrumb>
+            {/* The project and where it works are one step: both start a new thread in the same place. */}
             <button
               type="button"
-              className={cn(BREADCRUMB_ITEM, BREADCRUMB_LINK)}
-              onClick={onNewThread}
-              title={project.sources.map(s => sourceDetail(s)).join('\n')}
+              className={cn(
+                BREADCRUMB_ITEM,
+                BREADCRUMB_LINK,
+                'group/place',
+                place && 'max-w-[320px]',
+              )}
+              onClick={place ? place.onNewThread : onNewThread}
+              title={
+                place
+                  ? `New thread in ${project.name} on ${place.label}`
+                  : project.sources.map(s => sourceDetail(s)).join('\n')
+              }
             >
               <ProjectGlyph icon={project.icon} size={14} />
               {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
               <BreadcrumbText className="text-inherit">
                 {project.name}
               </BreadcrumbText>
+              {place && (
+                // Quieter than the name: it says where, not what.
+                <span className="ml-1 inline-flex min-w-0 items-center gap-1 text-muted-soft transition-colors duration-(--duration-fast) group-hover/place:text-muted-ink">
+                  {place.kind === 'cloud' ? (
+                    <CloudIcon size={14} />
+                  ) : place.kind === 'worktree' ? (
+                    <GitForkIcon size={14} />
+                  ) : (
+                    <GitBranchIcon size={14} />
+                  )}
+                  <BreadcrumbText className="max-w-[180px] text-inherit">
+                    {place.label}
+                  </BreadcrumbText>
+                </span>
+              )}
             </button>
             <BreadcrumbSeparator />
             {tabs}
@@ -200,15 +234,6 @@ export function Titlebar({
       )}
       <div className="flex-1" />
       {import.meta.env.DEV && <DevDataMenu />}
-      {cost !== undefined && (
-        <CostTag
-          usd={cost}
-          className="mr-1.5 type-caption text-muted-soft [-webkit-app-region:no-drag]"
-          onClick={onShowCost}
-        >
-          Thread cost so far
-        </CostTag>
-      )}
     </div>
   );
 }

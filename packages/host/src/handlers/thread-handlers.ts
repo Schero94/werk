@@ -1,11 +1,13 @@
+import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
-import {generateThreadTitle} from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
 import {
-  type AutomationsView,
-  runNumber,
-} from '@n8n-loop/protocol/host-api/automations';
+  generateThreadTitle,
+  minimalReasoning,
+  resolveModel,
+  streamBtwAnswer,
+} from '@n8n-loop/core';
+import type {Attachment} from '@n8n-loop/protocol';
 import type {
   AttachmentInput,
   Checkout,
@@ -14,7 +16,7 @@ import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
-import {stagePendingFile, stagePendingPage} from '../canvas/preview';
+import {CloudOffError} from '../cloud/cloud';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
@@ -29,15 +31,20 @@ import {
   attachmentPreview,
   attachmentText,
   openAttachment,
-  saveAttachment,
+  type PreparedAttachment,
+  prepareAttachment,
+  saveImage,
+  writeAttachment,
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
-import {threadAfter, threadBefore} from '../threads/sidebar-order';
+import {threadAfterArchive} from '../threads/sidebar-order';
+import {threadOwnSettings} from '../threads/thread-defaults';
 
 type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
   | 'openThread'
+  | 'coverThread'
   | 'renameThread'
   | 'deleteThread'
   | 'forkThread'
@@ -48,6 +55,8 @@ type ThreadHandlers = Pick<
   | 'sendMessage'
   | 'queueMessage'
   | 'queuedMessage'
+  | 'askBtw'
+  | 'cancelBtw'
   | 'sendToThread'
   | 'messageThread'
   | 'markThreadsRead'
@@ -56,6 +65,7 @@ type ThreadHandlers = Pick<
   | 'openAttachment'
   | 'stagePendingPage'
   | 'stagePendingFile'
+  | 'saveImage'
   | 'attachmentText'
   | 'getThreadContext'
   | 'getAgentTranscript'
@@ -76,15 +86,28 @@ type ThreadHandlers = Pick<
   | 'stagePaths'
   | 'unstagePaths'
   | 'commitStaged'
+  | 'getBranchPr'
 >;
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const {settings, store} = ctx;
+  /** In-flight `/btw` side questions, at most one per thread. */
+  const btwRuns = new Map<string, AbortController>();
+
+  /** The user took part in a bot's own thread: it's theirs now, and shows in their lists. */
+  const claim = (threadId: string) => {
+    if (!store.thread(threadId)?.privateTo) return;
+    store.updateThread(threadId, {privateTo: undefined});
+    ctx.broadcastWorkspace();
+  };
 
   return {
     newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
       if (!project) throw new Error('Project not found.');
+      // A bot's place keeps its one conversation.
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
       const worktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
@@ -95,6 +118,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ? (worktree.placement ?? 'local')
         : (placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local'));
 
+      if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
       if (!ctx.placements().includes(where))
         throw new Error(
           where === 'cloud'
@@ -107,7 +131,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
+    },
+
+    coverThread(covered) {
+      ctx.coverThread(covered);
     },
 
     renameThread(id, title) {
@@ -119,7 +148,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     deleteThread(id) {
       const meta = store.thread(id);
       if (!meta) return;
+      // A bot's conversation goes only with the bot.
+      if (ctx.bots.ofThread(id))
+        throw new Error("A bot's conversation can't be deleted.");
       const wasActive = store.activeThreadId === id;
+      ctx.agentReviews.removeReviewers(id);
+      btwRuns.get(id)?.abort();
+      btwRuns.delete(id);
       ctx.threads.discard(id);
       ctx.queue.clear(id);
       store.deleteThread(id);
@@ -133,24 +168,25 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     forkThread(id, turns) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      if (ctx.bots.ofProject(meta.projectId))
+        throw new Error('A bot has just the one conversation.');
       const source = ctx.threads.data(id);
-      const fork = store.forkThread(
-        id,
-        turns,
-        forkId => forkThreadData(source, turns, forkId),
-        runForkTitle(ctx.automations.view(), meta),
+      const fork = store.forkThread(id, turns, forkId =>
+        forkThreadData(source, turns, forkId),
       );
 
       ctx.activate(fork.projectId, fork.id);
     },
 
-    archiveThreads(ids, archived) {
+    archiveThreads(ids, archived, next) {
       const now = Date.now();
       let leftActive: ThreadMeta | null = null;
 
       for (const id of ids) {
         const meta = store.thread(id);
         if (!meta) continue;
+        // A bot's conversation stays: it's the bot's one thread. One archived before is let back.
+        if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle')
@@ -162,14 +198,19 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         store.updateThread(id, {archivedAt: archived ? now : undefined});
       }
 
-      // An archived thread doesn't stay open: the one above it in its place's list opens instead, the one below when it
-      // was at the top, or a blank thread there when it was the only one.
+      // An archived thread doesn't stay open: the list it was archived from names the one to open (the row below it),
+      // else the one below it in its project's list does, or a blank thread there when it was the only one.
       if (leftActive) {
-        const next =
-          threadBefore(store.threads, leftActive) ??
-          threadAfter(store.threads, leftActive);
+        const named = next ? store.thread(next) : undefined;
+        const open =
+          named && !named.archivedAt
+            ? named
+            : threadAfterArchive(
+                store.threads.filter(t => !ctx.cloudHidden(t)),
+                leftActive,
+              );
 
-        if (next) ctx.activate(next.projectId, next.id);
+        if (open) ctx.activate(open.projectId, open.id);
         else
           ctx.activate(
             leftActive.projectId,
@@ -202,12 +243,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async sendMessage({text, attachments, intent}) {
+      // Read before waiting on images, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
+      const projectId = store.activeProjectId;
+      const prepared = await prepareAttachments(attachments);
       const created = !threadId;
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
-        const projectId = store.activeProjectId;
         if (!projectId) throw new Error('Create a project to start.');
         ctx.runtime(projectId, null);
         const title =
@@ -216,12 +259,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
             .map(a => ('path' in a ? basename(a.path) : a.name))
             .join(', ');
 
+        const modelId = settings.modelFor(null)?.id;
+        // It keeps the settings it starts with, so changing them later in Settings only reaches new threads.
         threadId = store.createThread(
           projectId,
           title,
-          settings.modelFor(null)?.id,
+          modelId,
           store.draftWorktreeId ?? undefined,
           store.draftPlacement,
+          threadOwnSettings(settings, modelId),
         ).id;
       }
 
@@ -230,7 +276,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       let saved: Attachment[];
 
       try {
-        saved = saveAttachments(threadId, attachments);
+        saved = saveAttachments(threadId, prepared);
       } catch (err) {
         if (created) {
           ctx.threads.discard(threadId);
@@ -240,7 +286,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         throw err;
       }
 
-      if (created) ctx.activate(store.activeProjectId, threadId);
+      if (created) ctx.activate(projectId, threadId);
+      else claim(threadId);
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
@@ -251,20 +298,30 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return true;
     },
 
-    queueMessage({text, attachments, intent}) {
+    async queueMessage({text, attachments, intent}) {
       const threadId = store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
         throw new Error('There is no thread to queue the message in.');
-      const saved = saveAttachments(threadId, attachments);
+      const saved = saveAttachments(
+        threadId,
+        await prepareAttachments(attachments),
+      );
+
       const id = ctx.queue.add(threadId, {
         text,
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
 
-      // What a message sent mid-turn does is the user's choice; plain queueing is the add above.
-      const mode = settings.messageWhileRunning;
+      claim(threadId);
+
+      // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
+      // a chat: what's sent goes to the bot at once, which answers it while it works.
+      const mode = ctx.bots.ofThread(threadId)
+        ? 'steer'
+        : settings.messageWhileRunning;
+
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
       else if (id && mode === 'interrupt') ctx.queue.sendNow(threadId, id);
     },
@@ -277,6 +334,78 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else ctx.queue.remove(threadId, id);
     },
 
+    askBtw(threadId, question) {
+      const meta = store.thread(threadId);
+      if (!meta) throw new Error('Thread not found.');
+      const config = settings.modelFor(meta.modelId);
+      if (!config)
+        throw new Error('No models are enabled. Add one in Settings.');
+      const conn = settings.connection(config.id);
+      if (!conn) throw new Error('Model connection not found.');
+
+      btwRuns.get(threadId)?.abort();
+      const ac = new AbortController();
+      btwRuns.set(threadId, ac);
+      const id = randomUUID();
+
+      const bot = ctx.bots.ofThread(threadId);
+      const resolved = resolveModel(
+        minimalReasoning(conn.config),
+        conn.keys,
+        conn.env,
+        {oneShot: true},
+        {
+          feature: 'btw',
+          threadId,
+          projectId: meta.projectId,
+          ...(bot ? {botId: bot.id} : {}),
+        },
+      );
+
+      const history = ctx.threads.peekHistory(threadId);
+
+      // Yield a microtask before streaming so the caller receives the returned `id` before any `btwEvent` arrives.
+      queueMicrotask(() => {
+        if (ac.signal.aborted) return;
+        void streamBtwAnswer({
+          model: resolved.model,
+          providerOptions: resolved.providerOptions,
+          harness: resolved.modelHarness,
+          cacheKey: threadId,
+          history,
+          question,
+          abortSignal: ac.signal,
+          onDelta: text => {
+            if (ac.signal.aborted) return;
+            ctx.events.push('btwEvent', {threadId, id, type: 'delta', text});
+          },
+        })
+          .then(() => {
+            if (ac.signal.aborted) return;
+            ctx.events.push('btwEvent', {threadId, id, type: 'done'});
+          })
+          .catch((err: unknown) => {
+            if (ac.signal.aborted) return;
+            const message =
+              err instanceof Error ? err.message : 'Could not answer question.';
+
+            ctx.events.push('btwEvent', {threadId, id, type: 'error', message});
+          })
+          .finally(() => {
+            if (btwRuns.get(threadId) === ac) btwRuns.delete(threadId);
+          });
+      });
+
+      return id;
+    },
+
+    cancelBtw(threadId) {
+      const ac = btwRuns.get(threadId);
+      if (!ac) return;
+      btwRuns.delete(threadId);
+      ac.abort();
+    },
+
     sendToThread(threadId, msg) {
       if (msg.type === 'session.message')
         throw new Error('Messages are sent with messageThread.');
@@ -284,16 +413,18 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       run(ctx.threads.session(threadId).handle(msg));
     },
 
-    messageThread(threadId, {text, attachments, intent}) {
+    async messageThread(threadId, {text, attachments, intent}) {
+      const prepared = await prepareAttachments(attachments);
       if (!store.thread(threadId)) throw new Error('Thread not found.');
       if (ctx.threads.running(threadId))
         throw new Error('The agent is still working.');
       const message = {
         text,
-        attachments: saveAttachments(threadId, attachments),
+        attachments: saveAttachments(threadId, prepared),
         ...(intent ? {intent} : {}),
       };
 
+      claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else ctx.startTurn(threadId, message);
 
@@ -301,9 +432,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     markThreadsRead(ids, read) {
-      for (const id of ids)
-        if (store.thread(id)) store.updateThread(id, {unread: !read});
-      ctx.broadcastWorkspace();
+      // One write for the lot, and nothing to tell the windows when none changed.
+      if (store.updateThreads(ids, {unread: !read})) ctx.broadcastWorkspace();
     },
 
     getThreadContext(threadId) {
@@ -401,6 +531,10 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(at).unstagePaths(paths);
     },
 
+    async getBranchPr(threadId) {
+      return threadGit(threadId).branchPr();
+    },
+
     async commitStaged(at, message) {
       return threadGit(at).commitStaged(message);
     },
@@ -417,7 +551,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(threadId).diffs(paths);
     },
 
-    attachmentPreview(threadId, id) {
+    async attachmentPreview(threadId, id) {
       if (!store.thread(threadId)) return null;
 
       return attachmentPreview(
@@ -447,11 +581,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     stagePendingPage(html) {
-      return stagePendingPage(html);
+      return ctx.previewStage.page(html);
     },
 
     stagePendingFile(name, data) {
-      return stagePendingFile(name, data);
+      return ctx.previewStage.file(name, data);
+    },
+
+    saveImage(name, data) {
+      return saveImage(name, data, ctx.env.homeDir, requireDesktop(ctx.env));
     },
 
     async attachmentText(threadId, id) {
@@ -491,13 +629,22 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     }
   }
 
+  /** Reads and downscales what was attached; resolves at once when nothing was. */
+  async function prepareAttachments(
+    inputs: AttachmentInput[],
+  ): Promise<PreparedAttachment[]> {
+    return inputs.length
+      ? Promise.all(inputs.map(a => prepareAttachment(a, ctx.env.images)))
+      : [];
+  }
+
   function saveAttachments(
     threadId: string,
-    inputs: AttachmentInput[],
+    prepared: PreparedAttachment[],
   ): Attachment[] {
     const dir = store.attachmentsDir(threadId);
 
-    return inputs.map(a => saveAttachment(dir, a, ctx.env.images));
+    return prepared.map(a => writeAttachment(dir, a));
   }
 
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
@@ -569,19 +716,4 @@ export async function threadContext(
 /** Turns can run for minutes, so the IPC call doesn't wait for them; progress arrives as events. */
 function run(turn: Promise<void>): void {
   turn.catch((err: Error) => console.error('Session error:', err));
-}
-
-/** A fork of an automation's run is named "<automation> (Run <n>)", so it's clear which run it came from. */
-function runForkTitle(
-  view: AutomationsView,
-  thread: {id: string; automationId?: string},
-): string | undefined {
-  const automation =
-    thread.automationId &&
-    view.automations.find(a => a.id === thread.automationId);
-
-  if (!automation) return undefined;
-  const n = runNumber(view.runs, automation.id, thread.id);
-
-  return n ? `${automation.name} (Run ${n})` : automation.name;
 }

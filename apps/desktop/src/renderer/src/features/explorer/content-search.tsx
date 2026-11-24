@@ -208,7 +208,7 @@ export function ContentSearch({
                 key={i}
                 type="button"
                 onClick={() => onOpen(m.path)}
-                className="flex w-full cursor-pointer items-baseline gap-2 truncate rounded-(--radius-sm) px-3 py-0.5 text-left type-small text-body-strong hover:bg-surface-card"
+                className="flex w-full cursor-pointer items-baseline gap-2 truncate rounded-(--radius-sm) px-3 py-0.5 text-left type-small text-body-strong hover:bg-floor-hover"
               >
                 <span className="shrink-0 tabular-nums text-muted-soft">
                   {m.line}

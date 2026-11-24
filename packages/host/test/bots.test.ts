@@ -1,0 +1,588 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import type {CoreEvent} from '@n8n-loop/protocol';
+import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
+
+import {botActivity} from '../src/bots/bot-activity.ts';
+import {botGate} from '../src/bots/bot-gate.ts';
+import {Bots, type StoredBot} from '../src/bots/bots.ts';
+import {
+  botFromAutomation,
+  moveAutomationsToBots,
+  type OldAutomation,
+} from '../src/bots/move-automations.ts';
+import {MemoryDocuments} from '../src/data/memory-storage.ts';
+import type {OutgoingMessage} from '../src/threads/message-queue.ts';
+
+/** Tuesday 10 March 2026, 09:00 local time. */
+const NINE = new Date(2026, 2, 10, 9, 0).getTime();
+
+const input: BotInput = {
+  name: 'Mira',
+  job: 'Chief of staff.',
+  mcpServers: ['gmail'],
+  access: {gmail: 'ask'},
+  policy: 'ask',
+  routines: [
+    {
+      prompt: 'Brief me',
+      schedule: {kind: 'weekdays', time: '08:00'},
+      enabled: true,
+    },
+  ],
+};
+
+function makeBots(now: {t: number}) {
+  const sent: {threadId: string; message: OutgoingMessage}[] = [];
+  let places = 0;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {projectId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: (threadId, message) => sent.push({threadId, message}),
+    post: (threadId, message) => sent.push({threadId, message}),
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => now.t,
+  });
+
+  return {bots, sent};
+}
+
+test('a saved bot gets a place, and its routine runs into its conversation once due', () => {
+  const now = {t: NINE};
+  const {bots, sent} = makeBots(now);
+  const bot = bots.save(null, input);
+
+  assert.equal(bot.threadId, 't1');
+  assert.equal(bots.ofProject('p1')?.id, bot.id);
+  bots.tick();
+  assert.equal(sent.length, 0, 'next run is tomorrow at 08:00');
+
+  now.t = NINE + 24 * 60 * 60_000;
+  bots.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.threadId, 't1');
+  assert.deepEqual(sent[0]!.message.intent, {
+    kind: 'routine',
+    routineId: bot.routines[0]!.id,
+  });
+
+  bots.tick();
+  assert.equal(sent.length, 1, 'claimed: not sent twice');
+});
+
+test('a busy bot keeps its due routine for a later tick; a switched-off routine never runs', () => {
+  const now = {t: NINE};
+  const sent: string[] = [];
+  let busy = true;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => busy,
+    send: threadId => sent.push(threadId),
+    post: threadId => sent.push(threadId),
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => now.t,
+  });
+
+  const bot = bots.save(null, {
+    ...input,
+    routines: [
+      ...input.routines,
+      {
+        prompt: 'Off',
+        schedule: {kind: 'weekdays', time: '08:00'},
+        enabled: false,
+      },
+    ],
+  });
+
+  now.t = NINE + 24 * 60 * 60_000;
+  bots.tick();
+  assert.equal(sent.length, 0, 'busy: waits');
+  busy = false;
+  now.t += 5 * 60_000;
+  bots.tick();
+  assert.equal(sent.length, 1, 'runs once free, and only the one switched on');
+  assert.equal(bots.view().bots[0]!.routines[1]!.nextRunAt, null);
+  assert.equal(bot.routines[1]!.enabled, false);
+});
+
+const automation = {
+  id: 'a1',
+  name: 'Nightly triage',
+  prompt: 'Triage new Sentry issues.',
+  projectId: 'p-api',
+  policy: 'auto',
+  mcpServers: null,
+  schedule: {kind: 'daily', time: '02:00'},
+  enabled: true,
+  attachments: [{id: 'f1.md', name: 'how.md'}],
+} as const satisfies OldAutomation;
+
+test('at launch, saved automations become bots with their routine, folders and apps; the old file is set aside', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'move-'));
+  const file = join(dir, 'automations.json');
+  mkdirSync(join(dir, 'automations', 'a1'), {recursive: true});
+  writeFileSync(join(dir, 'automations', 'a1', 'f1.md'), 'hi!');
+  const saved: BotInput[] = [];
+
+  writeFileSync(
+    file,
+    JSON.stringify({
+      automations: [automation, {...automation, id: 'a2', name: 'Other'}],
+    }),
+  );
+
+  const deps = {
+    dataDir: dir,
+    projectOf: () => ({name: 'api', folders: ['/code/api']}),
+    enabledApps: () => ['sentry', 'linear'],
+    botFolder: (id: string) => join(dir, 'bots', id),
+    saveBot: (input: BotInput) => {
+      if (input.name === 'Other') throw new Error('disk full');
+      saved.push(input);
+
+      return {
+        ...input,
+        id: 'b1',
+        projectId: 'p',
+        threadId: 't',
+        createdAt: 0,
+        updatedAt: 0,
+      } as unknown as Bot;
+    },
+    now: () => 42,
+  };
+
+  const made = moveAutomationsToBots(deps);
+
+  assert.equal(made.length, 1);
+  const bot = saved[0]!;
+  assert.equal(bot.name, 'Nightly triage');
+  assert.deepEqual(bot.folders, ['/code/api']);
+  assert.deepEqual(bot.mcpServers, ['sentry', 'linear'], 'all apps, as it had');
+  assert.deepEqual(
+    bot.access,
+    {sentry: 'auto', linear: 'auto'},
+    'unwatched: acts without asking',
+  );
+
+  assert.deepEqual(bot.routines, [
+    {
+      prompt:
+        'Triage new Sentry issues.\n\nFiles for this, in your folder: files/how.md',
+      schedule: {kind: 'daily', time: '02:00'},
+      enabled: true,
+    },
+  ]);
+
+  assert.equal(
+    readFileSync(join(dir, 'bots', 'b1', 'files', 'how.md'), 'utf8'),
+    'hi!',
+  );
+
+  assert.ok(
+    existsSync(join(dir, 'automations.moved-42.json')),
+    'the old list is kept',
+  );
+
+  assert.deepEqual(
+    JSON.parse(readFileSync(file, 'utf8')).automations.map(
+      (a: OldAutomation) => a.id,
+    ),
+    ['a2'],
+    'one that failed stays, to be tried at the next launch',
+  );
+
+  rmSync(file);
+  assert.deepEqual(moveAutomationsToBots(deps), [], 'no file: nothing to do');
+});
+
+test('a read-only automation becomes a bot that only reads its apps', () => {
+  const bot = botFromAutomation(
+    {
+      ...automation,
+      policy: 'read-only',
+      mcpServers: ['sentry'],
+      attachments: [],
+    },
+    undefined,
+    [],
+  );
+
+  assert.deepEqual(bot.access, {sentry: 'read'});
+  assert.equal(bot.folders, undefined);
+  assert.equal(bot.routines[0]!.prompt, 'Triage new Sentry issues.');
+});
+
+test('standing answers from its cards go to the bot, newest first, without duplicates', () => {
+  const {bots} = makeBots({t: NINE});
+  const bot = bots.save(null, input);
+  const send = {kind: 'mcp', server: 'gmail', tool: 'send'} as const;
+  const draft = {kind: 'mcp', server: 'gmail', tool: 'draft'} as const;
+
+  bots.remember(bot.id, [{decision: 'allow', match: send}]);
+  bots.remember(bot.id, [{decision: 'allow', match: draft}]);
+  bots.remember(bot.id, [{decision: 'deny', match: send}]);
+
+  assert.deepEqual(bots.ofProject('p1')?.rules, [
+    {decision: 'deny', match: send},
+    {decision: 'allow', match: draft},
+  ]);
+});
+
+const noModel = {
+  settings: {smallModel: undefined, modelFor: () => null},
+  catalog: {},
+} as unknown as Parameters<typeof botGate>[0];
+
+const call = {
+  sessionId: 's',
+  callId: 'c',
+  toolName: 'call_tool',
+  input: {},
+  signal: new AbortController().signal,
+};
+
+function gateFor(access: StoredBot['access']) {
+  const bot = {name: 'Mira', access} as StoredBot;
+
+  return botGate(noModel, () => bot).gate!;
+}
+
+const mcp = (decision: 'allow' | 'ask', readOnly: boolean) => ({
+  decision,
+  readOnly,
+  action: {kind: 'mcp' as const, server: 'gmail', tool: 'send', input: {}},
+});
+
+test('an app it may only read refuses changes but lets reads through', async () => {
+  const gate = gateFor({gmail: 'read'});
+  const change = await gate(call, mcp('allow', false));
+  assert.equal(change?.decision, 'deny');
+  assert.match(change?.refusal ?? '', /only read from gmail/);
+  assert.equal((await gate(call, mcp('allow', true)))?.decision, 'allow');
+});
+
+test('"asks first" asks about changes even under a loose policy; "does it all" skips the question', async () => {
+  assert.equal(
+    (await gateFor({gmail: 'ask'})(call, mcp('allow', false)))?.decision,
+    'ask',
+  );
+
+  assert.equal(
+    (await gateFor(undefined)(call, mcp('allow', false)))?.decision,
+    'ask',
+    'an app without a setting asks',
+  );
+
+  assert.equal(
+    (await gateFor({gmail: 'auto'})(call, mcp('ask', false)))?.decision,
+    'allow',
+  );
+});
+
+test("a bot's activity lists what it did with the app behind catalog calls, and what it asked", () => {
+  const base = {sessionId: 's'};
+  let seq = 0;
+  const e = (x: object) => ({...base, seq: seq++, ...x}) as CoreEvent;
+  const events = [
+    e({
+      type: 'turn.started',
+      at: NINE,
+      text: 'Brief me',
+      intent: {kind: 'routine', routineId: 'r'},
+    }),
+    e({type: 'tool.started', callId: 'a', tool: 'find_tools', input: {}}),
+    e({type: 'tool.finished', callId: 'a', ok: true, summary: 'Found 3 tools'}),
+    e({
+      type: 'tool.started',
+      callId: 'b',
+      tool: 'call_tool',
+      input: {namespace: 'gmail', tool: 'send', arguments: {}},
+    }),
+    e({
+      type: 'approval.request',
+      requestId: 'q',
+      callId: 'b',
+      action: {kind: 'mcp', server: 'gmail', tool: 'send', input: {}},
+    }),
+    e({type: 'approval.resolved', requestId: 'q', approved: true}),
+    e({type: 'tool.finished', callId: 'b', ok: true, summary: 'Sent'}),
+  ];
+
+  assert.deepEqual(botActivity(events), [
+    {
+      callId: 'b',
+      app: 'gmail',
+      tool: 'send',
+      summary: 'Sent',
+      ok: true,
+      asked: 'approved',
+      at: NINE,
+      by: 'routine',
+    },
+  ]);
+});
+
+test("a working bot says what it's doing until its turn ends, and a newer turn replaces an older status", async () => {
+  let changes = 0;
+  const pending: ((text: string | null) => void)[] = [];
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => changes++,
+    describeWork: message => {
+      assert.equal(message, 'what did I do on friday?');
+
+      return new Promise(resolve => pending.push(resolve));
+    },
+  });
+
+  const bot = bots.save(null, input);
+  const e = (x: object) => ({sessionId: 's', seq: 0, ...x}) as CoreEvent;
+  const started = e({
+    type: 'turn.started',
+    text: '[From Scout] what did I do on friday?',
+  });
+
+  const finished = e({
+    type: 'turn.finished',
+    status: 'completed',
+    usage: {inputTokens: 0, outputTokens: 0},
+  });
+
+  // Not a bot's conversation: nothing to say.
+  bots.onThreadEvent('other', started);
+  assert.equal(pending.length, 0);
+
+  bots.onThreadEvent(bot.threadId, started);
+  assert.equal(bots.view().status, undefined);
+  pending[0]!("Checking Friday's work");
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(bots.view().status, {[bot.id]: "Checking Friday's work"});
+  assert.ok(changes > 0);
+
+  bots.onThreadEvent(bot.threadId, finished);
+  assert.equal(bots.view().status, undefined);
+
+  // Words written after the turn ended are dropped.
+  bots.onThreadEvent(bot.threadId, started);
+  bots.onThreadEvent(bot.threadId, finished);
+  pending[1]!('Too late');
+  await new Promise(r => setImmediate(r));
+  assert.equal(bots.view().status, undefined);
+});
+
+test("a bot's row shows its last answer's first line, else the last message it got, and follows new turns", () => {
+  const e = (x: object) => ({sessionId: 's', seq: 0, ...x}) as CoreEvent;
+  const events: CoreEvent[] = [];
+  let reads = 0;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p', threadId: 't'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => (reads++, events),
+    thread: () => undefined,
+    changed: () => {},
+  });
+
+  const bot = bots.save(null, input);
+  assert.equal(bots.view().last, undefined, 'an empty conversation has none');
+
+  const started = e({type: 'turn.started', text: '[From Scout] flights?'});
+  events.push(started);
+  bots.onThreadEvent(bot.threadId, started);
+  assert.deepEqual(bots.view().last, {[bot.id]: 'flights?'});
+
+  const finished = e({
+    type: 'turn.finished',
+    status: 'completed',
+    usage: {inputTokens: 0, outputTokens: 0},
+  });
+
+  events.push(
+    e({type: 'assistant.delta', text: '## **Qatar** on Monday\nThen more.'}),
+    finished,
+  );
+
+  bots.onThreadEvent(bot.threadId, finished);
+  assert.deepEqual(bots.view().last, {[bot.id]: 'Qatar on Monday'});
+
+  const before = reads;
+  bots.view();
+  assert.equal(reads, before, 'kept until the next turn');
+});
+
+test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', () => {
+  const synced: StoredBot[] = [];
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p', threadId: 't', model: 'quick'}),
+    syncPlace: bot => synced.push(bot),
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+  });
+
+  const bot = bots.save(null, input);
+  assert.equal(bot.model, 'quick');
+  assert.equal(bots.save(bot.id, {...input, name: 'Mia'}).model, 'quick');
+  assert.equal(bots.save(bot.id, {...input, model: 'big'}).model, 'big');
+  assert.equal(synced.at(-1)?.model, 'big', 'the conversation follows');
+});
+
+test('a thread a bot started, or sent work to, posts its answer into the bot conversation when its turn ends; other turns post nothing', () => {
+  const posted: {threadId: string; message: OutgoingMessage}[] = [];
+  let botId = '';
+  const bots: Bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p', threadId: 'bot-thread'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => true,
+    send: () => assert.fail('a busy bot gets it queued, not sent'),
+    post: (threadId, message) => posted.push({threadId, message}),
+    events: (id): CoreEvent[] =>
+      [
+        {
+          type: 'turn.started',
+          at: 1,
+          // A turn the user started in a thread of their own carries no task.
+          ...(id !== 'other' && {
+            intent: {kind: 'task', fromId: botId, fromName: 'Mira'},
+          }),
+        },
+        {type: 'assistant.delta', text: 'Three designs are ready.'},
+        {type: 'turn.finished', status: 'completed', at: 2},
+      ] as unknown as CoreEvent[],
+    thread: id =>
+      id === 'task'
+        ? {title: 'Explore sidebar designs', startedBy: 'bot-thread'}
+        : {title: id === 'existing' ? 'Release notes' : 'Other'},
+    changed: () => {},
+  });
+
+  botId = bots.save(null, input).id;
+  bots.onTurnFinished('other');
+  assert.equal(posted.length, 0);
+
+  bots.onTurnFinished('task');
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0]!.threadId, 'bot-thread');
+  assert.equal(
+    posted[0]!.message.text,
+    '[Message from Explore sidebar designs] Three designs are ready.',
+  );
+
+  // A thread of the user's the bot sent a message to answers it the same way, though the bot didn't start it.
+  bots.onTurnFinished('existing');
+  assert.equal(posted.length, 2);
+  assert.match(posted[1]!.message.text, /^\[Message from Release notes\]/);
+});
+
+test("the view lists each bot's open requests with their state, and its status line while the other bot works", () => {
+  const threads = new Map<string, CoreEvent[]>();
+  let places = 0;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {projectId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: id => threads.get(id) ?? [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => NINE,
+  });
+
+  const mira = bots.save(null, input);
+  const scout = bots.save(null, {...input, name: 'Scout', routines: []});
+  assert.equal(bots.view().requests, undefined, 'none asked yet');
+
+  threads.set(scout.threadId, [
+    {
+      type: 'turn.started',
+      seq: 4,
+      at: NINE,
+      text: '[From Mira] Fix the totals',
+      intent: {
+        kind: 'bot',
+        fromId: mira.id,
+        fromName: 'Mira',
+        chain: [mira.id],
+      },
+    },
+    {
+      type: 'approval.request',
+      requestId: 'r1',
+      action: {kind: 'write', path: 'cart.js'},
+    },
+  ] as unknown as CoreEvent[]);
+
+  assert.deepEqual(bots.view().requests, {
+    [mira.id]: [
+      {
+        id: `${scout.id}:4`,
+        toId: scout.id,
+        toName: 'Scout',
+        text: 'Fix the totals',
+        at: NINE,
+        state: 'needs-you',
+        waitingFor: 'write cart.js',
+      },
+    ],
+  });
+
+  threads.get(scout.threadId)!.push({
+    type: 'turn.finished',
+    status: 'completed',
+  } as unknown as CoreEvent);
+
+  assert.equal(bots.view().requests, undefined, 'answered: gone');
+});

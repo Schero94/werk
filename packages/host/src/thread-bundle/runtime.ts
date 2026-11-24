@@ -49,14 +49,19 @@ export function bundleRuntime(
       ),
     },
     reasoning: summary.reasoning,
-    effort: summary.effort,
+    // The thread's own, as a turn would run it: only a level its model offers.
+    effort:
+      thread.effort && summary.reasoning?.levels.includes(thread.effort)
+        ? thread.effort
+        : summary.effort,
     keySource: summary.keySource,
-    policy: settings.policy,
+    policy: thread.policy ?? settings.policy,
     rules: settings.rules,
-    network: settings.network,
+    network: thread.network ?? settings.network,
     placement: thread.placement,
     worktree: Boolean(thread.worktreeId),
     subagentModel: settings.subagentModel?.id ?? null,
+    subagentAccess: settings.subagentAccess,
     observerModel: settings.observerModel?.id ?? null,
     smallModel: settings.smallModel?.id ?? null,
     memoryWatch: settings.memoryWatch,

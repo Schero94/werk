@@ -29,17 +29,20 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {cn} from '@/lib/utils';
 
-import {AskCard, askAsComment} from './ask-card';
+import {AgentReview} from './agent-review';
+import {anchor} from './anchors';
+import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
-import {CommitWarning, useCommitFlow} from './commit-flow';
+import {CommitWarning} from './commit-flow';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
+import {findingNotes} from './finding-notes';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
-import type {ReviewComment} from './review';
-import {findingNotes, ReviewBody} from './review-view';
+import {askAsComment, type ReviewComment} from './review';
+import {useCommitFlow} from './use-commit-flow';
 import {
   fileStatus,
   type LoadedDiff,
@@ -53,6 +56,18 @@ import type {ReviewApi} from './use-review';
 // scrolling past it stays hidden.
 const TOOLBAR = 'h-16 pb-4';
 const BELOW_TOOLBAR = 'top-16';
+
+// The toolbar's actions sit in one bordered group, split by hairline separators (not divide-x: a button's own
+// border-0 would cancel it): each button drops its own border and fill, and the ends round to the group's corners
+// (less the border) so a hover fill stays inside them.
+const ACTIONS =
+  'flex shrink-0 items-stretch rounded-(--radius-control) border border-hairline';
+
+const IN_GROUP =
+  'h-7 rounded-none border-0 bg-transparent text-ink hover:bg-floor-hover';
+
+const GROUP_START = 'rounded-l-[calc(var(--radius-control)-1px)]';
+const GROUP_END = 'rounded-r-[calc(var(--radius-control)-1px)]';
 
 // Shared by the commit and review popovers.
 const POPOVER =
@@ -74,8 +89,11 @@ export function ChangesPage({
   onSend,
   git,
   onAskAgent,
+  onCommitted,
 }: {
   git: GitActions;
+  /** A commit made from the page went through, or the agent was asked to make it. */
+  onCommitted?: () => void;
   /** The thread's saved review: comments, viewed files, guide and questions. */
   review: ReviewApi;
   mode: ReviewMode;
@@ -93,13 +111,11 @@ export function ChangesPage({
   // The guide and the review cover the agent's edits; "View all" adds the checkout's other files, which have none.
   const own = useMemo(() => changes.filter(c => c.hunks.length > 0), [changes]);
 
-  // The Guide and Review tabs are the user's call; opening one is what makes it, never a turn ending.
+  // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
     onMode(next);
     if (next === 'guide' && !review.guide && own.length > 0)
       review.generateGuide();
-    if (next === 'review' && !review.findings && own.length > 0)
-      review.runReview();
   };
 
   const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
@@ -134,31 +150,29 @@ export function ChangesPage({
       <div
         className={cn(
           TOOLBAR,
-          'sticky top-0 z-30 flex min-w-0 items-center gap-3 bg-surface px-4',
+          'sticky top-0 z-30 @container/toolbar flex min-w-0 items-center gap-3 bg-surface px-4',
         )}
       >
         <ModeTabs mode={mode} onMode={openMode} />
-        <span className="shrink-0 rounded-full bg-surface-card px-1.5 text-[12px] font-medium">
-          {changes.length}
-        </span>
-        <span className="shrink-0 font-mono text-[12px] whitespace-nowrap">
-          <span className="text-diff-insert-ink">+{additions}</span>{' '}
-          <span className="text-diff-delete-ink">−{deletions}</span>
+        {/* As the panel narrows, labels give way first, then the line counts, then the whole chip. */}
+        <span className="hidden shrink-0 items-center gap-2 rounded-(--radius-pill) border border-hairline px-2.5 py-1 text-[12px] whitespace-nowrap @lg/toolbar:flex">
+          {changes.length} {changes.length === 1 ? 'file' : 'files'}
+          <span className="hidden @xl/toolbar:contents">
+            <DiffStat
+              additions={additions}
+              deletions={deletions}
+              squares={false}
+            />
+          </span>
         </span>
         {changes.length > 0 && (
           <span
-            className="ml-auto flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-ink"
+            className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
             title={`${viewedCount} of ${changes.length} files viewed`}
           >
-            <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-surface-strong">
-              <span
-                className="block h-full rounded-full bg-accent-3 transition-[width] duration-300"
-                style={{width: `${(viewedCount / changes.length) * 100}%`}}
-              />
-            </span>
-            <span className="truncate">
-              {viewedCount} / {changes.length} viewed
-            </span>
+            <ViewedRing done={viewedCount} total={changes.length} />
+            {viewedCount}/{changes.length}
+            <span className="hidden @4xl/toolbar:inline">viewed</span>
           </span>
         )}
         <Button
@@ -182,8 +196,27 @@ export function ChangesPage({
             <ChevronsDownUpIcon size={14} />
           )}
         </Button>
-        <CommitMenu git={git} running={running} onAskAgent={onAskAgent} />
-        <ReviewMenu count={comments.length} running={running} onSend={onSend} />
+        <div className={ACTIONS}>
+          <AgentReview
+            review={review}
+            disabled={changes.length === 0}
+            className={cn(IN_GROUP, GROUP_START)}
+          />
+          <GroupSeparator />
+          <CommitMenu
+            git={git}
+            running={running}
+            onAskAgent={onAskAgent}
+            onCommitted={onCommitted}
+          />
+          <GroupSeparator />
+          <ReviewMenu
+            count={comments.length + review.quotes.length}
+            fromThread={review.quotes.length}
+            running={running}
+            onSend={onSend}
+          />
+        </div>
       </div>
       {git.error && (
         <p className={cn(ERROR_BANNER, 'mx-4 mb-4')}>{git.error}</p>
@@ -202,17 +235,7 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'review' && own.length > 0 ? (
-            <ReviewBody
-              review={review}
-              paths={own.map(c => c.path)}
-              renderFile={path => {
-                const change = own.find(c => c.path === path);
-
-                return change ? fileCard(change, false, true) : null;
-              }}
-            />
-          ) : mode === 'guide' && own.length > 0 ? (
+          {mode === 'guide' && own.length > 0 ? (
             <GuideBody
               review={review}
               paths={own.map(c => c.path)}
@@ -228,7 +251,7 @@ export function ChangesPage({
           {changes.length > 0 && allViewed && (
             <AllReviewed
               files={changes.length}
-              comments={comments.length}
+              comments={comments.length + review.quotes.length}
               running={running}
               onSend={onSend}
             />
@@ -239,10 +262,10 @@ export function ChangesPage({
   );
 
   /**
-   * A file's card. In the guide, the draft on its lines can also ask about them, and questions show under them; in
-   * the review, the findings show under theirs.
+   * A file's card, with the agent review's findings under the lines they're about. In the guide, the draft on its
+   * lines can also ask about them, and questions show under them.
    */
-  function fileCard(change: FileChange, asking: boolean, findings = false) {
+  function fileCard(change: FileChange, asking: boolean) {
     const path = change.path;
     const asks = asking
       ? review.asks.filter(a => a.path === path && a.startLine !== undefined)
@@ -279,7 +302,7 @@ export function ChangesPage({
             : undefined
         }
         notes={[
-          ...(findings ? findingNotes(review, path) : []),
+          ...findingNotes(review, path),
           ...asks.map(a => ({
             key: a.id,
             side: a.side ?? 'new',
@@ -350,8 +373,6 @@ function placeholderHeight(change: FileChange, diff: LoadedDiff): number {
 
   return Math.min(additions + deletions + 7, 400) * 19;
 }
-
-export const anchor = (path: string) => `diff-${path.replace(/[^\w-]/g, '_')}`;
 
 function FileCard({
   diff,
@@ -436,7 +457,7 @@ function FileCard({
         >
           <button
             type="button"
-            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-surface-card hover:text-ink"
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink hover:bg-floor-hover hover:text-ink"
             onClick={() => keepInView(onToggleOpen)}
             title={open ? 'Collapse file' : 'Expand file'}
             aria-expanded={open}
@@ -570,6 +591,45 @@ function AllReviewed({
   );
 }
 
+/** The hairline between two actions in the toolbar's group. */
+function GroupSeparator() {
+  return <span aria-hidden className="w-px shrink-0 bg-hairline" />;
+}
+
+/** How many files are marked viewed, as a ring that fills green like their Viewed ticks. */
+function ViewedRing({done, total}: {done: number; total: number}) {
+  const size = 16;
+  const r = (size - 3) / 2;
+  const length = 2 * Math.PI * r;
+
+  return (
+    <svg width={size} height={size} className="shrink-0 -rotate-90" aria-hidden>
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={2}
+        className="stroke-hairline-strong"
+      />
+      <circle
+        cx={size / 2}
+        cy={size / 2}
+        r={r}
+        fill="none"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeDasharray={length}
+        strokeDashoffset={total ? length * (1 - done / total) : length}
+        className={cn(
+          'stroke-success-ink transition-[stroke-dashoffset] duration-300',
+          done === 0 && 'opacity-0',
+        )}
+      />
+    </svg>
+  );
+}
+
 /** A file header's "Viewed" mark: a circle that ticks green. */
 export function ViewedToggle({
   viewed,
@@ -581,7 +641,7 @@ export function ViewedToggle({
   return (
     <label
       className={cn(
-        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-surface-card hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]',
+        'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2 text-[12px] select-none hover:bg-floor-hover hover:text-ink has-focus-visible:shadow-[0_0_0_3px_var(--color-focus-ring)]',
         viewed ? 'text-ink' : 'text-muted-ink',
       )}
     >
@@ -614,7 +674,7 @@ function OpenFileButton({path}: {path: string}) {
           <button
             type="button"
             aria-label="View whole file"
-            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-surface-card hover:text-ink focus-visible:opacity-100"
+            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
             onClick={() => openFile(path)}
           />
         }
@@ -634,16 +694,19 @@ function CommitMenu({
   git,
   running,
   onAskAgent,
+  onCommitted,
 }: {
   git: GitActions;
   running: boolean;
   onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
+  onCommitted?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState('');
   const flow = useCommitFlow(git, onAskAgent, () => {
     setMessage('');
     setOpen(false);
+    onCommitted?.();
   });
 
   const {state, busy} = git;
@@ -667,8 +730,9 @@ function CommitMenu({
     <>
       {!hasChanges && canPush ? (
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
+          className={IN_GROUP}
           disabled={busy !== null}
           title={`Push ${commits}`}
           onClick={() => void git.push()}
@@ -683,12 +747,14 @@ function CommitMenu({
       ) : (
         <div className="relative">
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
+            className={IN_GROUP}
             disabled={(!canCommit && !canPush) || busy !== null}
             title={
-              running && !canPush ? 'The agent is still working' : undefined
+              running && !canPush ? 'The agent is still working' : 'Commit'
             }
+            aria-label="Commit"
             aria-expanded={open}
             onClick={() => setOpen(o => !o)}
           >
@@ -697,7 +763,7 @@ function CommitMenu({
             ) : (
               <GitCommitHorizontalIcon size={14} />
             )}
-            Commit
+            <span className="hidden @3xl/toolbar:inline">Commit</span>
             <ChevronDownIcon size={14} />
           </Button>
           {open && (canCommit || canPush) && (
@@ -801,10 +867,13 @@ function CommitMenu({
 
 function ReviewMenu({
   count,
+  fromThread,
   running,
   onSend,
 }: {
+  /** Everything pending: comments on lines, and quotes from the thread, which go out with them. */
   count: number;
+  fromThread: number;
   running: boolean;
   onSend: (summary: string) => void;
 }) {
@@ -821,8 +890,20 @@ function ReviewMenu({
 
   return (
     <div className="relative">
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        Review changes
+      {/* Filled only once there are comments to send; until then it weighs the same as the other actions. */}
+      <Button
+        variant={count > 0 ? 'default' : 'ghost'}
+        size="sm"
+        className={cn(
+          'h-7 rounded-none border-0',
+          count === 0 && IN_GROUP,
+          GROUP_END,
+        )}
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        <span className="@3xl/toolbar:hidden">Review</span>
+        <span className="hidden @3xl/toolbar:inline">Review changes</span>
         {count > 0 && (
           <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px]">
             {count}
@@ -860,7 +941,7 @@ function ReviewMenu({
                   ? 'The agent is still working. Send the review when it finishes.'
                   : count === 0
                     ? 'No pending comments. Click the + beside a line to add one.'
-                    : `${count} pending ${count === 1 ? 'comment' : 'comments'} will be sent to the agent.`}
+                    : `${count} pending ${count === 1 ? 'comment' : 'comments'}${fromThread > 0 ? ` (${fromThread === count ? 'all' : fromThread} from the thread)` : ''} will be sent to the agent.`}
               </p>
             </div>
             <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">

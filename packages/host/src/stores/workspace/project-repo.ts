@@ -11,11 +11,11 @@ import {
   worktreeProblem,
 } from '../../sources';
 import type {StoredCloud, StoredProject} from './types';
-import type {WorkspaceFile} from './workspace-file';
+import type {WorkspaceRecords} from './workspace-records';
 
 /** The projects in workspace.json: their sources, worktrees and Cloud. */
 export class ProjectRepo {
-  constructor(private readonly file: WorkspaceFile) {}
+  constructor(private readonly file: WorkspaceRecords) {}
 
   get all(): readonly StoredProject[] {
     return this.file.data.projects;
@@ -124,6 +124,34 @@ export class ProjectRepo {
     });
 
     if (changed) this.file.save();
+  }
+
+  /**
+   * The folder of an account project that's a checkout of `remote` and has no folder on this host yet: what another
+   * computer (or the cloud) added, which this one can take on instead of making a second project.
+   */
+  unboundFolder(
+    remote: string,
+  ): {projectId: string; sourceId: string} | undefined {
+    this.file.refresh();
+
+    for (const project of this.file.data.projects)
+      for (const source of project.sources)
+        if (
+          source.kind === 'folder' &&
+          !source.path &&
+          source.repo?.remote === remote
+        )
+          return {projectId: project.id, sourceId: source.id};
+  }
+
+  /** Gives an account project's folder its place on this host. */
+  bindFolder(projectId: string, sourceId: string, path: string): void {
+    this.file.refresh();
+    const source = this.get(projectId)?.sources.find(s => s.id === sourceId);
+    if (source?.kind !== 'folder') throw new Error('Folder not found');
+    source.path = path;
+    this.file.save();
   }
 
   /** Moves the project to `index` in the list, clamped to its ends. */

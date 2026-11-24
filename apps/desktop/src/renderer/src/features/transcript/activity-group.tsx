@@ -108,7 +108,12 @@ function mcpSummary(tools: string[], count: number): string {
 
 function ResolvedApproval({item}: {item: Extract<Item, {kind: 'approval'}>}) {
   const {action} = item;
-  const verdict = item.status === 'approved' ? 'Approved' : 'Rejected';
+  const verdict =
+    item.status === 'approved'
+      ? 'Approved'
+      : item.expired
+        ? 'Skipped'
+        : 'Rejected';
 
   return (
     <div className="type-small">
@@ -116,8 +121,8 @@ function ResolvedApproval({item}: {item: Extract<Item, {kind: 'approval'}>}) {
         <span
           className={cn(
             'inline-flex size-5 shrink-0 items-center justify-center rounded-full',
-            item.status === 'approved'
-              ? 'bg-surface-card text-muted-ink'
+            item.status === 'approved' || item.expired
+              ? 'bg-ink/10 text-ink'
               : 'bg-warning-soft text-warning-ink',
           )}
         >

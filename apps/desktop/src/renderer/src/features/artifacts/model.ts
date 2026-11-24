@@ -145,3 +145,12 @@ export const isArtifactTabId = (id: string): boolean => id.startsWith(PREFIX);
 export function versionAt(a: Artifact, n: number | null): ArtifactVersion {
   return (n !== null && a.versions.find(v => v.n === n)) || latest(a);
 }
+
+/** The message Choose puts in the composer. */
+export function choiceText(
+  page: PreviewPage,
+  v: ArtifactVersion,
+  versions: number,
+): string {
+  return `Let's go with "${page.label}" from "${v.title}"${versions > 1 ? ` (v${v.n})` : ''}.`;
+}

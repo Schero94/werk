@@ -1,16 +1,30 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {existsSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {currentBranch, git, listWorktrees} from '../src/git/git.ts';
+import {
+  cachesUntracked,
+  currentBranch,
+  git,
+  listWorktrees,
+  localRepos,
+} from '../src/git/git.ts';
 import {sandboxMounts, worktreeProblem} from '../src/sources.ts';
 import {
   branchStatus,
   checkoutLocal,
   createWorktrees,
+  currentStatus,
   existingBranchWorktrees,
   removeWorktrees,
   swapWorktrees,
@@ -402,4 +416,139 @@ test("a swap that can't happen changes nothing", async () => {
   execFileSync('rm', ['-rf', r!.path]);
   await assert.rejects(swapWorktrees([r!]), /folder is missing/);
   assert.equal(await currentBranch(root), 'main');
+});
+
+test('status counts the same conflicts git diff does, of every kind, from its one git status', async () => {
+  const {root} = repo();
+  commit(root, 'd.txt', 'keep\n');
+  sh(root, 'checkout', '-q', '-b', 'feat');
+  commit(root, 'a.txt', 'mine\n');
+  sh(root, 'rm', '-q', 'd.txt');
+  sh(root, 'commit', '-qm', 'drop d');
+  commit(root, 'n.txt', 'mine\n');
+  sh(root, 'checkout', '-q', 'main');
+  commit(root, 'a.txt', 'theirs\n');
+  commit(root, 'd.txt', 'changed\n');
+  commit(root, 'n.txt', 'theirs\n');
+  assert.deepEqual(await localRepos.integrate(root, 'feat', 'merge'), [
+    'a.txt',
+    'd.txt',
+    'n.txt',
+  ]);
+
+  writeFileSync(path.join(root, 'new.txt'), 'untracked');
+  const {current} = await currentStatus([root]);
+  assert.equal(
+    current.conflicts,
+    3,
+    'both changed, deleted by one, both added',
+  );
+
+  assert.equal(
+    current.conflicts,
+    (await localRepos.unmergedFiles(root)).length,
+  );
+
+  assert.equal(current.unfinished, true);
+  assert.equal(
+    current.dirty,
+    (await localRepos.changedFiles(root)).length,
+    'every listed file counts as uncommitted, the conflicted ones too',
+  );
+});
+
+test('the untracked cache is used only from git 2.37, the first that uses it when every untracked file is listed', () => {
+  assert.equal(cachesUntracked('git version 2.54.0 (Apple Git-157)'), true);
+  assert.equal(cachesUntracked('git version 2.37.0'), true);
+  assert.equal(cachesUntracked('git version 3.0.1'), true);
+  assert.equal(cachesUntracked('git version 2.36.6'), false);
+  assert.equal(cachesUntracked('git version 2.30.1 (Apple Git-130)'), false);
+  assert.equal(cachesUntracked('git version 2.9.0'), false);
+  assert.equal(cachesUntracked('not git'), false);
+});
+
+test("status counts every untracked file once git's untracked cache is saved and trusted, and follows ignore rules", async () => {
+  const {root} = repo();
+  mkdirSync(path.join(root, 'src/a'), {recursive: true});
+  writeFileSync(path.join(root, 'src/a/x.ts'), 'x');
+  commit(root, '.gitignore', '*.log\n');
+  const counts = () => localRepos.changeCounts(root);
+
+  assert.deepEqual(await counts(), {changed: 0, unmerged: 0});
+  // git trusts a folder's cached listing once its timestamp is older than the saved index.
+  await new Promise(r => setTimeout(r, 1100));
+  await counts();
+  assert.ok(
+    readFileSync(path.join(root, '.git/index')).includes('UNTR'),
+    'the index carries the untracked cache',
+  );
+
+  // New files deep in new folders are each counted, not their folder; ignored ones aren't.
+  mkdirSync(path.join(root, 'src/a/new/deeper'), {recursive: true});
+  writeFileSync(path.join(root, 'src/a/new/deeper/one.ts'), '1');
+  writeFileSync(path.join(root, 'src/a/new/two.ts'), '2');
+  writeFileSync(path.join(root, 'src/a/skip.log'), 'ignored');
+  assert.deepEqual(await counts(), {changed: 2, unmerged: 0});
+  assert.deepEqual((await localRepos.changedFiles(root)).sort(), [
+    '?? src/a/new/deeper/one.ts',
+    '?? src/a/new/two.ts',
+  ]);
+
+  // An ignore rule added later, and one taken away, both count.
+  writeFileSync(path.join(root, 'src/a/.gitignore'), 'new/\n');
+  assert.deepEqual(await localRepos.changedFiles(root), [
+    '?? src/a/.gitignore',
+  ]);
+
+  writeFileSync(path.join(root, '.gitignore'), '');
+  assert.deepEqual((await localRepos.changedFiles(root)).sort(), [
+    ' M .gitignore',
+    '?? src/a/.gitignore',
+    '?? src/a/skip.log',
+  ]);
+});
+
+test('the main checkouts are read together: a detached one gets its line, conflicts and, when none is on a branch, its changes', async () => {
+  const one = repo();
+  const two = repo();
+  sh(one.root, 'checkout', '-q', '-b', 'feat');
+  commit(one.root, 'b.txt', 'b\n');
+  writeFileSync(path.join(one.root, 'wip.txt'), 'wip');
+  sh(two.root, 'checkout', '-q', '--detach');
+  writeFileSync(path.join(two.root, 'x.txt'), 'x');
+  writeFileSync(path.join(two.root, 'y.txt'), 'y');
+
+  assert.deepEqual(await currentStatus([one.root, two.root]), {
+    branch: 'feat',
+    defaultBranch: 'main',
+    current: {
+      // The detached checkout's changes don't count while another is on a branch.
+      dirty: 1,
+      ahead: 1,
+      behind: 0,
+      missing: false,
+      conflicts: 0,
+      unfinished: false,
+      repos: [
+        {name: 'app', branch: 'feat', baseBranch: 'main', dirty: 1, ahead: 1},
+        {name: 'app', branch: null, baseBranch: null, dirty: 2, ahead: 0},
+      ],
+    },
+  });
+
+  sh(one.root, 'checkout', '-q', '--detach');
+  const detached = await currentStatus([one.root, two.root]);
+  assert.equal(detached.branch, null);
+  assert.equal(detached.current.dirty, 3);
+  assert.equal(detached.current.ahead, 0);
+
+  assert.deepEqual((await currentStatus([two.root])).current, {
+    dirty: 2,
+    ahead: 0,
+    behind: 0,
+    missing: false,
+    conflicts: 0,
+    unfinished: false,
+    repos: undefined,
+  });
 });

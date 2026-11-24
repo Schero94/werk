@@ -29,7 +29,13 @@ import {
 
 /** How the user (or whoever asks for them) answered a gated call: the action to run, which they may have changed. */
 export type ApprovalOutcome =
-  | {approved: false; note?: string}
+  | {
+      approved: false;
+      note?: string;
+      replied?: boolean;
+      /** Nobody answered within the turn's `expireAfterMs`: skipped rather than refused. */
+      expired?: boolean;
+    }
   | {approved: true; action: PendingAction};
 
 /** The client's answer to an `approval.request`. */
@@ -77,6 +83,13 @@ export interface ApprovalHost {
   emit(event: CoreEventInput): void;
   /** The running turn's signal, for questions asked without one of their own. */
   signal(): AbortSignal | undefined;
+  /** The user has sent the running turn a message it hasn't taken yet. */
+  steered?(): boolean;
+  /**
+   * How long a card of the running turn may wait before it's skipped as unanswered, or undefined to wait for as long as
+   * it takes. Read when the card is shown.
+   */
+  expireAfterMs?(): number | undefined;
 }
 
 /** Why a call may not run: a one-line summary for UIs and the reason the model is given. */
@@ -88,6 +101,42 @@ export interface Refusal {
 /** Whether a call may run, and the action the user (or a rule) approved for it, for tools that run only that. */
 export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 
+/** How long a card waited, in words: "30 minutes". */
+function waited(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes >= 1) return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  const seconds = Math.max(1, Math.round(ms / 1000));
+
+  return seconds === 1 ? '1 second' : `${seconds} seconds`;
+}
+
+/** Why the model is told a call didn't run when the user didn't approve it. */
+function rejection(
+  decision: Extract<ApprovalOutcome, {approved: false}>,
+): Refusal {
+  if (decision.expired) {
+    return {
+      summary: 'Skipped, nobody answered',
+      reason: `${decision.note ?? 'Nobody answered in time'}; skipped. Say in your reply that this needs the user, and what was left undone because of it. Don't ask for it again in this turn.`,
+    };
+  }
+
+  if (decision.replied) {
+    return {
+      summary: 'Not answered',
+      reason:
+        "The user didn't answer these questions; they sent you a message instead. Go by what they said, and ask again only if you still need the answers.",
+    };
+  }
+
+  const note = decision.note ? ` User's note: ${decision.note}` : '';
+
+  return {
+    summary: 'Rejected by user',
+    reason: `The user rejected this action.${note} Don't ask for it again, or for the same change another way, unless the user asks you to; if you can't go on without it, stop and say what's left undone.`,
+  };
+}
+
 /**
  * The approval pipeline for one session's tool calls: folders outside the workspace, the tool's own gate, middleware,
  * saved permission rules and finally the user, asked through the client (or through the parent session).
@@ -95,6 +144,8 @@ export type Authorization = {refused: Refusal} | {approved?: PendingAction};
 export class ApprovalFlow {
   /** Questions waiting for the client, by request id. */
   private readonly waiting = new Map<string, (d: ApprovalDecision) => void>();
+  /** This session's own ask_user cards still waiting, by request id: each closes its card unanswered. */
+  private readonly questions = new Map<string, () => void>();
 
   constructor(private readonly host: ApprovalHost) {}
 
@@ -102,13 +153,23 @@ export class ApprovalFlow {
   respond(requestId: string, decision: ApprovalDecision): void {
     this.waiting.get(requestId)?.(decision);
     this.waiting.delete(requestId);
+    this.questions.delete(requestId);
   }
 
-  /** Refuses every question still waiting, e.g. when the turn is cancelled. */
+  /**
+   * The user wrote to the agent instead of answering its questions: their cards close unanswered, so the turn goes on
+   * and the agent reads the message. Approvals of actions still wait; only the user can decide those.
+   */
+  repliedInstead(): void {
+    for (const close of this.questions.values()) close();
+  }
+
+  /** Refuses every question still waiting, e.g. when the turn is cancelled. Their expiry timers fire as no-ops. */
   cancelAll(): void {
     for (const resolve of this.waiting.values())
       resolve({approved: false, note: 'Cancelled by user'});
     this.waiting.clear();
+    this.questions.clear();
   }
 
   /**
@@ -164,33 +225,33 @@ export class ApprovalFlow {
             : 'Blocked by read-only policy',
           reason: byRule
             ? "The user's saved permission rules don't allow this action."
-            : `The "${opts.policy}" approval policy does not allow this action.`,
+            : (gate.refusal ??
+              `The "${opts.policy}" approval policy does not allow this action.`),
         },
       };
     }
 
     if (gate?.decision === 'ask') {
-      const decision = await this.request(gate, info.callId);
+      const decision = await this.request(gate, info.callId, undefined, true);
 
-      if (!decision.approved) {
-        const note = decision.note ? ` User's note: ${decision.note}` : '';
-
-        return {
-          refused: {
-            summary: 'Rejected by user',
-            reason: `The user rejected this action.${note}`,
-          },
-        };
-      }
-
-      return {approved: decision.action};
+      return decision.approved
+        ? {approved: decision.action}
+        : {refused: rejection(decision)};
     }
 
     // Tools that run only what the user approved (Rokura settings changes) take a rule's or the user's standing
     // approval (e.g. memory's auto-approve setting) as the user's.
-    return gate && (gate !== gated || gate.decision === 'allow')
-      ? {approved: gate.action}
-      : {};
+    if (!gate || (gate === gated && gate.decision !== 'allow')) return {};
+
+    // Said, so the transcript can show the change as it shows one approved on a card.
+    if (gate.action.kind === 'app')
+      this.host.emit({
+        type: 'approval.granted',
+        callId: info.callId,
+        action: gate.action,
+      });
+
+    return {approved: gate.action};
   }
 
   /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */
@@ -234,6 +295,7 @@ export class ApprovalFlow {
         const decision = await this.request({decision: 'ask', action}, callId);
 
         if (!decision.approved) {
+          if (decision.expired) return rejection(decision);
           const note = decision.note ? ` User's note: ${decision.note}` : '';
 
           return {
@@ -249,23 +311,38 @@ export class ApprovalFlow {
     return null;
   }
 
-  /** Asks the client about a gated call. Resolves with the action to run, which the user may have changed. */
+  /**
+   * Asks the client about a gated call. Resolves with the action to run, which the user may have changed. `own`: the
+   * call is this session's, so a message the user sends the turn can stand in for answering its questions.
+   */
   request(
     gate: Gate,
     callId: string,
     signal: AbortSignal | undefined = this.host.signal(),
+    own = false,
   ): Promise<ApprovalOutcome> {
     const {opts} = this.host;
     if (opts.askApproval) return opts.askApproval(gate, callId, signal);
     if (signal?.aborted)
       return Promise.resolve({approved: false, note: 'Cancelled'});
+    const question = own && gate.action.kind === 'question';
+
+    // The user already wrote to the agent, which hasn't read it yet: the questions may be answered there.
+    if (question && this.host.steered?.())
+      return Promise.resolve({approved: false, replied: true});
     const requestId = randomUUID();
     const suggest = opts.permissions?.remember ? suggestRules(gate.action) : [];
     const emit = (event: CoreEventInput) => this.host.emit(event);
 
+    const expireAfter = this.host.expireAfterMs?.();
+
     return new Promise(resolve => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
       // A stopped turn or subagent mustn't stay waiting on a card nobody answers.
       const onAbort = () => {
+        clearTimeout(timer);
+        this.questions.delete(requestId);
         if (!this.waiting.delete(requestId)) return;
         emit({type: 'approval.resolved', requestId, approved: false});
         resolve({approved: false, note: 'Cancelled'});
@@ -273,8 +350,43 @@ export class ApprovalFlow {
 
       signal?.addEventListener('abort', onAbort, {once: true});
 
+      // Nobody is watching this run (e.g. a bot's routine): rather than wait for ever, the call is skipped and the turn
+      // goes on, so the agent can finish and say what needs the user.
+      if (expireAfter !== undefined) {
+        timer = setTimeout(() => {
+          this.questions.delete(requestId);
+          if (!this.waiting.delete(requestId)) return;
+          signal?.removeEventListener('abort', onAbort);
+          emit({
+            type: 'approval.resolved',
+            requestId,
+            approved: false,
+            expired: true,
+          });
+
+          resolve({
+            approved: false,
+            expired: true,
+            note: `Nobody answered in ${waited(expireAfter)}`,
+          });
+        }, expireAfter);
+      }
+
+      if (question) {
+        this.questions.set(requestId, () => {
+          clearTimeout(timer);
+          this.questions.delete(requestId);
+          if (!this.waiting.delete(requestId)) return;
+          signal?.removeEventListener('abort', onAbort);
+          emit({type: 'approval.resolved', requestId, approved: false});
+          resolve({approved: false, replied: true});
+        });
+      }
+
       this.waiting.set(requestId, ({approved, note, revised, remember}) => {
+        clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
+        this.questions.delete(requestId);
 
         if (!approved) {
           emit({type: 'approval.resolved', requestId, approved});

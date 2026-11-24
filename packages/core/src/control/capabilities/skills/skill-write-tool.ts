@@ -10,6 +10,7 @@ import {
 import {frontmatter} from '../../../skills/skills.ts';
 import {type ActionNeeds, actionTool} from '../tools/action-tool.ts';
 import {fail, ok, type Tool} from '../tools/define-tool.ts';
+import {resolveSkill} from './resolve-skill.ts';
 
 const Input = z.object({
   action: z
@@ -30,7 +31,7 @@ const Input = z.object({
     .string()
     .max(63)
     .describe(
-      "The skill's name: lowercase words joined by -, e.g. deploy-staging.",
+      "The skill's name: as listed, or for a new one lowercase words joined by -, e.g. deploy-staging.",
     ),
   description: z
     .string()
@@ -221,15 +222,15 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
       }
 
       case 'note': {
-        if (!skills.has(name))
-          throw new Error(
-            `No skill named ${name}. Skills: ${[...skills.keys()].sort().join(', ') || '(none)'}`,
-          );
-        await store.addNote(name, input.text!, meta(input.reason));
+        // Any listed skill, under its name as listed, so loading it shows the note however it was named here.
+        const found = resolveSkill(skills, name);
+        if ('error' in found) throw new Error(found.error);
+        const listed = found.skill.name;
+        await store.addNote(listed, input.text!, meta(input.reason));
 
         return {
-          output: `Noted on ${name}. ${input.text!.trim()}`,
-          summary: `Noted on skill ${name}`,
+          output: `Noted on ${listed}. ${input.text!.trim()}`,
+          summary: `Noted on skill ${listed}`,
         };
       }
 

@@ -2,17 +2,26 @@ import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   BranchChoice,
   BranchLog,
+  BranchPr,
   ChangeStage,
   LineCount,
+  LogCommit,
   StagedChange,
   UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloudDownloadIcon,
   FileIcon,
+  FileMinusIcon,
+  FilePlusIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
   LoaderIcon,
   MessageSquareIcon,
   MinusIcon,
@@ -56,17 +65,19 @@ import {
 } from './source-control-action';
 import {type FileStatus, type LoadedDiff, lineStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
+import {useIndex} from './use-index';
 
 /** Every file row is this tall, so the list can draw only the rows in view. */
 const ROW_HEIGHT = 28;
 
+/** A file's status is its icon, so the row needs no letter column. */
 const STATUS: Record<
   FileStatus,
-  {letter: string; label: string; className: string}
+  {icon: typeof FileIcon; label: string; className: string}
 > = {
-  new: {letter: 'A', label: 'Added', className: 'text-success-ink'},
-  modified: {letter: 'M', label: 'Modified', className: 'text-warning-ink'},
-  deleted: {letter: 'D', label: 'Deleted', className: 'text-error-ink'},
+  new: {icon: FilePlusIcon, label: 'Added', className: 'text-success-ink'},
+  modified: {icon: FileIcon, label: 'Modified', className: 'text-muted-soft'},
+  deleted: {icon: FileMinusIcon, label: 'Deleted', className: 'text-error-ink'},
 };
 
 /** The main button's dropdown entries, by what `sourceControlMenuItems` returns. */
@@ -157,6 +168,7 @@ export function SourceControl({
   const dirty = useLocalDirty(place, git);
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
+  const pr = useBranchPr(threadId, log?.branch ?? null, git.version);
 
   const writeMessage = async () => {
     if (!threadId) return;
@@ -385,7 +397,7 @@ export function SourceControl({
       <ContextMenu>
         <ContextMenuTrigger
           render={
-            <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-surface-card" />
+            <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover" />
           }
         >
           <button
@@ -396,11 +408,7 @@ export function SourceControl({
               seen ? 'text-muted-ink' : 'text-body-strong',
             )}
           >
-            <FileIcon
-              size={14}
-              strokeWidth={1.5}
-              className="shrink-0 text-muted-soft"
-            />
+            <StatusIcon status={status} />
             <FilePath path={path} />
             {seen && (
               <CheckIcon
@@ -442,17 +450,6 @@ export function SourceControl({
             </SidebarAction>
           )}
           {stats && !binary && <LineStat {...stats} />}
-          {status && (
-            <span
-              title={STATUS[status].label}
-              className={cn(
-                'w-3 shrink-0 text-center font-mono text-[12px] font-semibold',
-                STATUS[status].className,
-              )}
-            >
-              {STATUS[status].letter}
-            </span>
-          )}
         </ContextMenuTrigger>
         <ContextMenuContent>
           <FileRowMenu
@@ -474,7 +471,7 @@ export function SourceControl({
     <ContextMenu>
       <ContextMenuTrigger
         render={
-          <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-surface-card" />
+          <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover" />
         }
       >
         <button
@@ -482,11 +479,7 @@ export function SourceControl({
           onClick={() => onOpenFile(path, 'staged')}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-body-strong"
         >
-          <FileIcon
-            size={14}
-            strokeWidth={1.5}
-            className="shrink-0 text-muted-soft"
-          />
+          <StatusIcon status={status} />
           <FilePath path={path} />
           {partial && (
             <span
@@ -507,15 +500,6 @@ export function SourceControl({
           <MinusIcon size={13} />
         </SidebarAction>
         {lines && <LineStat {...lines} />}
-        <span
-          title={STATUS[status].label}
-          className={cn(
-            'w-3 shrink-0 text-center font-mono text-[12px] font-semibold',
-            STATUS[status].className,
-          )}
-        >
-          {STATUS[status].letter}
-        </span>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <FileRowMenu
@@ -535,26 +519,13 @@ export function SourceControl({
     <button
       type="button"
       onClick={() => onOpenFile(path, 'branch', log?.base ?? undefined)}
-      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 text-left text-body-strong transition-colors duration-(--duration-fast) hover:bg-surface-card"
+      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 text-left text-body-strong transition-colors duration-(--duration-fast) hover:bg-floor-hover"
     >
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <FileIcon
-          size={14}
-          strokeWidth={1.5}
-          className="shrink-0 text-muted-soft"
-        />
+        <StatusIcon status={status} />
         <FilePath path={path} />
       </span>
       {lines && <LineStat {...lines} />}
-      <span
-        title={STATUS[status].label}
-        className={cn(
-          'w-3 shrink-0 text-center font-mono text-[12px] font-semibold',
-          STATUS[status].className,
-        )}
-      >
-        {STATUS[status].letter}
-      </span>
     </button>
   );
 
@@ -591,7 +562,6 @@ export function SourceControl({
             <span className="flex min-w-0 flex-1 items-center">
               {local && local.worktreeId === null ? (
                 <BranchPicker
-                  asTitle
                   projectId={local.projectId}
                   placement={pl}
                   current={log.branch}
@@ -676,6 +646,7 @@ export function SourceControl({
               )}
             </div>
           )}
+          {pr && <PrLink pr={pr} />}
         </div>
       )}
       {filterOpen && (
@@ -1002,7 +973,74 @@ export function Section({
   );
 }
 
-/** The branch's latest commits on a line, newest first, with the branch and the base marked where they point. */
+const PR_STATE: Record<
+  BranchPr['state'],
+  {icon: typeof GitPullRequestIcon; label?: string}
+> = {
+  open: {icon: GitPullRequestIcon},
+  draft: {icon: GitPullRequestDraftIcon, label: 'Draft'},
+  merged: {icon: GitMergeIcon, label: 'Merged'},
+  closed: {icon: GitPullRequestClosedIcon, label: 'Closed'},
+};
+
+/** The branch's pull request as a small card that opens it on GitHub, with its number and state under the title. */
+function PrLink({pr}: {pr: BranchPr}) {
+  const {icon: Icon, label} = PR_STATE[pr.state];
+
+  return (
+    <a
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={`${pr.title}\n${pr.url}`}
+      className="group/pr mt-3 flex items-center gap-2.5 rounded-(--radius-sm) border border-hairline-soft px-2.5 py-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover"
+    >
+      <Icon size={15} className="shrink-0 text-muted-ink" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate type-small text-body-strong">
+          {pr.title}
+        </span>
+        <span className="block truncate type-caption text-muted-soft tabular-nums">
+          #{pr.number}
+          {label && ` · ${label}`}
+        </span>
+      </span>
+      <ArrowUpRightIcon
+        size={14}
+        aria-hidden
+        className="mt-0.5 shrink-0 text-muted-soft opacity-0 transition-opacity group-hover/pr:opacity-100"
+      />
+    </a>
+  );
+}
+
+function StatusIcon({status}: {status: FileStatus | undefined}) {
+  const {icon: Icon, label, className} = STATUS[status ?? 'modified'];
+
+  return (
+    <Icon
+      size={14}
+      strokeWidth={1.5}
+      aria-label={status ? label : undefined}
+      className={cn('shrink-0', className)}
+    />
+  );
+}
+
+/** A short age for a commit: 4m, 3h, 2d. */
+function age(time: number): string {
+  const minutes = Math.max(1, Math.round((Date.now() / 1000 - time) / 60));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+
+  return `${Math.round(hours / 24)}d`;
+}
+
+/**
+ * The branch's latest commits, newest first, split where the base points: the ones not pushed yet above, the ones
+ * already on the base below in quieter text.
+ */
 function Commits({log}: {log: BranchLog}) {
   if (log.commits.length === 0)
     return (
@@ -1011,40 +1049,70 @@ function Commits({log}: {log: BranchLog}) {
       </p>
     );
 
+  const {base} = log;
+  const tracked = base !== null && base !== log.branch;
+  let split = 0;
+
+  if (tracked) {
+    const atBase = log.commits.findIndex(c => c.refs.includes(base));
+    // The base can sit past the commits loaded, or off the branch when it has moved on; then the ahead count says.
+    split = atBase >= 0 ? atBase : Math.min(log.ahead, log.commits.length);
+  }
+
+  const pushed = log.commits.slice(split);
+
   return (
-    <ol className="max-h-[45%] min-h-0 shrink overflow-y-auto px-2 pb-3">
-      {log.commits.map((c, i) => (
-        <li
-          key={c.hash}
-          title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
-          className="relative flex h-7 items-center gap-2 pr-2 pl-6 text-[13px]"
-        >
-          <span
-            aria-hidden
-            className={cn(
-              'absolute left-[11.5px] w-px bg-muted-soft',
-              i === 0 ? 'top-1/2' : 'top-0',
-              i === log.commits.length - 1 ? 'bottom-1/2' : 'bottom-0',
-            )}
-          />
-          <span
-            aria-hidden
-            className="absolute top-1/2 left-2 size-2 -translate-y-1/2 rounded-full border-[1.5px] border-muted-ink [background:var(--color-canvas)]"
-          />
-          <span className="min-w-0 flex-1 truncate text-body-strong">
-            {c.subject}
-          </span>
-          {c.refs.map(r => (
-            <span
-              key={r}
-              className="max-w-28 shrink-0 truncate rounded-(--radius-xs) bg-surface-card px-1.5 text-[11px] leading-[18px] text-muted-ink"
-            >
-              {r}
-            </span>
-          ))}
-        </li>
-      ))}
-    </ol>
+    <div className="max-h-[45%] min-h-0 shrink overflow-y-auto px-2 pb-3">
+      {split > 0 && (
+        <>
+          <CommitGroup label={`Not pushed · ${split}`} />
+          <ol>
+            {log.commits.slice(0, split).map(c => (
+              <CommitRow key={c.hash} commit={c} />
+            ))}
+          </ol>
+        </>
+      )}
+      {pushed.length > 0 && (
+        <>
+          {tracked && <CommitGroup label={`On ${log.base}`} />}
+          <ol>
+            {pushed.map(c => (
+              <CommitRow key={c.hash} commit={c} pushed={tracked} />
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CommitGroup({label}: {label: string}) {
+  return (
+    <p className="truncate px-2 pt-1 pb-1 text-[12px] text-muted-soft not-first:pt-4">
+      {label}
+    </p>
+  );
+}
+
+function CommitRow({commit: c, pushed}: {commit: LogCommit; pushed?: boolean}) {
+  return (
+    <li
+      title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
+      className="flex h-7 items-center gap-3 rounded-(--radius-sm) px-2 text-[13px] hover:bg-floor-hover"
+    >
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate',
+          pushed ? 'text-muted-soft' : 'text-body-strong',
+        )}
+      >
+        {c.subject}
+      </span>
+      <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
+        {age(c.time)}
+      </span>
+    </li>
   );
 }
 
@@ -1169,59 +1237,6 @@ function useBranchLog(
   return at && log ? {...log, reload: () => setReloads(n => n + 1)} : null;
 }
 
-/**
- * What's staged in git's index and what isn't yet, across the checkout, loaded again when the thread's files change,
- * after any stage, unstage, commit or discard, and when the window regains focus.
- */
-export function useIndex(
-  at: Checkout | null,
-  changes: FileChange[],
-  git: GitActions,
-  cloud: boolean,
-): {staged: StagedChange[]; working: UnstagedChange[]} {
-  const [entry, setEntry] = useState<{
-    at: Checkout | null;
-    staged: StagedChange[];
-    working: UnstagedChange[];
-  }>({at, staged: [], working: []});
-
-  const paths = changes.map(c => c.path).join('\n');
-  const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
-
-  useEffect(() => {
-    if (!at || cloud) return;
-    let live = true;
-
-    const load = () => {
-      const named = paths ? paths.split('\n') : [];
-
-      Promise.all([
-        host.getStagedChanges(at, named),
-        host.getUnstagedChanges(at, named),
-      ]).then(
-        ([staged, working]) => live && setEntry({at, staged, working}),
-        () => live && setEntry({at, staged: [], working: []}),
-      );
-    };
-
-    // Edits during a turn wait for a pause, as the git state does.
-    const timer = setTimeout(load, 200);
-    // The user may stage in a terminal; pick that up when they come back.
-    window.addEventListener('focus', load);
-
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      window.removeEventListener('focus', load);
-    };
-    // `edits` only triggers a refresh.
-  }, [at, cloud, paths, edits, git.version, git.indexVersion]);
-
-  return entry.at === at && !cloud ? entry : NONE;
-}
-
-const NONE = {staged: [], working: []};
-
 /** How many uncommitted files Local has, which the branch picker says come along when it switches. */
 function useLocalDirty(place: Place | undefined, git: GitActions) {
   const [dirty, setDirty] = useState(0);
@@ -1242,4 +1257,29 @@ function useLocalDirty(place: Place | undefined, git: GitActions) {
   }, [projectId, pl, git.version, git.indexVersion]);
 
   return dirty;
+}
+
+/** The branch's pull request, asked for again when the branch changes or after a commit or push. */
+function useBranchPr(
+  threadId: string | null,
+  branch: string | null,
+  version: number,
+) {
+  const [pr, setPr] = useState<{branch: string; pr: BranchPr} | null>(null);
+
+  useEffect(() => {
+    if (!threadId || !branch) return;
+    let live = true;
+    host.getBranchPr(threadId).then(
+      p => live && setPr(p && {branch, pr: p}),
+      () => live && setPr(null),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [threadId, branch, version]);
+
+  // A pull request from the branch before a switch isn't this one's.
+  return pr && pr.branch === branch ? pr.pr : null;
 }

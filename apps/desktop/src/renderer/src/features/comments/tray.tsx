@@ -1,0 +1,222 @@
+/**
+ * The thread's comments waiting to go out, inside the composer above its text box: quotes from the thread and comments
+ * on diff lines, oldest first. What's typed in the box goes with them as the overall note; Send sends the lot as one
+ * message.
+ */
+import {ChevronRightIcon, PencilIcon, XIcon} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
+
+import {Button} from '@/components/ui/button';
+import {Inline} from '@/features/changes/ask-card';
+import {cn} from '@/lib/utils';
+
+import {reveal} from './highlights';
+import {QuoteExcerpt} from './quote-excerpt';
+import {
+  diffLabel,
+  type TrayItem,
+  trayItems,
+  trayUi,
+  useThreadComments,
+  useTrayUi,
+} from './thread-comments';
+
+export function CommentsTray() {
+  const review = useThreadComments();
+  // Folded stays folded as comments are added; the count still moves.
+  const {open, flash} = useTrayUi();
+  if (!review) return null;
+  const items = trayItems(review);
+  if (items.length === 0) return null;
+  const n = items.length;
+
+  return (
+    <div
+      data-quote-ui
+      className={cn(
+        'mb-1 flex flex-col gap-1.5 border-b border-hairline',
+        open ? 'pb-2.5' : 'pb-1.5',
+      )}
+    >
+      <div className="-mt-1 flex h-6 items-center gap-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          title={open ? 'Fold' : 'Show comments'}
+          className="-ml-1 flex h-6 shrink-0 items-center gap-1 rounded-full pr-2 pl-1 type-caption font-medium whitespace-nowrap text-muted-ink outline-none hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover"
+          onClick={() => trayUi.setOpen(!open)}
+        >
+          <ChevronRightIcon
+            className={cn(
+              'size-3.5 shrink-0 text-muted-soft transition-transform duration-150',
+              open && 'rotate-90',
+            )}
+          />
+          {n} {n === 1 ? 'comment' : 'comments'}
+        </button>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="ml-auto rounded-full text-muted-soft hover:text-ink"
+          onClick={review.clearAll}
+        >
+          Clear
+        </Button>
+      </div>
+      {open && (
+        <ul className="-mr-1 flex max-h-[232px] flex-col gap-1 overflow-y-auto pr-1">
+          {items.map(item => (
+            <TrayCard
+              key={item.id}
+              item={item}
+              flashing={flash === item.id}
+              onEdit={text =>
+                item.type === 'quote'
+                  ? review.updateQuote(item.id, text)
+                  : review.updateComment(item.id, text)
+              }
+              onRemove={() =>
+                item.type === 'quote'
+                  ? review.removeQuote(item.id)
+                  : review.removeComment(item.id)
+              }
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function TrayCard({
+  item,
+  flashing,
+  onEdit,
+  onRemove,
+}: {
+  item: TrayItem;
+  flashing: boolean;
+  onEdit: (text: string) => void;
+  onRemove: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const comment =
+    item.type === 'quote' ? item.quote.comment : item.comment.text;
+
+  const [text, setText] = useState(comment);
+  const cancelled = useRef(false);
+  const el = useRef<HTMLLIElement>(null);
+  // A diff comment has nothing in the transcript to go to.
+  const canReveal = item.type === 'quote' && item.quote.anchor !== undefined;
+
+  useEffect(() => {
+    if (flashing) el.current?.scrollIntoView({block: 'nearest'});
+  }, [flashing]);
+
+  const save = () => {
+    // A diff comment is nothing without its text.
+    if (!cancelled.current && (text.trim() || item.type === 'quote'))
+      onEdit(text.trim());
+    cancelled.current = false;
+    setEditing(false);
+  };
+
+  return (
+    <li
+      ref={el}
+      className={cn(
+        'group/quote flex flex-col gap-1 rounded-[12px] border border-hairline-soft px-3 py-2 transition-colors duration-300',
+        flashing ? 'bg-floor-hover' : 'bg-surface-card/60',
+        canReveal && !editing && 'cursor-pointer hover:border-hairline',
+      )}
+      role={canReveal ? 'button' : undefined}
+      tabIndex={canReveal ? 0 : undefined}
+      onClick={() => {
+        if (!editing && item.type === 'quote') reveal(item.quote);
+      }}
+      onKeyDown={e => {
+        if (
+          e.key === 'Enter' &&
+          e.target === e.currentTarget &&
+          item.type === 'quote'
+        )
+          reveal(item.quote);
+      }}
+    >
+      <div className="flex h-5 min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate type-caption text-muted-soft">
+          <Inline
+            text={
+              item.type === 'quote' ? item.quote.label : diffLabel(item.comment)
+            }
+          />
+        </span>
+        <span className="ml-auto flex shrink-0 items-center opacity-0 transition-opacity group-hover/quote:opacity-100 focus-within:opacity-100">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="rounded-full text-muted-soft hover:text-ink"
+            title="Edit comment"
+            onClick={e => {
+              e.stopPropagation();
+              setText(comment);
+              cancelled.current = false;
+              setEditing(true);
+            }}
+          >
+            <PencilIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            className="rounded-full text-muted-soft hover:text-ink"
+            title="Remove"
+            onClick={e => {
+              e.stopPropagation();
+              onRemove();
+            }}
+          >
+            <XIcon />
+          </Button>
+        </span>
+      </div>
+      {item.type === 'quote' ? (
+        <QuoteExcerpt quote={item.quote.quote} code={item.quote.code} />
+      ) : (
+        item.comment.code && (
+          <QuoteExcerpt quote="" code={{text: item.comment.code}} />
+        )
+      )}
+      {editing ? (
+        <textarea
+          autoFocus
+          value={text}
+          rows={1}
+          placeholder="Add a comment…"
+          className="block min-h-[22px] w-full resize-none bg-transparent type-small text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
+          onClick={e => e.stopPropagation()}
+          onChange={e => setText(e.target.value)}
+          onBlur={save}
+          onKeyDown={e => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              save();
+            }
+
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              cancelled.current = true;
+              setEditing(false);
+            }
+          }}
+        />
+      ) : (
+        comment && (
+          <p className="type-small whitespace-pre-wrap wrap-break-word text-ink">
+            {comment}
+          </p>
+        )
+      )}
+    </li>
+  );
+}

@@ -7,7 +7,9 @@ import {
   useState,
 } from 'react';
 
-import {copyWithUrls, LinkChip, useChipSelection} from '@/components/link-chip';
+import {LinkChip} from '@/components/link-chip';
+import {copyWithUrls, useChipSelection} from '@/components/link-chips';
+import {MENTION_RE, MentionChip, mentionOf} from '@/features/mentions';
 import {cn} from '@/lib/utils';
 
 /** Height a user message is cut to before it fades out behind "Show more" (about 10 lines). */
@@ -19,8 +21,30 @@ const CHIP_RE = /https?:\/\/[^\s<>"'`]+|\[Image (\d+)\]/g;
 /** Draws the chip for `[Image n]` (1-based), or null when the message has no such image. */
 export type RenderImageChip = (n: number) => ReactNode | null;
 
-/** Splits text into plain runs, clickable links (opened in the system browser) and `[Image n]` image chips. */
+/** Splits text into plain runs, `@` mentions, clickable links (opened in the system browser) and `[Image n]` chips. */
 function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
+  const out: ReactNode[] = [];
+  let last = 0;
+
+  for (const match of text.matchAll(MENTION_RE)) {
+    if (match.index > last)
+      out.push(...links(text.slice(last, match.index), last, renderImage));
+    out.push(<MentionChip key={`m${match.index}`} m={mentionOf(match)} />);
+    last = match.index + match[0].length;
+  }
+
+  if (last < text.length)
+    out.push(...links(text.slice(last), last, renderImage));
+
+  return out;
+}
+
+/** A run of text between mentions, its links and image chips keyed by where they are in the whole message. */
+function links(
+  text: string,
+  offset: number,
+  renderImage?: RenderImageChip,
+): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
 
@@ -31,7 +55,7 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
       const chip = renderImage?.(Number(match[1]));
       if (!chip) continue;
       if (start > last) out.push(text.slice(last, start));
-      out.push(<Fragment key={start}>{chip}</Fragment>);
+      out.push(<Fragment key={offset + start}>{chip}</Fragment>);
       last = start + match[0].length;
       continue;
     }
@@ -39,7 +63,7 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
     // Trailing punctuation usually ends the sentence, not the URL.
     const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
     if (start > last) out.push(text.slice(last, start));
-    out.push(<LinkChip key={start} url={url} />);
+    out.push(<LinkChip key={offset + start} url={url} />);
 
     last = start + url.length;
   }
@@ -53,9 +77,12 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
 export function UserMessageText({
   text,
   renderImage,
+  tint,
 }: {
   text: string;
   renderImage?: RenderImageChip;
+  /** A color (hex) to wash the bubble with, as in a bot's conversation, where it's the bot's color. */
+  tint?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [overflows, setOverflows] = useState(false);
@@ -65,9 +92,10 @@ export function UserMessageText({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // Measure the full text height, so the bubble's width changes (window resize) re-decide it.
+    // Measure the full text height, so the bubble's width changes (window resize) re-decide it. The observer's first
+    // report comes after layout and before paint, so the bubble never shows uncollapsed, and opening a thread doesn't
+    // force a layout per message.
     const measure = () => setOverflows(el.scrollHeight > COLLAPSED_PX + 24);
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
 
@@ -81,10 +109,16 @@ export function UserMessageText({
       <div
         ref={ref}
         className={cn(
-          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] bg-surface-card dark:bg-surface-strong px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
+          'relative max-w-full overflow-hidden rounded-[20px] rounded-br-[6px] px-4 py-2.5 whitespace-pre-wrap wrap-anywhere text-ink',
+          tint ? 'bg-(--bubble)' : 'bg-surface-card dark:bg-surface-strong',
           overflows && 'pb-10',
         )}
-        style={collapsed ? {maxHeight: COLLAPSED_PX} : undefined}
+        style={{
+          ...(collapsed && {maxHeight: COLLAPSED_PX}),
+          ...(tint && {
+            '--bubble': `color-mix(in srgb, ${tint} 20%, var(--color-surface))`,
+          }),
+        }}
         onCopy={copyWithUrls}
       >
         {linkify(text, renderImage)}
@@ -97,7 +131,12 @@ export function UserMessageText({
             className={cn(
               'absolute inset-x-0 bottom-0 flex cursor-pointer items-end justify-end px-4 pb-2.5 type-small font-medium text-muted-ink transition-[color] duration-(--duration-fast) hover:text-ink',
               collapsed
-                ? 'h-20 bg-gradient-to-t from-surface-card dark:from-surface-strong from-40% to-transparent'
+                ? cn(
+                    'h-20 bg-gradient-to-t from-40% to-transparent',
+                    tint
+                      ? 'from-(--bubble)'
+                      : 'from-surface-card dark:from-surface-strong',
+                  )
                 : 'h-10',
             )}
           >

@@ -6,19 +6,15 @@ import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
+import {offerSelection} from '@/features/comments/offer';
+import {describeQuote} from '@/lib/comments-message';
 import {subscribeTheme} from '@/lib/theme';
 
-import {continueLive, type Live, liveAfter} from './live-output';
+import {continueLive, type Live, liveAfter, statusOf} from './live-output';
 import {terminalLook} from './xterm-style';
 
 /** Taller output scrolls inside the terminal, showing its latest lines; shorter output is shown whole. */
 const MAX_ROWS = 12;
-/**
- * The status run_command appends to its output: "\n\n[exit code 0]" or "\n\n[timed out]"; or, for a command left
- * running in the background, how it ended: "[stopped by you]", "[ended when the app closed]".
- */
-const STATUS =
-  /\n*\[(exit code (-?\d+|null)|timed out|stopped[^\]\n]*|ended when the app closed)\]\s*$/;
 
 const DIM = '\x1b[2m';
 const RED = '\x1b[31m';
@@ -44,22 +40,45 @@ function screen(
     command.replace(/\n/g, `${RESET}\n${DIM}>${RESET} ${BOLD}`) +
     RESET;
 
-  const match = running ? null : STATUS.exec(output);
-  const body = (match ? output.slice(0, match.index) : output).replace(
-    /\s+$/,
-    '',
-  );
+  const match = running ? null : statusOf(output);
+  const body = (match ? output.slice(0, match.index) : output).trimEnd();
 
   // A blank line sets the output apart from the command, which can run to several wrapped lines.
   if (body === '(no output)') text += `\n\n${DIM}(no output)${RESET}`;
   else if (body) text += `\n\n${body}`;
 
   if (match) {
-    text += `\n\n${(failed ?? match[2] === undefined) ? RED : DIM}[${match[1]}]${RESET}`;
+    text += `\n\n${(failed ?? match.code === undefined) ? RED : DIM}[${match.label}]${RESET}`;
   }
 
   // No trailing newline: the hidden cursor stays on the last line, so the terminal's height ends there too.
   return text;
+}
+
+/** Where the terminal's selection is on screen, for the quote pill: its rows, and its columns when on one row. */
+function selectionRect(t: Terminal, el: HTMLElement): DOMRect {
+  const box = (el.querySelector('.xterm-screen') ?? el).getBoundingClientRect();
+  const pos = t.getSelectionPosition();
+  if (!pos) return box;
+  const w = box.width / t.cols;
+  const h = box.height / t.rows;
+  const top = Math.max(0, pos.start.y - t.buffer.active.viewportY);
+  const bottom = Math.min(t.rows, pos.end.y - t.buffer.active.viewportY + 1);
+  const oneRow = pos.start.y === pos.end.y;
+  const left = oneRow
+    ? box.left + Math.min(pos.start.x, pos.end.x) * w
+    : box.left;
+
+  const right = oneRow
+    ? box.left + Math.max(pos.start.x, pos.end.x) * w
+    : box.right;
+
+  return new DOMRect(
+    left,
+    box.top + top * h,
+    right - left,
+    Math.max(h, (bottom - top) * h),
+  );
 }
 
 /** How much of what was written is compared with the new screen to tell it only grew. */
@@ -125,7 +144,10 @@ export function CommandTerminal({
   failed,
   fill = false,
   onOpenTab,
+  quoteItem,
 }: {
+  /** The tool call it shows in the transcript, so a quote of its output can scroll back to it. */
+  quoteItem?: string;
   command: string;
   cwd?: string;
   output: string;
@@ -154,6 +176,8 @@ export function CommandTerminal({
 
   // Lines scrolled out above the view, for the note under the terminal.
   const [above, setAbove] = useState(0);
+  const quoted = useRef({command, quoteItem});
+  quoted.current = {command, quoteItem};
 
   const refit = useCallback(
     (t: Terminal, fit: FitAddon) => {
@@ -206,7 +230,45 @@ export function CommandTerminal({
     const observer = new ResizeObserver(() => refit(t, fit));
     observer.observe(el);
 
+    // A selection made in the output is offered for quoting once the mouse comes up, wherever the drag ended.
+    let selecting = false;
+    const offSelection = t.onSelectionChange(() => {
+      selecting = t.hasSelection();
+    });
+
+    const onUp = () => {
+      if (!selecting) return;
+      selecting = false;
+      setTimeout(() => {
+        const text = t.getSelection();
+        if (!t.hasSelection() || !text.trim()) return;
+        const {command: cmd, quoteItem: itemId} = quoted.current;
+        const subject = cmd.split('\n')[0]!.trim();
+        offerSelection({
+          rect: () => selectionRect(t, el),
+          text,
+          source: {
+            kind: 'tool',
+            ...describeQuote({
+              kind: 'tool',
+              subject:
+                subject.length > 60 ? `${subject.slice(0, 59)}…` : subject,
+              what: 'output',
+            }),
+            quote: text.replace(/\n{3,}/g, '\n\n').trim(),
+            // Drawn on a canvas, it can't be highlighted; the anchor only finds the row again.
+            ...(itemId ? {anchor: {itemId, start: 0, text: ''}} : {}),
+          },
+          clear: () => t.clearSelection(),
+        });
+      });
+    };
+
+    document.addEventListener('mouseup', onUp);
+
     return () => {
+      document.removeEventListener('mouseup', onUp);
+      offSelection.dispose();
       observer.disconnect();
       offTheme();
       t.dispose();
@@ -257,7 +319,13 @@ export function CommandTerminal({
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
       <div className={cn('px-3.5 py-3', fill && 'min-h-0 flex-1')}>
-        <div ref={host} className={fill ? 'size-full' : undefined} />
+        <div
+          ref={host}
+          className={fill ? 'size-full' : undefined}
+          // Its selection is offered for quoting (features/comments), not read from the page.
+          data-quote-offer
+          data-quote-terminal
+        />
       </div>
       {!fill && (above > 0 || onOpenTab) && (
         <div className="flex items-center gap-2 border-t border-hairline px-3.5 py-1 type-caption text-muted-soft">

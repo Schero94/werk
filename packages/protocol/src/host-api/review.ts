@@ -10,7 +10,55 @@ export const SavedReviewComment = z.object({
   anchor: z.number().int().min(0),
   code: z.string().max(50_000),
   text: z.string().max(20_000),
+  /** When it was made, so it takes its place among the thread's quotes in the tray; older saves have none. */
+  at: z.number().optional(),
 });
+
+/** Where a quote came from in the thread, which decides how it's labelled and how the agent is told. */
+export const QuoteKind = z.enum([
+  'reply',
+  'message',
+  'bot',
+  'tool',
+  'view',
+  'file',
+]);
+export type QuoteKind = z.infer<typeof QuoteKind>;
+
+/**
+ * Something selected in a thread (a reply, the user's message, a tool's output, a card, a file in a side tab), quoted or
+ * commented on, waiting to go to the agent with the thread's other comments.
+ */
+export const SavedQuote = z.object({
+  id: z.string().max(100),
+  kind: QuoteKind,
+  /** For the user, e.g. "Your message" or "`pnpm test` output"; backticks show as code. */
+  label: z.string().max(4096),
+  /** For the agent, after "### ", e.g. "On your reply". */
+  heading: z.string().max(4096),
+  /** The selected prose; empty when it's code. */
+  quote: z.string().max(50_000),
+  /** The selected code: from a code block, or whole lines of a file. */
+  code: z
+    .object({
+      text: z.string().max(50_000),
+      lang: z.string().max(40).optional(),
+      path: z.string().max(4096).optional(),
+      startLine: z.number().int().min(1).optional(),
+    })
+    .optional(),
+  comment: z.string().max(20_000),
+  /** Where in the transcript it was selected, so its highlight comes back after a reload: the item, and where in it. */
+  anchor: z
+    .object({
+      itemId: z.string().max(200),
+      start: z.number().int().min(0),
+      text: z.string().max(50_000),
+    })
+    .optional(),
+  at: z.number(),
+});
+export type SavedQuote = z.infer<typeof SavedQuote>;
 
 export const ReviewGuideStep = z.object({
   id: z.string().max(100),
@@ -65,6 +113,24 @@ export const ReviewFindings = z.object({
 });
 export type ReviewFindings = z.infer<typeof ReviewFindings>;
 
+/**
+ * The agent review: a full agent in a hidden thread of its own (`reviewThreadId`) reads the change, may run commands, and
+ * reports findings on lines as it goes. The findings land in `ReviewState.findings`.
+ */
+export const AgentReviewRun = z.object({
+  reviewThreadId: z.string().max(100),
+  /** Of the diffs it was started on; another means the files changed since. */
+  fingerprint: z.string().max(200),
+  /** The changed files it was asked to review; findings only go on these. */
+  paths: z.array(z.string().max(4096)).max(10_000),
+  startedAt: z.number(),
+  status: z.enum(['running', 'done', 'failed', 'stopped']),
+  error: z.string().max(4000).optional(),
+  /** What it did so far, a line per step ("Read packages/host/src/app.ts", "Ran pnpm test"), newest last. */
+  activity: z.array(z.string().max(300)).max(40).default([]),
+});
+export type AgentReviewRun = z.infer<typeof AgentReviewRun>;
+
 /** A follow-up question in a question's thread, and its answer. */
 export const ReviewAskReply = z.object({
   question: z.string().min(1).max(10_000),
@@ -97,19 +163,25 @@ export type ReviewAsk = z.infer<typeof ReviewAsk>;
 export const ReviewState = z.object({
   viewed: z.array(z.string().max(4096)).max(10_000),
   comments: z.array(SavedReviewComment).max(1000),
+  /** Quotes and comments on the thread itself; they go out with the diff comments, as one message. */
+  quotes: z.array(SavedQuote).max(1000).default([]),
   guide: ReviewGuide.nullable(),
   asks: z.array(ReviewAsk).max(1000),
   /** Reviews saved before findings existed have none. */
   findings: ReviewFindings.nullable().default(null),
+  /** The latest agent review, running or finished; the host's to change. */
+  agentReview: AgentReviewRun.nullable().default(null),
 });
 export type ReviewState = z.infer<typeof ReviewState>;
 
 export const EMPTY_REVIEW: ReviewState = {
   viewed: [],
   comments: [],
+  quotes: [],
   guide: null,
   asks: [],
   findings: null,
+  agentReview: null,
 };
 
 /** What a question is about, for the model answering it. */

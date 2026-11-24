@@ -1,11 +1,4 @@
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 
 import type {AgentRecord, AgentStore} from '@n8n-loop/core';
@@ -13,13 +6,9 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
 import {TurnHistory} from '../../threads/turn-history';
-import {appendLineDurable, readLines, writeFileAtomic} from '../durable-file';
-import {fileVersion} from '../file-version';
-import {packHistory, unpackHistory} from '../thread-packing';
+import {writeFileAtomic} from '../durable-file';
+import {FileThreadLog, type ThreadLog} from './thread-log';
 import type {History, ThreadData} from './types';
-
-/** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
-const LIVE_JOURNAL_MS = 30 * 60_000;
 
 /**
  * How often a running subagent's record is written at most. It's saved after every tool result, whole, and a busy one
@@ -27,6 +16,11 @@ const LIVE_JOURNAL_MS = 30 * 60_000;
  * The first save and the last (once it has finished) go straight to disk; a crash loses at most this much progress.
  */
 const AGENT_SAVE_MS = 1000;
+
+/** Where a thread's attached files are kept in a data folder; for main, which serves them without the host. */
+export function threadAttachmentsDir(dataDir: string, id: string): string {
+  return join(dataDir, 'threads', id);
+}
 
 /** Where a thread's things are kept, by kind. */
 export interface ThreadDirs {
@@ -37,8 +31,9 @@ export interface ThreadDirs {
 }
 
 /**
- * Each thread's own files in the threads folder: its conversation, a running turn's journal, attachments, subagent
- * records, turn history and what an import brought. Knows nothing of which threads exist; the caller checks.
+ * Each thread's own things: its conversation and a running turn's journal (in its ThreadLog), and in the threads
+ * folder its attachments, subagent records, turn history and what an import brought. Knows nothing of which threads
+ * exist; the caller checks.
  */
 export class ThreadFiles {
   /** Subagent records waiting for their next write, by file: see AGENT_SAVE_MS. */
@@ -47,7 +42,11 @@ export class ThreadFiles {
     {record: AgentRecord | null; timer: NodeJS.Timeout}
   >();
 
-  constructor(readonly dir: string) {
+  constructor(
+    readonly dir: string,
+    /** Where conversations are kept; files in `dir` when absent. */
+    readonly log: ThreadLog = new FileThreadLog(dir),
+  ) {
     mkdirSync(dir, {recursive: true});
   }
 
@@ -77,30 +76,14 @@ export class ThreadFiles {
 
   /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
   interrupted(id: string): boolean {
-    if (!existsSync(this.journalFile(id))) return false;
-    const journal = this.journal(id);
+    const journal = this.log.journal(id);
 
-    return journal.length > 0 && !this.writtenElsewhere(id, journal);
+    return journal.length > 0 && !this.log.writtenElsewhere(id, journal);
   }
 
   /** A running turn's steps so far. */
   journal(id: string): JournalEntry[] {
-    return readLines<JournalEntry>(this.journalFile(id));
-  }
-
-  /** Whether another running copy of the app is writing this turn's journal right now. */
-  writtenElsewhere(id: string, journal: JournalEntry[]): boolean {
-    const writer = journal.at(-1)?.pid;
-    // A recent write is required too, as a process id may have been reused by now.
-    const recent =
-      Date.now() - fileVersion(this.journalFile(id)) < LIVE_JOURNAL_MS;
-
-    return (
-      writer !== undefined &&
-      writer !== process.pid &&
-      recent &&
-      isAlive(writer)
-    );
+    return this.log.journal(id);
   }
 
   /**
@@ -111,10 +94,10 @@ export class ThreadFiles {
     id: string,
     save: (data: ThreadData) => void = data => this.write(id, data),
   ): ThreadData {
-    const saved = this.read(id);
-    const journal = this.journal(id);
+    const saved = this.log.read(id);
+    const journal = this.log.journal(id);
     // Another running copy of the app is writing this turn right now; show what's saved without closing it.
-    if (this.writtenElsewhere(id, journal)) return saved;
+    if (this.log.writtenElsewhere(id, journal)) return saved;
     const {recovered, ...data} = recoverThread(saved, journal);
     if (recovered) save(data);
     if (journal.length) this.clearJournal(id);
@@ -124,45 +107,41 @@ export class ThreadFiles {
 
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
   peekEvents(id: string): CoreEvent[] {
-    return recoverThread(this.read(id), this.journal(id)).events;
+    return recoverThread(this.log.read(id), this.log.journal(id)).events;
   }
 
   /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
   peekHistory(id: string): History {
-    return this.read(id).history;
+    return this.log.read(id).history;
   }
 
-  /** The version of the thread's file, to tell whether another copy of the app saved it. */
+  /** The version of the saved thread, to tell whether another copy of the app saved it. */
   version(id: string): number {
-    return fileVersion(this.threadFile(id));
+    return this.log.version(id);
   }
 
-  /** The version of the thread's file and its journal together: what peekEvents reads. */
+  /** The saved thread's size in bytes, 0 if there's none: roughly how much memory it takes loaded. */
+  size(id: string): number {
+    return this.log.size(id);
+  }
+
+  /** The version of the saved thread and its journal together: what peekEvents reads. */
   eventsVersion(id: string): string {
-    return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}`;
+    return this.log.eventsVersion(id);
   }
 
   /** Saves the whole thread, atomically. */
   write(id: string, data: ThreadData): void {
-    writeFileAtomic(
-      this.threadFile(id),
-      JSON.stringify({
-        history: packHistory(data.history),
-        events: compactEvents(data.events),
-      }),
-    );
+    this.log.write(id, data);
   }
 
-  /** Saves a running turn's progress, flushed to disk before it returns. */
+  /** Saves a running turn's progress, kept before it returns. */
   appendJournal(id: string, entry: JournalEntry): void {
-    appendLineDurable(
-      this.journalFile(id),
-      JSON.stringify({...entry, pid: process.pid}),
-    );
+    this.log.appendJournal(id, entry);
   }
 
   clearJournal(id: string): void {
-    rmSync(this.journalFile(id), {force: true});
+    this.log.clearJournal(id);
   }
 
   /** Copies what a fork keeps of its source: attachments and subagents, and an import's files when it was one. */
@@ -183,8 +162,7 @@ export class ThreadFiles {
   /** Removes everything kept for the thread. */
   remove(id: string): void {
     this.turnHistory(id).remove();
-    rmSync(this.threadFile(id), {force: true});
-    rmSync(this.journalFile(id), {force: true});
+    this.log.remove(id);
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
     this.dropAgentSaves(this.agentsDir(id));
     rmSync(this.agentsDir(id), {recursive: true, force: true});
@@ -202,7 +180,7 @@ export class ThreadFiles {
       dirs.imported,
     ])
       rmSync(dir, {recursive: true, force: true});
-    rmSync(this.threadFile(id), {force: true});
+    this.log.remove(id);
   }
 
   /**
@@ -214,7 +192,11 @@ export class ThreadFiles {
   ): ThreadDirs & {saved: ThreadData; journal: JournalEntry[]} {
     this.flushAgentSaves(this.agentsDir(id));
 
-    return {saved: this.read(id), journal: this.journal(id), ...this.dirs(id)};
+    return {
+      saved: this.log.read(id),
+      journal: this.log.journal(id),
+      ...this.dirs(id),
+    };
   }
 
   /** Where a thread's subagents keep their records, one file each. */
@@ -307,88 +289,11 @@ export class ThreadFiles {
     }
   }
 
-  private read(id: string): ThreadData {
-    const path = this.threadFile(id);
-    let text: string;
-
-    try {
-      text = readFileSync(path, 'utf8');
-    } catch {
-      return {history: [], events: []};
-    }
-
-    try {
-      const data = JSON.parse(text) as Partial<ThreadData>;
-
-      return {
-        history: unpackHistory(data.history ?? []),
-        events: data.events ?? [],
-      };
-    } catch (err) {
-      // Never overwrite what can't be read: move it aside, where it can still be rescued by hand.
-      const aside = join(this.dir, `${id}.corrupt-${Date.now()}.json`);
-      console.error(
-        `Thread ${id} couldn't be read (${(err as Error).message}); moved it to ${aside}.`,
-      );
-
-      renameSync(path, aside);
-
-      return {history: [], events: []};
-    }
-  }
-
-  private threadFile(id: string): string {
-    return join(this.dir, `${id}.json`);
-  }
-
-  /** A running turn's steps, one line each, until the turn finishes and the thread's file takes them in. */
-  private journalFile(id: string): string {
-    return join(this.dir, `${id}.journal.jsonl`);
-  }
-
   private turnsDir(id: string): string {
     return join(this.dir, `${id}.turns`);
   }
 
   private agentsDir(id: string): string {
     return join(this.dir, `${id}.agents`);
-  }
-}
-
-/** Drops streamed tool output that a later `tool.finished` repeats, and merges consecutive text deltas. */
-function compactEvents(events: CoreEvent[]): CoreEvent[] {
-  const finished = new Set(
-    events.flatMap(e =>
-      e.type === 'tool.finished' && e.output !== undefined ? [e.callId] : [],
-    ),
-  );
-
-  const out: CoreEvent[] = [];
-
-  for (const e of events) {
-    if (e.type === 'tool.output' && finished.has(e.callId)) continue;
-    const last = out.at(-1);
-
-    if (e.type === 'assistant.delta' && last?.type === 'assistant.delta') {
-      // The merged delta takes the last seq it covers: a client that saw it has seen all of it.
-      out[out.length - 1] = {...last, text: last.text + e.text, seq: e.seq};
-      continue;
-    }
-
-    out.push(e);
-  }
-
-  return out;
-}
-
-/** Whether a process is running, e.g. another copy of the app. */
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (err) {
-    // EPERM: it exists but belongs to someone else.
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }

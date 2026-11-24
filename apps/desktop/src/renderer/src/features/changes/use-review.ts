@@ -1,4 +1,5 @@
 import {
+  type AgentReviewRun,
   EMPTY_REVIEW,
   type ReviewAsk,
   type ReviewFinding,
@@ -6,6 +7,7 @@ import {
   type ReviewGuide,
   type ReviewQuestion,
   type ReviewState,
+  type SavedQuote,
 } from '@n8n-loop/protocol/host-api/review';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
@@ -18,9 +20,22 @@ import type {LoadedDiff} from './use-file-diffs';
 /** How long changes settle before they're saved, so ticking through files writes once. */
 const SAVE_DELAY_MS = 500;
 
+/** A quote as made in the thread; the review gives it its id and time. */
+type NewQuote = Omit<SavedQuote, 'id' | 'at'>;
+
 export interface ReviewApi {
   comments: ReviewComment[];
+  /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
+  updateComment: (id: string, text: string) => void;
+  removeComment: (id: string) => void;
+  /** Quotes and comments on the thread itself, waiting to go out with the diff comments. */
+  quotes: SavedQuote[];
+  addQuote: (quote: NewQuote) => SavedQuote;
+  updateQuote: (id: string, comment: string) => void;
+  removeQuote: (id: string) => void;
+  /** Drops the thread's quotes and diff comments both: Clear in the tray, or after they went to the agent. */
+  clearAll: () => void;
   viewed: Set<string>;
   setViewed: (viewed: Set<string>) => void;
   toggleViewed: (path: string) => void;
@@ -37,17 +52,21 @@ export interface ReviewApi {
   /** Asks a follow-up in a question's thread, with the thread so far. */
   reply: (id: string, text: string) => void;
   dismissAsk: (id: string) => void;
-  /** The model's review of the changes: findings on lines, with what the reviewer decided on each. */
+  /** The agent review's findings on lines, with what the user decided on each; they come in while it runs. */
   findings: ReviewFindings | null;
   /** The diffs differ from the ones the review was made from. */
   findingsStale: boolean;
+  /** The latest agent review, running or finished: a full agent in a hidden thread of its own. */
+  agentReview: AgentReviewRun | null;
+  /** An agent review is starting or running. */
   reviewing: boolean;
+  /** Why the review couldn't start, or why it failed. */
   reviewError: string | null;
+  /** Starts an agent review of the changed files, replacing the last one and its findings. */
   runReview: () => void;
+  stopReview: () => void;
   /** Adds a finding to the review as a pending comment, dismisses it, or (null) takes that back. */
   decideFinding: (id: string, decision: 'added' | 'dismissed' | null) => void;
-  /** Sends nothing: clears comments after they went to the agent. */
-  clearComments: () => void;
 }
 
 /** A short fingerprint of the diffs, so a saved guide knows when the files moved on. */
@@ -85,8 +104,8 @@ export function useReview(
   const [generating, setGenerating] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
-  const [reviewing, setReviewing] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
   const latest = useRef(review);
   latest.current = review;
@@ -96,8 +115,8 @@ export function useReview(
   useEffect(() => {
     setGuideError(null);
     setGenerating(false);
-    setReviewError(null);
-    setReviewing(false);
+    setStartError(null);
+    setStarting(false);
     if (!threadId) return setState({threadId, review: EMPTY_REVIEW});
     let live = true;
     void host
@@ -105,8 +124,27 @@ export function useReview(
       .catch(() => EMPTY_REVIEW)
       .then(r => live && setState({threadId, review: r}));
 
+    // The agent review runs on the host: its progress and findings come in as it goes. Decisions made here and not yet
+    // saved win over the host's.
+    const off = host.onReviewChanged(({threadId: id, review: r}) => {
+      if (!live || id !== threadId) return;
+      setState(prev =>
+        prev.threadId === threadId
+          ? {
+              threadId,
+              review: {
+                ...prev.review,
+                findings: withDecisions(r.findings, prev.review.findings),
+                agentReview: r.agentReview,
+              },
+            }
+          : prev,
+      );
+    });
+
     return () => {
       live = false;
+      off();
     };
   }, [threadId]);
 
@@ -152,7 +190,14 @@ export function useReview(
   );
 
   const viewed = useMemo(() => new Set(review.viewed), [review.viewed]);
-  const fingerprint = useMemo(() => diffFingerprint(diffs), [diffs]);
+  // Hashing every diff takes tens of milliseconds in a thread that changed many files, so it's worked out only when a
+  // guide or review needs comparing or starting, not each time the diffs change, e.g. while a long thread opens.
+  const fingerprint = useMemo(() => {
+    let hash: string | undefined;
+
+    return () => (hash ??= diffFingerprint(diffs));
+  }, [diffs]);
+
   const loaded = paths.length > 0 && paths.every(p => diffs.has(p));
 
   const generateGuide = () => {
@@ -160,7 +205,7 @@ export function useReview(
     setGenerating(true);
     setGuideError(null);
     host
-      .generateReviewGuide(threadId, paths, fingerprint)
+      .generateReviewGuide(threadId, paths, fingerprint())
       .then(guide =>
         setState(prev =>
           prev.threadId === threadId
@@ -172,21 +217,46 @@ export function useReview(
       .finally(() => setGenerating(false));
   };
 
+  const agentReview = review.agentReview;
+  const reviewing = starting || agentReview?.status === 'running';
+
   const runReview = () => {
     if (!threadId || reviewing || paths.length === 0) return;
-    setReviewing(true);
-    setReviewError(null);
+    // Saves decisions made so far first, so the new review's push doesn't race them.
+    flush();
+    setStarting(true);
+    setStartError(null);
+    const started = fingerprint();
     host
-      .reviewChanges(threadId, paths, fingerprint)
-      .then(findings =>
+      .startAgentReview(threadId, paths, started)
+      .then(run =>
         setState(prev =>
-          prev.threadId === threadId
-            ? {threadId, review: {...prev.review, findings}}
+          prev.threadId === threadId &&
+          prev.review.agentReview?.reviewThreadId !== run.reviewThreadId
+            ? {
+                threadId,
+                review: {
+                  ...prev.review,
+                  findings: {
+                    fingerprint: started,
+                    summary: '',
+                    findings: [],
+                  },
+                  agentReview: run,
+                },
+              }
             : prev,
         ),
       )
-      .catch((err: unknown) => setReviewError(ipcErrorMessage(err)))
-      .finally(() => setReviewing(false));
+      .catch((err: unknown) => setStartError(ipcErrorMessage(err)))
+      .finally(() => setStarting(false));
+  };
+
+  const stopReview = () => {
+    if (!threadId) return;
+    host
+      .stopAgentReview(threadId)
+      .catch((err: unknown) => setStartError(ipcErrorMessage(err)));
   };
 
   const decideFinding: ReviewApi['decideFinding'] = (id, decision) =>
@@ -303,7 +373,40 @@ export function useReview(
 
   return {
     comments: review.comments,
-    setComments: comments => update(r => ({...r, comments})),
+    setComments: comments =>
+      update(r => {
+        const known = new Set(r.comments.map(c => c.id));
+        const now = Date.now();
+
+        return {
+          ...r,
+          comments: comments.map(c =>
+            c.at !== undefined || known.has(c.id) ? c : {...c, at: now},
+          ),
+        };
+      }),
+    updateComment: (id, text) =>
+      update(r => ({
+        ...r,
+        comments: r.comments.map(c => (c.id === id ? {...c, text} : c)),
+      })),
+    removeComment: id =>
+      update(r => ({...r, comments: r.comments.filter(c => c.id !== id)})),
+    quotes: review.quotes,
+    addQuote: quote => {
+      const made = {...quote, id: crypto.randomUUID(), at: Date.now()};
+      update(r => ({...r, quotes: [...r.quotes, made]}));
+
+      return made;
+    },
+    updateQuote: (id, comment) =>
+      update(r => ({
+        ...r,
+        quotes: r.quotes.map(q => (q.id === id ? {...q, comment} : q)),
+      })),
+    removeQuote: id =>
+      update(r => ({...r, quotes: r.quotes.filter(q => q.id !== id)})),
+    clearAll: () => update(r => ({...r, comments: [], quotes: []})),
     viewed,
     setViewed: next => update(r => ({...r, viewed: [...next]})),
     toggleViewed: path =>
@@ -317,7 +420,7 @@ export function useReview(
     guideStale:
       review.guide !== null &&
       loaded &&
-      review.guide.fingerprint !== fingerprint,
+      review.guide.fingerprint !== fingerprint(),
     generating,
     guideError,
     generateGuide,
@@ -331,12 +434,33 @@ export function useReview(
     findingsStale:
       review.findings !== null &&
       loaded &&
-      review.findings.fingerprint !== fingerprint,
+      review.findings.fingerprint !== fingerprint(),
+    agentReview,
     reviewing,
-    reviewError,
+    reviewError:
+      startError ??
+      (agentReview?.status === 'failed' ? (agentReview.error ?? null) : null),
     runReview,
+    stopReview,
     decideFinding,
-    clearComments: () => update(r => ({...r, comments: []})),
+  };
+}
+
+/** The host's findings, with the decisions made here on the ones it already had. */
+function withDecisions(
+  host: ReviewFindings | null,
+  local: ReviewFindings | null,
+): ReviewFindings | null {
+  if (!host || !local) return host;
+  const decided = new Map(local.findings.map(f => [f.id, f]));
+
+  return {
+    ...host,
+    findings: host.findings.map(f => {
+      const d = decided.get(f.id);
+
+      return d ? {...f, decision: d.decision, commentId: d.commentId} : f;
+    }),
   };
 }
 
@@ -366,5 +490,6 @@ export function findingComment(
     anchor: f.endLine,
     code,
     text: `${f.title}. ${f.comment}${suggestion}`,
+    at: Date.now(),
   };
 }

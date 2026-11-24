@@ -59,28 +59,23 @@ export async function currentRepos(
   roots: string[],
   g: Git,
 ): Promise<WorktreeRepo[]> {
-  const repos: WorktreeRepo[] = [];
+  const read = await Promise.all(
+    roots.map(root =>
+      Promise.all([g.currentBranch(root), g.defaultBranch(root)]),
+    ),
+  );
 
-  for (const root of roots) {
-    const branch = await g.currentBranch(root);
-    if (!branch) continue;
-    const base = await g.defaultBranch(root);
-    repos.push({
-      repoRoot: root,
-      path: root,
-      branch,
-      baseBranch: base && base !== branch ? base : null,
-    });
-  }
+  return roots.flatMap((root, i) => {
+    const [branch, base] = read[i]!;
+    if (!branch) return [];
 
-  return repos;
-}
-
-/** Uncommitted files across the repositories, for a checkout that isn't on a branch (`branchStatus` skips those). */
-export async function uncommitted(roots: string[], g: Git): Promise<number> {
-  let n = 0;
-  for (const root of roots)
-    n += (await g.changedFiles(root).catch(() => [])).length;
-
-  return n;
+    return [
+      {
+        repoRoot: root,
+        path: root,
+        branch,
+        baseBranch: base && base !== branch ? base : null,
+      },
+    ];
+  });
 }

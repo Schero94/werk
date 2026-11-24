@@ -19,6 +19,12 @@ export interface Observation {
    * Replaced when it changes rather than appended to, and never rewritten with the log. Absent in older ones.
    */
   workingSet?: string;
+  /**
+   * While the Reflector is shortening the log a part at a time, over several observations: how many characters from
+   * the start of `observations` it has already rewritten, so the next part starts after them and nothing is squeezed
+   * twice in one round. Absent when no round is under way.
+   */
+  reflecting?: number;
   /** How many messages, from the first, it covers: where a turn ended, or mid-turn, where a step's tool results ended. */
   covers: number;
   /** When the last model call it covers ended, which is when the prompt cache was last refreshed. */

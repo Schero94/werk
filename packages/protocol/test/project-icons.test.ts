@@ -9,11 +9,11 @@ import {PROJECT_COLORS, type ProjectIcon} from '../src/host-api/types.ts';
 
 test('random project icons spread over the colors and glyphs before repeating', () => {
   const icons: ProjectIcon[] = [];
-  for (let i = 0; i < 9; i++) icons.push(randomProjectIcon(icons));
+  for (let i = 0; i < 14; i++) icons.push(randomProjectIcon(icons));
 
-  // Nine colors are in the draw: not gray (the default's look) or white.
-  assert.equal(new Set(icons.map(i => i.color)).size, 9);
-  assert.equal(new Set(icons.map(i => i.glyph)).size, 9);
+  // Fourteen colors are in the draw: not gray (the default's look) or white.
+  assert.equal(new Set(icons.map(i => i.color)).size, 14);
+  assert.equal(new Set(icons.map(i => i.glyph)).size, 14);
 
   for (const icon of icons) {
     assert.ok(PROJECT_COLORS.includes(icon.color));
@@ -29,5 +29,5 @@ test('projects without an icon, or with an emoji, do not upset the pick', () => 
     () => 0,
   );
 
-  assert.deepEqual(icon, {glyph: 'box', color: 'blue'});
+  assert.deepEqual(icon, {glyph: 'box', color: 'red'});
 });

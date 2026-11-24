@@ -1,12 +1,17 @@
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArrowRightIcon, PlugIcon} from 'lucide-react';
+import type {McpRequest, McpServerStatus} from '@n8n-loop/protocol';
+import type {
+  Placement,
+  Project,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  type ReactNode,
-} from 'react';
+  ArrowRightIcon,
+  ChevronDownIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  PlugIcon,
+} from 'lucide-react';
+import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 
 import {
@@ -45,19 +50,26 @@ import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {McpLogo} from '@/features/mcp';
-import {DOT_TONE, describe} from '@/features/mcp/server-row';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
-import {local} from '@/lib/host';
+import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {host, local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
+
+import {BackdropHostContext} from './backdrop-host';
 
 interface Step {
   title: string;
@@ -207,19 +219,25 @@ const RECENT_LIMIT = 5;
 const TOOLS_LIMIT = 5;
 const SUGGESTED_LIMIT = 3;
 
-/** Recent threads when the project has some, else the MCP tools the agent can use. */
+/**
+ * The project's threads that need you or just finished, if any; nothing when it has threads but none of those (the
+ * sidebar lists them); and the MCP tools the agent can use when it has no threads yet.
+ */
 function StartingPoints({
   threads,
+  hasThreads,
   onOpenThread,
   onOpenMcpSettings,
 }: {
   threads: ThreadSummary[];
+  /** The project has threads, even if none are listed. */
+  hasThreads: boolean;
   onOpenThread: (threadId: string) => void;
   onOpenMcpSettings: () => void;
 }) {
   if (threads.length > 0)
     return (
-      <ListSection label="Recent threads">
+      <ListSection label="Needs attention">
         {threads.map(t => (
           <ListRow key={t.id} onClick={() => onOpenThread(t.id)}>
             <span className="flex-1 truncate text-ink">
@@ -234,11 +252,38 @@ function StartingPoints({
       </ListSection>
     );
 
+  if (hasThreads) return null;
+
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
 
+/**
+ * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
+ * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
+ */
+function homeAction(s: McpServerStatus): {
+  label: string | null;
+  request?: McpRequest;
+} {
+  switch (s.state) {
+    case 'needs-auth':
+      return {
+        label: 'Sign in',
+        request: {type: 'mcp.signIn', name: s.name},
+      };
+    case 'error':
+      return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
+    case 'authorizing':
+      return {label: 'Signing in…'};
+    case 'starting':
+      return {label: 'Connecting…'};
+    default:
+      return {label: null};
+  }
+}
+
 function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
-  const {view} = useMcpView();
+  const {view, run} = useMcpView();
   const servers = (view?.servers ?? []).filter(s => s.state !== 'disabled');
   // The curated list is only worth fetching when there's nothing connected to show.
   const catalog = useMcpCatalog({}, view !== null && servers.length === 0);
@@ -255,28 +300,34 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
       .slice(0, TOOLS_LIMIT);
 
     return (
-      <ListSection label="Connected tools">
+      <ListSection label="Tools">
         {shown.map(s => {
-          const {tone, label} = describe(s);
+          const {label, request} = homeAction(s);
 
           return (
-            <ListRow key={s.name} onClick={onOpenMcpSettings}>
+            <ListRow
+              key={s.name}
+              onClick={request ? () => void run(request) : onOpenMcpSettings}
+            >
               <McpLogo server={s.name} size={16} />
               <span className="flex-1 truncate text-ink">{s.name}</span>
-              <span
-                className={`shrink-0 truncate ${tone === 'bad' ? 'text-error-ink' : 'text-muted-ink'}`}
-              >
-                {label}
-              </span>
-              <StatusDot
-                tone={DOT_TONE[tone]}
-                pulse={s.state === 'starting' || s.state === 'authorizing'}
-              />
+              {label ? (
+                <span
+                  className={cn(
+                    'shrink-0 truncate',
+                    request ? 'text-ink' : 'text-muted-ink',
+                  )}
+                >
+                  {label}
+                </span>
+              ) : (
+                s.state === 'connected' && <StatusDot tone="good" />
+              )}
             </ListRow>
           );
         })}
         <ListRow muted onClick={onOpenMcpSettings}>
-          Manage tools in Settings →
+          Manage →
         </ListRow>
       </ListSection>
     );
@@ -300,7 +351,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
         </ListRow>
       ))}
       <ListRow muted onClick={onOpenMcpSettings}>
-        Browse all tools in Settings →
+        Browse all →
       </ListRow>
     </ListSection>
   );
@@ -347,12 +398,6 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
 /** Grid pitch and dot size, in CSS pixels. */
 const CELL = 5;
 const DOT = 2;
-
-/**
- * A layer behind the scrolling page, edge to edge with the card. PixelDither draws there when it's given one, as
- * the page itself stops short of the card's right edge by the scrollbar gutter it reserves.
- */
-export const BackdropHostContext = createContext<HTMLElement | null>(null);
 
 /**
  * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
@@ -420,6 +465,155 @@ export function PixelDither() {
   return host ? createPortal(canvas, host) : canvas;
 }
 
+/**
+ * The chosen place is marked by a selected row rather than a check, so no room is kept for one on the right and every
+ * row, "New worktree…" included, lines up on the same edges.
+ */
+const placeItemClass =
+  'pr-2 data-checked:bg-selected data-checked:text-ink [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden';
+
+/**
+ * "on <place>" under the greeting: where the new thread starts, Local by its branch or a worktree by its name, as a
+ * menu to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
+ * there is nothing to choose.
+ */
+function PlacePicker({
+  project,
+  worktreeId,
+  placement,
+  onPlace,
+  onNewWorktree,
+}: {
+  project: Project;
+  worktreeId: string | null;
+  placement: Placement;
+  onPlace: (worktreeId: string | null) => void;
+  onNewWorktree?: () => void;
+}) {
+  const worktrees = project.worktrees.filter(w => w.placement === placement);
+  const shown = worktrees.length > 0;
+  const key = `${project.id}:${placement}`;
+
+  // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
+  const [read, setRead] = useState<{key: string; branch: string | null}>();
+
+  // Until git answers, start from what the sidebar last read, so the line opens on the branch rather than on "Local"
+  // and then jumping to it a moment later.
+  const cached =
+    read?.key === key ? null : cachedWorktreeStatus(project.id, placement);
+
+  let branch: string | null | undefined;
+
+  if (read?.key === key) branch = read.branch;
+  else if (cached) branch = cached.git ? cached.branch : null;
+
+  // Local's branch can change outside the app, so it's read again when the window comes back into focus.
+  useEffect(() => {
+    if (!shown) return;
+    let live = true;
+    const load = () =>
+      host
+        .getWorktreeStatus(project.id, placement)
+        .then(s => live && setRead({key, branch: s.git ? s.branch : null}))
+        .catch(() => live && setRead({key, branch: null}));
+
+    load();
+    window.addEventListener('focus', load);
+
+    return () => {
+      live = false;
+      window.removeEventListener('focus', load);
+    };
+  }, [project.id, placement, shown, key]);
+
+  if (!shown) return null;
+
+  const current = worktreeId
+    ? worktrees.find(w => w.id === worktreeId)
+    : undefined;
+
+  const branchOf = (w: (typeof worktrees)[number]) =>
+    [...new Set(w.repos.map(r => r.branch))].join(', ');
+
+  const localName = placement === 'cloud' ? 'Cloud' : 'Local';
+  const mainLabel = branch ?? localName;
+  const name = current ? current.name : mainLabel;
+  const Icon = current ? GitForkIcon : GitBranchIcon;
+
+  return (
+    <p
+      className={cn(
+        'inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft',
+        // Nothing read yet on Local: hold the line's room but leave it blank rather than flash "Local".
+        !current && branch === undefined && 'invisible',
+      )}
+    >
+      <span className="shrink-0 opacity-70">on</span>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:text-ink"
+          title={`${name}. Choose where the thread starts`}
+        >
+          <Icon size={12} className="shrink-0" />
+          <span className="truncate">{name}</span>
+          <ChevronDownIcon size={12} className="shrink-0" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="center"
+          sideOffset={6}
+          className="w-72 max-w-none text-left"
+        >
+          <DropdownMenuRadioGroup
+            value={worktreeId ?? ''}
+            onValueChange={v => {
+              const next = (v as string) || null;
+              if (next !== worktreeId) onPlace(next);
+            }}
+          >
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
+              <DropdownMenuRadioItem value="" className={placeItemClass}>
+                <GitBranchIcon />
+                <span className="min-w-0 truncate">{mainLabel}</span>
+              </DropdownMenuRadioItem>
+              {worktrees.map(w => {
+                const b = branchOf(w);
+
+                return (
+                  <DropdownMenuRadioItem
+                    key={w.id}
+                    value={w.id}
+                    className={placeItemClass}
+                    disabled={!!w.problem}
+                    title={w.problem ?? w.name}
+                  >
+                    <GitForkIcon />
+                    <span className="min-w-0 truncate">{w.name}</span>
+                    {b && b !== w.name && (
+                      <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+                        {b}
+                      </span>
+                    )}
+                  </DropdownMenuRadioItem>
+                );
+              })}
+            </DropdownMenuGroup>
+          </DropdownMenuRadioGroup>
+          {onNewWorktree && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onNewWorktree}>
+                <PlusIcon size={13} />
+                New worktree…
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </p>
+  );
+}
+
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
@@ -430,9 +624,21 @@ export function NewThread({
   threads,
   onOpenThread,
   onOpenMcpSettings,
+  worktreeId,
+  placement,
+  onPlace,
+  onNewWorktree,
 }: {
   project: Project;
-  /** Every thread; the page lists this project's most recent ones. */
+  /** The worktree the new thread starts in, or null for the main checkout. */
+  worktreeId: string | null;
+  /** The machine it starts on; only that machine's worktrees are offered. */
+  placement: Placement;
+  /** Starts the thread in a worktree instead, or the main checkout for null. */
+  onPlace: (worktreeId: string | null) => void;
+  /** Opens the new worktree dialog; absent when the project can't make one now. */
+  onNewWorktree?: () => void;
+  /** The threads in the place the new thread starts in; the page lists this project's most recent ones. */
   threads: ThreadSummary[];
   onOpenThread: (threadId: string) => void;
   /** Opens Settings on the MCP tab. */
@@ -451,51 +657,78 @@ export function NewThread({
       <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
         <Mascot size={88} />
-        <h1 className="text-[20px] leading-tight font-normal text-ink">
-          What should we build in{' '}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
-              title="Choose a project"
-            >
-              {project.name}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="center"
-              sideOffset={6}
-              className="min-w-48"
-            >
-              {projects.map(p => (
-                <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
-                  <ProjectGlyph icon={p.icon} size={13} />
-                  <span className="flex-1 truncate">{p.name}</span>
-                  {p.id === project.id && <CheckIcon size={13} />}
+        <div className="flex flex-col items-center gap-1.5">
+          <h1 className="text-[20px] leading-tight font-normal text-ink">
+            What should we build in{' '}
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
+                title="Choose a project"
+              >
+                {project.name}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="center"
+                sideOffset={6}
+                className="min-w-48"
+              >
+                {projects.map(p => (
+                  <DropdownMenuItem key={p.id} onClick={() => onProject(p.id)}>
+                    <ProjectGlyph icon={p.icon} size={13} />
+                    <span className="flex-1 truncate">{p.name}</span>
+                    {p.id === project.id && <CheckIcon size={13} />}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={onNewProject}>
+                  <PlusIcon size={13} />
+                  <span className="flex-1">New project</span>
                 </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onNewProject}>
-                <PlusIcon size={13} />
-                <span className="flex-1">New project</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          ?
-        </h1>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            ?
+          </h1>
+          <PlacePicker
+            project={project}
+            worktreeId={worktreeId}
+            placement={placement}
+            onPlace={onPlace}
+            onNewWorktree={onNewWorktree}
+          />
+        </div>
       </div>
 
-      {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list just inside the composer's edges. */}
-      <div className="w-full overflow-hidden [scrollbar-gutter:stable]">
-        <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
+      {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list
+      just inside the composer's edges. Reserving a steady height for up to 5 tools + footer keeps the greeting above
+      in one place when switching between branches/worktrees with different lists. */}
+      <div className="w-full overflow-hidden [scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto flex min-h-[272px] w-full max-w-(--content-width) flex-col justify-end px-8 pb-4">
           <StartingPoints
-            threads={threads
-              .filter(
+            {...(() => {
+              const own = threads.filter(
                 t =>
                   t.projectId === project.id &&
                   t.archivedAt === null &&
-                  !t.automationId,
-              )
-              .sort((a, b) => b.updatedAt - a.updatedAt)
-              .slice(0, RECENT_LIMIT)}
+                  !t.automationId &&
+                  !t.reviewOf &&
+                  !t.privateTo,
+              );
+
+              return {
+                hasThreads: own.length > 0,
+                // Only what needs you or just finished: running, waiting, interrupted, or done and not yet read.
+                threads: own
+                  .filter(
+                    t =>
+                      t.status === 'running' ||
+                      t.status === 'waiting' ||
+                      t.interrupted ||
+                      t.unread,
+                  )
+                  .sort((a, b) => b.updatedAt - a.updatedAt)
+                  .slice(0, RECENT_LIMIT),
+              };
+            })()}
             onOpenThread={onOpenThread}
             onOpenMcpSettings={onOpenMcpSettings}
           />
