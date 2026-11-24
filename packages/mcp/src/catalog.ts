@@ -7,6 +7,13 @@ import {
 } from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import {
+  CALENDAR_ICON,
+  DOCS_ICON,
+  DRIVE_ICON,
+  GMAIL_ICON,
+  SHEETS_ICON,
+} from './google-icons.ts';
 import type {IconFinder} from './icons.ts';
 
 type Curated = Omit<McpCatalogEntry, 'source' | 'icon'> & {
@@ -89,6 +96,7 @@ export const CURATED: readonly Curated[] = [
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'mail.google.com',
+    icon: GMAIL_ICON,
     tags: ['email', 'mail', 'google', 'inbox'],
     config: {url: 'https://gmailmcp.googleapis.com/mcp/v1'},
     ...oauth,
@@ -102,6 +110,7 @@ export const CURATED: readonly Curated[] = [
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'drive.google.com',
+    icon: DRIVE_ICON,
     tags: ['files', 'drive', 'google', 'storage'],
     config: {url: 'https://drivemcp.googleapis.com/mcp/v1'},
     ...oauth,
@@ -115,6 +124,7 @@ export const CURATED: readonly Curated[] = [
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'calendar.google.com',
+    icon: CALENDAR_ICON,
     tags: ['calendar', 'meetings', 'events', 'google'],
     config: {url: 'https://calendarmcp.googleapis.com/mcp/v1'},
     ...oauth,
@@ -128,6 +138,7 @@ export const CURATED: readonly Curated[] = [
     homepage:
       'https://developers.google.com/workspace/docs/api/guides/configure-mcp-server',
     site: 'docs.google.com',
+    icon: DOCS_ICON,
     tags: ['docs', 'documents', 'google', 'writing'],
     config: {url: 'https://docsmcp.googleapis.com/mcp/v1'},
     ...oauth,
@@ -142,6 +153,7 @@ export const CURATED: readonly Curated[] = [
     homepage:
       'https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server',
     site: 'sheets.google.com',
+    icon: SHEETS_ICON,
     tags: ['sheets', 'spreadsheets', 'google', 'tables'],
     config: {url: 'https://sheetsmcp.googleapis.com/mcp/v1'},
     ...oauth,

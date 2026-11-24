@@ -9,6 +9,7 @@ import {
 
 import {
   CURATED,
+  curatedIcon,
   McpCatalogSource,
   McpRegistry,
   registryEntry,
@@ -338,6 +339,10 @@ test("Google's own Gmail, Drive, Calendar, Docs and Sheets servers sign in with 
       first?.config.url ?? '',
       /^https:\/\/\w+mcp\.googleapis\.com\/mcp\/v1$/,
     );
+
+    // googleapis.com has no logo to find, so each carries its product's own, also on the added server's row.
+    assert.match(first?.icon ?? '', /^data:image\/png;base64,/);
+    assert.equal(curatedIcon(first!.config), first?.icon);
   }
 });
 
