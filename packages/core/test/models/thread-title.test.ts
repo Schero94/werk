@@ -7,6 +7,7 @@ import {
   configFromCatalog,
   configFromCustom,
   generateThreadTitle,
+  memoryLimits,
   minimalReasoning,
   snapshotCatalog,
   titleModelConfig,
@@ -23,20 +24,41 @@ test("titles with the provider's small model, on the thread model's credential a
   };
 
   const title = titleModelConfig(catalog, thread);
-  assert.equal(title.modelId, 'gpt-5.4-nano');
+  assert.equal(title.modelId, 'gpt-6-luna');
   assert.equal(title.credentialId, 'c1');
   assert.equal(title.baseURL, 'https://x.test');
   assert.equal(title.effort, 'none');
 });
 
-test('turns thinking off for budget models', () => {
+test('titles Anthropic threads with Haiku 5.5 at its lowest effort', () => {
   const title = titleModelConfig(
     catalog,
     configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!,
   );
 
-  assert.equal(title.modelId, 'claude-haiku-4-5');
-  assert.equal(title.reasoning, null);
+  assert.equal(title.modelId, 'claude-haiku-5-5');
+  assert.equal(title.reasoning?.via, 'effort');
+  assert.equal(title.effort, 'low');
+});
+
+test('the default small models leave memory room to write and think', () => {
+  const limits = (providerId: string, modelId: string) =>
+    memoryLimits(
+      titleModelConfig(
+        catalog,
+        configFromCatalog(catalog, providerId, modelId)!,
+      ),
+    );
+
+  assert.deepEqual(limits('anthropic', 'claude-opus-4-5'), {
+    maxOutput: 128_000,
+    thinkingTokens: 10_000,
+  });
+
+  assert.deepEqual(limits('openai', 'gpt-5.5'), {
+    maxOutput: 128_000,
+    thinkingTokens: 0,
+  });
 });
 
 test("falls back to the thread's own model when the provider has no small one", () => {
@@ -96,6 +118,7 @@ test('generates a title from the first message', async () => {
 test('minimal reasoning picks the level that thinks least', () => {
   const nano = configFromCatalog(catalog, 'openai', 'gpt-5-nano')!;
   assert.equal(minimalReasoning(nano).effort, 'minimal');
+  // Without a budget the model doesn't think at all.
   const haiku = configFromCatalog(catalog, 'anthropic', 'claude-haiku-4-5')!;
   assert.equal(minimalReasoning(haiku).reasoning, null);
 });
