@@ -19,6 +19,28 @@ export function looksLikePath(text: string): boolean {
   return path.includes('/') || /\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(path);
 }
 
+/**
+ * Whether inline code is just a web address to open: one http(s) URL and nothing else. One on this computer
+ * (localhost, 127.x, ::1) is a value to paste, such as an OAuth callback, so it stays code.
+ */
+export function openableUrl(text: string): boolean {
+  if (!/^https?:\/\/\S+$/i.test(text)) return false;
+
+  try {
+    const host = new URL(text).hostname;
+
+    return !(
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host === '[::1]' ||
+      host === '0.0.0.0' ||
+      host.startsWith('127.')
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** A local path from a link's href, or null for web and mail links. */
 export function hrefPath(href: string | undefined): string | null {
   if (!href || href.startsWith('#')) return null;
