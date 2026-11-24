@@ -1,9 +1,11 @@
+import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
 import {
   generateThreadTitle,
   minimalReasoning,
   resolveModel,
+  streamBtwAnswer,
   titleModelConfig,
 } from '@n8n-loop/core';
 import type {Attachment} from '@n8n-loop/protocol';
@@ -50,6 +52,8 @@ type ThreadHandlers = Pick<
   | 'sendMessage'
   | 'queueMessage'
   | 'queuedMessage'
+  | 'askBtw'
+  | 'cancelBtw'
   | 'sendToThread'
   | 'messageThread'
   | 'markThreadsRead'
@@ -78,6 +82,8 @@ type ThreadHandlers = Pick<
 
 export function threadHandlers(ctx: AppContext): ThreadHandlers {
   const {settings, store} = ctx;
+  /** In-flight `/btw` side questions, at most one per thread. */
+  const btwRuns = new Map<string, AbortController>();
 
   /** The user took part in a bot's own thread: it's theirs now, and shows in their lists. */
   const claim = (threadId: string) => {
@@ -138,6 +144,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         throw new Error("A bot's conversation can't be deleted.");
       const wasActive = store.activeThreadId === id;
       ctx.agentReviews.removeReviewers(id);
+      btwRuns.get(id)?.abort();
+      btwRuns.delete(id);
       ctx.threads.discard(id);
       ctx.queue.clear(id);
       store.deleteThread(id);
@@ -315,6 +323,78 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else if (action === 'steer') ctx.queue.steer(threadId, id);
       else if (action === 'unsteer') ctx.queue.unsteer(threadId, id);
       else ctx.queue.remove(threadId, id);
+    },
+
+    askBtw(threadId, question) {
+      const meta = store.thread(threadId);
+      if (!meta) throw new Error('Thread not found.');
+      const config = settings.modelFor(meta.modelId);
+      if (!config)
+        throw new Error('No models are enabled. Add one in Settings.');
+      const conn = settings.connection(config.id);
+      if (!conn) throw new Error('Model connection not found.');
+
+      btwRuns.get(threadId)?.abort();
+      const ac = new AbortController();
+      btwRuns.set(threadId, ac);
+      const id = randomUUID();
+
+      const bot = ctx.bots.ofThread(threadId);
+      const resolved = resolveModel(
+        minimalReasoning(conn.config),
+        conn.keys,
+        conn.env,
+        {oneShot: true},
+        {
+          feature: 'btw',
+          threadId,
+          projectId: meta.projectId,
+          ...(bot ? {botId: bot.id} : {}),
+        },
+      );
+
+      const history = ctx.threads.peekHistory(threadId);
+
+      // Yield a microtask before streaming so the caller receives the returned `id` before any `btwEvent` arrives.
+      queueMicrotask(() => {
+        if (ac.signal.aborted) return;
+        void streamBtwAnswer({
+          model: resolved.model,
+          providerOptions: resolved.providerOptions,
+          harness: resolved.modelHarness,
+          cacheKey: threadId,
+          history,
+          question,
+          abortSignal: ac.signal,
+          onDelta: text => {
+            if (ac.signal.aborted) return;
+            ctx.events.push('btwEvent', {threadId, id, type: 'delta', text});
+          },
+        })
+          .then(() => {
+            if (ac.signal.aborted) return;
+            ctx.events.push('btwEvent', {threadId, id, type: 'done'});
+          })
+          .catch((err: unknown) => {
+            if (ac.signal.aborted) return;
+            const message =
+              err instanceof Error ? err.message : 'Could not answer question.';
+
+            ctx.events.push('btwEvent', {threadId, id, type: 'error', message});
+          })
+          .finally(() => {
+            if (btwRuns.get(threadId) === ac) btwRuns.delete(threadId);
+          });
+      });
+
+      return id;
+    },
+
+    cancelBtw(threadId) {
+      const ac = btwRuns.get(threadId);
+      if (!ac) return;
+      btwRuns.delete(threadId);
+      ac.abort();
     },
 
     sendToThread(threadId, msg) {
