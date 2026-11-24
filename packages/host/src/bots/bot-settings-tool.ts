@@ -215,18 +215,26 @@ const browserAccess = (
     : {};
 };
 
+/** One routine a line, each whole, so a change anywhere in one shows. */
 function routinesText(routines: readonly BotRoutineInput[]): string {
   if (!routines.length) return 'None';
 
   return routines
     .map(
       r =>
-        `${describeSchedule(r.schedule)}: ${r.prompt.split('\n')[0]!.slice(0, 160)}${r.enabled ? '' : ' (off)'}`,
+        `${describeSchedule(r.schedule)}: ${r.prompt.trim().replace(/\s*\n\s*/g, ' ')}${r.enabled ? '' : ' (off)'}`,
     )
     .join('\n');
 }
 
-const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** Shortens text for the card at a word, with an ellipsis, never mid-word. */
+function clip(s: string, n = 2000): string {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n - 1);
+  const space = cut.lastIndexOf(' ');
+
+  return `${(space > n * 0.8 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
 
 /** Each setting as words, for the card. `sensitive` ones widen what the bot may reach or do unasked. */
 function describe(input: BotInput): {
@@ -234,6 +242,8 @@ function describe(input: BotInput): {
   label: string;
   text: string;
   sensitive: boolean;
+  /** Nothing set, so a change from it shows no "before". */
+  blank?: boolean;
   /** What any new bot starts with, so a new bot's card leaves it out. */
   usual?: boolean;
 }[] {
@@ -242,14 +252,16 @@ function describe(input: BotInput): {
     {
       key: 'job',
       label: 'Job',
-      text: clip(input.job || '(empty)'),
+      text: input.job.trim() || '(empty)',
       sensitive: false,
+      blank: !input.job.trim(),
     },
     {
       key: 'routines',
       label: 'Routines',
       text: routinesText(input.routines),
       sensitive: false,
+      blank: !input.routines.length,
       usual: !input.routines.length,
     },
     {
@@ -274,6 +286,7 @@ function describe(input: BotInput): {
       label: 'Folders',
       text: listOr(input.folders),
       sensitive: true,
+      blank: !input.folders?.length,
       usual: !input.folders?.length,
     },
     {
@@ -391,7 +404,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         // The face is drawn in the card's header; settings every new bot starts with are left out.
         changes: describe(made)
           .filter(d => d.key !== 'name' && d.key !== 'face' && !d.usual)
-          .map(d => ({label: d.label, after: d.text})),
+          .map(d => ({label: d.label, after: clip(d.text)})),
         ...(widens(made) && {sensitive: true}),
         ...(input.reason && {reason: input.reason}),
       };
@@ -447,7 +460,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
           };
         }
 
-        return {label: d.label, before: was.get(d.key)!.text, after: d.text};
+        const old = was.get(d.key)!;
+
+        return {
+          label: d.label,
+          // Nothing set before is no news: "None → …" only adds noise.
+          ...(!old.blank && {before: clip(old.text)}),
+          after: clip(d.text),
+        };
       }),
       ...(changed.some(d => d.sensitive) && {sensitive: true}),
       ...(input.reason && {reason: input.reason}),

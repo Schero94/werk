@@ -201,6 +201,11 @@ test('a safe self-edit follows its policy; widening its reach always asks', asyn
   assert.ok(r.ok, r.error);
   assert.equal(w.saved[0]?.id, 'a');
   assert.equal(w.saved[0]?.input.routines.length, 1);
+
+  // Nothing set before, so no "None →".
+  assert.deepEqual(safe.action.proposal.changes, [
+    {label: 'Routines', after: 'Every weekday at 8:30 AM: Brief me'},
+  ]);
 });
 
 test("a new bot's card shows its look and only what it doesn't start with; a change shows only the apps it touches", async () => {
