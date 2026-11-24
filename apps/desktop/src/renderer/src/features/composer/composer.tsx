@@ -17,6 +17,7 @@ import {ComposerInput, type ComposerInputHandle} from './composer-input';
 import {keptDrafts} from './kept-drafts';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
+import {parseBtw} from './use-btw';
 
 /** The strip under the transcript that holds the composer, or an error in its place. */
 export function ComposerDock({
@@ -134,6 +135,7 @@ export function Composer({
   attachments,
   onSend,
   onQueue,
+  onBtw,
   onStop,
   left,
   above,
@@ -181,6 +183,8 @@ export function Composer({
   onSend: (text: string, attachments: PendingAttachment[]) => void;
   /** Takes a message sent while the agent works, to go out after it; without it, sending waits for the agent. */
   onQueue?: (text: string, attachments: PendingAttachment[]) => void;
+  /** Handles a `/btw <question>` ephemeral side question without interrupting or queueing on the thread. */
+  onBtw?: (question: string) => void;
   onStop: () => void;
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
@@ -232,6 +236,7 @@ export function Composer({
 
   const input = useRef<ComposerInputHandle>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const btwQuestion = onBtw ? parseBtw(text) : null;
   const canSend = Boolean(
     text.trim() || attachments.items.length || comments > 0,
   );
@@ -240,7 +245,16 @@ export function Composer({
   const mode = WHILE_RUNNING[whileRunning];
 
   const submit = () => {
-    if (!canSend || disabled || (running && !onQueue)) return;
+    if (!canSend || disabled) return;
+
+    if (btwQuestion && onBtw) {
+      onBtw(btwQuestion);
+      input.current?.set([]);
+
+      return;
+    }
+
+    if (running && !onQueue) return;
     if (running) onQueue?.(text.trim(), attachments.items);
     else onSend(text.trim(), attachments.items);
     input.current?.set([]);
@@ -325,6 +339,7 @@ export function Composer({
           onSubmit={submit}
           onPasteFiles={files => attachments.add(files)}
           skills={skills}
+          allowBtw={Boolean(onBtw)}
           mentions={mentions}
           images={images}
         />
@@ -355,8 +370,8 @@ export function Composer({
           </div>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
             {right}
-            {/* While the agent works, typing something brings back the send button, which queues it. */}
-            {(!running || (queueing && canSend)) && (
+            {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
+            {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
               <Button
                 size="icon-sm"
                 className={cn(
@@ -368,7 +383,13 @@ export function Composer({
                 )}
                 onClick={submit}
                 disabled={disabled || !canSend}
-                title={running ? mode.title : 'Send (Enter)'}
+                title={
+                  btwQuestion
+                    ? 'Ask side question (Enter)'
+                    : running
+                      ? mode.title
+                      : 'Send (Enter)'
+                }
               >
                 <ArrowUpIcon />
               </Button>

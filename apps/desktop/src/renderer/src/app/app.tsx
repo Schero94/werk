@@ -67,12 +67,14 @@ import {
   ThreadCommentsContext,
 } from '@/features/comments';
 import {
+  BtwCard,
   Composer,
   ComposerControls,
   ComposerDock,
   GitQueueBar,
   QueueBar,
   useAttachments,
+  useBtw,
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
@@ -647,6 +649,11 @@ export function App() {
   // Files with unsaved edits, and the one whose tab asks whether to save them before it closes.
   const unsavedPaths = useDirtyPaths(explorerKey);
   const [askingClose, setAskingClose] = useState<string | null>(null);
+  const {
+    btw,
+    ask: askBtw,
+    dismiss: dismissBtw,
+  } = useBtw(session?.threadId ?? null);
 
   // Files the user created, which the tree reads its open folders again for, and the palette's New file, which opens
   // the tree's name field.
@@ -1279,6 +1286,7 @@ export function App() {
           ? (text, files) => void queue(withComments(text), files)
           : undefined
       }
+      onBtw={session.threadId ? askBtw : undefined}
       tray={
         threadComments && (
           <ThreadCommentsContext.Provider value={threadComments}>
@@ -1306,6 +1314,7 @@ export function App() {
           // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
           // show in the conversation, as sent.
           <>
+            <BtwCard btw={btw} onDismiss={dismissBtw} />
             <BotRequestsScope
               bot={openBotOf}
               view={botsView}
@@ -1330,6 +1339,7 @@ export function App() {
           </>
         ) : (
           <>
+            <BtwCard btw={btw} onDismiss={dismissBtw} />
             {/* First, so the commands stack above the queue and changes like the other tabs. */}
             <JobBar items={transcript.items} />
             {cloudProgress && (

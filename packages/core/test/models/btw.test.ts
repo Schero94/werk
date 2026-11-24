@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {ModelMessage} from 'ai';
+import {MockLanguageModelV4, simulateReadableStream} from 'ai/test';
+
+import {buildBtwMessages, streamBtwAnswer} from '../../src/index.ts';
+
+test('buildBtwMessages snapshots history without mutating it and closes unanswered tool calls', () => {
+  const history: ModelMessage[] = [
+    {role: 'user', content: 'Run the tests'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'text', text: 'Running tests now.'},
+        {
+          type: 'tool-call',
+          toolCallId: 'call-1',
+          toolName: 'run_command',
+          input: {command: 'pnpm test'},
+        },
+      ],
+    },
+  ];
+
+  const beforeLen = history.length;
+  const messages = buildBtwMessages(history, 'What package manager is this?');
+
+  // Original history is untouched.
+  assert.equal(history.length, beforeLen);
+
+  // Unanswered tool call is closed with a synthetic tool result before the /btw user turn.
+  const roles = messages.map(m => m.role);
+  assert.deepEqual(roles, ['user', 'assistant', 'tool', 'user']);
+
+  const last = messages.at(-1)!;
+  assert.equal(last.role, 'user');
+  assert.ok(
+    typeof last.content === 'string' &&
+      last.content.includes('What package manager is this?') &&
+      last.content.includes('/btw'),
+  );
+});
+
+test('streamBtwAnswer streams deltas without tools and returns full text', async () => {
+  let receivedMessages: unknown;
+  let receivedTools: unknown;
+
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      receivedMessages = options.prompt;
+      receivedTools = options.tools;
+
+      return {
+        stream: simulateReadableStream({
+          chunks: [
+            {type: 'text-start', id: 't1'},
+            {type: 'text-delta', id: 't1', delta: 'It uses '},
+            {type: 'text-delta', id: 't1', delta: 'pnpm.'},
+            {type: 'text-end', id: 't1'},
+            {
+              type: 'finish',
+              finishReason: {unified: 'stop', raw: 'stop'},
+              usage: {
+                inputTokens: {
+                  total: 12,
+                  noCache: 12,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: {total: 4, text: 4, reasoning: 0},
+              },
+            },
+          ],
+        }),
+      };
+    },
+  });
+
+  const history: ModelMessage[] = [{role: 'user', content: 'Hello'}];
+
+  const deltas: string[] = [];
+  const full = await streamBtwAnswer({
+    model,
+    history,
+    question: 'Which package manager?',
+    onDelta: d => deltas.push(d),
+  });
+
+  assert.equal(full, 'It uses pnpm.');
+  assert.deepEqual(deltas, ['It uses ', 'pnpm.']);
+  assert.equal(receivedTools, undefined);
+  assert.ok(Array.isArray(receivedMessages) && receivedMessages.length >= 2);
+});
