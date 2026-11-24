@@ -67,6 +67,7 @@ import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {BackdropHostContext} from './backdrop-host';
@@ -398,10 +399,15 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(
 /** Grid pitch and dot size, in CSS pixels. */
 const CELL = 5;
 const DOT = 2;
+/** How strongly the dots show over the page, at their brightest. */
+const DOTS_OPACITY = 0.18;
 
 /**
  * A pixelated, dithered dot grid behind the empty thread: dense and bright in the bottom-right corner,
  * thinning out to a sparse grid across the page. Tinted with the theme's primary colour.
+ *
+ * A theme replaces it by setting `--backdrop` to any CSS `background` value (a gradient, `url(...) center / cover`), or `none`
+ * for a plain page.
  */
 export function PixelDither() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -420,6 +426,9 @@ export function PixelDither() {
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, width, height);
+      // The theme paints its own backdrop as the canvas's CSS background; no dots over it.
+      if (getComputedStyle(canvas).getPropertyValue('--backdrop').trim())
+        return;
       ctx.fillStyle = getComputedStyle(canvas).color;
       const cols = Math.ceil(width / CELL);
       const rows = Math.ceil(height / CELL);
@@ -438,7 +447,7 @@ export function PixelDither() {
 
           const intensity = 0.12 + 0.75 * glow * glow;
           if (intensity <= (BAYER[(r % 4) * 4 + (c % 4)] ?? 0)) continue;
-          ctx.globalAlpha = 0.25 + 0.75 * glow;
+          ctx.globalAlpha = DOTS_OPACITY * (0.25 + 0.75 * glow);
           ctx.fillRect(x, y, DOT, DOT);
         }
       }
@@ -447,8 +456,13 @@ export function PixelDither() {
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
+    // Picking or editing a theme changes the tint, or swaps the dots for the theme's backdrop.
+    const unsubscribe = subscribeTheme(draw);
 
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+    };
   }, [host]);
 
   const canvas = (
@@ -456,9 +470,10 @@ export function PixelDither() {
       ref={ref}
       aria-hidden
       className={cn(
-        'pointer-events-none absolute inset-0 size-full text-primary opacity-[0.18]',
+        'pointer-events-none absolute inset-0 size-full text-primary',
         !host && '-z-10',
       )}
+      style={{background: 'var(--backdrop, none)'}}
     />
   );
 

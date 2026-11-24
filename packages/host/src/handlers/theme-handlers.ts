@@ -8,7 +8,7 @@ import {
   watch,
   writeFileSync,
 } from 'node:fs';
-import {join} from 'node:path';
+import {extname, join, relative, resolve} from 'node:path';
 
 import {loopHome} from '@n8n-loop/mcp';
 import type {UserTheme} from '@n8n-loop/protocol/host-api/ipc';
@@ -22,6 +22,17 @@ type ThemeDeps = Pick<AppContext, 'env' | 'events'>;
 /** Bigger files are skipped: a theme is a page of variables, not a stylesheet for the whole app. */
 const MAX_CSS_BYTES = 256 * 1024;
 const MAX_THEMES = 50;
+/** Images a theme's CSS points at, inlined: the window can't load files, and the CSS is cached for the next start. */
+const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
+const IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.svg': 'image/svg+xml',
+};
 
 /** The example the folder starts with, so there's something to copy and something to pick. */
 const EXAMPLE_CSS = `/*
@@ -39,6 +50,12 @@ const EXAMPLE_CSS = `/*
   /* The window behind everything, and background layers painted over it (or none). */
   --color-canvas: #0d0b0a;
   --canvas-image: radial-gradient(ellipse at 85% 110%, rgb(255 140 50 / 22%), transparent 55%);
+
+  /*
+   * What's behind Home and a new thread instead of n8n's dots: any CSS background, or none.
+   * An image in this folder works too: url('backdrop.png') center / cover.
+   */
+  --backdrop: radial-gradient(circle at 100% 100%, rgb(255 154 74 / 30%), transparent 60%);
 
   /* Panels, cards and the sidebar's floor. */
   --color-surface: #171310;
@@ -137,6 +154,34 @@ const readable = (id: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/**
+ * Swaps `url(...)` pointing at an image in the theme's folder for the image itself. Anything else (web addresses,
+ * data URLs, files outside the folder, images over the budget) is left as written.
+ */
+export function inlineImages(css: string, folder: string): string {
+  let budget = MAX_IMAGE_BYTES;
+
+  return css.replace(
+    /url\(\s*(['"]?)([^'")]+)\1\s*\)/g,
+    (match, _quote: string, ref: string) => {
+      const type = IMAGE_TYPES[extname(ref).toLowerCase()];
+      if (!type || /^[a-z][\w+.-]*:/i.test(ref)) return match;
+      const file = resolve(folder, ref);
+      if (relative(folder, file).startsWith('..')) return match;
+
+      try {
+        const size = statSync(file).size;
+        if (size > budget) return match;
+        budget -= size;
+
+        return `url('data:${type};base64,${readFileSync(file).toString('base64')}')`;
+      } catch {
+        return match;
+      }
+    },
+  );
+}
+
 export function readThemes(dir: string = themesDir()): UserTheme[] {
   if (!existsSync(dir)) return [];
   const themes: UserTheme[] = [];
@@ -144,14 +189,15 @@ export function readThemes(dir: string = themesDir()): UserTheme[] {
   for (const entry of readdirSync(dir, {withFileTypes: true})) {
     if (themes.length >= MAX_THEMES) break;
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-    const file = join(dir, entry.name, 'theme.css');
+    const folder = join(dir, entry.name);
+    const file = join(folder, 'theme.css');
 
     try {
       if (statSync(file).size > MAX_CSS_BYTES) continue;
       themes.push({
         id: entry.name,
         name: readable(entry.name),
-        css: readFileSync(file, 'utf8'),
+        css: inlineImages(readFileSync(file, 'utf8'), folder),
       });
     } catch {
       // A folder without a theme.css (yet) isn't a theme.
