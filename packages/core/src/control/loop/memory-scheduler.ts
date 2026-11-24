@@ -67,6 +67,19 @@ const MAX_FORCED_FAILURES = 2;
 /** Most of the smaller window one Observer call reads; see `writeObservation`. */
 const OBSERVER_BATCH_SHARE = 0.5;
 
+/**
+ * Share of the context window kept verbatim at the tail of a running turn when mid-turn compaction observes it, so the
+ * model doesn't lose the files it just read and immediately re-read them in a loop.
+ */
+const MID_TURN_KEEP_SHARE = 0.15;
+
+/**
+ * Share of the context window a mid-turn observation must actually cover before leaving a verbatim tail is worth it;
+ * when a single huge step fills the window, there is no earlier boundary that frees meaningful room, so observe all of
+ * it instead.
+ */
+const MID_TURN_MIN_COVER_SHARE = 0.2;
+
 /** Failures in a row after which a failed observation isn't tried again until a turn ends; see `scheduleRetry`. */
 const MAX_OBSERVER_RETRIES = 3;
 
@@ -422,12 +435,53 @@ export class MemoryScheduler {
     if (this.observeFailures >= MAX_FORCED_FAILURES) return;
 
     if (tooFull()) {
-      this.observe(true);
+      this.observe(true, this.midTurnCovers(turnStart, true));
       await this.observing;
       await this.continueMidTurn(turnStart);
     } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
-      this.observe(true);
+      this.observe(true, this.midTurnCovers(turnStart, false));
     }
+  }
+
+  /**
+   * Where a mid-turn observation should stop so the tail of the turn stays verbatim across the resume: the latest tool
+   * result that leaves up to `MID_TURN_KEEP_SHARE` of the window untouched, provided what's before it still covers at
+   * least `MID_TURN_MIN_COVER_SHARE` of the window since the last observation or resume. Falls back to the full turn
+   * when the turn is already over the window (or too full to keep a tail) or when no earlier boundary frees enough.
+   */
+  private midTurnCovers(turnStart: number, tooFull: boolean): number {
+    const {messages, opts, budget} = this.host;
+    const total = messages.length;
+    const window = opts.contextWindow;
+    if (!window || tooFull || budget.overLimit() > 0) return total;
+
+    const floor = Math.max(
+      turnStart + 1,
+      latestObservation(messages)?.observation.covers ?? 0,
+      latestResume(messages)?.from ?? 0,
+    );
+
+    const keepBudget = window * MID_TURN_KEEP_SHARE;
+    const minCover = window * MID_TURN_MIN_COVER_SHARE;
+
+    // Walk back across completed steps (ending on a tool-result message) while the tail fits in `keepBudget`.
+    let tailTokens = 0;
+    let chosen: number | undefined;
+
+    for (let i = total - 1; i > floor; i--) {
+      const msg = messages[i];
+      if (!msg) continue;
+      tailTokens += estimateTokens(textLength([msg]));
+      if (tailTokens > keepBudget) break;
+      if (messages[i - 1]?.role === ROLE.tool) chosen = i;
+    }
+
+    if (chosen === undefined) return total;
+    const coveredTokens = estimateTokens(
+      textLength(messages.slice(floor, chosen)),
+    );
+
+    return coveredTokens >= minCover ? chosen : total;
   }
 
   /**
