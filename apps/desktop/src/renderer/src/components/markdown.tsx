@@ -150,6 +150,8 @@ function renderCode(
       <CodeBlock
         code={block}
         language={highlight ? languageFor(tag) : undefined}
+        // Wrapped, not scrolled: a long command cut off at the edge looks truncated, since macOS hides the scrollbar.
+        wrap
       />
       <CopyButton
         text={block}

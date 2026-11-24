@@ -75,6 +75,7 @@ const REPLY = `Your final message is read by someone who didn't watch you work, 
 - Cite files, functions and line numbers only where they help the reader act; one reference per point is usually enough. Write each file as its full path from the workspace root in backticks (\`apps/web/src/app.tsx\`, not \`src/app.tsx\` or \`app.tsx\`), so the user can open it.
 - Keep it short and flat: short paragraphs or a simple list, no nested lists, and no headings unless the reply is long. Leave out details that don't change what the user should do.
 - Aim for under about 250 words. Go longer only when the user asked for depth or the task needs it, such as a review with several real problems, and even then keep each point to a few sentences.
+- A command for the user to run goes in a code block, one option per line with \` \\\` continuations when it's longer than about 80 characters, so it reads and copies whole.
 - Say once, briefly, what you didn't check or aren't sure of, instead of hedging every point.
 - After changing anything, say what you changed and how you checked it.`;
 
