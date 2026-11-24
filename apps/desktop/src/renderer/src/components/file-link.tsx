@@ -21,17 +21,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {stripLocation} from './file-paths';
-
-function revealLabel(): string {
-  const platform = host.platform;
-
-  return platform === 'darwin'
-    ? 'Reveal in Finder'
-    : platform === 'win32'
-      ? 'Show in Explorer'
-      : 'Show in folder';
-}
+import {revealLabel, stripLocation} from './file-paths';
 
 /**
  * A file the agent mentioned. Once it's found in the open project it becomes a button with a menu to open it as an
@@ -120,7 +110,7 @@ export function FileLink({
               )}
               <DropdownMenuItem onClick={() => open('reveal')}>
                 <FolderIcon />
-                {revealLabel()}
+                {revealLabel(host.platform)}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => open('default')}>
                 <ExternalLinkIcon />
