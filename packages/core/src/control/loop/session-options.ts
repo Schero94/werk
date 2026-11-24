@@ -48,8 +48,9 @@ export interface SessionOptions {
   /** Maximum model calls per user turn. */
   maxSteps?: number;
   /**
-   * Circuit breaker for turns stuck in a read-only loop without making progress. On with default thresholds; pass
-   * `false` to disable or an object to override thresholds.
+   * Circuit breaker for turns stuck in a read-only loop, above all re-reading lines already read: it nudges the model,
+   * then ends the turn as `step-limit` so the user can continue or steer it. On with default thresholds; pass `false`
+   * to disable or an object to override thresholds. Always off for subagents.
    */
   readLoopGuard?: boolean | ReadLoopOptions;
   /**

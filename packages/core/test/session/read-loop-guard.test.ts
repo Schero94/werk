@@ -59,12 +59,12 @@ const toolResults = (history: readonly ModelMessage[]) =>
       : [],
   );
 
-test('ReadLoopGuard warns once then stops after consecutive read-only steps', () => {
+test('ReadLoopGuard warns once then pauses after consecutive read-only steps', () => {
   const guard = new ReadLoopGuard({
     warnAfterSteps: 3,
     stopAfterSteps: 5,
-    warnAfterFileRepeats: 10,
-    stopAfterFileRepeats: 20,
+    warnAfterRepeats: 10,
+    stopAfterRepeats: 20,
   });
 
   assert.equal(guard.record([{tool: 'list_files', input: {}}]).kind, 'ok');
@@ -82,50 +82,72 @@ test('ReadLoopGuard warns once then stops after consecutive read-only steps', ()
 
   const stop = guard.record([{tool: 'list_files', input: {}}]);
   assert.equal(stop.kind, 'stop');
-  if (stop.kind === 'stop')
-    assert.match(stop.reason, /5 consecutive read-only steps/);
+
+  if (stop.kind === 'stop') {
+    assert.match(stop.reason, /^Paused: /);
+    assert.match(stop.reason, /read for 5 steps in a row/);
+  }
 });
 
-test('ReadLoopGuard warns and stops when the same file is read repeatedly', () => {
+test('ReadLoopGuard counts re-reads of lines already read, not pages of the same file', () => {
   const guard = new ReadLoopGuard({
     warnAfterSteps: 50,
     stopAfterSteps: 100,
-    warnAfterFileRepeats: 2,
-    stopAfterFileRepeats: 4,
+    warnAfterRepeats: 2,
+    stopAfterRepeats: 4,
   });
 
-  assert.equal(
-    guard.record([{tool: 'read_file', input: {path: 'a.ts', offset: 1}}]).kind,
-    'ok',
-  );
+  const read = (offset: number, limit: number) =>
+    guard.record([{tool: 'read_file', input: {path: 'a.ts', offset, limit}}]);
 
-  const warn = guard.record([
-    {tool: 'read_file', input: {path: 'a.ts', offset: 50}},
-  ]);
+  // Paging through a long file, even with pages sharing an edge line, is not a loop.
+  for (const offset of [1, 100, 199, 298, 397, 496])
+    assert.equal(read(offset, 100).kind, 'ok');
 
+  assert.equal(read(1, 100).kind, 'ok');
+
+  const warn = read(20, 50);
   assert.equal(warn.kind, 'warn');
-  if (warn.kind === 'warn') assert.match(warn.message, /`a\.ts` 2 times/);
+  if (warn.kind === 'warn')
+    assert.match(
+      warn.message,
+      /re-read lines of `a\.ts` you already read 2 times/,
+    );
 
-  assert.equal(
-    guard.record([{tool: 'read_file', input: {path: 'a.ts', offset: 100}}])
-      .kind,
-    'ok',
-  );
+  assert.equal(read(150, 100).kind, 'ok');
 
-  const stop = guard.record([
-    {tool: 'read_file', input: {path: 'a.ts', offset: 1}},
-  ]);
-
+  const stop = read(1, 100);
   assert.equal(stop.kind, 'stop');
-  if (stop.kind === 'stop') assert.match(stop.reason, /read a\.ts 4 times/);
+  if (stop.kind === 'stop')
+    assert.match(stop.reason, /re-read parts of a\.ts 4 times/);
+});
+
+test('ReadLoopGuard counts the same search run again as a repeat', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterSteps: 50,
+    stopAfterSteps: 100,
+    warnAfterRepeats: 1,
+    stopAfterRepeats: 2,
+  });
+
+  const search = (pattern: string) =>
+    guard.record([{tool: 'search', input: {pattern}}]);
+
+  assert.equal(search('foo').kind, 'ok');
+  assert.equal(search('bar').kind, 'ok');
+  assert.equal(search('foo').kind, 'warn');
+
+  const stop = search('foo');
+  assert.equal(stop.kind, 'stop');
+  if (stop.kind === 'stop') assert.match(stop.reason, /same search 3 times/);
 });
 
 test('ReadLoopGuard resets its streak when any non-read tool runs', () => {
   const guard = new ReadLoopGuard({
     warnAfterSteps: 2,
     stopAfterSteps: 3,
-    warnAfterFileRepeats: 2,
-    stopAfterFileRepeats: 3,
+    warnAfterRepeats: 2,
+    stopAfterRepeats: 3,
   });
 
   assert.equal(
@@ -158,7 +180,7 @@ test('ReadLoopGuard resets its streak when any non-read tool runs', () => {
   );
 });
 
-test('Session injects a warning reminder and stops a read-only loop before maxSteps', async () => {
+test('Session injects a warning reminder and pauses a read-only loop before maxSteps', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-read-loop-'));
   writeFileSync(path.join(dir, 'app.ts'), 'export const x = 1;\n');
 
@@ -179,8 +201,8 @@ test('Session injects a warning reminder and stops a read-only loop before maxSt
     readLoopGuard: {
       warnAfterSteps: 20,
       stopAfterSteps: 30,
-      warnAfterFileRepeats: 2,
-      stopAfterFileRepeats: 4,
+      warnAfterRepeats: 2,
+      stopAfterRepeats: 3,
     },
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: e => events.push(e),
@@ -189,21 +211,24 @@ test('Session injects a warning reminder and stops a read-only loop before maxSt
   const result = await session.run('fix app.ts');
 
   assert.equal(result.status, 'step-limit');
-  assert.match(result.error ?? '', /read app\.ts 4 times/);
+  assert.match(
+    result.error ?? '',
+    /^Paused: .*re-read parts of app\.ts 3 times/,
+  );
 
   const finished = events.find(e => e.type === 'turn.finished');
   assert.equal(finished?.type, 'turn.finished');
 
   if (finished?.type === 'turn.finished') {
     assert.equal(finished.status, 'step-limit');
-    assert.match(finished.error ?? '', /read app\.ts 4 times/);
+    assert.equal(finished.error, result.error);
   }
 
   const outputs = toolResults(session.history);
   assert.equal(outputs.length, 4);
-  assert.doesNotMatch(outputs[0] ?? '', /Stop re-reading/);
-  assert.match(outputs[1] ?? '', /<system_reminder>[\s\S]*Stop re-reading/);
-  assert.doesNotMatch(outputs[2] ?? '', /Stop re-reading/);
+  assert.doesNotMatch(outputs[1] ?? '', /stop re-reading/);
+  assert.match(outputs[2] ?? '', /<system_reminder>[\s\S]*stop re-reading/);
+  assert.doesNotMatch(outputs[3] ?? '', /stop re-reading/);
 });
 
 test('Session resets the read-loop streak after an edit and completes normally', async () => {
@@ -232,8 +257,8 @@ test('Session resets the read-loop streak after an edit and completes normally',
     readLoopGuard: {
       warnAfterSteps: 2,
       stopAfterSteps: 3,
-      warnAfterFileRepeats: 2,
-      stopAfterFileRepeats: 3,
+      warnAfterRepeats: 2,
+      stopAfterRepeats: 3,
     },
     sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
     onEvent: () => {},

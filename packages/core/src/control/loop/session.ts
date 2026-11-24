@@ -366,6 +366,8 @@ export class Session {
       sandbox: opts.sandbox ?? this.opts.sandbox,
       policy: narrowerPolicy(asked, this.opts.policy),
       maxSteps: opts.maxSteps,
+      // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
+      readLoopGuard: false,
       ...(this.opts.maxImages !== undefined && {
         maxImages: this.opts.maxImages,
       }),
