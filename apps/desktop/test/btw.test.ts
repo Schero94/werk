@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {parseBtw} from '../src/renderer/src/features/composer/use-btw.ts';
+import {parseBtw} from '../src/renderer/src/features/composer/parse-btw.ts';
 
 test('parseBtw extracts a side question and ignores normal messages or bare /btw', () => {
   assert.equal(
