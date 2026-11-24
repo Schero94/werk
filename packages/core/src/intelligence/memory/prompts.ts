@@ -87,6 +87,7 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
+- If the new messages only re-read or re-check what's already in the previous observations with no new findings, edits, commands, errors or user input, write <observations></observations> instead of logging "continued re-reading" or "no new findings" filler (still update <current-task> and <suggested-response>)
 - When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
 - Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers
 - Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
@@ -160,7 +161,7 @@ export function observerPrompt(
     previous && '---',
     `## New Message History to Observe\n\n${formatTranscript(messages)}`,
     '---',
-    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>, and <working-set> when it changed.',
+    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations; if nothing new happened, write <observations></observations>. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>, and <working-set> when it changed.',
   );
 }
 
