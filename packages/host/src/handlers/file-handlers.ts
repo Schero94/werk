@@ -1,16 +1,17 @@
 import {spawn} from 'node:child_process';
 import {existsSync, statSync} from 'node:fs';
 import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
-import {dirname, extname, join, posix, relative} from 'node:path';
+import {dirname, extname, join, normalize, posix, relative} from 'node:path';
 
 import type {
   CodeMatch,
   DirEntry,
   FileArtifact,
 } from '@n8n-loop/protocol/host-api/artifacts';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import {fileView, previewKey} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
+import {isInside} from '../canvas/preview-files';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
@@ -225,7 +226,10 @@ export function fileHandlers(
 ): Pick<
   Handlers,
   | 'findFile'
+  | 'filePath'
   | 'openFile'
+  | 'pagePath'
+  | 'openPage'
   | 'readFile'
   | 'saveFile'
   | 'listDir'
@@ -284,6 +288,38 @@ export function fileHandlers(
     return store
       .mounts(projectId, store.activeThreadId)
       .find(m => m.path === path || m.name === path)?.path;
+  }
+
+  /** A saved `show_page` HTML file on disk, or null when the thread or page isn't there. */
+  function savedPage(
+    threadId: string,
+    callId: string,
+    page: string,
+  ): string | null {
+    if (!store.thread(threadId)) return null;
+    const root = join(
+      store.attachmentsDir(threadId),
+      'previews',
+      previewKey(callId),
+    );
+
+    const file = join(root, normalize(page));
+    if (!isInside(root, file) || !/\.html?$/i.test(file)) return null;
+
+    return statSync(file, {throwIfNoEntry: false})?.isFile() ? file : null;
+  }
+
+  /** Nearest existing entry at or above `abs`, stopping at `floor` so revealing an unsaved file opens its folder. */
+  function existingAtOrAbove(abs: string, floor: string): string {
+    let cur = abs;
+
+    while (!existsSync(cur) && cur !== floor) {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+
+    return cur;
   }
 
   /**
@@ -578,15 +614,24 @@ export function fileHandlers(
         .map(x => x.path);
     },
 
+    filePath(path) {
+      return projectFolder(path) ?? find(path, true)?.absolute ?? null;
+    },
+
     async openFile(path, action) {
       // One of the project's own folders, by path or name, which find() doesn't return: it only finds what's inside.
       const root = action === 'reveal' ? projectFolder(path) : undefined;
       if (root) return requireDesktop(ctx.env).showItemInFolder(root);
 
-      const file = find(path);
+      const file = find(path, action === 'reveal');
       if (!file) throw new Error(`${path} isn't in this project.`);
       const shell = requireDesktop(ctx.env);
-      if (action === 'reveal') return shell.showItemInFolder(file.absolute);
+
+      if (action === 'reveal') {
+        shell.showItemInFolder(existingAtOrAbove(file.absolute, file.root));
+
+        return;
+      }
 
       if (action === 'default') {
         const error = await shell.openPath(file.absolute);
@@ -596,6 +641,19 @@ export function fileHandlers(
       }
 
       await shell.openInBrowser(file.absolute);
+    },
+
+    pagePath(threadId, callId, page) {
+      return savedPage(threadId, callId, page);
+    },
+
+    async openPage(threadId, callId, page, action) {
+      const file = savedPage(threadId, callId, page);
+      if (!file) throw new Error("This page isn't saved on disk.");
+      const shell = requireDesktop(ctx.env);
+      if (action === 'reveal') return shell.showItemInFolder(file);
+
+      await shell.openInBrowser(file);
     },
   };
 }
