@@ -86,6 +86,7 @@ import type {
   BranchChoice,
   BranchLog,
   BranchPr,
+  BtwEvent,
   CatalogProviderSummary,
   ConflictState,
   DevDataState,
@@ -241,6 +242,15 @@ export const invokes = {
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
   ),
+  /**
+   * Asks an ephemeral `/btw` side question against a thread's conversation without adding it to the thread's
+   * history or interrupting a running turn. Returns the request id; the answer streams on `btwEvent`.
+   */
+  askBtw: returns<string>()(
+    z.tuple([Id, z.string().trim().min(1).max(10_000)]),
+  ),
+  /** Cancels an in-flight `/btw` side question on a thread, if one is running. */
+  cancelBtw: returns()(z.tuple([Id])),
   /** Approvals and cancels for a thread that isn't the open one, e.g. a bot's peer answered from the conversation that asked. */
   sendToThread: returns()(z.tuple([Id, ClientMsg])),
   /** Starts a turn in a thread that isn't the open one, e.g. one sent to a specific thread. Resolves like `sendMessage`. */
@@ -735,6 +745,8 @@ export interface Pushes {
   workspaceChanged: WorkspaceUpdate;
   /** A thread's queued messages changed. */
   queueChanged: {threadId: string; queued: QueuedMessage[]};
+  /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
+  btwEvent: BtwEvent;
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
   threadSpendChanged: ThreadSpend;
   /** The host changed a thread's review: an agent review started, found something, or ended. */

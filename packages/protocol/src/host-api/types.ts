@@ -721,3 +721,12 @@ export interface TerminalSnapshot {
   /** Characters printed since it started; output pushed with a larger `end` came after this snapshot. */
   end: number;
 }
+
+/**
+ * Progress of an ephemeral `/btw` side question on a thread. Never persisted to the thread's log or history;
+ * `id` lets the client ignore stale chunks after the user asks a new question or dismisses the card.
+ */
+export type BtwEvent =
+  | {threadId: string; id: string; type: 'delta'; text: string}
+  | {threadId: string; id: string; type: 'done'}
+  | {threadId: string; id: string; type: 'error'; message: string};
