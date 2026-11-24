@@ -11,24 +11,32 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, beforeEach, test} from 'node:test';
 
+import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+
 import type {AppContext} from '../src/app-context.ts';
 import {fileHandlers} from '../src/handlers/file-handlers.ts';
 import {UserEdits} from '../src/threads/user-edits.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'rokura-file-handlers-'));
 const root = join(dir, 'app');
+const threadsDir = join(dir, 'threads');
 
 after(() => rmSync(dir, {recursive: true, force: true}));
 
 beforeEach(() => {
   rmSync(root, {recursive: true, force: true});
+  rmSync(threadsDir, {recursive: true, force: true});
   mkdirSync(root, {recursive: true});
+  mkdirSync(threadsDir, {recursive: true});
   writeFileSync(join(root, 'README.md'), '# app\n');
 });
 
 /** The handlers over one local folder, "app", open in thread t1. */
 function setup() {
   const userEdits = new UserEdits();
+  const revealed: string[] = [];
+  const browserOpened: string[] = [];
+  const defaultOpened: string[] = [];
   const store = {
     activeProjectId: 'p1',
     activeThreadId: 't1',
@@ -36,12 +44,25 @@ function setup() {
     placement: () => 'local',
     mounts: () => [{name: 'app', path: root}],
     thread: () => ({placement: 'local'}),
+    attachmentsDir: (threadId: string) => join(threadsDir, threadId),
   };
 
   const all = fileHandlers({
     store,
     cloud: {},
-    env: {},
+    env: {
+      desktop: {
+        showItemInFolder: (p: string) => revealed.push(p),
+        openInBrowser: async (p: string) => {
+          browserOpened.push(p);
+        },
+        openPath: async (p: string) => {
+          defaultOpened.push(p);
+
+          return '';
+        },
+      },
+    },
     previewStage: {},
     userEdits,
   } as unknown as Pick<
@@ -53,9 +74,17 @@ function setup() {
   const handlers = {
     saveFile: async (...args: Parameters<typeof all.saveFile>) =>
       all.saveFile(...args),
+    filePath: async (...args: Parameters<typeof all.filePath>) =>
+      all.filePath(...args),
+    openFile: async (...args: Parameters<typeof all.openFile>) =>
+      all.openFile(...args),
+    pagePath: async (...args: Parameters<typeof all.pagePath>) =>
+      all.pagePath(...args),
+    openPage: async (...args: Parameters<typeof all.openPage>) =>
+      all.openPage(...args),
   };
 
-  return {handlers, userEdits};
+  return {handlers, userEdits, revealed, browserOpened, defaultOpened};
 }
 
 test('saving with null creates the file and the folders above it', async () => {
@@ -153,4 +182,80 @@ test('a created file stays noted as created when saved again', async () => {
 
   const text = await userEdits.guidance('t1').sections![0]!.refreshContext!();
   assert.match(String(text), /- new\.md \(created\)\n- README\.md$/);
+});
+
+test('filePath returns the full path for existing and unsaved project files, and null outside', async () => {
+  const {handlers} = setup();
+
+  assert.equal(
+    await handlers.filePath('app/README.md'),
+    join(root, 'README.md'),
+  );
+
+  assert.equal(await handlers.filePath('README.md'), join(root, 'README.md'));
+
+  assert.equal(
+    await handlers.filePath('app/src/unsaved.html'),
+    join(root, 'src/unsaved.html'),
+  );
+
+  assert.equal(await handlers.filePath('app'), root);
+  assert.equal(await handlers.filePath(join(dir, 'outside.html')), null);
+});
+
+test('openFile reveals an existing file or the nearest existing parent of an unsaved new file', async () => {
+  const {handlers, revealed, browserOpened} = setup();
+  writeFileSync(join(root, 'index.html'), '<h1>hi</h1>\n');
+
+  await handlers.openFile('app/index.html', 'reveal');
+  await handlers.openFile('app/index.html', 'browser');
+  mkdirSync(join(root, 'src'), {recursive: true});
+  await handlers.openFile('app/src/nested/new.html', 'reveal');
+
+  assert.deepEqual(revealed, [join(root, 'index.html'), join(root, 'src')]);
+  assert.deepEqual(browserOpened, [join(root, 'index.html')]);
+
+  await assert.rejects(
+    handlers.openFile('app/src/nested/new.html', 'browser'),
+    /isn't in this project/,
+  );
+});
+
+test('pagePath and openPage resolve snapshotted show_page files and reject escapes or missing pages', async () => {
+  const {handlers, revealed, browserOpened} = setup();
+  const previewDir = join(threadsDir, 't1', 'previews', previewKey('call_1'));
+  mkdirSync(join(previewDir, 'sub'), {recursive: true});
+  const indexHtml = join(previewDir, 'index.html');
+  const optionHtml = join(previewDir, 'sub', 'option-b.htm');
+  writeFileSync(indexHtml, '<!doctype html><title>A</title>');
+  writeFileSync(optionHtml, '<!doctype html><title>B</title>');
+  writeFileSync(join(previewDir, 'asset.js'), 'console.log(1);');
+
+  assert.equal(
+    await handlers.pagePath('t1', 'call_1', 'index.html'),
+    indexHtml,
+  );
+
+  assert.equal(
+    await handlers.pagePath('t1', 'call_1', 'sub/option-b.htm'),
+    optionHtml,
+  );
+
+  // Non-HTML files, missing files, and path traversal are rejected.
+  assert.equal(await handlers.pagePath('t1', 'call_1', 'asset.js'), null);
+  assert.equal(await handlers.pagePath('t1', 'call_1', 'missing.html'), null);
+  assert.equal(
+    await handlers.pagePath('t1', 'call_1', '../../escaped.html'),
+    null,
+  );
+
+  await handlers.openPage('t1', 'call_1', 'index.html', 'browser');
+  await handlers.openPage('t1', 'call_1', 'sub/option-b.htm', 'reveal');
+  assert.deepEqual(browserOpened, [indexHtml]);
+  assert.deepEqual(revealed, [optionHtml]);
+
+  await assert.rejects(
+    handlers.openPage('t1', 'call_1', 'missing.html', 'browser'),
+    /isn't saved on disk/,
+  );
 });

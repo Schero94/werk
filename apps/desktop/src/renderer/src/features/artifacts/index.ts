@@ -7,7 +7,7 @@ export {
   type ArtifactsContextValue,
   useArtifacts,
 } from './context';
-export {startNewFile, useDirtyPaths} from './file-drafts';
+export {startNewFile, useCreatedPaths, useDirtyPaths} from './file-drafts';
 export {FileView, PickFileView} from './file-view';
 export {
   type Artifacts,

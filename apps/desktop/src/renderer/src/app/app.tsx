@@ -24,6 +24,7 @@ import {
   PickFileView,
   ProjectTree,
   startNewFile,
+  useCreatedPaths,
   useDirtyPaths,
   versionAt,
 } from '@/features/artifacts';
@@ -648,6 +649,7 @@ export function App() {
 
   // Files with unsaved edits, and the one whose tab asks whether to save them before it closes.
   const unsavedPaths = useDirtyPaths(explorerKey);
+  const createdPaths = useCreatedPaths(explorerKey);
   const [askingClose, setAskingClose] = useState<string | null>(null);
   const {
     btw,
@@ -1638,8 +1640,28 @@ export function App() {
     const a = artifacts.byGroup.get(t.group);
     if (!a) continue;
     const v = versionAt(a, t.n);
-    stripItems.set(t.id, {id: t.id, title: v.title, kind: v.kind});
+    const page =
+      v.kind === 'page' && threadId && !cloudThread
+        ? v.pages[Math.min(t.page, v.pages.length - 1)]
+        : undefined;
+
+    stripItems.set(t.id, {
+      id: t.id,
+      title: v.title,
+      kind: v.kind,
+      ...(page &&
+        threadId && {
+          menu: {
+            kind: 'page',
+            threadId,
+            callId: v.callId,
+            file: page.file,
+          },
+        }),
+    });
   }
+
+  const localFiles = !cloudThread && placement !== 'cloud';
 
   for (const t of fileTabs.tabs) {
     const slash = t.path.lastIndexOf('/');
@@ -1649,6 +1671,14 @@ export function App() {
       kind: t.pick ? 'explorer' : 'file',
       ...(slash > 0 && {hint: t.path.slice(0, slash)}),
       ...(!t.pick && unsavedPaths.has(t.path) && {unsaved: true}),
+      ...(!t.pick &&
+        localFiles && {
+          menu: {
+            kind: 'file',
+            path: t.path,
+            ...(createdPaths.has(t.path) && {unsavedNew: true}),
+          },
+        }),
     });
   }
 

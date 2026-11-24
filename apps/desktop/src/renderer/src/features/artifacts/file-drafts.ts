@@ -104,6 +104,23 @@ export function useDirtyPaths(scope: string | null): ReadonlySet<string> {
   }, [scope, v]);
 }
 
+/** Paths of user-created files in a thread that have not been saved to disk yet. */
+export function useCreatedPaths(scope: string | null): ReadonlySet<string> {
+  const v = useSyncExternalStore(subscribe, snapshot);
+
+  return useMemo(() => {
+    void v;
+    if (!scope) return new Set();
+    const prefix = `${scope}\n`;
+
+    return new Set(
+      [...drafts.entries()]
+        .filter(([k, d]) => k.startsWith(prefix) && d.created)
+        .map(([k]) => k.slice(prefix.length)),
+    );
+  }, [scope, v]);
+}
+
 /** The lines of `after` that differ from `before`, as one range from the first change to the last; null if none. */
 export function changedLines(
   before: string,

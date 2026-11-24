@@ -15,6 +15,7 @@ import {mock, test} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {
+  canOpenInBrowser,
   pageFrameUrl,
   previewKey,
   previewPages,
@@ -22,6 +23,8 @@ import {
   previewUrl,
   SHOW_PREVIEW,
 } from '@n8n-loop/protocol/host-api/preview';
+
+import {revealLabel} from '../src/renderer/src/components/file-paths.ts';
 
 // The protocol handler is captured, so the tests can ask it for files the way a preview frame would.
 let handler: ((req: Request) => Promise<Response>) | undefined;
@@ -610,4 +613,33 @@ test('a shown preview stays out of the folded work, a failed one stays a tool ro
 
   const worked = grouped[1];
   assert.equal(worked?.kind === 'worked' && worked.items[0]?.kind, 'activity');
+});
+
+test('canOpenInBrowser distinguishes browser-viewable files from source and text files, and revealLabel names the platform folder app', () => {
+  for (const name of [
+    'app/index.html',
+    'page.htm',
+    'guide.pdf',
+    'logo.svg',
+    'photo.png',
+    'clip.webm',
+    'voice.mp3',
+  ]) {
+    assert.equal(canOpenInBrowser(name), true, name);
+  }
+
+  for (const name of [
+    'app/src/app.tsx',
+    'README.md',
+    'notes.txt',
+    'package.json',
+    'data.csv',
+    'Makefile',
+  ]) {
+    assert.equal(canOpenInBrowser(name), false, name);
+  }
+
+  assert.equal(revealLabel('darwin'), 'Reveal in Finder');
+  assert.equal(revealLabel('win32'), 'Show in Explorer');
+  assert.equal(revealLabel('linux'), 'Show in folder');
 });

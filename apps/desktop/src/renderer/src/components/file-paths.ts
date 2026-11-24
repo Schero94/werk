@@ -39,3 +39,11 @@ export function hrefPath(href: string | undefined): string | null {
     return href;
   }
 }
+
+/** Label for revealing a file or folder in the platform's file manager. */
+export function revealLabel(platform?: string): string {
+  if (platform === 'darwin') return 'Reveal in Finder';
+  if (platform === 'win32') return 'Show in Explorer';
+
+  return 'Show in folder';
+}
