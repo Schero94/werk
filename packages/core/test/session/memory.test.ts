@@ -697,6 +697,251 @@ test('past 60% of the window a turn observes in the background, and swaps in the
   assert.equal(latestObservation(session.history)?.observation.covers, 3);
 });
 
+test('mid-turn compaction keeps recent steps verbatim when a tail fits within the keep budget', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 Agent read the first two files\n</observations>',
+  );
+
+  // Each chunk returns ~12K tokens (42K chars) in a 50K window, and `small` returns ~3K tokens (10.5K chars).
+  // `measuredCallsStep` reports the real cumulative input tokens so `budget.windowShare()` tracks the turn's growth
+  // (MockLanguageModelV4's default `usage` reports 10 input tokens, which would otherwise reset `contextTokens`).
+  const measuredCalls = (
+    inputTokens: number,
+    call: [string, Record<string, unknown>, string],
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(call).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: inputTokens},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  const tools: Record<string, Tool> = {
+    chunk: toolFromDef(
+      defineTool({
+        description: 'returns a big chunk',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'x'.repeat(42_000)}`, label),
+      }),
+    ),
+    small: toolFromDef(
+      defineTool({
+        description: 'returns a small file',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'z'.repeat(10_500)}`, label),
+      }),
+    ),
+    ping: longTurnTools(0).ping!,
+  };
+
+  // Before c4's result: step 0 (~1K), step 1 (+12K = 13K), step 2 (+12K = 25K), step 3 (+3K = 28K -> 56%, <60%).
+  // After c4's result (+3K = 31K -> 62%, >=60% and <90%), mid-turn compaction starts in the background.
+  // The tail c3 + c4 (~6K tokens) fits within the 15% keep budget (7.5K tokens), and c1 + c2 (~24K) exceeds the 20%
+  // minimum cover (10K), so the observation covers only up to c2 and c3 + c4 remain verbatim across the resume.
+  const model = new MockLanguageModelV4({
+    doStream: [
+      measuredCalls(1_000, ['chunk', {label: 'FIRST'}, 'c1']),
+      measuredCalls(13_000, ['chunk', {label: 'SECOND'}, 'c2']),
+      measuredCalls(25_000, ['small', {label: 'RECENT_A'}, 'c3']),
+      measuredCalls(28_000, ['small', {label: 'RECENT_B'}, 'c4']),
+      measuredCalls(31_000, ['ping', {}, 'c5']),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools,
+    contextWindow: 50_000,
+    memory: {model: {model: memory.model}, observeAtShare: 1},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('read and edit');
+  await session.settled();
+
+  assert.equal(result.status, 'completed');
+  // The Observer only read up to c2, leaving c3 and c4 out of the observation.
+  const observed = userOf(memory.calls[0]!);
+  assert.match(observed, /FIRST/);
+  assert.match(observed, /SECOND/);
+  assert.doesNotMatch(observed, /RECENT_A/);
+  assert.doesNotMatch(observed, /RECENT_B/);
+
+  // After the mid-turn resume, the final call has the observations plus c3, c4, and c5 verbatim, without c1 or c2.
+  const last = textOf(model.doStreamCalls.at(-1)!.prompt);
+  assert.match(last, /<observations>[^"]*first two files/);
+  assert.doesNotMatch(last, /FIRST/);
+  assert.doesNotMatch(last, /SECOND/);
+  assert.match(last, /RECENT_A/);
+  assert.match(last, /RECENT_B/);
+  assert.match(last, /"toolCallId":"c5"/);
+  // Message indices: 0=user, 1=c1 call, 2=c1 tool, 3=c2 call, 4=c2 tool -> covers=5.
+  assert.equal(latestObservation(session.history)?.observation.covers, 5);
+});
+
+test('mid-turn compaction keeps prefix cache stability across steps after resuming with a verbatim tail', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 Agent read the earlier chunks\n</observations>',
+  );
+
+  const measuredCalls = (
+    inputTokens: number,
+    call: [string, Record<string, unknown>, string],
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(call).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: inputTokens},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  const tools: Record<string, Tool> = {
+    chunk: toolFromDef(
+      defineTool({
+        description: 'returns a big chunk',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'x'.repeat(42_000)}`, label),
+      }),
+    ),
+    small: toolFromDef(
+      defineTool({
+        description: 'returns a small file',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'z'.repeat(10_500)}`, label),
+      }),
+    ),
+    ping: longTurnTools(0).ping!,
+  };
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      measuredCalls(1_000, ['chunk', {label: 'FIRST'}, 'c1']),
+      measuredCalls(13_000, ['chunk', {label: 'SECOND'}, 'c2']),
+      measuredCalls(25_000, ['small', {label: 'RECENT_A'}, 'c3']),
+      measuredCalls(28_000, ['small', {label: 'RECENT_B'}, 'c4']),
+      measuredCalls(31_000, ['ping', {}, 'c5']),
+      measuredCalls(10_000, ['ping', {}, 'c6']),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools,
+    contextWindow: 50_000,
+    memory: {model: {model: memory.model}, observeAtShare: 1},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('read and edit');
+  await session.settled();
+
+  assert.equal(result.status, 'completed');
+  // Call 5 (after c5) resumes from covers=5; call 6 (after c6) must share the exact same prefix as call 5.
+  const resumedCall = model.doStreamCalls[5]!.prompt;
+  const followUpCall = model.doStreamCalls[6]!.prompt;
+  assert.match(textOf(resumedCall), /<observations>[^"]*earlier chunks/);
+  assert.deepEqual(followUpCall.slice(0, resumedCall.length), resumedCall);
+});
+
+test('when a turn hits waitAtShare, mid-turn compaction observes everything so the full window is freed', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 Agent read the big dump and the small file\n</observations>',
+  );
+
+  const measuredCalls = (
+    inputTokens: number,
+    call: [string, Record<string, unknown>, string],
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(call).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: inputTokens},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  const tools: Record<string, Tool> = {
+    chunk: toolFromDef(
+      defineTool({
+        description: 'returns a big chunk',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'x'.repeat(140_000)}`, label),
+      }),
+    ),
+    small: toolFromDef(
+      defineTool({
+        description: 'returns a small file',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'z'.repeat(17_500)}`, label),
+      }),
+    ),
+  };
+
+  // c1 brings the turn to ~41K (82% < 90%); c2 adds ~5K -> ~46K (92% >= waitAtShare 90%).
+  const model = new MockLanguageModelV4({
+    doStream: [
+      measuredCalls(1_000, ['chunk', {label: 'BIG'}, 'c1']),
+      measuredCalls(41_000, ['small', {label: 'TAIL'}, 'c2']),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools,
+    contextWindow: 50_000,
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 1,
+      observeMidTurnAtShare: 0.9,
+      waitAtShare: 0.9,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('big work');
+  await session.settled();
+
+  assert.equal(result.status, 'completed');
+  // At waitAtShare, both c1 and c2 are observed so the turn recovers the full window.
+  assert.match(userOf(memory.calls[0]!), /BIG[\s\S]*TAIL/);
+  const last = textOf(model.doStreamCalls.at(-1)!.prompt);
+  assert.match(last, /<observations>[^"]*big dump/);
+  assert.doesNotMatch(last, /BIG/);
+  assert.doesNotMatch(last, /TAIL/);
+});
+
 test('with memory off there are no observations and no read_history', async () => {
   const {sandbox} = tempSandbox();
   const model = new MockLanguageModelV4({
@@ -1190,6 +1435,7 @@ test("a rewrite shorter in text is kept though its tokenizer counts more, and th
     result.observations,
     /^\* 🔴 first, shortly y+\n\n\* 🔴 second z+\n\n\* 🔴 fresh$/,
   );
+
   // At most the 20K it replaced, the second block's 20K and the new 100.
   assert.ok(result.tokens <= 40_100, `${result.tokens}`);
 });
@@ -1434,6 +1680,7 @@ test('a rewrite that takes too long, though still writing, fails, and the log is
     Array.from({length: 20}, () => 'x'),
     30,
   );
+
   let calls = 0;
   const memory = new MockLanguageModelV4({
     doStream: async options =>
