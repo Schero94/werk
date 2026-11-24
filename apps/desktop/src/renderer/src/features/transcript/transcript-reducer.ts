@@ -118,6 +118,8 @@ export type Item =
       text: string;
       /** Offers to continue the interrupted turn; only on the latest turn, while nothing came after it. */
       resumable?: boolean;
+      /** The turn paused at the step limit or in a read loop; offers Continue like a stopped turn. */
+      paused?: boolean;
       /** The interrupted turn was picked up with Continue; derived from events, so it survives reloads. */
       resumed?: boolean;
       /**
@@ -864,7 +866,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           kind: 'notice',
           id: localId(),
           tone: 'info',
-          text: 'Stopped after reaching the step limit. Send a message to continue.',
+          text: e.error ?? 'Paused after reaching the step limit.',
+          paused: true,
         });
       }
 

@@ -1850,9 +1850,9 @@ function GroupedItemBody({
           </div>
         );
 
-        if (item.text !== 'Stopped.') return row;
+        if (item.text !== 'Stopped.' && !item.paused) return row;
 
-        return <StoppedNotice id={item.id} row={row} />;
+        return <StoppedNotice id={item.id} row={row} paused={!!item.paused} />;
       }
 
       return (
@@ -1907,14 +1907,23 @@ function lastStopId(items: Item[]): string | undefined {
     const item = items[i];
     if (!item) continue;
     if (item.kind === 'user' || item.kind === 'assistant') return undefined;
-    if (item.kind === 'notice' && item.text === 'Stopped.') return item.id;
+    if (item.kind === 'notice' && (item.text === 'Stopped.' || item.paused))
+      return item.id;
   }
 
   return undefined;
 }
 
-/** The muted "Stopped." marker, with a Continue button while it's the last thing in the thread. */
-function StoppedNotice({id, row}: {id: string; row: React.ReactElement}) {
+/** The muted "Stopped." or paused marker, with a Continue button while it's the last thing in the thread. */
+function StoppedNotice({
+  id,
+  row,
+  paused,
+}: {
+  id: string;
+  row: React.ReactElement;
+  paused: boolean;
+}) {
   const stopped = useContext(ContinueStoppedContext);
   const canContinue = stopped && stopped.lastId === id;
 
@@ -1922,7 +1931,11 @@ function StoppedNotice({id, row}: {id: string; row: React.ReactElement}) {
     <div className="flex items-center gap-2">
       <Tooltip>
         <TooltipTrigger render={row} />
-        <TooltipContent>You stopped this response.</TooltipContent>
+        <TooltipContent>
+          {paused
+            ? 'The agent paused this response.'
+            : 'You stopped this response.'}
+        </TooltipContent>
       </Tooltip>
       {canContinue && (
         <Button size="sm" variant="outline" onClick={stopped.onContinue}>
