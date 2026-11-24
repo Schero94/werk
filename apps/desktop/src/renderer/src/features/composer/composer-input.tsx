@@ -3,6 +3,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -379,6 +380,16 @@ export interface ComposerInputHandle {
   insertImages(keys: string[]): void;
 }
 
+const BTW_COMMAND: SkillInfo = {
+  name: 'btw',
+  description:
+    'Ask a quick side question about this conversation without interrupting the agent or saving to the transcript.',
+  preview: '',
+  scope: 'app',
+  file: '',
+  location: '',
+};
+
 /**
  * The composer's text box. Rich enough to hold link chips among the text; the DOM is the source of truth while
  * typing and is read back into segments on every change.
@@ -400,6 +411,8 @@ export const ComposerInput = forwardRef<
     minLines?: 2 | 4;
     /** Offered in a picker when `/` is typed at the start of a word. */
     skills?: SkillInfo[];
+    /** Whether `/btw` is offered in the `/` picker. */
+    allowBtw?: boolean;
     /** Where the message is written, which decides what `@` offers; without it, `@` is plain text. */
     mentions?: MentionScope;
     /** The attached images, which image chips point at; a chip whose image goes is taken out. */
@@ -415,6 +428,7 @@ export const ComposerInput = forwardRef<
     onSubmit,
     onPasteFiles,
     skills,
+    allowBtw = false,
     mentions,
     images = NO_IMAGES,
     label = 'Message',
@@ -444,8 +458,18 @@ export const ComposerInput = forwardRef<
   const [active, setActive] = useState(0);
   /** The `/` the picker was closed for with Esc or a click away; it stays shut until another `/`. */
   const dismissed = useRef<{node: Node; offset: number} | null>(null);
+  const slashItems = useMemo(() => {
+    const base = skills ?? [];
+    if (!allowBtw) return base;
+    if (base.some(s => s.name === 'btw')) return base;
+
+    return [BTW_COMMAND, ...base];
+  }, [skills, allowBtw]);
+
   const matches =
-    slash?.char === '/' && skills ? matchSkills(skills, slash.query) : [];
+    slash?.char === '/' && slashItems.length > 0
+      ? matchSkills(slashItems, slash.query)
+      : [];
 
   const mentioned = useMentionResults(
     mentions,
@@ -459,7 +483,7 @@ export const ComposerInput = forwardRef<
   /** Opens, updates or closes the picker from the text before the caret. */
   const detect = () => {
     const node = el.current;
-    const chars = {slash: Boolean(skills?.length), at: Boolean(mentions)};
+    const chars = {slash: slashItems.length > 0, at: Boolean(mentions)};
     const found =
       node && (chars.slash || chars.at) ? slashBeforeCaret(node, chars) : null;
 
@@ -776,11 +800,11 @@ export const ComposerInput = forwardRef<
           onDismiss={dismiss}
         />
       )}
-      {skills && slash?.char === '/' && (
+      {slashItems.length > 0 && slash?.char === '/' && (
         <SkillPicker
           // The composer box, so the picker lines up with its left edge.
           anchor={el.current?.parentElement ?? null}
-          skills={skills}
+          skills={slashItems}
           matches={matches}
           active={at}
           onActive={setActive}
