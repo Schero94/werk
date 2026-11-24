@@ -6,7 +6,9 @@ import {MockLanguageModelV4} from 'ai/test';
 import {
   configFromCatalog,
   configFromCustom,
+  DEFAULT_SMALL_MODELS,
   generateThreadTitle,
+  memoryLimits,
   minimalReasoning,
   snapshotCatalog,
   titleModelConfig,
@@ -23,20 +25,49 @@ test("titles with the provider's small model, on the thread model's credential a
   };
 
   const title = titleModelConfig(catalog, thread);
-  assert.equal(title.modelId, 'gpt-5.4-nano');
+  assert.equal(title.modelId, DEFAULT_SMALL_MODELS.openai);
   assert.equal(title.credentialId, 'c1');
   assert.equal(title.baseURL, 'https://x.test');
   assert.equal(title.effort, 'none');
 });
 
-test('turns thinking off for budget models', () => {
+test("titles Anthropic threads with the provider's small model at its lowest effort", () => {
   const title = titleModelConfig(
     catalog,
     configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')!,
   );
 
-  assert.equal(title.modelId, 'claude-haiku-4-5');
-  assert.equal(title.reasoning, null);
+  assert.equal(title.modelId, DEFAULT_SMALL_MODELS.anthropic);
+  assert.equal(title.reasoning?.via, 'effort');
+  assert.equal(title.effort, 'low');
+});
+
+test('every default small model is in the catalog', () => {
+  for (const [providerId, modelId] of Object.entries(DEFAULT_SMALL_MODELS))
+    assert.ok(
+      configFromCatalog(catalog, providerId, modelId),
+      `${providerId}/${modelId}`,
+    );
+});
+
+test('the default small models leave memory room to write and think', () => {
+  const limits = (providerId: string, modelId: string) =>
+    memoryLimits(
+      titleModelConfig(
+        catalog,
+        configFromCatalog(catalog, providerId, modelId)!,
+      ),
+    );
+
+  assert.deepEqual(limits('anthropic', 'claude-opus-4-5'), {
+    maxOutput: 128_000,
+    thinkingTokens: 10_000,
+  });
+
+  assert.deepEqual(limits('openai', 'gpt-5.5'), {
+    maxOutput: 128_000,
+    thinkingTokens: 0,
+  });
 });
 
 test("falls back to the thread's own model when the provider has no small one", () => {
@@ -96,6 +127,7 @@ test('generates a title from the first message', async () => {
 test('minimal reasoning picks the level that thinks least', () => {
   const nano = configFromCatalog(catalog, 'openai', 'gpt-5-nano')!;
   assert.equal(minimalReasoning(nano).effort, 'minimal');
+  // Without a budget the model doesn't think at all.
   const haiku = configFromCatalog(catalog, 'anthropic', 'claude-haiku-4-5')!;
   assert.equal(minimalReasoning(haiku).reasoning, null);
 });
