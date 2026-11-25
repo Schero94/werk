@@ -98,6 +98,7 @@ export function composeBots(ctx: AppContext): Bots {
       }
 
       const thread = store.thread(bot.threadId);
+      const policyChanged = Boolean(thread && thread.policy !== bot.policy);
 
       if (thread) {
         // A model picked in its settings that's still enabled; a switch brings that model's own effort and context.
@@ -114,9 +115,12 @@ export function composeBots(ctx: AppContext): Bots {
 
         // Its apps and job are read when the session is built: rebuilt, they apply from its next message.
         ctx.threads.invalidate(bot.threadId);
+        // The policy reaches the live session at once, so a running turn's next action follows it.
+        ctx.threads.applyPolicy(bot.threadId);
       }
 
       ctx.broadcastWorkspace();
+      if (policyChanged) ctx.broadcastSession(false);
     },
     removePlace: (bot: StoredBot) => {
       if (ctx.threads.status(bot.threadId) === 'running')
