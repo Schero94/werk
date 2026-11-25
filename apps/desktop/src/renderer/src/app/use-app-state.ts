@@ -9,7 +9,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
-import {playChime} from '@/lib/chime';
+import {type ChimeKind, playChime} from '@/lib/chime';
 import {host, OPEN_THREAD_EVENT} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -401,16 +401,29 @@ export function useAppState(callbacks: Callbacks) {
         );
       });
 
-      // A bot's own work (its conversation, or a thread it keeps to itself) chimes as a bot; anything the user's
-      // projects did chimes as a thread, and wins when both finish together.
-      if (finished.length)
-        playChime(
-          finished.every(
-            t => botProjects.current.has(t.projectId) || t.privateTo,
-          )
-            ? 'bot'
-            : 'thread',
-        );
+      // Negative finishes (failed, stuck in a loop / step limit, context full) win so errors aren't masked by a
+      // happy chime. Otherwise a bot's own work chimes as a bot, and a user's project thread wins when both finish.
+      if (finished.length) {
+        const isNegative = (
+          status: (typeof finished)[number]['lastTurnStatus'],
+        ) =>
+          status === 'failed' ||
+          status === 'step-limit' ||
+          status === 'context-full';
+
+        const isBot = (t: (typeof finished)[number]) =>
+          botProjects.current.has(t.projectId) || Boolean(t.privateTo);
+
+        const negative = finished.filter(t => isNegative(t.lastTurnStatus));
+        let kind: ChimeKind;
+        if (negative.length)
+          kind = negative.every(isBot) ? 'bot-error' : 'error';
+        else if (finished.every(isBot)) kind = 'bot';
+        else kind = 'thread';
+
+        playChime(kind);
+      }
+
       lastWorkspace.current = next;
       setWorkspace(next);
     });

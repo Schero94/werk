@@ -1,11 +1,16 @@
 /**
- * Happy, dreamy "done" chimes: quick harp plucks into a soft, wide room. A project thread sweeps straight up an open
- * chord; a bot answers with an unhurried two-note ding-dong, like a doorbell, so the two are told apart by ear while
- * sounding like the same app. Synthesized with Web Audio, so there's no sound file to ship.
+ * Three-note chimes in a shared harp-in-a-wide-room voice, so each outcome is told apart by ear while sounding like
+ * the same app. Synthesized with Web Audio, so there's no sound file to ship.
+ *
+ * - `thread`: positive finish — quick upward sweep on an open D-A-E chord.
+ * - `error`: negative finish (failed, stuck in a loop / step limit, context full) — slower descending three-note sigh
+ *   on a darker minor figure (F, D, Bb) with a warmer tone.
+ * - `bot`: playful, bouncy three-note arch (A, E, A) — start note, hop up, back to start.
+ * - `bot-error`: bot negative finish (F, C, D) — drops a fourth and settles onto a D minor 7th feel.
  */
 
-/** Whose turn finished: a project's thread, or a bot's conversation. */
-export type ChimeKind = 'thread' | 'bot';
+/** What finished: a project thread or a bot, positively or with an error / stuck turn. */
+export type ChimeKind = 'thread' | 'error' | 'bot' | 'bot-error';
 
 /**
  * Each chime as a WAV file's blob URL, once it has been rendered; null when it couldn't be. The pages' CSP allows blob:
@@ -20,18 +25,81 @@ const MIN_GAP_MS = 1000;
 /** [frequency in Hz, start in seconds, how loud, how long it rings in seconds] */
 type Note = [number, number, number, number];
 
-const NOTES: Record<ChimeKind, Note[]> = {
-  // Up an open chord: D, A, E.
-  thread: [
-    [587.33, 0.0, 0.5, 0.9], // D5
-    [880.0, 0.07, 0.46, 1.0], // A5
-    [1318.51, 0.14, 0.44, 1.6], // E6
-  ],
-  // A ding-dong: two notes up a fifth, unhurried: A, E.
-  bot: [
-    [880.0, 0.0, 0.5, 1.0], // A5
-    [1318.51, 0.16, 0.46, 1.6], // E6
-  ],
+interface ChimeSpec {
+  notes: Note[];
+  /** Low-pass cutoff in Hz: brighter for playful chimes, warmer for errors. */
+  cutoff: number;
+  /** Reverb wet level. */
+  wet: number;
+  /** Harmonic profile: [frequency ratio, relative gain, decay multiplier]. */
+  partials: [number, number, number][];
+}
+
+const HARP_PARTIALS: [number, number, number][] = [
+  [1, 1, 1],
+  [2, 0.35, 0.45],
+  [3, 0.15, 0.25],
+  [4, 0.06, 0.12],
+];
+
+const ERROR_PARTIALS: [number, number, number][] = [
+  [1, 1, 1],
+  [2, 0.22, 0.4],
+  [3, 0.08, 0.2],
+];
+
+const BOT_PARTIALS: [number, number, number][] = [
+  [1, 1, 1],
+  [2, 0.42, 0.5],
+  [3, 0.2, 0.3],
+  [4, 0.1, 0.16],
+];
+
+const CHIMES: Record<ChimeKind, ChimeSpec> = {
+  // Positive finish: quick harp sweep up an open chord (D5, A5, E6).
+  thread: {
+    notes: [
+      [587.33, 0.0, 0.5, 0.9], // D5
+      [880.0, 0.07, 0.46, 1.0], // A5
+      [1318.51, 0.14, 0.44, 1.6], // E6
+    ],
+    cutoff: 5200,
+    wet: 0.45,
+    partials: HARP_PARTIALS,
+  },
+  // Negative finish (error or stuck): slower, descending three-note figure (F5, D5, Bb4).
+  error: {
+    notes: [
+      [698.46, 0.0, 0.48, 0.75], // F5
+      [587.33, 0.13, 0.46, 0.85], // D5
+      [466.16, 0.27, 0.5, 1.4], // Bb4
+    ],
+    cutoff: 2600,
+    wet: 0.35,
+    partials: ERROR_PARTIALS,
+  },
+  // Bot finish: playful start -> up -> start bounce (A5, E6, A5).
+  bot: {
+    notes: [
+      [880.0, 0.0, 0.48, 0.65], // A5
+      [1318.51, 0.085, 0.46, 0.75], // E6
+      [880.0, 0.175, 0.5, 1.35], // A5
+    ],
+    cutoff: 6200,
+    wet: 0.4,
+    partials: BOT_PARTIALS,
+  },
+  // Bot negative finish: drops a fourth and settles on D minor (F5, C5, D5) for a Dm7 feel.
+  'bot-error': {
+    notes: [
+      [698.46, 0.0, 0.46, 0.75], // F5
+      [523.25, 0.14, 0.48, 0.85], // C5
+      [587.33, 0.31, 0.42, 1.45], // D5
+    ],
+    cutoff: 2200,
+    wet: 0.38,
+    partials: ERROR_PARTIALS,
+  },
 };
 
 const SAMPLE_RATE = 48_000;
@@ -53,31 +121,31 @@ export function playChime(kind: ChimeKind = 'thread'): void {
   let url = rendered.get(kind);
 
   if (!url) {
-    url = renderChime(NOTES[kind]).catch(() => null);
+    url = renderChime(CHIMES[kind]).catch(() => null);
     rendered.set(kind, url);
   }
 
   void url.then(u => (u ? new Audio(u).play() : undefined)).catch(() => {});
 }
 
-/** Renders a chime of these notes and returns it as a WAV file's blob URL. */
-async function renderChime(notes: Note[]): Promise<string> {
+/** Renders a chime and returns it as a WAV file's blob URL. */
+async function renderChime(spec: ChimeSpec): Promise<string> {
   const ctx = new OfflineAudioContext(2, SAMPLE_RATE * SECONDS, SAMPLE_RATE);
   const master = ctx.createGain();
   master.gain.value = 0.3;
   // Soften the top so the high note stays round rather than piercing.
   const tone = ctx.createBiquadFilter();
   tone.type = 'lowpass';
-  tone.frequency.value = 5200;
+  tone.frequency.value = spec.cutoff;
   master.connect(tone).connect(ctx.destination);
 
   // A big, soft room so the sweep blooms and floats after the last note.
   const wet = ctx.createGain();
-  wet.gain.value = 0.45;
+  wet.gain.value = spec.wet;
   master.connect(wet).connect(roomReverb(ctx)).connect(ctx.destination);
 
-  for (const [freq, at, level, ring] of notes)
-    pluck(ctx, master, freq, at, level, ring);
+  for (const [freq, at, level, ring] of spec.notes)
+    pluck(ctx, master, freq, at, level, ring, spec.partials);
 
   const audio = await ctx.startRendering();
 
@@ -92,15 +160,10 @@ function pluck(
   at: number,
   level: number,
   ring: number,
+  partials: [number, number, number][],
 ): void {
-  const partials: [number, number, number][] = [
-    [1, 1, ring],
-    [2, 0.35, ring * 0.45],
-    [3, 0.15, ring * 0.25],
-    [4, 0.06, ring * 0.12],
-  ];
-
-  for (const [ratio, gain, decay] of partials) {
+  for (const [ratio, gain, decayRatio] of partials) {
+    const decay = ring * decayRatio;
     const osc = ac.createOscillator();
     osc.type = 'sine';
     osc.frequency.value = freq * ratio;
