@@ -66,7 +66,7 @@ export interface BotsDeps {
     model?: string;
   };
   /** Brings the place and conversation in line with the bot: name, icon, apps and what it may do. */
-  syncPlace(bot: StoredBot): void;
+  syncPlace(bot: StoredBot, previous?: StoredBot): void;
   /** Deletes the place, its folder and its conversation. */
   removePlace(bot: StoredBot): void;
   /** Whether the conversation has a turn running or waiting on the user. */
@@ -444,7 +444,7 @@ export class Bots {
         : [...data.bots, bot];
     });
 
-    if (old) this.deps.syncPlace(bot);
+    if (old) this.deps.syncPlace(bot, old);
     this.deps.changed();
 
     return bot;

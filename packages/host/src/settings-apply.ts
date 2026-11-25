@@ -7,6 +7,7 @@ import {
 import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from './app-context';
+import {propagateBotPolicy} from './composition/bots';
 import {modelOwnSettings} from './threads/thread-defaults';
 
 /** What changing settings touches: the stores, the live threads that pick changes up, and the views pushed out. */
@@ -173,12 +174,15 @@ function selectModel(
   });
 }
 
-/** Each thread keeps its own policy, network and effort; a bot thread's policy also stays in sync with its bot. */
+/** Each thread keeps its own policy, network and effort; a bot thread's policy also stays in sync with its bot and active children. */
 function setThreadAccess(
   {store, threads, bots}: Pick<SettingsDeps, 'store' | 'threads' | 'bots'>,
   req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
 ): void {
-  if (!store.thread(req.threadId)) throw new Error('Thread not found.');
+  const thread = store.thread(req.threadId);
+  if (!thread) throw new Error('Thread not found.');
+  const policyChanged = Boolean(req.policy && thread.policy !== req.policy);
+
   store.updateThread(req.threadId, {
     ...(req.policy && {policy: req.policy}),
     ...(req.network && {network: req.network}),
@@ -189,7 +193,14 @@ function setThreadAccess(
   if (req.policy) {
     threads.applyPolicy(req.threadId);
     const bot = bots?.ofThread(req.threadId);
-    if (bot) bots.setPolicy(bot.id, req.policy);
+
+    if (bots && bot) {
+      const botPolicyChanged = bots.setPolicy(bot.id, req.policy);
+
+      if (policyChanged || botPolicyChanged) {
+        propagateBotPolicy({store, threads}, bot.threadId, req.policy);
+      }
+    }
   }
 }
 
