@@ -711,7 +711,18 @@ export async function removeWorktrees(
     // older version of the app left holding it.
     if (
       options.deleteBranch &&
-      r.branch !== (await g.defaultBranch(r.repoRoot))
+      r.branch !== (await g.defaultBranch(r.repoRoot)) &&
+      (await g
+        .git(r.repoRoot, [
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          `refs/heads/${r.branch}`,
+        ])
+        .then(
+          () => true,
+          () => false,
+        ))
     ) {
       // -d refuses a branch that isn't merged, which is what keeps unlanded commits from being lost.
       await g

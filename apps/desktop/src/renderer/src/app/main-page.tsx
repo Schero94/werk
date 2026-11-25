@@ -127,6 +127,8 @@ interface Props {
   hasItems: boolean;
   /** The key fix for an error that stopped the session: saving the key only fixes the session. */
   sessionKeyFix: KeyFix | undefined;
+  /** The way out for a thread whose worktree can't be used, e.g. its folder was deleted. */
+  worktreeCard?: ReactNode;
   keyFix: KeyFix | undefined;
   composer: ReactNode;
   local: boolean;
@@ -354,11 +356,12 @@ export function MainPage(props: Props): ReactNode {
             error={error}
             source={session.errorSource}
             card={
-              session.errorSource === 'settings' && isAuthError(error) ? (
+              props.worktreeCard ??
+              (session.errorSource === 'settings' && isAuthError(error) ? (
                 <KeyFixContext.Provider value={props.sessionKeyFix}>
                   <KeyErrorCard text={error} offer resends={false} />
                 </KeyFixContext.Provider>
-              ) : undefined
+              ) : undefined)
             }
             onOpenSettings={() =>
               nav.openSettings(

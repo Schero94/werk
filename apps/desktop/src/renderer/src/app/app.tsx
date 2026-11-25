@@ -142,6 +142,7 @@ import {awaitingUser, JobBar} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
+import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
@@ -1195,6 +1196,27 @@ export function App() {
     save: async (apiKey: string) =>
       setSettings(await host.testModelKey(threadModel!.id, apiKey)),
   };
+
+  const sessionWorktreeId = thread
+    ? thread.worktreeId
+    : workspace.activeWorktreeId;
+
+  const brokenWorktree =
+    session.errorSource === 'project' && sessionWorktreeId
+      ? project?.worktrees.find(w => w.id === sessionWorktreeId && w.problem)
+      : undefined;
+
+  const worktreeCard = project && brokenWorktree && (
+    <WorktreeErrorCard
+      projectId={project.id}
+      worktree={brokenWorktree}
+      threads={
+        workspace.threads.filter(
+          t => t.worktreeId === brokenWorktree.id && t.archivedAt === null,
+        ).length
+      }
+    />
+  );
 
   const newThread = () => {
     // A bot's place keeps its one conversation: there's no second thread to start there.
@@ -2273,6 +2295,7 @@ export function App() {
                             hasItems={hasItems}
                             keyFix={keyFix}
                             sessionKeyFix={sessionKeyFix}
+                            worktreeCard={worktreeCard || undefined}
                             composer={
                               mainKind === 'new-thread' && composer(true)
                             }
@@ -2326,24 +2349,28 @@ export function App() {
                       project &&
                       session.error &&
                       hasItems && (
-                        <ComposerDock bot={Boolean(openBotOf)}>
-                          {session.errorSource === 'settings' &&
-                          isAuthError(session.error) ? (
-                            <KeyFixContext.Provider value={sessionKeyFix}>
-                              <KeyErrorCard
-                                text={session.error}
-                                offer
-                                resends={false}
-                              />
-                            </KeyFixContext.Provider>
-                          ) : (
-                            <Alert variant="destructive">
-                              <CircleAlertIcon />
-                              <AlertDescription>
-                                {session.error}
-                              </AlertDescription>
-                            </Alert>
-                          )}
+                        <ComposerDock
+                          bot={Boolean(openBotOf)}
+                          className="pb-10"
+                        >
+                          {worktreeCard ||
+                            (session.errorSource === 'settings' &&
+                            isAuthError(session.error) ? (
+                              <KeyFixContext.Provider value={sessionKeyFix}>
+                                <KeyErrorCard
+                                  text={session.error}
+                                  offer
+                                  resends={false}
+                                />
+                              </KeyFixContext.Provider>
+                            ) : (
+                              <Alert variant="destructive">
+                                <CircleAlertIcon />
+                                <AlertDescription>
+                                  {session.error}
+                                </AlertDescription>
+                              </Alert>
+                            ))}
                         </ComposerDock>
                       )}
 

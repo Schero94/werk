@@ -36,6 +36,7 @@ export function TranscriptNotice({
   action,
   children,
   panelClassName,
+  wide,
 }: {
   status: TranscriptNoticeStatus;
   title: string;
@@ -48,6 +49,8 @@ export function TranscriptNotice({
   /** The panel's content: usually a sentence. */
   children: ReactNode;
   panelClassName?: string;
+  /** Fills the width it's given instead of keeping to a card's width. */
+  wide?: boolean;
 }) {
   const Icon =
     status === 'error'
@@ -59,7 +62,10 @@ export function TranscriptNotice({
   return (
     <div
       role={status === 'error' ? 'alert' : 'status'}
-      className="max-w-[480px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card"
+      className={cn(
+        'overflow-hidden rounded-[16px] border border-hairline bg-surface-card',
+        !wide && 'max-w-[480px]',
+      )}
     >
       <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
         <span className="flex shrink-0 text-muted-ink [&_svg]:size-3.5">
