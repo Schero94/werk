@@ -41,13 +41,18 @@ export function workspaceView(
       .filter(t => !ctx.cloudHidden(t))
       // Agent reviews stay out of every list; one is sent only while it's open, from its thread's Files view.
       .filter(t => !t.reviewOf || t.id === store.activeThreadId)
-      .map(t => ({
-        ...t,
-        status: ctx.threads.status(t.id),
-        archivedAt: t.archivedAt ?? null,
-        unread: t.unread ?? false,
-        interrupted: t.interrupted ?? false,
-      }))
+      .map(t => {
+        const lastTurnStatus = ctx.threads.lastTurnStatus(t.id);
+
+        return {
+          ...t,
+          status: ctx.threads.status(t.id),
+          archivedAt: t.archivedAt ?? null,
+          unread: t.unread ?? false,
+          interrupted: t.interrupted ?? false,
+          ...(lastTurnStatus && {lastTurnStatus}),
+        };
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt),
     activeProjectId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
