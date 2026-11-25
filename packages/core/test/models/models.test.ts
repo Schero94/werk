@@ -312,7 +312,7 @@ test('the catalog cache keeps only the parsed catalog, and an old raw cache is t
 
   assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), {
     'rokura:parsed': fetched,
-    version: 3,
+    version: 4,
   });
 
   assert.deepEqual(await loadCatalog({cacheFile, offline: true}), fetched);
@@ -397,4 +397,59 @@ test('keys only travel over https, or plain http to this machine', () => {
   assert.match(baseURLProblem('file:///etc/passwd')!, /https/);
   assert.match(baseURLProblem('https://user:pw@example.com')!, /key/);
   assert.match(baseURLProblem('not a url')!, /valid/);
+});
+
+test('google and google-vertex models resolve with API keys or Vertex ADC', () => {
+  const snap = snapshotCatalog();
+  const google = configFromCatalog(snap, 'google', 'gemini-4-hydrogen')!;
+  assert.equal(google.adapter, 'google');
+  assert.ok(
+    snap.google?.models.find(m => m.id === 'gemini-4-hydrogen')?.cost?.input,
+  );
+
+  const googleResolved = resolveModel(google, {model: 'AIzaTestKey12345'}, {});
+  assert.equal(
+    typeof googleResolved.model === 'object' && googleResolved.model.modelId,
+    'gemini-4-hydrogen',
+  );
+
+  assert.deepEqual(googleResolved.providerOptions, {
+    google: {thinkingConfig: {thinkingLevel: 'medium', includeThoughts: true}},
+  });
+
+  const vertex = configFromCatalog(snap, 'google-vertex', 'gemini-4-neon')!;
+  assert.equal(vertex.adapter, 'google-vertex');
+  assert.ok(
+    snap['google-vertex']?.models.find(m => m.id === 'gemini-4-neon')?.cost
+      ?.input,
+  );
+
+  // Vertex ADC: project + location without API key.
+  const vertexAdc = resolveModel(
+    vertex,
+    {project: 'my-gcp-project', location: 'global'},
+    {},
+  );
+
+  assert.equal(
+    typeof vertexAdc.model === 'object' && vertexAdc.model.modelId,
+    'gemini-4-neon',
+  );
+
+  assert.deepEqual(vertexAdc.providerOptions, {
+    google: {thinkingConfig: {thinkingLevel: 'medium', includeThoughts: true}},
+  });
+
+  // Vertex Express Mode: API key without project/location.
+  const vertexExpress = resolveModel(vertex, {model: 'AQ.Ab8RN6TestKey'}, {});
+  assert.equal(
+    typeof vertexExpress.model === 'object' && vertexExpress.model.modelId,
+    'gemini-4-neon',
+  );
+
+  // Missing both API key and project/location fails clearly.
+  assert.throws(
+    () => resolveModel(vertex, {}, {}),
+    /No API key or Google Cloud project\/location for Vertex/,
+  );
 });

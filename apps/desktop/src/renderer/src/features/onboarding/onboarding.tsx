@@ -58,6 +58,12 @@ const PINNED: {
     keyUrl: 'https://platform.openai.com/api-keys',
   },
   {
+    id: 'google',
+    name: 'Google',
+    hint: 'Gemini 4 & Flash',
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  {
     id: 'openrouter',
     name: 'OpenRouter',
     hint: 'Hundreds of models, one key',
@@ -649,9 +655,11 @@ export function Onboarding({
                         ? 'sk-ant-…'
                         : provider === 'openrouter'
                           ? 'sk-or-…'
-                          : provider === 'local'
-                            ? 'optional'
-                            : 'sk-…'
+                          : provider === 'google'
+                            ? 'AIza…'
+                            : provider === 'local'
+                              ? 'optional'
+                              : 'sk-…'
                     }
                     onChange={e => {
                       resetConnection();

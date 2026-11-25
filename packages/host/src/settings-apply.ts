@@ -102,7 +102,12 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
       break;
     case 'settings.updateCredential':
       settings.updateCredential(req.credentialId, req.update);
-      if (req.update.apiKey?.trim()) checkSoon = req.credentialId;
+      if (
+        req.update.apiKey?.trim() ||
+        req.update.project !== undefined ||
+        req.update.location !== undefined
+      )
+        checkSoon = req.credentialId;
       break;
     case 'settings.removeCredential':
       settings.removeCredential(req.credentialId);
@@ -197,7 +202,7 @@ export function startCredentialCheck(
   settings.setCredentialCheck(id, 'checking');
 
   void testModelConnection(
-    resolveModel(minimalReasoning(probe.config), {model: probe.apiKey}, {}),
+    resolveModel(minimalReasoning(probe.config), probe.keys, {}),
   )
     .then(
       () => ({ok: true}),

@@ -1,7 +1,7 @@
 import type {CatalogModelSummary} from '@n8n-loop/protocol/host-api/types';
 
 /** Providers whose catalog is small and well known, so onboarding picks their model instead of asking. */
-export const MAJOR_PROVIDERS = ['anthropic', 'openai'] as const;
+export const MAJOR_PROVIDERS = ['anthropic', 'openai', 'google'] as const;
 
 /** Variants nobody wants as their everyday model: too small, too slow and expensive, or not for chat. */
 const SIDE_VARIANT =
@@ -11,6 +11,7 @@ const SIDE_VARIANT =
 const PREFERRED: Record<string, RegExp> = {
   anthropic: /sonnet/i,
   openai: /^gpt-[\d.]+(-[a-z]+)?$/i,
+  google: /^gemini-4-hydrogen$|^gemini-[\d.]+-flash$/i,
 };
 
 const newestFirst = (a: CatalogModelSummary, b: CatalogModelSummary) =>
@@ -38,10 +39,11 @@ export function defaultModel(
 /** Which provider an API key belongs to, from its prefix, or null when it can't tell. */
 export function providerForKey(
   key: string,
-): 'anthropic' | 'openai' | 'openrouter' | null {
+): 'anthropic' | 'openai' | 'google' | 'openrouter' | null {
   const k = key.trim();
   if (k.startsWith('sk-ant-')) return 'anthropic';
   if (k.startsWith('sk-or-')) return 'openrouter';
+  if (k.startsWith('AIza')) return 'google';
   if (k.startsWith('sk-')) return 'openai';
 
   return null;

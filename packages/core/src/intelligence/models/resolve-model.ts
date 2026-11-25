@@ -29,7 +29,11 @@ export function resolveModel(
   const found = findApiKey(config, keys, env);
 
   if (!found) {
-    throw new Error(`No API key for ${config.providerName}.`);
+    throw new Error(
+      config.adapter === 'google-vertex'
+        ? `No API key or Google Cloud project/location for ${config.providerName}.`
+        : `No API key for ${config.providerName}.`,
+    );
   }
 
   const adapter = adapters[config.adapter];
@@ -37,6 +41,8 @@ export function resolveModel(
   const model = wrapLanguageModel({
     model: adapter.create(config.modelId, {
       apiKey: found.key,
+      project: 'project' in found ? found.project : undefined,
+      location: 'location' in found ? found.location : undefined,
       baseURL: keys.baseURL || config.baseURL,
       providerName: config.providerName,
     }),
