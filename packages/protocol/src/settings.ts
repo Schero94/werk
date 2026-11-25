@@ -216,6 +216,11 @@ export const SettingsView = z.object({
   autoWorktrees: z.boolean(),
   /** The agent starts new threads without a card, where it proposed them. Off by default. */
   autoThreads: z.boolean(),
+  /**
+   * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
+   * checkout, in every project; a project can add to them or replace them.
+   */
+  worktreeCopy: z.array(z.string()),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */

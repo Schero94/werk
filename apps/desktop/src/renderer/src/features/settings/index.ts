@@ -6,3 +6,4 @@ export {
   type SettingsTabId,
   useSettingsTabs,
 } from './settings-tabs';
+export {useSettings} from './use-settings';

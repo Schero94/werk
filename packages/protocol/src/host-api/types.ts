@@ -123,8 +123,30 @@ export type ProjectColor = (typeof PROJECT_COLORS)[number];
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
 export const MAX_PROJECT_IMAGE_CHARS = 200_000;
 
-/** What new worktrees copy from the main checkout when a project hasn't said. */
+/** What new worktrees copy from the main checkout until the account-wide setting is changed. */
 export const DEFAULT_WORKTREE_COPY: readonly string[] = ['.env*'];
+
+/** A project's own patterns for what new worktrees copy: on top of the account-wide ones, or instead of them. */
+export interface WorktreeCopy {
+  mode: 'add' | 'replace';
+  patterns: string[];
+}
+
+/**
+ * The patterns a project's new worktrees copy: the account-wide ones, with the project's added or in their place. A
+ * plain list is how projects saved it before there was an account-wide setting, and replaces it.
+ */
+export function worktreeCopyPatterns(
+  global: readonly string[],
+  own: WorktreeCopy | string[] | undefined,
+): string[] {
+  if (!own) return [...global];
+  if (Array.isArray(own)) return own;
+
+  return own.mode === 'add'
+    ? [...new Set([...global, ...own.patterns])]
+    : own.patterns;
+}
 
 /** How a project is shown in the sidebar and title bar. */
 export interface ProjectIcon {
@@ -208,9 +230,9 @@ export interface Project {
   memoryOff?: boolean;
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
-   * checkout. `DEFAULT_WORKTREE_COPY` when absent; empty copies nothing.
+   * checkout, added to or replacing the account-wide setting. Absent uses the account-wide setting as it is.
    */
-  worktreeCopy?: string[];
+  worktreeCopy?: WorktreeCopy;
   /** Its Cloud place; null until set up. */
   cloud: ProjectCloud | null;
 }

@@ -35,11 +35,12 @@ import type {
   ModelUpdate,
   SettingsUpdate,
 } from '@n8n-loop/protocol/host-api/inputs';
-import type {
-  AppSettings,
-  CredentialSummary,
-  ModelSummary,
-  ProviderSummary,
+import {
+  type AppSettings,
+  type CredentialSummary,
+  DEFAULT_WORKTREE_COPY,
+  type ModelSummary,
+  type ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 
 import {FileDocuments} from '../data/file-documents';
@@ -104,6 +105,8 @@ interface StoredSettings {
   autoWorktrees?: boolean;
   /** The agent starts new threads without a card; off when absent. */
   autoThreads?: boolean;
+  /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
+  worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
@@ -347,6 +350,10 @@ export class SettingsStore {
     return this.data.autoThreads ?? false;
   }
 
+  get worktreeCopy(): readonly string[] {
+    return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
+  }
+
   get theme(): string {
     return this.data.theme ?? 'n8n';
   }
@@ -507,6 +514,10 @@ export class SettingsStore {
     if (u.autoWorktrees !== undefined)
       this.data.autoWorktrees = u.autoWorktrees;
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
+    if (u.worktreeCopy !== undefined)
+      this.data.worktreeCopy = u.worktreeCopy
+        .map(p => p.trim())
+        .filter(Boolean);
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
@@ -994,6 +1005,7 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
+      worktreeCopy: [...this.worktreeCopy],
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,

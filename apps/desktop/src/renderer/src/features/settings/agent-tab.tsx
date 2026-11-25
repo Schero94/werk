@@ -10,6 +10,7 @@ import {
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {CornerDownRightIcon, ListEndIcon, OctagonXIcon} from 'lucide-react';
+import {useState} from 'react';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -20,6 +21,7 @@ import {
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 
@@ -244,6 +246,16 @@ export function AgentTab({
               onCheckedChange={on => void onSave({pushSnapshots: on})}
             />
           </SettingsRow>
+          <SettingsRow
+            title="Copy into new worktrees"
+            description="Files git ignores, like .env, that each new worktree gets a copy of, in every project. Separate patterns with commas; leave empty to copy nothing."
+          >
+            <PatternsInput
+              key={settings.worktreeCopy.join(',')}
+              patterns={settings.worktreeCopy}
+              onSave={worktreeCopy => void onSave({worktreeCopy})}
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 
@@ -414,5 +426,40 @@ export function AgentTab({
         </SettingsCard>
       </SettingsSection>
     </>
+  );
+}
+
+/** Comma-separated patterns, saved when the field loses focus or on Enter, and only when they changed. */
+function PatternsInput({
+  patterns,
+  onSave,
+}: {
+  patterns: string[];
+  onSave: (patterns: string[]) => void;
+}) {
+  const [value, setValue] = useState(patterns.join(', '));
+
+  const save = () => {
+    const next = value
+      .split(',')
+      .map(p => p.trim())
+      .filter(Boolean);
+
+    if (next.join(',') !== patterns.join(',')) onSave(next);
+  };
+
+  return (
+    <Input
+      aria-label="Copy into new worktrees"
+      className="h-8 w-64 font-mono text-xs"
+      value={value}
+      placeholder="Nothing"
+      spellCheck={false}
+      onChange={e => setValue(e.target.value)}
+      onBlur={save}
+      onKeyDown={e => {
+        if (e.key === 'Enter') save();
+      }}
+    />
   );
 }

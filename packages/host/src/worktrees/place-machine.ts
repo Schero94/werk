@@ -1,9 +1,9 @@
 import {join, posix} from 'node:path';
 
 import {
-  DEFAULT_WORKTREE_COPY,
   type Placement,
   type WorktreeRepo,
+  worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
@@ -18,7 +18,7 @@ export interface PlaceMachine {
   /** The repositories' main checkouts: Local's, or Cloud's on the project's machine. */
   roots: () => Promise<string[]>;
   dirFor: (worktreeId: string) => string;
-  /** Patterns of ignored files new worktrees copy from the main checkout: the project's setting. */
+  /** Patterns of ignored files new worktrees copy from the main checkout: the account-wide ones, as the project says. */
   copy: readonly string[];
   /** What the main checkout is called: Local or Cloud. */
   label: string;
@@ -26,11 +26,11 @@ export interface PlaceMachine {
 
 /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
 export function placeMachine(
-  ctx: Pick<AppContext, 'env' | 'cloud'>,
+  ctx: Pick<AppContext, 'env' | 'cloud' | 'settings'>,
   p: StoredProject,
   placement: Placement = 'local',
 ): PlaceMachine {
-  const copy = p.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
+  const copy = worktreeCopyPatterns(ctx.settings.worktreeCopy, p.worktreeCopy);
 
   if (placement === 'local') {
     return {

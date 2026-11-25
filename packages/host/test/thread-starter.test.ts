@@ -91,7 +91,10 @@ function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
     store,
     env: {dataDir: path.join(dir, 'data')},
     gitLocks: new GitLocks(),
-    settings: {modelFor: (id?: string) => ({id: id ?? 'default'})},
+    settings: {
+      modelFor: (id?: string) => ({id: id ?? 'default'}),
+      worktreeCopy: ['.env*'],
+    },
     placements: () => ['local'],
     runtime: () => ({}),
     gitQueue: {holds: () => false},
