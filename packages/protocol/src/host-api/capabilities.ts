@@ -27,6 +27,7 @@ const LOCAL_ONLY_INVOKES = [
   'openFile',
   'pagePath',
   'openPage',
+  'savePage',
   'getTabs',
   'openTerminalTab',
   'restartTab',

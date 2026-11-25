@@ -137,6 +137,7 @@ export const invokeChannels = {
   openFile: 'file:open',
   pagePath: 'file:page-path',
   openPage: 'file:open-page',
+  savePage: 'file:save-page',
   readFile: 'file:read',
   saveFile: 'file:save',
   listDir: 'file:list-dir',

@@ -62,7 +62,17 @@ const REPORTER = `(() => {
   // Caught first, so a page that stops the event still passes it on; whether it handled it is known once it's dispatched.
   addEventListener("keydown", (e) => {
     if (e.key === "Escape") setTimeout(() => e.defaultPrevented || post({ type: "escape" }));
+    // Cmd+S (Ctrl+S elsewhere) saves the page, as it would in a browser.
+    const mac = /Mac/.test(navigator.platform);
+    if (e.code === "KeyS" && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      post({ type: "save" });
+    }
   }, true);
+  // A right-click the page doesn't handle itself opens the app's menu for it, where it was clicked.
+  addEventListener("contextmenu", (e) => {
+    setTimeout(() => e.defaultPrevented || post({ type: "contextmenu", x: e.clientX, y: e.clientY }));
+  });
   // The height of what the page holds, not of its frame, so a frame sized to it can shrink as well as grow.
   addEventListener("DOMContentLoaded", () => {
     const body = document.body;

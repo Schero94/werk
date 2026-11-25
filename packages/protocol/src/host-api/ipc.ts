@@ -611,6 +611,18 @@ export const invokes = {
       z.enum(['reveal', 'browser']),
     ]),
   ),
+  /**
+   * Asks where to save a `show_page` page, suggesting its title, and writes it there as one HTML file that works on its
+   * own; null when the user cancels.
+   */
+  savePage: returns<string | null>()(
+    z.tuple([
+      Id,
+      z.string().min(1).max(1000),
+      z.string().min(1).max(4096),
+      z.string().max(500),
+    ]),
+  ),
   /** Reads a file of the open project to show in a tab, as an artifact. */
   readFile: returns<FileArtifact>()(z.tuple([z.string().min(1).max(4096)])),
   /**
