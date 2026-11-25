@@ -355,6 +355,7 @@ export function MainPage(props: Props): ReactNode {
           <StartError
             error={error}
             source={session.errorSource}
+            standalone={Boolean(props.worktreeCard)}
             card={
               props.worktreeCard ??
               (session.errorSource === 'settings' && isAuthError(error) ? (

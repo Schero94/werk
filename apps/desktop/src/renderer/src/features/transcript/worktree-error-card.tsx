@@ -1,84 +1,152 @@
 import type {Worktree} from '@n8n-loop/protocol/host-api/types';
-import {GitForkIcon} from 'lucide-react';
-import {useId, useState} from 'react';
+import {cn} from 'cn';
+import {ArrowRightIcon} from 'lucide-react';
+import {useState} from 'react';
 
+import {TAB_ACTION, TAB_ACTION_PRIMARY} from '@/components/composer-tab';
+import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-import {TranscriptNotice} from './transcript-notice';
-
-const linkClass =
-  'cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
+const plural = (n: number) => `${n} ${n === 1 ? 'thread' : 'threads'}`;
 
 /**
- * A thread whose worktree can't be used, e.g. its folder was deleted outside n8n Loop, with the one way out: remove the
- * worktree, which moves its threads to Local, where they carry on in the project's main checkout.
+ * A worktree that can't be used, e.g. its folder was deleted outside n8n Loop, with the ways out. Both delete the
+ * worktree: its threads move to Local, where they carry on in the project's main checkout, or are archived. With no
+ * threads there, deleting it is all there is to do.
+ *
+ * `page` fills a new thread's page, under the mascot; `banner` sits above an open thread's composer.
  */
 export function WorktreeErrorCard({
   projectId,
   worktree,
   threads,
+  layout = 'banner',
 }: {
   projectId: string;
   worktree: Worktree;
-  /** How many threads work in the worktree, this one included. */
+  /** How many threads work in the worktree, the open one included. */
   threads: number;
+  layout?: 'page' | 'banner';
 }) {
-  const id = useId();
-  const [moving, setMoving] = useState(false);
+  const [busy, setBusy] = useState<'local' | 'archive' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [details, setDetails] = useState(false);
   const local = worktree.placement === 'cloud' ? 'Cloud' : 'Local';
   const missing = /not found/i.test(worktree.problem ?? '');
-  const others = threads - 1;
+  const repo = worktree.repos.find(r => r.branch) ?? worktree.repos[0];
 
-  const move = () => {
-    if (moving) return;
-    setMoving(true);
+  const remove = (to: 'local' | 'archive') => {
+    if (busy) return;
+    setBusy(to);
     setError(null);
     void host
-      .removeWorktree(projectId, worktree.id, {threads: 'local', force: false})
+      .removeWorktree(projectId, worktree.id, {threads: to, force: false})
       .catch((err: unknown) => {
         setError(ipcErrorMessage(err));
-        setMoving(false);
+        setBusy(null);
       });
   };
 
-  return (
-    <TranscriptNotice
-      status="error"
-      wide
-      icon={<GitForkIcon />}
-      title={missing ? 'Worktree folder deleted' : 'Worktree unavailable'}
-      action={{label: moving ? 'Moving…' : `Move to ${local}`, onClick: move}}
-    >
-      <div className="flex flex-col gap-2" aria-busy={moving}>
-        <p className={error ? 'text-error-ink' : undefined}>
-          {error ??
-            `${missing ? `The folder of ${worktree.name} was deleted` : `${worktree.name} can’t be used`}, so this thread has nowhere to work. Move ${others > 0 ? `it and ${others} other ${others === 1 ? 'thread' : 'threads'}` : 'it'} to ${local} to carry on in the project’s main checkout.`}
-        </p>
-        <pre
-          id={`${id}-details`}
-          hidden={!details}
-          className="font-mono type-caption break-words whitespace-pre-wrap text-muted-ink"
+  const title = missing
+    ? `The ${worktree.name} worktree is gone`
+    : `${worktree.name} can’t be used`;
+
+  const why = missing
+    ? 'It was deleted outside n8n Loop'
+    : (worktree.problem ?? 'Its checkout can’t be opened');
+
+  const actions = (
+    <>
+      {threads > 0 && (
+        <Button
+          variant="ghost"
+          disabled={busy !== null}
+          onClick={() => remove('archive')}
+          className="text-muted-ink"
         >
-          {[
-            worktree.problem,
-            ...worktree.repos.map(r => r.branch && `Branch ${r.branch}`),
-          ]
-            .filter(Boolean)
-            .join('\n')}
-        </pre>
-        <button
-          type="button"
-          aria-expanded={details}
-          aria-controls={`${id}-details`}
-          onClick={() => setDetails(d => !d)}
-          className={`self-start ${linkClass}`}
-        >
-          {details ? 'Hide details' : 'Show details'}
-        </button>
+          {busy === 'archive'
+            ? 'Archiving…'
+            : threads === 1
+              ? 'Archive thread'
+              : `Archive ${plural(threads)}`}
+        </Button>
+      )}
+      <Button disabled={busy !== null} onClick={() => remove('local')}>
+        {threads === 0
+          ? busy
+            ? 'Deleting…'
+            : 'Delete worktree'
+          : busy === 'local'
+            ? 'Moving…'
+            : `Move to ${local}`}
+        {threads > 0 && busy === null && <ArrowRightIcon />}
+      </Button>
+    </>
+  );
+
+  if (layout === 'page')
+    return (
+      <div
+        role="alert"
+        aria-busy={busy !== null}
+        className="flex w-full flex-col items-center gap-5"
+      >
+        <div className="flex max-w-[440px] flex-col gap-1.5">
+          <h1 className="text-[20px] leading-tight font-normal text-ink">
+            {title}
+          </h1>
+          <p className="type-small text-pretty text-muted-ink">
+            {why}, so nothing can run here.{' '}
+            {threads === 0
+              ? `Delete the worktree to start new threads in ${local}.`
+              : `Move its ${plural(threads)} to ${local} to carry on in the project’s main checkout.`}
+          </p>
+        </div>
+        {error && <p className="type-small text-error-ink">{error}</p>}
+        <div className="flex items-center gap-2">{actions}</div>
       </div>
-    </TranscriptNotice>
+    );
+
+  // One line, like the bars above the composer: what happened, then the two ways out as the bars' small buttons.
+  return (
+    <div
+      role="alert"
+      aria-busy={busy !== null}
+      className="flex items-center gap-1.5 rounded-[16px] border border-hairline bg-surface py-1.5 pr-2 pl-4 type-caption"
+    >
+      <span
+        title={repo?.path}
+        className={cn(
+          'min-w-0 flex-1 truncate',
+          error ? 'text-error-ink' : 'text-ink',
+        )}
+      >
+        {error ?? (
+          <>
+            {title}
+            <span className="text-muted-ink">
+              {' '}
+              · {missing ? 'deleted outside n8n Loop' : why}
+            </span>
+          </>
+        )}
+      </span>
+      <button
+        type="button"
+        disabled={busy !== null}
+        onClick={() => remove('archive')}
+        className={TAB_ACTION}
+      >
+        {busy === 'archive' ? 'Archiving…' : 'Archive'}
+      </button>
+      <button
+        type="button"
+        disabled={busy !== null}
+        onClick={() => remove('local')}
+        className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
+      >
+        {busy === 'local' ? 'Moving…' : `Move to ${local}`}
+      </button>
+    </div>
   );
 }

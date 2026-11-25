@@ -1210,6 +1210,7 @@ export function App() {
     <WorktreeErrorCard
       projectId={project.id}
       worktree={brokenWorktree}
+      layout={thread ? 'banner' : 'page'}
       threads={
         workspace.threads.filter(
           t => t.worktreeId === brokenWorktree.id && t.archivedAt === null,

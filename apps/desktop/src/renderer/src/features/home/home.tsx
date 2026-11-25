@@ -173,12 +173,15 @@ export function StartError({
   error,
   source,
   card,
+  standalone,
   onOpenSettings,
   onEditProject,
 }: {
   error: string;
   /** Replaces the plain alert, e.g. the API key card that fixes the error in place. */
   card?: ReactNode;
+  /** The card says it all and has the only way out, e.g. deleting a broken worktree: no heading, no settings or project button. */
+  standalone?: boolean;
   source: 'project' | 'settings' | 'cloud' | null;
   onOpenSettings: () => void;
   onEditProject: () => void;
@@ -188,14 +191,20 @@ export function StartError({
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col items-center justify-center gap-5 px-6 py-10 text-center">
       <PixelDither />
       <Mascot size={88} expression="worried" />
-      <div className="flex max-w-[440px] flex-col gap-1.5">
-        <h1 className="text-[20px] leading-tight font-normal text-ink">
-          Almost ready to build
-        </h1>
-        {!card && <p className="type-small text-muted-ink">{error}</p>}
-      </div>
-      {card && <div className="w-full max-w-[560px] text-left">{card}</div>}
-      {source === 'project' ? (
+      {standalone ? (
+        card
+      ) : (
+        <>
+          <div className="flex max-w-[440px] flex-col gap-1.5">
+            <h1 className="text-[20px] leading-tight font-normal text-ink">
+              Almost ready to build
+            </h1>
+            {!card && <p className="type-small text-muted-ink">{error}</p>}
+          </div>
+          {card && <div className="w-full max-w-[560px] text-left">{card}</div>}
+        </>
+      )}
+      {standalone ? null : source === 'project' ? (
         <Button
           onClick={onEditProject}
           className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
