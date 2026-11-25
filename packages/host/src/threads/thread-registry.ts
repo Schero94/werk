@@ -210,6 +210,14 @@ export class ThreadRegistry {
     return edits;
   }
 
+  /** Changes whenever `peekEvents(id)` can return different events, including during a running turn. */
+  eventsVersion(id: string): string {
+    const running = this.runningEvents(id);
+    const persisted = this.deps.store.eventsVersion(id);
+
+    return running ? `${persisted}:running:${running.length}` : persisted;
+  }
+
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
   runningEvents(id: string): readonly CoreEvent[] | null {
     const t = this.live.get(id);

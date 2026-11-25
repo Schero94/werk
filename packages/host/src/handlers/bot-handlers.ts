@@ -28,13 +28,13 @@ export function botHandlers(
     runBotRoutine: (botId, routineId) => ctx.bots.runRoutine(botId, routineId),
     draftBot: need => draftBot(ctx, need),
     botActivity: id => {
-      const bot = ctx.bots.view().bots.find(b => b.id === id);
+      const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
       return botActivity(ctx.threads.peekEvents(bot.threadId));
     },
     botPace: id => {
-      const bot = ctx.bots.view().bots.find(b => b.id === id);
+      const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
       return botPace(ctx.threads.peekEvents(bot.threadId));
