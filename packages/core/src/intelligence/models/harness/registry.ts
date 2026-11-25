@@ -5,7 +5,14 @@ import {
   type ModelHarnessLayer,
   matches,
 } from './harness.ts';
-import {anthropic, base, openai, openaiCompatible} from './layers.ts';
+import {
+  anthropic,
+  base,
+  google,
+  googleVertex,
+  openai,
+  openaiCompatible,
+} from './layers.ts';
 
 /**
  * Every layer, broadest first: the base, then adapters, then provider and model families, then single models.
@@ -16,6 +23,8 @@ const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
   base,
   anthropic,
   openai,
+  google,
+  googleVertex,
   openaiCompatible,
 ];
 

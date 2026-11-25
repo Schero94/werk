@@ -59,7 +59,7 @@ test('the default small models leave memory room to write and think', () => {
       ),
     );
 
-  assert.deepEqual(limits('anthropic', 'claude-opus-4-5'), {
+  assert.deepEqual(limits('anthropic', 'claude-opus-4-6'), {
     maxOutput: 128_000,
     thinkingTokens: 10_000,
   });
@@ -67,6 +67,11 @@ test('the default small models leave memory room to write and think', () => {
   assert.deepEqual(limits('openai', 'gpt-5.5'), {
     maxOutput: 128_000,
     thinkingTokens: 0,
+  });
+
+  assert.deepEqual(limits('google', 'gemini-4-hydrogen'), {
+    maxOutput: 65_536,
+    thinkingTokens: 10_000,
   });
 });
 
@@ -125,8 +130,8 @@ test('generates a title from the first message', async () => {
 });
 
 test('minimal reasoning picks the level that thinks least', () => {
-  const nano = configFromCatalog(catalog, 'openai', 'gpt-5-nano')!;
-  assert.equal(minimalReasoning(nano).effort, 'minimal');
+  const flash = configFromCatalog(catalog, 'google', 'gemini-3.6-flash')!;
+  assert.equal(minimalReasoning(flash).effort, 'minimal');
   // Without a budget the model doesn't think at all.
   const haiku = configFromCatalog(catalog, 'anthropic', 'claude-haiku-4-5')!;
   assert.equal(minimalReasoning(haiku).reasoning, null);

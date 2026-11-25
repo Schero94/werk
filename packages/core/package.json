@@ -12,16 +12,18 @@
     "memory:eval": "node --import tsx scripts/memory-classify-eval.ts"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.67",
-    "@ai-sdk/openai": "^4.0.79",
-    "@ai-sdk/openai-compatible": "^3.0.61",
+    "@ai-sdk/anthropic": "^4.0.108",
+    "@ai-sdk/google": "^4.0.126",
+    "@ai-sdk/google-vertex": "^5.0.146",
+    "@ai-sdk/openai": "^4.0.123",
+    "@ai-sdk/openai-compatible": "^3.0.94",
     "@n8n-loop/protocol": "workspace:*",
-    "ai": "^7.0.120",
+    "ai": "^7.0.181",
     "minisearch": "^7.2.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@ai-sdk/provider": "^4.0.19",
+    "@ai-sdk/provider": "^4.0.39",
     "@n8n-loop/config": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*"
   }

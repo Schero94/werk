@@ -29,6 +29,6 @@
   },
   "devDependencies": {
     "@n8n-loop/config": "workspace:*",
-    "ai": "^7.0.127"
+    "ai": "^7.0.181"
   }
 }

@@ -53,6 +53,9 @@ export interface ModelKeys {
   model?: string;
   /** Endpoint from the model's credential; overrides the model's own base URL. */
   baseURL?: string;
+  /** Google Cloud project and region for Vertex AI Application Default Credentials. */
+  project?: string;
+  location?: string;
 }
 
 export interface ResolvedModel {
@@ -69,15 +72,48 @@ export type KeySource = 'model' | 'provider' | 'env' | 'missing';
 
 /** Finds the key for a model: its own override, then its provider's, then the environment. */
 export function findApiKey(
-  config: Pick<ModelConfig, 'providerId' | 'envKey'>,
+  config: Pick<ModelConfig, 'providerId' | 'envKey'> & {adapter?: AdapterId},
   keys: ModelKeys = {},
   env: NodeJS.ProcessEnv = process.env,
-): {key: string; source: Exclude<KeySource, 'missing'>} | undefined {
+):
+  | {key: string; source: Exclude<KeySource, 'missing'>}
+  | {
+      key?: undefined;
+      project: string;
+      location: string;
+      source: 'model' | 'env';
+    }
+  | undefined {
   if (keys.model) return {key: keys.model, source: 'model'};
+
+  if (config.adapter === 'google-vertex' && keys.project && keys.location) {
+    return {project: keys.project, location: keys.location, source: 'model'};
+  }
+
   const provider = keys.providers?.[config.providerId];
   if (provider) return {key: provider, source: 'provider'};
+
+  if (config.adapter === 'google-vertex') {
+    const vertexKey = env.GOOGLE_VERTEX_API_KEY;
+    if (vertexKey) return {key: vertexKey, source: 'env'};
+    const project = env.GOOGLE_VERTEX_PROJECT;
+    const location = env.GOOGLE_VERTEX_LOCATION;
+    if (project && location) return {project, location, source: 'env'};
+
+    return undefined;
+  }
+
   const fromEnv = config.envKey ? env[config.envKey] : undefined;
   if (fromEnv) return {key: fromEnv, source: 'env'};
+
+  if (config.adapter === 'google') {
+    const fallback =
+      env.GOOGLE_GENERATIVE_AI_API_KEY ??
+      env.GEMINI_API_KEY ??
+      env.GOOGLE_API_KEY;
+
+    if (fallback) return {key: fallback, source: 'env'};
+  }
 
   return undefined;
 }
@@ -196,16 +232,19 @@ export function modelInputs(
 export const DEFAULT_MODELS: Record<string, string> = {
   anthropic: 'claude-sonnet-5-5',
   openai: 'gpt-5.5',
+  google: 'gemini-4-hydrogen',
+  'google-vertex': 'gemini-4-hydrogen',
 };
 
 /**
  * Each provider's cheap, fast model, used when no small model is picked in Settings: it titles threads, writes memory
- * and runs bot checks. Both reason, so they're called at their lowest effort (see `minimalReasoning`): none for Luna,
- * low for Haiku 5.5.
+ * and runs bot checks. All reason, so they're called at their lowest effort (see `minimalReasoning`).
  */
 export const DEFAULT_SMALL_MODELS: Record<string, string> = {
   anthropic: 'claude-haiku-5-5',
   openai: 'gpt-6-luna',
+  google: 'gemini-3.8-flash',
+  'google-vertex': 'gemini-3.8-flash',
 };
 
 /**
@@ -236,7 +275,15 @@ export function modelFromSpec(
     const found = Object.keys(DEFAULT_MODELS).find(
       p =>
         catalog[p] &&
-        findApiKey({providerId: p, envKey: catalog[p]!.env[0]}, keys, env),
+        findApiKey(
+          {
+            providerId: p,
+            envKey: catalog[p]!.env[0],
+            adapter: catalog[p]!.adapter,
+          },
+          keys,
+          env,
+        ),
     );
 
     if (!found)

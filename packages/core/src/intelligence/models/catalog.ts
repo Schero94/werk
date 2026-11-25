@@ -11,13 +11,21 @@ export type {AdapterId};
 const ADAPTER_BY_NPM: Record<string, AdapterId> = {
   '@ai-sdk/anthropic': 'anthropic',
   '@ai-sdk/openai': 'openai',
+  '@ai-sdk/google': 'google',
+  '@ai-sdk/google-vertex': 'google-vertex',
   '@ai-sdk/openai-compatible': 'openai-compatible',
   // OpenRouter's own SDK wraps an OpenAI-compatible API (models.dev lists its endpoint).
   '@openrouter/ai-sdk-provider': 'openai-compatible',
 };
 
 /** Listed first, in this order; the rest follow alphabetically. */
-const PINNED_PROVIDERS = ['anthropic', 'openai', 'openrouter'];
+const PINNED_PROVIDERS = [
+  'anthropic',
+  'openai',
+  'google',
+  'google-vertex',
+  'openrouter',
+];
 
 const pinRank = (id: string) => {
   const i = PINNED_PROVIDERS.indexOf(id);
@@ -182,6 +190,7 @@ function rates(raw: RawRates | undefined) {
       number
     >
   > = {};
+
   if (!raw || typeof raw !== 'object') return out;
   const pairs = [
     ['input', raw.input],
@@ -429,7 +438,7 @@ export interface LoadCatalogOptions {
 const TRIMMED = 'rokura:parsed';
 
 /** Bump when parseCatalog changes what it keeps, so caches parsed the old way are refreshed. */
-const PARSE_VERSION = 3;
+const PARSE_VERSION = 4;
 
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},
