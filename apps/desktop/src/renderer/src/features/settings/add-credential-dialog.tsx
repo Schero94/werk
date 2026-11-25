@@ -32,12 +32,14 @@ import {cn} from '@/lib/utils';
 import {ProviderAvatar} from './provider-avatar';
 
 const CUSTOM = 'custom';
-const PINNED = ['anthropic', 'openai', 'openrouter'];
+const PINNED = ['anthropic', 'openai', 'google', 'google-vertex', 'openrouter'];
 
 const ADAPTERS: {value: AdapterId; label: string}[] = [
   {value: 'openai-compatible', label: 'OpenAI-compatible'},
   {value: 'openai', label: 'OpenAI'},
   {value: 'anthropic', label: 'Anthropic'},
+  {value: 'google', label: 'Google (Gemini API)'},
+  {value: 'google-vertex', label: 'Google Vertex AI'},
 ];
 
 /**
@@ -59,6 +61,9 @@ export function AddCredentialDialog({
   const [name, setName] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [baseURL, setBaseURL] = useState('');
+  const [vertexAuth, setVertexAuth] = useState<'adc' | 'api-key'>('adc');
+  const [project, setProject] = useState('');
+  const [location, setLocation] = useState('global');
   const [error, setError] = useState<string | null>(null);
   const [more, setMore] = useState(false);
 
@@ -69,6 +74,8 @@ export function AddCredentialDialog({
   const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
   const effectiveAdapter = custom ? adapter : (provider?.adapter ?? 'openai');
+  const isVertex = effectiveAdapter === 'google-vertex';
+  const useAdc = isVertex && vertexAuth === 'adc';
   const needsURL = effectiveAdapter === 'openai-compatible';
   // A known provider only needs its key; name and endpoint are tucked away.
   const showMore = custom || more;
@@ -100,9 +107,11 @@ export function AddCredentialDialog({
   };
 
   const valid =
-    apiKey.trim() &&
-    (!custom || !needsURL || baseURL.trim()) &&
-    (custom || provider);
+    (useAdc
+      ? Boolean(project.trim() && location.trim())
+      : Boolean(apiKey.trim())) &&
+    (!custom || !needsURL || Boolean(baseURL.trim())) &&
+    Boolean(custom || provider);
 
   const submit = async () => {
     if (!valid) return;
@@ -113,7 +122,9 @@ export function AddCredentialDialog({
         providerId,
         adapter: custom ? adapter : undefined,
         baseURL: baseURL || undefined,
-        apiKey,
+        ...(useAdc
+          ? {project: project.trim(), location: location.trim()}
+          : {apiKey}),
       });
 
       onClose();
@@ -207,47 +218,121 @@ export function AddCredentialDialog({
               </Select>
             </Field>
           )}
-          <Field>
-            <div className="flex items-center gap-1.5">
-              <FieldLabel
-                htmlFor="credential-key"
-                className="type-small font-medium text-ink"
-              >
-                API key
+          {isVertex && (
+            <Field>
+              <FieldLabel htmlFor="credential-vertex-auth">
+                Authentication
               </FieldLabel>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span
-                      className="text-muted-ink transition-colors hover:text-ink"
-                      aria-label="How your key is stored"
-                    />
-                  }
+              <Select
+                value={vertexAuth}
+                onValueChange={value =>
+                  value && setVertexAuth(value as 'adc' | 'api-key')
+                }
+                items={[
+                  {
+                    value: 'adc',
+                    label: 'Application Default Credentials (gcloud)',
+                  },
+                  {value: 'api-key', label: 'Express Mode API key'},
+                ]}
+              >
+                <SelectTrigger id="credential-vertex-auth" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="adc">
+                    Application Default Credentials (gcloud)
+                  </SelectItem>
+                  <SelectItem value="api-key">Express Mode API key</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {useAdc ? (
+            <>
+              <Field>
+                <FieldLabel htmlFor="credential-project">
+                  Google Cloud project ID
+                </FieldLabel>
+                <Input
+                  id="credential-project"
+                  className="h-8 font-mono type-small"
+                  placeholder="my-gcp-project"
+                  value={project}
+                  onChange={e => setProject(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="credential-location">Location</FieldLabel>
+                <Input
+                  id="credential-location"
+                  className="h-8 font-mono type-small"
+                  placeholder="global or us-central1"
+                  value={location}
+                  onChange={e => setLocation(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="type-caption text-muted-ink">
+                  Uses your local{' '}
+                  <code className="font-mono">
+                    gcloud auth application-default login
+                  </code>{' '}
+                  session or{' '}
+                  <code className="font-mono">
+                    GOOGLE_APPLICATION_CREDENTIALS
+                  </code>
+                  .
+                </p>
+              </Field>
+            </>
+          ) : (
+            <Field>
+              <div className="flex items-center gap-1.5">
+                <FieldLabel
+                  htmlFor="credential-key"
+                  className="type-small font-medium text-ink"
                 >
-                  <ShieldCheckIcon className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipContent
-                  side="right"
-                  className="max-w-64 leading-relaxed"
-                >
-                  <span>
-                    Encrypted with your OS keychain; never leaves this computer.
-                  </span>
-                </TooltipContent>
-              </Tooltip>
-            </div>
-            <Input
-              id="credential-key"
-              type="password"
-              className="h-8 font-mono type-small"
-              placeholder="Paste your key"
-              value={apiKey}
-              onChange={e => setApiKey(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
-            />
-          </Field>
+                  {isVertex ? 'Express Mode API key' : 'API key'}
+                </FieldLabel>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className="text-muted-ink transition-colors hover:text-ink"
+                        aria-label="How your key is stored"
+                      />
+                    }
+                  >
+                    <ShieldCheckIcon className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="right"
+                    className="max-w-64 leading-relaxed"
+                  >
+                    <span>
+                      Encrypted with your OS keychain; never leaves this
+                      computer.
+                    </span>
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+              <Input
+                id="credential-key"
+                type="password"
+                className="h-8 font-mono type-small"
+                placeholder="Paste your key"
+                value={apiKey}
+                onChange={e => setApiKey(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+              />
+            </Field>
+          )}
           {!custom && (
             <button
               type="button"
