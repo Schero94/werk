@@ -9,6 +9,7 @@ import type {
   NetworkAccess,
   SettingsView,
   StepUsage,
+  TurnStatus,
   UsageFeature,
 } from '../index.ts';
 
@@ -225,6 +226,8 @@ export interface ThreadSummary {
   unread: boolean;
   /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
   interrupted: boolean;
+  /** How the most recent turn ended, when it ended in this host run; used to pick the finish chime. */
+  lastTurnStatus?: TurnStatus;
   /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */
   imported?: ImportedFrom;
   /**
