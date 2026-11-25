@@ -117,6 +117,29 @@ export function fileView(
   return dot < 0 ? undefined : VIEWED_FILES[name.slice(dot).toLowerCase()];
 }
 
+const BROWSER_IMAGES: ReadonlySet<string> = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.svg',
+  '.avif',
+  '.ico',
+  '.bmp',
+]);
+
+/** Whether a browser renders a file of this name itself (HTML, PDF, images, SVG, video, audio), rather than plain code. */
+export function canOpenInBrowser(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return false;
+  const ext = name.slice(dot).toLowerCase();
+  if (BROWSER_IMAGES.has(ext)) return true;
+  const view = VIEWED_FILES[ext];
+
+  return view !== undefined && view.kind !== 'text';
+}
+
 /** An attached file the app shows itself (see fileView): HTML sandboxed with no network, like a preview. */
 export const attachmentUrl = (threadId: string, id: string): string =>
   `${PREVIEW_SCHEME}://${threadId.toLowerCase()}.${ATTACHMENT_KEY}/${encodeURIComponent(id)}`;

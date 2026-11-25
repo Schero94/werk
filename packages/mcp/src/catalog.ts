@@ -139,6 +139,18 @@ export const CURATED: readonly Curated[] = [
     ...oauth,
   },
   {
+    id: 'qontext',
+    server: 'qontext',
+    name: 'Qontext',
+    description:
+      'Search, read and write files in your Qontext context repository.',
+    homepage: 'https://docs.qontext.ai/interfaces/MCP',
+    site: 'qontext.ai',
+    tags: ['context', 'knowledge', 'docs', 'files'],
+    config: {url: 'https://api.qontext.ai/mcp'},
+    ...oauth,
+  },
+  {
     id: 'sentry',
     server: 'sentry',
     name: 'Sentry',

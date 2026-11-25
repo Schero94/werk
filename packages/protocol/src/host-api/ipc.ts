@@ -636,13 +636,31 @@ export const invokes = {
     z.tuple([z.string().min(1).max(4096)]),
   ),
   /**
+   * The full path on this computer of a file in the open local project (even before a new file is first saved), or
+   * null when it isn't in the project.
+   */
+  filePath: returns<string | null>()(z.tuple([z.string().min(1).max(4096)])),
+  /**
    * Opens a file of the open project: shown in Finder, in the default browser, or in its default app. `reveal` also
-   * takes one of the project's own folders.
+   * takes one of the project's own folders, or falls back to the nearest existing parent folder of an unsaved new file.
    */
   openFile: returns()(
     z.tuple([
       z.string().min(1).max(4096),
       z.enum(['reveal', 'browser', 'default']),
+    ]),
+  ),
+  /** The full path on this computer of a saved `show_page` HTML file, or null when it isn't on disk. */
+  pagePath: returns<string | null>()(
+    z.tuple([Id, z.string().min(1).max(1000), z.string().min(1).max(4096)]),
+  ),
+  /** Opens a saved `show_page` HTML file in the file manager (`reveal`) or in the default browser (`browser`). */
+  openPage: returns()(
+    z.tuple([
+      Id,
+      z.string().min(1).max(1000),
+      z.string().min(1).max(4096),
+      z.enum(['reveal', 'browser']),
     ]),
   ),
   /** Reads a file of the open project to show in a tab, as an artifact. */

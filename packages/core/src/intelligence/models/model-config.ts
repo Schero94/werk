@@ -199,6 +199,16 @@ export const DEFAULT_MODELS: Record<string, string> = {
 };
 
 /**
+ * Each provider's cheap, fast model, used when no small model is picked in Settings: it titles threads, writes memory
+ * and runs bot checks. Both reason, so they're called at their lowest effort (see `minimalReasoning`): none for Luna,
+ * low for Haiku 5.5.
+ */
+export const DEFAULT_SMALL_MODELS: Record<string, string> = {
+  anthropic: 'claude-haiku-5-5',
+  openai: 'gpt-6-luna',
+};
+
+/**
  * Turns "anthropic", "openai/gpt-5.5" or "anthropic:claude-sonnet-5-5" into a config.
  * With no spec, picks the first preset provider whose key is in the environment.
  * A model the catalog doesn't list is still tried with default limits, since new models appear constantly.

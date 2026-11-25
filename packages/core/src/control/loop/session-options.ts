@@ -24,6 +24,7 @@ import type {AskApproval} from '../policy/approval-flow.ts';
 import type {Permissions} from '../policy/permission-rules.ts';
 import type {MemoryOptions} from './memory-scheduler.ts';
 import type {Middleware} from './middleware.ts';
+import type {ReadLoopOptions} from './read-loop-guard.ts';
 import type {Checkpoint} from './types.ts';
 
 export interface SessionOptions {
@@ -46,6 +47,12 @@ export interface SessionOptions {
   policy?: ApprovalPolicy;
   /** Maximum model calls per user turn. */
   maxSteps?: number;
+  /**
+   * Circuit breaker for turns stuck in a read-only loop, above all re-reading lines already read: it nudges the model,
+   * then ends the turn as `step-limit` so the user can continue or steer it. On with default thresholds; pass `false`
+   * to disable or an object to override thresholds. Always off for subagents.
+   */
+  readLoopGuard?: boolean | ReadLoopOptions;
   /**
    * The most images and PDFs one request sends; older ones are swapped for a note naming where they came from. 50 by
    * default, and lowered to what the model's provider allows. Subagents get the same.

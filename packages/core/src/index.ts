@@ -42,6 +42,7 @@ export {
   configFromCatalog,
   configFromCustom,
   DEFAULT_MODELS,
+  DEFAULT_SMALL_MODELS,
   effectiveContextWindow,
   findApiKey,
   type ModelConfig,

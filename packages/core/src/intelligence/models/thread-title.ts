@@ -5,16 +5,11 @@ import {withTimeout} from '../../shared/signal.ts';
 import type {Catalog} from './catalog.ts';
 import {
   configFromCatalog,
+  DEFAULT_SMALL_MODELS,
   type ModelConfig,
   type ProviderOptions,
 } from './model-config.ts';
 import {withUsage} from './usage/meter.ts';
-
-/** The cheap, fast model each provider titles threads with. */
-const TITLE_MODELS: Record<string, string> = {
-  anthropic: 'claude-haiku-4-5',
-  openai: 'gpt-5.4-nano',
-};
 
 const MAX_TITLE_LENGTH = 60;
 
@@ -27,7 +22,9 @@ export function titleModelConfig(
   config: ModelConfig,
 ): ModelConfig {
   const smallId =
-    config.source === 'catalog' ? TITLE_MODELS[config.providerId] : undefined;
+    config.source === 'catalog'
+      ? DEFAULT_SMALL_MODELS[config.providerId]
+      : undefined;
 
   const small = smallId
     ? configFromCatalog(catalog, config.providerId, smallId)

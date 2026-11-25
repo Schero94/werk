@@ -57,7 +57,7 @@ export function composeUsage(
     ctx.storage,
   );
 
-  setUsageMeter(ledger.meter(livePrice(ctx.catalog, ctx.settings)));
+  setUsageMeter(ledger.meter(livePrice(() => ctx.catalog, ctx.settings)));
   ledger.onSpend(spend => ctx.events.push('threadSpendChanged', spend));
 
   return ledger;
@@ -69,10 +69,10 @@ export function composeUsage(
  * with.
  */
 export function livePrice(
-  catalog: Catalog,
+  catalog: () => Catalog,
   settings: Pick<SettingsStore, 'model'>,
 ): UsageMeter['priceOf'] {
-  return config => modelPrice(catalog, settings.model(config.id) ?? config);
+  return config => modelPrice(catalog(), settings.model(config.id) ?? config);
 }
 
 /**

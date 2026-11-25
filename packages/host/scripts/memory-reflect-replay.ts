@@ -6,7 +6,8 @@
  *   node --import tsx scripts/memory-reflect-replay.ts <thread.json> <credentialId> [provider/model]
  *
  * The model is built as the app builds its memory model: its entry in the app's cached catalog, at its lowest effort,
- * with the output limit and thinking room `memoryLimits` gives it. A model id without a provider is Anthropic's.
+ * with the output limit and thinking room `memoryLimits` gives it. Without one, Anthropic's default small model; a model
+ * id without a provider is Anthropic's.
  *
  * REFLECT_ABOVE=<tokens> lowers the point the Reflector runs at, to make it run on a log just under the app's.
  * OUT=<dir> writes the log before and after to <dir>/before.md and <dir>/after.md, to compare what was kept.
@@ -18,6 +19,7 @@ import path from 'node:path';
 
 import {
   configFromCatalog,
+  DEFAULT_SMALL_MODELS,
   latestObservation,
   memoryLimits,
   minimalReasoning,
@@ -28,8 +30,11 @@ import {wrapLanguageModel, type ModelMessage} from 'ai';
 
 import {unpackHistory} from '../src/stores/thread-packing.ts';
 
-const [threadFile, credentialId, wanted = 'claude-haiku-5-5'] =
-  process.argv.slice(2);
+const [
+  threadFile,
+  credentialId,
+  wanted = `anthropic/${DEFAULT_SMALL_MODELS.anthropic}`,
+] = process.argv.slice(2);
 
 if (!threadFile || !credentialId)
   throw new Error('usage: <thread.json> <credentialId> [provider/model]');

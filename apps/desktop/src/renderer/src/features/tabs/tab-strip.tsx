@@ -2,14 +2,36 @@ import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
 } from '@n8n-loop/protocol/host-api/artifacts';
-import {MessageSquareIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useRef, useState} from 'react';
+import {canOpenInBrowser} from '@n8n-loop/protocol/host-api/preview';
+import {CopyIcon, GlobeIcon, MessageSquareIcon} from 'lucide-react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
-import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {revealLabel} from '@/components/file-paths';
+import {FolderIcon, PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
 import {ArtifactIcon} from '@/features/artifacts';
+import {host, local as localApi} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {RenameField} from './tab-path';
+
+/** Where a tab's file or saved `show_page` HTML sits on this computer, for its right-click menu. */
+export type StripMenuTarget =
+  | {kind: 'file'; path: string; unsavedNew?: boolean}
+  | {kind: 'page'; threadId: string; callId: string; file: string};
 
 /** Something the thread has open in a tab: an artifact, file, command, browser page or terminal. */
 export interface StripItem {
@@ -20,6 +42,8 @@ export interface StripItem {
   hint?: string;
   /** A file with unsaved edits: a dot where the close button goes, until the tab is hovered. */
   unsaved?: boolean;
+  /** Right-click file actions on local hosts (Copy full path, Open in browser, Reveal in Finder). */
+  menu?: StripMenuTarget;
 }
 
 /** A page of the conversation that's open (Context, Code Review, …): a tab of its own until it's closed. */
@@ -137,33 +161,34 @@ export function TabStrip({
               />
             </div>
           ) : (
-            <Tab
-              key={i.id}
-              shrinks
-              selected={i === active}
-              title={i.title}
-              hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
-              note={
-                i.unsaved
-                  ? 'Unsaved changes'
-                  : i.kind === 'terminal'
-                    ? 'Terminal'
-                    : ARTIFACT_KIND_LABEL[i.kind]
-              }
-              unsaved={i.unsaved}
-              icon={
-                i.kind === 'terminal' ? (
-                  <TerminalIcon size={14} />
-                ) : (
-                  <ArtifactIcon kind={i.kind} size={14} />
-                )
-              }
-              onSelect={() => onSelect(i.id)}
-              onRename={
-                i.kind === 'terminal' ? () => setRenaming(i.id) : undefined
-              }
-              onClose={() => onClose(i.id)}
-            />
+            <WithTabMenu key={i.id} menu={i.menu}>
+              <Tab
+                shrinks
+                selected={i === active}
+                title={i.title}
+                hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
+                note={
+                  i.unsaved
+                    ? 'Unsaved changes'
+                    : i.kind === 'terminal'
+                      ? 'Terminal'
+                      : ARTIFACT_KIND_LABEL[i.kind]
+                }
+                unsaved={i.unsaved}
+                icon={
+                  i.kind === 'terminal' ? (
+                    <TerminalIcon size={14} />
+                  ) : (
+                    <ArtifactIcon kind={i.kind} size={14} />
+                  )
+                }
+                onSelect={() => onSelect(i.id)}
+                onRename={
+                  i.kind === 'terminal' ? () => setRenaming(i.id) : undefined
+                }
+                onClose={() => onClose(i.id)}
+              />
+            </WithTabMenu>
           ),
         )}
         {pages.map(p => (
@@ -195,6 +220,75 @@ export function TabStrip({
   );
 }
 
+/**
+ * Right-click menu on a file or `show_page` tab header when the host runs on this machine: Copy full path, Open in
+ * browser (when a browser renders the file itself), and Reveal in Finder / Show in Explorer / Show in folder.
+ */
+function WithTabMenu({
+  menu,
+  children,
+}: {
+  menu?: StripMenuTarget;
+  children: ReactElement;
+}) {
+  const local = localApi();
+  if (!menu || !local) return children;
+
+  const browser =
+    menu.kind === 'page' || (!menu.unsavedNew && canOpenInBrowser(menu.path));
+
+  const copyPath = async () => {
+    try {
+      const fullPath =
+        menu.kind === 'file'
+          ? await local.filePath(menu.path)
+          : await local.pagePath(menu.threadId, menu.callId, menu.file);
+
+      if (!fullPath) {
+        notify("Couldn't find the file on disk", 'error');
+
+        return;
+      }
+
+      await navigator.clipboard.writeText(fullPath);
+      notify('Copied path');
+    } catch (err) {
+      notify(`Couldn't copy path: ${ipcErrorMessage(err)}`, 'error');
+    }
+  };
+
+  const open = async (action: 'browser' | 'reveal') => {
+    try {
+      if (menu.kind === 'file') await local.openFile(menu.path, action);
+      else await local.openPage(menu.threadId, menu.callId, menu.file, action);
+    } catch (err) {
+      notify(ipcErrorMessage(err), 'error');
+    }
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={children} />
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => void copyPath()}>
+          <CopyIcon />
+          Copy full path
+        </ContextMenuItem>
+        {browser && (
+          <ContextMenuItem onClick={() => void open('browser')}>
+            <GlobeIcon />
+            Open in browser
+          </ContextMenuItem>
+        )}
+        <ContextMenuItem onClick={() => void open('reveal')}>
+          <FolderIcon />
+          {revealLabel(host.platform)}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 /** One tab: in front it joins the page below it; behind it, the close button shows on hover. */
 function Tab({
   className,
@@ -208,6 +302,7 @@ function Tab({
   onSelect,
   onRename,
   onClose,
+  ...rest
 }: {
   className?: string;
   /** Narrows, like a browser's tabs, before the strip has to scroll. */
@@ -221,7 +316,10 @@ function Tab({
   onSelect: () => void;
   onRename?: () => void;
   onClose?: () => void;
-}) {
+} & Omit<
+  React.ComponentPropsWithoutRef<'div'>,
+  'children' | 'title' | 'onSelect'
+>) {
   // A long title is cut in the middle, keeping its end (a file's extension, a terminal's number).
   const cut = title.length > TAIL * 2;
   const head = cut ? title.slice(0, -TAIL) : title;
@@ -229,6 +327,7 @@ function Tab({
 
   return (
     <div
+      {...rest}
       role="tab"
       tabIndex={0}
       aria-selected={selected}
@@ -239,17 +338,27 @@ function Tab({
       ]
         .filter(Boolean)
         .join('\n')}
-      onClick={onSelect}
-      onDoubleClick={onRename}
+      onClick={e => {
+        rest.onClick?.(e);
+        if (!e.defaultPrevented) onSelect();
+      }}
+      onDoubleClick={e => {
+        rest.onDoubleClick?.(e);
+        onRename?.();
+      }}
       // Middle-click closes, as in a browser.
       onAuxClick={e => {
+        rest.onAuxClick?.(e);
+
         if (e.button === 1 && onClose) {
           e.preventDefault();
           onClose();
         }
       }}
       onKeyDown={e => {
-        if (e.key === 'Enter' || e.key === ' ') {
+        rest.onKeyDown?.(e);
+
+        if (!e.defaultPrevented && (e.key === 'Enter' || e.key === ' ')) {
           e.preventDefault();
           onSelect();
         }
