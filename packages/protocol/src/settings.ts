@@ -45,7 +45,13 @@ export const NETWORK_ACCESS: Record<
 };
 
 /** The AI SDK adapters Rokura can drive a model with. */
-export const AdapterId = z.enum(['anthropic', 'openai', 'openai-compatible']);
+export const AdapterId = z.enum([
+  'anthropic',
+  'openai',
+  'google',
+  'google-vertex',
+  'openai-compatible',
+]);
 export type AdapterId = z.infer<typeof AdapterId>;
 
 const Id = z.string().min(1).max(200);
@@ -120,6 +126,9 @@ export const CredentialSummary = z.object({
   providerName: z.string(),
   adapter: AdapterId,
   baseURL: z.string().optional(),
+  /** Vertex AI with Application Default Credentials: the GCP project and location. */
+  project: z.string().optional(),
+  location: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
@@ -234,7 +243,10 @@ export const CredentialInput = z.strictObject({
   /** Only used when `providerId` is "custom". */
   adapter: AdapterId.optional(),
   baseURL: url.optional(),
-  /** Required to save; absent only in a proposal, whose client asks the user for it. */
+  /** Vertex AI with Application Default Credentials: the GCP project and location (e.g. `global`, `us-central1`). */
+  project: text(200).optional(),
+  location: text(100).optional(),
+  /** Required to save (except Vertex AI with ADC); absent in a proposal whose client asks the user for it. */
   apiKey: apiKey.optional(),
 });
 export type CredentialInput = z.infer<typeof CredentialInput>;
@@ -242,7 +254,9 @@ export type CredentialInput = z.infer<typeof CredentialInput>;
 export const CredentialUpdate = z.strictObject({
   name: text(200).optional(),
   baseURL: url.optional(),
-  /** A non-empty string replaces the key. */
+  project: text(200).optional(),
+  location: text(100).optional(),
+  /** A non-empty string replaces the key; empty string clears it (e.g. switching Vertex AI to ADC). */
   apiKey: apiKey.optional(),
 });
 export type CredentialUpdate = z.infer<typeof CredentialUpdate>;
