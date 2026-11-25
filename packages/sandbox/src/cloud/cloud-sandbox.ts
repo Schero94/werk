@@ -55,6 +55,7 @@ export interface BoxGit {
   size(abs: string): Promise<number | undefined>;
   tempPath(): string;
   writeFile(abs: string, data: string): Promise<void>;
+  copyFile(from: string, to: string): Promise<void>;
   remove(abs: string): Promise<void>;
 }
 
@@ -168,6 +169,15 @@ export class CloudSandbox implements Sandbox {
       tempPath: () => `/tmp/rokura-${randomUUID()}`,
       writeFile: async (abs, data) =>
         provider.writeFile(await box(), abs, data),
+      copyFile: async (from, to) => {
+        const res = await provider.exec(
+          await box(),
+          `mkdir -p ${shq(posix.dirname(to))} && cp -n ${shq(from)} ${shq(to)}`,
+        );
+
+        if (res.exitCode !== 0)
+          throw new Error(`Couldn't copy ${from}: ${res.stderr.trim()}`);
+      },
       remove: async abs => {
         await provider.exec(await box(), `rm -rf ${shq(abs)}`);
       },

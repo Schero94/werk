@@ -151,6 +151,8 @@ export const ProjectInput = z.strictObject({
   warnSharedCommits: z.boolean().optional(),
   /** Keeps the project's threads out of long-term memory. Omitted keeps the current setting. */
   memoryOff: z.boolean().optional(),
+  /** Files git ignores that new worktrees get a copy of; empty copies nothing. Omitted keeps the current setting. */
+  worktreeCopy: z.array(text(200)).max(50).optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
 

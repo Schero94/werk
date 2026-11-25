@@ -200,6 +200,7 @@ export function threadWorktreeHost(
                 m.dirFor(id),
                 proposal.branch,
                 m.g,
+                m.copy,
               )
             : await wt.createWorktrees(
                 roots,
@@ -207,6 +208,7 @@ export function threadWorktreeHost(
                 proposal.branch,
                 proposal.base ?? undefined,
                 m.g,
+                m.copy,
               );
 
           store.addWorktree(proj.id, {id, createdAt: Date.now(), repos});

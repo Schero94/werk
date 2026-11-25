@@ -123,6 +123,9 @@ export type ProjectColor = (typeof PROJECT_COLORS)[number];
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
 export const MAX_PROJECT_IMAGE_CHARS = 200_000;
 
+/** What new worktrees copy from the main checkout when a project hasn't said. */
+export const DEFAULT_WORKTREE_COPY: readonly string[] = ['.env*'];
+
 /** How a project is shown in the sidebar and title bar. */
 export interface ProjectIcon {
   /** An id from the renderer's icon set, or an emoji. */
@@ -203,6 +206,11 @@ export interface Project {
   warnSharedCommits?: boolean;
   /** Its threads neither see long-term memory nor suggest entries for it. On when absent. */
   memoryOff?: boolean;
+  /**
+   * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
+   * checkout. `DEFAULT_WORKTREE_COPY` when absent; empty copies nothing.
+   */
+  worktreeCopy?: string[];
   /** Its Cloud place; null until set up. */
   cloud: ProjectCloud | null;
 }

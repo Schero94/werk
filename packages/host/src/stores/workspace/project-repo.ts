@@ -2,7 +2,11 @@ import {randomUUID} from 'node:crypto';
 
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+import {
+  DEFAULT_WORKTREE_COPY,
+  type Project,
+  type RepoIdentity,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {
   normalizeSources,
@@ -12,6 +16,15 @@ import {
 } from '../../sources';
 import type {StoredCloud, StoredProject} from './types';
 import type {WorkspaceRecords} from './workspace-records';
+
+/** Saves the patterns as typed, minus blanks; the default list saves as nothing, so it follows the default. */
+function copySetting(patterns: string[]): {worktreeCopy?: string[]} {
+  const kept = patterns.map(p => p.trim()).filter(Boolean);
+
+  return kept.join('\n') === DEFAULT_WORKTREE_COPY.join('\n')
+    ? {}
+    : {worktreeCopy: kept};
+}
 
 /** The projects in workspace.json: their sources, worktrees and Cloud. */
 export class ProjectRepo {
@@ -73,6 +86,7 @@ export class ProjectRepo {
       ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
       ...(input.memoryOff && {memoryOff: true}),
+      ...(input.worktreeCopy && copySetting(input.worktreeCopy)),
       createdAt: Date.now(),
     };
 
@@ -98,6 +112,12 @@ export class ProjectRepo {
       delete project.warnSharedCommits;
     if (input.memoryOff) project.memoryOff = true;
     else if (input.memoryOff === false) delete project.memoryOff;
+
+    if (input.worktreeCopy) {
+      delete project.worktreeCopy;
+      Object.assign(project, copySetting(input.worktreeCopy));
+    }
+
     this.file.save();
 
     return changed;

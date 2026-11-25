@@ -1,9 +1,10 @@
 import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
-import type {
-  Project,
-  ProjectIcon,
-  ThreadSummary,
+import {
+  DEFAULT_WORKTREE_COPY,
+  type Project,
+  type ProjectIcon,
+  type ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
@@ -93,6 +94,9 @@ export function ProjectPage({
   );
 
   const [memoryOn, setMemoryOn] = useState(!project?.memoryOff);
+  const [worktreeCopy, setWorktreeCopy] = useState(
+    (project?.worktreeCopy ?? DEFAULT_WORKTREE_COPY).join(', '),
+  );
 
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.sources.map(a => ({
@@ -142,6 +146,13 @@ export function ProjectPage({
         icon,
         warnSharedCommits: warnShared,
         memoryOff: !memoryOn,
+        // Only an existing project shows the field; a new one starts on the default.
+        ...(project && {
+          worktreeCopy: worktreeCopy
+            .split(',')
+            .map(p => p.trim())
+            .filter(Boolean),
+        }),
       };
 
       if (project) await host.updateProject(project.id, input);
@@ -371,6 +382,19 @@ export function ProjectPage({
                       aria-label="Use long-term memory"
                       checked={memoryOn}
                       onCheckedChange={setMemoryOn}
+                    />
+                  </SettingsRow>
+                  <SettingsRow
+                    title="Copy into new worktrees"
+                    description="Files git ignores, like .env, that each new worktree gets a copy of. Separate patterns with commas; leave empty to copy nothing."
+                  >
+                    <Input
+                      aria-label="Copy into new worktrees"
+                      className="h-8 w-64 font-mono text-xs"
+                      value={worktreeCopy}
+                      placeholder="Nothing"
+                      spellCheck={false}
+                      onChange={e => setWorktreeCopy(e.target.value)}
                     />
                   </SettingsRow>
                 </SettingsCard>

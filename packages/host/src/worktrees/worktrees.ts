@@ -50,8 +50,10 @@ export async function createWorktrees(
   branch: string,
   from?: string,
   g: Git = localRepos,
+  /** Patterns of files git ignores to copy in from each main checkout; see `copyIgnored`. */
+  copy: readonly string[] = [],
 ): Promise<WorktreeRepo[]> {
-  return addWorktrees(g, roots, dir, async root => {
+  return addWorktrees(g, roots, dir, copy, async root => {
     const known =
       from &&
       ((await g.branchExists(root, from)) ||
@@ -89,6 +91,7 @@ export async function existingBranchWorktrees(
   dir: string,
   existing: string,
   g: Git = localRepos,
+  copy: readonly string[] = [],
 ): Promise<WorktreeRepo[]> {
   const first = roots[0];
   if (!first)
@@ -107,7 +110,7 @@ export async function existingBranchWorktrees(
     );
   }
 
-  return addWorktrees(g, roots, dir, async root => {
+  return addWorktrees(g, roots, dir, copy, async root => {
     const fallback = async () =>
       (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
 
@@ -167,11 +170,15 @@ interface WorktreePlan {
   base: string | null;
 }
 
-/** Adds a worktree in each repository as `plan` says, in folders under `dir`; a failure takes all of them back down. */
+/**
+ * Adds a worktree in each repository as `plan` says, in folders under `dir`, with the ignored files `copy` names copied
+ * in; a failure takes all of them back down.
+ */
 async function addWorktrees(
   g: Git,
   roots: string[],
   dir: string,
+  copy: readonly string[],
   plan: (root: string) => Promise<WorktreePlan>,
 ): Promise<WorktreeRepo[]> {
   const done: {repo: WorktreeRepo; created: boolean}[] = [];
@@ -184,6 +191,11 @@ async function addWorktrees(
       const p = await plan(root);
       const path = join(dir, uniqueName(name(root), used));
       await g.git(root, p.args(path));
+      // Missing files only make the worktree less ready, so a copy that fails doesn't stop it being made.
+      await copyIgnored(g, root, path, copy).catch(
+        log.ignore(`Copying ignored files into ${path}`),
+      );
+
       // Where it started, so a snapshot or another host can rebuild the worktree from the repository alone.
       const baseCommit = (
         await g.git(path, ['rev-parse', 'HEAD']).catch(() => '')
@@ -217,6 +229,86 @@ async function addWorktrees(
     await g.host.remove(dir);
     throw err;
   }
+}
+
+/**
+ * Copies the files git ignores in the main checkout at `root` that `patterns` match into the new worktree at `path`, e.g.
+ * `.env`, which `git worktree add` leaves behind as it only checks out tracked files. The patterns read like
+ * .gitignore lines: one without a slash matches a name at any depth, `!` takes files back out, and the last match
+ * wins. Ignored folders git reports whole (node_modules/) are never looked inside, so this stays quick. Files already
+ * in the worktree are kept. Returns the files copied, relative to the checkout.
+ */
+export async function copyIgnored(
+  g: Git,
+  root: string,
+  path: string,
+  patterns: readonly string[],
+): Promise<string[]> {
+  const rules = patterns
+    .map(p => p.trim())
+    .filter(p => p && !p.startsWith('#'))
+    .map(p =>
+      p.startsWith('!')
+        ? {take: false, match: pathMatcher(p.slice(1))}
+        : {take: true, match: pathMatcher(p)},
+    );
+
+  if (!rules.some(r => r.take)) return [];
+  const listed = await g.host.gitRaw(root, [
+    'ls-files',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory',
+    '-z',
+  ]);
+
+  const files = listed
+    .split('\0')
+    .filter(f => f && !f.endsWith('/'))
+    .filter(f => rules.reduce((on, r) => (r.match(f) ? r.take : on), false));
+
+  for (const f of files) await g.host.copyFile(join(root, f), join(path, f));
+
+  return files;
+}
+
+/** Whether a path relative to the checkout matches one .gitignore-style pattern, itself or through a folder it's in. */
+function pathMatcher(pattern: string): (rel: string) => boolean {
+  const dirOnly = pattern.endsWith('/');
+  const body = pattern.replace(/\/+$/, '');
+  const anchored = body.includes('/');
+  const re = globRegex(body.replace(/^\//, ''));
+
+  return rel => {
+    const parts = rel.split('/');
+
+    return parts.some((part, i) => {
+      if (dirOnly && i === parts.length - 1) return false;
+
+      return re.test(anchored ? parts.slice(0, i + 1).join('/') : part);
+    });
+  };
+}
+
+function globRegex(glob: string): RegExp {
+  let out = '';
+
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+
+    if (glob.startsWith('**/', i)) {
+      out += '(?:.*/)?';
+      i += 2;
+    } else if (glob.startsWith('**', i)) {
+      out += '.*';
+      i += 1;
+    } else if (c === '*') out += '[^/]*';
+    else if (c === '?') out += '[^/]';
+    else out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+
+  return new RegExp(`^${out}$`);
 }
 
 /**
