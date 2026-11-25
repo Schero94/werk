@@ -346,7 +346,10 @@ th {
   align-items: center;
   margin: 8px 0;
 }
-button {
+/* Zero specificity, and min-height rather than fixed height: pages often use
+   <button class="card"> or taller custom buttons that shouldn't be squashed to
+   24px or have their own alignment/sizing overridden. */
+:where(button) {
   font: inherit;
   font-size: 12px;
   font-weight: var(--w-medium);
@@ -354,14 +357,14 @@ button {
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: 6px;
-  height: 24px;
+  min-height: 24px;
   padding: 0 var(--s2);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-button:hover {
+:where(button):hover {
   background: var(--color-surface-card);
 }
 
