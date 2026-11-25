@@ -400,7 +400,7 @@ test('small and subagent models are picked from enabled ones and reset when remo
   store.addModels(
     [
       {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'},
-      {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5-mini'},
+      {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.4-mini'},
     ],
     catalog,
   );
@@ -409,11 +409,11 @@ test('small and subagent models are picked from enabled ones and reset when remo
   assert.equal(store.toPublic(catalog).subagentModelId, null);
 
   store.update({
-    smallModelId: 'openai/gpt-5-mini',
+    smallModelId: 'openai/gpt-5.4-mini',
     subagentModelId: 'openai/gpt-5.5',
   });
 
-  assert.equal(store.smallModel?.id, 'openai/gpt-5-mini');
+  assert.equal(store.smallModel?.id, 'openai/gpt-5.4-mini');
   assert.equal(store.toPublic(catalog).subagentModelId, 'openai/gpt-5.5');
   assert.throws(() => store.update({smallModelId: 'openai/nope'}), /not found/);
 
@@ -421,10 +421,10 @@ test('small and subagent models are picked from enabled ones and reset when remo
   assert.equal(store.subagentModel, undefined);
 
   assert.equal(store.toPublic(catalog).observerModelId, null);
-  store.update({observerModelId: 'openai/gpt-5-mini'});
-  assert.equal(store.observerModel?.id, 'openai/gpt-5-mini');
+  store.update({observerModelId: 'openai/gpt-5.4-mini'});
+  assert.equal(store.observerModel?.id, 'openai/gpt-5.4-mini');
 
-  store.removeModel('openai/gpt-5-mini');
+  store.removeModel('openai/gpt-5.4-mini');
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).observerModelId, null);
 });
@@ -628,4 +628,69 @@ test('saves replace both files whole and keep them private', async () => {
 
   assert.equal(JSON.parse(readFileSync(ownFile, 'utf8')).policy, 'ask');
   rmSync(own, {recursive: true, force: true});
+});
+
+test('Vertex AI credentials support ADC (project + location) and Express Mode (API key)', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 3,
+      policy: 'ask',
+      credentials: [],
+      models: [],
+      defaultModelId: null,
+    }),
+  );
+
+  const store = new SettingsStore(env);
+  const adcId = store.addCredential(
+    {
+      name: 'GCP Training',
+      providerId: 'google-vertex',
+      project: 'n8n-model-training',
+      location: 'global',
+    },
+    providers,
+  );
+
+  const pub = store.toPublic(catalog);
+  const adcCred = pub.credentials.find(c => c.id === adcId)!;
+  assert.equal(adcCred.hasKey, false);
+  assert.equal(adcCred.project, 'n8n-model-training');
+  assert.equal(adcCred.location, 'global');
+
+  const [modelId] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'google-vertex',
+        modelId: 'gemini-4-neon',
+        credentialId: adcId,
+      },
+    ],
+    catalog,
+  );
+
+  const conn = store.connection(modelId!)!;
+  assert.equal(conn.keys.project, 'n8n-model-training');
+  assert.equal(conn.keys.location, 'global');
+  assert.equal(conn.keys.model, undefined);
+
+  // Updating location updates the connection.
+  store.updateCredential(adcId, {location: 'us-central1'});
+  assert.equal(store.connection(modelId!)?.keys.location, 'us-central1');
+
+  // Express Mode credential works with an API key and no project/location.
+  const expressId = store.addCredential(
+    {
+      name: 'Vertex Express',
+      providerId: 'google-vertex',
+      apiKey: 'AQ.ExpressKey',
+    },
+    providers,
+  );
+
+  const probe = store.credentialProbe(expressId, catalog);
+  assert.equal(probe?.keys.model, 'AQ.ExpressKey');
 });
