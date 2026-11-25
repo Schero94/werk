@@ -129,7 +129,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       skills,
       mcp,
       askUserTools(),
-      botGuidance(() => ctx.bots.ofThread(threadId)),
+      botGuidance(
+        () => ctx.bots.ofThread(threadId),
+        undefined,
+        id => store.projects.find(p => p.id === id)?.name,
+      ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
         self: () => ctx.bots.ofThread(threadId),
@@ -147,6 +151,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         apps: () => usableApps(ctx),
         knownModel: id => !!settings.model(id),
         rebuild: id => ctx.threads.invalidate(id),
+        // Bots' own places aren't projects a trigger can watch.
+        projects: () =>
+          store.projects
+            .filter(p => !ctx.bots.ofProject(p.id))
+            .map(({id, name}) => ({id, name})),
       }),
       ctx.userEdits.guidance(threadId),
       codeGuideTools({threadDir: store.attachmentsDir(threadId)}),

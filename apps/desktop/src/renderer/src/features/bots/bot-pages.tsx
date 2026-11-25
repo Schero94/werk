@@ -1,6 +1,7 @@
 import type {Bot, BotInput, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
+import {useProjects} from '@/features/settings/use-projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -25,6 +26,9 @@ export function BotPages({
   onOpenBot: (bot: Bot) => void;
 }) {
   const existing = page.id ? view?.bots.find(b => b.id === page.id) : undefined;
+  const botProjects = new Set((view?.bots ?? []).map(b => b.projectId));
+  // Triggers narrow to the user's own projects; bots' conversations never trigger one.
+  const projects = useProjects().filter(p => !botProjects.has(p.id));
 
   if (page.id && !existing) return null;
 
@@ -54,6 +58,7 @@ export function BotPages({
         )
       }
       onRunRoutine={id => existing && runRoutineNow(existing, {id})}
+      projects={projects}
     />
   );
 }

@@ -259,6 +259,13 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('routine'),
     routineId: z.string().max(200),
   }),
+  /** One of a bot's triggers sent it when something happened; nobody typed it. `summary` is what happened, in a line. */
+  z.object({
+    kind: z.literal('trigger'),
+    triggerId: z.string().max(200),
+    event: z.string().max(200),
+    summary: z.string().max(500),
+  }),
   /**
    * Another bot handed it work. `chain` is every bot the request passed through, the sender last, so a bot can't be
    * asked back into a chain it's already in.

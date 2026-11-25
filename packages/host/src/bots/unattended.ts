@@ -60,7 +60,8 @@ export function startedByRoutine(
     }
   }
 
-  if (start?.kind === 'routine') return true;
+  // A trigger fires when something happens, not when someone is watching: as unattended as a routine.
+  if (start?.kind === 'routine' || start?.kind === 'trigger') return true;
   if (start?.kind !== 'bot' && start?.kind !== 'task') return false;
   const fromId = start.fromId;
   const sender = src.bots().find(b => b.id === fromId);

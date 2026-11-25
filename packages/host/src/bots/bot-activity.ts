@@ -64,7 +64,11 @@ export function botActivity(
 
         // Work picked back up from another bot's answer is still for whoever, or whatever, started it.
         if (e.intent?.kind !== 'bot-reply' && e.intent?.kind !== 'task-reply') {
-          by = e.intent?.kind === 'routine' ? 'routine' : 'user';
+          by =
+            e.intent?.kind === 'routine' || e.intent?.kind === 'trigger'
+              ? e.intent.kind
+              : 'user';
+
           from = e.intent?.kind === 'bot' ? e.intent.fromName : undefined;
         }
 

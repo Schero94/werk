@@ -51,6 +51,8 @@ export class WorkspaceStore {
   readonly threadIndex: ThreadIndex;
   readonly selection: SelectionState;
   readonly files: ThreadFiles;
+  /** Told of threads just archived, however that happened (by hand, or with their worktree): bots' triggers wait for it. */
+  onArchived?: (threadIds: readonly string[]) => void;
 
   constructor(
     legacyWorkspace: string | null,
@@ -265,12 +267,23 @@ export class WorkspaceStore {
   }
 
   updateThread(id: string, patch: ThreadPatch): void {
-    this.threadIndex.update(id, patch);
+    this.updateThreads([id], patch);
   }
 
   /** Applies `patch` to each of the threads, saving once. Returns whether any changed. */
   updateThreads(ids: readonly string[], patch: ThreadPatch): boolean {
-    return this.threadIndex.updateMany(ids, patch);
+    const archiving = patch.archivedAt
+      ? ids.filter(id => {
+          const t = this.thread(id);
+
+          return t && !t.archivedAt;
+        })
+      : [];
+
+    const changed = this.threadIndex.updateMany(ids, patch);
+    if (archiving.length) this.onArchived?.(archiving);
+
+    return changed;
   }
 
   /**

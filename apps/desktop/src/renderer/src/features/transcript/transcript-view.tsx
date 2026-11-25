@@ -13,6 +13,7 @@ import {
   GaugeIcon,
   HistoryIcon,
   SquareIcon,
+  ZapIcon,
 } from 'lucide-react';
 import {
   createContext,
@@ -1571,6 +1572,18 @@ function GroupedItemBody({
             <CalendarClockIcon size={13} className="shrink-0" />
             <span className="min-w-0 truncate" title={item.text}>
               Routine · {item.text.split('\n')[0]}
+            </span>
+            <span className="h-px flex-1 border-t border-hairline" />
+          </div>
+        );
+
+      // A trigger sent it, when something happened: the same quiet line, saying what happened rather than its ask.
+      if (item.intent?.kind === 'trigger')
+        return (
+          <div className="my-1 flex items-center gap-2 type-small text-muted-soft">
+            <ZapIcon size={13} className="shrink-0" />
+            <span className="min-w-0 truncate" title={item.text}>
+              Trigger · {item.intent.summary}
             </span>
             <span className="h-px flex-1 border-t border-hairline" />
           </div>

@@ -8,9 +8,8 @@ import {
   type SubagentAccess,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
-import type {AppSettings, Project} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {CornerDownRightIcon, ListEndIcon, OctagonXIcon} from 'lucide-react';
-import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -25,6 +24,7 @@ import {Switch} from '@/components/ui/switch';
 import {host} from '@/lib/host';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
+import {useProjects} from './use-projects';
 
 const MESSAGE_MODES: {
   value: MessageWhileRunning;
@@ -122,18 +122,6 @@ const concurrentOptions = (current: number) =>
 
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
-
-function useProjects(): Project[] {
-  const [projects, setProjects] = useState<Project[]>([]);
-
-  useEffect(() => {
-    void host.getWorkspace().then(w => setProjects(w.projects));
-
-    return host.onWorkspaceChanged(w => setProjects(w.projects));
-  }, []);
-
-  return projects;
-}
 
 export type Save = (update: SettingsUpdate) => Promise<void>;
 

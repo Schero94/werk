@@ -1,5 +1,5 @@
 import type {Bot, BotActivity, BotPace} from '@n8n-loop/protocol/host-api/bots';
-import {BotIcon, CalendarClockIcon} from 'lucide-react';
+import {BotIcon, CalendarClockIcon, ZapIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {FileIcon, TerminalIcon} from '@/components/icons';
@@ -95,6 +95,7 @@ export function BotActivityList({bot}: {bot: Bot}) {
               </span>
               <span className="flex items-center gap-1 truncate text-[12px] text-muted-ink">
                 {e.by === 'routine' && <CalendarClockIcon size={11} />}
+                {e.by === 'trigger' && <ZapIcon size={11} />}
                 {e.to
                   ? `Asked ${e.to}`
                   : e.app

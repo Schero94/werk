@@ -52,16 +52,47 @@ test("a bot's context says what it can't do, so it doesn't promise it", () => {
   // No channel to the user outside the app, short of a connected app's tools.
   assert.match(limits, /Slack, phone or email/);
   assert.match(limits, /connected app/);
-  // Schedules only, every kind listed, and polling as the way to watch.
+  // Every schedule kind listed; triggers on Loop's own events only, and polling as the way to watch a service.
   for (const kind of ['daily', 'weekdays', 'weekly', 'hourly'])
     assert.match(limits, new RegExp(kind));
-  assert.match(limits, /no event or webhook triggers/);
+  assert.match(limits, /a thread finishes, a thread needs you/);
+  assert.match(limits, /no webhook or outside-app triggers/);
   assert.match(limits, /check on a routine/);
   // Told to say so and offer the closest thing.
   assert.match(limits, /say so plainly/);
   assert.match(limits, /closest thing/);
 
   assert.equal(botContext(undefined), '');
+});
+
+test("a bot's context names its triggers' projects and says which gather", () => {
+  const text = botContext(
+    {
+      ...bot,
+      triggers: [
+        {
+          id: 't1',
+          when: {
+            source: 'loop',
+            event: 'thread.created',
+            match: {project: ['p1']},
+          },
+          prompt: 'Log it.',
+          enabled: true,
+          gather: 15,
+          lastFiredAt: null,
+          fired: 0,
+        },
+      ],
+    },
+    id => (id === 'p1' ? 'demo' : undefined),
+  );
+
+  assert.match(
+    text,
+    /- When a thread starts · demo \(gathered for 15 minutes\): Log it\./,
+  );
+  assert.doesNotMatch(text, /p1/);
 });
 
 test('threads that are not a bot conversation are never hurried', async () => {

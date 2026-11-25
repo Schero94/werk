@@ -5,6 +5,7 @@ import {ApprovalPolicy} from '../settings.ts';
 import {Id, ProjectIconInput} from './inputs.ts';
 import {leastUsed} from './project-icons.ts';
 import {Schedule} from './schedule.ts';
+import {type BotTrigger, BotTriggerInput} from './triggers.ts';
 import type {ProjectIcon} from './types.ts';
 
 /**
@@ -177,6 +178,8 @@ export const BotInput = z.object({
    */
   model: z.string().min(1).max(200).optional(),
   routines: z.array(BotRoutineInput).max(20),
+  /** What it does when something happens, e.g. a thread failing. Absent on bots made before triggers: none. */
+  triggers: z.array(BotTriggerInput).max(20).optional(),
   /**
    * It may make other bots when its job calls for one, without the user asking in that message. Without it, it makes
    * one only when the user asks for it, and always on a card.
@@ -192,7 +195,10 @@ export interface BotRoutine extends Omit<BotRoutineInput, 'id'> {
   lastRunAt: number | null;
 }
 
-export interface Bot extends Omit<BotInput, 'icon' | 'face' | 'routines'> {
+export interface Bot extends Omit<
+  BotInput,
+  'icon' | 'face' | 'routines' | 'triggers'
+> {
   id: string;
   /** Its own place: a project on a folder of its own, hidden from the project lists. */
   projectId: string;
@@ -202,6 +208,8 @@ export interface Bot extends Omit<BotInput, 'icon' | 'face' | 'routines'> {
   /** Absent only on a bot made before faces, until the host gives it one. */
   face?: BotFace;
   routines: BotRoutine[];
+  /** Absent on a bot made before triggers, or one without any. */
+  triggers?: BotTrigger[];
   createdAt: number;
   updatedAt: number;
 }
@@ -220,8 +228,8 @@ export interface BotActivity {
   asked?: 'approved' | 'refused';
   /** When the turn it was part of started, in ms since the epoch; absent in old conversations. */
   at?: number;
-  /** What started that turn: the user, or one of its routines. */
-  by: 'user' | 'routine';
+  /** What started that turn: the user, one of its routines, or one of its triggers. */
+  by: 'user' | 'routine' | 'trigger';
   /** For a handoff: the bot it went to. */
   to?: string;
   /** Set when another bot asked for this work: that bot's name. */

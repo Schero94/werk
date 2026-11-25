@@ -127,6 +127,7 @@ export function createHost({
         .filter(t => context.threads.status(t.id) !== 'idle')
         .map(t => t.id);
 
+      context.triggers.stop();
       context.bots.stop();
       context.threads.shutdown();
       // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
