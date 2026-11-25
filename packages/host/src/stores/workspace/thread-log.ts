@@ -15,7 +15,7 @@ import type {JournalEntry} from '../../threads/thread-recovery';
 import {appendLineDurable, readLines, writeFileAtomic} from '../durable-file';
 import {fileVersion} from '../file-version';
 import {packHistory, unpackHistory} from '../thread-packing';
-import type {ThreadData} from './types';
+import type {History, ThreadData} from './types';
 
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
@@ -27,6 +27,10 @@ const LIVE_JOURNAL_MS = 30 * 60_000;
 export interface ThreadLog {
   /** The thread as last saved; empty when it has nothing saved. */
   read(id: string): ThreadData;
+  /** Only the saved events, without reading or unpacking history. */
+  readEvents?(id: string): CoreEvent[];
+  /** Only the saved history, without reading events. */
+  readHistory?(id: string): History;
   /** Saves the whole thread; backends that can keep only what's new do. */
   write(id: string, data: ThreadData): void;
   /** A running turn's steps so far, in order. */

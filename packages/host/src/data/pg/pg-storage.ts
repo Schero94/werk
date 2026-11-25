@@ -4,7 +4,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {packHistory, unpackHistory} from '../../stores/thread-packing';
 import {compactEvents, type ThreadLog} from '../../stores/workspace/thread-log';
-import type {ThreadData} from '../../stores/workspace/types';
+import type {History, ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import type {Batch, DataBackend} from '../backend';
 import type {DocumentStore, EntryLog, Storage} from '../storage';
@@ -274,9 +274,12 @@ interface ThreadMeta {
 /** A thread's conversation as JSON text, as of `version`: what a read parses, without asking the database again. */
 interface CachedText {
   version: number;
-  messages: string;
-  events: string;
+  messages?: string;
+  events?: string;
 }
+
+const textCharsOf = (text: CachedText): number =>
+  (text.messages?.length ?? 0) + (text.events?.length ?? 0);
 
 /** How much conversation text the read cache holds by default, in characters (about bytes: it's mostly ASCII). */
 export const THREAD_TEXT_BUDGET = 48 * 1024 * 1024;
@@ -307,6 +310,8 @@ export class PgThreadLog implements ThreadLog {
   /** Map order is recency order. */
   private readonly texts = new Map<string, CachedText>();
   private textChars = 0;
+  /** Threads whose `thread_journal` is known to be empty, so repeated reads don't scan the journal table. */
+  private readonly emptyJournals = new Set<string>();
 
   constructor(
     private readonly sql: SyncSql,
@@ -314,14 +319,46 @@ export class PgThreadLog implements ThreadLog {
   ) {}
 
   read(id: string): ThreadData {
-    const text = this.cachedText(id) ?? this.readText(id);
-
     return {
-      history: unpackHistory(
-        JSON.parse(text.messages) as ThreadData['history'],
-      ),
-      events: JSON.parse(text.events) as CoreEvent[],
+      history: this.readHistory(id),
+      events: this.readEvents(id),
     };
+  }
+
+  readEvents(id: string): CoreEvent[] {
+    const version = this.meta(id).version;
+    if (version === 0) return [];
+    const cached = this.cachedText(id);
+    if (cached?.events !== undefined)
+      return JSON.parse(cached.events) as CoreEvent[];
+
+    const events = this.bodyRows('thread_events', id);
+    this.keepText(id, {
+      version,
+      ...(cached?.messages !== undefined && {messages: cached.messages}),
+      events,
+    });
+
+    return JSON.parse(events) as CoreEvent[];
+  }
+
+  readHistory(id: string): History {
+    const version = this.meta(id).version;
+    if (version === 0) return [];
+    const cached = this.cachedText(id);
+    if (cached?.messages !== undefined)
+      return unpackHistory(
+        JSON.parse(cached.messages) as ThreadData['history'],
+      );
+
+    const messages = this.bodyRows('thread_messages', id);
+    this.keepText(id, {
+      version,
+      messages,
+      ...(cached?.events !== undefined && {events: cached.events}),
+    });
+
+    return unpackHistory(JSON.parse(messages) as ThreadData['history']);
   }
 
   /** How the read cache stands, for benchmarks and tests. */
@@ -345,26 +382,9 @@ export class PgThreadLog implements ThreadLog {
     return text;
   }
 
-  private readText(id: string): CachedText {
-    const messages = this.rows('thread_messages', id);
-    const events = this.rows('thread_events', id);
-
-    this.kept.set(id, {messages: messages.hashes, events: events.hashes});
-
-    const text = {
-      version: this.meta(id).version,
-      messages: messages.body,
-      events: events.body,
-    };
-
-    this.keepText(id, text);
-
-    return text;
-  }
-
   private keepText(id: string, text: CachedText): void {
     this.dropText(id);
-    const chars = text.messages.length + text.events.length;
+    const chars = textCharsOf(text);
     // Nothing saved yet, or bigger than the whole budget: not worth holding.
     if (text.version === 0 || chars > this.budget) return;
 
@@ -374,7 +394,7 @@ export class PgThreadLog implements ThreadLog {
     for (const [oldest, t] of this.texts) {
       if (this.textChars <= this.budget) break;
       this.texts.delete(oldest);
-      this.textChars -= t.messages.length + t.events.length;
+      this.textChars -= textCharsOf(t);
     }
   }
 
@@ -382,25 +402,25 @@ export class PgThreadLog implements ThreadLog {
     const text = this.texts.get(id);
     if (!text) return;
     this.texts.delete(id);
-    this.textChars -= text.messages.length + text.events.length;
+    this.textChars -= textCharsOf(text);
   }
 
   /**
    * A thread's rows in order, as one JSON array put together by Postgres: parsing one string is about twice as fast as
-   * a row each, which matters for threads of thousands of events. Hashes are base64, so never hold a comma.
+   * a row each, which matters for threads of thousands of events. Hashes aren't fetched on read; writes look them up
+   * once if needed.
    */
-  private rows(
+  private bodyRows(
     table: 'thread_messages' | 'thread_events',
     id: string,
-  ): {hashes: string[]; body: string} {
-    const row = this.sql.query<{hashes: string | null; body: string}>(
-      `select string_agg(hash, ',' order by idx) as hashes,
-              '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+  ): string {
+    const row = this.sql.query<{body: string}>(
+      `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
        from ${table} where thread_id = $1`,
       [id],
     )[0]!;
 
-    return {hashes: row.hashes ? row.hashes.split(',') : [], body: row.body};
+    return row.body;
   }
 
   write(id: string, data: ThreadData): void {
@@ -463,12 +483,17 @@ export class PgThreadLog implements ThreadLog {
   }
 
   journal(id: string): JournalEntry[] {
-    return this.sql
+    if (this.meta(id).journal === 0 || this.emptyJournals.has(id)) return [];
+    const rows = this.sql
       .query<{body: JournalEntry}>(
         'select body from thread_journal where thread_id = $1 order by idx',
         [id],
       )
       .map(r => r.body);
+
+    if (rows.length === 0) this.emptyJournals.add(id);
+
+    return rows;
   }
 
   appendJournal(id: string, entry: JournalEntry): void {
@@ -483,6 +508,7 @@ export class PgThreadLog implements ThreadLog {
       journal = this.bumpJournal(id);
     });
 
+    this.emptyJournals.delete(id);
     this.setMeta(id, {...this.meta(id), journal});
   }
 
@@ -494,6 +520,7 @@ export class PgThreadLog implements ThreadLog {
       journal = this.bumpJournal(id);
     });
 
+    this.emptyJournals.add(id);
     this.setMeta(id, {...this.meta(id), journal});
   }
 
@@ -529,6 +556,7 @@ export class PgThreadLog implements ThreadLog {
 
     this.kept.delete(id);
     this.dropText(id);
+    this.emptyJournals.delete(id);
     this.metas?.delete(id);
   }
 
@@ -537,6 +565,7 @@ export class PgThreadLog implements ThreadLog {
     this.kept.clear();
     this.texts.clear();
     this.textChars = 0;
+    this.emptyJournals.clear();
     this.metas = undefined;
   }
 
