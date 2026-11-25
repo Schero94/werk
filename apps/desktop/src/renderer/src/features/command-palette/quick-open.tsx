@@ -1,4 +1,4 @@
-import {FileIcon, FolderIcon} from 'lucide-react';
+import {FileIcon, FolderIcon, GitBranchIcon, GitForkIcon} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 
 import {
@@ -17,7 +17,14 @@ import {
   paletteItemClass,
   paletteOverlayClass,
 } from './command-palette';
-import {quickOpenRows, splitPath} from './quick-open-logic';
+import {
+  filterQuickOpenPlaces,
+  type QuickOpenPlace,
+  quickOpenRows,
+  splitPath,
+} from './quick-open-logic';
+
+type PickMode = null | 'project' | 'place';
 
 /** ⌘P: jump to a project file by name. Same look as the ⌘K palette. */
 export function QuickOpen({
@@ -28,6 +35,9 @@ export function QuickOpen({
   projects = [],
   currentProjectId,
   onSwitchProject,
+  places = [],
+  currentWorktreeId = null,
+  onSwitchPlace,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -38,11 +48,18 @@ export function QuickOpen({
   projects?: {id: string; name: string}[];
   currentProjectId?: string | null;
   onSwitchProject?: (projectId: string) => void;
+  /** The current project's local checkouts (main branch + local worktrees), when it has worktrees to switch between. */
+  places?: readonly QuickOpenPlace[];
+  /** The active checkout's worktree id, or null for the project's main local checkout. */
+  currentWorktreeId?: string | null;
+  onSwitchPlace?: (worktreeId: string | null) => void;
 }) {
   const currentProject = projects.find(p => p.id === currentProjectId);
-  const canSwitch = !!onSwitchProject && projects.length > 1;
-  // Showing the project list in place of the files.
-  const [picking, setPicking] = useState(false);
+  const currentPlace = places.find(p => p.worktreeId === currentWorktreeId);
+  const canSwitchProject = !!onSwitchProject && projects.length > 1;
+  const canSwitchPlace = !!onSwitchPlace && places.length > 1;
+  // Showing the project or branch/worktree list in place of the files.
+  const [picking, setPicking] = useState<PickMode>(null);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   // What the search found, and for which term; results of an older term are never shown.
@@ -64,13 +81,13 @@ export function QuickOpen({
       setQuery('');
       setActive(0);
       setFound(undefined);
-      setPicking(false);
+      setPicking(null);
     }
   }
 
   const term = query.trim();
   useEffect(() => {
-    if (!open || !term) return;
+    if (!open || !term || picking) return;
     let live = true;
     const timer = setTimeout(() => {
       host.searchFiles('', term).then(
@@ -83,23 +100,38 @@ export function QuickOpen({
       live = false;
       clearTimeout(timer);
     };
-  }, [open, term]);
+  }, [open, term, picking, currentProjectId, currentWorktreeId]);
 
   const current = found?.term === term ? found : undefined;
   const fileRows = quickOpenRows(term, recent, current?.paths ?? []);
-  const pickRows = projects.filter(p =>
+  const projectRows = projects.filter(p =>
     p.name.toLowerCase().includes(term.toLowerCase()),
   );
 
-  // Like the ⌘K palette: a "Switch project" row on top (naming the current project) opens the project list.
-  const switchRow = canSwitch && !term && !picking ? 1 : 0;
+  const placeRows = filterQuickOpenPlaces(places, term);
+
+  // Like the ⌘K palette: switcher rows on top when the search is empty.
+  const actions: ('project' | 'place')[] =
+    !term && !picking
+      ? [
+          ...(canSwitchProject ? (['project'] as const) : []),
+          ...(canSwitchPlace ? (['place'] as const) : []),
+        ]
+      : [];
+
   const rows = fileRows;
-  const n = picking ? pickRows.length : switchRow + fileRows.length;
-  const at = Math.min(active, n - 1);
+  const n =
+    picking === 'project'
+      ? projectRows.length
+      : picking === 'place'
+        ? placeRows.length
+        : actions.length + fileRows.length;
+
+  const at = Math.min(active, Math.max(0, n - 1));
 
   useEffect(() => {
     list.current
-      ?.querySelector(`[data-index="${active}"]`)
+      ?.querySelector(`[data-index="${at}"]`)
       ?.scrollIntoView({block: 'nearest'});
   }, [at]);
 
@@ -113,14 +145,25 @@ export function QuickOpen({
     if (!id) return;
     // Back to the file search, now in the new project (like ⌘K's nested lists).
     if (id !== currentProjectId) onSwitchProject?.(id);
-    setPicking(false);
+    setPicking(null);
     setQuery('');
     setActive(0);
     setFound(undefined);
   };
 
-  const startPicking = () => {
-    setPicking(true);
+  const choosePlace = (place: QuickOpenPlace | undefined) => {
+    if (!place) return;
+    // Back to the file search, now in the chosen branch or worktree.
+    if (place.worktreeId !== currentWorktreeId)
+      onSwitchPlace?.(place.worktreeId);
+    setPicking(null);
+    setQuery('');
+    setActive(0);
+    setFound(undefined);
+  };
+
+  const startPicking = (mode: Exclude<PickMode, null>) => {
+    setPicking(mode);
     setQuery('');
     setActive(0);
   };
@@ -135,17 +178,29 @@ export function QuickOpen({
       setActive(a => (n ? (a - 1 + n) % n : 0));
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (picking) chooseProject(pickRows[at]?.id);
-      else if (switchRow && at === 0) startPicking();
-      else choose(rows[at - switchRow]?.path);
+      if (picking === 'project') chooseProject(projectRows[at]?.id);
+      else if (picking === 'place') choosePlace(placeRows[at]);
+      else if (at < actions.length) startPicking(actions[at]!);
+      else choose(rows[at - actions.length]?.path);
     } else if (e.key === 'Escape' && picking) {
       e.preventDefault();
       e.stopPropagation();
-      setPicking(false);
+      setPicking(null);
       setQuery('');
       setActive(0);
     }
   };
+
+  const placeholder =
+    picking === 'project'
+      ? 'Pick a project…'
+      : picking === 'place'
+        ? 'Pick a branch or worktree…'
+        : currentProject
+          ? currentPlace
+            ? `Search files in ${currentProject.name} (${currentPlace.name})…`
+            : `Search files in ${currentProject.name}…`
+          : 'Search files by name…';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -158,7 +213,7 @@ export function QuickOpen({
       >
         <CommandSearch
           autoFocus
-          // Switching project opens a thread whose composer grabs focus; take it back so the keys keep working.
+          // Switching project or worktree opens a thread whose composer grabs focus; take it back so the keys keep working.
           onBlur={e => {
             const input = e.currentTarget;
             const dialog = input.closest('[role="dialog"]');
@@ -170,40 +225,55 @@ export function QuickOpen({
             setQuery(e.target.value);
             setActive(0);
           }}
-          placeholder={
-            picking
-              ? 'Pick a project…'
-              : currentProject
-                ? `Search files in ${currentProject.name}…`
-                : 'Search files by name…'
-          }
+          placeholder={placeholder}
         />
         <div
           ref={list}
           className="max-h-90 overflow-y-auto p-1 [&::-webkit-scrollbar]:w-0"
         >
-          {switchRow === 1 && (
-            <CommandItem
-              data-index={0}
-              active={at === 0}
-              className={paletteItemClass}
-              onMouseMove={() => setActive(0)}
-              onClick={startPicking}
-            >
-              <FolderIcon />
-              <span className="flex-1 text-left">Switch project</span>
-              {currentProject && (
-                <CommandMeta>{currentProject.name}</CommandMeta>
-              )}
-            </CommandItem>
+          {actions.map((action, i) =>
+            action === 'project' ? (
+              <CommandItem
+                key="switch-project"
+                data-index={i}
+                active={at === i}
+                className={paletteItemClass}
+                onMouseDown={e => e.preventDefault()}
+                onMouseMove={() => setActive(i)}
+                onClick={() => startPicking('project')}
+              >
+                <FolderIcon />
+                <span className="flex-1 text-left">Switch project</span>
+                {currentProject && (
+                  <CommandMeta>{currentProject.name}</CommandMeta>
+                )}
+              </CommandItem>
+            ) : (
+              <CommandItem
+                key="switch-place"
+                data-index={i}
+                active={at === i}
+                className={paletteItemClass}
+                onMouseDown={e => e.preventDefault()}
+                onMouseMove={() => setActive(i)}
+                onClick={() => startPicking('place')}
+              >
+                {currentPlace?.worktreeId ? <GitForkIcon /> : <GitBranchIcon />}
+                <span className="flex-1 text-left">
+                  Switch branch or worktree
+                </span>
+                {currentPlace && <CommandMeta>{currentPlace.name}</CommandMeta>}
+              </CommandItem>
+            ),
           )}
-          {picking &&
-            pickRows.map((p, i) => (
+          {picking === 'project' &&
+            projectRows.map((p, i) => (
               <CommandItem
                 key={p.id}
                 data-index={i}
                 active={i === at}
                 className={paletteItemClass}
+                onMouseDown={e => e.preventDefault()}
                 onMouseMove={() => setActive(i)}
                 onClick={() => chooseProject(p.id)}
               >
@@ -214,7 +284,40 @@ export function QuickOpen({
                 )}
               </CommandItem>
             ))}
-          {!picking && rows.length === 0 && !switchRow && (
+          {picking === 'project' && projectRows.length === 0 && (
+            <CommandNote>No matching projects</CommandNote>
+          )}
+          {picking === 'place' &&
+            placeRows.map((p, i) => {
+              const isCurrent = p.worktreeId === currentWorktreeId;
+
+              return (
+                <CommandItem
+                  key={p.worktreeId ?? 'local'}
+                  data-index={i}
+                  active={i === at}
+                  className={paletteItemClass}
+                  onMouseDown={e => e.preventDefault()}
+                  onMouseMove={() => setActive(i)}
+                  onClick={() => choosePlace(p)}
+                >
+                  {p.worktreeId ? <GitForkIcon /> : <GitBranchIcon />}
+                  <span className="flex min-w-0 flex-1 items-baseline gap-2 text-left">
+                    <span className="truncate">{p.name}</span>
+                    {p.branch && (
+                      <span className="truncate text-xs text-muted-soft">
+                        {p.branch}
+                      </span>
+                    )}
+                  </span>
+                  {isCurrent && <CommandMeta>current</CommandMeta>}
+                </CommandItem>
+              );
+            })}
+          {picking === 'place' && placeRows.length === 0 && (
+            <CommandNote>No matching branches or worktrees</CommandNote>
+          )}
+          {!picking && rows.length === 0 && actions.length === 0 && (
             <CommandNote>
               {!term
                 ? 'Type to search files by name.'
@@ -228,14 +331,15 @@ export function QuickOpen({
           {!picking &&
             rows.map((r, i) => {
               const {name, dir} = splitPath(r.path);
+              const idx = i + actions.length;
 
               return (
                 <CommandItem
                   key={r.path}
-                  data-index={i + switchRow}
-                  active={i + switchRow === at}
+                  data-index={idx}
+                  active={idx === at}
                   className={paletteItemClass}
-                  onMouseMove={() => setActive(i + switchRow)}
+                  onMouseMove={() => setActive(idx)}
                   onClick={() => choose(r.path)}
                 >
                   <FileIcon />
@@ -256,8 +360,8 @@ export function QuickOpen({
           className={paletteFooterClass}
           keys={[
             ['↑↓', 'Navigate'],
-            ['↵', 'Open'],
-            ['esc', 'Close'],
+            ['↵', picking ? 'Switch' : 'Open'],
+            ['esc', picking ? 'Back' : 'Close'],
           ]}
         />
       </DialogContent>

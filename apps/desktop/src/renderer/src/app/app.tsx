@@ -65,6 +65,7 @@ import {ChecksPanel} from '@/features/checks/checks-panel';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
+import {quickOpenPlaces} from '@/features/command-palette/quick-open-logic';
 import {
   commentsMessage,
   CommentsTray,
@@ -518,10 +519,17 @@ export function App() {
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
   const cloudHere = cloudThread || placement === 'cloud';
 
-  // The path names the branch only for a git checkout; worktrees and Cloud always are one.
+  // The path and quick-open switcher name the local checkout's branch for a git project; also read when a worktree
+  // is open (when the project has local worktrees) so ⌘P knows the main checkout's branch name.
+  const hasLocalWorktrees =
+    currentProject?.worktrees.some(w => (w.placement ?? 'local') === 'local') ??
+    false;
+
   const localGit = useLocalGit(
     currentProject?.id ?? null,
-    !!currentProject && placeWorktreeId === null && placement === 'local',
+    !!currentProject &&
+      placement === 'local' &&
+      (placeWorktreeId === null || hasLocalWorktrees),
     `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
   );
 
@@ -2678,6 +2686,24 @@ export function App() {
           onSwitchProject={id => {
             toThread();
             void host.newThread(id);
+          }}
+          places={
+            project
+              ? quickOpenPlaces(
+                  project.worktrees,
+                  localGit?.git ? localGit.branch : null,
+                )
+              : []
+          }
+          currentWorktreeId={placeWorktreeId}
+          onSwitchPlace={worktreeId => {
+            if (!project) return;
+            toThread();
+            void returnToPlace(workspace.threads, {
+              projectId: project.id,
+              worktreeId,
+              placement: 'local',
+            });
           }}
           onOpen={path => {
             toThread();
