@@ -18,7 +18,8 @@ export type SettingsDeps = Pick<
   | 'catalog'
   | 'broadcastSession'
   | 'broadcastSettings'
->;
+> &
+  Partial<Pick<AppContext, 'bots'>>;
 
 /**
  * Applies a settings change from any client: the settings page, a proposal card, or the agent's tool.
@@ -172,9 +173,9 @@ function selectModel(
   });
 }
 
-/** Each thread keeps its own policy, network and effort; the composer changes them on the thread alone. */
+/** Each thread keeps its own policy, network and effort; a bot thread's policy also stays in sync with its bot. */
 function setThreadAccess(
-  {store, threads}: Pick<SettingsDeps, 'store' | 'threads'>,
+  {store, threads, bots}: Pick<SettingsDeps, 'store' | 'threads' | 'bots'>,
   req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
 ): void {
   if (!store.thread(req.threadId)) throw new Error('Thread not found.');
@@ -185,7 +186,11 @@ function setThreadAccess(
   });
 
   // The policy reaches the live session at once, so a waiting turn's next action follows it.
-  if (req.policy) threads.applyPolicy(req.threadId);
+  if (req.policy) {
+    threads.applyPolicy(req.threadId);
+    const bot = bots?.ofThread(req.threadId);
+    if (bot) bots.setPolicy(bot.id, req.policy);
+  }
 }
 
 /**

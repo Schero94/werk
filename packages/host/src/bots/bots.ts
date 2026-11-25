@@ -1,6 +1,10 @@
 import {randomUUID} from 'node:crypto';
 
-import type {CoreEvent, PermissionRule} from '@n8n-loop/protocol';
+import type {
+  ApprovalPolicy,
+  CoreEvent,
+  PermissionRule,
+} from '@n8n-loop/protocol';
 import {
   type Bot,
   type BotInput,
@@ -444,6 +448,22 @@ export class Bots {
     this.deps.changed();
 
     return bot;
+  }
+
+  /** Updates a bot's policy when changed from its conversation's composer, without re-syncing its place. */
+  setPolicy(botId: string, policy: ApprovalPolicy): boolean {
+    let changed = false;
+    this.update(data => {
+      const bot = data.bots.find(b => b.id === botId);
+      if (!bot || bot.policy === policy) return;
+      bot.policy = policy;
+      bot.updatedAt = this.now();
+      changed = true;
+    });
+
+    if (changed) this.deps.changed();
+
+    return changed;
   }
 
   /** Adds standing answers given on one of the bot's approval cards to its own rules, newest first. */
