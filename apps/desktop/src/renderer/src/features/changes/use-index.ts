@@ -12,7 +12,7 @@ import type {GitActions} from './use-git-state';
 
 /**
  * What's staged in git's index and what isn't yet, across the checkout, loaded again when the thread's files change,
- * after any stage, unstage, commit or discard, and when the window regains focus.
+ * after any stage, unstage, commit or discard, when the checkout changes outside the app, and when the window regains focus.
  */
 export function useIndex(
   at: Checkout | null,

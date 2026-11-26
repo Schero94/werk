@@ -85,6 +85,8 @@ type ThreadHandlers = Pick<
   | 'getUnstagedChanges'
   | 'stagePaths'
   | 'unstagePaths'
+  | 'watchCheckout'
+  | 'unwatchCheckout'
   | 'commitStaged'
   | 'getBranchPr'
 >;
@@ -529,6 +531,25 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     async unstagePaths(at, paths) {
       return threadGit(at).unstagePaths(paths);
+    },
+
+    async watchCheckout(at) {
+      // The folders threadGit works in; a cloud thread's are on its machine, so there's nothing here to watch.
+      const meta = typeof at === 'string' ? store.thread(at) : undefined;
+      const folders =
+        typeof at !== 'string'
+          ? store.checkoutMounts(at)
+          : meta
+            ? store.mounts(meta.projectId, at)
+            : [];
+
+      await ctx.checkoutWatch.start(
+        folders.map(f => ({name: f.name, abs: f.path})),
+      );
+    },
+
+    unwatchCheckout() {
+      ctx.checkoutWatch.stop();
     },
 
     async getBranchPr(threadId) {

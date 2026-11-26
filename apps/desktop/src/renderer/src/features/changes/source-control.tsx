@@ -1232,7 +1232,7 @@ function useBranchLog(
       window.removeEventListener('focus', load);
     };
     // `edits` only triggers a refresh.
-  }, [at, git.version, unpushed, reloads, base, edits]);
+  }, [at, git.version, git.indexVersion, unpushed, reloads, base, edits]);
 
   return at && log ? {...log, reload: () => setReloads(n => n + 1)} : null;
 }

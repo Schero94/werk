@@ -138,6 +138,7 @@ export function createHost({
       context.triggers.stop();
       context.bots.stop();
       context.fileWatch.stop();
+      context.checkoutWatch.stop();
       context.threads.shutdown();
       // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([

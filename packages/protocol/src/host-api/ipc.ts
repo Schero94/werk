@@ -439,6 +439,13 @@ export const invokes = {
   stagePaths: returns()(z.tuple([Checkout, Paths.min(1)])),
   /** Takes these files out of the real index; the files on disk keep their changes. Not for cloud threads. */
   unstagePaths: returns()(z.tuple([Checkout, Paths.min(1)])),
+  /**
+   * Starts telling `checkoutChanged` when the checkout's files or git's record of it (index, HEAD, branches) change.
+   * Replaces any earlier watch; watches nothing for cloud threads.
+   */
+  watchCheckout: returns()(z.tuple([Checkout])),
+  /** Stops the watch `watchCheckout` started. */
+  unwatchCheckout: returns()(none),
   /** Commits whatever is staged in each folder's repository, as a plain `git commit` does; fails when nothing is staged. */
   commitStaged: returns()(
     z.tuple([Checkout, z.string().trim().min(1).max(10_000)]),
@@ -941,6 +948,8 @@ export interface Pushes {
   mcpChanged: null;
   /** Folders (as for listDir) whose entries changed under the watch `watchFiles` started, or that it can't go on. */
   filesChanged: {dirs: string[]} | {failed: true};
+  /** Something git status would show changed in the checkout `watchCheckout` watches. */
+  checkoutChanged: null;
   /** Long-term memory or its pending changes changed; Memory views should fetch again. */
   memoryChanged: null;
   /** A view-state value changed from another window or device. */

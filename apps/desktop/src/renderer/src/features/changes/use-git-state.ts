@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
@@ -47,7 +47,7 @@ export interface GitActions {
   refresh: () => Promise<boolean>;
   /** Bumps after a commit, so diffs against HEAD load again. */
   version: number;
-  /** Bumps whenever the git index changed through the panel, a commit included. */
+  /** Bumps whenever the git index may have changed: through the panel, a commit included, or outside the app. */
   indexVersion: number;
 }
 
@@ -56,6 +56,49 @@ const stateCache = new Map<string, GitState | null>();
 
 /** How long edits must pause before git is asked again, so a run of edits refreshes once. */
 const REFRESH_DELAY_MS = 400;
+
+/** How often git is asked again while the window shows, for anything the checkout's watch missed. */
+const SAFETY_REFRESH_MS = 60_000;
+
+/**
+ * Counts changes to what git status shows in the checkout (files, the index, branches), however they were made: a
+ * terminal, an agent's shell, another app. Only while the window shows; shown again, it catches up. 0 on a remote host.
+ */
+function useCheckoutWatch(at: Checkout | null): number {
+  const [changes, setChanges] = useState(0);
+
+  useEffect(() => {
+    const api = local();
+    if (!at || !api) return;
+    const bump = () => setChanges(n => n + 1);
+    const off = api.onCheckoutChanged(bump);
+    const watch = () =>
+      document.hidden
+        ? api.unwatchCheckout().catch(() => {})
+        : api.watchCheckout(at).catch(() => {});
+
+    const shown = () => {
+      void watch();
+      if (!document.hidden) bump();
+    };
+
+    void watch();
+    document.addEventListener('visibilitychange', shown);
+    const timer = setInterval(
+      () => !document.hidden && bump(),
+      SAFETY_REFRESH_MS,
+    );
+
+    return () => {
+      off();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', shown);
+      void api.unwatchCheckout().catch(() => {});
+    };
+  }, [at]);
+
+  return changes;
+}
 
 /**
  * Whether the thread's changed files are committed and pushed, and the actions that get them there. Before a new
@@ -93,6 +136,7 @@ export function useGitState(
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [indexVersion, setIndexVersion] = useState(0);
+  const outside = useCheckoutWatch(at);
   const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
   const shownThread = useRef<string | null>(null);
@@ -129,8 +173,8 @@ export function useGitState(
       clearTimeout(timer);
       window.removeEventListener('focus', refresh);
     };
-    // `edits` and `running` only trigger a refresh.
-  }, [threadId, paths, edits, running, setState, asked]);
+    // `edits`, `running` and `outside` only trigger a refresh.
+  }, [threadId, paths, edits, running, outside, setState, asked]);
 
   const loading =
     Boolean(threadId && paths) && state === null && answered !== asked;
@@ -321,6 +365,6 @@ export function useGitState(
     commitStaged,
     refresh,
     version,
-    indexVersion,
+    indexVersion: indexVersion + outside,
   };
 }

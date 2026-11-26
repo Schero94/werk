@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {devNull, tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {mock, test} from 'node:test';
 
 import {
+  CheckoutWatch,
   coalesce,
   FileWatch,
   isIgnoredChange,
   parentDir,
+  throttle,
 } from '../src/file-watch.ts';
 
 test('changes inside .git and node_modules are ignored', () => {
@@ -82,4 +85,147 @@ test('FileWatch.start throws for a folder that is gone', () => {
   );
 
   assert.throws(() => watch.start([{name: 'a', abs: '/no/such/folder'}]));
+});
+
+test('throttle calls once after the delay, then at most once per gap', () => {
+  mock.timers.enable({apis: ['setTimeout', 'Date']});
+  let calls = 0;
+  const t = throttle(125, 3000, () => calls++);
+
+  t.call();
+  t.call();
+  mock.timers.tick(124);
+  assert.equal(calls, 0);
+  mock.timers.tick(1);
+  assert.equal(calls, 1);
+
+  t.call();
+  mock.timers.tick(2999);
+  assert.equal(calls, 1);
+  mock.timers.tick(1);
+  assert.equal(calls, 2);
+
+  t.call();
+  t.cancel();
+  mock.timers.tick(5000);
+  assert.equal(calls, 2);
+  mock.timers.reset();
+});
+
+/** A repository with one commit and a linked worktree whose a.txt is edited, not staged. */
+function repoWithWorktree() {
+  const root = mkdtempSync(join(tmpdir(), 'checkoutwatch-'));
+  const main = join(root, 'main');
+  const wt = join(root, 'wt');
+  mkdirSync(main);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ],
+      // No global config: a daemon it starts (e.g. git-ai writing notes refs) would trigger the watch by itself.
+      {cwd, env: {...process.env, GIT_CONFIG_GLOBAL: devNull}},
+    );
+
+  git(main, 'init', '-q');
+  writeFileSync(join(main, 'a.txt'), '1');
+  git(main, 'add', 'a.txt');
+  git(main, 'commit', '-qm', 'one');
+  git(main, 'worktree', 'add', '-q', wt);
+  writeFileSync(join(wt, 'a.txt'), '2');
+
+  return {root, wt, git};
+}
+
+/** Repeats `step` until `onChange` has been called, for 5s at most: under load macOS can start watching late. */
+async function seenAfter(watch: () => number, step: (i: number) => void) {
+  for (let i = 0; i < 50 && watch() === 0; i++) {
+    step(i);
+    await new Promise(r => setTimeout(r, 100));
+  }
+
+  return watch();
+}
+
+test('CheckoutWatch sees staging and new branches, which git keeps outside a linked worktree', async () => {
+  const {root, wt, git} = repoWithWorktree();
+  let staged = 0;
+  let branched = 0;
+  const watchStaging = new CheckoutWatch(() => staged++);
+  const watchBranches = new CheckoutWatch(() => branched++);
+
+  try {
+    // macOS reports the setup's own file writes to a watch started right after them; let them pass first.
+    await new Promise(r => setTimeout(r, 300));
+    await watchStaging.start([{name: 'app', abs: wt}]);
+    // Only the index changes, in the main repository's .git/worktrees/wt; the files stay as they are.
+    assert.ok(
+      await seenAfter(
+        () => staged,
+        i =>
+          git(
+            wt,
+            ...(i % 2 ? ['restore', '--staged', 'a.txt'] : ['add', 'a.txt']),
+          ),
+      ),
+    );
+
+    watchStaging.stop();
+
+    await watchBranches.start([{name: 'app', abs: wt}]);
+    assert.ok(
+      await seenAfter(
+        () => branched,
+        i => git(wt, 'branch', `b${i}`),
+      ),
+    );
+  } finally {
+    watchStaging.stop();
+    watchBranches.stop();
+    rmSync(root, {recursive: true});
+  }
+});
+
+test('CheckoutWatch stopped while it starts watches nothing', async () => {
+  const {root, wt, git} = repoWithWorktree();
+  let seen = 0;
+  const watch = new CheckoutWatch(() => seen++);
+
+  try {
+    const started = watch.start([{name: 'app', abs: wt}]);
+    watch.stop();
+    await started;
+    git(wt, 'add', 'a.txt');
+    await new Promise(r => setTimeout(r, 500));
+    assert.equal(seen, 0);
+  } finally {
+    watch.stop();
+    rmSync(root, {recursive: true});
+  }
+});
+
+test('CheckoutWatch watches a folder outside git for its files alone', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'checkoutwatch-plain-'));
+  let seen = 0;
+  const watch = new CheckoutWatch(() => seen++);
+
+  try {
+    await watch.start([{name: 'app', abs: root}]);
+    assert.ok(
+      await seenAfter(
+        () => seen,
+        i => writeFileSync(join(root, 'a.txt'), String(i)),
+      ),
+    );
+  } finally {
+    watch.stop();
+    rmSync(root, {recursive: true});
+  }
 });

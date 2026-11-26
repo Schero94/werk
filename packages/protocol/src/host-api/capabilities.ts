@@ -67,6 +67,8 @@ const LOCAL_ONLY_INVOKES = [
   'readAgentSessionTranscript',
   'watchFiles',
   'unwatchFiles',
+  'watchCheckout',
+  'unwatchCheckout',
 ] as const satisfies readonly InvokeName[];
 
 const LOCAL_ONLY_PUSHES = [
@@ -84,6 +86,7 @@ const LOCAL_ONLY_PUSHES = [
   'findEditor',
   'updateChanged',
   'filesChanged',
+  'checkoutChanged',
   'themesChanged',
 ] as const satisfies readonly PushName[];
 

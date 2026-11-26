@@ -46,7 +46,7 @@ import {fileStorage} from './data/file-storage';
 import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
-import {FileWatch} from './file-watch';
+import {CheckoutWatch, FileWatch} from './file-watch';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
@@ -121,6 +121,8 @@ export class AppContext {
   readonly mcp: McpService;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
+  /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
+  readonly checkoutWatch: CheckoutWatch;
   /** Local-only things kept per checkout, e.g. desktop's terminal tabs; set by the app that runs the host. */
   places: LocalPlaces | undefined;
   /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
@@ -258,6 +260,8 @@ export class AppContext {
       dirs => push('filesChanged', {dirs}),
       () => push('filesChanged', {failed: true}),
     );
+
+    this.checkoutWatch = new CheckoutWatch(() => push('checkoutChanged', null));
 
     ({
       memory: this.memory,
