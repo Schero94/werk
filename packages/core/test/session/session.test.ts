@@ -308,22 +308,44 @@ test('a turn stopped while a steered message waits leaves the message untaken', 
 });
 
 /** A reply with only hidden thinking: no text, no calls. */
-function emptyStep() {
+function emptyStep(
+  raw = 'MALFORMED_FUNCTION_CALL',
+  stepUsage: typeof usage = usage,
+) {
   const chunks: LanguageModelV4StreamPart[] = [
     {type: 'reasoning-start', id: 'r'},
     {type: 'reasoning-delta', id: 'r', delta: 'Let me write the skill'},
     {type: 'reasoning-end', id: 'r'},
     {
       type: 'finish',
-      usage,
-      finishReason: {unified: 'other', raw: 'MALFORMED_FUNCTION_CALL'},
+      usage: stepUsage,
+      finishReason: {unified: 'other', raw},
     },
   ];
 
   return {stream: simulateReadableStream({chunks})};
 }
 
-test('an empty reply is asked for again once, and the turn goes on when the second one answers', async () => {
+/** Pulls the text of the last prompt message sent to the mock model. */
+function lastPromptText(call: {prompt: {role: string; content: unknown}[]}) {
+  const last = call.prompt.at(-1);
+  if (!last) return '';
+  if (typeof last.content === 'string') return last.content;
+
+  if (Array.isArray(last.content)) {
+    return last.content
+      .map(p =>
+        typeof p === 'object' && p && 'text' in p
+          ? String((p as {text: unknown}).text)
+          : '',
+      )
+      .join('');
+  }
+
+  return '';
+}
+
+test('an empty reply is retried with an ephemeral steering hint and recovers when the next call answers', async () => {
   const {model, events, session} = setup(
     [emptyStep(), textStep('Done.')],
     'approve',
@@ -338,16 +360,70 @@ test('an empty reply is asked for again once, and the turn goes on when the seco
     'completed',
   );
 
-  // The empty reply left nothing in the history: the retry saw the conversation as it was.
+  // The retry sent an ephemeral steering hint mentioning MALFORMED_FUNCTION_CALL.
+  const retryText = lastPromptText(model.doStreamCalls[1]!);
+  assert.match(retryText, /MALFORMED_FUNCTION_CALL/);
+  assert.match(retryText, /valid JSON arguments/i);
+
+  // Neither the empty reply nor the steering hint was persisted in history.
   assert.deepEqual(
     session.history.map(m => m.role),
     ['user', 'assistant'],
   );
 });
 
-test('a turn whose replies stay empty fails with the reason, instead of finishing silently', async () => {
+test('MALFORMED_FUNCTION_CALL retries up to twice with escalating steering hints and recovers on the third call', async () => {
   const {model, events, session} = setup(
-    [emptyStep(), emptyStep(), textStep('never asked for')],
+    [emptyStep(), emptyStep(), textStep('Recovered on third call.')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 3);
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
+
+  const firstRetry = lastPromptText(model.doStreamCalls[1]!);
+  const secondRetry = lastPromptText(model.doStreamCalls[2]!);
+  assert.match(firstRetry, /MALFORMED_FUNCTION_CALL/);
+  assert.match(secondRetry, /MALFORMED_FUNCTION_CALL/);
+  assert.notEqual(
+    firstRetry,
+    secondRetry,
+    'second retry hint escalates so it is not byte-identical to the first retry',
+  );
+
+  assert.deepEqual(
+    session.history.map(m => m.role),
+    ['user', 'assistant'],
+  );
+});
+
+test('MALFORMED_FUNCTION_CALL fails after exhausting 2 retries (3 total calls)', async () => {
+  const {model, events, session} = setup(
+    [emptyStep(), emptyStep(), emptyStep(), textStep('never asked for')],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 3);
+  const finished = events.at(-1);
+  assert.ok(finished?.type === 'turn.finished');
+  assert.equal(finished.status, 'failed');
+  assert.match(
+    finished.error ?? '',
+    /3 times without writing anything or calling a tool \(finish reason: MALFORMED_FUNCTION_CALL\)/,
+  );
+});
+
+test('non-malformed empty replies still fail after 1 retry (2 total calls)', async () => {
+  const {model, events, session} = setup(
+    [emptyStep('STOP'), emptyStep('STOP'), textStep('never asked for')],
     'approve',
   );
 
@@ -359,7 +435,41 @@ test('a turn whose replies stay empty fails with the reason, instead of finishin
   assert.equal(finished.status, 'failed');
   assert.match(
     finished.error ?? '',
-    /without writing anything or calling a tool \(finish reason: MALFORMED_FUNCTION_CALL\)/,
+    /twice without writing anything or calling a tool \(finish reason: STOP\)/,
+  );
+});
+
+test('discarded MALFORMED_FUNCTION_CALL output tokens do not falsely trigger context-full on retry', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const bigDiscardUsage = {
+    inputTokens: {total: 15_000, noCache: 15_000, cacheRead: 0, cacheWrite: 0},
+    outputTokens: {total: 6_000, text: 5_000, reasoning: 1_000},
+  };
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      emptyStep('MALFORMED_FUNCTION_CALL', bigDiscardUsage),
+      textStep('Recovered within budget.'),
+    ],
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model,
+    policy: 'ask',
+    contextWindow: 20_000,
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'short prompt'});
+
+  // Without unmeasure(), input(15_000) + discarded output(6_000) = 21_000 > 20_000 would have failed with context-full.
+  assert.equal(model.doStreamCalls.length, 2);
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
   );
 });
 
