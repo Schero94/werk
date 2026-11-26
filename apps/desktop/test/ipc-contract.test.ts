@@ -20,6 +20,16 @@ test('every channel is unique', () => {
   for (const c of channels) assert.match(c, /^[a-z]+:[a-z-]+$/);
 });
 
+test('a pull request comment goes only to a pull request URL', () => {
+  const place = {projectId: 'p', worktreeId: null};
+  parse('postPrComment', place, 'https://github.com/o/r/pull/42', 'Nice');
+  assert.throws(() => parse('postPrComment', place, 42, 'Nice'));
+  assert.throws(() => parse('postPrComment', place, '--repo=x/y', 'Nice'));
+  assert.throws(() =>
+    parse('postPrComment', place, 'https://github.com/o/r/issues/42', 'Nice'),
+  );
+});
+
 test('renderer input is checked for shape before it reaches the store', () => {
   assert.throws(() =>
     parse('updateModel', 'm', {credentialId: 'x', apiKey: 'sneaky'}),

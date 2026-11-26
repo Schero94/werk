@@ -6,10 +6,12 @@ import {
   minimalReasoning,
   resolveModel,
   streamBtwAnswer,
-  titleModelConfig,
 } from '@n8n-loop/core';
 import type {Attachment} from '@n8n-loop/protocol';
-import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  AttachmentInput,
+  Checkout,
+} from '@n8n-loop/protocol/host-api/inputs';
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
@@ -22,6 +24,7 @@ import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
 import type {ThreadMeta} from '../stores/workspace-store';
+import {smallThreadModel} from '../thread-model';
 import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
@@ -75,8 +78,16 @@ type ThreadHandlers = Pick<
   | 'getSharedChanges'
   | 'stageForAgent'
   | 'pushChanges'
+  | 'pullChanges'
   | 'discardChanges'
   | 'getBranchLog'
+  | 'getStagedChanges'
+  | 'getUnstagedChanges'
+  | 'stagePaths'
+  | 'unstagePaths'
+  | 'watchCheckout'
+  | 'unwatchCheckout'
+  | 'commitStaged'
   | 'getBranchPr'
 >;
 
@@ -490,24 +501,71 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return threadGit(threadId).stage(paths, choice, others);
     },
 
-    async pushChanges(threadId, paths) {
-      return threadGit(threadId).push(paths);
+    async pushChanges(at, paths) {
+      return threadGit(at).push(paths);
     },
 
-    async discardChanges(threadId, paths) {
-      return threadGit(threadId).discard(paths);
+    async pullChanges(at, paths) {
+      return threadGit(at).pull(paths);
     },
 
-    async getBranchLog(threadId) {
-      return threadGit(threadId).branchLog();
+    async discardChanges(at, paths, stage) {
+      return threadGit(at).discard(paths, stage);
+    },
+
+    async getBranchLog(at, base) {
+      return threadGit(at).branchLog(base);
+    },
+
+    async getStagedChanges(at, paths) {
+      return threadGit(at).staged(paths);
+    },
+
+    async getUnstagedChanges(at, paths) {
+      return threadGit(at).unstaged(paths);
+    },
+
+    async stagePaths(at, paths) {
+      return threadGit(at).stagePaths(paths);
+    },
+
+    async unstagePaths(at, paths) {
+      return threadGit(at).unstagePaths(paths);
+    },
+
+    async watchCheckout(at) {
+      // The folders threadGit works in; a cloud thread's are on its machine, so there's nothing here to watch.
+      const meta = typeof at === 'string' ? store.thread(at) : undefined;
+      const folders =
+        typeof at !== 'string'
+          ? store.checkoutMounts(at)
+          : meta
+            ? store.mounts(meta.projectId, at)
+            : [];
+
+      await ctx.checkoutWatch.start(
+        folders.map(f => ({name: f.name, abs: f.path})),
+      );
+    },
+
+    unwatchCheckout() {
+      ctx.checkoutWatch.stop();
     },
 
     async getBranchPr(threadId) {
       return threadGit(threadId).branchPr();
     },
 
-    async getFileDiff(threadId, path) {
-      return threadGit(threadId).diff(path);
+    async commitStaged(at, message) {
+      return threadGit(at).commitStaged(message);
+    },
+
+    async getFileDiff(at, path, stage, base) {
+      // Only a thread has changes of its own to show apart from the checkout's.
+      if (!stage && typeof at !== 'string')
+        throw new Error('A checkout with no thread needs a stage.');
+
+      return threadGit(at).diff(path, stage, base);
     },
 
     async getFileDiffs(threadId, paths) {
@@ -571,23 +629,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     try {
       // The small model the user picked, else the thread provider's own small model.
-      const chosen = settings.smallModel;
-      const config =
-        chosen ?? settings.modelFor(store.thread(threadId)?.modelId);
-
-      const connection = config && settings.connection(config.id);
-      if (!connection) return;
-      const titleConfig = chosen
-        ? minimalReasoning(connection.config)
-        : titleModelConfig(ctx.catalog, connection.config);
-
-      const {model, providerOptions} = resolveModel(
-        titleConfig,
-        connection.keys,
-        connection.env,
-        {},
-        {threadId, projectId: store.thread(threadId)?.projectId},
-      );
+      const small = smallThreadModel(ctx, threadId);
+      if (!small) return;
+      const {model, providerOptions} = small;
 
       const title = await generateThreadTitle({
         model,
@@ -624,15 +668,15 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     return prepared.map(a => writeAttachment(dir, a));
   }
 
-  /** The other threads working in the same checkout, archived ones aside. */
-  function otherThreads(threadId: string): OtherThread[] {
-    const meta = store.thread(threadId);
-    if (!meta) throw new Error('Thread not found.');
-    const sameCheckout = (t: typeof meta) =>
-      t.id !== threadId &&
+  /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
+  function otherThreads(at: Checkout): OtherThread[] {
+    const here = typeof at === 'string' ? store.thread(at) : at;
+    if (!here) throw new Error('Thread not found.');
+    const sameCheckout = (t: ThreadMeta) =>
+      t.id !== at &&
       !t.archivedAt &&
-      t.projectId === meta.projectId &&
-      t.worktreeId === meta.worktreeId;
+      t.projectId === here.projectId &&
+      t.worktreeId === here.worktreeId;
 
     return store.threads.filter(sameCheckout).map(t => ({
       id: t.id,
@@ -641,8 +685,19 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     }));
   }
 
-  /** The thread's git: in its cloud box for a cloud thread, else in the checkout it shares with other threads. */
-  function threadGit(threadId: string): ThreadGit {
+  /**
+   * The thread's git: in its cloud box for a cloud thread, else in the checkout it shares with other threads. A checkout
+   * no thread works in yet has done nothing of its own.
+   */
+  function threadGit(at: Checkout): ThreadGit {
+    if (typeof at !== 'string')
+      return new LocalThreadGit({
+        folders: store.checkoutMounts(at),
+        events: () => [],
+        others: () => otherThreads(at),
+        locks: ctx.gitLocks,
+      });
+    const threadId = at;
     const meta = store.thread(threadId);
     if (meta?.placement === 'cloud')
       return new CloudThreadGit(ctx.cloud.sandbox(meta.projectId, threadId), {

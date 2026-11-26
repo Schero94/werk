@@ -331,19 +331,23 @@ function parsedBlock(text: string): ReactElement {
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   plainCode,
+  skipHtml,
   live,
 }: {
   text: string;
   plainCode?: boolean;
+  skipHtml?: boolean;
   /** Still being streamed: it changes every token, so it isn't worth keeping. */
   live?: boolean;
 }) {
-  if (plainCode || live)
+  // Kept blocks show raw HTML as text; a comment that skips it is parsed on its own.
+  if (plainCode || live || skipHtml)
     return (
       <ReactMarkdown
         remarkPlugins={plugins}
         components={plainCode ? plainComponents : components}
         urlTransform={urlTransform}
+        skipHtml={skipHtml}
       >
         {text}
       </ReactMarkdown>
@@ -352,13 +356,18 @@ const MarkdownBlock = memo(function MarkdownBlock({
   return parsedBlock(text);
 });
 
-/** `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes. */
+/**
+ * `streaming`: the text is still being written, so a code block it ends in is highlighted only once it closes.
+ * `skipHtml`: drop raw HTML (comments, <details>, badges) as GitHub hides it, instead of showing it as text.
+ */
 export const Markdown = memo(function Markdown({
   text,
   streaming,
+  skipHtml,
 }: {
   text: string;
   streaming?: boolean;
+  skipHtml?: boolean;
 }) {
   const blocks = markdownBlocks(text);
   const last = blocks.length - 1;
@@ -372,6 +381,7 @@ export const Markdown = memo(function Markdown({
           key={i}
           text={block}
           plainCode={plainLast && i === last}
+          skipHtml={skipHtml}
           live={streaming && i === last}
         />
       ))}

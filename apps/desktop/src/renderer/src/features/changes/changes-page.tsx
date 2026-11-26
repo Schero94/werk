@@ -108,11 +108,13 @@ export function ChangesPage({
 }) {
   const {comments, viewed, setComments: onComments} = review;
   const onToggleViewed = review.toggleViewed;
+  // The guide and the review cover the agent's edits; "View all" adds the checkout's other files, which have none.
+  const own = useMemo(() => changes.filter(c => c.hunks.length > 0), [changes]);
 
   // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
     onMode(next);
-    if (next === 'guide' && !review.guide && changes.length > 0)
+    if (next === 'guide' && !review.guide && own.length > 0)
       review.generateGuide();
   };
 
@@ -233,12 +235,12 @@ export function ChangesPage({
               </span>
             </div>
           )}
-          {mode === 'guide' && changes.length > 0 ? (
+          {mode === 'guide' && own.length > 0 ? (
             <GuideBody
               review={review}
-              paths={changes.map(c => c.path)}
+              paths={own.map(c => c.path)}
               renderFile={path => {
-                const change = changes.find(c => c.path === path);
+                const change = own.find(c => c.path === path);
 
                 return change ? fileCard(change, true) : null;
               }}
@@ -524,6 +526,10 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-error-ink">
               {diff.error}
             </p>
+          ) : diff.binary ? (
+            <p className="px-4 py-6 text-center type-small text-muted-ink">
+              Binary file changed; there's no text diff to show.
+            </p>
           ) : !near && !draft && comments.length === 0 && !notes?.length ? (
             // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
             <div style={{height: placeholderHeight(change, diff)}} />
@@ -625,7 +631,7 @@ function ViewedRing({done, total}: {done: number; total: number}) {
 }
 
 /** A file header's "Viewed" mark: a circle that ticks green. */
-function ViewedToggle({
+export function ViewedToggle({
   viewed,
   onToggle,
 }: {

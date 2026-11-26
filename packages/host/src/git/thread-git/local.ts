@@ -8,9 +8,12 @@ import type {
   AgentStaging,
   BranchLog,
   BranchPr,
+  ChangeStage,
   FileDiff,
   GitState,
   SharedFile,
+  StagedChange,
+  UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
 
 import {locateFile} from '../../locate-file';
@@ -33,9 +36,16 @@ import {
   parseNumstat,
 } from '../parse';
 import {
+  branchFiles,
+  branchLines,
   commitFiles,
+  commitStagedIn,
   discardFiles,
+  discardUnstaged,
+  forkAndHead,
+  headAndIndex,
   headTexts,
+  indexedFiles,
   type OtherThread,
   otherStaged,
   othersOnly,
@@ -43,8 +53,11 @@ import {
   plan,
   porcelainNames,
   sharedFiles,
+  stage,
   stageFiles,
   textNumstat,
+  unstageFiles,
+  workingFiles,
 } from '../thread-commit';
 import {asError, DIFF_CONCURRENCY, type ThreadGit} from './thread-git';
 
@@ -53,7 +66,7 @@ export interface Folder {
   path: string;
 }
 
-/** What a local thread's git needs to know about the thread, read when it's needed. */
+/** What a local thread's git needs to know about the thread, read when it's needed. A checkout no thread works in yet is one with no events. */
 export interface LocalThread {
   /** The project folders the thread works in. */
   folders: Folder[];
@@ -176,11 +189,22 @@ export class LocalThreadGit implements ThreadGit {
   }
 
   async push(paths: string[]): Promise<GitState> {
-    for (const f of this.folders) {
-      if (!(await isRepo(f.path)) || (await unpushed(f.path)) === 0) continue;
+    let first = true;
 
-      if (await hasUpstream(f.path)) await git(f.path, ['push']);
-      else {
+    for (const f of this.folders) {
+      if (!(await isRepo(f.path))) continue;
+      // The first repository's branch is the one the panel shows, as in `branchLog`.
+      const shown = first;
+      first = false;
+
+      if (await tracksOwnName(f.path)) {
+        if ((await unpushed(f.path)) > 0) await git(f.path, ['push']);
+      } else {
+        // A branch cut from origin/main tracks main: a plain push would fail, or send it to main, so it gets its own.
+        // The shown branch is published even when its commits are all on the remote already, as on a new branch off
+        // main; another repository's only when it has commits to push.
+        const publish = shown && !!(await currentBranch(f.path));
+        if (!publish && (await unpushed(f.path)) === 0) continue;
         const remote = (await git(f.path, ['remote'])).split('\n')[0]?.trim();
         if (!remote) throw new Error(`${f.name} has no remote to push to.`);
         await git(f.path, ['push', '-u', remote, 'HEAD']);
@@ -190,7 +214,63 @@ export class LocalThreadGit implements ThreadGit {
     return this.state(paths);
   }
 
-  async discard(paths: string[]): Promise<string[]> {
+  async pull(paths: string[]): Promise<GitState> {
+    for (const f of this.folders) {
+      if (!(await isRepo(f.path)) || !(await hasUpstream(f.path))) continue;
+
+      // The user's own merge or rebase, maybe with conflicts resolved by hand: aborting it below would lose that work.
+      if (await localRepos.integrationInProgress(f.path))
+        throw new Error(
+          `${f.name} is in the middle of a merge or rebase. Finish or abort it first.`,
+        );
+      const ahead = await git(f.path, ['rev-list', '--count', '@{u}..HEAD']);
+
+      if (Number(ahead.trim()) === 0) {
+        await git(f.path, ['pull', '--ff-only']);
+        continue;
+      }
+
+      // Unpushed commits can't be fast-forwarded. The user's own git settings decide how to combine them; without
+      // any, replay them on top of the remote's. Either way, a conflict leaves everything as it was.
+      const branch = (await git(f.path, ['branch', '--show-current'])).trim();
+      const keys = await git(f.path, [
+        'config',
+        '--name-only',
+        '--get-regexp',
+        '^(pull|branch)\\.',
+      ]).then(
+        out => out.split('\n'),
+        (): string[] => [], // None set.
+      );
+
+      const configured = [
+        'pull.rebase',
+        'pull.ff',
+        `branch.${branch}.rebase`,
+      ].some(k => keys.includes(k));
+
+      try {
+        await git(f.path, [
+          'pull',
+          '--no-edit',
+          ...(configured ? [] : ['--rebase']),
+        ]);
+      } catch (err) {
+        // Nothing was in progress before, so one now is this pull's. None started, e.g. uncommitted changes or
+        // pull.ff=only: git's own message says why.
+        const started = await localRepos.integrationInProgress(f.path);
+        if (!started) throw err;
+        await localRepos.abortIntegration(f.path, started);
+        throw new Error(
+          `Your commits in ${f.name} conflict with the remote's. Nothing was changed; pull in a terminal to resolve it.`,
+        );
+      }
+    }
+
+    return this.state(paths);
+  }
+
+  async discard(paths: string[], stage?: 'unstaged'): Promise<string[]> {
     // Discarding a file other threads changed too would lose their work.
     const skipped = (await this.sharedDetail(paths)).map(s => s.path);
     const rest = paths.filter(p => !skipped.includes(p));
@@ -205,16 +285,23 @@ export class LocalThreadGit implements ThreadGit {
       const changed = await changedFiles(root);
       const rels = files.map(f => f.rel).filter(rel => changed?.has(rel));
       if (rels.length)
-        await this.thread.locks.repo(root, () => discardFiles(root, rels));
+        await this.thread.locks.repo(root, () =>
+          (stage === 'unstaged' ? discardUnstaged : discardFiles)(root, rels),
+        );
     }
 
     return skipped;
   }
 
-  async branchLog(): Promise<BranchLog | null> {
+  async branchLog(base?: string): Promise<BranchLog | null> {
     // shortcut: only the first repository's branch; a thread over several repositories shows one.
     for (const f of this.folders)
-      if (await isRepo(f.path)) return branchLog(f.path);
+      if (await isRepo(f.path))
+        return branchLog(
+          f.path,
+          base,
+          this.folders.length > 1 ? `${f.name}/` : '',
+        );
 
     return null;
   }
@@ -234,7 +321,52 @@ export class LocalThreadGit implements ThreadGit {
     return null;
   }
 
-  async diff(path: string): Promise<FileDiff> {
+  staged(paths: string[]): Promise<StagedChange[]> {
+    return this.repoFiles(paths, indexedFiles);
+  }
+
+  unstaged(paths: string[]): Promise<UnstagedChange[]> {
+    return this.repoFiles(paths, workingFiles);
+  }
+
+  async stagePaths(paths: string[]): Promise<void> {
+    for (const [root, rels] of this.byRoot(paths))
+      await this.thread.locks.repo(root, () =>
+        stage(
+          root,
+          rels.map(rel => ({path: rel, rel, content: null})),
+        ),
+      );
+  }
+
+  async unstagePaths(paths: string[]): Promise<void> {
+    for (const [root, rels] of this.byRoot(paths))
+      await this.thread.locks.repo(root, () => unstageFiles(root, rels));
+  }
+
+  async commitStaged(message: string): Promise<void> {
+    let committed = false;
+
+    for (const f of this.folders) {
+      if (!(await isRepo(f.path))) continue;
+      if ((await indexedFiles(f.path)).length === 0) continue;
+      await this.thread.locks.repo(f.path, () =>
+        commitStagedIn(f.path, message),
+      );
+
+      committed = true;
+    }
+
+    if (!committed) throw new Error('Nothing is staged to commit.');
+  }
+
+  async diff(
+    path: string,
+    stage?: ChangeStage,
+    base?: string,
+  ): Promise<FileDiff> {
+    if (stage) return this.stageDiff(path, stage, base);
+
     return this.fileDiff(
       path,
       this.thread.others,
@@ -255,6 +387,78 @@ export class LocalThreadGit implements ThreadGit {
 
       return this.fileDiff(path, lazyOthers, head).catch(asError);
     });
+  }
+
+  /**
+   * The checkout's staged change to a file (HEAD to the index), the rest of it (the index to disk), or what the branch
+   * committed to it since it left `base`, as git shows them.
+   */
+  private async stageDiff(
+    path: string,
+    stage: ChangeStage,
+    base?: string,
+  ): Promise<FileDiff> {
+    const file = locateFile(this.folders, path);
+    if (!file) throw new Error(`${path} is outside the project's folders.`);
+    let original: string;
+    let modified: string;
+
+    if (stage === 'branch') {
+      if (!base) throw new Error('A branch diff needs a base.');
+      [original, modified] = await forkAndHead(file.root, file.absolute, base);
+    } else {
+      const [head, index] = await headAndIndex(file.root, file.absolute);
+      const onDisk = () =>
+        existsSync(file.absolute) ? readFileSync(file.absolute, 'utf8') : '';
+
+      [original, modified] =
+        stage === 'staged' ? [head, index] : [index, onDisk()];
+    }
+
+    return {original, modified, ...(await textNumstat(original, modified))};
+  }
+
+  /** The files each folder's repository should stage or unstage, relative to the folder. */
+  private byRoot(paths: string[]): Map<string, string[]> {
+    const byRoot = new Map<string, string[]>();
+
+    for (const p of paths) {
+      const file = locateFile(this.folders, p);
+      if (!file) continue;
+      const rel = relative(file.root, file.absolute).split('\\').join('/');
+      byRoot.set(file.root, [...(byRoot.get(file.root) ?? []), rel]);
+    }
+
+    return byRoot;
+  }
+
+  /** What `list` finds in each repository, named the way the thread names its own files (`paths`). */
+  private async repoFiles<T extends {rel: string}>(
+    paths: string[],
+    list: (root: string) => Promise<T[]>,
+  ): Promise<(Omit<T, 'rel'> & {path: string})[]> {
+    const folders = this.folders;
+    const named = new Map(
+      paths.flatMap(p => {
+        const file = locateFile(folders, p);
+
+        return file ? [[file.absolute, p] as const] : [];
+      }),
+    );
+
+    const out: (Omit<T, 'rel'> & {path: string})[] = [];
+
+    for (const f of folders) {
+      if (!(await isRepo(f.path))) continue;
+
+      for (const {rel, ...file} of await list(f.path)) {
+        const absolute = join(f.path, rel);
+        const prefix = folders.length > 1 ? `${f.name}/` : '';
+        out.push({path: named.get(absolute) ?? prefix + rel, ...file});
+      }
+    }
+
+    return out;
   }
 
   /** The thread's files that other threads working in the same checkout changed too. */
@@ -312,26 +516,41 @@ export class LocalThreadGit implements ThreadGit {
 /** How many commits the log shows. */
 const LOG_LIMIT = 50;
 
-/** The branch checked out in `root`, against the default branch as the remote has it when it can, and its latest commits. */
-async function branchLog(root: string): Promise<BranchLog> {
-  const [branch, local] = await Promise.all([
+/**
+ * The branch checked out in `root`, against a base, and its latest commits. Without `baseOverride`, the base is the
+ * default branch as the remote has it when it can.
+ */
+async function branchLog(
+  root: string,
+  baseOverride: string | undefined,
+  /** Put before each file's path, naming the folder when the thread has several. */
+  prefix: string,
+): Promise<BranchLog> {
+  const [branch, defaultB] = await Promise.all([
     currentBranch(root),
     defaultBranch(root),
   ]);
 
-  const remote = local && `origin/${local}`;
-  const base =
+  const remote = defaultB && `origin/${defaultB}`;
+  const autoBase =
     remote && (await localRepos.remoteBranchExists(root, remote))
       ? remote
-      : local;
+      : defaultB;
+
+  const base = baseOverride ?? autoBase;
 
   // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
   // Before the first commit there's nothing to log.
-  const [{ahead, behind}, tips, out] = await Promise.all([
-    base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
-    git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
-    git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
-  ]);
+  const [{ahead, behind}, tips, out, hasUp, upstreamCounts, lines, files] =
+    await Promise.all([
+      base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
+      git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
+      git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
+      hasUpstream(root),
+      localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
+      base ? branchLines(root, base) : null,
+      base ? branchFiles(root, base) : [],
+    ]);
 
   const [head, baseTip] = tips.split('\n');
 
@@ -344,7 +563,26 @@ async function branchLog(root: string): Promise<BranchLog> {
     return {...c, refs: refs.filter(r => typeof r === 'string')};
   });
 
-  return {branch, base, ahead, behind, commits};
+  return {
+    branch,
+    base,
+    defaultBranch: defaultB,
+    ahead,
+    behind,
+    upstream: hasUp ? upstreamCounts : null,
+    lines,
+    files: files.map(({rel, ...f}) => ({path: prefix + rel, ...f})),
+    commits,
+  };
+}
+
+/** Whether the current branch tracks a remote branch of the same name. */
+async function tracksOwnName(root: string): Promise<boolean> {
+  const branch = await currentBranch(root);
+  if (!branch || !(await hasUpstream(root))) return false;
+  const merge = await git(root, ['config', '--get', `branch.${branch}.merge`]);
+
+  return merge.trim() === `refs/heads/${branch}`;
 }
 
 /** Commits on HEAD its upstream lacks, or, without one, that no remote branch has. */

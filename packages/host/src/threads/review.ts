@@ -1,11 +1,7 @@
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 
-import {
-  answerReviewQuestion,
-  generateReviewGuideSteps,
-  resolveModel,
-} from '@n8n-loop/core';
+import {answerReviewQuestion, generateReviewGuideSteps} from '@n8n-loop/core';
 import {
   EMPTY_REVIEW,
   type ReviewFindings,
@@ -18,6 +14,7 @@ import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {eventsTranscript} from '../memory-watch/transcript';
 import {readJsonFileAsync} from '../stores/json-file';
+import {threadModel} from '../thread-model';
 
 const reviewPath = (threadDir: string) => join(threadDir, 'review.json');
 
@@ -266,7 +263,7 @@ export async function conversation(
 }
 
 export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
-  const {store, settings} = ctx;
+  const {store} = ctx;
 
   const dir = (threadId: string) => {
     if (!store.thread(threadId)) throw new Error('Thread not found.');
@@ -274,24 +271,8 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
     return store.attachmentsDir(threadId);
   };
 
-  function model(threadId: string, preferSubagent: boolean) {
-    const config =
-      (preferSubagent
-        ? settings.subagentModelFor(store.thread(threadId)?.subagentModelId)
-        : undefined) ?? settings.modelFor(store.thread(threadId)?.modelId);
-
-    const connection = config && settings.connection(config.id);
-    if (!connection)
-      throw new Error('There is no model to use. Add one in Settings.');
-
-    return resolveModel(
-      connection.config,
-      connection.keys,
-      connection.env,
-      {},
-      {threadId, projectId: store.thread(threadId)?.projectId},
-    );
-  }
+  const model = (threadId: string, preferSubagent: boolean) =>
+    threadModel(ctx, threadId, preferSubagent);
 
   const save = (threadId: string, change: (s: ReviewState) => ReviewState) =>
     updateReview(dir(threadId), change).then(() => {});

@@ -5,6 +5,8 @@ import {THREADS_PAGE} from '@/features/command-palette/app-commands';
 import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
+import {type PanelShortcut, panelShortcut} from './panel-shortcut';
+
 interface Options {
   local: LocalApi | undefined;
   /** Whether a project's files are at hand for quick open; it closes when they aren't. */
@@ -13,6 +15,8 @@ interface Options {
   onToggleTerminal(): void;
   /** Cmd+W: closes the tab in front, or with the chat in front goes to a new thread. */
   onCloseKey(): void;
+  /** The right panel's keys (panel-shortcut.ts); false when there's no panel to act on, so the key goes on. */
+  onPanelKey(action: PanelShortcut): boolean;
   /** Cmd+N: a new thread where the open one is. */
   onNewKey(): void;
   /** Cmd+T: the new-artefact tab. */
@@ -44,6 +48,7 @@ export function useAppShortcuts({
   canQuickOpen,
   onToggleTerminal,
   onCloseKey,
+  onPanelKey,
   onNewKey,
   onNewTabKey,
   onCycleTab,
@@ -118,6 +123,14 @@ export function useAppShortcuts({
     setQuickOpen(false);
     setPaletteStart(THREADS_PAGE);
     setPaletteOpen(open => !open);
+  });
+
+  // The right panel's keys. Capture phase, like Cmd+K, so a focused control doesn't take them.
+  useCaptureKey(e => {
+    const action = panelShortcut(e, isMac());
+    if (!action || !onPanelKey(action)) return;
+    e.preventDefault();
+    e.stopPropagation();
   });
 
   // Cmd+P (Ctrl+P elsewhere) opens a file by name, only where the project's files are.

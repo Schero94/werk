@@ -1,4 +1,4 @@
-import type {SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, SharedChoice} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   AgentStaging,
   GitState,
@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
@@ -15,7 +15,7 @@ export interface GitActions {
   state: GitState | null;
   /** Git hasn't answered yet for the thread's changed files, so what's committed or pushed isn't known. */
   loading: boolean;
-  busy: 'commit' | 'push' | 'agent' | 'discard' | null;
+  busy: 'commit' | 'push' | 'pull' | 'agent' | 'discard' | 'stage' | null;
   error: string | null;
   /** Whether the project asks what to do with files other threads changed too before committing them. */
   warnShared: boolean;
@@ -31,50 +31,112 @@ export interface GitActions {
     others?: 'include' | 'unstage',
   ) => Promise<AgentStaging | null>;
   push: () => Promise<void>;
-  /** Throws away the uncommitted changes in these files; returns the paths left as they were, or null when it failed. */
-  discard: (files: string[]) => Promise<string[] | null>;
+  /** Brings in the upstream's commits, combined with unpushed ones as the user's git settings say; false when it failed. */
+  pull: () => Promise<boolean>;
+  /**
+   * Throws away the uncommitted changes in these files, or with 'unstaged' only what isn't staged; returns the paths left
+   * as they were, or null when it failed.
+   */
+  discard: (files: string[], stage?: 'unstaged') => Promise<string[] | null>;
+  /** Puts these files in the git index, or takes them out; false when it failed. */
+  stage: (files: string[]) => Promise<boolean>;
+  unstage: (files: string[]) => Promise<boolean>;
+  /** Commits whatever is staged; false when it failed, or nothing was staged. */
+  commitStaged: (message: string) => Promise<boolean>;
+  /** Loads the git state and diffs again, after HEAD moved (a branch switch) outside the panel's own actions. */
+  refresh: () => Promise<boolean>;
   /** Bumps after a commit, so diffs against HEAD load again. */
   version: number;
+  /** Bumps whenever the git index may have changed: through the panel, a commit included, or outside the app. */
+  indexVersion: number;
 }
 
-/** Each thread's last known git state, so switching back shows it at once instead of the previous thread's. */
+/** Each thread's or checkout's last known git state, so switching back shows it at once instead of the previous one's. */
 const stateCache = new Map<string, GitState | null>();
 
 /** How long edits must pause before git is asked again, so a run of edits refreshes once. */
 const REFRESH_DELAY_MS = 400;
 
-/** Whether the thread's changed files are committed and pushed, and the actions that get them there. */
+/** How often git is asked again while the window shows, for anything the checkout's watch missed. */
+const SAFETY_REFRESH_MS = 60_000;
+
+/**
+ * Counts changes to what git status shows in the checkout (files, the index, branches), however they were made: a
+ * terminal, an agent's shell, another app. Only while the window shows; shown again, it catches up. 0 on a remote host.
+ */
+function useCheckoutWatch(at: Checkout | null): number {
+  const [changes, setChanges] = useState(0);
+
+  useEffect(() => {
+    const api = local();
+    if (!at || !api) return;
+    const bump = () => setChanges(n => n + 1);
+    const off = api.onCheckoutChanged(bump);
+    const watch = () =>
+      document.hidden
+        ? api.unwatchCheckout().catch(() => {})
+        : api.watchCheckout(at).catch(() => {});
+
+    const shown = () => {
+      void watch();
+      if (!document.hidden) bump();
+    };
+
+    void watch();
+    document.addEventListener('visibilitychange', shown);
+    const timer = setInterval(
+      () => !document.hidden && bump(),
+      SAFETY_REFRESH_MS,
+    );
+
+    return () => {
+      off();
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', shown);
+      void api.unwatchCheckout().catch(() => {});
+    };
+  }, [at]);
+
+  return changes;
+}
+
+/**
+ * Whether the thread's changed files are committed and pushed, and the actions that get them there. Before a new
+ * thread starts, `at` is its checkout: there are no files of its own, but the checkout's can be staged, committed,
+ * pushed, pulled and discarded.
+ */
 export function useGitState(
-  threadId: string | null,
+  at: Checkout | null,
   changes: FileChange[],
   running: boolean,
   warnShared: boolean,
 ): GitActions {
+  const threadId = typeof at === 'string' ? at : null;
+  const key =
+    at && (typeof at === 'string' ? at : `${at.projectId}:${at.worktreeId}`);
+
   const [entry, setEntry] = useState<{
-    threadId: string | null;
+    key: string | null;
     state: GitState | null;
-  }>(() => ({
-    threadId,
-    state: (threadId && stateCache.get(threadId)) || null,
-  }));
+  }>(() => ({key, state: (key && stateCache.get(key)) || null}));
 
   // Until the new thread's state arrives, show what it was last time, never the thread before's.
   const state =
-    entry.threadId === threadId
-      ? entry.state
-      : (threadId && stateCache.get(threadId)) || null;
+    entry.key === key ? entry.state : (key && stateCache.get(key)) || null;
 
   const setState = useCallback(
     (s: GitState | null) => {
-      if (threadId) stateCache.set(threadId, s);
-      setEntry({threadId, state: s});
+      if (key) stateCache.set(key, s);
+      setEntry({key, state: s});
     },
-    [threadId],
+    [key],
   );
 
   const [busy, setBusy] = useState<GitActions['busy']>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [indexVersion, setIndexVersion] = useState(0);
+  const outside = useCheckoutWatch(at);
   const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
   const shownThread = useRef<string | null>(null);
@@ -111,8 +173,8 @@ export function useGitState(
       clearTimeout(timer);
       window.removeEventListener('focus', refresh);
     };
-    // `edits` and `running` only trigger a refresh.
-  }, [threadId, paths, edits, running, setState, asked]);
+    // `edits`, `running` and `outside` only trigger a refresh.
+  }, [threadId, paths, edits, running, outside, setState, asked]);
 
   const loading =
     Boolean(threadId && paths) && state === null && answered !== asked;
@@ -182,30 +244,50 @@ export function useGitState(
   );
 
   const push = useCallback(async () => {
-    if (!threadId) return;
+    if (!at) return;
     setBusy('push');
     setError(null);
 
     try {
-      setState(
-        await host.pushChanges(threadId, paths ? paths.split('\n') : []),
-      );
+      setState(await host.pushChanges(at, paths ? paths.split('\n') : []));
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
       setBusy(null);
     }
-  }, [threadId, paths, setState]);
+  }, [at, paths, setState]);
+
+  const pull = useCallback(async () => {
+    if (!at) return false;
+    setBusy('pull');
+    setError(null);
+
+    try {
+      setState(await host.pullChanges(at, paths ? paths.split('\n') : []));
+
+      // Pulled commits leave the unpushed count alone, so the branch log needs telling.
+      setVersion(v => v + 1);
+
+      return true;
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }, [at, paths, setState]);
 
   const discard = useCallback(
-    async (files: string[]) => {
-      if (!threadId || !paths) return null;
+    async (files: string[], stage?: 'unstaged') => {
+      if (!at) return null;
       setBusy('discard');
       setError(null);
 
       try {
-        const skipped = await host.discardChanges(threadId, files);
-        setState(await host.getGitState(threadId, paths.split('\n')));
+        const skipped = await host.discardChanges(at, files, stage);
+        if (threadId && paths)
+          setState(await host.getGitState(threadId, paths.split('\n')));
         setVersion(v => v + 1);
 
         return skipped;
@@ -217,7 +299,53 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [threadId, paths, setState],
+    [at, threadId, paths, setState],
+  );
+
+  /** Runs an index change, then refreshes what the index and a commit move: git state, and with a commit, the diffs. */
+  const changeIndex = useCallback(
+    async (work: (at: Checkout) => Promise<unknown>, commit = false) => {
+      if (!at) return false;
+      setBusy(commit ? 'commit' : 'stage');
+      setError(null);
+
+      try {
+        await work(at);
+        if (threadId && paths)
+          setState(await host.getGitState(threadId, paths.split('\n')));
+        if (commit) setVersion(v => v + 1);
+        setIndexVersion(v => v + 1);
+
+        return true;
+      } catch (err) {
+        setError(ipcErrorMessage(err));
+
+        return false;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [at, threadId, paths, setState],
+  );
+
+  const stage = useCallback(
+    (files: string[]) => changeIndex(a => host.stagePaths(a, files)),
+    [changeIndex],
+  );
+
+  const unstage = useCallback(
+    (files: string[]) => changeIndex(a => host.unstagePaths(a, files)),
+    [changeIndex],
+  );
+
+  const commitStaged = useCallback(
+    (message: string) => changeIndex(a => host.commitStaged(a, message), true),
+    [changeIndex],
+  );
+
+  const refresh = useCallback(
+    () => changeIndex(async () => undefined, true),
+    [changeIndex],
   );
 
   return {
@@ -230,7 +358,13 @@ export function useGitState(
     sharedChanges,
     stageForAgent,
     push,
+    pull,
     discard,
+    stage,
+    unstage,
+    commitStaged,
+    refresh,
     version,
+    indexVersion: indexVersion + outside,
   };
 }

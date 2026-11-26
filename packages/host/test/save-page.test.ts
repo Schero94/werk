@@ -180,7 +180,11 @@ test('savePage asks where in Downloads under the title and writes the page there
       },
     },
     previewStage: {},
-  } as unknown as Pick<AppContext, 'store' | 'cloud' | 'env' | 'previewStage'>);
+    fileWatch: {},
+  } as unknown as Pick<
+    AppContext,
+    'store' | 'cloud' | 'env' | 'previewStage' | 'fileWatch'
+  >);
 
   assert.equal(
     await handlers.savePage('t1', 'call_1', 'index.html', 'MCP: a/b vs master'),

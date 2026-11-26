@@ -1,3 +1,4 @@
+export {BranchPicker} from './branch-picker';
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
 export {Sidebar} from './sidebar';
 export {

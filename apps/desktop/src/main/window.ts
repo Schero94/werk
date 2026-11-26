@@ -81,6 +81,8 @@ export class MainWindow {
   constructor(private readonly preloadArgs: string[] = []) {}
   /** Called whenever the window comes to the front (true) or goes to the back or closes (false). */
   onFocusChange: ((focused: boolean) => void) | null = null;
+  /** The window closed, whichever one the app has opened. */
+  onClosed: (() => void) | null = null;
 
   get browserWindow(): BrowserWindow | null {
     return this.win;
@@ -172,6 +174,7 @@ export class MainWindow {
     win.on('closed', () => {
       this.win = null;
       this.onFocusChange?.(false);
+      this.onClosed?.();
     });
 
     this.win = win;

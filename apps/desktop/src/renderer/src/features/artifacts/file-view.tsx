@@ -1,4 +1,6 @@
 import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
+import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
 import {cn} from 'cn';
 import {
   ExternalLinkIcon,
@@ -20,7 +22,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {CompareEditor, FileEditor} from '@/features/changes/lazy-viewers';
+import {ViewedToggle} from '@/features/changes/changes-page';
+import {
+  CompareEditor,
+  DiffViewer,
+  FileEditor,
+} from '@/features/changes/lazy-viewers';
+import {LineStat} from '@/features/changes/source-control';
 import {host, local as localApi} from '@/lib/host';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
@@ -56,13 +64,19 @@ function blankFile(path: string): FileArtifact {
  *
  * A new file the user named has a draft marked `created` and nothing on disk: the tab opens empty in the editor and
  * the first save creates it. If the agent makes the same file first, the user picks which version to keep.
+ *
+ * A diff tab shows the file's uncommitted changes, or what the branch committed to it, instead.
  */
 export function FileView({
   tab,
+  at,
+  version,
   scope,
   active,
   pulse,
   askClose,
+  viewed,
+  onToggleViewed,
   onBack,
   onClose,
   onCancelClose,
@@ -70,6 +84,13 @@ export function FileView({
   onShowFolder,
 }: {
   tab: FileTab;
+  /** The thread, or the checkout with no thread yet, whose folders a diff tab's file is in. */
+  at: Checkout | null;
+  /** Bumps when the app changed git's index or HEAD, so the tab reads its file or diff again. */
+  version: number;
+  /** A diff tab's mark in the thread's review; absent with no thread to keep it. */
+  viewed?: boolean;
+  onToggleViewed?: () => void;
   /** The thread the tab belongs to: its unsaved edits are kept under it. */
   scope: string;
   active: boolean;
@@ -91,6 +112,7 @@ export function FileView({
     getDraft(scope, tab.path)?.created ? blankFile(tab.path) : null,
   );
 
+  const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<Rendered>(() =>
     getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
@@ -115,8 +137,32 @@ export function FileView({
   const load = useCallback(
     (quiet = false) => {
       let live = true;
-      const at = saves.current;
-      const current = () => live && at === saves.current;
+
+      const stop = () => {
+        live = false;
+      };
+
+      const saved = saves.current;
+      const current = () => live && saved === saves.current;
+
+      if (tab.diff && at) {
+        host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
+          d => {
+            if (!current()) return;
+            // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
+            setDiff(d.binary ? null : d);
+            setError(
+              d.binary
+                ? "Binary file changed; there's no text diff to show."
+                : null,
+            );
+          },
+          (err: Error) => current() && setError(err.message),
+        );
+
+        return stop;
+      }
+
       host.readFile(tab.path).then(
         f => {
           if (!current()) return;
@@ -177,14 +223,13 @@ export function FileView({
         },
       );
 
-      return () => {
-        live = false;
-      };
+      return stop;
     },
-    [tab.path, scope],
+    [tab.path, tab.diff, tab.base, at, scope],
   );
 
-  useEffect(() => load(), [load]);
+  // `version` only triggers a read.
+  useEffect(() => load(), [load, version]);
 
   // The agent edited something, or the tab came back to the front: see whether the file changed under it.
   const checked = useRef({pulse, active});
@@ -294,6 +339,17 @@ export function FileView({
 
   if (error) {
     body = <Notice>{error}</Notice>;
+  } else if (tab.diff) {
+    // The editor grows to fit the diff, so the tab scrolls.
+    body = diff && (
+      <div className="size-full overflow-y-auto bg-surface">
+        <DiffViewer
+          path={tab.path}
+          original={diff.original}
+          modified={diff.modified}
+        />
+      </div>
+    );
   } else if (!file) {
     body = null;
   } else if (file.type === 'unsupported' && file.dir) {
@@ -437,7 +493,17 @@ export function FileView({
         >
           {file?.relative ?? tab.path}
         </span>
+        {tab.diff && diff && (
+          <LineStat
+            additions={diff.additions}
+            deletions={diff.deletions}
+            className="type-caption"
+          />
+        )}
         <span className="flex-1" />
+        {tab.diff && onToggleViewed && (
+          <ViewedToggle viewed={!!viewed} onToggle={onToggleViewed} />
+        )}
         {created && !conflict && !note && (
           <span className="shrink-0 type-caption text-muted-soft">
             New file · not on disk until you save

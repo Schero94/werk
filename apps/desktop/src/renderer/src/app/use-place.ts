@@ -96,6 +96,12 @@ export function usePlace(
     [gitJobs, workspace?.threads, projectId],
   );
 
+  // One object per checkout, so effects keyed on it run when it changes, not on every render.
+  const place = useMemo(
+    () => (projectId ? {projectId, worktreeId, placement} : null),
+    [projectId, worktreeId, placement],
+  );
+
   const conflictPlace = useMemo(
     () => (projectId ? {projectId, worktreeId} : null),
     [projectId, worktreeId],
@@ -116,6 +122,7 @@ export function usePlace(
     placement,
     cloudThread,
     /** The checkout in view, by `placeKey`. */
+    place,
     key: projectId ? placeKey(projectId, worktreeId) : null,
     gitJobs,
     gitThreads,

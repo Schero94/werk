@@ -52,6 +52,10 @@ export {
 } from './intelligence/models/model-config.ts';
 export {resolveModel} from './intelligence/models/resolve-model.ts';
 export {
+  cleanCommitMessage,
+  generateCommitMessage,
+} from './intelligence/models/commit-message.ts';
+export {
   metered,
   meteredSteps,
   meteringMiddleware,

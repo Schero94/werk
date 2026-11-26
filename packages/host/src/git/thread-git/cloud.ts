@@ -3,6 +3,8 @@ import type {
   FileDiff,
   GitState,
   SharedFile,
+  StagedChange,
+  UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
@@ -41,6 +43,10 @@ export class CloudThreadGit implements ThreadGit {
     return this.git.push(paths);
   }
 
+  async pull(): Promise<GitState> {
+    throw new Error("Pulling isn't available for cloud threads yet.");
+  }
+
   async discard(): Promise<string[]> {
     throw new Error("Discarding changes isn't available in the cloud yet.");
   }
@@ -53,6 +59,27 @@ export class CloudThreadGit implements ThreadGit {
     return null;
   }
 
+  async staged(): Promise<StagedChange[]> {
+    return [];
+  }
+
+  async unstaged(): Promise<UnstagedChange[]> {
+    return [];
+  }
+
+  async stagePaths(): Promise<void> {
+    throw new Error("Staging isn't available in the cloud yet.");
+  }
+
+  async unstagePaths(): Promise<void> {
+    throw new Error("Staging isn't available in the cloud yet.");
+  }
+
+  async commitStaged(): Promise<void> {
+    throw new Error("Committing isn't available in the cloud yet.");
+  }
+
+  /** The whole change, whatever the stage: the box's index isn't shown apart yet. */
   diff(path: string): Promise<FileDiff> {
     return this.git.diff(path);
   }

@@ -5,13 +5,17 @@ import {Dispatcher, type Handlers} from './dispatcher';
 import type {HostEnv} from './env';
 import {HostEvents} from './events';
 import {refreshRepoIdentities} from './git/repo-identity';
+import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
 import {botHandlers} from './handlers/bot-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
+import {checksHandlers} from './handlers/checks-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
+import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
+import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
@@ -46,6 +50,10 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
+    ...checksHandlers(ctx),
+    ...portsHandlers(ctx),
+    ...agentSessionsHandlers(ctx),
+    ...commitMessageHandlers(ctx),
   };
 }
 
@@ -129,6 +137,8 @@ export function createHost({
 
       context.triggers.stop();
       context.bots.stop();
+      context.fileWatch.stop();
+      context.checkoutWatch.stop();
       context.threads.shutdown();
       // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([

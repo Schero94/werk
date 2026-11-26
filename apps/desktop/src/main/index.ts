@@ -372,6 +372,7 @@ app.whenReady().then(async () => {
     () => stagedDir(app.getPath('userData')),
   );
 
+  window.onClosed = () => host?.context.fileWatch.stop();
   // Read on every call: the dev build rebuilds the host when it switches data folder.
   const dispatcher = new Dispatcher(
     () => ({...host?.handlers, ...appHandlers}) as Handlers,

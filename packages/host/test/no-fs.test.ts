@@ -33,6 +33,7 @@ const ALLOWED: Record<string, string> = {
   'canvas/page.ts': 'blobs',
   'canvas/preview-files.ts': 'blobs',
   'canvas/preview.ts': 'blobs',
+  'canvas/save-page.ts': 'blobs',
   'thread-bundle/export.ts': 'blobs: a thread written out for the user',
   'thread-bundle/import.ts': 'blobs: a thread the user brings in',
   'handlers/bundle-handlers.ts': 'blobs: a thread written out for the user',
@@ -50,6 +51,10 @@ const ALLOWED: Record<string, string> = {
   'sources.ts': "the project's folders",
   'locate-file.ts': "the project's folders",
   'handlers/file-handlers.ts': "the project's folders",
+  'file-watch.ts':
+    "the project's folders: watched so the explorer shows changes",
+  'handlers/ports-handlers.ts':
+    "the project's folders: matching a server's working folder to a checkout",
   'handlers/project-handlers.ts': 'the Personal folder',
   'cloud/cloud.ts': "the project's secret files, sent to its cloud machine",
   'cloud/cloud-move.ts': 'worktrees',
@@ -70,6 +75,8 @@ const ALLOWED: Record<string, string> = {
   'memory/memory-import.ts':
     "host: an earlier copy of the app's data, read once",
   'memory/memory-source.ts': "host: other apps' memory files, read once",
+  'handlers/agent-sessions-scan.ts':
+    "host: other agents' session files, only read",
 };
 
 // The file backend's own helpers count too: writing through them is writing to the disk.

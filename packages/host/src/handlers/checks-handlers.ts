@@ -1,0 +1,358 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+
+import type {
+  ChecksUnavailable,
+  ChecksView,
+} from '@n8n-loop/protocol/host-api/checks';
+import type {Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Placement} from '@n8n-loop/protocol/host-api/types';
+
+import type {AppContext} from '../app-context';
+import type {Handlers} from '../dispatcher';
+import {currentBranch, defaultBranch, isRepo} from '../git/git';
+import {sandboxMounts} from '../sources';
+import type {StoredProject} from '../stores/workspace-store';
+import {
+  classifyGhError,
+  deleteCommentArgs,
+  editCommentArgs,
+  parseChecks,
+  parsePrComments,
+  parsePrView,
+  parseReviewThreads,
+  postCommentArgs,
+} from './checks-gh';
+
+const run = promisify(execFile);
+const GH_TIMEOUT = 20_000;
+const MAX_BUFFER = 10 * 1024 * 1024;
+
+type ChecksHandlers = Pick<
+  Handlers,
+  | 'getChecks'
+  | 'getCheckLog'
+  | 'createPullRequest'
+  | 'replyToPrComment'
+  | 'resolvePrThread'
+  | 'postPrComment'
+  | 'editPrComment'
+  | 'deletePrComment'
+>;
+
+const PR_FIELDS =
+  'number,title,state,url,isDraft,reviewDecision,mergeStateStatus,mergeable,baseRefName,headRefName';
+
+const CHECK_FIELDS = 'name,bucket,state,link,startedAt,completedAt,workflow';
+
+const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 50) {
+        nodes {
+          id
+          isResolved
+          path
+          comments(first: 50) {
+            nodes { databaseId body createdAt url author { login } }
+          }
+        }
+      }
+      comments(first: 50) {
+        nodes { databaseId body createdAt url author { login } }
+      }
+    }
+  }
+}`;
+
+const RESOLVE_MUTATION = `mutation($id: ID!) {
+  resolveReviewThread(input: {threadId: $id}) { thread { id } }
+}`;
+
+type GhResult =
+  | {ok: true; stdout: string}
+  | {ok: false; code?: string; stderr: string};
+
+/**
+ * Checks: a checkout's pull request, its CI checks and review comments, read and acted on with the `gh` CLI on the
+ * host machine. Review threads and comment replies are best-effort: a GraphQL hiccup hides them but not the checks.
+ */
+export function checksHandlers(ctx: AppContext): ChecksHandlers {
+  const {store} = ctx;
+  // Fetched once per app run: the signed-in gh user doesn't change while the host keeps running.
+  let cachedLogin: string | null | undefined;
+  // shortcut: each folder's `owner/repo` as gh first named it, kept for the app's run; a changed remote or `gh repo
+  // set-default` shows after a restart. Only found repositories are kept, so signing in or installing gh shows at once.
+  const repoOf = new Map<string, string>();
+
+  function project(id: string): StoredProject {
+    const p = store.project(id);
+    if (!p) throw new Error('Project not found.');
+
+    return p;
+  }
+
+  function placementOf(place: Place): Placement {
+    if (!place.worktreeId) return place.placement ?? 'local';
+    const w = project(place.projectId).worktrees?.find(
+      x => x.id === place.worktreeId,
+    );
+
+    if (!w) throw new Error('Worktree not found.');
+
+    return w.placement ?? 'local';
+  }
+
+  /** The place's repository folder on this machine: the first of its folders that is one. */
+  async function repoDir(place: Place): Promise<string | null> {
+    const p = project(place.projectId);
+    const w = place.worktreeId
+      ? p.worktrees?.find(x => x.id === place.worktreeId)
+      : undefined;
+
+    for (const {path} of sandboxMounts(p.sources, w))
+      if (await isRepo(path)) return path;
+
+    return null;
+  }
+
+  async function gh(args: string[], cwd: string): Promise<GhResult> {
+    try {
+      const {stdout} = await run('gh', args, {
+        cwd,
+        timeout: GH_TIMEOUT,
+        maxBuffer: MAX_BUFFER,
+      });
+
+      return {ok: true, stdout};
+    } catch (e) {
+      const err = e as {code?: string; stderr?: string; message?: string};
+
+      return {
+        ok: false,
+        code: err.code,
+        stderr: err.stderr ?? err.message ?? '',
+      };
+    }
+  }
+
+  /** The signed-in gh user's login, read once and cached for the rest of the app's run. */
+  async function viewerLogin(dir: string): Promise<string | null> {
+    if (cachedLogin !== undefined) return cachedLogin;
+    const r = await gh(['api', 'user', '--jq', '.login'], dir);
+    cachedLogin = r.ok ? r.stdout.trim() || null : null;
+
+    return cachedLogin;
+  }
+
+  /** The place's repository, as `gh` sees it (`owner/repo`), or why the Checks tab can't use it. */
+  async function resolve(
+    place: Place,
+  ): Promise<
+    | {dir: string; repo: string}
+    | {kind: 'unavailable'; reason: ChecksUnavailable}
+  > {
+    if (placementOf(place) === 'cloud')
+      return {kind: 'unavailable', reason: 'cloud'};
+    const dir = await repoDir(place);
+    if (!dir) return {kind: 'unavailable', reason: 'no-repo'};
+    const known = repoOf.get(dir);
+    if (known) return {dir, repo: known};
+    const r = await gh(['repo', 'view', '--json', 'nameWithOwner'], dir);
+
+    if (!r.ok) {
+      const fail = classifyGhError(r.code, r.stderr);
+
+      return {
+        kind: 'unavailable',
+        reason:
+          fail.kind === 'no-gh' || fail.kind === 'no-auth'
+            ? fail.kind
+            : 'not-github',
+      };
+    }
+
+    const repo = (JSON.parse(r.stdout) as {nameWithOwner: string})
+      .nameWithOwner;
+
+    repoOf.set(dir, repo);
+
+    return {dir, repo};
+  }
+
+  /** The full Checks view for an already-resolved repository folder. */
+  async function viewOf(dir: string, repo: string): Promise<ChecksView> {
+    const pr = await gh(['pr', 'view', '--json', PR_FIELDS], dir);
+
+    if (!pr.ok) {
+      const fail = classifyGhError(pr.code, pr.stderr);
+
+      if (fail.kind === 'no-pr') {
+        const [current, base] = await Promise.all([
+          currentBranch(dir),
+          defaultBranch(dir),
+        ]);
+
+        return current && current === base
+          ? {kind: 'unavailable', reason: 'default-branch'}
+          : {kind: 'no-pr'};
+      }
+
+      // The repository lookup that would catch these is skipped once it's known.
+      if (fail.kind === 'no-gh' || fail.kind === 'no-auth')
+        return {kind: 'unavailable', reason: fail.kind};
+
+      throw new Error(
+        fail.kind === 'other' ? fail.message : 'gh pr view failed.',
+      );
+    }
+
+    const info = parsePrView(pr.stdout);
+    const [owner, name] = repo.split('/');
+    const [checksResult, threadsResult, viewer] = await Promise.all([
+      gh(['pr', 'checks', String(info.number), '--json', CHECK_FIELDS], dir),
+      gh(
+        [
+          'api',
+          'graphql',
+          '-f',
+          `query=${THREADS_QUERY}`,
+          '-f',
+          `owner=${owner}`,
+          '-f',
+          `name=${name}`,
+          '-F',
+          `number=${info.number}`,
+        ],
+        dir,
+      ),
+      viewerLogin(dir),
+    ]);
+
+    return {
+      kind: 'pr',
+      pr: info,
+      checks: checksResult.ok ? parseChecks(checksResult.stdout) : [],
+      threads: threadsResult.ok ? parseReviewThreads(threadsResult.stdout) : [],
+      comments: threadsResult.ok ? parsePrComments(threadsResult.stdout) : [],
+      viewer,
+    };
+  }
+
+  return {
+    async getChecks(place) {
+      const r = await resolve(place);
+
+      return 'kind' in r ? r : viewOf(r.dir, r.repo);
+    },
+
+    async getCheckLog(place, link) {
+      const r = await resolve(place);
+      if ('kind' in r) return null;
+      const jobId = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(link)?.[1];
+      if (!jobId) return null;
+      const log = await gh(
+        ['api', `repos/${r.repo}/actions/jobs/${jobId}/logs`],
+        r.dir,
+      );
+
+      return log.ok ? log.stdout.split('\n').slice(-200).join('\n') : null;
+    },
+
+    async createPullRequest(place, input) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't create a pull request here.");
+      const created = await gh(
+        [
+          'pr',
+          'create',
+          '--title',
+          input.title,
+          '--body',
+          input.body,
+          ...(input.base ? ['--base', input.base] : []),
+        ],
+        r.dir,
+      );
+
+      if (!created.ok) {
+        const fail = classifyGhError(created.code, created.stderr);
+        throw new Error(
+          fail.kind === 'other'
+            ? fail.message
+            : "Couldn't create the pull request.",
+        );
+      }
+
+      return viewOf(r.dir, r.repo);
+    },
+
+    async replyToPrComment(place, number, commentId, body) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't reply here.");
+      const reply = await gh(
+        [
+          'api',
+          `repos/${r.repo}/pulls/${number}/comments/${commentId}/replies`,
+          '-f',
+          `body=${body}`,
+        ],
+        r.dir,
+      );
+
+      if (!reply.ok) throw new Error("Couldn't send the reply.");
+
+      return viewOf(r.dir, r.repo);
+    },
+
+    async resolvePrThread(place, threadId) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't resolve this thread here.");
+      const resolved = await gh(
+        [
+          'api',
+          'graphql',
+          '-f',
+          `query=${RESOLVE_MUTATION}`,
+          '-f',
+          `id=${threadId}`,
+        ],
+        r.dir,
+      );
+
+      if (!resolved.ok) throw new Error("Couldn't resolve the thread.");
+
+      return viewOf(r.dir, r.repo);
+    },
+
+    async postPrComment(place, url, body) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't comment here.");
+      const posted = await gh(postCommentArgs(url, body), r.dir);
+
+      if (!posted.ok) throw new Error("Couldn't post the comment.");
+
+      return viewOf(r.dir, r.repo);
+    },
+
+    async editPrComment(place, commentId, body) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't edit this comment here.");
+      const edited = await gh(editCommentArgs(r.repo, commentId, body), r.dir);
+
+      if (!edited.ok) throw new Error("Couldn't edit the comment.");
+
+      return viewOf(r.dir, r.repo);
+    },
+
+    async deletePrComment(place, commentId) {
+      const r = await resolve(place);
+      if ('kind' in r) throw new Error("Can't delete this comment here.");
+      const deleted = await gh(deleteCommentArgs(r.repo, commentId), r.dir);
+
+      if (!deleted.ok) throw new Error("Couldn't delete the comment.");
+
+      return viewOf(r.dir, r.repo);
+    },
+  };
+}

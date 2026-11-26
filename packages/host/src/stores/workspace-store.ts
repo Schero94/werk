@@ -148,6 +148,22 @@ export class WorkspaceStore {
     return sandboxMounts(project.sources, this.worktreeOf(projectId, threadId));
   }
 
+  /** A checkout's folders, whether or not a thread works in it: the worktree's copies of git folders, if it is one. */
+  checkoutMounts(place: {
+    projectId: string;
+    worktreeId: string | null;
+  }): {name: string; path: string}[] {
+    const project = this.project(place.projectId);
+    if (!project) throw new Error('Project not found.');
+    const worktree = place.worktreeId
+      ? project.worktrees?.find(w => w.id === place.worktreeId)
+      : undefined;
+
+    if (place.worktreeId && !worktree) throw new Error('Worktree not found.');
+
+    return sandboxMounts(project.sources, worktree);
+  }
+
   /** The worktree a thread, or the project's blank thread (null), works in; undefined for Local or Cloud's checkout. */
   worktreeOf(
     projectId: string,

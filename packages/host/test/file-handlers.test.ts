@@ -63,11 +63,12 @@ function setup() {
         },
       },
     },
+    fileWatch: {},
     previewStage: {},
     userEdits,
   } as unknown as Pick<
     AppContext,
-    'store' | 'cloud' | 'env' | 'previewStage' | 'userEdits'
+    'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage' | 'userEdits'
   >);
 
   // Handlers may answer synchronously; these always do it as a promise, for assert.rejects.

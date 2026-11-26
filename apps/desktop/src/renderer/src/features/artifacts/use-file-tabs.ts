@@ -1,3 +1,4 @@
+import type {ChangeStage} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useMemo} from 'react';
 
 import {isTabOf, useKeptByKey} from '@/lib/kept-tabs';
@@ -14,6 +15,10 @@ export interface FileTab {
   /** The file's path in the project, as findFile gave it. */
   path: string;
   title: string;
+  /** Shows the checkout's staged or unstaged change to the file, or what the branch committed to it, instead of the file. */
+  diff?: ChangeStage;
+  /** What a branch diff compares with. */
+  base?: string;
   /** Opened by a click in the file tree: the next file picked there takes this tab's place instead of adding one. */
   fromTree?: boolean;
   /** No file yet: it says to pick one in the file tree, and the first one picked takes its place. */
@@ -21,7 +26,12 @@ export interface FileTab {
 }
 
 const PREFIX = 'file:';
-export const fileTabId = (path: string): string => PREFIX + path;
+export const fileTabId = (
+  path: string,
+  diff?: ChangeStage,
+  base?: string,
+): string =>
+  PREFIX + (diff ? `${diff}:` : '') + (base ? `${base}:` : '') + path;
 export const isFileTabId = (id: string): boolean => id.startsWith(PREFIX);
 /** The tab waiting for a file to be picked in the file tree; no file's path is empty, so it can't clash. */
 const PICK_ID = fileTabId('');
@@ -49,14 +59,30 @@ export function useFileTabs(threadId: string | null) {
   );
 
   /**
-   * Opens a file's tab, or finds its open one; returns the tab's id. A file picked in the file tree replaces the tab
-   * the tree opened last, in its place, so browsing the tree doesn't pile up tabs; tabs opened from anywhere else
-   * are kept. Opening the tree's tab from elsewhere keeps it from being replaced.
+   * Opens a file's tab, or with `diff` a tab of its staged or unstaged change or, against `base`, of what the branch
+   * committed to it; or finds the open one. Returns its id. A file picked in the file tree replaces the tab the tree
+   * opened last, in its place, so browsing the tree doesn't pile up tabs; tabs opened from anywhere else are kept.
+   * Opening the tree's tab from elsewhere keeps it from being replaced.
    */
   const open = useCallback(
-    (path: string, from?: 'tree'): string => {
-      const id = fileTabId(path);
-      const title = path.split('/').filter(Boolean).at(-1) ?? path;
+    (
+      path: string,
+      {
+        from,
+        diff,
+        base,
+      }: {from?: 'tree'; diff?: ChangeStage; base?: string} = {},
+    ): string => {
+      const id = fileTabId(path, diff, base);
+      const name = path.split('/').filter(Boolean).at(-1) ?? path;
+      // A partly staged file can have both open, and its branch diff too.
+      const title =
+        diff === 'staged'
+          ? `${name} (staged)`
+          : diff === 'branch'
+            ? `${name} (vs ${base})`
+            : name;
+
       const fromTree = from === 'tree';
       update(list => {
         const existing = list.find(t => t.id === id);
@@ -66,7 +92,16 @@ export function useFileTabs(threadId: string | null) {
             ? list.map(t => (t.id === id ? {...t, fromTree: false} : t))
             : list;
 
-        const tab: FileTab = {kind: 'file', id, path, title, fromTree};
+        const tab: FileTab = {
+          kind: 'file',
+          id,
+          path,
+          title,
+          diff,
+          base,
+          fromTree,
+        };
+
         // The waiting tab is taken first; then the tab the tree opened last.
         const waiting = list.findIndex(t => t.pick);
         const previous = !fromTree

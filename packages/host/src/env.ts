@@ -22,6 +22,8 @@ export interface DesktopShell {
   openPath(path: string): Promise<string>;
   showItemInFolder(path: string): void;
   openExternal(url: string): Promise<void>;
+  /** Moves a file or folder to the trash (macOS Trash, Windows Recycle Bin, Linux trash). */
+  trashItem?(path: string): Promise<void>;
   /** Asks the user for folders; empty when they cancel. */
   pickFolders(defaultPath: string): Promise<string[]>;
   /** Asks where to save a file, starting from `defaultPath`, under the dialog's `title`; null when they cancel. */
