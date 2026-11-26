@@ -77,10 +77,11 @@ function browserFor(threadId: string): BrowserControl {
 
   return {
     open: url => call('open', url),
-    read: () => call('read'),
+    read: selector => call('read', selector),
     click: target => call('click', target),
     type: (target, text, submit) => call('type', target, text, submit),
     go: where => call('go', where),
+    waitFor: (selector, timeoutMs) => call('waitFor', selector, timeoutMs),
     evaluate: script => call('evaluate', script),
     screenshot: async () => {
       const png = await call<Uint8Array | null>('screenshot');

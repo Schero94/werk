@@ -19,6 +19,7 @@ const browser: BrowserControl = {
   click: async () => page,
   type: async () => page,
   go: async () => page,
+  waitFor: async () => page,
   evaluate: async () => '1',
   screenshot: async () => null,
 };
@@ -28,22 +29,14 @@ const tools = (namespace as ToolNamespace).tools;
 
 const INPUTS: Record<string, unknown> = {
   browser_open: {url: 'https://example.com/'},
-  browser_navigate: {action: 'back'},
   browser_read: {},
   browser_screenshot: {},
-  browser_click: {target: '1'},
-  browser_type: {target: '1', text: 'hi'},
-  browser_eval: {script: 'document.title'},
+  browser_run: {script: 'await page.click(1);'},
 };
 
-const READS = [
-  'browser_open',
-  'browser_navigate',
-  'browser_read',
-  'browser_screenshot',
-];
+const READS = ['browser_open', 'browser_read', 'browser_screenshot'];
 
-const CHANGES = ['browser_click', 'browser_type', 'browser_eval'];
+const CHANGES = ['browser_run'];
 
 /** The tool's own gate under a thread's policy, as the approval flow asks for it. */
 async function ownGate(name: string, policy: ApprovalPolicy) {
@@ -93,7 +86,7 @@ async function botDecides(
   return gate(call, await ownGate(name, policy));
 }
 
-test('opening, going to and reading pages are reads; clicking, typing and scripts are changes', async () => {
+test('opening, reading and screenshots are reads; browser_run is a change', async () => {
   for (const name of READS)
     assert.equal((await ownGate(name, 'ask')).readOnly, true, name);
   for (const name of CHANGES)
@@ -110,20 +103,20 @@ test('a bot opens a page without asking, whatever its access to the browser', as
       );
 });
 
-test('a bot clicking asks under ask access, even under a loose policy', async () => {
+test('a bot running browser scripts asks under ask access, even under a loose policy', async () => {
   for (const name of CHANGES)
     assert.equal((await botDecides(name, 'ask', 'yolo'))?.decision, 'ask');
 });
 
-test('a bot clicking goes ahead under auto access, and when it has no setting, even under an asking policy', async () => {
+test('a bot running browser scripts goes ahead under auto access, and when it has no setting, even under an asking policy', async () => {
   for (const name of CHANGES) {
     assert.equal((await botDecides(name, 'auto', 'ask'))?.decision, 'allow');
     assert.equal((await botDecides(name, undefined, 'ask'))?.decision, 'allow');
   }
 });
 
-test('a bot clicking is refused under read access, with a reason the bot can pass on', async () => {
-  const gate = await botDecides('browser_click', 'read', 'yolo');
+test('a bot running browser scripts is refused under read access, with a reason the bot can pass on', async () => {
+  const gate = await botDecides('browser_run', 'read', 'yolo');
   assert.equal(gate?.decision, 'deny');
   assert.match(gate?.refusal ?? '', /only open and read pages in the browser/);
 });
@@ -135,7 +128,7 @@ test('in a normal thread, reads skip the question under every policy but read-on
     assert.equal((await ownGate(name, 'read-only')).decision, 'ask');
   }
 
-  assert.equal((await ownGate('browser_click', 'ask')).decision, 'ask');
-  assert.equal((await ownGate('browser_click', 'auto')).decision, 'allow');
-  assert.equal((await ownGate('browser_click', 'read-only')).decision, 'deny');
+  assert.equal((await ownGate('browser_run', 'ask')).decision, 'ask');
+  assert.equal((await ownGate('browser_run', 'auto')).decision, 'allow');
+  assert.equal((await ownGate('browser_run', 'read-only')).decision, 'deny');
 });

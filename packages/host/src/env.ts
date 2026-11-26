@@ -63,14 +63,16 @@ export interface BrowserPage {
 
 /** Drives the app's built-in browser. Targets are refs from `read` (e.g. "12") or CSS selectors. */
 export interface BrowserControl {
-  /** Loads a URL and brings the thread's browser tab to the front; resolves once the page has loaded. */
+  /** Loads a URL and brings the thread's browser tab to the front; resolves once the page is ready. */
   open(url: string): Promise<BrowserPage>;
   /** The page's text, with its links, buttons and fields numbered as refs for `click` and `type`. */
-  read(): Promise<{page: BrowserPage; text: string}>;
+  read(selector?: string): Promise<{page: BrowserPage; text: string}>;
   click(target: string): Promise<BrowserPage>;
   /** Replaces a field's value with `text`; `submit` presses Enter after. */
   type(target: string, text: string, submit: boolean): Promise<BrowserPage>;
   go(where: 'back' | 'forward' | 'reload'): Promise<BrowserPage>;
+  /** Waits for a CSS selector to match an element in the page, up to `timeoutMs`. */
+  waitFor(selector: string, timeoutMs?: number): Promise<BrowserPage>;
   /** Runs a script in the page and returns its result as JSON text. */
   evaluate(script: string): Promise<string>;
   /** The visible part of the page as PNG; null when nothing is showing. */

@@ -1,5 +1,6 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import vm from 'node:vm';
 
 import {
   decideMcp,
@@ -25,6 +26,14 @@ const NAMESPACE = 'browser';
 const SERVER = BROWSER_APP;
 /** Most page text handed to the model in one read. */
 const MAX_READ = 40_000;
+/** Default timeout for page.waitForText / page.waitForFunction. */
+const WAIT_DEFAULT_MS = 5_000;
+/** Poll interval for page.waitForText / page.waitForFunction. */
+const WAIT_POLL_MS = 100;
+/** Hard wall-clock limit for one `browser_run` script. */
+const RUN_TIMEOUT_MS = 60_000;
+/** Synchronous CPU slice limit when compiling/starting a `browser_run` script. */
+const VM_SYNC_TIMEOUT_MS = 5_000;
 /**
  * When more than this fraction of lines changed between reads on the same URL, return the whole page rather than a
  * diff that is harder to read than the page itself.
@@ -159,37 +168,28 @@ export function diffPageText(before: string, after: string): string | null {
   return renderHunks(ops);
 }
 
-const Target = z
-  .string({
-    error:
-      'target is required: a ref number from browser_read, e.g. "12", or a CSS selector.',
-  })
-  .min(1)
-  .max(2000)
-  .describe(
-    'The element: a ref number from browser_read, e.g. "12", or a CSS selector, e.g. "#search".',
-  );
-
-/**
- * Models often name the element `ref`, as browser_read numbers them, and send the number as a number: both are taken
- * as `target`.
- */
-const withTarget = <S extends z.ZodType>(schema: S) =>
-  z.preprocess(raw => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-    const {ref, ...rest} = raw as Record<string, unknown>;
-    const target = rest.target ?? ref;
-
-    if (target === undefined) return rest;
-
-    return {
-      ...rest,
-      target: typeof target === 'number' ? String(target) : target,
-    };
-  }, schema);
-
 const SCRIPT_REQUIRED =
-  'script is required: the JavaScript to run in the page, e.g. script set to document.title, or to return [...document.links].length.';
+  'script is required: an async JavaScript body using the `page` helper, e.g. `await page.click("12");` or `return await page.eval(() => document.title);`.';
+
+const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
+- \`browser_open\`: open a URL and read the page with numbered [ref] elements.
+- \`browser_read\`: read the current page (returns a compact diff on the same URL unless \`full: true\`; pass \`selector\` to read just one region, e.g. "main").
+- \`browser_run\`: run an async JavaScript script on the host with a \`page\` helper to batch clicks, form fills, navigations, waits, and extraction in one turn:
+  - \`await page.open(url)\` -> \`{url, title}\`
+  - \`await page.click(target)\` (ref number or CSS selector) -> \`{url, title}\`
+  - \`await page.type(target, text, {submit?: boolean})\` (works for inputs, textareas, and selects) -> \`{url, title}\`
+  - \`await page.select(target, value)\` (alias for selecting a \`<select>\` option) -> \`{url, title}\`
+  - \`await page.go('back' | 'forward' | 'reload')\` -> \`{url, title}\`
+  - \`await page.waitFor(selector, timeoutMs?)\` -> \`{url, title}\`
+  - \`await page.waitForText(text, timeoutMs?)\` (wait until visible page text includes \`text\`) -> \`{url, title}\`
+  - \`await page.waitForFunction(fnOrScript, timeoutMs?)\` (poll in-page predicate until truthy; returns its value)
+  - \`await page.read({selector?})\` -> \`{url, title, text}\`
+  - \`await page.eval(fnOrScript, ...args)\` -> parsed JSON value from inside the page (pass a function like \`(n) => document.title + n\` with JSON args, an \`async () => { ... }\`, or a JS string)
+  - \`await page.sleep(ms)\` (up to 10s)
+  Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` automatically returns what changed on the page (or the full new page if it navigated).
+- \`browser_screenshot\`: capture a PNG of the visible viewport.
+
+Prefer batching multi-step flows (filling a form, clicking submit, waiting for a result, extracting data) into a single \`browser_run\` call instead of one tool call per action.`;
 
 const clip = (text: string, max: number) =>
   text.length <= max
@@ -201,6 +201,211 @@ const describePage = (p: BrowserPage) =>
 
 const errorText = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
+
+const asTarget = (target: string | number): string => {
+  const s = typeof target === 'number' ? String(target) : String(target ?? '');
+  if (!s.trim())
+    throw new Error(
+      'target is required: a ref number from browser_read, e.g. "12", or a CSS selector.',
+    );
+
+  return s;
+};
+
+/**
+ * Runs an async browser script in an isolated `node:vm` context with only `page` and safe builtins.
+ * Calls through `BrowserControl` so it works identically on Electron and cloud CDP adapters.
+ */
+async function runBrowserScript(
+  script: string,
+  browser: BrowserControl,
+  onNavigated: () => void,
+): Promise<unknown> {
+  const evalInPage = async (
+    fnOrScript: string | ((...args: unknown[]) => unknown),
+    ...args: unknown[]
+  ): Promise<unknown> => {
+    const code =
+      typeof fnOrScript === 'function'
+        ? `(${fnOrScript.toString()})(...${JSON.stringify(args)})`
+        : String(fnOrScript);
+
+    const raw = await browser.evaluate(code);
+    if (raw === 'undefined') return undefined;
+
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+  };
+
+  const pollUntil = async <T>(
+    check: () => Promise<T | false | null | undefined>,
+    timeoutMs: number | undefined,
+    what: string,
+  ): Promise<T> => {
+    const limit = Math.max(
+      100,
+      Math.min(Number(timeoutMs) || WAIT_DEFAULT_MS, 30_000),
+    );
+
+    const deadline = Date.now() + limit;
+
+    while (true) {
+      const value = await check();
+      if (value) return value;
+
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out after ${limit}ms waiting for ${what}.`);
+      }
+
+      await new Promise(r => setTimeout(r, WAIT_POLL_MS));
+    }
+  };
+
+  const pageApi = Object.freeze({
+    open: async (url: string) => {
+      const p = await browser.open(String(url));
+      onNavigated();
+
+      return p;
+    },
+    read: async (opts?: {selector?: string}) => {
+      const {page, text} = await browser.read(opts?.selector);
+
+      return {url: page.url, title: page.title, text};
+    },
+    click: async (target: string | number) => browser.click(asTarget(target)),
+    type: async (
+      target: string | number,
+      text: string,
+      opts?: boolean | {submit?: boolean},
+    ) => {
+      const submit =
+        typeof opts === 'boolean' ? opts : Boolean(opts?.submit ?? false);
+
+      return browser.type(asTarget(target), String(text), submit);
+    },
+    select: async (target: string | number, value: string) =>
+      browser.type(asTarget(target), String(value), false),
+    go: async (where: 'back' | 'forward' | 'reload') => {
+      const p = await browser.go(where);
+      onNavigated();
+
+      return p;
+    },
+    waitFor: async (selector: string, timeoutMs?: number) =>
+      browser.waitFor(String(selector), timeoutMs),
+    waitForText: async (text: string, timeoutMs?: number) => {
+      const needle = String(text ?? '');
+      if (!needle)
+        throw new Error('waitForText requires a non-empty text string.');
+
+      return pollUntil(
+        async () => {
+          const hit = await evalInPage(
+            `(() => { const b = document.body; if (!b) return false; if (!(b.innerText || b.textContent || '').includes(${JSON.stringify(needle)})) return false; return {url: location.href, title: document.title}; })()`,
+          );
+
+          return hit && typeof hit === 'object' ? (hit as BrowserPage) : false;
+        },
+        timeoutMs,
+        `text ${JSON.stringify(needle)}`,
+      );
+    },
+    waitForFunction: async (
+      fnOrScript: string | ((...args: unknown[]) => unknown),
+      timeoutMs?: number,
+    ) =>
+      pollUntil(
+        async () => {
+          try {
+            const val = await evalInPage(fnOrScript);
+
+            return val ? val : false;
+          } catch {
+            return false;
+          }
+        },
+        timeoutMs,
+        'condition',
+      ),
+    eval: evalInPage,
+    sleep: async (ms: number) => {
+      const clamped = Math.max(0, Math.min(Number(ms) || 0, 10_000));
+      await new Promise(r => setTimeout(r, clamped));
+    },
+  });
+
+  // Null-prototype sandbox: no `process`, `require`, `globalThis` Node escapes, timers or fs.
+  const sandbox = Object.assign(Object.create(null), {
+    page: pageApi,
+    browser: pageApi,
+    URL,
+    URLSearchParams,
+    JSON,
+    Math,
+    Date,
+    RegExp,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Map,
+    Set,
+    Promise,
+    Error,
+    encodeURIComponent,
+    decodeURIComponent,
+  });
+
+  const context = vm.createContext(sandbox, {
+    codeGeneration: {strings: false, wasm: false},
+  });
+
+  const wrapped = `(async () => {\n${script}\n})()`;
+  const compiled = new vm.Script(wrapped, {filename: 'browser_run.js'});
+
+  let timer: NodeJS.Timeout | undefined;
+
+  try {
+    const promise = Promise.resolve(
+      compiled.runInContext(context, {timeout: VM_SYNC_TIMEOUT_MS}),
+    );
+
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `browser_run timed out after ${RUN_TIMEOUT_MS / 1000}s.`,
+              ),
+            ),
+          RUN_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function summarizeRun(script: string, title?: string): string {
+  const clean = title?.trim();
+  if (clean) return clean.length > 80 ? `${clean.slice(0, 77)}…` : clean;
+
+  const first =
+    script
+      .split('\n')
+      .map(l => l.trim())
+      .find(l => l && !l.startsWith('//')) ?? 'Run browser script';
+
+  return first.length > 60 ? `${first.slice(0, 57)}…` : first;
+}
 
 /**
  * One browser tool. Opening, reading and looking at pages are reads, which skip the question under every policy but
@@ -256,8 +461,13 @@ export function browserTools({
 }): ExtraTools {
   let lastRead: {url: string; text: string} | null = null;
 
-  const readPage = async (full = false): Promise<string> => {
-    const {page, text} = await browser.read();
+  const readPage = async (full = false, selector?: string): Promise<string> => {
+    const {page, text} = await browser.read(selector);
+
+    if (selector) {
+      return `${describePage(page)} (${selector})\n\n${clip(text, MAX_READ)}`;
+    }
+
     const prev = lastRead;
     lastRead = {url: page.url, text};
 
@@ -297,90 +507,57 @@ export function browserTools({
     }),
     browser_read: browserTool('browser_read', true, {
       description:
-        'Read the page open in the built-in browser: its text, with interactive elements numbered as [ref] for browser_click and browser_type (plus states like checked, disabled, expanded, dropdown options, and open dialogs). Returns only changes since the last read on the same URL unless full is true.',
+        'Read the page open in the built-in browser: its text, with interactive elements numbered as [ref] for browser_run (plus states like checked, disabled, expanded, dropdown options, and open dialogs). Returns only changes since the last read on the same URL unless full is true. Pass selector to read only one region (e.g. "main").',
       schema: z.object({
         full: z
           .boolean()
           .optional()
           .describe('Return the full page text instead of only changes.'),
+        selector: z
+          .string()
+          .min(1)
+          .max(2000)
+          .optional()
+          .describe(
+            'Optional CSS selector to read only that subtree, e.g. "main" or "#results".',
+          ),
       }),
-      run: async ({full}) => readPage(full ?? false),
-      summary: () => 'Read page',
+      run: async ({full, selector}) => readPage(full ?? false, selector),
+      summary: ({selector}) => (selector ? `Read ${selector}` : 'Read page'),
     }),
-    browser_click: browserTool('browser_click', false, {
+    browser_run: browserTool('browser_run', false, {
       description:
-        'Click a link, button or other element in the built-in browser, then return what changed on the page (or the full new page if it navigated). Pass the element as target: its ref number, or a CSS selector. If a click reports no change, try a different element or approach instead of repeating it.',
-      schema: withTarget(z.object({target: Target})),
-      run: async ({target}) => {
-        await browser.click(target);
-
-        return readPage(false);
-      },
-      summary: ({target}) => `Click ${target}`,
-    }),
-    browser_type: browserTool('browser_type', false, {
-      description:
-        "Fill a field in the built-in browser, replacing what's in it, then return what changed on the page. Pass the field as target: its ref number, or a CSS selector. Set submit to press Enter after.",
-      schema: withTarget(
-        z.object({
-          target: Target,
-          text: z.string().max(100_000),
-          submit: z.boolean().optional(),
-        }),
-      ),
-      run: async ({target, text, submit}) => {
-        await browser.type(target, text, submit ?? false);
-
-        return readPage(false);
-      },
-      summary: ({target}) => `Type into ${target}`,
-    }),
-    browser_navigate: browserTool('browser_navigate', true, {
-      description:
-        'Go back, forward or reload in the built-in browser with action, or go to another address with url, then return the resulting page.',
-      schema: z
-        .object({
-          action: z.enum(['back', 'forward', 'reload']).optional(),
-          url: z
-            .string()
-            .min(1)
-            .max(8192)
-            .optional()
-            .describe('An address to go to, in place of action.'),
-        })
-        .refine(v => (v.action === undefined) !== (v.url === undefined), {
-          error:
-            'Pass either action (back, forward or reload) or url (an address to open), not both and not neither.',
-        }),
-      run: async ({action, url}) => {
-        if (url !== undefined) {
-          await browser.open(url);
-          lastRead = null;
-
-          return readPage(true);
-        }
-
-        await browser.go(action ?? 'reload');
-        lastRead = null;
-
-        return readPage(true);
-      },
-      summary: ({action, url}) => url ?? action ?? 'reload',
-    }),
-    browser_eval: browserTool('browser_eval', false, {
-      description:
-        'Run JavaScript in the page open in the built-in browser and get its result as JSON. The script is an expression or the body of an async function that returns a value.',
+        'Run an async JavaScript script on the host with a `page` helper to drive the built-in browser across clicks, typing, navigations, waits, and in-page eval in a single call. Methods on `page`: open(url), click(target), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), eval(fnOrScript, ...args), sleep(ms). Return a value to get it back as JSON/text, or return nothing to get what changed on the page.',
       schema: z.object({
+        title: z
+          .string()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe(
+            'Short description of what this script does, shown in the transcript (e.g. "Log in and scan catalog").',
+          ),
         script: z
           .string({error: SCRIPT_REQUIRED})
           .min(1, {error: SCRIPT_REQUIRED})
           .max(100_000)
           .describe(
-            'The JavaScript to run, e.g. "document.title" or "return [...document.querySelectorAll(\'h2\')].map(h => h.textContent)".',
+            'Async JS body using `page`, e.g. `await page.type("#q", "n8n", {submit: true}); await page.waitFor(".results"); return await page.eval(() => document.title);`.',
           ),
       }),
-      run: async ({script}) => clip(await browser.evaluate(script), MAX_READ),
-      summary: () => 'Run script',
+      run: async ({script}) => {
+        const result = await runBrowserScript(script, browser, () => {
+          lastRead = null;
+        });
+
+        if (result === undefined) return readPage(false);
+
+        const formatted =
+          typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+
+        return clip(formatted, MAX_READ);
+      },
+      summary: ({script, title}) => summarizeRun(script, title),
     }),
     browser_screenshot: browserTool('browser_screenshot', true, {
       description:
@@ -409,7 +586,8 @@ export function browserTools({
   const namespace: ToolNamespace = {
     name: NAMESPACE,
     summary:
-      "The app's built-in browser, which the user sees in a tab of this thread: open pages, read them, click, type, run scripts, take screenshots",
+      "The app's built-in browser, which the user sees in a tab of this thread: open pages, read them, run multi-step browser scripts (click, type, navigate, wait, eval), take screenshots",
+    instructions: BROWSER_INSTRUCTIONS,
     tools,
   };
 
@@ -420,7 +598,7 @@ export function browserTools({
       {
         slot: 'app',
         title: 'Browser',
-        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the tools in the tool catalog's ${NAMESPACE} namespace: browser_open loads a page and returns its text with numbered [ref] elements; browser_click, browser_type (with target set to a ref number or CSS selector) and browser_navigate return what changed on the page so you don't need an extra browser_read after each step. Call browser_read with full: true if you need the whole page again, instead of re-opening the same URL. Go straight to a direct URL for lookups when you know it, and if an action reports no change, try another element or approach instead of repeating it. Use it whenever the page itself is what you need: a web app you're working on, pages to read, sites with no API, steps only an interface offers, or anything that needs the user's sign-in. For a service's data, a connected tool, signed-in command-line client or API gives exact results faster.`,
+        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the 4 tools in the tool catalog's ${NAMESPACE} namespace: browser_open loads a page and returns its text with numbered [ref] elements; browser_run executes an async JS script with a \`page\` helper (open, click, type, go, waitFor, read, eval) so you can batch multi-step interactions, waits and data extraction into one turn instead of one call per click; browser_read reads the current page (returning only changes on the same URL unless full: true, and supporting an optional selector); browser_screenshot captures the viewport. Go straight to a direct URL for lookups when you know it, and prefer browser_run to combine form fills, clicks, waits and extraction. Use the browser whenever the page itself is what you need: a web app you're working on, pages to read, sites with no API, steps only an interface offers, or anything that needs the user's sign-in. For a service's data, a connected tool, signed-in command-line client or API gives exact results faster.`,
       },
     ],
   };

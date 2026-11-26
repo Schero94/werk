@@ -11,6 +11,12 @@ import type {MainWindow} from './window';
 const PARTITION = 'persist:rokura-browser';
 /** Longest an agent's action waits for the page it started to load. */
 const LOAD_TIMEOUT_MS = 30_000;
+/** Extra settle budget after `dom-ready` for fast subresources/SPAs, without blocking on slow trackers. */
+const POST_DOM_READY_MS = 400;
+/** How long `act()` waits to see if a click or Enter starts a navigation. */
+const NAV_DETECT_MS = 80;
+/** Default timeout for `waitFor(selector)`. */
+const WAIT_FOR_DEFAULT_MS = 5000;
 const HOME = 'about:blank';
 /** How long the page stays locked after the agent's last action, so it doesn't flicker between steps. */
 const AGENT_LINGER_MS = 2500;
@@ -57,12 +63,19 @@ function toUrl(input: string): string {
 }
 
 // Numbers what can be clicked or typed into, and returns the page's text with each one marked [ref].
-// Refs are assigned once per element from a monotonic per-tab counter, so they stay stable across reads
-// on the same page and never collide with refs from an earlier page.
-const readScript = (nextRef: number) => `(() => {
+// Refs are stored in an in-page Map/WeakMap (zero DOM mutations during walk, avoiding layout thrashing)
+// from a monotonic per-tab counter, so they stay stable across reads and never collide across navigations.
+const readScript = (nextRef: number, selector?: string) => `(() => {
   const SEL = 'a[href], button, input, textarea, select, [role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [contenteditable=true], summary';
   let n = ${nextRef};
+  const store = window.__rokuraRefs || (window.__rokuraRefs = { byId: new Map(), byEl: new WeakMap() });
+  const hasCheckVis = typeof Element.prototype.checkVisibility === 'function';
   const visible = el => {
+    if (hasCheckVis) {
+      if (!el.checkVisibility({checkVisibilityCSS: true})) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 || r.height > 0;
+    }
     const r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
     const s = getComputedStyle(el);
@@ -101,7 +114,7 @@ const readScript = (nextRef: number) => `(() => {
   };
   const label = el => {
     const t = el.tagName.toLowerCase();
-    const name = clean(el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title || el.alt || el.name || '').slice(0, 120);
+    const name = clean(el.getAttribute('aria-label') || el.textContent || el.value || el.placeholder || el.title || el.alt || el.name || '').slice(0, 120);
     const st = states(el);
     if (t === 'a') return 'link "' + name + '"' + st;
     if (t === 'input') {
@@ -117,10 +130,11 @@ const readScript = (nextRef: number) => `(() => {
     return (el.getAttribute('role') || t) + ' "' + name + '"' + st;
   };
   const refOf = el => {
-    const existing = el.getAttribute('data-rokura-ref');
+    const existing = store.byEl.get(el);
     if (existing) return existing;
     const ref = String(++n);
-    el.setAttribute('data-rokura-ref', ref);
+    store.byEl.set(el, ref);
+    store.byId.set(ref, el);
     return ref;
   };
   const out = [];
@@ -134,7 +148,8 @@ const readScript = (nextRef: number) => `(() => {
     const el = node;
     const tag = el.tagName.toUpperCase();
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') return;
-    if (!visible(el) && !el.matches('input, textarea, select')) return;
+    const isVisible = visible(el);
+    if (!isVisible && !el.matches('input, textarea, select')) return;
     const isDialog = (tag === 'DIALOG' && el.open) || el.getAttribute('role') === 'dialog' || el.getAttribute('role') === 'alertdialog';
     if (isDialog) {
       const title = clean(el.getAttribute('aria-label') || '');
@@ -151,7 +166,7 @@ const readScript = (nextRef: number) => `(() => {
       out.push('\\n');
       return;
     }
-    if (el.matches(SEL) && visible(el)) {
+    if (isVisible && el.matches(SEL)) {
       const ref = refOf(el);
       out.push(' [' + ref + '] ' + label(el) + ' ');
       return;
@@ -163,7 +178,10 @@ const readScript = (nextRef: number) => `(() => {
     if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) walk(child);
     if (block) out.push('\\n');
   };
-  walk(document.body || document.documentElement);
+  const rootSel = ${selector ? JSON.stringify(selector) : 'null'};
+  const root = rootSel ? document.querySelector(rootSel) : (document.body || document.documentElement);
+  if (rootSel && !root) throw new Error('Nothing matches selector ' + rootSel + '.');
+  if (root) walk(root);
   return {
     text: out.join('').replace(/[ \\t]+/g, ' ').replace(/ *\\n[\\n ]*/g, '\\n').trim(),
     nextRef: n,
@@ -174,7 +192,9 @@ const find = (target: string, pageFirstRef: number, nextRef: number) =>
   `(() => {
     const t = ${JSON.stringify(target)};
     const isNum = /^\\d+$/.test(t);
-    const el = isNum ? document.querySelector('[data-rokura-ref="' + t + '"]') : document.querySelector(t);
+    const byId = window.__rokuraRefs?.byId;
+    let el = isNum ? byId?.get(t) : document.querySelector(t);
+    if (el && !el.isConnected) el = null;
     if (!el) {
       if (isNum) {
         const num = Number(t);
@@ -309,11 +329,13 @@ export class AppBrowser {
 
       return {
         open: url => tab().control.open(url),
-        read: () => tab().control.read(),
+        read: selector => tab().control.read(selector),
         click: target => tab().control.click(target),
         type: (target, text, submit) =>
           tab().control.type(target, text, submit),
         go: where => tab().control.go(where),
+        waitFor: (selector, timeoutMs) =>
+          tab().control.waitFor(selector, timeoutMs),
         evaluate: script => tab().control.evaluate(script),
         screenshot: async () =>
           (await existing()?.control.screenshot()) ?? null,
@@ -422,8 +444,9 @@ class BrowserTabView {
 
   /** Captures the page without showing it, scaled down to a JPEG data URL. */
   async thumb(): Promise<string | null> {
-    // The peek is for a page out of sight; capturing one that's on screen makes it blink.
-    if (this.placed()) return null;
+    // The peek is for a page out of sight; capturing one that's on screen makes it blink,
+    // and capturing while an agent action is mid-flight contends with the page / parks the view.
+    if (this.placed() || this.agentActions > 0) return null;
     const image = await this.capture();
 
     return image
@@ -529,12 +552,17 @@ class BrowserTabView {
 
   /** Locks the page for the length of an agent action, and a moment after. */
   private async whileAgent<T>(action: () => Promise<T>): Promise<T> {
+    const wasActive = this.agentActive;
     if (this.unlockTimer) clearTimeout(this.unlockTimer);
     this.unlockTimer = null;
     this.agentActions++;
-    // Each action brings the tab forward; the renderer decides whether to follow, by whether the user took over.
-    this.reveal();
-    this.place();
+
+    // Bring the tab forward and lay out the lock once when transitioning from idle to active, rather than on every
+    // sub-step of a batched `browser_run` script.
+    if (!wasActive) {
+      this.reveal();
+      this.place();
+    }
 
     try {
       return await action();
@@ -562,8 +590,8 @@ class BrowserTabView {
 
         return this.page();
       },
-      read: async () => {
-        const result = (await this.run(readScript(this.nextRef))) as {
+      read: async selector => {
+        const result = (await this.run(readScript(this.nextRef, selector))) as {
           text: string;
           nextRef: number;
         };
@@ -583,30 +611,48 @@ class BrowserTabView {
         return this.page();
       },
       type: async (target, text, submit) => {
-        await this.run(`(() => {
+        // Set standard form controls directly in one script (no extra IPC round-trips); fall back to
+        // insertText for contenteditable elements where synthetic value setters don't apply.
+        const needsInsert = (await this.run(`(() => {
         const el = ${find(target, this.pageFirstRef, this.nextRef)};
         el.focus();
-        if (el.isContentEditable) { el.textContent = ''; return; }
+        if (el.isContentEditable) { el.textContent = ''; return true; }
+        const val = ${JSON.stringify(text)};
         const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : el.tagName === 'SELECT' ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
-        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, '');
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (!setter) return true;
+        setter.call(el, val);
         el.dispatchEvent(new Event('input', {bubbles: true}));
-      })()`);
+        el.dispatchEvent(new Event('change', {bubbles: true}));
+        return false;
+      })()`)) as boolean;
 
         const wc = this.ensure().webContents;
-        await wc.insertText(text);
-        await this.run(
-          `(() => { const el = document.activeElement; el?.dispatchEvent(new Event('change', {bubbles: true})); })()`,
-        );
+
+        if (needsInsert) {
+          await wc.insertText(text);
+          await this.run(
+            `(() => { const el = document.activeElement; el?.dispatchEvent(new Event('change', {bubbles: true})); })()`,
+          );
+        }
 
         if (submit) {
           await this.act(async () => {
-            wc.sendInputEvent({type: 'keyDown', keyCode: 'Enter'});
-            wc.sendInputEvent({type: 'char', keyCode: '\r'});
-            wc.sendInputEvent({type: 'keyUp', keyCode: 'Enter'});
+            const submitted = (await this.run(`(() => {
+              const el = document.activeElement;
+              if (el && el.form && typeof el.form.requestSubmit === 'function') {
+                el.form.requestSubmit();
+                return true;
+              }
+              return false;
+            })()`)) as boolean;
+
+            if (!submitted) {
+              wc.sendInputEvent({type: 'keyDown', keyCode: 'Enter'});
+              wc.sendInputEvent({type: 'char', keyCode: '\r'});
+              wc.sendInputEvent({type: 'keyUp', keyCode: 'Enter'});
+            }
           });
-        } else {
-          // Give JS-driven updates (e.g. live search / validation) a beat to paint before the tool reads.
-          await new Promise(r => setTimeout(r, 100));
         }
 
         return this.page();
@@ -616,10 +662,38 @@ class BrowserTabView {
 
         return this.page();
       },
+      waitFor: async (selector, timeoutMs = WAIT_FOR_DEFAULT_MS) => {
+        const ms = Math.max(100, Math.min(timeoutMs, LOAD_TIMEOUT_MS));
+        await this.run(`new Promise((resolve, reject) => {
+          const sel = ${JSON.stringify(selector)};
+          if (document.querySelector(sel)) return resolve(true);
+          const obs = new MutationObserver(() => {
+            if (document.querySelector(sel)) {
+              clearTimeout(timer);
+              obs.disconnect();
+              resolve(true);
+            }
+          });
+          const timer = setTimeout(() => {
+            obs.disconnect();
+            reject(new Error('Timed out after ' + ${ms} + 'ms waiting for ' + sel + '.'));
+          }, ${ms});
+          obs.observe(document.documentElement, {childList: true, subtree: true, attributes: true});
+        })`);
+
+        return this.page();
+      },
       evaluate: async script => {
-        const body = /\breturn\b|\bawait\b|;/.test(script)
-          ? `(async () => { ${script} })()`
-          : `(async () => (${script}))()`;
+        const trimmed = script.trim();
+        const isIife = /^\(\s*(?:async\s+)?(?:\([^)]*\)\s*=>|function\b)/.test(
+          trimmed,
+        );
+
+        const body = isIife
+          ? trimmed
+          : /\breturn\b|\bawait\b|;/.test(trimmed)
+            ? `(async () => { ${trimmed} })()`
+            : `(async () => (${trimmed}))()`;
 
         const value = await this.run(body);
 
@@ -762,7 +836,6 @@ class BrowserTabView {
     this.view = view;
     // A new view hasn't been composited, whatever the last one had.
     this.painted = false;
-    void wc.loadURL(HOME);
     this.place();
 
     return view;
@@ -814,22 +887,68 @@ class BrowserTabView {
     this.push('reveal');
   }
 
-  /** Loads a URL and waits for it, failing with the reason when it can't load. */
+  /** Loads a URL and waits for the DOM to be ready (plus a short settle), failing with the reason when it can't load. */
   private load(url: string): Promise<void> {
     const wc = this.ensure().webContents;
 
     return withTimeout(
-      wc
-        .loadURL(url)
-        .catch((err: Error & {code?: string}) => {
-          // A redirect aborts the first load; the page that follows still loads.
+      new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let postTimer: NodeJS.Timeout | undefined;
+
+        const finish = (err?: Error) => {
+          if (settled) return;
+          settled = true;
+          if (postTimer) clearTimeout(postTimer);
+          wc.off('dom-ready', onDomReady);
+          wc.off('did-stop-loading', onStop);
+          wc.off('did-fail-load', onFail);
+          if (err) reject(err);
+          else resolve();
+        };
+
+        const onStop = () => {
+          const cur = wc.getURL();
+          if (url !== HOME && (cur === '' || cur === HOME)) return;
+          finish();
+        };
+
+        const onDomReady = () => {
+          const cur = wc.getURL();
+          if (url !== HOME && (cur === '' || cur === HOME)) return;
+
+          if (!wc.isLoading()) {
+            finish();
+
+            return;
+          }
+
+          // Let fast subresources/hydration finish, but don't block on slow analytics or third-party iframes.
+          if (!postTimer)
+            postTimer = setTimeout(() => finish(), POST_DOM_READY_MS);
+        };
+
+        const onFail = (
+          _e: unknown,
+          code: number,
+          desc: string,
+          validatedUrl: string,
+          isMainFrame: boolean,
+        ) => {
+          // -3 is ERR_ABORTED (e.g. redirect); ignore subframe failures.
+          if (!isMainFrame || code === -3) return;
+          finish(new Error(`Couldn't load ${validatedUrl || url}: ${desc}`));
+        };
+
+        wc.on('dom-ready', onDomReady);
+        wc.on('did-stop-loading', onStop);
+        wc.on('did-fail-load', onFail);
+
+        void wc.loadURL(url).catch((err: Error & {code?: string}) => {
           if (err.code !== 'ERR_ABORTED')
-            throw new Error(`Couldn't load ${url}: ${err.message}`);
-        })
-        // In a new tab the load can finish with the blank start page's own load, before the page has left it: wait
-        // for the page to arrive, or a screenshot or read right after finds about:blank.
-        .then(() => (url === HOME ? undefined : this.leaveHome()))
-        .then(() => this.settle()),
+            finish(new Error(`Couldn't load ${url}: ${err.message}`));
+        });
+      }).then(() => (url === HOME ? undefined : this.leaveHome())),
       `Loading ${url} took over ${LOAD_TIMEOUT_MS / 1000}s; it may still be loading.`,
     );
   }
@@ -873,27 +992,48 @@ class BrowserTabView {
     return result;
   }
 
-  /** Does something that may start a navigation, and waits for any it starts to finish. */
+  /** Does something that may start a navigation, and waits for any it starts to become ready. */
   private async act(what: string | (() => Promise<void>)): Promise<void> {
     const wc = this.ensure().webContents;
+    // If the current page is still loading a slow subresource (e.g. an async tracker),
+    // ignore that pre-existing load and only treat a *new* navigation as navigated.
+    const wasLoading = wc.isLoading();
     let navigated = false;
+    let domReady = false;
+    let resolveNav: (() => void) | null = null;
 
     const onStart = () => {
       navigated = true;
+      domReady = false;
+      resolveNav?.();
     };
 
-    wc.once('did-start-loading', onStart);
+    const onDomReady = () => {
+      if (navigated) domReady = true;
+    };
+
+    wc.on('did-start-loading', onStart);
+    wc.on('dom-ready', onDomReady);
 
     try {
       if (typeof what === 'string') await this.run(what);
       else await what();
-      // Give a click's navigation a moment to start.
-      await new Promise(r => setTimeout(r, 300));
+
+      if (!navigated) {
+        // Give a click's navigation a brief window to start, resolving immediately if it does.
+        await new Promise<void>(resolve => {
+          resolveNav = resolve;
+          setTimeout(resolve, NAV_DETECT_MS);
+        });
+      }
     } finally {
+      resolveNav = null;
       wc.off('did-start-loading', onStart);
+      wc.off('dom-ready', onDomReady);
     }
 
-    if (navigated || wc.isLoading()) await this.settle();
+    if (navigated || (!wasLoading && wc.isLoading()))
+      await this.settle(domReady);
   }
 
   /** Waits, a few seconds at most, for a page still on the blank start page to navigate somewhere. */
@@ -919,15 +1059,39 @@ class BrowserTabView {
     });
   }
 
-  /** Waits until the page stops loading. */
-  private settle(): Promise<void> {
+  /** Waits until the page's DOM is ready (plus a short settle), without blocking on slow trackers. */
+  private settle(alreadyDomReady = false): Promise<void> {
     const wc = this.ensure().webContents;
     if (!wc.isLoading()) return Promise.resolve();
 
     return withTimeout(
-      new Promise<void>(resolve =>
-        wc.once('did-stop-loading', () => resolve()),
-      ),
+      new Promise<void>(resolve => {
+        let settled = false;
+        let postTimer: NodeJS.Timeout | undefined;
+
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (postTimer) clearTimeout(postTimer);
+          wc.off('dom-ready', onDomReady);
+          wc.off('did-stop-loading', finish);
+          resolve();
+        };
+
+        const onDomReady = () => {
+          if (!wc.isLoading()) {
+            finish();
+
+            return;
+          }
+
+          if (!postTimer) postTimer = setTimeout(finish, POST_DOM_READY_MS);
+        };
+
+        wc.once('dom-ready', onDomReady);
+        wc.once('did-stop-loading', finish);
+        if (alreadyDomReady) onDomReady();
+      }),
       `The page took over ${LOAD_TIMEOUT_MS / 1000}s to load; it may still be loading.`,
     );
   }

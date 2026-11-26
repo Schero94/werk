@@ -70,6 +70,7 @@ const TOOL_LABELS: Record<string, string> = {
   read_history: 'History',
   browser_open: 'Open',
   browser_read: 'Read page',
+  browser_run: 'Browser',
   browser_click: 'Click',
   browser_type: 'Type',
   browser_navigate: 'Browse',
@@ -99,9 +100,15 @@ function readRange(input: unknown): string {
 /** What the call acted on: the command, the search pattern, or the path (with the line range for reads). */
 function toolSubject(tool: string, input: unknown): string {
   if (input && typeof input === 'object') {
-    const {command, pattern, bot, message} = input as Record<string, unknown>;
+    const {command, pattern, bot, message, title} = input as Record<
+      string,
+      unknown
+    >;
+
     if (typeof command === 'string') return command.split('\n')[0]!;
     if (typeof pattern === 'string') return pattern;
+    if (tool === 'browser_run' && typeof title === 'string' && title.trim())
+      return title.trim();
     // A bot handing work over: whom, then what.
     if (tool === 'message_bot' && typeof bot === 'string')
       return typeof message === 'string'
