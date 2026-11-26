@@ -28,7 +28,7 @@ function providerDetail(err: APICallError): {message?: string; code?: string} {
         ? e
         : undefined;
 
-  const code = [inner.code, inner.type].find(
+  const code = [inner.code, inner.type, inner.status].find(
     (v): v is string => typeof v === 'string',
   );
 
@@ -110,6 +110,17 @@ export async function testModelConnection(opts: {
       if (err.statusCode && err.statusCode >= 500)
         say('The provider is unavailable right now. Try again.');
       if (detail.message) say('The provider refused the request.');
+    }
+
+    if (
+      err instanceof Error &&
+      /could not load the default credentials|application default credentials|GOOGLE_APPLICATION_CREDENTIALS/i.test(
+        err.message,
+      )
+    ) {
+      throw new Error(
+        'Could not load Google Application Default Credentials. Run `gcloud auth application-default login` or set GOOGLE_APPLICATION_CREDENTIALS.',
+      );
     }
 
     throw new Error(

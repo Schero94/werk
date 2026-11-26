@@ -16,6 +16,7 @@ import {
   memoryMarks,
   type PermissionRule,
   rulesForProject,
+  type TurnStatus,
 } from '@n8n-loop/protocol';
 import type {
   ThreadContext,
@@ -124,6 +125,8 @@ export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
   /** Each thread's background commands; kept apart from `live`, since they outlast its sessions and its eviction. */
   private readonly jobs = new Map<string, Jobs>();
+  /** How each thread's most recent turn ended in this host run, so the UI knows whether a finish was positive or negative. */
+  private readonly lastStatus = new Map<string, TurnStatus>();
   private quitting = false;
   private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
 
@@ -131,6 +134,11 @@ export class ThreadRegistry {
 
   status(id: string): ThreadStatus {
     return this.live.get(id)?.status ?? 'idle';
+  }
+
+  /** How the thread's most recent turn ended in this host run, if one has finished. */
+  lastTurnStatus(id: string): TurnStatus | undefined {
+    return this.lastStatus.get(id);
   }
 
   /** Whether the thread's session is running a turn. */
@@ -449,6 +457,7 @@ export class ThreadRegistry {
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.edits.delete(id);
+    this.lastStatus.delete(id);
   }
 
   /**
@@ -629,6 +638,8 @@ export class ThreadRegistry {
       if (event.withdrawn) {
         const start = t.events.findLastIndex(e => e.type === 'turn.started');
         t.events.length = Math.max(0, start);
+      } else {
+        this.lastStatus.set(threadId, event.status);
       }
 
       this.persist(threadId);

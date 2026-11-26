@@ -51,6 +51,8 @@ export interface Connection {
   /** Settles once the connection is up or has failed. */
   readonly ready: Promise<void>;
   client?: Client;
+  /** Turns the connection to `needs-auth` when a call is turned away for lack of a sign-in. */
+  lostSignIn?: () => void;
 }
 
 /** Live MCP connections by key. Hosts decide the keys, so global servers can be shared by every project. */
@@ -89,6 +91,21 @@ export class McpManager {
         resolveReady = resolve;
       }),
     };
+
+    const hasToken = Object.keys(launch.config.headers ?? {}).some(
+      h => h.toLowerCase() === 'authorization',
+    );
+
+    // A server that lists its tools to anyone and only refuses the calls (Google's) wants a sign-in after all.
+    if (launch.config.url && !hasToken) {
+      conn.lostSignIn = () => {
+        if (this.connections.get(key) !== conn) return;
+        conn.state = 'needs-auth';
+        void conn.client?.close().catch(() => {});
+        conn.client = undefined;
+        this.onChange();
+      };
+    }
 
     this.connections.set(key, conn);
     this.onChange();
@@ -137,7 +154,11 @@ export class McpManager {
         client = await connectClient(transport);
       } else {
         const url = new URL(config.url!);
-        const opts = {requestInit: {headers: config.headers}, authProvider};
+        const opts = {
+          requestInit: {headers: config.headers},
+          authProvider,
+          fetch: briefRefusals,
+        };
 
         try {
           client = await connectClient(
@@ -234,6 +255,63 @@ async function listAllTools(client: Client): Promise<McpToolInfo[]> {
   return all;
 }
 
+const REFUSAL_BODY_MAX = 300;
+
+/**
+ * Fetches, and swaps the body of a refused request (HTTP 400 and up) for a short account of why: the SDK puts the body in
+ * its error as it is, and Google's servers send their whole tool list along with a refusal, which drowns the status.
+ */
+export const briefRefusals: typeof fetch = async (input, init) => {
+  const res = await fetch(input, init);
+  if (res.status < 400) return res;
+  const text = await res.text().catch(() => '');
+
+  return new Response(describeRefusal(res, text), {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+};
+
+/** `HTTP 403 Forbidden: <the reason>`, from the WWW-Authenticate header, a JSON error, or the start of the body. */
+export function describeRefusal(
+  res: Pick<Response, 'status' | 'statusText' | 'headers'>,
+  body: string,
+): string {
+  const head = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+  const challenge = res.headers.get('www-authenticate') ?? '';
+  const fromHeader =
+    /error_description="([^"]*)"/.exec(challenge)?.[1] ??
+    /error="([^"]*)"/.exec(challenge)?.[1];
+
+  const reason = fromHeader ?? jsonReason(body) ?? body.trim();
+
+  return reason ? `${head}: ${reason.slice(0, REFUSAL_BODY_MAX)}` : head;
+}
+
+function jsonReason(body: string): string | undefined {
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+
+  const obj = parsed as {
+    error?: {message?: unknown} | string;
+    result?: unknown;
+  } | null;
+
+  if (typeof obj?.error === 'string') return obj.error;
+  if (typeof obj?.error?.message === 'string') return obj.error.message;
+  // Google's way: a refusal carrying an ordinary answer, with no reason in it.
+  if (obj?.result !== undefined)
+    return 'the server refused the request without saying why';
+
+  return undefined;
+}
+
 const isUnauthorized = (err: unknown) =>
   err instanceof UnauthorizedError ||
   (err as {code?: unknown} | null)?.code === 401;
@@ -319,15 +397,22 @@ export async function callTool(
   if (conn.state !== 'connected' || !client)
     return fail(`The ${conn.server} MCP server isn't connected.`);
   const label = `${conn.server} › ${tool}`;
-  const result = (await client.callTool(
-    {name: tool, arguments: input},
-    undefined,
-    {
+  let result: CallToolResult;
+
+  try {
+    result = (await client.callTool({name: tool, arguments: input}, undefined, {
       signal,
       timeout: CALL_TIMEOUT_MS,
       resetTimeoutOnProgress: true,
-    },
-  )) as CallToolResult;
+    })) as CallToolResult;
+  } catch (err) {
+    if (!isUnauthorized(err) || !conn.lostSignIn) throw err;
+    conn.lostSignIn();
+
+    return fail(
+      `The ${conn.server} MCP server turned the call away: it needs a sign-in. Ask the user to sign in to ${conn.server}.`,
+    );
+  }
 
   const output = await spillLargeOutput(formatResult(result), callId);
 

@@ -223,13 +223,7 @@ export async function saveImage(
 ): Promise<string | null> {
   if (!desktop.pickSaveFile)
     throw new Error('Saving files needs the desktop app.');
-  // Only a file name: no folders, and nothing Finder or Explorer refuse.
-  const file =
-    [...basename(name)]
-      .map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c) ? ' ' : c))
-      .join('')
-      .trim() || 'image.png';
-
+  const file = safeFileName(name) || 'image.png';
   const ext = extname(file).slice(1).toLowerCase();
   const path = await desktop.pickSaveFile(
     join(homeDir, 'Downloads', file),
@@ -241,6 +235,14 @@ export async function saveImage(
   await writeFile(path, bytes);
 
   return path;
+}
+
+/** Only a file name: no folders, and nothing Finder or Explorer refuse. Empty when nothing is left. */
+export function safeFileName(name: string): string {
+  return [...basename(name)]
+    .map(c => (c.charCodeAt(0) < 32 || '/\\:*?"<>|'.includes(c) ? ' ' : c))
+    .join('')
+    .trim();
 }
 
 function storedFile(dir: string, id: string): string {

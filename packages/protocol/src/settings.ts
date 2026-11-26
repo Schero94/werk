@@ -45,7 +45,13 @@ export const NETWORK_ACCESS: Record<
 };
 
 /** The AI SDK adapters Rokura can drive a model with. */
-export const AdapterId = z.enum(['anthropic', 'openai', 'openai-compatible']);
+export const AdapterId = z.enum([
+  'anthropic',
+  'openai',
+  'google',
+  'google-vertex',
+  'openai-compatible',
+]);
 export type AdapterId = z.infer<typeof AdapterId>;
 
 const Id = z.string().min(1).max(200);
@@ -120,6 +126,9 @@ export const CredentialSummary = z.object({
   providerName: z.string(),
   adapter: AdapterId,
   baseURL: z.string().optional(),
+  /** Vertex AI with Application Default Credentials: the GCP project and location. */
+  project: z.string().optional(),
+  location: z.string().optional(),
   hasKey: z.boolean(),
   /** The last connection check: "untested" until one has run against the current key and endpoint. */
   status: CredentialStatus,
@@ -207,6 +216,11 @@ export const SettingsView = z.object({
   autoWorktrees: z.boolean(),
   /** The agent starts new threads without a card, where it proposed them. Off by default. */
   autoThreads: z.boolean(),
+  /**
+   * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
+   * checkout, in every project; a project can add to them or replace them.
+   */
+  worktreeCopy: z.array(z.string()),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */
@@ -215,6 +229,8 @@ export const SettingsView = z.object({
   maxImages: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
+  /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
+  theme: z.string(),
   /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),
@@ -234,7 +250,10 @@ export const CredentialInput = z.strictObject({
   /** Only used when `providerId` is "custom". */
   adapter: AdapterId.optional(),
   baseURL: url.optional(),
-  /** Required to save; absent only in a proposal, whose client asks the user for it. */
+  /** Vertex AI with Application Default Credentials: the GCP project and location (e.g. `global`, `us-central1`). */
+  project: text(200).optional(),
+  location: text(100).optional(),
+  /** Required to save (except Vertex AI with ADC); absent in a proposal whose client asks the user for it. */
   apiKey: apiKey.optional(),
 });
 export type CredentialInput = z.infer<typeof CredentialInput>;
@@ -242,7 +261,9 @@ export type CredentialInput = z.infer<typeof CredentialInput>;
 export const CredentialUpdate = z.strictObject({
   name: text(200).optional(),
   baseURL: url.optional(),
-  /** A non-empty string replaces the key. */
+  project: text(200).optional(),
+  location: text(100).optional(),
+  /** A non-empty string replaces the key; empty string clears it (e.g. switching Vertex AI to ADC). */
   apiKey: apiKey.optional(),
 });
 export type CredentialUpdate = z.infer<typeof CredentialUpdate>;
@@ -358,6 +379,8 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     update: CredentialUpdate,
   }),
   z.object({type: z.literal('settings.removeCredential'), credentialId: Id}),
+  /** Restyles every window: `n8n`, or a user theme's folder name. A theme that's gone shows as n8n. */
+  z.object({type: z.literal('settings.setTheme'), theme: text(200)}),
 ]);
 export type SettingsRequest = z.infer<typeof SettingsRequest>;
 

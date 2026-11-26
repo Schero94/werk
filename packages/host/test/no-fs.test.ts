@@ -33,6 +33,7 @@ const ALLOWED: Record<string, string> = {
   'canvas/page.ts': 'blobs',
   'canvas/preview-files.ts': 'blobs',
   'canvas/preview.ts': 'blobs',
+  'canvas/save-page.ts': 'blobs',
   'thread-bundle/export.ts': 'blobs: a thread written out for the user',
   'thread-bundle/import.ts': 'blobs: a thread the user brings in',
   'handlers/bundle-handlers.ts': 'blobs: a thread written out for the user',
@@ -69,6 +70,8 @@ const ALLOWED: Record<string, string> = {
     'host: whether the workspace folder it names exists',
   'import-sources.ts': "host: other apps' data, read once on import",
   'handlers/import-handlers.ts': "host: other apps' data, read once on import",
+  'handlers/theme-handlers.ts':
+    "host: the user's themes folder, which they edit by hand",
   'memory/memory-import.ts':
     "host: an earlier copy of the app's data, read once",
   'memory/memory-source.ts': "host: other apps' memory files, read once",

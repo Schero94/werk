@@ -29,7 +29,7 @@ import {host} from '@/lib/host';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
-import {credentialStatus} from './credential-state';
+import {credentialStatus, hasCredentialAuth} from './credential-state';
 import {CredentialStatusDot} from './credential-status';
 import {EditModelDialog} from './edit-model-dialog';
 import {ModelControls} from './model-controls';
@@ -152,18 +152,57 @@ export function ProviderPage({
         hint={`The key and endpoint n8n Loop uses to reach ${c.name}.`}
       >
         <SettingsCard>
-          <EditableRow
-            title="API key"
-            description={
-              c.hasKey
-                ? 'Encrypted with your OS keychain. It never leaves this computer.'
-                : 'No key saved yet.'
-            }
-            action={c.hasKey ? 'Replace' : 'Add key'}
-            secret
-            onSave={apiKey => run(() => onCredentials.update(c.id, {apiKey}))}
-          />
-          {c.hasKey && (
+          {c.adapter === 'google-vertex' && !c.hasKey ? (
+            <>
+              <EditableRow
+                title="Google Cloud project"
+                description={
+                  c.project ??
+                  'Required for Application Default Credentials (gcloud).'
+                }
+                action="Edit"
+                initial={c.project ?? ''}
+                onSave={project =>
+                  run(() => onCredentials.update(c.id, {project}))
+                }
+              />
+              <EditableRow
+                title="Location"
+                description={c.location ?? 'e.g. global or us-central1'}
+                action="Edit"
+                initial={c.location ?? ''}
+                onSave={location =>
+                  run(() => onCredentials.update(c.id, {location}))
+                }
+              />
+              <EditableRow
+                title="Express Mode API key"
+                description="Optional. Using Application Default Credentials; add a key to switch to Express Mode."
+                action="Add key"
+                secret
+                onSave={apiKey =>
+                  run(() => onCredentials.update(c.id, {apiKey}))
+                }
+              />
+            </>
+          ) : (
+            <EditableRow
+              title={
+                c.adapter === 'google-vertex'
+                  ? 'Express Mode API key'
+                  : 'API key'
+              }
+              description={
+                c.hasKey
+                  ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                  : 'No key saved yet.'
+              }
+              action={c.hasKey ? 'Replace' : 'Add key'}
+              secret
+              onSave={apiKey => run(() => onCredentials.update(c.id, {apiKey}))}
+            />
+          )}
+          {hasCredentialAuth(c) && (
             <SettingsRow
               title={
                 <span className="flex items-center gap-2">

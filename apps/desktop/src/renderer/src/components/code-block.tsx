@@ -78,7 +78,8 @@ export const CodeBlock = memo(function CodeBlock({
       language={language ?? 'text'}
       useInlineStyles={false}
       PreTag={Pre}
-      className={className}
+      // A token with nowhere to break (a URL, a long flag) still wraps rather than running out of the box.
+      className={cn(wrap && '[overflow-wrap:anywhere]', className)}
       codeTagProps={{
         className: `language-${language ?? 'text'} [font:inherit]`,
       }}

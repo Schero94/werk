@@ -2,7 +2,11 @@ import {randomUUID} from 'node:crypto';
 
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+import type {
+  Project,
+  RepoIdentity,
+  WorktreeCopy,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {
   normalizeSources,
@@ -12,6 +16,15 @@ import {
 } from '../../sources';
 import type {StoredCloud, StoredProject} from './types';
 import type {WorkspaceRecords} from './workspace-records';
+
+/** Saves the patterns as typed, minus blanks; adding nothing saves as nothing, so it follows the account-wide setting. */
+function copySetting(copy: WorktreeCopy | null): {worktreeCopy?: WorktreeCopy} {
+  if (!copy) return {};
+  const patterns = copy.patterns.map(p => p.trim()).filter(Boolean);
+  if (copy.mode === 'add' && patterns.length === 0) return {};
+
+  return {worktreeCopy: {mode: copy.mode, patterns}};
+}
 
 /** The projects in workspace.json: their sources, worktrees and Cloud. */
 export class ProjectRepo {
@@ -35,10 +48,16 @@ export class ProjectRepo {
   }
 
   toPublic(p: StoredProject): Project {
-    const {cloud, ...rest} = p;
+    const {cloud, worktreeCopy, ...rest} = p;
 
     return {
       ...rest,
+      // Projects saved a plain list before there was an account-wide setting, and it replaced the default.
+      ...(worktreeCopy && {
+        worktreeCopy: Array.isArray(worktreeCopy)
+          ? {mode: 'replace', patterns: worktreeCopy}
+          : worktreeCopy,
+      }),
       sources: p.sources.map(toPublicSource),
       worktrees: (p.worktrees ?? []).map(w => ({
         ...w,
@@ -73,6 +92,7 @@ export class ProjectRepo {
       ...(icon && {icon}),
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
       ...(input.memoryOff && {memoryOff: true}),
+      ...(input.worktreeCopy && copySetting(input.worktreeCopy)),
       createdAt: Date.now(),
     };
 
@@ -98,6 +118,12 @@ export class ProjectRepo {
       delete project.warnSharedCommits;
     if (input.memoryOff) project.memoryOff = true;
     else if (input.memoryOff === false) delete project.memoryOff;
+
+    if (input.worktreeCopy !== undefined) {
+      delete project.worktreeCopy;
+      Object.assign(project, copySetting(input.worktreeCopy));
+    }
+
     this.file.save();
 
     return changed;

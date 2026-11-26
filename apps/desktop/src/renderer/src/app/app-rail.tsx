@@ -106,7 +106,7 @@ export function AppRail({
     : sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []));
 
   return (
-    // Transparent so the window shows through; the shorthand also clears the paper layers the mailchimp theme gives [data-chrome].
+    // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
     <nav
       data-chrome="rail"
       aria-label="Sections"

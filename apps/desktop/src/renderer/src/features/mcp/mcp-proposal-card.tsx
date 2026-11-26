@@ -30,6 +30,8 @@ import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
+import {signInFileOf, signInNote} from './sign-in-clients';
+import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
 
@@ -80,6 +82,7 @@ export function McpProposalCard({
         request={request}
         view={view}
         run={run}
+        send={send}
         onAnswer={onAnswer}
       />
     );
@@ -209,8 +212,13 @@ function PendingSave({
     )
     .map(name => info?.secrets.find(s => s.name === name) ?? {name});
 
+  // A server that signs in with a client from the n8n sign-in file waits for the file, then adds and signs in at once.
+  const client = info?.client;
+  const needsFile = Boolean(client && !view.clients.includes(client));
+
   const ready =
-    !view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim());
+    !needsFile &&
+    (!view.canSaveSecrets || asks.every(s => secrets[s.name]?.trim()));
 
   const approve = async () => {
     setBusy(true);
@@ -221,6 +229,9 @@ function PendingSave({
       setSecrets({});
       await send(draft);
       setSaved({request: draft, existed: existing});
+      // The card now waits on the sign-in, with its own Sign in button should this one not get far.
+      if (client)
+        await send({type: 'mcp.signIn', name: draft.name}).catch(() => {});
     } catch (err) {
       setError(ipcErrorMessage(err));
     } finally {
@@ -238,6 +249,7 @@ function PendingSave({
         request={{type: 'mcp.signIn', name: s.name}}
         view={view}
         run={run}
+        send={send}
         title={`${saved.existed ? 'Update' : 'Add'} ${info?.name ?? s.name}`}
         secretInfo={info?.secrets}
         onAnswer={approved =>
@@ -303,6 +315,18 @@ function PendingSave({
             Runs on this computer as you, outside the sandbox.
           </p>
         )}
+        {client && (
+          <SignInFileField
+            client={client}
+            file={signInFileOf(view, send)}
+            disabled={busy}
+          />
+        )}
+        {client && !needsFile && (
+          <p className="type-caption text-muted-ink">
+            {signInNote(client, info?.name ?? draft.name)}
+          </p>
+        )}
 
         {asks.length > 0 &&
           (view.canSaveSecrets ? (
@@ -345,7 +369,11 @@ function PendingSave({
           disabled={busy || !ready}
         >
           {busy && <SpinnerIcon size={13} />}
-          {existing ? 'Save changes' : 'Add server'}
+          {existing
+            ? 'Save changes'
+            : client
+              ? 'Add and sign in'
+              : 'Add server'}
         </Button>
       </ProposalActions>
 
@@ -377,6 +405,7 @@ function PendingSignIn({
   request,
   view,
   run,
+  send,
   onAnswer,
   title,
   secretInfo,
@@ -385,6 +414,7 @@ function PendingSignIn({
   request: SignInRequest;
   view: McpView;
   run: (req: McpRequest) => Promise<boolean>;
+  send: (req: McpRequest) => Promise<void>;
   onAnswer: (approved: boolean) => Promise<void>;
   /** Overrides the heading, e.g. for a server the user just added from the card. */
   title?: string;
@@ -448,7 +478,11 @@ function PendingSignIn({
 
   // A remote server can take a token instead of a sign-in, e.g. Slack, whose sign-in Rokura can't register for.
   const tokenName = `${request.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_TOKEN`;
+  // Signs in with a client from the n8n sign-in file, which has to be imported first; it never takes a token.
+  const client = server?.client;
+  const needsFile = Boolean(client && !view.clients.includes(client));
   const tokenAsk =
+    !client &&
     server?.config.url &&
     view.canSaveSecrets &&
     (server.state === 'needs-auth' || server.state === 'authorizing') &&
@@ -508,36 +542,39 @@ function PendingSignIn({
       ? 'Connected'
       : usingToken
         ? `Paste a token for ${request.name} to connect without signing in.`
-        : authorizing
-          ? 'Finish signing in in your browser…'
-          : needsSecrets
-            ? 'Paste the value below. It is saved encrypted on this computer.'
-            : broken && asks.length > 0
-              ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or cancel to go on without it.`
-              : server.state === 'error'
-                ? "Couldn't connect. Try again, edit the server, or cancel to go on without it."
-                : failed
-                  ? "Sign-in didn't finish. Try again, edit the server, or cancel to go on without it."
-                  : server.state === 'needs-auth'
-                    ? 'The agent is waiting for you to sign in.'
-                    : 'Connecting…';
+        : needsFile
+          ? 'Choose the n8n sign-in file to sign in.'
+          : authorizing
+            ? 'Finish signing in in your browser…'
+            : needsSecrets
+              ? 'Paste the value below. It is saved encrypted on this computer.'
+              : broken && asks.length > 0
+                ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or cancel to go on without it.`
+                : server.state === 'error'
+                  ? "Couldn't connect. Try again, edit the server, or cancel to go on without it."
+                  : failed
+                    ? "Sign-in didn't finish. Try again, edit the server, or cancel to go on without it."
+                    : server.state === 'needs-auth'
+                      ? 'The agent is waiting for you to sign in.'
+                      : 'Connecting…';
 
-  const primary = !server
-    ? null
-    : usingToken
-      ? {label: 'Save and connect', run: connectWithToken}
-      : broken && (needsSecrets || typed.length > 0)
-        ? {
-            label: needsSecrets ? 'Save and connect' : 'Save and try again',
-            run: saveAndConnect,
-          }
-        : broken
-          ? {label: 'Try again', run: retry}
-          : server.state === 'needs-auth'
-            ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
-            : authorizing
-              ? {label: 'Open it again', run: signIn}
-              : null;
+  const primary =
+    !server || needsFile
+      ? null
+      : usingToken
+        ? {label: 'Save and connect', run: connectWithToken}
+        : broken && (needsSecrets || typed.length > 0)
+          ? {
+              label: needsSecrets ? 'Save and connect' : 'Save and try again',
+              run: saveAndConnect,
+            }
+          : broken
+            ? {label: 'Try again', run: retry}
+            : server.state === 'needs-auth'
+              ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
+              : authorizing
+                ? {label: 'Open it again', run: signIn}
+                : null;
 
   const ready = usingToken
     ? Boolean(token[tokenName]?.trim())
@@ -594,6 +631,13 @@ function PendingSignIn({
           <pre className="max-h-32 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
             {server.error}
           </pre>
+        )}
+        {client && needsFile && (
+          <SignInFileField
+            client={client}
+            file={signInFileOf(view, send)}
+            disabled={busy || starting}
+          />
         )}
         {asks.length > 0 && (
           <SecretFields

@@ -109,6 +109,47 @@ test('questions are asked even under auto, and the answers go back to the model'
   );
 });
 
+test('confirmation labels are sent as a fixed-length array with a single item schema', async () => {
+  const question = {
+    type: 'confirm',
+    prompt: 'Should we proceed?',
+    labels: ['Proceed', 'Cancel'],
+  };
+
+  const {model} = await ask({questions: [question]}, action => {
+    assert.equal(action.kind, 'question');
+
+    return {decision: 'approve', revised: {...action, skipped: true}};
+  });
+
+  const tool = model.doStreamCalls[0]?.tools?.find(
+    t => t.type === 'function' && t.name === 'ask_user',
+  );
+
+  assert.ok(tool?.type === 'function');
+  assert.partialDeepStrictEqual(tool.inputSchema, {
+    properties: {
+      questions: {
+        items: {
+          properties: {
+            labels: {
+              type: 'array',
+              minItems: 2,
+              maxItems: 2,
+              items: {type: 'string'},
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const spec = askUserTools().tools.ask_user?.spec;
+  assert.ok(spec);
+  for (const labels of [['Proceed'], ['Proceed', 'Cancel', 'Later']])
+    assert.equal(spec.parse({questions: [{...question, labels}]}).ok, false);
+});
+
 test('skipping tells the model to decide itself', async () => {
   const {finished} = await ask({questions: questions.slice(0, 1)}, action => ({
     decision: 'approve',

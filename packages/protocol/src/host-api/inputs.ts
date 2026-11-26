@@ -66,6 +66,8 @@ export const SettingsUpdate = z.strictObject({
   memoryAskFirst: z.boolean().optional(),
   autoWorktrees: z.boolean().optional(),
   autoThreads: z.boolean().optional(),
+  /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
+  worktreeCopy: z.array(text(200)).max(50).optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
   maxImages: z.number().int().min(1).max(500).optional(),
@@ -156,6 +158,17 @@ export const ProjectInput = z.strictObject({
   warnSharedCommits: z.boolean().optional(),
   /** Keeps the project's threads out of long-term memory. Omitted keeps the current setting. */
   memoryOff: z.boolean().optional(),
+  /**
+   * Files git ignores that new worktrees get a copy of, added to or replacing the account-wide ones. Null goes back to
+   * the account-wide setting; omitted keeps the current setting.
+   */
+  worktreeCopy: z
+    .object({
+      mode: z.enum(['add', 'replace']),
+      patterns: z.array(text(200)).max(50),
+    })
+    .nullable()
+    .optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
 

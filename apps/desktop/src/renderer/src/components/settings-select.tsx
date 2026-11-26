@@ -82,6 +82,8 @@ export function SettingsSelect({
         <MenuPrimitive.RadioItem
           key={o.value}
           value={o.value}
+          // A pick is the answer: close, so the next picker opens on the first click.
+          closeOnClick
           className={cn(
             menuItemClass,
             menuCheckableClass,

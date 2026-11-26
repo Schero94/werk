@@ -1,4 +1,5 @@
-import {existsSync, renameSync} from 'node:fs';
+import {cpSync, existsSync, mkdirSync, renameSync} from 'node:fs';
+import {homedir} from 'node:os';
 import {join} from 'node:path';
 
 import {
@@ -86,6 +87,22 @@ const devData = new DevData(
 );
 
 if (DevData.enabled) devData.apply();
+
+// The dev build keeps its own user-wide folder (`~/.n8n-loop-dev`: mcp.json, the sign-in file, themes), so adding or
+// changing MCP servers in dev never touches the stable app's `~/.n8n-loop/mcp.json`. It starts with no servers; the
+// first launch copies only the themes. An explicit N8N_LOOP_HOME (tests, loopctl) wins.
+if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
+  const devHome = join(homedir(), '.n8n-loop-dev');
+
+  if (!existsSync(devHome)) {
+    mkdirSync(devHome, {recursive: true});
+    const themes = join(homedir(), '.n8n-loop', 'themes');
+    if (existsSync(themes))
+      cpSync(themes, join(devHome, 'themes'), {recursive: true});
+  }
+
+  process.env.N8N_LOOP_HOME = devHome;
+}
 
 // A dev build is started from a terminal and already has the shell's PATH.
 // Never blocks startup: the shell answers in the background, and the last launch's PATH is used meanwhile.

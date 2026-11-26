@@ -61,6 +61,26 @@ export const openai: ModelHarnessLayer = {
       : prev,
 };
 
+export const google: ModelHarnessLayer = {
+  name: 'google',
+  match: {adapter: 'google'},
+  providerOptions: (config, prev) => {
+    const tc = googleThinking(config);
+
+    return tc ? {...prev, google: {...prev.google, thinkingConfig: tc}} : prev;
+  },
+};
+
+export const googleVertex: ModelHarnessLayer = {
+  name: 'google-vertex',
+  match: {adapter: 'google-vertex'},
+  providerOptions: (config, prev) => {
+    const tc = googleThinking(config);
+
+    return tc ? {...prev, google: {...prev.google, thinkingConfig: tc}} : prev;
+  },
+};
+
 export const openaiCompatible: ModelHarnessLayer = {
   name: 'openai-compatible',
   match: {adapter: 'openai-compatible'},
@@ -98,4 +118,31 @@ function thinking({reasoning, effort, maxOutput}: ModelConfig): JSONObject {
   }
 
   return {thinking: {type: effort === 'on' ? 'adaptive' : 'disabled'}};
+}
+
+function googleThinking({
+  reasoning,
+  effort,
+}: ModelConfig): JSONObject | undefined {
+  if (!reasoning || !effort) return undefined;
+
+  if (reasoning.via === 'effort') {
+    if (effort === 'none' || effort === 'off') {
+      return {thinkingBudget: 0};
+    }
+
+    return {thinkingLevel: effort, includeThoughts: true};
+  }
+
+  if (reasoning.via === 'budget') {
+    const budget = reasoning.budgets?.[reasoning.levels.indexOf(effort)];
+
+    if (budget !== undefined) {
+      return {thinkingBudget: budget, includeThoughts: budget > 0};
+    }
+
+    return undefined;
+  }
+
+  return effort === 'on' ? {includeThoughts: true} : {thinkingBudget: 0};
 }

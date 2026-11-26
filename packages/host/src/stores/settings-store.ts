@@ -35,11 +35,12 @@ import type {
   ModelUpdate,
   SettingsUpdate,
 } from '@n8n-loop/protocol/host-api/inputs';
-import type {
-  AppSettings,
-  CredentialSummary,
-  ModelSummary,
-  ProviderSummary,
+import {
+  type AppSettings,
+  type CredentialSummary,
+  DEFAULT_WORKTREE_COPY,
+  type ModelSummary,
+  type ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 
 import {FileDocuments} from '../data/file-documents';
@@ -47,7 +48,12 @@ import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
-export const PRESET_PROVIDERS = ['anthropic', 'openai'] as const;
+export const PRESET_PROVIDERS = [
+  'anthropic',
+  'openai',
+  'google',
+  'google-vertex',
+] as const;
 
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
 interface StoredCredential {
@@ -56,6 +62,9 @@ interface StoredCredential {
   providerId: string;
   adapter: AdapterId;
   baseURL?: string;
+  /** Vertex AI with Application Default Credentials: the GCP project and region. */
+  project?: string;
+  location?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
   /** The last connection check of this key and endpoint; dropped when either changes. */
@@ -96,6 +105,8 @@ interface StoredSettings {
   autoWorktrees?: boolean;
   /** The agent starts new threads without a card; off when absent. */
   autoThreads?: boolean;
+  /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
+  worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
   /** MB of per-turn changes kept per thread; 50 when absent. */
@@ -106,6 +117,8 @@ interface StoredSettings {
   maxImages?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
+  /** The picked theme: a user theme's folder name; n8n's own when absent. */
+  theme?: string;
   /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
   daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
@@ -337,6 +350,21 @@ export class SettingsStore {
     return this.data.autoThreads ?? false;
   }
 
+  get worktreeCopy(): readonly string[] {
+    return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
+  }
+
+  get theme(): string {
+    return this.data.theme ?? 'n8n';
+  }
+
+  setTheme(theme: string): void {
+    this.refresh();
+    if (theme === 'n8n') delete this.data.theme;
+    else this.data.theme = theme;
+    this.save();
+  }
+
   get memoryWatch(): 'on' | 'shadow' | 'off' {
     return this.data.memoryWatch ?? 'on';
   }
@@ -439,9 +467,16 @@ export class SettingsStore {
 
     if (!credential) return {config: model, keys: {}, env: process.env};
 
+    const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
+
     return {
       config: {...model, baseURL: credential.baseURL},
-      keys: {model: this.decrypt(this.auth.credentials?.[credential.id])},
+      keys: {
+        model: apiKey,
+        ...(credential.adapter === 'google-vertex' && !apiKey
+          ? {project: credential.project, location: credential.location}
+          : {}),
+      },
       env: {},
     };
   }
@@ -479,6 +514,10 @@ export class SettingsStore {
     if (u.autoWorktrees !== undefined)
       this.data.autoWorktrees = u.autoWorktrees;
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
+    if (u.worktreeCopy !== undefined)
+      this.data.worktreeCopy = u.worktreeCopy
+        .map(p => p.trim())
+        .filter(Boolean);
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
@@ -534,12 +573,31 @@ export class SettingsStore {
     providers: Pick<ProviderSummary, 'id' | 'name' | 'adapter' | 'baseURL'>[],
   ): string {
     this.refresh();
-    const apiKey = input.apiKey?.trim();
-    if (!apiKey) throw new Error('Enter an API key.');
     const provider = providers.find(p => p.id === input.providerId);
     if (!provider && input.providerId !== 'custom')
       throw new Error('Unknown provider.');
     const adapter = provider?.adapter ?? input.adapter ?? 'openai-compatible';
+    const apiKey = input.apiKey?.trim();
+    const project =
+      adapter === 'google-vertex'
+        ? input.project?.trim() || undefined
+        : undefined;
+
+    const location =
+      adapter === 'google-vertex'
+        ? input.location?.trim() || undefined
+        : undefined;
+
+    if (adapter === 'google-vertex') {
+      if (!apiKey && !(project && location)) {
+        throw new Error(
+          'Enter an Express Mode API key, or both a Google Cloud project and location for ADC.',
+        );
+      }
+    } else if (!apiKey) {
+      throw new Error('Enter an API key.');
+    }
+
     const baseURL = input.baseURL?.trim() || provider?.baseURL;
     if (adapter === 'openai-compatible' && !baseURL)
       throw new Error('This provider needs a base URL.');
@@ -552,10 +610,12 @@ export class SettingsStore {
       providerId: input.providerId,
       adapter,
       baseURL,
+      ...(project ? {project} : {}),
+      ...(location ? {location} : {}),
     };
 
     this.data.credentials.push(credential);
-    this.setCredentialKey(credential.id, this.encrypt(apiKey));
+    if (apiKey) this.setCredentialKey(credential.id, this.encrypt(apiKey));
 
     for (const m of this.data.models) {
       if (
@@ -564,8 +624,7 @@ export class SettingsStore {
         m.adapter === credential.adapter &&
         // Also models whose credential's key can't be read, e.g. one the OS keychain encrypted before keys moved to
         // auth.json: otherwise adding the key again leaves them on the old, keyless credential.
-        (!m.credentialId ||
-          !this.decrypt(this.auth.credentials?.[m.credentialId]))
+        (!m.credentialId || !this.credentialHasAuth(m.credentialId))
       ) {
         m.credentialId = credential.id;
       }
@@ -574,6 +633,17 @@ export class SettingsStore {
     this.save();
 
     return credential.id;
+  }
+
+  private credentialHasAuth(id: string): boolean {
+    if (this.decrypt(this.auth.credentials?.[id])) return true;
+    const c = this.data.credentials.find(x => x.id === id);
+
+    return Boolean(c?.adapter === 'google-vertex' && c.project && c.location);
+  }
+
+  private credentialFingerprint(c: StoredCredential): string {
+    return `${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
@@ -592,7 +662,7 @@ export class SettingsStore {
       const problem = url ? baseURLProblem(url) : null;
       if (problem) throw new Error(problem);
       // Otherwise the stored key could be pointed at a server it was never meant for.
-      if (!u.apiKey?.trim())
+      if (this.decrypt(this.auth.credentials?.[id]) && !u.apiKey?.trim())
         throw new Error(
           "Enter the key again when changing a credential's endpoint.",
         );
@@ -600,9 +670,40 @@ export class SettingsStore {
       delete credential.check;
     }
 
-    if (u.apiKey?.trim()) {
-      this.setCredentialKey(id, this.encrypt(u.apiKey.trim()));
-      delete credential.check;
+    if (credential.adapter === 'google-vertex') {
+      if (u.project !== undefined) {
+        const next = u.project.trim() || undefined;
+
+        if (next !== credential.project) {
+          credential.project = next;
+          delete credential.check;
+        }
+      }
+
+      if (u.location !== undefined) {
+        const next = u.location.trim() || undefined;
+
+        if (next !== credential.location) {
+          credential.location = next;
+          delete credential.check;
+        }
+      }
+    }
+
+    if (u.apiKey !== undefined) {
+      const trimmed = u.apiKey.trim();
+
+      if (trimmed) {
+        this.setCredentialKey(id, this.encrypt(trimmed));
+        delete credential.check;
+      } else if (
+        credential.adapter === 'google-vertex' &&
+        credential.project &&
+        credential.location
+      ) {
+        this.setCredentialKey(id, undefined);
+        delete credential.check;
+      }
     }
 
     this.save();
@@ -840,6 +941,8 @@ export class SettingsStore {
         (c.providerId === 'custom' ? 'Custom endpoint' : c.providerId),
       adapter: c.adapter,
       baseURL: c.baseURL,
+      ...(c.project ? {project: c.project} : {}),
+      ...(c.location ? {location: c.location} : {}),
       hasKey: Boolean(this.decrypt(this.auth.credentials?.[c.id])),
       status: this.checking.has(c.id)
         ? 'checking'
@@ -902,10 +1005,12 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
+      worktreeCopy: [...this.worktreeCopy],
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,
       featureFlags: this.featureFlags,
+      theme: this.theme,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
@@ -924,11 +1029,16 @@ export class SettingsStore {
   credentialProbe(
     id: string,
     catalog: Catalog,
-  ): {config: ModelConfig; apiKey: string; fingerprint: string} | undefined {
+  ): {config: ModelConfig; keys: ModelKeys; fingerprint: string} | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) return undefined;
     const stored = this.auth.credentials?.[id];
     const apiKey = this.decrypt(stored);
-    if (!credential || !apiKey) return undefined;
+    const hasAdc =
+      credential.adapter === 'google-vertex' &&
+      Boolean(credential.project && credential.location);
+
+    if (!apiKey && !hasAdc) return undefined;
     const provider = catalog[credential.providerId];
 
     const model =
@@ -942,8 +1052,10 @@ export class SettingsStore {
 
     return {
       config: {...model, baseURL: credential.baseURL},
-      apiKey,
-      fingerprint: `${stored}\n${credential.baseURL ?? ''}`,
+      keys: apiKey
+        ? {model: apiKey}
+        : {project: credential.project, location: credential.location},
+      fingerprint: this.credentialFingerprint(credential),
     };
   }
 
@@ -963,8 +1075,7 @@ export class SettingsStore {
     const credential = this.data.credentials.find(c => c.id === id);
     if (
       !credential ||
-      `${this.auth.credentials?.[id]}\n${credential.baseURL ?? ''}` !==
-        result.fingerprint
+      this.credentialFingerprint(credential) !== result.fingerprint
     )
       return;
     credential.check = result.ok
@@ -1042,10 +1153,13 @@ export class SettingsStore {
 
     if (this.data.version < 2) {
       // Version 1: one key per preset provider and a free-text model spec.
-      const keys = this.data.keys ?? {};
+      const keys: Record<string, string | undefined> = this.data.keys ?? {};
       this.data.providerKeys = {};
-      for (const provider of PRESET_PROVIDERS)
-        if (keys[provider]) this.data.providerKeys[provider] = keys[provider];
+
+      for (const provider of PRESET_PROVIDERS) {
+        const key = keys[provider];
+        if (key) this.data.providerKeys[provider] = key;
+      }
 
       const wanted: ModelConfig[] = [];
 

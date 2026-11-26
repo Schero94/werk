@@ -21,7 +21,7 @@ import {CodeBlock} from './code-block';
 import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
 import {FileLink} from './file-link';
-import {hrefPath, looksLikePath} from './file-paths';
+import {hrefPath, looksLikePath, openableUrl} from './file-paths';
 import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 
@@ -132,6 +132,14 @@ function renderCode(
       </code>
     );
 
+    // A web address put in backticks still opens, like a bare one; the browser gets it through the main process.
+    if (openableUrl(text))
+      return (
+        <a className={LINK} href={text} target="_blank" rel="noreferrer">
+          {code}
+        </a>
+      );
+
     // A file path the agent mentions can be opened, once it's found in the project.
     if (!looksLikePath(text)) return code;
 
@@ -150,6 +158,8 @@ function renderCode(
       <CodeBlock
         code={block}
         language={highlight ? languageFor(tag) : undefined}
+        // Wrapped, not scrolled: a long command cut off at the edge looks truncated, since macOS hides the scrollbar.
+        wrap
       />
       <CopyButton
         text={block}

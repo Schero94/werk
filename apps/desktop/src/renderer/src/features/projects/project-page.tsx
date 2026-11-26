@@ -1,9 +1,12 @@
 import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
-import type {
-  Project,
-  ProjectIcon,
-  ThreadSummary,
+import {
+  DEFAULT_WORKTREE_COPY,
+  type Project,
+  type ProjectIcon,
+  type ThreadSummary,
+  type WorktreeCopy,
+  worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
 import {CircleAlertIcon} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
@@ -34,6 +37,7 @@ import {
   SettingsHeader,
   SettingsRow,
 } from '@/components/settings-group';
+import {SettingsSelect} from '@/components/settings-select';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {
@@ -44,6 +48,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {useSettings} from '@/features/settings';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -69,6 +74,32 @@ interface Draft {
 
 const keyOf = (a: SourceInput) => sourceKey(a);
 
+type CopyMode = 'default' | WorktreeCopy['mode'];
+
+const COPY_MODES: {value: CopyMode; label: string; description: string}[] = [
+  {
+    value: 'default',
+    label: 'Use default',
+    description: 'Copy what Settings › Agent lists.',
+  },
+  {
+    value: 'add',
+    label: 'Add to default',
+    description: 'Copy the default, plus patterns for this project.',
+  },
+  {
+    value: 'replace',
+    label: 'Replace default',
+    description: 'Ignore the default and copy only this project’s patterns.',
+  },
+];
+
+const splitPatterns = (s: string) =>
+  s
+    .split(',')
+    .map(p => p.trim())
+    .filter(Boolean);
+
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
   project,
@@ -93,6 +124,21 @@ export function ProjectPage({
   );
 
   const [memoryOn, setMemoryOn] = useState(!project?.memoryOff);
+  const globalCopy = useSettings()?.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
+  const [copyMode, setCopyMode] = useState<CopyMode>(
+    project?.worktreeCopy?.mode ?? 'default',
+  );
+
+  const [ownCopy, setOwnCopy] = useState(
+    project?.worktreeCopy?.patterns.join(', ') ?? '',
+  );
+
+  const copySetting: WorktreeCopy | null =
+    copyMode === 'default'
+      ? null
+      : {mode: copyMode, patterns: splitPatterns(ownCopy)};
+
+  const copied = worktreeCopyPatterns(globalCopy, copySetting ?? undefined);
 
   const [drafts, setDrafts] = useState<Draft[]>(
     project?.sources.map(a => ({
@@ -142,6 +188,8 @@ export function ProjectPage({
         icon,
         warnSharedCommits: warnShared,
         memoryOff: !memoryOn,
+        // Only an existing project shows the field; a new one starts on the default.
+        ...(project && {worktreeCopy: copySetting}),
       };
 
       if (project) await host.updateProject(project.id, input);
@@ -371,6 +419,42 @@ export function ProjectPage({
                       aria-label="Use long-term memory"
                       checked={memoryOn}
                       onCheckedChange={setMemoryOn}
+                    />
+                  </SettingsRow>
+                  <SettingsRow
+                    title="Copy into new worktrees"
+                    description={
+                      copied.length ? (
+                        <>
+                          New worktrees get{' '}
+                          <span className="font-mono text-xs text-ink">
+                            {copied.join(', ')}
+                          </span>
+                        </>
+                      ) : (
+                        'New worktrees get no copied files.'
+                      )
+                    }
+                  >
+                    {copyMode !== 'default' && (
+                      <Input
+                        aria-label="This project's patterns"
+                        className="h-8 w-48 font-mono text-xs"
+                        value={ownCopy}
+                        placeholder={
+                          copyMode === 'add' ? 'Nothing more' : 'Nothing'
+                        }
+                        spellCheck={false}
+                        onChange={e => setOwnCopy(e.target.value)}
+                      />
+                    )}
+                    <SettingsSelect
+                      title="Copy into new worktrees"
+                      aria-label="How this project uses the default"
+                      label={COPY_MODES.find(m => m.value === copyMode)!.label}
+                      value={copyMode}
+                      onValueChange={v => setCopyMode(v as CopyMode)}
+                      options={COPY_MODES}
                     />
                   </SettingsRow>
                 </SettingsCard>

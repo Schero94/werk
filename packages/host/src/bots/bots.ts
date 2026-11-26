@@ -12,6 +12,14 @@ import {
 } from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
+import {
+  type BotTrigger,
+  MAX_GATHERED,
+  type TriggerEvent,
+  triggerMatches,
+  triggerSummary,
+  triggerText,
+} from '@n8n-loop/protocol/host-api/triggers';
 
 import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
@@ -26,6 +34,12 @@ import {
 
 /** How often the scheduler looks for routines that are due. */
 const TICK_MS = 30_000;
+
+/**
+ * How many of a bot's trigger messages may wait in its queue at once. A burst beyond it (twenty threads failing at once)
+ * is dropped rather than queued, so a bot isn't buried under its own triggers.
+ */
+export const MAX_WAITING_TRIGGERS = 5;
 
 interface BotsFile {
   bots: StoredBot[];
@@ -370,11 +384,28 @@ export class Bots {
       };
     });
 
+    const triggers: BotTrigger[] = (input.triggers ?? []).map(t => {
+      const had = t.id ? old?.triggers?.find(x => x.id === t.id) : undefined;
+
+      return {
+        id: had?.id ?? randomUUID(),
+        when: t.when,
+        prompt: t.prompt,
+        enabled: t.enabled,
+        ...(t.gather && {gather: t.gather}),
+        lastFiredAt: had?.lastFiredAt ?? null,
+        fired: had?.fired ?? 0,
+        // What it's gathering stays through an edit; turned off, it's let go. Gathering turned off fires it next tick.
+        ...(had?.gathered && t.enabled && {gathered: had.gathered}),
+      };
+    });
+
     const {
       icon,
       face: chosenFace,
       shape: chosenShape,
       routines: _,
+      triggers: ___,
       model: __,
       ...rest
     } = input;
@@ -398,6 +429,7 @@ export class Bots {
       projectId: place.projectId,
       threadId: place.threadId,
       routines,
+      ...(triggers.length > 0 && {triggers}),
       createdAt: old?.createdAt ?? now,
       updatedAt: now,
     };
@@ -464,6 +496,139 @@ export class Bots {
   }
 
   /**
+   * Posts a trigger's message for what happened, unless the bot already has `MAX_WAITING_TRIGGERS` waiting. Returns
+   * whether it went.
+   */
+  private postTrigger(
+    bot: StoredBot,
+    trigger: BotTrigger,
+    events: readonly TriggerEvent[],
+    dropped = 0,
+  ): boolean {
+    const waiting = (this.deps.queued?.(bot.threadId) ?? []).filter(
+      m => m.intent?.kind === 'trigger',
+    ).length;
+
+    const what = triggerSummary(events, dropped);
+
+    if (waiting >= MAX_WAITING_TRIGGERS) {
+      console.warn(
+        `[bots] ${bot.name} has ${waiting} triggers waiting; dropped one for ${what}`,
+      );
+
+      return false;
+    }
+
+    try {
+      this.deps.post(bot.threadId, triggerMessage(trigger, events, dropped));
+
+      return true;
+    } catch (err) {
+      console.error(`[bots] ${bot.name}'s trigger failed to fire:`, err);
+
+      return false;
+    }
+  }
+
+  /**
+   * Something happened that triggers may wait for: every bot with an enabled trigger it matches gets the trigger's
+   * message, after the turn it's on if it's busy, so no event is lost to a long turn. A trigger that gathers keeps the
+   * event instead, and `tick` sends what it gathered as one message when its window closes. A bot is never triggered by
+   * its own conversation, nor by a thread it handed work to (that answer comes back to it anyway).
+   */
+  onTrigger(event: TriggerEvent): void {
+    const bots = this.read().bots;
+    // Who handed the thread its work, read once and only when some trigger matches.
+    let asker: {id: string | undefined} | undefined;
+    const askerOf = () =>
+      (asker ??= {
+        id: event.threadId
+          ? taskAsker(this.deps.events(event.threadId))
+          : undefined,
+      }).id;
+
+    const fired: {botId: string; triggerId: string}[] = [];
+    const gathered: {botId: string; triggerId: string}[] = [];
+
+    for (const bot of bots) {
+      const matched = (bot.triggers ?? []).filter(
+        t => t.enabled && triggerMatches(t.when, event),
+      );
+
+      if (!matched.length) continue;
+      if (event.threadId === bot.threadId || askerOf() === bot.id) continue;
+
+      for (const trigger of matched) {
+        const ids = {botId: bot.id, triggerId: trigger.id};
+        if (trigger.gather) gathered.push(ids);
+        else if (this.postTrigger(bot, trigger, [event])) fired.push(ids);
+      }
+    }
+
+    if (!fired.length && !gathered.length) return;
+    const find = (f: {botId: string; triggerId: string}, data: BotsFile) =>
+      data.bots
+        .find(b => b.id === f.botId)
+        ?.triggers?.find(x => x.id === f.triggerId);
+
+    this.update(data => {
+      for (const f of fired) {
+        const t = find(f, data);
+        if (!t) continue;
+        t.lastFiredAt = event.at;
+        t.fired = (t.fired ?? 0) + 1;
+      }
+
+      for (const f of gathered) {
+        const t = find(f, data);
+        if (!t) continue;
+        t.gathered ??= {since: event.at, events: []};
+        if (t.gathered.events.length < MAX_GATHERED)
+          t.gathered.events.push(event);
+        else t.gathered.dropped = (t.gathered.dropped ?? 0) + 1;
+      }
+    });
+
+    this.deps.changed();
+  }
+
+  /**
+   * Sends what each gathering trigger gathered once its window has closed, as one message. Claimed in the file before
+   * it's sent, like a routine, so another copy of the app doesn't send it too.
+   */
+  private sendGathered(now: number): boolean {
+    let sent = false;
+
+    for (const bot of this.read().bots)
+      for (const trigger of bot.triggers ?? []) {
+        const g = trigger.gathered;
+        if (!g || (trigger.gather && g.since + trigger.gather * 60_000 > now))
+          continue;
+
+        const claimed = this.update(data => {
+          const t = data.bots
+            .find(b => b.id === bot.id)
+            ?.triggers?.find(x => x.id === trigger.id);
+
+          if (!t?.gathered || t.gathered.since !== g.since) return undefined;
+          const taken = t.gathered;
+          delete t.gathered;
+          if (!t.enabled || !taken.events.length) return undefined;
+          t.lastFiredAt = now;
+          t.fired = (t.fired ?? 0) + 1;
+
+          return taken;
+        });
+
+        sent = true;
+        if (claimed)
+          this.postTrigger(bot, trigger, claimed.events, claimed.dropped);
+      }
+
+    return sent;
+  }
+
+  /**
    * Sends every routine that's due. One whose bot is busy waits for a later tick rather than being skipped, so a long
    * conversation doesn't lose the morning brief; one due while the app was closed runs once when it opens.
    */
@@ -509,11 +674,29 @@ export class Bots {
           }
         }
 
+      if (this.sendGathered(now)) sent = true;
       if (sent) this.deps.changed();
     } finally {
       this.ticking = false;
     }
   }
+}
+
+function triggerMessage(
+  trigger: BotTrigger,
+  events: readonly TriggerEvent[],
+  dropped = 0,
+): OutgoingMessage {
+  return {
+    text: triggerText(trigger.prompt, events, dropped),
+    attachments: [],
+    intent: {
+      kind: 'trigger',
+      triggerId: trigger.id,
+      event: events[0]!.type,
+      summary: triggerSummary(events, dropped).slice(0, 500),
+    },
+  };
 }
 
 function routineMessage(routine: BotRoutine): OutgoingMessage {

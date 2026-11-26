@@ -16,6 +16,13 @@ import {
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import {Schedule, describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
+import {
+  type BotTriggerInput,
+  TRIGGER_EVENTS,
+  TriggerWhen,
+  describeTrigger,
+  gatherWords,
+} from '@n8n-loop/protocol/host-api/triggers';
 import {z} from 'zod';
 
 import type {StoredBot} from './bots';
@@ -35,6 +42,8 @@ export interface BotSettingsDeps {
   knownModel(id: string): boolean;
   /** Rebuilds a conversation's session after its turn, so it picks up a change (e.g. a new bot to ask). */
   rebuild(threadId: string): void;
+  /** The user's projects, so a trigger can be narrowed to one and its card names it. */
+  projects?(): readonly {id: string; name: string}[];
 }
 
 const Routine = z.object({
@@ -55,6 +64,48 @@ const Routine = z.object({
   schedule: Schedule.describe(
     'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, or {kind:"hourly", minute}',
   ),
+  enabled: z.boolean().optional().describe('Default true'),
+});
+
+/** The events a trigger can wait for, and the values each can be narrowed by, for the tool's description. */
+const EVENT_GUIDE = TRIGGER_EVENTS.map(
+  e =>
+    `${e.type} (${e.label.toLowerCase()}; match ${e.fields
+      .map(f =>
+        f.projects
+          ? `${f.key}: project ids`
+          : `${f.key}: ${f.options?.map(o => o.value).join('|')}`,
+      )
+      .join(', ')})`,
+).join('; ');
+
+const Trigger = z.object({
+  id: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'A trigger you already have, as `show` lists it; leave out for a new one',
+    ),
+  when: TriggerWhen.describe(
+    `What it waits for: {source:"loop", event, match?}. Events: ${EVENT_GUIDE}. A match key left out matches anything`,
+  ),
+  prompt: z
+    .string()
+    .min(1)
+    .max(20_000)
+    .describe(
+      'What the bot is asked each time it fires, e.g. "Tell me in two lines whether this failure needs me". What happened is added below it',
+    ),
+  gather: z
+    .number()
+    .int()
+    .min(0)
+    .max(1440)
+    .optional()
+    .describe(
+      'Minutes to gather events for before asking once about all of them, e.g. 15 when a burst of them is likely; leave out to ask on each event',
+    ),
   enabled: z.boolean().optional().describe('Default true'),
 });
 
@@ -108,6 +159,13 @@ const Input = z.object({
     .describe(
       'update: the full list, replacing the current one (keep the ids of routines that stay). create: what it does on a schedule',
     ),
+  triggers: z
+    .array(Trigger)
+    .max(20)
+    .optional()
+    .describe(
+      'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Loop, e.g. a thread failing',
+    ),
   canCreateBots: z
     .boolean()
     .optional()
@@ -122,7 +180,14 @@ const Input = z.object({
 type Input = z.infer<typeof Input>;
 
 /** Turns nobody typed: the bot can make a bot in them only when the user gave it the right in its settings. */
-const UNASKED = new Set(['routine', 'bot', 'bot-reply', 'task', 'task-reply']);
+const UNASKED = new Set([
+  'routine',
+  'trigger',
+  'bot',
+  'bot-reply',
+  'task',
+  'task-reply',
+]);
 
 /** Whether the user asked in the message this turn answers, rather than a routine, another bot or a task. */
 function userAsked(events: readonly CoreEvent[]): boolean {
@@ -146,6 +211,7 @@ export function inputOf(bot: StoredBot): BotInput {
     updatedAt: _u,
     icon: _i,
     routines,
+    triggers,
     ...rest
   } = bot;
 
@@ -157,6 +223,15 @@ export function inputOf(bot: StoredBot): BotInput {
       schedule: r.schedule,
       enabled: r.enabled,
     })),
+    ...(triggers?.length && {
+      triggers: triggers.map(t => ({
+        id: t.id,
+        when: t.when,
+        prompt: t.prompt,
+        ...(t.gather && {gather: t.gather}),
+        enabled: t.enabled,
+      })),
+    }),
   };
 }
 
@@ -215,25 +290,53 @@ const browserAccess = (
     : {};
 };
 
+/** One routine a line, each whole, so a change anywhere in one shows. */
 function routinesText(routines: readonly BotRoutineInput[]): string {
   if (!routines.length) return 'None';
 
   return routines
     .map(
       r =>
-        `${describeSchedule(r.schedule)}: ${r.prompt.split('\n')[0]!.slice(0, 160)}${r.enabled ? '' : ' (off)'}`,
+        `${describeSchedule(r.schedule)}: ${r.prompt.trim().replace(/\s*\n\s*/g, ' ')}${r.enabled ? '' : ' (off)'}`,
     )
     .join('\n');
 }
 
-const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
+/** One trigger a line, each whole, so a change anywhere in one shows. */
+function triggersText(
+  triggers: readonly BotTriggerInput[],
+  project?: (id: string) => string | undefined,
+): string {
+  if (!triggers.length) return 'None';
+
+  return triggers
+    .map(
+      t =>
+        `${describeTrigger(t.when, project)}${t.gather ? ` (gathered for ${gatherWords(t.gather)})` : ''}: ${t.prompt.trim().replace(/\s*\n\s*/g, ' ')}${t.enabled ? '' : ' (off)'}`,
+    )
+    .join('\n');
+}
+
+/** Shortens text for the card at a word, with an ellipsis, never mid-word. */
+function clip(s: string, n = 2000): string {
+  if (s.length <= n) return s;
+  const cut = s.slice(0, n - 1);
+  const space = cut.lastIndexOf(' ');
+
+  return `${(space > n * 0.8 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
 
 /** Each setting as words, for the card. `sensitive` ones widen what the bot may reach or do unasked. */
-function describe(input: BotInput): {
+function describe(
+  input: BotInput,
+  project?: (id: string) => string | undefined,
+): {
   key: string;
   label: string;
   text: string;
   sensitive: boolean;
+  /** Nothing set, so a change from it shows no "before". */
+  blank?: boolean;
   /** What any new bot starts with, so a new bot's card leaves it out. */
   usual?: boolean;
 }[] {
@@ -242,15 +345,25 @@ function describe(input: BotInput): {
     {
       key: 'job',
       label: 'Job',
-      text: clip(input.job || '(empty)'),
+      text: input.job.trim() || '(empty)',
       sensitive: false,
+      blank: !input.job.trim(),
     },
     {
       key: 'routines',
       label: 'Routines',
       text: routinesText(input.routines),
       sensitive: false,
+      blank: !input.routines.length,
       usual: !input.routines.length,
+    },
+    {
+      key: 'triggers',
+      label: 'Triggers',
+      text: triggersText(input.triggers ?? [], project),
+      sensitive: false,
+      blank: !input.triggers?.length,
+      usual: !input.triggers?.length,
     },
     {
       key: 'apps',
@@ -274,6 +387,7 @@ function describe(input: BotInput): {
       label: 'Folders',
       text: listOr(input.folders),
       sensitive: true,
+      blank: !input.folders?.length,
       usual: !input.folders?.length,
     },
     {
@@ -335,6 +449,18 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       );
   };
 
+  const projectName = (id: string) =>
+    deps.projects?.().find(p => p.id === id)?.name;
+
+  const triggersOf = (ts: Input['triggers']): BotTriggerInput[] | undefined =>
+    ts?.map(t => ({
+      ...(t.id && {id: t.id}),
+      when: t.when,
+      prompt: t.prompt,
+      ...(t.gather && {gather: t.gather}),
+      enabled: t.enabled ?? true,
+    }));
+
   const routinesOf = (rs: Input['routines']): BotRoutineInput[] | undefined =>
     rs?.map(r => ({
       ...(r.id && {id: r.id}),
@@ -380,6 +506,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         face: input.face ?? randomBotFace(others.map(b => b.face)),
         shape: input.shape ?? randomBotShape(others.map(b => b.shape)),
         routines: routinesOf(input.routines) ?? [],
+        ...(input.triggers?.length && {triggers: triggersOf(input.triggers)}),
         ...(input.canCreateBots && {canCreateBots: true}),
       });
 
@@ -389,9 +516,9 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         name: made.name,
         input: made,
         // The face is drawn in the card's header; settings every new bot starts with are left out.
-        changes: describe(made)
+        changes: describe(made, projectName)
           .filter(d => d.key !== 'name' && d.key !== 'face' && !d.usual)
-          .map(d => ({label: d.label, after: d.text})),
+          .map(d => ({label: d.label, after: clip(d.text)})),
         ...(widens(made) && {sensitive: true}),
         ...(input.reason && {reason: input.reason}),
       };
@@ -416,13 +543,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       ...(input.face && {face: input.face}),
       ...(input.shape && {shape: input.shape}),
       ...(input.routines && {routines: routinesOf(input.routines)}),
+      ...(input.triggers && {triggers: triggersOf(input.triggers)}),
       ...(input.canCreateBots !== undefined && {
         canCreateBots: input.canCreateBots,
       }),
     });
 
-    const was = new Map(describe(before).map(d => [d.key, d]));
-    const changed = describe(after).filter(
+    const was = new Map(describe(before, projectName).map(d => [d.key, d]));
+    const changed = describe(after, projectName).filter(
       d => was.get(d.key)?.text !== d.text,
     );
 
@@ -447,7 +575,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
           };
         }
 
-        return {label: d.label, before: was.get(d.key)!.text, after: d.text};
+        const old = was.get(d.key)!;
+
+        return {
+          label: d.label,
+          // Nothing set before is no news: "None → …" only adds noise.
+          ...(!old.blank && {before: clip(old.text)}),
+          after: clip(d.text),
+        };
       }),
       ...(changed.some(d => d.sensitive) && {sensitive: true}),
       ...(input.reason && {reason: input.reason}),
@@ -459,7 +594,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       loop_bots: appTool({
         domain: 'bot',
         description:
-          'See and change your own settings as a bot (name, job, routines on a schedule, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' ids before replacing them.',
+          'See and change your own settings as a bot (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9") or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.',
         schema: Input,
         propose,
         // A change follows the bot's own policy; one that widens what a bot may reach or do unasked always asks.
@@ -483,6 +618,10 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
                 'Your settings:',
                 JSON.stringify(inputOf(me), null, 2),
                 `Apps you could be given: ${listOr(deps.apps(), 'none')}.`,
+                `Projects a trigger can narrow to: ${listOr(
+                  (deps.projects?.() ?? []).map(p => `${p.name} (${p.id})`),
+                  'none',
+                )}.`,
                 `Other bots: ${others.map(b => `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`).join('; ') || 'none'}.`,
               ].join('\n'),
               'Read its settings',

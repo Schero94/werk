@@ -137,7 +137,9 @@ export const AppProposal = z.discriminatedUnion('domain', [
       .array(
         z.object({
           label: z.string().max(100),
+          /** What it was; left out when it was empty. */
           before: z.string().max(2000).optional(),
+          /** What it becomes; one item a line when the setting is a list. */
           after: z.string().max(2000),
         }),
       )
@@ -275,5 +277,7 @@ function describeSettings(
       return `Save a new API key for ${subject ?? 'this credential'}`;
     case 'settings.removeCredential':
       return `Remove the API key for ${subject ?? 'this credential'}`;
+    case 'settings.setTheme':
+      return `Switch the theme to ${subject ?? r.theme}`;
   }
 }

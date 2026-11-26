@@ -112,23 +112,7 @@ export function BotProposalCard({
         )}
       >
         {proposal.changes.map(c => (
-          <div
-            key={c.label}
-            className="grid grid-cols-[7.5rem_1fr] gap-3 px-3 py-2 type-small [&+&]:border-t [&+&]:border-hairline-soft"
-          >
-            <dt className="text-muted-ink">{c.label}</dt>
-            <dd className="min-w-0 wrap-break-word whitespace-pre-line text-ink">
-              {c.before !== undefined && (
-                <>
-                  <span className="text-muted-soft line-through decoration-muted-soft/50">
-                    {c.before}
-                  </span>
-                  <span className="text-muted-soft"> → </span>
-                </>
-              )}
-              {c.after}
-            </dd>
-          </div>
+          <ChangeRow key={c.label} change={c} />
         ))}
       </dl>
       {pending && (
@@ -162,6 +146,57 @@ export function BotProposalCard({
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+type Change = BotProposal['changes'][number];
+
+/** A value longer than this, or a line of one, starts clamped, with a line to open it. */
+const LONG = 280;
+const LONG_LINE = 140;
+
+/**
+ * One setting: its name above, then what it becomes, with what it was as a quiet line above that. Each line of a value
+ * is its own paragraph, so a list reads as one; a long value starts clamped so the card fits on screen.
+ */
+function ChangeRow({change: c}: {change: Change}) {
+  const lines = c.after.split('\n').filter(l => l.trim());
+  const list = lines.length > 1;
+  const long = list
+    ? lines.some(l => l.length > LONG_LINE)
+    : c.after.length > LONG;
+
+  const [open, setOpen] = useState(false);
+  const short = !open && long;
+
+  return (
+    <div className="flex flex-col gap-1 px-3 py-2.5 type-small [&+&]:border-t [&+&]:border-hairline-soft">
+      <dt className="type-caption text-muted-ink">{c.label}</dt>
+      <dd className="flex min-w-0 flex-col gap-1.5 wrap-break-word text-ink">
+        {c.before !== undefined && (
+          <span className="line-clamp-2 type-caption text-muted-soft">
+            Was: {c.before}
+          </span>
+        )}
+        {lines.map((line, i) => (
+          <p
+            key={i}
+            className={cn(short && (list ? 'line-clamp-2' : 'line-clamp-4'))}
+          >
+            {line}
+          </p>
+        ))}
+        {long && (
+          <button
+            type="button"
+            className="self-start type-caption text-muted-ink hover:text-ink"
+            onClick={() => setOpen(o => !o)}
+          >
+            {open ? 'Show less' : 'Show more'}
+          </button>
+        )}
+      </dd>
     </div>
   );
 }

@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {openableUrl} from '../src/renderer/src/components/file-paths';
 import {
   markdownBlocks,
   separateOrderedLists,
 } from '../src/renderer/src/components/markdown-blocks';
+
+test('a web address in inline code opens; a local one or mixed text stays code', () => {
+  assert.equal(openableUrl('https://api.slack.com/apps'), true);
+  assert.equal(openableUrl('http://example.com/a?b=1'), true);
+  assert.equal(openableUrl('http://127.0.0.1:33418/oauth/callback'), false);
+  assert.equal(openableUrl('http://localhost:33418/oauth/callback'), false);
+  assert.equal(openableUrl('http://[::1]:3000/'), false);
+  assert.equal(openableUrl('GET https://api.slack.com/apps'), false);
+  assert.equal(openableUrl('ftp://example.com'), false);
+  assert.equal(openableUrl('src/app.ts'), false);
+});
 
 test('splits paragraphs at blank lines', () => {
   assert.deepEqual(markdownBlocks('one\ntwo\n\nthree'), [

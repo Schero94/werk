@@ -35,10 +35,12 @@ import {fileView, previewKey} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
 import {isInside} from '../canvas/preview-files';
+import {standalonePage} from '../canvas/save-page';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {locateFile} from '../locate-file';
 import {ripgrepArgs} from '../search-args';
+import {safeFileName} from '../threads/attachments';
 
 /** Past these a file isn't shown in a tab: open it in its own app instead. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -291,6 +293,7 @@ export function fileHandlers(
   | 'openFile'
   | 'pagePath'
   | 'openPage'
+  | 'savePage'
   | 'readFile'
   | 'saveFile'
   | 'listDir'
@@ -843,6 +846,31 @@ export function fileHandlers(
       if (action === 'reveal') return shell.showItemInFolder(file);
 
       await shell.openInBrowser(file);
+    },
+
+    async savePage(threadId, callId, page, title) {
+      const file = savedPage(threadId, callId, page);
+      if (!file) throw new Error("This page isn't saved on disk.");
+      const shell = requireDesktop(ctx.env);
+      if (!shell.pickSaveFile)
+        throw new Error('Saving files needs the desktop app.');
+      // Built before asking where, so a page that can't be read fails before the dialog.
+      const html = await standalonePage(
+        join(store.attachmentsDir(threadId), 'previews', previewKey(callId)),
+        page,
+      );
+
+      const name = safeFileName(title.replaceAll(/[/\\]/g, ' ')) || 'page';
+      const path = await shell.pickSaveFile(
+        join(ctx.env.homeDir, 'Downloads', `${name}.html`),
+        {name: 'Web page', extensions: ['html']},
+        'Save page',
+      );
+
+      if (!path) return null;
+      await writeFile(path, html);
+
+      return path;
     },
   };
 }

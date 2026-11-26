@@ -199,6 +199,10 @@ export type PreviewMessage =
   | {source: 'rokura-preview'; type: 'error'; message: string}
   /** Escape pressed in the page, which didn't handle it. */
   | {source: 'rokura-preview'; type: 'escape'}
+  /** Cmd+S (Ctrl+S elsewhere) pressed in the page: save it. */
+  | {source: 'rokura-preview'; type: 'save'}
+  /** A right-click the page didn't handle, at a point in the page's own viewport. */
+  | {source: 'rokura-preview'; type: 'contextmenu'; x: number; y: number}
   /** The page asks the app to show a project file, as "path" or "path:line". */
   | {source: 'rokura-preview'; type: 'open-file'; path: string}
   /** The page starts a question: text for the composer, which the user finishes and sends. */

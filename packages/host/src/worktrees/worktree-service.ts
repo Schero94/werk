@@ -712,6 +712,7 @@ export function worktreeService(ctx: AppContext) {
               m.dirFor(id),
               input.existing,
               m.g,
+              m.copy,
             )
           : await wt.createWorktrees(
               roots,
@@ -719,6 +720,7 @@ export function worktreeService(ctx: AppContext) {
               branch,
               input.from,
               m.g,
+              m.copy,
             );
 
         const on = repos[0]?.branch ?? branch;

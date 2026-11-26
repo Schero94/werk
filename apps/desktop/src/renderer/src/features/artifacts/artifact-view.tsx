@@ -13,6 +13,7 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   SparklesIcon,
   SplitIcon,
   SquareIcon,
@@ -28,6 +29,12 @@ import {
 import {createPortal} from 'react-dom';
 
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -41,7 +48,15 @@ import {
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
-import {dismissNotice, type NoticeOptions, showNotice} from '@/lib/notify';
+import {useLatest} from '@/lib/hooks';
+import {local} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {
+  dismissNotice,
+  type NoticeOptions,
+  notify,
+  showNotice,
+} from '@/lib/notify';
 
 import {CodeGuideView} from './code-guide-view';
 import {useArtifacts} from './context';
@@ -615,23 +630,63 @@ function PageArtifactView({
     if (active) root.current?.focus();
   }, [active]);
 
-  // Once the page has focus its keys stay in its frame; it passes Escape on, which goes back to the chat too.
+  const api = local();
+  // Saving writes the page shown as one HTML file; it opens a native dialog, so only on the user's own machine.
+  const save =
+    api && threadId
+      ? async () => {
+          try {
+            const path = await api.savePage(
+              threadId,
+              v.callId,
+              page.file,
+              several ? `${v.title} - ${page.label}` : v.title,
+            );
+
+            if (path) notify('Saved page');
+          } catch (err) {
+            notify(`Couldn't save the page: ${ipcErrorMessage(err)}`, 'error');
+          }
+        }
+      : undefined;
+
+  // Once the page has focus its keys stay in its frame; it passes Escape on, which goes back to the chat too, and
+  // Cmd+S and right-clicks, which save it.
   const back = useRef(onBack);
   back.current = onBack;
+  const saveRef = useLatest(save);
   useEffect(() => {
     if (!active) return;
 
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== 'rokura-preview' || msg.type !== 'escape') return;
+      if (msg?.source !== 'rokura-preview') return;
       const frames = root.current?.querySelectorAll('iframe') ?? [];
-      if ([...frames].some(f => f.contentWindow === e.source)) back.current();
+      const from = [...frames].find(f => f.contentWindow === e.source);
+      if (!from) return;
+
+      if (msg.type === 'escape') back.current();
+      else if (msg.type === 'save') void saveRef.current?.();
+      else if (msg.type === 'contextmenu' && saveRef.current) {
+        // The frame is drawn scaled: its point in the app is its box's corner plus the point at that scale.
+        const box = from.getBoundingClientRect();
+        const scale = from.offsetWidth ? box.width / from.offsetWidth : 1;
+        from.parentElement?.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: box.left + msg.x * scale,
+            clientY: box.top + msg.y * scale,
+          }),
+        );
+      }
     };
 
     window.addEventListener('message', onMessage);
 
     return () => window.removeEventListener('message', onMessage);
-  }, [active]);
+  }, [active, saveRef]);
 
   if (!threadId) return null;
 
@@ -659,7 +714,10 @@ function PageArtifactView({
       e.target.closest('[role="listbox"],[role="option"],[role="combobox"]')
     )
       return;
-    if (e.key === 'Escape') onBack();
+    const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (mod && e.code === 'KeyS' && !e.altKey && !e.shiftKey) {
+      if (save) void save();
+    } else if (e.key === 'Escape') onBack();
     else if (e.key === 'ArrowRight' && several) flip(1);
     else if (e.key === 'ArrowLeft' && several) flip(-1);
     else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
@@ -728,44 +786,74 @@ function PageArtifactView({
           </IconButton>
         </div>
 
-        <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
-          {several && mode === 'single' && (
-            <>
-              <IconButton
-                label="Previous version"
-                onClick={() => flip(-1)}
-                className="absolute top-1/2 left-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
-              >
-                <ChevronLeftIcon size={16} />
-              </IconButton>
-              <IconButton
-                label="Next version"
-                onClick={() => flip(1)}
-                className="absolute top-1/2 right-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
-              >
-                <ChevronRightIcon size={16} />
-              </IconButton>
-            </>
-          )}
-          {comparing ? (
-            <SliderCompare
-              key={`${basePage.file}-${page.file}`}
-              shown={frame(page)}
-              base={frame(basePage)}
-            />
-          ) : (
-            <FitFrame
-              key={`${v.callId}-${page.file}`}
-              {...frame(page)}
-              of={{
-                title: v.title,
-                n: v.n,
-                label: several ? page.label : undefined,
-              }}
-            />
-          )}
-        </div>
+        <SaveMenu save={save}>
+          <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
+            {several && mode === 'single' && (
+              <>
+                <IconButton
+                  label="Previous version"
+                  onClick={() => flip(-1)}
+                  className="absolute top-1/2 left-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
+                >
+                  <ChevronLeftIcon size={16} />
+                </IconButton>
+                <IconButton
+                  label="Next version"
+                  onClick={() => flip(1)}
+                  className="absolute top-1/2 right-1.5 z-10 size-7 -translate-y-1/2 bg-surface shadow-(--shadow-md)"
+                >
+                  <ChevronRightIcon size={16} />
+                </IconButton>
+              </>
+            )}
+            {comparing ? (
+              <SliderCompare
+                key={`${basePage.file}-${page.file}`}
+                shown={frame(page)}
+                base={frame(basePage)}
+              />
+            ) : (
+              <FitFrame
+                key={`${v.callId}-${page.file}`}
+                {...frame(page)}
+                of={{
+                  title: v.title,
+                  n: v.n,
+                  label: several ? page.label : undefined,
+                }}
+              />
+            )}
+          </div>
+        </SaveMenu>
       </div>
     </div>
+  );
+}
+
+const MAC = navigator.platform.startsWith('Mac');
+
+/** Right-clicking the page, or around it, offers to save it; the page's own right-clicks arrive from its frame. */
+function SaveMenu({
+  save,
+  children,
+}: {
+  save?: () => Promise<void>;
+  children: React.ReactElement;
+}) {
+  if (!save) return children;
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={children} />
+      <ContextMenuContent>
+        <ContextMenuItem onClick={() => void save()}>
+          <DownloadIcon />
+          Save page as…
+          <span className="ml-auto pl-4 text-xs tracking-widest text-muted-ink">
+            {MAC ? '⌘' : 'Ctrl+'}S
+          </span>
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

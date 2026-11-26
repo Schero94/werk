@@ -60,8 +60,10 @@ export const Question = z
     recommended: Label.optional().describe(
       "choice: the label of the option you'd pick.",
     ),
+    // Tool schemas use draft-07, whose tuple-style `items` array Gemini rejects.
     labels: z
-      .tuple([Label, Label])
+      .array(Label)
+      .length(2)
       .optional()
       .describe(
         'confirm: the two buttons, yes first, e.g. ["Keep it", "Replace it"].',
@@ -137,7 +139,7 @@ export function describeAnswer(
   if (q.type === 'confirm') {
     if (a.yes === undefined) return null;
 
-    return q.labels ? q.labels[a.yes ? 0 : 1] : a.yes ? 'Yes' : 'No';
+    return q.labels?.[a.yes ? 0 : 1] ?? (a.yes ? 'Yes' : 'No');
   }
 
   if (q.type === 'text') return a.text?.trim() ? a.text : null;

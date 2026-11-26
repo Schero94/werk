@@ -1,6 +1,10 @@
 import {join, posix} from 'node:path';
 
-import type {Placement, WorktreeRepo} from '@n8n-loop/protocol/host-api/types';
+import {
+  type Placement,
+  type WorktreeRepo,
+  worktreeCopyPatterns,
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {gitRoots} from '../git/branch-sync';
@@ -14,22 +18,27 @@ export interface PlaceMachine {
   /** The repositories' main checkouts: Local's, or Cloud's on the project's machine. */
   roots: () => Promise<string[]>;
   dirFor: (worktreeId: string) => string;
+  /** Patterns of ignored files new worktrees copy from the main checkout: the account-wide ones, as the project says. */
+  copy: readonly string[];
   /** What the main checkout is called: Local or Cloud. */
   label: string;
 }
 
 /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
 export function placeMachine(
-  ctx: Pick<AppContext, 'env' | 'cloud'>,
+  ctx: Pick<AppContext, 'env' | 'cloud' | 'settings'>,
   p: StoredProject,
   placement: Placement = 'local',
 ): PlaceMachine {
+  const copy = worktreeCopyPatterns(ctx.settings.worktreeCopy, p.worktreeCopy);
+
   if (placement === 'local') {
     return {
       placement,
       g: localRepos,
       roots: () => gitRoots(p),
       dirFor: id => join(ctx.env.dataDir, 'worktrees', p.id, id),
+      copy,
       label: 'Local',
     };
   }
@@ -42,6 +51,7 @@ export function placeMachine(
     g: c.g,
     roots: async () => c.roots,
     dirFor: id => posix.join(c.worktreesDir, id),
+    copy,
     label: 'Cloud',
   };
 }

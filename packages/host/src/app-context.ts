@@ -50,6 +50,7 @@ import {FileWatch} from './file-watch';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
+import {readThemes} from './handlers/theme-handlers';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
 import type {Dreamer} from './memory/dreaming';
@@ -72,6 +73,8 @@ import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
+import {LoopTriggerSource} from './triggers/loop-source';
+import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
 import {
   modelPricing,
@@ -140,6 +143,13 @@ export class AppContext {
   readonly cloud: CloudThreads;
   /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
   readonly bots: Bots;
+  /** Where the events bots' triggers wait for come from; they go to the bots. */
+  readonly triggers: TriggerHub = new TriggerHub(event =>
+    this.bots.onTrigger(event),
+  );
+
+  /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
+  readonly loopEvents: LoopTriggerSource;
   /** The canvas style the user named for each project. */
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
@@ -168,6 +178,7 @@ export class AppContext {
       (threadId ? this.store.thread(threadId)?.policy : undefined) ??
       this.settings.policy,
     catalog: () => this.catalog,
+    themes: () => readThemes().map(({id, name}) => ({id, name})),
     handle: req => applySettings(this, req),
   };
 
@@ -210,6 +221,20 @@ export class AppContext {
     });
 
     this.previewStage = new PreviewStage(stagedDir(env.dataDir));
+
+    this.loopEvents = new LoopTriggerSource({
+      thread: id => store.thread(id),
+      projectName: id => store.project(id)?.name,
+      ofBot: id => {
+        const t = store.thread(id);
+
+        return !!t && !!this.bots.ofProject(t.projectId);
+      },
+      events: id => this.threads.peekEvents(id),
+    });
+
+    this.triggers.add(this.loopEvents);
+    store.onArchived = ids => this.loopEvents.archived(ids);
 
     this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
       push('cloudProgress', {threadId, message}),
@@ -309,6 +334,7 @@ export class AppContext {
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
+        this.loopEvents.threadEvent(threadId, event);
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
@@ -326,6 +352,7 @@ export class AppContext {
         // A bot that finished work another bot handed it sends the answer back.
         this.bots.onTurnFinished(threadId);
         this.botNotices.onTurnFinished(threadId);
+        this.loopEvents.turnFinished(threadId);
       },
       onAttention: threadId => {
         if (store.thread(threadId)?.reviewOf) return;
@@ -386,7 +413,10 @@ export class AppContext {
       },
       cancel: threadId => void this.threads.session(threadId).cancel(),
       onChanged: () => this.broadcastWorkspace(),
-      onFinished: outcome => push('gitJobFinished', outcome),
+      onFinished: outcome => {
+        push('gitJobFinished', outcome);
+        this.loopEvents.gitFinished(outcome);
+      },
       onReleased: place => {
         for (const id of this.threadsIn(place)) this.queue.resume(id);
       },
@@ -411,6 +441,7 @@ export class AppContext {
     this.bots = composeBots(this);
     moveOldAutomations(this);
     this.bots.start();
+    this.triggers.start();
   }
 
   /** The ids of a project's threads working in a place: a worktree, or a machine's main checkout. */

@@ -87,6 +87,7 @@ export function threadStarterHost(
         branch,
         base,
         m.g,
+        m.copy,
       );
 
       store.addWorktree(projectId, {id, createdAt: Date.now(), repos});

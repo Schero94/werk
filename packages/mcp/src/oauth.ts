@@ -80,6 +80,20 @@ export const authKey = (url: string) => {
   return `${u.origin}${u.pathname}`;
 };
 
+/** A client made for the server ahead of time, used instead of registering n8n Loop with it. */
+export interface PresetClient {
+  client: OAuthClientInformationMixed;
+  /** Replaces the scopes the server asks for, e.g. to cover every server one sign-in is shared by. */
+  scope?: string;
+  /** Extra parameters for the authorization page. */
+  authParams?: Record<string, string>;
+  /**
+   * Leave out the resource indicator, so the tokens aren't tied to one server and work for every server sharing the
+   * sign-in.
+   */
+  anyResource?: boolean;
+}
+
 /**
  * Hands the MCP SDK what it needs to sign in and refresh tokens. Without `onAuthorize`, it never
  * starts a sign-in: a connection that needs one fails with an UnauthorizedError instead.
@@ -93,7 +107,12 @@ export class OAuthProvider implements OAuthClientProvider {
     private readonly key: string,
     private readonly redirect: string,
     private readonly onAuthorize?: (url: URL) => void,
-  ) {}
+    private readonly preset?: PresetClient,
+  ) {
+    if (preset?.anyResource) this.validateResourceURL = async () => undefined;
+  }
+
+  validateResourceURL?: OAuthClientProvider['validateResourceURL'];
 
   get redirectUrl(): string {
     return this.redirect;
@@ -114,12 +133,15 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   clientInformation(): OAuthClientInformationMixed | undefined {
+    if (this.preset) return this.preset.client;
     const saved = this.load();
 
     return saved.redirectUrl === this.redirect ? saved.client : undefined;
   }
 
   saveClientInformation(client: OAuthClientInformationMixed): void {
+    // A preset client is never registered; the SDK only stamps it with its server, which it doesn't need kept.
+    if (this.preset) return;
     this.save({...this.load(), client, redirectUrl: this.redirect});
   }
 
@@ -128,10 +150,18 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
-    this.save({...this.load(), tokens});
+    this.save({
+      ...this.load(),
+      tokens,
+      // A preset client registers nothing, so the tokens mark where its sign-ins land.
+      ...(this.preset ? {redirectUrl: this.redirect} : {}),
+    });
   }
 
   redirectToAuthorization(url: URL): void {
+    if (this.preset?.scope) url.searchParams.set('scope', this.preset.scope);
+    for (const [k, v] of Object.entries(this.preset?.authParams ?? {}))
+      url.searchParams.set(k, v);
     this.onAuthorize?.(url);
   }
 
@@ -148,7 +178,8 @@ export class OAuthProvider implements OAuthClientProvider {
   ): void {
     const saved = this.load();
     if (scope === 'all') this.store.set(this.key, null);
-    if (scope === 'client') this.save({tokens: saved.tokens});
+    // A preset client can't be registered again: a rejected one needs a new sign-in file, not a new registration.
+    if (scope === 'client' && !this.preset) this.save({tokens: saved.tokens});
     if (scope === 'tokens') this.save({...saved, tokens: undefined});
     if (scope === 'verifier') this.verifier = '';
   }

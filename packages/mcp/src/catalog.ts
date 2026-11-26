@@ -7,6 +7,13 @@ import {
 } from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import {
+  CALENDAR_ICON,
+  DOCS_ICON,
+  DRIVE_ICON,
+  GMAIL_ICON,
+  SHEETS_ICON,
+} from './google-icons.ts';
 import type {IconFinder} from './icons.ts';
 
 type Curated = Omit<McpCatalogEntry, 'source' | 'icon'> & {
@@ -35,9 +42,9 @@ const none = {auth: 'none' as const, secrets: []};
 
 /**
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
- * offers dynamic client registration (Rokura signs in as its own client). Vercel is left out: its server
- * only accepts clients it approved. Checked October 2026. Slack's server has no dynamic client registration
- * either and isn't in the registry, so it's listed with a user token. Figma's remote server refuses to
+ * offers dynamic client registration (Rokura signs in as its own client), or that it signs in with a client from the
+ * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
+ * 2026. Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
  * register Rokura (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
@@ -72,20 +79,85 @@ export const CURATED: readonly Curated[] = [
     homepage: 'https://docs.slack.dev/ai/mcp-server/',
     site: 'slack.com',
     tags: ['chat', 'messages', 'channels'],
-    // Only Marketplace and internal Slack apps may use it, and it can't register Rokura as a client, so it takes
-    // a user token (xoxp-) from an internal app with the scopes for the tools you want.
-    config: {
-      url: 'https://mcp.slack.com/mcp',
-      headers: {Authorization: 'Bearer ${SLACK_USER_TOKEN}'},
-    },
-    auth: 'secret',
-    secrets: [
-      {
-        name: 'SLACK_USER_TOKEN',
-        label: 'Slack user token (xoxp-) from an internal Slack app',
-        help: 'https://api.slack.com/apps',
-      },
-    ],
+    // Only Marketplace and internal Slack apps may use it, and it can't register n8n Loop as a client, so it signs
+    // in with n8n's internal Slack app, from the n8n sign-in file.
+    config: {url: 'https://mcp.slack.com/mcp'},
+    ...oauth,
+    client: 'slack',
+  },
+  // Google's own servers (Workspace Developer Preview) take no client registration either: they sign in with n8n's
+  // internal Google client, from the n8n sign-in file, once for all of them.
+  {
+    id: 'gmail',
+    server: 'gmail',
+    name: 'Gmail',
+    description:
+      "Google's own server: search and read mail, write drafts, send.",
+    homepage:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    site: 'mail.google.com',
+    icon: GMAIL_ICON,
+    tags: ['email', 'mail', 'google', 'inbox'],
+    config: {url: 'https://gmailmcp.googleapis.com/mcp/v1'},
+    ...oauth,
+    client: 'google',
+  },
+  {
+    id: 'google-drive',
+    server: 'google-drive',
+    name: 'Google Drive',
+    description: "Google's own server: find, read and create Drive files.",
+    homepage:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    site: 'drive.google.com',
+    icon: DRIVE_ICON,
+    tags: ['files', 'drive', 'google', 'storage'],
+    config: {url: 'https://drivemcp.googleapis.com/mcp/v1'},
+    ...oauth,
+    client: 'google',
+  },
+  {
+    id: 'google-calendar',
+    server: 'google-calendar',
+    name: 'Google Calendar',
+    description: "Google's own server: events, free time and invitations.",
+    homepage:
+      'https://developers.google.com/workspace/guides/configure-mcp-servers',
+    site: 'calendar.google.com',
+    icon: CALENDAR_ICON,
+    tags: ['calendar', 'meetings', 'events', 'google'],
+    config: {url: 'https://calendarmcp.googleapis.com/mcp/v1'},
+    ...oauth,
+    client: 'google',
+  },
+  {
+    id: 'google-docs',
+    server: 'google-docs',
+    name: 'Google Docs',
+    description: "Google's own server: read and edit Google Docs.",
+    homepage:
+      'https://developers.google.com/workspace/docs/api/guides/configure-mcp-server',
+    site: 'docs.google.com',
+    icon: DOCS_ICON,
+    tags: ['docs', 'documents', 'google', 'writing'],
+    config: {url: 'https://docsmcp.googleapis.com/mcp/v1'},
+    ...oauth,
+    client: 'google',
+  },
+  {
+    id: 'google-sheets',
+    server: 'google-sheets',
+    name: 'Google Sheets',
+    description:
+      "Google's own server: read spreadsheets, write values and formulas.",
+    homepage:
+      'https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server',
+    site: 'sheets.google.com',
+    icon: SHEETS_ICON,
+    tags: ['sheets', 'spreadsheets', 'google', 'tables'],
+    config: {url: 'https://sheetsmcp.googleapis.com/mcp/v1'},
+    ...oauth,
+    client: 'google',
   },
   {
     id: 'linear',

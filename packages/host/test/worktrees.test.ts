@@ -74,6 +74,50 @@ test('a created worktree is a new branch checked out elsewhere, leaving the main
   assert.ok(!existsSync(dir('two')), 'a failed create leaves nothing behind');
 });
 
+test('a new worktree gets copies of the ignored files its patterns name, and nothing else', async () => {
+  const {root, dir} = repo();
+  writeFileSync(path.join(root, '.gitignore'), '.env*\nnode_modules/\n*.log\n');
+  commit(root, '.env.example', 'KEY=\n');
+  writeFileSync(path.join(root, '.env'), 'KEY=secret\n');
+  writeFileSync(path.join(root, '.env.local'), 'LOCAL=1\n');
+  writeFileSync(path.join(root, 'debug.log'), 'noise\n');
+  mkdirSync(path.join(root, 'apps', 'web'), {recursive: true});
+  commit(root, 'apps/web/index.ts', '\n');
+  writeFileSync(path.join(root, 'apps', 'web', '.env'), 'WEB=1\n');
+  mkdirSync(path.join(root, 'node_modules', 'pkg'), {recursive: true});
+  writeFileSync(path.join(root, 'node_modules', 'pkg', '.env'), 'NO\n');
+
+  const [r] = await createWorktrees(
+    [root],
+    dir('copy'),
+    'feat',
+    undefined,
+    localRepos,
+    ['.env*', '!.env.local'],
+  );
+
+  const read = (f: string) => readFileSync(path.join(r!.path, f), 'utf8');
+  assert.equal(read('.env'), 'KEY=secret\n');
+  assert.equal(read('apps/web/.env'), 'WEB=1\n', 'names match at any depth');
+  assert.ok(!existsSync(path.join(r!.path, '.env.local')), '! takes it out');
+  assert.ok(!existsSync(path.join(r!.path, 'debug.log')), 'not named');
+  assert.ok(
+    !existsSync(path.join(r!.path, 'node_modules')),
+    'ignored folders are not looked inside',
+  );
+
+  const [none] = await createWorktrees(
+    [root],
+    dir('none'),
+    'bare',
+    undefined,
+    localRepos,
+    [],
+  );
+
+  assert.ok(!existsSync(path.join(none!.path, '.env')), 'empty copies nothing');
+});
+
 test('syncing brings the base in, around uncommitted work', async () => {
   const {root, dir} = repo();
   const [r] = await createWorktrees([root], dir('s'), 'feat');

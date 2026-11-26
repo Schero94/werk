@@ -291,14 +291,18 @@ test('catalog entries describe exactly the secrets their config needs, and propo
   assert.equal('config' in proposal.catalog, false);
 });
 
-test('adapter ids are the three supported families', () => {
+test('adapter ids are the five supported families', () => {
   assert.deepEqual(AdapterId.options, [
     'anthropic',
     'openai',
+    'google',
+    'google-vertex',
     'openai-compatible',
   ]);
 
-  assert.equal(AdapterId.safeParse('google').success, false);
+  assert.equal(AdapterId.safeParse('google').success, true);
+  assert.equal(AdapterId.safeParse('google-vertex').success, true);
+  assert.equal(AdapterId.safeParse('bedrock').success, false);
 });
 
 test('tool call subjects prefer the argument that identifies the call', () => {

@@ -1,6 +1,8 @@
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
+  constants,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -46,6 +48,8 @@ export interface GitHost {
   /** A path for a scratch file that nothing else uses. */
   tempPath(): string;
   writeFile(abs: string, data: string): Promise<void>;
+  /** Copies a file byte for byte, making the folders it goes in; one already at `to` is left alone. */
+  copyFile(from: string, to: string): Promise<void>;
   remove(abs: string): Promise<void>;
 }
 
@@ -110,6 +114,15 @@ export const localGit: GitHost = {
   async writeFile(abs, data) {
     mkdirSync(dirname(abs), {recursive: true});
     writeFileSync(abs, data);
+  },
+  async copyFile(from, to) {
+    mkdirSync(dirname(to), {recursive: true});
+
+    try {
+      copyFileSync(from, to, constants.COPYFILE_EXCL);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
   },
   async remove(abs) {
     rmSync(abs, {recursive: true, force: true});

@@ -17,6 +17,7 @@ import {
   McpServerName,
   type McpServerStatus,
   type McpView,
+  MCP_SIGN_IN_FILE_CONTACT,
   mcpCatalogInfo,
   mcpSecretRefs,
 } from '@n8n-loop/protocol';
@@ -322,7 +323,7 @@ export function mcpAppTool(opts: McpAppToolOptions) {
       case 'disable':
         return s.state === 'disabled' ? `${s.name} is already off.` : null;
       case 'sign_in':
-        if (s.state === 'connected')
+        if (s.state === 'connected' && (!s.client || s.signedIn))
           return `${s.name} is already connected; no sign-in is needed.`;
 
         return null;
@@ -585,8 +586,9 @@ function formatCatalog(
   view: McpView,
 ): string {
   const lines = catalog.entries.map(e => {
-    const setup =
-      e.auth === 'oauth'
+    const setup = e.client
+      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : 'Slack app'}; ${view.clients.includes(e.client) ? 'its n8n sign-in file is already imported' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
+      : e.auth === 'oauth'
         ? 'the user signs in from the card'
         : e.auth === 'secret'
           ? `needs ${e.secrets.map(s => `\${${s.name}} (${s.label})`).join(', ')}; the card asks for ${e.secrets.length === 1 ? 'it' : 'them'}`
