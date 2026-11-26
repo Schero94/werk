@@ -81,6 +81,9 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   const {store} = ctx;
   // Fetched once per app run: the signed-in gh user doesn't change while the host keeps running.
   let cachedLogin: string | null | undefined;
+  // shortcut: each folder's `owner/repo` as gh first named it, kept for the app's run; a changed remote or `gh repo
+  // set-default` shows after a restart. Only found repositories are kept, so signing in or installing gh shows at once.
+  const repoOf = new Map<string, string>();
 
   function project(id: string): StoredProject {
     const p = store.project(id);
@@ -153,6 +156,8 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
       return {kind: 'unavailable', reason: 'cloud'};
     const dir = await repoDir(place);
     if (!dir) return {kind: 'unavailable', reason: 'no-repo'};
+    const known = repoOf.get(dir);
+    if (known) return {dir, repo: known};
     const r = await gh(['repo', 'view', '--json', 'nameWithOwner'], dir);
 
     if (!r.ok) {
@@ -167,10 +172,12 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
       };
     }
 
-    return {
-      dir,
-      repo: (JSON.parse(r.stdout) as {nameWithOwner: string}).nameWithOwner,
-    };
+    const repo = (JSON.parse(r.stdout) as {nameWithOwner: string})
+      .nameWithOwner;
+
+    repoOf.set(dir, repo);
+
+    return {dir, repo};
   }
 
   /** The full Checks view for an already-resolved repository folder. */
@@ -190,6 +197,10 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
           ? {kind: 'unavailable', reason: 'default-branch'}
           : {kind: 'no-pr'};
       }
+
+      // The repository lookup that would catch these is skipped once it's known.
+      if (fail.kind === 'no-gh' || fail.kind === 'no-auth')
+        return {kind: 'unavailable', reason: fail.kind};
 
       throw new Error(
         fail.kind === 'other' ? fail.message : 'gh pr view failed.',

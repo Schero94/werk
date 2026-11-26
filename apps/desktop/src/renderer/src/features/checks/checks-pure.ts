@@ -1,4 +1,36 @@
-import type {CheckRun, PrThread} from '@n8n-loop/protocol/host-api/checks';
+import {
+  type CheckRun,
+  ChecksView,
+  type PrThread,
+} from '@n8n-loop/protocol/host-api/checks';
+
+const storageKey = (checkout: string) => `rokura.checks.${checkout}`;
+
+/**
+ * The checkout's last Checks view, kept in localStorage so the tab shows it at once, even after a restart, while a
+ * fresh one loads. One saved by an older version that no longer fits the view is dropped rather than shown.
+ */
+export function savedChecks(checkout: string | null): ChecksView | null {
+  if (!checkout) return null;
+
+  try {
+    const raw = localStorage.getItem(storageKey(checkout));
+    const view = raw === null ? null : ChecksView.safeParse(JSON.parse(raw));
+
+    return view?.success ? view.data : null;
+  } catch {
+    return null;
+  }
+}
+
+// shortcut: one entry per checkout ever opened, never cleaned up; prune removed worktrees' entries if storage grows.
+export function saveChecks(checkout: string, view: ChecksView): void {
+  try {
+    localStorage.setItem(storageKey(checkout), JSON.stringify(view));
+  } catch {
+    // A full or unavailable storage only costs the head start next time.
+  }
+}
 
 /** "N failing · N pending · N passing", skipping zero parts, for the checks summary line. */
 export function checksSummary(checks: readonly CheckRun[]): string {

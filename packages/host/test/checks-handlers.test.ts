@@ -38,8 +38,8 @@ appendFileSync(${JSON.stringify(log)}, JSON.stringify({args, cwd: process.cwd()}
 const mode = process.env.FAKE_GH_MODE ?? '';
 const fail = (s) => { process.stderr.write(s); process.exit(1); };
 const [a, b] = args;
+if (mode === 'no-auth') fail('To get started with GitHub CLI, please run:  gh auth login\\n');
 if (a === 'repo' && b === 'view') {
-  if (mode === 'no-auth') fail('To get started with GitHub CLI, please run:  gh auth login\\n');
   process.stdout.write('{"nameWithOwner":"acme/app"}');
 } else if (a === 'pr' && b === 'view') {
   if (mode === 'no-pr') fail('no pull requests found for branch\\n');
@@ -178,16 +178,19 @@ test('each pull request action runs in the place’s checkout and names the repo
     ],
   ];
 
+  // The repository is looked up on the first action only; each action is then the first call made.
+  const made = () =>
+    calls().filter(c => !(c.args[0] === 'repo' && c.args[1] === 'view'));
+
   for (const [act, expected] of actions) {
     await act();
-    const made = calls();
-    // The repository is looked up first, then the action runs.
-    assert.deepEqual(made[1]?.args, expected);
-    assert.ok(made.every(c => c.cwd === worktree));
+    const all = made();
+    assert.deepEqual(all[0]?.args, expected);
+    assert.ok(all.every(c => c.cwd === worktree));
   }
 
   await h.resolvePrThread(feat, 'PRRT_1');
-  const resolve = calls()[1]!;
+  const resolve = made()[0]!;
   assert.equal(resolve.args.at(-1), 'id=PRRT_1');
   assert.match(resolve.args[3]!, /resolveReviewThread/);
 
@@ -271,6 +274,32 @@ test('getChecks tells the default branch from a branch with no pull request yet,
   } finally {
     delete process.env.FAKE_GH_MODE;
   }
+
+  await host.dispose(0);
+});
+
+test('the repository is looked up once per checkout, but only once gh has found it', async () => {
+  const {host, feat} = await setup();
+  const repoViews = () =>
+    calls().filter(c => c.args[0] === 'repo' && c.args[1] === 'view').length;
+
+  process.env.FAKE_GH_MODE = 'no-auth';
+
+  try {
+    assert.deepEqual(await host.handlers.getChecks(feat), {
+      kind: 'unavailable',
+      reason: 'no-auth',
+    });
+  } finally {
+    delete process.env.FAKE_GH_MODE;
+  }
+
+  assert.equal(repoViews(), 1);
+  // Signed in now: the failed lookup wasn't kept, so the pull request shows.
+  assert.equal((await host.handlers.getChecks(feat)).kind, 'pr');
+  assert.equal(repoViews(), 1);
+  assert.equal((await host.handlers.getChecks(feat)).kind, 'pr');
+  assert.equal(repoViews(), 0);
 
   await host.dispose(0);
 });

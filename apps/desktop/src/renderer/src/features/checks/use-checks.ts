@@ -4,6 +4,8 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+import {saveChecks, savedChecks} from './checks-pure';
+
 /** Electron prefixes errors thrown in main; the message after it is the one meant for the user. */
 const cleanError = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).replace(
@@ -13,6 +15,9 @@ const cleanError = (err: unknown) =>
 
 /** How often the tab polls its pull request and checks while it's in front. */
 const POLL_MS = 15_000;
+
+const checkoutOf = (place: Place) =>
+  `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`;
 
 export interface ChecksApi {
   view: ChecksView | null;
@@ -30,13 +35,11 @@ export interface ChecksApi {
  * fresh by polling while it stays in front, and on the window regaining focus.
  */
 export function useChecks(place: Place | null, active: boolean): ChecksApi {
-  const [view, setView] = useState<ChecksView | null>(null);
+  const key = place ? checkoutOf(place) : null;
+  const [view, setView] = useState<ChecksView | null>(() => savedChecks(key));
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const key = place
-    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
-    : null;
 
   const latest = useRef(0);
   const placeRef = useRef(place);
@@ -54,6 +57,7 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
 
     try {
       const next = await host.getChecks(p);
+      saveChecks(checkoutOf(p), next);
       if (id !== latest.current) return;
       setView(next);
       setLoadError(null);
@@ -62,9 +66,9 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
     }
   }, []);
 
-  // Another checkout's pull request isn't shown while this one's loads.
+  // Another checkout's pull request isn't shown while this one's loads; this one's last view is, until then.
   useEffect(() => {
-    setView(null);
+    setView(savedChecks(key));
     setLoadError(null);
   }, [key]);
 
@@ -96,6 +100,7 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
 
     try {
       const next = await fn(p);
+      saveChecks(checkoutOf(p), next);
       // Another checkout opened meanwhile: its own view stands.
       if (placeRef.current !== p) return true;
       ++latest.current;
