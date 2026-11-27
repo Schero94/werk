@@ -1,8 +1,6 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
-import {cn} from '@/lib/utils';
-
 import {MoreFewer} from './more-fewer';
 import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
 import type {PlaceFold} from './place-header';
@@ -115,16 +113,8 @@ export function PlaceGroup({
   };
 
   return (
-    // Folded places sit compactly together; an open place opens a quiet hairline pocket around its threads.
-    <div
-      data-place-group
-      data-open={!folded || undefined}
-      className={cn(
-        folded ? 'mb-0.5' : 'mb-2',
-        'not-first:data-[open]:mt-2.5 not-first:data-[open]:border-t not-first:data-[open]:border-hairline-soft not-first:data-[open]:pt-2',
-        '[[data-place-group][data-open]+&]:border-t [[data-place-group][data-open]+&]:border-hairline-soft [[data-place-group][data-open]+&]:pt-2',
-      )}
-    >
+    // A gap and quiet hairline between places, so each reads as its own group.
+    <div className="mb-2.5 not-first:border-t not-first:border-hairline-soft not-first:pt-2.5">
       {header({
         folded,
         onToggle: () => setFolded(place, !folded),
@@ -134,8 +124,7 @@ export function PlaceGroup({
       <div
         className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
       >
-        {/* Indented 14px so the thread row's 8px left padding puts its title at 22px, aligned with the branch name past its icon. */}
-        <div className="min-h-0 overflow-hidden pl-[14px]" inert={folded}>
+        <div className="min-h-0 overflow-hidden" inert={folded}>
           {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
           {own.length === 0 && (
             <p className="mb-1 px-2 py-1 type-caption text-muted-soft">

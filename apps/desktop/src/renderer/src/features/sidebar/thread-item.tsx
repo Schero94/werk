@@ -80,14 +80,14 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
   };
 }
 
-/** Title weight and colour: inside a project column, idle titles stay regular prose so active/urgent rows lead. */
+/** Title weight and colour: inside a project column, titles stay regular weight except urgent rows; the selected fill marks the active one. */
 function threadTitleTone(
   nested: boolean,
   active: boolean,
   needsYou: boolean,
 ): string {
   if (nested) {
-    if (active) return 'font-medium text-ink';
+    if (active) return 'font-normal text-ink';
     if (needsYou) return 'font-semibold text-ink';
 
     return 'font-normal text-prose';

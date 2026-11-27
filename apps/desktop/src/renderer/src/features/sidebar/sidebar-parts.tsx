@@ -151,7 +151,10 @@ function SidebarRow({
         'group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
         !header &&
           'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-selected',
-        active && 'selected bg-selected text-ink hover:bg-selected',
+        active &&
+          (header
+            ? 'text-ink'
+            : 'selected bg-selected text-ink hover:bg-selected'),
         className,
       )}
       {...props}
