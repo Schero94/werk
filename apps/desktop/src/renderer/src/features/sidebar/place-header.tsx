@@ -205,9 +205,12 @@ export function PlaceHeader({
         role="presentation"
         className={cn(
           'flex h-full min-w-0 flex-1 gap-1.5 px-2',
-          // Heading its threads, the place sits back as a quiet section divider so the thread titles lead.
+          // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
-            ? 'type-caption font-medium text-muted-soft hover:text-muted-ink'
+            ? cn(
+                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink',
+                active ? 'text-ink' : 'text-muted-soft',
+              )
             : 'type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
