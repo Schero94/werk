@@ -1,6 +1,7 @@
 import type {DevDataState} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
+  CopyIcon,
   DatabaseIcon,
   FlaskConicalIcon,
   FolderOpenIcon,
@@ -236,6 +237,17 @@ export function DevDataMenu() {
           ))}
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
+        <DropdownMenuItem
+          title={
+            state?.stablePath
+              ? `Copy ${state.stablePath} into a new dev profile (safe while stable is running)`
+              : undefined
+          }
+          onClick={() => void use('clone-stable')}
+        >
+          <CopyIcon size={13} />
+          Clone from stable app
+        </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void use('fresh')}>
           <SparklesIcon size={13} />
           Start fresh (factory settings)

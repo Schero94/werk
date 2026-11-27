@@ -683,8 +683,9 @@ export interface ThreadSpend {
 
 /** Token use across every thread, by day, for the usage page. */
 /**
- * The dev build's switchable data folders (see main/dev-data.ts). `devDataUse` takes a profile id, `'fresh'`, null for
- * dev's own folder, or `'stable'` to take over the stable app's folder for this session.
+ * The dev build's switchable data folders (see main/dev-data.ts). `devDataUse` takes a profile id, `'fresh'`,
+ * `'clone-stable'` (snapshots the stable app's data into a new profile while stable stays open), null for dev's own
+ * folder, or `'stable'` to take over the stable app's folder for this session.
  */
 export interface DevDataState {
   /** The saved database picked, or null for dev's own folder. Not in use while `onStable`. */

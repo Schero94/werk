@@ -47,6 +47,7 @@ export function devDataHandlers(
       }
 
       if (id === 'fresh') dev.createFresh();
+      else if (id === 'clone-stable') dev.cloneFromStable();
       else dev.select(id);
       await restart();
     },

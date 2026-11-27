@@ -1,5 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -37,12 +38,81 @@ export function stableAppRunning(product = 'n8n Loop'): boolean {
 }
 
 /**
+ * Entries inside a userData folder that make up the app's own state, excluding Electron caches, locks, and gigabytes
+ * of checked-out worktrees. Used when cloning the stable app's data into a dev profile.
+ */
+const CLONE_ENTRIES = [
+  'auth.json',
+  'bots',
+  'bots.json',
+  'canvas-themes.json',
+  'database',
+  'host-id',
+  'memory',
+  'models-catalog.json',
+  'questioners.json',
+  'settings.json',
+  'skills',
+  'threads',
+  'usage',
+  'usage-cache.json',
+  'workspace.json',
+] as const;
+
+/**
+ * Copies `src` into `dest`, using APFS copy-on-write clones on macOS (`cp -cR`) so gigabytes of threads and Postgres
+ * data clone in a fraction of a second without duplicating disk blocks; falls back to `cpSync` elsewhere.
+ */
+function cloneEntry(src: string, dest: string): void {
+  if (process.platform === 'darwin') {
+    try {
+      execFileSync('cp', ['-cR', src, dest], {stdio: 'ignore'});
+
+      return;
+    } catch {
+      // Non-APFS volume or cross-device copy: fall back to a regular copy.
+    }
+  }
+
+  cpSync(src, dest, {recursive: true, preserveTimestamps: true});
+}
+
+/** Copies the stable app's data into `dest` without its locks or stale database backup. */
+export function cloneStableData(stableDir: string, dest: string): void {
+  mkdirSync(dest, {recursive: true});
+
+  for (const name of CLONE_ENTRIES) {
+    const src = join(stableDir, name);
+    if (!existsSync(src)) continue;
+
+    if (name === 'database') {
+      const dbDest = join(dest, 'database');
+      mkdirSync(dbDest, {recursive: true});
+      const inUse = join(src, 'in-use');
+      if (existsSync(inUse)) cloneEntry(inUse, join(dbDest, 'in-use'));
+      const pg = join(src, 'pg');
+
+      if (existsSync(pg)) {
+        cloneEntry(pg, join(dbDest, 'pg'));
+        // PGlite leaves postmaster.pid while the stable app runs; clear it so the clone starts cleanly.
+        rmSync(join(dbDest, 'pg', 'postmaster.pid'), {force: true});
+      }
+
+      continue;
+    }
+
+    cloneEntry(src, join(dest, name));
+  }
+}
+
+/**
  * Dev-only data folders. The dev build has a data folder of its own, so it never touches the stable app's threads,
- * worktrees or settings by itself; it can also start from factory settings and go back to a saved state. Each folder
- * under the profiles folder is a complete userData folder; `active.json` names the one in use, or null for dev's own.
+ * worktrees or settings by itself; it can also start from factory settings, clone the stable app's data into a profile
+ * while stable stays open, and go back to a saved state. Each folder under the profiles folder is a complete userData
+ * folder; `active.json` names the one in use, or null for dev's own.
  *
- * The stable app's folder is used only after a manual takeover from the DEV menu, which lasts until dev quits or
- * switches away, and works only while the stable app is closed (one copy of the app per data folder). It's never
+ * The stable app's folder is used directly only after a manual takeover from the DEV menu, which lasts until dev quits
+ * or switches away, and works only while the stable app is closed (one copy of the app per data folder). It's never
  * remembered, so a launch always starts on dev's own data.
  */
 export class DevData {
@@ -50,16 +120,19 @@ export class DevData {
   static readonly enabled = Boolean(process.env.ELECTRON_RENDERER_URL);
 
   /** The userData folder the app started with: the stable app's. */
-  private readonly stable = app.getPath('userData');
-  private readonly root = `${this.stable} Dev Profiles`;
-  private readonly pointer = join(this.root, 'active.json');
+  private readonly stable: string;
+  private readonly root: string;
+  private readonly pointer: string;
   /** Dev's own data folder. */
   private readonly own: string;
   /** Whether this session took over the stable app's folder. */
   private onStable = false;
 
-  constructor(own: string) {
+  constructor(own: string, stable = app.getPath('userData')) {
     this.own = own;
+    this.stable = stable;
+    this.root = `${this.stable} Dev Profiles`;
+    this.pointer = join(this.root, 'active.json');
   }
 
   /** The profile picked last time, if its folder still exists. */
@@ -133,6 +206,29 @@ export class DevData {
       join(this.dir(id), 'dev-profile.json'),
       JSON.stringify({name, createdAt}),
     );
+
+    this.select(id);
+
+    return id;
+  }
+
+  /** Clones the stable app's data into a new profile and selects it. Safe while the stable app is running. */
+  cloneFromStable(): string {
+    const createdAt = Date.now();
+    const id = `stable-${new Date(createdAt).toISOString().replace(/[:.]/g, '-')}`;
+    const dest = this.dir(id);
+
+    try {
+      cloneStableData(this.stable, dest);
+      const name = `Clone of stable · ${new Date(createdAt).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})}`;
+      writeFileSync(
+        join(dest, 'dev-profile.json'),
+        JSON.stringify({name, createdAt}),
+      );
+    } catch (error) {
+      rmSync(dest, {recursive: true, force: true});
+      throw error;
+    }
 
     this.select(id);
 

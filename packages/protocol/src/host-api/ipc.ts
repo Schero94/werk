@@ -848,7 +848,7 @@ export const invokes = {
   ),
   /** Dev build only: the saved databases and which one is in use. */
   devData: returns<DevDataState>()(none),
-  /** Dev build only: switches to a saved database, a new empty one ("fresh"), or the shared folder (null), then reloads. */
+  /** Dev build only: switches to a saved database, a new empty one ("fresh"), a copy of stable ("clone-stable"), or the shared folder (null), then reloads. */
   devDataUse: returns()(z.tuple([z.union([DevDataId, z.null()])])),
   /** Dev build only: deletes a saved database that isn't in use. */
   devDataDelete: returns<DevDataState>()(z.tuple([DevDataId])),
