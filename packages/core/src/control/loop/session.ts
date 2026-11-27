@@ -108,6 +108,12 @@ const learnedLimits = new Map<string, Partial<ImageLimits>>();
 /** Times one step is made again after the provider refused its images, each time with fewer. */
 const MAX_IMAGE_RETRIES = 2;
 
+/** Times one step is made again after a generic empty reply before failing the turn. */
+const MAX_EMPTY_RETRIES = 1;
+
+/** Times one step is made again after `MALFORMED_FUNCTION_CALL`, each time with corrective steering. */
+const MAX_MALFORMED_CALL_RETRIES = 2;
+
 /**
  * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
  * lives beside it: asking for approval (policy/approval-flow.ts), running tools (tool-runner.ts), observational memory
@@ -688,8 +694,9 @@ export class Session {
         mcp: prompt.mcp + (toolParts.mcp ?? 0),
       };
 
-      /** The last step came back empty and was made again. */
-      let retriedEmpty = false;
+      /** Empty replies in a row for the current step, and the ephemeral steering hint sent on retry. */
+      let emptyRetries = 0;
+      let retryHint: string | undefined;
       const readLoop =
         this.opts.readLoopGuard === false
           ? undefined
@@ -719,6 +726,9 @@ export class Session {
                 abort.signal,
                 usage,
                 step,
+                false,
+                0,
+                retryHint,
               ));
             },
           );
@@ -728,21 +738,36 @@ export class Session {
 
         this.checkpoint();
 
-        // The model ended its reply without a word or a call (some models do when a call fails to come out): ending the
-        // turn there would leave the user with nothing. A message the user sent meanwhile is something to answer;
-        // otherwise the step is made again once, then the turn fails with the reason, so the user sees it and can retry.
+        // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL` when a tool call
+        // fails server-side JSON validation): ending the turn there would leave the user with nothing. A message the
+        // user sent meanwhile is something to answer; otherwise retry with an ephemeral steering hint so the next call
+        // isn't byte-identical, then fail with the reason if retries are exhausted.
         if (empty) {
-          if (await this.takeSteers()) continue;
-
-          if (!retriedEmpty) {
-            retriedEmpty = true;
+          if (await this.takeSteers()) {
+            emptyRetries = 0;
+            retryHint = undefined;
             continue;
           }
 
-          return finish('failed', emptyReplyMessage(finishReason));
+          const maxRetries =
+            finishReason === 'MALFORMED_FUNCTION_CALL'
+              ? MAX_MALFORMED_CALL_RETRIES
+              : MAX_EMPTY_RETRIES;
+
+          if (emptyRetries < maxRetries) {
+            emptyRetries++;
+            retryHint = emptyRetryHint(finishReason, emptyRetries);
+            continue;
+          }
+
+          return finish(
+            'failed',
+            emptyReplyMessage(finishReason, emptyRetries + 1),
+          );
         }
 
-        retriedEmpty = false;
+        emptyRetries = 0;
+        retryHint = undefined;
         // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
         if (calls.length === 0 && answered) continue;
 
@@ -1020,7 +1045,7 @@ export class Session {
    * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
    * conversation as the model sees it, and the tools.
    */
-  private async request(step: number) {
+  private async request(step: number, retryHint?: string) {
     const harness = this.harness;
     const call: CallInfo = {
       sessionId: this.id,
@@ -1047,6 +1072,10 @@ export class Session {
 
       messages = fitted.messages;
       this.lastSent = fitted.sent;
+    }
+
+    if (retryHint) {
+      messages = [...messages, {role: ROLE.user, content: retryHint}];
     }
 
     const {tools, names} = harness.tools(
@@ -1140,6 +1169,7 @@ export class Session {
     step: number,
     retried = false,
     imageRetries = 0,
+    retryHint?: string,
   ): Promise<{
     calls: PendingCall[];
     answered: boolean;
@@ -1148,7 +1178,7 @@ export class Session {
     /** Why the model stopped, as its provider said it. */
     finishReason?: string;
   }> {
-    const {params, names} = await this.request(step);
+    const {params, names} = await this.request(step, retryHint);
     const callStart = Date.now();
     const result = streamText({...params, abortSignal: signal});
 
@@ -1271,7 +1301,14 @@ export class Session {
       ) {
         this.budget.unmeasure();
 
-        return this.modelStep(signal, usage, step, true, imageRetries);
+        return this.modelStep(
+          signal,
+          usage,
+          step,
+          true,
+          imageRetries,
+          retryHint,
+        );
       }
 
       // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
@@ -1286,7 +1323,14 @@ export class Session {
         this.lowerImageLimits(streamError);
         this.budget.unmeasure();
 
-        return this.modelStep(signal, usage, step, retried, imageRetries + 1);
+        return this.modelStep(
+          signal,
+          usage,
+          step,
+          retried,
+          imageRetries + 1,
+          retryHint,
+        );
       }
 
       const now = Date.now();
@@ -1299,7 +1343,8 @@ export class Session {
 
     const responseMessages = await result.responseMessages;
 
-    // Only hidden thinking, if anything: kept out of the history, so the step can be made again as it was.
+    // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
+    // `measuredInput` (not the discarded output tokens) at the current `this.messages.length`.
     if (!written.trim() && calls.length === 0) {
       if (measuredInput > 0)
         this.budget.measure(measuredInput, this.messages.length);
@@ -1350,9 +1395,35 @@ function repliedNote(reply: string | undefined): string {
     : '';
 }
 
+/**
+ * Ephemeral steering note sent on the next call after an empty reply, so the model does not deterministically repeat
+ * the same failure (especially Gemini `MALFORMED_FUNCTION_CALL` on large tool-call payloads).
+ */
+function emptyRetryHint(
+  finishReason: string | undefined,
+  attempt: number,
+): string {
+  if (finishReason === 'MALFORMED_FUNCTION_CALL') {
+    if (attempt >= 2) {
+      return '<system_reminder>Your tool call was rejected again as malformed (finish reason: MALFORMED_FUNCTION_CALL), so nothing was sent or executed. Do not repeat the same large tool call. Break the work into a much smaller, simpler tool call with minimal JSON arguments, or explain briefly in plain text what you need to do next.</system_reminder>';
+    }
+
+    return '<system_reminder>Your previous tool call was rejected by the model provider as malformed (finish reason: MALFORMED_FUNCTION_CALL), so nothing was sent or executed. Retry the step with valid JSON arguments. If the call had a large string argument (such as a long prompt, file edit, or patch), keep it shorter, split it into smaller calls, or double-check escaping of quotes and newlines.</system_reminder>';
+  }
+
+  return `<system_reminder>Your previous reply ended with no text and no tool calls${
+    finishReason ? ` (finish reason: ${finishReason})` : ''
+  }. Continue and respond with either a tool call or a message to the user.</system_reminder>`;
+}
+
 /** Why a turn failed when the model kept ending its reply with nothing in it. */
-function emptyReplyMessage(finishReason: string | undefined): string {
-  return `The model ended its reply twice without writing anything or calling a tool${
+function emptyReplyMessage(
+  finishReason: string | undefined,
+  attempts = 2,
+): string {
+  const count = attempts === 2 ? 'twice' : `${attempts} times`;
+
+  return `The model ended its reply ${count} without writing anything or calling a tool${
     finishReason ? ` (finish reason: ${finishReason})` : ''
   }.`;
 }

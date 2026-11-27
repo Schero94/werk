@@ -2461,6 +2461,7 @@ test('consecutive empty replies after resuming from memory do not leave a stale 
     doStream: [
       emptyMalformed(),
       emptyMalformed(),
+      emptyMalformed(),
       textStep('Next turn works.'),
     ],
   });
