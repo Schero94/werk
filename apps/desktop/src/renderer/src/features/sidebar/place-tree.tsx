@@ -52,6 +52,8 @@ export interface PlaceShared {
   threads: ThreadSummary[];
   /** The open thread, lit in its place's list. */
   activeThreadId: string | null;
+  /** The place whose new thread page is open, its draft lit: 'local', 'cloud' or a worktree's id. */
+  draftPlace: string | null;
   onOpenThread?: () => void;
   git: GitActions;
   /** A place's row props, by its key: 'local', 'cloud' or a worktree's id. */
@@ -212,6 +214,7 @@ export function PlaceTree({
       place={pl}
       threads={mainThreads}
       activeThreadId={shared.activeThreadId}
+      drafting={shared.draftPlace === pl}
       onOpenThread={shared.onOpenThread}
       header={fold => (
         <PlaceHeader
@@ -331,6 +334,7 @@ export function PlaceTree({
           place={w.id}
           threads={own}
           activeThreadId={shared.activeThreadId}
+          drafting={shared.draftPlace === w.id}
           onOpenThread={shared.onOpenThread}
           header={fold => (
             <>

@@ -42,7 +42,7 @@ export function ThreadListRow({
   };
 
   return (
-    <li>
+    <li data-archive-row={thread.id}>
       <SidebarRow active={active}>
         <SidebarRowMain className="gap-2 pr-1" title={title} onClick={open}>
           {icon && (

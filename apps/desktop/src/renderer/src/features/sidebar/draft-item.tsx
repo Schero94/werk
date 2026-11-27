@@ -1,0 +1,221 @@
+import type {Project} from '@n8n-loop/protocol/host-api/types';
+import {ArchiveIcon} from 'lucide-react';
+import {type ReactNode, useEffect, useRef} from 'react';
+
+import {
+  keptDrafts,
+  resetNewThread,
+  useKeptDraft,
+} from '@/features/composer/kept-drafts';
+import {segmentsToText} from '@/features/composer/segments';
+import {ProjectGlyph} from '@/features/projects';
+import {closeRows, listedBelowDraft} from '@/lib/archive';
+import {host} from '@/lib/host';
+import {dismissNotice, showNotice} from '@/lib/notify';
+import {newThreadKey} from '@/lib/places';
+import {cn} from '@/lib/utils';
+
+import {SidebarAction} from './sidebar-parts';
+import {threadPlace} from './thread-place';
+
+/**
+ * A new thread being shaped in a place: its page's unsent text, listed above the place's threads so it's one click
+ * back to. It shows from when its page is first opened (as "New thread" until something is typed) until it's
+ * archived or its message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
+ * On Home it reads like a thread there: its project and where it works under it, and "Draft" where the age goes.
+ */
+/** A draft's page: its project, and 'local', 'cloud' or the worktree's id. */
+export interface DraftPlace {
+  project: Project;
+  place: string;
+}
+
+/** Where a draft's page lives: its worktree (if any) and the machine it runs on. */
+function pageOf({project, place}: DraftPlace): {
+  worktreeId: string | undefined;
+  placement: 'local' | 'cloud';
+} {
+  const worktree = project.worktrees.find(w => w.id === place);
+  const main = place === 'cloud' ? 'cloud' : 'local';
+
+  return {
+    worktreeId: worktree?.id,
+    placement: worktree ? (worktree.placement ?? 'local') : main,
+  };
+}
+
+export function DraftItem({
+  project,
+  place,
+  active,
+  showProject = false,
+  localBranch = null,
+  below,
+  onOpen,
+}: {
+  project: Project;
+  /** 'local', 'cloud' or the worktree's id. */
+  place: string;
+  /** Its page is the one open. */
+  active: boolean;
+  /** Across projects (Home): the project's icon and name, then its place, on the second line. */
+  showProject?: boolean;
+  /** The branch Local has checked out, which names Local's draft on Home. */
+  localBranch?: string | null;
+  /** The draft listed right below it, which opens when it's archived while open (before any thread). */
+  below?: DraftPlace;
+  onOpen?: () => void;
+}): ReactNode {
+  const {worktreeId, placement} = pageOf({project, place});
+  const key = newThreadKey(project.id, worktreeId ?? null, placement);
+  const segments = useKeptDraft(key);
+  // Its first line stands for it, as a thread's title does.
+  const text = segmentsToText(segments ?? [])
+    .trim()
+    .split('\n')[0]
+    ?.trim();
+
+  const row = useRef<HTMLLIElement>(null);
+
+  // Opening its page brings the row into view, wherever the list was scrolled to.
+  useEffect(() => {
+    if (active) row.current?.scrollIntoView({block: 'nearest'});
+  }, [active]);
+
+  // Listed from when its page is opened until it's archived or sent, with or without text.
+  const listed = segments !== undefined;
+  if (!listed && !active) return null;
+
+  const where = showProject
+    ? threadPlace(
+        {worktreeId: worktreeId ?? null, placement},
+        project,
+        localBranch,
+        true,
+      )
+    : null;
+
+  const open = () => {
+    onOpen?.();
+    void host.newThread(project.id, worktreeId, placement);
+  };
+
+  // As archiving a thread does: the open page gives way to the row below it, and Undo brings the text back.
+  const archive = async () => {
+    const kept = keptDrafts.get(key) ?? [];
+    const wt = worktreeId ?? null;
+    const nextThread =
+      active && !below
+        ? listedBelowDraft(
+            showProject
+              ? undefined
+              : t =>
+                  t.projectId === project.id &&
+                  (t.worktreeId ?? null) === wt &&
+                  (t.placement ?? 'local') === placement,
+          )
+        : undefined;
+
+    // An open page with nowhere to go stays, emptied, so its row stays too; any other row folds away first.
+    if (!active || below || nextThread) await closeRows([key]);
+    resetNewThread(key);
+
+    if (active && below) {
+      const next = pageOf(below);
+      void host.newThread(below.project.id, next.worktreeId, next.placement);
+    } else if (nextThread) void host.openThread(nextThread);
+
+    const id = showNotice({
+      tone: 'done',
+      title: 'Draft archived',
+      lines: text ? [text] : undefined,
+      duration: 6000,
+      actions: [
+        {
+          label: 'Undo',
+          onClick: () => {
+            dismissNotice(id);
+            keptDrafts.open(key);
+            keptDrafts.set(key, kept);
+            if (active) open();
+          },
+        },
+      ],
+    });
+  };
+
+  return (
+    // The margin brings the section's caption above it into view too.
+    <li ref={row} data-archive-row={key} className="scroll-mt-10">
+      <div
+        data-active={active || undefined}
+        className={cn(
+          'group/row relative flex items-center rounded-(--radius-sm) transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+          active && 'selected bg-selected hover:bg-selected',
+        )}
+      >
+        <button
+          type="button"
+          onClick={open}
+          title={text || 'New thread'}
+          aria-label={`Draft: ${text || 'New thread'}`}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span
+              className={cn(
+                'truncate type-small',
+                active ? 'text-ink' : 'text-prose',
+              )}
+            >
+              {text || 'New thread'}
+            </span>
+            {showProject ? (
+              <span className="flex min-w-0 items-center gap-1.5 type-caption">
+                <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 text-muted-soft">
+                  <span className="flex shrink-0">
+                    <ProjectGlyph icon={project.icon} size={12} />
+                  </span>
+                  <span className="truncate">{project.name}</span>
+                </span>
+                {where && (
+                  <>
+                    <span aria-hidden className="shrink-0 text-muted-soft">
+                      ·
+                    </span>
+                    <span className="flex min-w-0 items-center gap-1 text-muted-soft">
+                      <span className="flex shrink-0">{where.icon}</span>
+                      <span className="truncate font-mono text-[11px] tracking-[0.01em]">
+                        {where.label}
+                      </span>
+                    </span>
+                  </>
+                )}
+              </span>
+            ) : (
+              <span className="type-caption text-muted-soft">Draft</span>
+            )}
+          </span>
+        </button>
+        <span className="flex shrink-0 items-center gap-1.5 pr-2">
+          {/* Archiving resets the page: its text and attachments go, and an open page gives way to the next row. */}
+          {listed && (
+            <span className="sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only">
+              <SidebarAction
+                onClick={() => void archive()}
+                title="Archive draft"
+                aria-label="Archive draft"
+              >
+                <ArchiveIcon size={12} />
+              </SidebarAction>
+            </span>
+          )}
+          {/* On Home the second line says where, so "Draft" takes the age's place. */}
+          {showProject && (
+            <span className="type-caption text-muted-soft">Draft</span>
+          )}
+        </span>
+      </div>
+    </li>
+  );
+}

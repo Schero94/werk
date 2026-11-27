@@ -1,3 +1,5 @@
+import {useSyncExternalStore} from 'react';
+
 import {viewState} from '@/lib/view-state';
 
 import type {Segment} from './segments';
@@ -20,6 +22,9 @@ const isKept = (s: unknown): s is Segment =>
       typeof (s as {mention?: {target?: unknown}}).mention?.target ===
         'string'));
 
+/** A new thread's page, which stays listed, even empty, from when it's opened until it's archived or sent. */
+const isNewThread = (key: string) => key.startsWith('new:');
+
 function read(): Map<string, Segment[]> {
   const parsed = viewState.get(KEY);
   if (typeof parsed !== 'object' || parsed === null) return new Map();
@@ -28,7 +33,7 @@ function read(): Map<string, Segment[]> {
     Object.entries(parsed).flatMap(([k, list]) => {
       const kept = Array.isArray(list) ? list.filter(isKept) : [];
 
-      return kept.length ? [[k, kept] as const] : [];
+      return kept.length || isNewThread(k) ? [[k, kept] as const] : [];
     }),
   );
 }
@@ -40,7 +45,7 @@ const drafts = () => (loaded ??= read());
 function keep() {
   const kept = [...drafts()]
     .map(([k, list]) => [k, list.filter(isKept)] as const)
-    .filter(([, list]) => list.length > 0)
+    .filter(([k, list]) => list.length > 0 || isNewThread(k))
     .slice(-MAX_DRAFTS);
 
   viewState.set(
@@ -50,18 +55,88 @@ function keep() {
   );
 }
 
+/** What reads a draft as it's typed: the sidebar's rows for new threads being shaped. */
+const listeners = new Set<() => void>();
+
+const notify = () => {
+  for (const l of listeners) l();
+};
+
 // Another window or device typed: its drafts show up on threads opened after.
 viewState.subscribe(KEY, () => {
   loaded = undefined;
+  notify();
 });
 
 /** Unsent text per thread (with its link chips), kept across switching threads and restarts. */
 export const keptDrafts = {
   get: (key: string): Segment[] | undefined => drafts().get(key),
   set(key: string, segments: Segment[]): void {
+    // A new thread's page emptied stays listed; only `open` adds one with nothing typed.
+    const stays = isNewThread(key) && drafts().has(key);
     // Newest last, so the oldest drop out first.
     drafts().delete(key);
-    if (segments.length) drafts().set(key, segments);
+    if (segments.length || stays) drafts().set(key, segments);
     keep();
+    // Set from inside the composer's state update, so readers hear of it once that render is done.
+    queueMicrotask(notify);
+  },
+  /** Lists a new thread's page from when it's first opened, before anything is typed in it. */
+  open(key: string): void {
+    if (!isNewThread(key) || drafts().has(key)) return;
+    drafts().set(key, []);
+    keep();
+    queueMicrotask(notify);
+  },
+  /** A new thread's page is done with: archived, or its message sent. */
+  drop(key: string): void {
+    if (!drafts().delete(key)) return;
+    keep();
+    queueMicrotask(notify);
   },
 };
+
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+
+  return () => void listeners.delete(l);
+};
+
+/** One key's unsent text, kept up to date as it's typed anywhere. */
+export function useKeptDraft(key: string): Segment[] | undefined {
+  return useSyncExternalStore(subscribe, () => drafts().get(key));
+}
+
+/** Fired when a new thread's page is archived; `detail` is its key. Its box and attachments start over. */
+export const RESET_DRAFT_EVENT = 'n8n-loop:reset-draft';
+
+/** Archives a new thread being shaped: its kept text goes, and its page (open or not) starts over empty. */
+export function resetNewThread(key: string): void {
+  keptDrafts.drop(key);
+  window.dispatchEvent(new CustomEvent(RESET_DRAFT_EVENT, {detail: key}));
+}
+
+/** Runs `fn` with the key of each new thread's page that's archived. */
+export function onResetDraft(fn: (key: string) => void): () => void {
+  const listener = (e: Event) => fn((e as CustomEvent<string>).detail);
+  window.addEventListener(RESET_DRAFT_EVENT, listener);
+
+  return () => window.removeEventListener(RESET_DRAFT_EVENT, listener);
+}
+
+/** The last list of new threads' keys handed out, so a read with nothing changed returns the same array. */
+let newKeys: string[] = [];
+
+const readNewKeys = () => {
+  const next = [...drafts().keys()].filter(isNewThread).reverse();
+
+  if (next.length !== newKeys.length || next.some((k, i) => k !== newKeys[i]))
+    newKeys = next;
+
+  return newKeys;
+};
+
+/** The keys of new threads' pages still listed, most recently typed in (or opened) first. */
+export function useNewThreadDraftKeys(): string[] {
+  return useSyncExternalStore(subscribe, readNewKeys);
+}

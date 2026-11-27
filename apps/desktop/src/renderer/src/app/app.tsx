@@ -85,6 +85,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
+import {keptDrafts} from '@/features/composer/kept-drafts';
 import {
   ContextPanel,
   ContextToggle,
@@ -441,6 +442,13 @@ export function App() {
 
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
+
+  // A new thread's page, once opened, is listed in the sidebar until it's archived or its message is sent.
+  const blankOpen = blankKey && !session?.threadId ? blankKey : null;
+  useEffect(() => {
+    if (blankOpen) keptDrafts.open(blankOpen);
+  }, [blankOpen]);
+
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
   const mcpIcons = useMcpIcons();
@@ -594,6 +602,8 @@ export function App() {
     const started = startedFrom.current;
     if (!started || !threadId) return;
     startedFrom.current = null;
+    // Its message went out: the page is no longer a draft.
+    keptDrafts.drop(started.key);
     const thread = workspace?.threads.find(t => t.id === threadId);
     if (
       thread &&

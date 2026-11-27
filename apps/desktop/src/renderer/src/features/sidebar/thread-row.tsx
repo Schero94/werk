@@ -1,10 +1,5 @@
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {
-  ArchiveIcon,
-  CircleAlertIcon,
-  FileInputIcon,
-  LifeBuoyIcon,
-} from 'lucide-react';
+import {ArchiveIcon, FileInputIcon, LifeBuoyIcon} from 'lucide-react';
 import {memo, useRef, useState} from 'react';
 
 import {MoreIcon, SpinnerIcon} from '@/components/icons';
@@ -74,7 +69,7 @@ function ThreadRowInner({
   };
 
   return (
-    <li>
+    <li data-archive-row={thread.id}>
       {/* Indented by margin, not padding, so the fill starts just before the title instead of under the header's icon. */}
       <SidebarRow active={active} className={depth ? 'ml-[22px]' : undefined}>
         {editing ? (
@@ -180,31 +175,39 @@ function ThreadRowInner({
   );
 }
 
-/** What a thread is doing or needs from you, as a spinner or haloed dot with a title saying so; nothing once settled. */
-export function ThreadStatusMark({thread}: {thread: ThreadSummary}) {
+/**
+ * What a thread is doing or needs from you, as a spinner or haloed dot with a title saying so; nothing once settled.
+ * `titled` false leaves the title out, for a mark inside a tooltip that says it instead.
+ */
+export function ThreadStatusMark({
+  thread,
+  titled = true,
+}: {
+  thread: ThreadSummary;
+  titled?: boolean;
+}): React.JSX.Element | null {
+  const title = (text: string) => (titled ? text : undefined);
   if (thread.status === 'running')
     return <SpinnerIcon size={12} className="shrink-0 text-muted-ink" />;
   if (thread.status === 'waiting')
     return (
       <span
         className={cn('shrink-0', NEED_DOT.waiting)}
-        title="Needs approval"
+        title={title('Needs approval')}
       />
     );
   if (thread.interrupted)
     return (
       <span
-        className="flex shrink-0 text-danger"
-        title="Interrupted when n8n Loop closed. Open it to continue"
-      >
-        <CircleAlertIcon size={12} />
-      </span>
+        className={cn('shrink-0', NEED_DOT.interrupted)}
+        title={title('Interrupted when n8n Loop closed. Open it to continue')}
+      />
     );
   if (thread.unread)
     return (
       <span
         className={cn('shrink-0', NEED_DOT.unread)}
-        title="Done, not read yet"
+        title={title('Done, not read yet')}
       />
     );
 

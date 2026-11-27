@@ -1,8 +1,10 @@
 import {MAX_ATTACHMENTS} from '@n8n-loop/protocol';
 import type {AttachmentInput} from '@n8n-loop/protocol/host-api/inputs';
-import {useCallback, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 
 import {local} from '@/lib/host';
+
+import {onResetDraft} from './kept-drafts';
 
 export interface PendingAttachment {
   key: string;
@@ -26,6 +28,20 @@ export function useAttachments(draftKey: string) {
   );
 
   const items = byDraft[draftKey] ?? EMPTY;
+
+  // A new thread's page archived from the sidebar drops what was attached there.
+  useEffect(
+    () =>
+      onResetDraft(key =>
+        setByDraft(all => {
+          if (!(key in all)) return all;
+          const {[key]: _, ...rest} = all;
+
+          return rest;
+        }),
+      ),
+    [],
+  );
 
   const update = useCallback(
     (fn: (prev: PendingAttachment[]) => PendingAttachment[]) =>

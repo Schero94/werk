@@ -1,6 +1,7 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
+import {DraftItem} from './draft-item';
 import {MoreFewer} from './more-fewer';
 import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
 import type {PlaceFold} from './place-header';
@@ -27,6 +28,7 @@ export function PlaceGroup({
   place,
   threads,
   activeThreadId,
+  drafting = false,
   onOpenThread,
   header,
 }: {
@@ -36,6 +38,8 @@ export function PlaceGroup({
   /** The place's threads. */
   threads: ThreadSummary[];
   activeThreadId: string | null;
+  /** The place's new thread page is the one open. */
+  drafting?: boolean;
   onOpenThread?: () => void;
   /** The place's row, given how it folds. */
   header: (fold: PlaceFold) => ReactNode;
@@ -125,8 +129,17 @@ export function PlaceGroup({
         className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
       >
         <div className="min-h-0 overflow-hidden" inert={folded}>
+          {/* A new thread being shaped here, above the threads already started. */}
+          <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
+            <DraftItem
+              project={project}
+              place={place}
+              active={drafting}
+              onOpen={onOpenThread}
+            />
+          </ul>
           {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
-          {own.length === 0 && (
+          {own.length === 0 && !drafting && (
             <p className="mb-1 px-2 py-1 type-caption text-muted-soft">
               No threads yet
             </p>

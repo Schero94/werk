@@ -14,7 +14,7 @@ import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
-import {keptDrafts} from './kept-drafts';
+import {keptDrafts, onResetDraft} from './kept-drafts';
 import {imageTokensToSegments, type Segment, segmentsToText} from './segments';
 import type {Attachments, PendingAttachment} from './use-attachments';
 import {parseBtw} from './use-btw';
@@ -212,6 +212,18 @@ export function Composer({
   const segments =
     draft.key === draftKey ? draft.segments : (keptDrafts.get(draftKey) ?? []);
 
+  // Archiving this new thread's page from the sidebar empties the box: a fresh input, as on another page.
+  const [resets, setResets] = useState(0);
+  useEffect(
+    () =>
+      onResetDraft(key => {
+        if (key !== draftKey) return;
+        setDraft({key, segments: []});
+        setResets(n => n + 1);
+      }),
+    [draftKey],
+  );
+
   // The attached images, in the strip's order; their chips in the text are numbered by it.
   const images = useMemo(
     () =>
@@ -317,7 +329,7 @@ export function Composer({
           </div>
         )}
         <ComposerInput
-          key={draftKey}
+          key={`${draftKey}:${resets}`}
           ref={input}
           initial={segments}
           autoFocus={focusOnMount}

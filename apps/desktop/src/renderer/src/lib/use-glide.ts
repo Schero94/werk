@@ -3,6 +3,17 @@ import {type RefObject, useLayoutEffect, useRef} from 'react';
 const DURATION = 280;
 const EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
+/** Sent up from a row that moved without a render, so its list takes its rows' places again. */
+const REMEASURE_EVENT = 'n8n-loop:glide-remeasure';
+
+/**
+ * Has the list `row` sits in take its rows' places as they are now. Call it after rows move outside React, e.g. a row
+ * folded shut before it's removed, so its removal doesn't read as the rows below jumping.
+ */
+export function remeasureGlide(row: Element): void {
+  row.dispatchEvent(new Event(REMEASURE_EVENT, {bubbles: true}));
+}
+
 /**
  * Slides a list's rows to their new places when its order changes, instead of letting them jump: a thread that gets
  * a new message glides up to the top and the rows it passes move down to make room. `ids` names the list's children
@@ -15,6 +26,28 @@ export function useGlide(
 ): void {
   const tops = useRef(new Map<string, number>());
   const key = ids.join('\n');
+
+  // Rebound as the order changes, so it reads the rows shown now (and finds a list that mounted since).
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+
+    const measure = () => {
+      const next = new Map<string, number>();
+      [...el.children].forEach((row, i) => {
+        const id = ids[i];
+        if (id !== undefined) next.set(id, (row as HTMLElement).offsetTop);
+      });
+
+      tops.current = next;
+    };
+
+    el.addEventListener(REMEASURE_EVENT, measure);
+
+    return () => el.removeEventListener(REMEASURE_EVENT, measure);
+    // `key` stands for `ids`, as below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, list]);
 
   useLayoutEffect(() => {
     const el = list.current;
