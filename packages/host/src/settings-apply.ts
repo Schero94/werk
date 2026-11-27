@@ -7,6 +7,7 @@ import {
 import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from './app-context';
+import {propagateBotPolicy} from './composition/bots';
 import {modelOwnSettings} from './threads/thread-defaults';
 
 /** What changing settings touches: the stores, the live threads that pick changes up, and the views pushed out. */
@@ -18,7 +19,8 @@ export type SettingsDeps = Pick<
   | 'catalog'
   | 'broadcastSession'
   | 'broadcastSettings'
->;
+> &
+  Partial<Pick<AppContext, 'bots'>>;
 
 /**
  * Applies a settings change from any client: the settings page, a proposal card, or the agent's tool.
@@ -172,12 +174,15 @@ function selectModel(
   });
 }
 
-/** Each thread keeps its own policy, network and effort; the composer changes them on the thread alone. */
+/** Each thread keeps its own policy, network and effort; a bot thread's policy also stays in sync with its bot and active children. */
 function setThreadAccess(
-  {store, threads}: Pick<SettingsDeps, 'store' | 'threads'>,
+  {store, threads, bots}: Pick<SettingsDeps, 'store' | 'threads' | 'bots'>,
   req: Extract<SettingsRequest, {type: 'settings.setThreadAccess'}>,
 ): void {
-  if (!store.thread(req.threadId)) throw new Error('Thread not found.');
+  const thread = store.thread(req.threadId);
+  if (!thread) throw new Error('Thread not found.');
+  const policyChanged = Boolean(req.policy && thread.policy !== req.policy);
+
   store.updateThread(req.threadId, {
     ...(req.policy && {policy: req.policy}),
     ...(req.network && {network: req.network}),
@@ -185,7 +190,18 @@ function setThreadAccess(
   });
 
   // The policy reaches the live session at once, so a waiting turn's next action follows it.
-  if (req.policy) threads.applyPolicy(req.threadId);
+  if (req.policy) {
+    threads.applyPolicy(req.threadId);
+    const bot = bots?.ofThread(req.threadId);
+
+    if (bots && bot) {
+      const botPolicyChanged = bots.setPolicy(bot.id, req.policy);
+
+      if (policyChanged || botPolicyChanged) {
+        propagateBotPolicy({store, threads}, bot.threadId, req.policy);
+      }
+    }
+  }
 }
 
 /**

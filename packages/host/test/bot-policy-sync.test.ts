@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, mock, test} from 'node:test';
+
+import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+
+import type {AppContext} from '../src/app-context.ts';
+import {botGate} from '../src/bots/bot-gate.ts';
+import {composeBots} from '../src/composition/bots.ts';
+import {MemoryDocuments} from '../src/data/memory-storage.ts';
+import {applySettings} from '../src/settings-apply.ts';
+import {SettingsStore} from '../src/stores/settings-store.ts';
+import {WorkspaceStore} from '../src/stores/workspace-store.ts';
+import {testEnv} from './host-env.ts';
+
+const catalog = snapshotCatalog();
+const tempDirs: string[] = [];
+
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, {recursive: true, force: true});
+});
+
+function setup() {
+  const home = mkdtempSync(join(tmpdir(), 'rokura-bot-policy-'));
+  tempDirs.push(home);
+  const dataDir = join(home, 'data');
+  const repoDir = join(home, 'repo');
+  mkdirSync(dataDir, {recursive: true});
+  mkdirSync(repoDir, {recursive: true});
+
+  const env = testEnv(dataDir);
+  const store = new WorkspaceStore(null, dataDir);
+  const settings = new SettingsStore(env);
+  const credentialId = settings.addCredential(
+    {
+      name: 'Anthropic',
+      providerId: 'anthropic',
+      adapter: 'anthropic',
+      apiKey: 'key',
+    },
+    listProviders(catalog),
+  );
+
+  const [modelId] = settings.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-5-5',
+        credentialId,
+      },
+    ],
+    catalog,
+  );
+
+  const userProject = store.createProject({
+    name: 'repo',
+    sources: [{kind: 'folder', path: repoDir}],
+  });
+
+  const applyPolicy = mock.fn<(threadId?: string) => void>();
+  const invalidate = mock.fn<(threadId: string) => void>();
+  const invalidateAll = mock.fn<() => void>();
+  const broadcastSession = mock.fn<(withEvents?: boolean) => void>();
+  const broadcastSettings = mock.fn<() => void>();
+  const broadcastWorkspace = mock.fn<() => void>();
+  const push = mock.fn<(event: string, payload: unknown) => void>();
+
+  const ctx = {
+    env,
+    store,
+    settings,
+    catalog,
+    storage: {documents: new MemoryDocuments()},
+    threads: {
+      applyPolicy,
+      invalidate,
+      invalidateAll,
+      status: () => 'idle',
+      peekEvents: () => [],
+      discard: () => {},
+    },
+    events: {push},
+    queue: {add: () => {}, list: () => []},
+    attention: {markUnread: () => false},
+    startTurn: () => {},
+    broadcastSession,
+    broadcastSettings,
+    broadcastWorkspace,
+  } as unknown as AppContext;
+
+  const bots = composeBots(ctx);
+  (ctx as {bots: typeof bots}).bots = bots;
+
+  const baseInput: BotInput = {
+    name: 'Mira',
+    job: 'Chief of staff.',
+    mcpServers: ['linear', 'slack'],
+    access: {linear: 'read', slack: 'ask'},
+    policy: 'ask',
+    routines: [],
+  };
+
+  return {
+    ctx,
+    store,
+    settings,
+    bots,
+    modelId: modelId!,
+    userProject,
+    baseInput,
+    applyPolicy,
+    invalidate,
+    broadcastSession,
+    broadcastWorkspace,
+    push,
+  };
+}
+
+test('composer policy change syncs back to bot.policy and survives subsequent syncPlace', () => {
+  const s = setup();
+  const bot = s.bots.save(null, s.baseInput);
+
+  assert.equal(bot.policy, 'ask');
+  assert.equal(s.store.thread(bot.threadId)?.policy, 'ask');
+
+  const pushesBefore = s.push.mock.callCount();
+
+  // Change policy in the bot thread's composer.
+  applySettings(s.ctx, {
+    type: 'settings.setThreadAccess',
+    threadId: bot.threadId,
+    policy: 'yolo',
+  });
+
+  assert.equal(s.store.thread(bot.threadId)?.policy, 'yolo');
+  assert.equal(s.bots.ofThread(bot.threadId)?.policy, 'yolo');
+  assert.equal(s.applyPolicy.mock.callCount(), 1);
+  assert.deepEqual(s.applyPolicy.mock.calls[0]?.arguments, [bot.threadId]);
+  // Notified clients of the bot change without triggering syncPlace loops.
+  assert.equal(s.push.mock.callCount(), pushesBefore + 1);
+  assert.equal(s.push.mock.calls.at(-1)?.arguments[0], 'botsChanged');
+
+  // Later saving an unrelated bot setting (e.g. a trigger or name) keeps yolo instead of reverting to ask.
+  const current = s.bots.ofThread(bot.threadId)!;
+  s.bots.save(bot.id, {
+    name: 'Mira Updated',
+    job: current.job,
+    mcpServers: current.mcpServers,
+    access: current.access,
+    policy: current.policy,
+    routines: current.routines,
+    triggers: [
+      {
+        when: {source: 'loop', event: 'thread.finished'},
+        prompt: 'Check the finished thread.',
+        enabled: true,
+      },
+    ],
+  });
+
+  assert.equal(s.bots.ofThread(bot.threadId)?.policy, 'yolo');
+  assert.equal(s.store.thread(bot.threadId)?.policy, 'yolo');
+  assert.equal(s.store.thread(bot.threadId)?.title, 'Mira Updated');
+});
+
+test('updating bot.policy in Bot Settings applies immediately to the live bot session', () => {
+  const s = setup();
+  const bot = s.bots.save(null, s.baseInput);
+  s.applyPolicy.mock.resetCalls();
+  s.invalidate.mock.resetCalls();
+  s.broadcastSession.mock.resetCalls();
+
+  s.bots.save(bot.id, {...s.baseInput, policy: 'yolo'});
+
+  assert.equal(s.store.thread(bot.threadId)?.policy, 'yolo');
+  assert.equal(s.invalidate.mock.callCount(), 1);
+  assert.deepEqual(s.invalidate.mock.calls[0]?.arguments, [bot.threadId]);
+  assert.equal(s.applyPolicy.mock.callCount(), 1);
+  assert.deepEqual(s.applyPolicy.mock.calls[0]?.arguments, [bot.threadId]);
+  assert.equal(s.broadcastSession.mock.callCount(), 1);
+  assert.deepEqual(s.broadcastSession.mock.calls[0]?.arguments, [false]);
+});
+
+test('bot policy changes from Bot Settings propagate to active spawned child threads only', () => {
+  const s = setup();
+  const bot = s.bots.save(null, s.baseInput);
+  const otherBot = s.bots.save(null, {...s.baseInput, name: 'Other'});
+
+  const activeChildA = s.store.createThread(
+    s.userProject.id,
+    'Active child A',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: bot.threadId},
+  );
+
+  const activeChildB = s.store.createThread(
+    s.userProject.id,
+    'Active child B',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: bot.threadId, privateTo: bot.id},
+  );
+
+  const archivedChild = s.store.createThread(
+    s.userProject.id,
+    'Archived child',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: bot.threadId},
+  );
+
+  s.store.updateThread(archivedChild.id, {archivedAt: Date.now()});
+
+  const unrelatedThread = s.store.createThread(
+    s.userProject.id,
+    'Unrelated user thread',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask'},
+  );
+
+  const otherBotChild = s.store.createThread(
+    s.userProject.id,
+    'Other bot child',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: otherBot.threadId},
+  );
+
+  s.applyPolicy.mock.resetCalls();
+
+  // Change policy via Bot Settings.
+  s.bots.save(bot.id, {...s.baseInput, policy: 'yolo'});
+
+  assert.equal(s.store.thread(activeChildA.id)?.policy, 'yolo');
+  assert.equal(s.store.thread(activeChildB.id)?.policy, 'yolo');
+  assert.equal(s.store.thread(archivedChild.id)?.policy, 'ask');
+  assert.equal(s.store.thread(unrelatedThread.id)?.policy, 'ask');
+  assert.equal(s.store.thread(otherBotChild.id)?.policy, 'ask');
+
+  const appliedTo = s.applyPolicy.mock.calls.map(c => c.arguments[0]);
+  assert.deepEqual(
+    appliedTo.toSorted(),
+    [bot.threadId, activeChildA.id, activeChildB.id].toSorted(),
+  );
+
+  // Saving an unrelated bot edit does not overwrite a child's manually overridden policy.
+  s.store.updateThread(activeChildA.id, {policy: 'read-only'});
+  s.applyPolicy.mock.resetCalls();
+  s.bots.save(bot.id, {...s.baseInput, name: 'Mira Renamed', policy: 'yolo'});
+
+  assert.equal(s.store.thread(activeChildA.id)?.policy, 'read-only');
+  assert.deepEqual(
+    s.applyPolicy.mock.calls.map(c => c.arguments[0]),
+    [bot.threadId],
+  );
+});
+
+test('bot policy changes from the composer propagate to active spawned child threads only', () => {
+  const s = setup();
+  const bot = s.bots.save(null, s.baseInput);
+
+  const activeChild = s.store.createThread(
+    s.userProject.id,
+    'Active child',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: bot.threadId},
+  );
+
+  const archivedChild = s.store.createThread(
+    s.userProject.id,
+    'Archived child',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask', startedBy: bot.threadId},
+  );
+
+  s.store.updateThread(archivedChild.id, {archivedAt: Date.now()});
+
+  const unrelatedThread = s.store.createThread(
+    s.userProject.id,
+    'Unrelated',
+    s.modelId,
+    undefined,
+    'local',
+    {policy: 'ask'},
+  );
+
+  s.applyPolicy.mock.resetCalls();
+
+  applySettings(s.ctx, {
+    type: 'settings.setThreadAccess',
+    threadId: bot.threadId,
+    policy: 'auto',
+  });
+
+  assert.equal(s.bots.ofThread(bot.threadId)?.policy, 'auto');
+  assert.equal(s.store.thread(bot.threadId)?.policy, 'auto');
+  assert.equal(s.store.thread(activeChild.id)?.policy, 'auto');
+  assert.equal(s.store.thread(archivedChild.id)?.policy, 'ask');
+  assert.equal(s.store.thread(unrelatedThread.id)?.policy, 'ask');
+
+  const appliedTo = s.applyPolicy.mock.calls.map(c => c.arguments[0]);
+  assert.deepEqual(
+    appliedTo.toSorted(),
+    [bot.threadId, activeChild.id].toSorted(),
+  );
+});
+
+test('per-app botGate read and ask controls stay intact when bot policy is synced to yolo', async () => {
+  const s = setup();
+  const bot = s.bots.save(null, s.baseInput);
+
+  applySettings(s.ctx, {
+    type: 'settings.setThreadAccess',
+    threadId: bot.threadId,
+    policy: 'yolo',
+  });
+
+  const gate = botGate(s.ctx, () => s.bots.ofThread(bot.threadId));
+  const call = {signal: new AbortController().signal} as never;
+
+  const linearWrite = await gate.gate!(call, {
+    decision: 'allow',
+    readOnly: false,
+    action: {kind: 'mcp', server: 'linear', tool: 'save_issue', input: {}},
+  } as never);
+
+  assert.equal(linearWrite?.decision, 'deny');
+
+  const slackWrite = await gate.gate!(call, {
+    decision: 'allow',
+    readOnly: false,
+    action: {
+      kind: 'mcp',
+      server: 'slack',
+      tool: 'slack_send_message',
+      input: {},
+    },
+  } as never);
+
+  assert.equal(slackWrite?.decision, 'ask');
+});

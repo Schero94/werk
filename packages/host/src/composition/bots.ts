@@ -7,6 +7,7 @@ import {
   withUsage,
   writeQuickReply,
 } from '@n8n-loop/core';
+import type {ApprovalPolicy} from '@n8n-loop/protocol';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
@@ -74,7 +75,7 @@ export function composeBots(ctx: AppContext): Bots {
         ...(model && {model: model.id}),
       };
     },
-    syncPlace: bot => {
+    syncPlace: (bot, previous) => {
       const project = store.project(bot.projectId);
 
       if (project) {
@@ -98,6 +99,10 @@ export function composeBots(ctx: AppContext): Bots {
       }
 
       const thread = store.thread(bot.threadId);
+      const policyChanged = Boolean(
+        (previous !== undefined && previous.policy !== bot.policy) ||
+        (thread && thread.policy !== bot.policy),
+      );
 
       if (thread) {
         // A model picked in its settings that's still enabled; a switch brings that model's own effort and context.
@@ -114,9 +119,16 @@ export function composeBots(ctx: AppContext): Bots {
 
         // Its apps and job are read when the session is built: rebuilt, they apply from its next message.
         ctx.threads.invalidate(bot.threadId);
+        // The policy reaches the live session at once, so a running turn's next action follows it.
+        ctx.threads.applyPolicy(bot.threadId);
+      }
+
+      if (policyChanged) {
+        propagateBotPolicy(ctx, bot.threadId, bot.policy);
       }
 
       ctx.broadcastWorkspace();
+      if (policyChanged) ctx.broadcastSession(false);
     },
     removePlace: (bot: StoredBot) => {
       if (ctx.threads.status(bot.threadId) === 'running')
@@ -171,6 +183,30 @@ export function composeBots(ctx: AppContext): Bots {
         : null;
     },
   });
+}
+
+/**
+ * Propagates a bot's updated approval policy to its active (non-archived) spawned child threads,
+ * updating their stored policy and applying it immediately to any live session.
+ */
+export function propagateBotPolicy(
+  ctx: Pick<AppContext, 'store' | 'threads'>,
+  botThreadId: string,
+  policy: ApprovalPolicy,
+): string[] {
+  const childIds = ctx.store.threads
+    .filter(t => t.startedBy === botThreadId && !t.archivedAt)
+    .map(t => t.id);
+
+  if (!childIds.length) return [];
+
+  ctx.store.updateThreads(childIds, {policy});
+
+  for (const id of childIds) {
+    ctx.threads.applyPolicy(id);
+  }
+
+  return childIds;
 }
 
 /** How a bot's own upkeep calls are tagged in the usage ledger: as the bot's, in its conversation. */
