@@ -34,7 +34,7 @@ const TOOL_WEIGHTS = {
   search: 6,
   write_file: 4,
   call_tool: 2.5,
-  browser_eval: 1,
+  browser_run: 1,
   spawn_agent: 1.2,
   memory: 0.3,
   read_history: 0.6,
@@ -465,7 +465,7 @@ class ThreadBuilder {
         };
       }
 
-      case 'browser_eval': {
+      case 'browser_run': {
         const output = JSON.stringify({
           value: Array.from({length: r.int(5, 80)}, () => ({
             tag: r.pick(['div', 'button', 'li']),
@@ -477,10 +477,11 @@ class ThreadBuilder {
           callId,
           tool,
           input: {
-            script: `[...document.querySelectorAll('${r.pick(['li', 'button', '[role=row]'])}')].map(e => e.textContent)`,
+            title: 'Inspect page items',
+            script: `return await page.eval(() => [...document.querySelectorAll('${r.pick(['li', 'button', '[role=row]'])}')].map(e => e.textContent));`,
           },
           output,
-          summary: 'Ran a script on the page',
+          summary: 'Inspect page items',
           ok: true,
           ms: r.int(30, 500),
         };

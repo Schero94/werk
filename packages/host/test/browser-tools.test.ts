@@ -224,6 +224,42 @@ test('browser_run uses title as summary and supports waitForText and waitForFunc
   });
 });
 
+test('browser_run stops promptly when aborted and blocks further page calls', async () => {
+  const {browser} = fakeBrowser();
+  let clicks = 0;
+
+  browser.click = async () => {
+    clicks++;
+
+    return {url: 'https://example.com/', title: 'Example'};
+  };
+
+  const run = tool(browser, 'browser_run');
+  const ac = new AbortController();
+
+  const pending = run.run(
+    {
+      script: `
+        await page.sleep(5000);
+        await page.click(1);
+      `,
+    },
+    {signal: ac.signal} as never,
+  );
+
+  setTimeout(() => ac.abort(), 30);
+  const started = Date.now();
+  const result = await pending;
+
+  assert.equal(result.ok, false);
+  assert.match(JSON.stringify(result), /cancelled/);
+  assert.ok(Date.now() - started < 1000);
+
+  // Give any stray continuation a tick to run; it must not click.
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(clicks, 0);
+});
+
 test('browser_run isolates script from Node globals like process and require', async () => {
   const {browser} = fakeBrowser();
   const run = tool(browser, 'browser_run');

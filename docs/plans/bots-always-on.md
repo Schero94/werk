@@ -145,7 +145,7 @@ Two phases. Phase 1 is desktop only and ships on its own. Phase 2 needs central-
 
 #### 2c. The browser in the cloud
 
-- **Each cloud bot gets its own headless Chromium** in its sandbox, driven by the same browser tools (`browser_open`, `browser_click` and the rest) through a CDP adapter, so the tool contract doesn't change. Its profile lives on the sandbox volume, so sign-ins persist between runs.
+- **Each cloud bot gets its own headless Chromium** in its sandbox, driven by the same browser tools (`browser_open`, `browser_read`, `browser_run`, `browser_screenshot`) through a CDP adapter, so the tool contract doesn't change. Its profile lives on the sandbox volume, so sign-ins persist between runs.
 - **Signing in:** when a page needs a login, the bot asks, and the user signs in through a live view of that browser, streamed into the app (or the phone) on request. Cookies are never copied from the Mac's browser.
 - **Bot checks and captchas:** the same live view hands the page to the user. If nobody comes within the approval timeout, the bot skips that step and says so.
 - **The browser's access setting** (read, ask, auto) applies unchanged.

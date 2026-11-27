@@ -19,6 +19,7 @@ import type {BrowserControl, BrowserPage} from './env';
 
 /** The namespace of the tool catalog holding the browser tools. */
 const NAMESPACE = 'browser';
+
 /**
  * How the browser's calls show on approval cards: like an MCP server's, since they act outside the workspace. It is also
  * the app a bot's access setting for the browser is kept under.
@@ -172,24 +173,24 @@ const SCRIPT_REQUIRED =
   'script is required: an async JavaScript body using the `page` helper, e.g. `await page.click("12");` or `return await page.eval(() => document.title);`.';
 
 const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
-- \`browser_open\`: open a URL and read the page with numbered [ref] elements.
+- \`browser_open\`: open an unknown URL and read the page with numbered [ref] elements (skip this when you already know the selectors and can open inside \`browser_run\`).
 - \`browser_read\`: read the current page (returns a compact diff on the same URL unless \`full: true\`; pass \`selector\` to read just one region, e.g. "main").
-- \`browser_run\`: run an async JavaScript script on the host with a \`page\` helper to batch clicks, form fills, navigations, waits, and extraction in one turn:
+- \`browser_run\`: run an async JavaScript script on the host with a \`page\` helper to batch multi-step flows into as few calls as possible. Always pass a short \`title\`.
   - \`await page.open(url)\` -> \`{url, title}\`
   - \`await page.click(target)\` (ref number or CSS selector) -> \`{url, title}\`
-  - \`await page.type(target, text, {submit?: boolean})\` (works for inputs, textareas, and selects) -> \`{url, title}\`
-  - \`await page.select(target, value)\` (alias for selecting a \`<select>\` option) -> \`{url, title}\`
+  - \`await page.type(target, text, {submit?: boolean})\` (inputs, textareas, and selects) -> \`{url, title}\`
+  - \`await page.select(target, value)\` (select a \`<select>\` option) -> \`{url, title}\`
   - \`await page.go('back' | 'forward' | 'reload')\` -> \`{url, title}\`
   - \`await page.waitFor(selector, timeoutMs?)\` -> \`{url, title}\`
   - \`await page.waitForText(text, timeoutMs?)\` (wait until visible page text includes \`text\`) -> \`{url, title}\`
   - \`await page.waitForFunction(fnOrScript, timeoutMs?)\` (poll in-page predicate until truthy; returns its value)
   - \`await page.read({selector?})\` -> \`{url, title, text}\`
   - \`await page.eval(fnOrScript, ...args)\` -> parsed JSON value from inside the page (pass a function like \`(n) => document.title + n\` with JSON args, an \`async () => { ... }\`, or a JS string)
-  - \`await page.sleep(ms)\` (up to 10s)
-  Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` automatically returns what changed on the page (or the full new page if it navigated).
+  - \`await page.sleep(ms)\` (last resort only — prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
+  Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` returns what changed on the page (or the full new page if it navigated).
 - \`browser_screenshot\`: capture a PNG of the visible viewport.
 
-Prefer batching multi-step flows (filling a form, clicking submit, waiting for a result, extracting data) into a single \`browser_run\` call instead of one tool call per action.`;
+Batch aggressively: combine \`page.open(url)\`, form fills, clicks, pagination loops, modal confirmations, waits, and DOM extraction into a single \`browser_run\` call instead of splitting sequential steps across turns. Avoid \`page.sleep()\`; wait on real DOM signals.`;
 
 const clip = (text: string, max: number) =>
   text.length <= max
@@ -220,11 +221,51 @@ async function runBrowserScript(
   script: string,
   browser: BrowserControl,
   onNavigated: () => void,
+  signal?: AbortSignal,
 ): Promise<unknown> {
+  let stopReason: string | null = signal?.aborted
+    ? 'browser_run cancelled.'
+    : null;
+
+  const stopWaiters = new Set<() => void>();
+
+  const triggerStop = (reason: string) => {
+    if (stopReason) return;
+    stopReason = reason;
+    for (const wake of stopWaiters) wake();
+    stopWaiters.clear();
+  };
+
+  const checkActive = () => {
+    if (stopReason) throw new Error(stopReason);
+  };
+
+  const waitDelay = (ms: number) =>
+    new Promise<void>((resolve, reject) => {
+      if (stopReason) {
+        reject(new Error(stopReason));
+
+        return;
+      }
+
+      const onStop = () => {
+        clearTimeout(t);
+        reject(new Error(stopReason ?? 'browser_run cancelled.'));
+      };
+
+      const t = setTimeout(() => {
+        stopWaiters.delete(onStop);
+        resolve();
+      }, ms);
+
+      stopWaiters.add(onStop);
+    });
+
   const evalInPage = async (
     fnOrScript: string | ((...args: unknown[]) => unknown),
     ...args: unknown[]
   ): Promise<unknown> => {
+    checkActive();
     const code =
       typeof fnOrScript === 'function'
         ? `(${fnOrScript.toString()})(...${JSON.stringify(args)})`
@@ -253,6 +294,7 @@ async function runBrowserScript(
     const deadline = Date.now() + limit;
 
     while (true) {
+      checkActive();
       const value = await check();
       if (value) return value;
 
@@ -260,43 +302,57 @@ async function runBrowserScript(
         throw new Error(`Timed out after ${limit}ms waiting for ${what}.`);
       }
 
-      await new Promise(r => setTimeout(r, WAIT_POLL_MS));
+      await waitDelay(WAIT_POLL_MS);
     }
   };
 
   const pageApi = Object.freeze({
     open: async (url: string) => {
+      checkActive();
       const p = await browser.open(String(url));
       onNavigated();
 
       return p;
     },
     read: async (opts?: {selector?: string}) => {
+      checkActive();
       const {page, text} = await browser.read(opts?.selector);
 
       return {url: page.url, title: page.title, text};
     },
-    click: async (target: string | number) => browser.click(asTarget(target)),
+    click: async (target: string | number) => {
+      checkActive();
+
+      return browser.click(asTarget(target));
+    },
     type: async (
       target: string | number,
       text: string,
       opts?: boolean | {submit?: boolean},
     ) => {
+      checkActive();
       const submit =
         typeof opts === 'boolean' ? opts : Boolean(opts?.submit ?? false);
 
       return browser.type(asTarget(target), String(text), submit);
     },
-    select: async (target: string | number, value: string) =>
-      browser.type(asTarget(target), String(value), false),
+    select: async (target: string | number, value: string) => {
+      checkActive();
+
+      return browser.type(asTarget(target), String(value), false);
+    },
     go: async (where: 'back' | 'forward' | 'reload') => {
+      checkActive();
       const p = await browser.go(where);
       onNavigated();
 
       return p;
     },
-    waitFor: async (selector: string, timeoutMs?: number) =>
-      browser.waitFor(String(selector), timeoutMs),
+    waitFor: async (selector: string, timeoutMs?: number) => {
+      checkActive();
+
+      return browser.waitFor(String(selector), timeoutMs);
+    },
     waitForText: async (text: string, timeoutMs?: number) => {
       const needle = String(text ?? '');
       if (!needle)
@@ -324,7 +380,9 @@ async function runBrowserScript(
             const val = await evalInPage(fnOrScript);
 
             return val ? val : false;
-          } catch {
+          } catch (err) {
+            if (stopReason) throw err;
+
             return false;
           }
         },
@@ -334,9 +392,11 @@ async function runBrowserScript(
     eval: evalInPage,
     sleep: async (ms: number) => {
       const clamped = Math.max(0, Math.min(Number(ms) || 0, 10_000));
-      await new Promise(r => setTimeout(r, clamped));
+      await waitDelay(clamped);
     },
   });
+
+  checkActive();
 
   // Null-prototype sandbox: no `process`, `require`, `globalThis` Node escapes, timers or fs.
   const sandbox = Object.assign(Object.create(null), {
@@ -369,28 +429,39 @@ async function runBrowserScript(
   const compiled = new vm.Script(wrapped, {filename: 'browser_run.js'});
 
   let timer: NodeJS.Timeout | undefined;
+  let onAbort: (() => void) | undefined;
 
   try {
     const promise = Promise.resolve(
       compiled.runInContext(context, {timeout: VM_SYNC_TIMEOUT_MS}),
     );
 
+    // Avoid unhandled rejections if the script rejects after a timeout or cancellation.
+    void promise.catch(() => undefined);
+
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
+        const failWith = (reason: string) => {
+          triggerStop(reason);
+          reject(new Error(reason));
+        };
+
         timer = setTimeout(
           () =>
-            reject(
-              new Error(
-                `browser_run timed out after ${RUN_TIMEOUT_MS / 1000}s.`,
-              ),
-            ),
+            failWith(`browser_run timed out after ${RUN_TIMEOUT_MS / 1000}s.`),
           RUN_TIMEOUT_MS,
         );
+
+        if (signal) {
+          onAbort = () => failWith('browser_run cancelled.');
+          signal.addEventListener('abort', onAbort, {once: true});
+        }
       }),
     ]);
   } finally {
     if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 
@@ -421,7 +492,7 @@ function browserTool<S extends z.ZodType>(
     /** The text for the model, with images for it to look at when there are any. */
     run: (
       input: z.infer<S>,
-      callId?: string,
+      ctx: {callId?: string; signal?: AbortSignal},
     ) => Promise<string | {text: string; images: ToolImage[]}>;
     summary: (input: z.infer<S>) => string;
   },
@@ -438,7 +509,10 @@ function browserTool<S extends z.ZodType>(
     },
     async run(input, ctx) {
       try {
-        const out = await def.run(input, ctx.callId);
+        const out = await def.run(input, {
+          callId: ctx.callId,
+          signal: ctx.signal,
+        });
 
         return typeof out === 'string'
           ? ok(out, def.summary(input))
@@ -527,7 +601,7 @@ export function browserTools({
     }),
     browser_run: browserTool('browser_run', false, {
       description:
-        'Run an async JavaScript script on the host with a `page` helper to drive the built-in browser across clicks, typing, navigations, waits, and in-page eval in a single call. Methods on `page`: open(url), click(target), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), eval(fnOrScript, ...args), sleep(ms). Return a value to get it back as JSON/text, or return nothing to get what changed on the page.',
+        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), eval(fnOrScript, ...args), and sleep(ms) (last resort only — prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
       schema: z.object({
         title: z
           .string()
@@ -535,20 +609,25 @@ export function browserTools({
           .max(120)
           .optional()
           .describe(
-            'Short description of what this script does, shown in the transcript (e.g. "Log in and scan catalog").',
+            'Short label for the transcript (always provide one, e.g. "Log in and scan P1 incidents").',
           ),
         script: z
           .string({error: SCRIPT_REQUIRED})
           .min(1, {error: SCRIPT_REQUIRED})
           .max(100_000)
           .describe(
-            'Async JS body using `page`, e.g. `await page.type("#q", "n8n", {submit: true}); await page.waitFor(".results"); return await page.eval(() => document.title);`.',
+            'Async JS body using `page`, e.g. `await page.open(url); await page.type("#q", "n8n", {submit: true}); await page.waitFor(".results"); return await page.eval(() => document.title);`.',
           ),
       }),
-      run: async ({script}) => {
-        const result = await runBrowserScript(script, browser, () => {
-          lastRead = null;
-        });
+      run: async ({script}, {signal}) => {
+        const result = await runBrowserScript(
+          script,
+          browser,
+          () => {
+            lastRead = null;
+          },
+          signal,
+        );
 
         if (result === undefined) return readPage(false);
 
@@ -563,7 +642,7 @@ export function browserTools({
       description:
         "Take a screenshot of the visible part of the built-in browser's page: you get the image to look at, and the path of the PNG it's saved to, e.g. to show the user.",
       schema: z.object({}),
-      run: async (_input, callId) => {
+      run: async (_input, {callId}) => {
         const png = await browser.screenshot();
         if (!png)
           throw new Error(
@@ -598,7 +677,11 @@ export function browserTools({
       {
         slot: 'app',
         title: 'Browser',
-        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the 4 tools in the tool catalog's ${NAMESPACE} namespace: browser_open loads a page and returns its text with numbered [ref] elements; browser_run executes an async JS script with a \`page\` helper (open, click, type, go, waitFor, read, eval) so you can batch multi-step interactions, waits and data extraction into one turn instead of one call per click; browser_read reads the current page (returning only changes on the same URL unless full: true, and supporting an optional selector); browser_screenshot captures the viewport. Go straight to a direct URL for lookups when you know it, and prefer browser_run to combine form fills, clicks, waits and extraction. Use the browser whenever the page itself is what you need: a web app you're working on, pages to read, sites with no API, steps only an interface offers, or anything that needs the user's sign-in. For a service's data, a connected tool, signed-in command-line client or API gives exact results faster.`,
+        body: `n8n Loop has a built-in browser the user sees in a tab of this thread, with persistent sign-ins. Drive it with the 4 tools in the tool catalog's ${NAMESPACE} namespace (\`browser_open\`, \`browser_read\`, \`browser_run\`, \`browser_screenshot\`):
+- Prefer \`browser_run\` to batch multi-step flows into as few calls as possible. Combine \`page.open(url)\`, form fills, clicks, pagination loops, modal confirmations, waits, and DOM extraction in one script instead of splitting them across turns. Always pass a short \`title\`.
+- Wait on real DOM signals with \`page.waitFor\`, \`page.waitForText\`, or \`page.waitForFunction\` instead of \`page.sleep()\`; avoid fixed sleeps.
+- Use \`browser_open\` when you need to inspect an unknown page first before deciding what to do, and \`browser_read\` (returns only changes on the same URL unless \`full: true\`, with optional \`selector\`) to re-read without re-opening. Go straight to a direct URL when you know it.
+- Use the browser whenever the page itself is what you need: a web app you're working on, pages to read, sites with no API, steps only an interface offers, or anything that needs the user's sign-in. For a service's data, a connected tool, signed-in command-line client or API gives exact results faster.`,
       },
     ],
   };
