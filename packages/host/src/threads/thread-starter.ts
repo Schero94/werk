@@ -304,9 +304,14 @@ export function threadStarterHost(
           model.id,
           made?.id ?? p.worktreeId ?? undefined,
           p.placement,
-          // It runs as the thread that started it does: same access, and the same effort on the same model.
+          // A thread started by another runs with its parent's access, except a bot's thread that shows in a project:
+          // that one belongs to the project, so it takes the app's default permissions rather than the bot's.
           {
-            ...threadOwnSettings(ctx.settings, model.id, parent),
+            ...threadOwnSettings(
+              ctx.settings,
+              model.id,
+              bot && !p.private ? undefined : parent,
+            ),
             id: p.threadId,
             startedBy: parentId,
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
