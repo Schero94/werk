@@ -55,20 +55,46 @@ The extra memory is accepted as the cost of running like the cloud (decided Nov 
 
 - **Two modes, switched by signing in and out** (decided Nov 24). Signed in, threads run in a cloud sandbox by default and on this computer per thread. First sign-in uploads local data; sign-out copies the account down. There's no live sync: at any time one side is the copy in use.
 - **Sandboxes get code from the git remote.** Local changes are pushed before a sandbox run; projects without a remote run locally only.
-- **Postgres everywhere**: Cloud SQL in the cloud, PGlite on desktop, one set of migrations. Migrations follow add-first, remove-later, so an older server can run against a newer schema.
+- **Postgres everywhere**: a managed Postgres in the cloud (Cloud SQL on GCP), PGlite on desktop, one set of migrations. Migrations follow add-first, remove-later, so an older server can run against a newer schema.
 - **Wait everywhere.** Storage becomes async. Stores keep their in-memory copy and make sure it's current once per request, so getters, views and the sync callbacks into core stay sync.
-- **Keys follow the account** when signed in. They're encrypted with Cloud KMS and used only through a broker in the cloud host. Signed out, keys stay on the computer.
+- **Keys follow the account** when signed in. They're encrypted with the cloud's KMS (Cloud KMS on GCP) and used only through a broker in the cloud host. Signed out, keys stay on the computer.
 - **One backend per mode, no fallbacks** (decided Nov 23). Signed out uses local Postgres; signed in uses the cloud. The app never drops to files, or from the cloud to local, because something failed. A failure shows what went wrong and how to retry; it doesn't switch where the data lives. Switching modes is only ever something the user does.
 - **Files are an import format, not a backend.** They're read once, on the first launch of a release with Postgres, and never written again. The `server` flag, the copy back to files and the in-process host on files go away.
 - **Downgrades are accepted.** An older version installed over a newer one sees the files as they were at the upgrade.
 - **Cloud machine settings at two levels** (decided Nov 24). Where new threads run (cloud sandbox or this computer) and the machine size are set once for the account in Settings, and each project can override them. A project left on "Use default" follows the account setting when it changes. A single thread can still be moved to this computer.
 - **Daytona's own machine sizes only** (decided Nov 24): Small, Medium and Large, Medium by default. No custom resources.
-- **Google sign-in only** (decided Nov 24). No passwords, no other providers. Signing in the first time creates the account, so there's no separate sign-up. Identity Platform handles only the sign-in step, so it can be replaced later (see Stage 3).
+- **Google sign-in only** (decided Nov 24). No passwords, no other providers. Signing in the first time creates the account, so there's no separate sign-up. The cloud host checks Google's ID token itself (plain OpenID Connect), so no cloud's identity service is involved (see Stage 3).
+- **Cloud-agnostic** (decided Nov 25). GCP is the first cloud, not the only one. The cloud host is one container that needs only Postgres, an S3-compatible or GCS bucket, a KMS and a few environment variables. Everything specific to a cloud sits behind four small interfaces, and moving to Azure or AWS means writing those adapters and that cloud's Terraform, not changing the host (see "Staying cloud-agnostic").
 - **Flags:** one, `account`, off by default. It shows sign-in; everything new stays behind it until it graduates. The `cloud` flag goes away, and today's cloud-sandbox code moves behind sign-in.
 
 ## Plan
 
-Stage 1 makes the shipped release safe. Stages 2–4 need no GCP access: they run against Postgres, a GCS emulator and the Identity Platform (Firebase Auth) emulator in Docker.
+Stage 1 makes the shipped release safe. Stages 2–4 need no cloud access: they run in Docker against Postgres, MinIO (an S3-compatible bucket), a local key for the KMS interface and a fake OpenID issuer for sign-in.
+
+### Staying cloud-agnostic
+
+The host only ever talks to standard things or to an interface of ours. Each interface has a local adapter used in Docker and tests, plus one per cloud:
+
+| interface     | what it does                          | local (Docker, tests) | GCP                  | Azure                         | AWS                      |
+| ------------- | ------------------------------------- | --------------------- | -------------------- | ----------------------------- | ------------------------ |
+| `Sql`         | records, threads, documents, logs     | Postgres              | Cloud SQL            | Azure Database for PostgreSQL | RDS / Aurora Postgres    |
+| `BlobStore`   | attachments and large blobs           | MinIO                 | GCS                  | Blob Storage                  | S3                       |
+| `KeyWrapper`  | wraps and unwraps each account's key  | a key file            | Cloud KMS            | Key Vault                     | KMS                      |
+| `Ticker`      | wakes the host for bot routines       | an in-process timer   | Cloud Scheduler      | Container Apps job            | EventBridge Scheduler    |
+| (container)   | runs the cloud host                   | `docker compose`      | Cloud Run            | Container Apps                | ECS Fargate / App Runner |
+| (environment) | config and the few secrets of our own | `.env`                | Secret Manager → env | Key Vault → env               | Secrets Manager → env    |
+
+The rules that keep it that way:
+
+- **Postgres does the coordination.** The change feed fans out between instances with `LISTEN/NOTIFY`, thread leases are rows with an expiry, and only one instance runs a routine thanks to a row lock. No Pub/Sub, Service Bus, Firestore or Redis.
+- **Keys use envelope encryption.** Each account's data key is generated and used in the host and stored wrapped; the KMS only wraps and unwraps it. Moving clouds means unwrapping with the old KMS and wrapping with the new one, once per account.
+- **Sign-in is OpenID Connect.** The host checks Google's ID token against Google's published keys and issues its own sessions. No Firebase or Identity Platform, so there's nothing to migrate when changing clouds.
+- **The host reads its config from the environment** and never calls a cloud SDK outside the adapters. A lint rule keeps cloud SDK imports inside `packages/cloud-adapters` (or similar).
+- **Scale to zero is allowed.** Nothing relies on an instance staying up: routines are driven by `Ticker` calling a signed `/tick` endpoint, and the change feed reconnects with its cursor.
+- **Sandboxes are already separate.** Daytona doesn't depend on where the host runs.
+- **Terraform per cloud.** `infra/gcp` first. A second cloud is a sibling folder with the same outputs (database URL, bucket, key id, host URL).
+
+The extra cost is small because nothing cloud-specific is built yet: about 3 days in Stage 3 for the interfaces and the Docker setup, and dropping Identity Platform saves about a day in Stage 5. A second cloud later is about a week: its adapters, its Terraform and a run of the contract suite against it.
 
 ### Stage 1: Make the local server safe (about 1.5 weeks, now)
 
@@ -96,7 +122,7 @@ Stage 1 makes the shipped release safe. Stages 2–4 need no GCP access: they ru
 
 ### Stage 3: Signed in, end to end on one machine (about 3 weeks)
 
-- **The cloud host:** `apps/server` on Postgres, with a blob store that GCS can back and sign-in through the emulator. Every query is scoped by `accountId`, with row-level security as a backstop.
+- **The cloud host:** `apps/server` on Postgres, as one container, with the `BlobStore`, `KeyWrapper` and `Ticker` interfaces and their local adapters, and sign-in against a fake OpenID issuer. Every query is scoped by `accountId`, with row-level security as a backstop.
 - **Sandbox threads, the default:** the cloud host drives them, so they keep going with the laptop closed. The sandbox clones the project from its remote, using the account's git credential. Before a run, the desktop checks for unpushed or uncommitted changes and offers to push them.
 - **One sandbox per project:** every thread in a project shares its machine, and parallel threads work in their own cloud worktrees on it. The machine stops after 15 minutes idle (`autoStopInterval`, already set in `packages/sandbox/src/cloud/daytona.ts`) and wakes on the next command, keeping its disk.
 - **Unused for 5 days, deleted:** a machine nobody has used for 5 days is deleted, disk and all. Daytona does this on its own (auto-delete, set at create and counted from when the machine stopped), so it happens with no host running. The project forgets the machine id, and the next thread clones afresh (a minute or two). Pushed work is safe; anything only on the machine is lost, so the project's cloud settings say when its machine will be deleted, and a thread that would lose unpushed changes says so when it ends.
@@ -121,15 +147,15 @@ Stage 1 makes the shipped release safe. Stages 2–4 need no GCP access: they ru
   - A new size applies when the machine next starts. Daytona resizes a stopped machine's CPU and memory in place, and disk can only grow, so moving up is in place. Moving down replaces the machine: the project's pushed code is cloned again, and the settings say so before the change. A change to the account default that would shrink running projects' machines lists them first.
   - The project's settings show its machine's state and size, and when it will be deleted if unused.
 
-- **Sign-in with Google** (about 2 days, plus a day in Stage 5 for the real Identity Platform):
+- **Sign-in with Google** (about 2 days, plus half a day in Stage 5 for the real Google client):
   - Desktop: "Sign in" opens the system browser on our sign-in page, which returns to the app through a loopback address with PKCE, the way MCP sign-in already does (`packages/mcp/src/oauth.ts`). Google refuses sign-in inside embedded browsers, so it never happens in the app's window.
   - Web: the same page. Phone: the platform's native Google sign-in.
   - Signing in the first time creates the account, then runs the first-sign-in upload (Stage 4's copy) and switches the local server to the cloud. It's behind the `account` flag.
   - The cloud host exchanges Google's proof for its own session per device, kept encrypted on the device. Settings list the account's devices, and any of them can be signed out from another.
   - Git access is separate from sign-in. The desktop takes the user's GitHub CLI login (`gh auth token`) and keeps it in the account like any other key, replacing today's pasted `gitToken` in cloud settings. The cloud host passes it only to the git commands it runs itself, as a per-command header (as `packages/sandbox/src/cloud/cloud-sandbox.ts` does today), never into the agent's shell or the repo's config. A user without `gh` pastes a token in Settings, as today; a "Sign in to GitHub" button would need an OAuth app of our own, which n8n's org may have to approve. The phone and web never need `gh`: the login lives in the account and only the cloud host uses it, so a thread started from the phone clones and pushes with the login the desktop uploaded. The desktop re-reads `gh auth token` at launch and on sign-in and uploads it if it changed. If GitHub rejects it (revoked, or `gh auth logout`), sandbox threads stop at the clone or push with "GitHub login expired: open n8n Loop on your computer", on every device. An account that has never had a desktop signed in has no git login, so its sandbox threads can only use public repositories until a token is pasted in Settings. A GitHub App is not planned for now.
-- **Easy to leave Identity Platform:** records are keyed by our own account id, and a table maps a login (provider and its user id) to it. Our API accepts only our own session tokens, never Firebase's. Leaving means filling that table from the new provider and shipping a phone update; no data is rewritten and nobody is signed out.
+- **Our own accounts:** records are keyed by our own account id, and a table maps a login (provider and its user id, Google's `sub`) to it. The host verifies Google's ID token itself and our API accepts only our own session tokens. Adding a provider later (Apple, Microsoft) is a row type in that table, not a migration, and moving clouds doesn't touch it.
 - **The laptop signed in:**
-  - The local server uses a `remoteStorage` backend that reads and writes through the cloud API, never Cloud SQL directly.
+  - The local server uses a `remoteStorage` backend that reads and writes through the cloud API, never the cloud's database directly.
   - It keeps its in-memory copies current from the account's change feed (server-sent events), so a request makes no round trip unless something changed.
   - It runs the threads set to run on this computer, and holds their leases.
 - **What only exists on the laptop:** the built-in browser, the local terminal, MCP servers that run as a command, and subscription logins through a vendor CLI. Sandbox threads don't get them; the thread's tool list says so, and the run-on-this-computer choice is how to get them.
@@ -145,9 +171,9 @@ Stage 1 makes the shipped release safe. Stages 2–4 need no GCP access: they ru
 - Both use the same `copyStorage` and the same "Moving your data" screen as the first import. They're tested in both directions, including the merge.
 - A sign-in or sign-out whose copy fails leaves the user where they were, with the message and Try again. It never lands them half in each.
 
-### Stage 5: GCP, broker and gateway (about 2 weeks, needs access)
+### Stage 5: First cloud (GCP), broker and gateway (about 2 weeks, needs access)
 
-- **5a. GCP** (about 1 week): Cloud Run, Cloud SQL, GCS, KMS, Identity Platform and Secret Manager, in `europe-west1`, as Terraform in the repo. Set up a budget alert first.
+- **5a. GCP** (about 1 week): Cloud Run, Cloud SQL, GCS, Cloud KMS, Cloud Scheduler and Secret Manager, in `europe-west1`, as Terraform in `infra/gcp`, plus the GCP adapters. The same container and the contract suite run against it unchanged. Set up a budget alert first.
 - **5b. Broker and gateway** (about 1 week): host code never reads a raw key. It asks the broker for a model client, an MCP transport or a git credential, and model and remote MCP calls from laptop threads go through the cloud gateway. OAuth refresh happens only in the cloud host, one request at a time, so two refreshes can't sign the user out. MCP sign-in gets a hosted callback.
 
 ### Stage 6: Web, then phone
@@ -163,13 +189,15 @@ Stage 1 makes the shipped release safe. Stages 2–4 need no GCP access: they ru
 | 2     | async storage                                     | ~2.5–3 weeks        | nothing                             |
 | 3     | signed in, on one machine                         | ~3 weeks            | Docker, a Daytona org on Tier 2     |
 | 4     | sign-in upload, sign-out copy                     | ~4 days             | nothing                             |
-| 5     | GCP, broker, gateway                              | ~2 weeks            | GCP project with billing            |
+| 5     | first cloud (GCP), broker, gateway                | ~2 weeks            | GCP project with billing            |
+| later | another cloud (Azure, AWS)                        | ~1 week each        | an account there                    |
 | 6     | web, then phone                                   | 1 week + phone plan | Apple and Google accounts, a domain |
 
-Daytona's tier caps the total across running machines: Tier 1 is 10 vCPU and 10 GiB (two Medium machines), Tier 2 ($25 top-up) is 100 vCPU and 200 GiB (about 50 Medium machines running at once), so Tier 2 is needed for Stage 3 and Tier 3 or 4 before many users. That's about 9–10 weeks to a working cloud with web access, and phone work comes after that. Removing the files path goes first, since it leaves 2a fewer backends to make async; the rest of Stage 1 can run beside 2a. GCP access is needed by about week 7. Dropping the middle mode saves little time, since threads on this computer still need the change feed and leases, but it removes a mode to build, test and explain.
+Daytona's tier caps the total across running machines: Tier 1 is 10 vCPU and 10 GiB (two Medium machines), Tier 2 ($25 top-up) is 100 vCPU and 200 GiB (about 50 Medium machines running at once), so Tier 2 is needed for Stage 3 and Tier 3 or 4 before many users. That's about 9–10 weeks to a working cloud with web access, and phone work comes after that. Removing the files path goes first, since it leaves 2a fewer backends to make async; the rest of Stage 1 can run beside 2a. GCP access is needed by about week 7. The cloud-agnostic interfaces add about 3 days to Stage 3. Dropping the middle mode saves little time, since threads on this computer still need the change feed and leases, but it removes a mode to build, test and explain.
 
 ## Risks
 
+- **Drifting into one cloud.** A convenient managed service (a queue, a cron, an identity product) quietly ties the host to GCP. The lint rule on cloud SDK imports and running the contract suite on the Docker setup in CI catch it.
 - **One place holds every user's keys.** KMS encryption makes a database dump useless on its own. Only the host's service account can decrypt, and every decrypt is logged.
 - **Keys copied to devices.** The broker and gateway keep keys in the cloud. A lost phone or a prompt-injected agent can use a key through the app but can't take it away.
 - **Threads nobody is watching.** Threads started from the phone or by bot routines run with nobody at the laptop, so they get a conservative default approval policy.
