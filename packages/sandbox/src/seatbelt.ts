@@ -72,39 +72,58 @@ export function externalGitDirs(mountPath: string): string[] {
   }
 }
 
+export function resolveRealPath(p: string): string {
+  const abs = path.resolve(p);
+  let existing = abs;
+
+  while (!existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+
+  try {
+    return path.join(realpathSync(existing), path.relative(existing, abs));
+  } catch {
+    return abs;
+  }
+}
+
 function seatbeltProfile(
   mounts: readonly Mount[],
   network: NetworkMode,
 ): string {
-  const writable = [
+  const writable = new Set<string>([
     ...mounts.flatMap(m => [m.path, ...externalGitDirs(m.path)]),
     realpathSync(tmpdir()),
     '/private/tmp',
     '/private/var/folders',
-  ];
+  ]);
 
   const home = process.env.HOME;
 
-  // Package managers and build tools write to these caches. pnpm's standalone install keeps its
-  // store and the pnpm versions it switches to for a repo's `packageManager` in Library/pnpm, so
-  // without it every pnpm (and turbo-through-pnpm) command fails before it starts.
+  // Package managers and build tools write to these caches. Include them even when they don't exist yet on disk so a
+  // tool's first run can create its cache directory instead of failing inside Seatbelt.
   if (home) {
     const dirs = [
       '.cache',
       '.npm',
-      'Library/Caches',
-      '.cargo/registry',
+      '.pnpm-store',
       '.local/share/pnpm',
       'Library/pnpm',
+      'Library/Caches',
+      'Library/Application Support/turborepo',
       '.yarn',
       '.bun/install/cache',
-      'Library/Application Support/turborepo',
+      '.cargo',
+      '.rustup/tmp',
+      '.gradle/caches',
+      '.m2/repository',
+      'go/pkg/mod',
+      '.uv',
     ];
 
-    for (const dir of dirs) {
-      const p = path.join(home, dir);
-      if (existsSync(p)) writable.push(realpathSync(p));
-    }
+    for (const dir of dirs) writable.add(resolveRealPath(path.join(home, dir)));
   }
 
   const quote = (s: string) =>
@@ -114,7 +133,7 @@ function seatbeltProfile(
     '(version 1)',
     '(allow default)',
     '(deny file-write*)',
-    `(allow file-write* ${writable.map(p => `(subpath ${quote(p)})`).join(' ')})`,
+    `(allow file-write* ${[...writable].map(p => `(subpath ${quote(p)})`).join(' ')})`,
     '(allow file-write* (regex #"^/dev/"))',
     ...networkRules(network),
   ].join('\n');

@@ -79,6 +79,8 @@ interface StoredSettings {
   policy: ApprovalPolicy;
   /** Saved "always allow" and "always deny" answers to approvals, for every project. */
   rules?: PermissionRule[];
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt); on when absent. */
+  sandbox?: boolean;
   network?: NetworkAccess;
   credentials: StoredCredential[];
   models: ModelConfig[];
@@ -289,6 +291,10 @@ export class SettingsStore {
     this.save();
   }
 
+  get sandbox(): boolean {
+    return this.data.sandbox ?? true;
+  }
+
   get network(): NetworkAccess {
     return this.data.network ?? 'full';
   }
@@ -496,6 +502,7 @@ export class SettingsStore {
   update(u: SettingsUpdate): void {
     this.refresh();
     if (u.policy !== undefined) this.data.policy = u.policy;
+    if (u.sandbox !== undefined) this.data.sandbox = u.sandbox;
     if (u.network !== undefined) this.data.network = u.network;
     if (u.messageWhileRunning !== undefined)
       this.data.messageWhileRunning = u.messageWhileRunning;
@@ -989,6 +996,7 @@ export class SettingsStore {
     return {
       policy: this.data.policy,
       rules: this.rules,
+      sandbox: this.sandbox,
       network: this.network,
       credentials,
       models,

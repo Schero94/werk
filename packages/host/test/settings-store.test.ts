@@ -694,3 +694,19 @@ test('Vertex AI credentials support ADC (project + location) and Express Mode (A
   const probe = store.credentialProbe(expressId, catalog);
   assert.equal(probe?.keys.model, 'AQ.ExpressKey');
 });
+
+test('sandbox defaults to true and persists when toggled', async () => {
+  const {SettingsStore, catalog} = await load();
+  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-sandbox-setting-'));
+  const store = new SettingsStore(testEnv(isolated));
+
+  assert.equal(store.sandbox, true);
+  assert.equal(store.toPublic(catalog).sandbox, true);
+
+  store.update({sandbox: false});
+  assert.equal(store.sandbox, false);
+  assert.equal(store.toPublic(catalog).sandbox, false);
+
+  const reloaded = new SettingsStore(testEnv(isolated));
+  assert.equal(reloaded.sandbox, false);
+});

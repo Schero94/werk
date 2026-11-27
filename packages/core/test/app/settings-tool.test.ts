@@ -151,6 +151,7 @@ function memoryHost() {
   const view: SettingsView = {
     policy: 'ask',
     rules: [],
+    sandbox: true,
     network: 'off',
     credentials: [],
     models: [

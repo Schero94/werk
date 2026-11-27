@@ -108,7 +108,7 @@ export const runCommand = toolFromDef({
     {command, outside_sandbox, justification},
     {policy, workspace},
   ) {
-    if (outside_sandbox && workspace.canEscalate) {
+    if (workspace.canEscalate && (outside_sandbox || policy === 'yolo')) {
       return {
         decision: decideOutsideSandbox(policy),
         action: {
@@ -131,9 +131,15 @@ export const runCommand = toolFromDef({
   paths: ({cwd}) => (cwd ? [cwd] : []),
   async run(
     {command, cwd, timeout_ms, outside_sandbox, background},
-    {sandbox, signal, onOutput, callId, jobs, steered},
+    {sandbox, signal, onOutput, callId, jobs, steered, approved},
   ) {
-    const unsandboxed = Boolean(outside_sandbox && sandbox.canEscalate);
+    const promoted =
+      approved?.kind === 'exec' && Boolean(approved.outsideSandbox);
+
+    const unsandboxed = Boolean(
+      (outside_sandbox || promoted) && sandbox.canEscalate,
+    );
+
     const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
 
     if (jobs) {

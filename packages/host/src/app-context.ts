@@ -507,6 +507,7 @@ export class AppContext {
         // Scripts can't keep state; skills still load.
       }
 
+    const botRules = this.bots.ofProject(projectId)?.rules ?? [];
     const runtime = resolveRuntime(
       this.settings,
       this.store,
@@ -516,6 +517,7 @@ export class AppContext {
       threadId,
       this.cloud,
       writable,
+      botRules,
     );
 
     return {

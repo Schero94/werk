@@ -11,7 +11,7 @@ import {
   titleModelConfig,
   type UsageTags,
 } from '@n8n-loop/core';
-import {allowedFolders} from '@n8n-loop/protocol';
+import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
 import {CloudOffError, type CloudThreads} from './cloud/cloud';
@@ -38,6 +38,8 @@ export function resolveRuntime(
   cloud?: CloudThreads,
   /** Folders outside the project a local sandbox may write, e.g. where learned skills' scripts keep state. */
   writable: readonly string[] = [],
+  /** Additional permission rules for this project (e.g. a bot's own rules) whose allowed folders open in the sandbox. */
+  extraRules: readonly PermissionRule[] = [],
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -66,6 +68,7 @@ export function resolveRuntime(
       project,
       threadId,
       writable,
+      extraRules,
     );
 
   const thread = threadId ? store.thread(threadId) : undefined;
@@ -124,6 +127,7 @@ function localSandbox(
   project: StoredProject,
   threadId: string | null,
   writable: readonly string[] = [],
+  extraRules: readonly PermissionRule[] = [],
 ): Sandbox {
   const problem = project.sources.map(sourceProblem).find(Boolean);
   if (problem)
@@ -156,10 +160,15 @@ function localSandbox(
   const network =
     (threadId && store.thread(threadId)?.network) || settings.network;
 
-  const sandbox = sandboxes({mounts, allowNetwork: network});
+  const sandbox = sandboxes({
+    mounts,
+    allowNetwork: network,
+    isolation: settings.sandbox ? 'auto' : 'none',
+  });
+
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
   for (const dir of [
-    ...allowedFolders(settings.rules, project.id),
+    ...allowedFolders([...extraRules, ...settings.rules], project.id),
     ...writable,
   ])
     sandbox.allowFolder?.(dir);

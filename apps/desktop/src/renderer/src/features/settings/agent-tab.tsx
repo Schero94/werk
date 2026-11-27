@@ -190,6 +190,16 @@ export function AgentTab({
             />
           </SettingsRow>
           <SettingsRow
+            title="Sandbox commands"
+            description="Limit local shell commands to the workspace and temp folders with the OS sandbox. Full access threads always run unsandboxed."
+          >
+            <Switch
+              checked={settings.sandbox}
+              aria-label="Sandbox commands"
+              onCheckedChange={on => void onSave({sandbox: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
             title="Network for commands"
             description={NETWORK_ACCESS[settings.network].detail}
           >

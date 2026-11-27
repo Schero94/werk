@@ -50,6 +50,7 @@ const isAbsolutePath = (p: string) =>
 
 export const SettingsUpdate = z.strictObject({
   policy: ApprovalPolicy.optional(),
+  sandbox: z.boolean().optional(),
   network: NetworkAccess.optional(),
   defaultModelId: Id.optional(),
   /** null goes back to choosing automatically. */

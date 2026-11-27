@@ -197,8 +197,7 @@ export class LocalSandbox implements Sandbox {
   }
 
   allowFolder(dir: string): void {
-    const abs = path.resolve(dir);
-    this.allowed.add(existsSync(abs) ? realpathSync(abs) : abs);
+    this.allowed.add(resolveRealPath(dir));
   }
 
   private allowedMount(real: string): Mount | undefined {
@@ -327,7 +326,7 @@ export class LocalSandbox implements Sandbox {
         reject(err);
       });
 
-      child.on('close', code => {
+      child.on('close', (code, signal) => {
         clearTimeout(timer);
         opts.signal?.removeEventListener('abort', kill);
         const text = output.toString();
@@ -337,8 +336,8 @@ export class LocalSandbox implements Sandbox {
           timedOut,
           truncated: output.truncated,
           ...(sandboxed &&
-            code !== 0 &&
-            DENIED.test(text) && {sandboxDenied: true}),
+            !timedOut &&
+            isSandboxDenied(code, signal, text) && {sandboxDenied: true}),
         });
       });
     });
@@ -371,9 +370,45 @@ export class LocalSandbox implements Sandbox {
   }
 }
 
-/** How a write the seatbelt refused shows up in a command's output. */
+/** How a write or nested-sandbox restriction refused by Seatbelt shows up in a command's output. */
 const DENIED =
-  /operation not permitted|\bEPERM\b|read-only file system|\bEROFS\b|sandbox-exec|deny\(\d+\)/i;
+  /operation not permitted|\bEPERM\b|read-only file system|\bEROFS\b|sandbox-exec|sandbox_init|cannot apply sandbox|deny\(\d+\)|Bootstrap look up|kCGErrorFailure|mach_port|Seatbelt/i;
+
+/** Signals commonly raised when Chromium/Electron or another nested sandbox crashes inside macOS Seatbelt. */
+const NESTED_SANDBOX_SIGNALS = new Set<NodeJS.Signals>(['SIGTRAP', 'SIGABRT']);
+
+export function isSandboxDenied(
+  exitCode: number | null,
+  signal: NodeJS.Signals | null,
+  output: string,
+): boolean {
+  if (exitCode === 0) return false;
+  if (DENIED.test(output)) return true;
+
+  // Shell exits with 128 + signo (SIGTRAP=5 -> 133, SIGABRT=6 -> 134) when a child dies from that signal.
+  return (
+    (signal !== null && NESTED_SANDBOX_SIGNALS.has(signal)) ||
+    exitCode === 133 ||
+    exitCode === 134
+  );
+}
+
+function resolveRealPath(p: string): string {
+  const abs = path.resolve(p);
+  let existing = abs;
+
+  while (!existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) break;
+    existing = parent;
+  }
+
+  try {
+    return path.join(realpathSync(existing), path.relative(existing, abs));
+  } catch {
+    return abs;
+  }
+}
 
 const inside = (dir: string, p: string) =>
   p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);

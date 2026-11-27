@@ -203,17 +203,38 @@ export class ApprovalFlow {
       : own;
 
     // Saved rules come last: a deny rule refuses what the policy allows, an allow rule skips a question it would ask.
+    const rules = opts.permissions?.rules() ?? [];
     const ruled =
-      gated && opts.permissions
-        ? checkRules(opts.permissions.rules(), gated.action)
-        : null;
+      gated && rules.length ? checkRules(rules, gated.action) : null;
+
+    // A saved "outside the sandbox" allow rule for this command skips the doomed sandboxed first run too, as long as
+    // the policy itself isn't read-only and no deny rule blocks it.
+    const autoEscalated =
+      gated &&
+      opts.policy !== 'read-only' &&
+      opts.sandbox.canEscalate &&
+      gated.action.kind === 'exec' &&
+      !gated.action.outsideSandbox &&
+      ruled !== 'deny' &&
+      rules.length > 0 &&
+      checkRules(rules, {...gated.action, outsideSandbox: true}) === 'allow';
+
+    const resolvedAction = autoEscalated
+      ? {...gated.action, outsideSandbox: true}
+      : gated?.action;
 
     const gate: Gate | null =
       gated && ruled === 'deny'
         ? {...gated, decision: 'deny'}
-        : gated && ruled === 'allow' && gated.decision === 'ask'
-          ? {...gated, decision: 'allow'}
-          : gated;
+        : gated && autoEscalated
+          ? {
+              ...gated,
+              action: resolvedAction!,
+              decision: gated.decision === 'ask' ? 'allow' : gated.decision,
+            }
+          : gated && ruled === 'allow' && gated.decision === 'ask'
+            ? {...gated, decision: 'allow'}
+            : gated;
 
     if (gate?.decision === 'deny') {
       const byRule = ruled === 'deny';

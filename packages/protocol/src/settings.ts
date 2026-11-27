@@ -184,6 +184,8 @@ export const SettingsView = z.object({
   policy: ApprovalPolicy,
   /** Saved allow and deny rules, for every project. */
   rules: z.array(PermissionRule),
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt). Off gives commands the user's full permissions. */
+  sandbox: z.boolean(),
   network: NetworkAccess,
   credentials: z.array(CredentialSummary),
   models: z.array(ModelSummary),

@@ -6,10 +6,11 @@ import type {
   Sandbox,
 } from './types.ts';
 
-/** What a host asks for when a thread needs somewhere to run: its folders and how much network it gets. */
+/** What a host asks for when a thread needs somewhere to run: its folders, network and optional isolation override. */
 export interface SandboxRequest {
   mounts: readonly Mount[];
   allowNetwork: LocalSandboxOptions['allowNetwork'];
+  isolation?: IsolationMode;
 }
 
 /**
@@ -20,12 +21,13 @@ export type SandboxFactory = (req: SandboxRequest) => Sandbox;
 
 /** Sandboxes on this machine. `auto` uses seatbelt when it's available; `none` runs commands unisolated. */
 export function localSandboxes(
-  isolation: IsolationMode = 'auto',
+  defaultIsolation: IsolationMode = 'auto',
 ): SandboxFactory {
-  return ({mounts, allowNetwork}) =>
+  return ({mounts, allowNetwork, isolation}) =>
     new LocalSandbox({
       mounts: mounts.map(m => ({name: m.name, path: m.path})),
       allowNetwork,
-      isolation,
+      isolation:
+        defaultIsolation === 'none' ? 'none' : (isolation ?? defaultIsolation),
     });
 }
