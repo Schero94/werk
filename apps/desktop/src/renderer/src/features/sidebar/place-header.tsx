@@ -177,7 +177,7 @@ export function PlaceHeader({
     <span
       className={cn(
         'flex h-5 w-4 shrink-0 items-center justify-center',
-        active ? 'text-ink' : fold ? 'text-muted-soft' : 'text-muted-ink',
+        fold ? 'text-muted-soft' : active ? 'text-ink' : 'text-muted-ink',
       )}
       title={tooltip}
     >
@@ -207,10 +207,7 @@ export function PlaceHeader({
           'flex h-full min-w-0 flex-1 gap-1.5 px-2',
           // Heading its threads, the place sits back as a quiet monospace section divider so the thread titles lead.
           fold
-            ? cn(
-                'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] hover:text-ink',
-                active ? 'text-ink' : 'text-muted-soft',
-              )
+            ? 'font-mono text-[11.5px] leading-4 font-medium tracking-[0.01em] text-muted-soft hover:text-ink'
             : 'type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
