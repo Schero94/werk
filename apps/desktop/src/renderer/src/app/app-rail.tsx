@@ -117,7 +117,8 @@ export function AppRail({
       </span>
       <div className="flex flex-col items-center gap-1">
         <RailButton
-          label={projectsNeed ? `Projects · ${projectsNeed.text}` : 'Projects'}
+          label="Projects"
+          status={projectsNeed?.text}
           active={view.kind === 'home'}
           onClick={onHome}
           dot={projectsNeed?.dot ?? null}
@@ -125,7 +126,8 @@ export function AppRail({
           <FoldersIcon size={17} />
         </RailButton>
         <RailButton
-          label={botsNeed ? `Bots · ${botsNeed.text}` : 'Bots'}
+          label="Bots"
+          status={botsNeed?.text}
           active={
             showingBots && (!bots || (view.botId === null && !view.creating))
           }
@@ -150,7 +152,8 @@ export function AppRail({
               <div key={b.id} className="relative">
                 {active && <ActiveBar />}
                 <RailButton
-                  label={need ? `${b.name} · ${need.text}` : b.name}
+                  label={b.name}
+                  status={need?.text}
                   active={active}
                   onClick={() => onBot(b.id)}
                   dot={need?.dot ?? null}
@@ -204,7 +207,8 @@ export function AppRail({
                 >
                   {active && <ActiveBar />}
                   <RailButton
-                    label={need ? `${p.name} · ${need.text}` : p.name}
+                    label={p.name}
+                    status={need?.text}
                     active={active}
                     onClick={() => onProject(id)}
                     dot={need?.dot ?? null}
@@ -226,10 +230,11 @@ export function AppRail({
       )}
       <div className="flex flex-col items-center gap-1 pt-2">
         <RailButton
-          label={
+          label="Memory"
+          status={
             memorySuggestions
-              ? `Memory · ${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
-              : 'Memory'
+              ? `${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
+              : undefined
           }
           active={view.kind === 'memory'}
           onClick={onMemory}
@@ -266,6 +271,7 @@ function ActiveBar() {
 function RailButton({
   active,
   label,
+  status,
   shortcut,
   dot,
   children,
@@ -274,18 +280,22 @@ function RailButton({
 }: Omit<ComponentProps<'button'>, 'children'> & {
   active: boolean;
   label: string;
+  /** Optional secondary status line shown under the label in the tooltip. */
+  status?: string;
   shortcut?: string;
   /** One of NEED_DOT's classes, drawn in the top right corner. */
   dot?: string | null;
   children: ReactNode;
 }) {
+  const ariaLabel = status ? `${label} · ${status}` : label;
+
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <button
             type="button"
-            aria-label={label}
+            aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
             className={cn(
               'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
@@ -304,9 +314,25 @@ function RailButton({
           </span>
         )}
       </TooltipTrigger>
-      <TooltipContent side="right" sideOffset={8}>
-        {label}
-        {shortcut && <span className="opacity-60">{shortcut}</span>}
+      <TooltipContent
+        side="right"
+        sideOffset={8}
+        className="flex-col items-start gap-0.5 text-left"
+      >
+        <div className="flex items-center gap-2">
+          <span>{label}</span>
+          {shortcut && (
+            <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
+              {shortcut}
+            </kbd>
+          )}
+        </div>
+        {status && (
+          <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
+            {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
+            <span>{status}</span>
+          </div>
+        )}
       </TooltipContent>
     </Tooltip>
   );
