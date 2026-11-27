@@ -24,13 +24,18 @@ export interface BudgetSource {
  */
 export class ContextBudget {
   /** The last model call's context size, in tokens. */
-  contextTokens = 0;
-  /** How many messages `contextTokens` covers; what came after is estimated. */
-  measuredAt = 0;
+  private _contextTokens = 0;
+  /** How many messages `_contextTokens` covers; what came after is estimated. */
+  private measuredAt = 0;
   /** Characters of the tool definitions the model is sent. */
   toolChars = 0;
 
   constructor(private readonly source: BudgetSource) {}
+
+  /** The last model call's context size, in tokens; 0 when unmeasured. */
+  get contextTokens(): number {
+    return this._contextTokens;
+  }
 
   /**
    * By how many tokens the next request would go over the context window, estimated: the last call's measured size
@@ -47,9 +52,9 @@ export class ContextBudget {
   /** The next request's size in tokens, estimated as `overLimit` describes. */
   nextRequestTokens(): number {
     const {messages} = this.source;
-    if (this.contextTokens > 0)
+    if (this._contextTokens > 0)
       return (
-        this.contextTokens +
+        this._contextTokens +
         estimateTokens(textLength(messages.slice(this.measuredAt)))
       );
     const view = modelView(messages);
@@ -85,9 +90,22 @@ export class ContextBudget {
     );
   }
 
+  /** Records a measured context size covering the first `at` messages. */
+  measure(tokens: number, at: number): void {
+    if (tokens <= 0) {
+      this.unmeasure();
+
+      return;
+    }
+
+    this._contextTokens = tokens;
+    this.measuredAt = at;
+  }
+
   /** The request is smaller now; until the next call measures it, it's estimated whole. */
   unmeasure(): void {
-    this.contextTokens = 0;
+    this._contextTokens = 0;
+    this.measuredAt = 0;
   }
 
   contextFullMessage(over: number): string {
