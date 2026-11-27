@@ -64,11 +64,32 @@ const REPORTER = `(() => {
     if (e.key === "Escape") setTimeout(() => e.defaultPrevented || post({ type: "escape" }));
     // Cmd+S (Ctrl+S elsewhere) saves the page, as it would in a browser.
     const mac = /Mac/.test(navigator.platform);
-    if (e.code === "KeyS" && (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
+    const mod = (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey;
+    if (mod && e.code === "KeyS" && !e.shiftKey) {
       e.preventDefault();
       post({ type: "save" });
+    } else if (mod && (e.key === "=" || e.key === "+")) {
+      e.preventDefault();
+      post({ type: "zoom", dir: "in" });
+    } else if (mod && (e.key === "-" || e.key === "_")) {
+      e.preventDefault();
+      post({ type: "zoom", dir: "out" });
+    } else if (mod && e.key === "0") {
+      e.preventDefault();
+      post({ type: "zoom", dir: "reset" });
     }
   }, true);
+  // Pinch-to-zoom (trackpad pinch fires ctrl+wheel) steps the preview zoom instead of browser-zooming the frame.
+  let pinch = 0;
+  addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    pinch += e.deltaY;
+    if (Math.abs(pinch) >= 24) {
+      post({ type: "zoom", dir: pinch < 0 ? "in" : "out" });
+      pinch = 0;
+    }
+  }, { passive: false });
   // A right-click the page doesn't handle itself opens the app's menu for it, where it was clicked.
   addEventListener("contextmenu", (e) => {
     setTimeout(() => e.defaultPrevented || post({ type: "contextmenu", x: e.clientX, y: e.clientY }));

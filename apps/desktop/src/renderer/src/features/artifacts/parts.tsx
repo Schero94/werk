@@ -79,11 +79,13 @@ const iconButtonClass =
 export function IconButton({
   label,
   onClick,
+  disabled,
   className,
   children,
 }: {
   label: string;
   onClick: () => void;
+  disabled?: boolean;
   className?: string;
   children: ReactNode;
 }) {
@@ -94,7 +96,13 @@ export function IconButton({
           <button
             type="button"
             aria-label={label}
-            className={cn(iconButtonClass, className)}
+            disabled={disabled}
+            className={cn(
+              iconButtonClass,
+              disabled &&
+                'cursor-default opacity-35 hover:bg-transparent hover:text-muted-ink',
+              className,
+            )}
             onClick={onClick}
           />
         }

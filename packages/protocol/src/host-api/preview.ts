@@ -201,6 +201,8 @@ export type PreviewMessage =
   | {source: 'rokura-preview'; type: 'escape'}
   /** Cmd+S (Ctrl+S elsewhere) pressed in the page: save it. */
   | {source: 'rokura-preview'; type: 'save'}
+  /** Cmd/Ctrl +, -, 0 or pinch-to-zoom inside the page. */
+  | {source: 'rokura-preview'; type: 'zoom'; dir: 'in' | 'out' | 'reset'}
   /** A right-click the page didn't handle, at a point in the page's own viewport. */
   | {source: 'rokura-preview'; type: 'contextmenu'; x: number; y: number}
   /** The page asks the app to show a project file, as "path" or "path:line". */

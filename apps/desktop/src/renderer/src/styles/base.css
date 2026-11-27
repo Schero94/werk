@@ -102,6 +102,10 @@ h3 {
   height: 10px;
 }
 
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Hidden until the element scrolls (data-scrolling, set in lib/scrollbars.ts), like macOS overlay scrollbars.
    Hovering the thumb still reveals it so it can be grabbed. */
 ::-webkit-scrollbar-thumb {

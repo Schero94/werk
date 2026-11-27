@@ -14,9 +14,16 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
+  FrameIcon,
+  Maximize2Icon,
+  MinusIcon,
+  MonitorIcon,
+  PlusIcon,
+  SmartphoneIcon,
   SparklesIcon,
   SplitIcon,
   SquareIcon,
+  TabletIcon,
   XIcon,
 } from 'lucide-react';
 import {
@@ -34,6 +41,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {
   Select,
   SelectContent,
@@ -212,13 +220,297 @@ function ErrorNotice({
   return null;
 }
 
-/** A live page laid out at its own size and scaled down to fit its box, with any error it reports. */
+const ZOOM_STEPS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 2] as const;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2;
+const MIN_VIEWPORT_WIDTH = 320;
+const MIN_VIEWPORT_HEIGHT = 240;
+
+type ViewportSizing =
+  | {kind: 'auto'}
+  | {kind: 'fill'}
+  | {kind: 'preset'; id: PresetId; width: number; height: number}
+  | {kind: 'custom'; width: number; height: number};
+
+type PresetId = 'desktop' | 'tablet' | 'mobile';
+
+const VIEWPORT_STORAGE_KEY = 'rokura.artifactViewport';
+const MAX_STORED_THREADS = 100;
+
+function isViewportSizing(v: unknown): v is ViewportSizing {
+  if (typeof v !== 'object' || v === null) return false;
+  const x = v as Record<string, unknown>;
+  if (x.kind === 'auto' || x.kind === 'fill') return true;
+
+  if (x.kind === 'preset') {
+    return (
+      (x.id === 'desktop' || x.id === 'tablet' || x.id === 'mobile') &&
+      typeof x.width === 'number' &&
+      typeof x.height === 'number'
+    );
+  }
+
+  if (x.kind === 'custom') {
+    return typeof x.width === 'number' && typeof x.height === 'number';
+  }
+
+  return false;
+}
+
+function readViewportMap(): Map<string, ViewportSizing> {
+  try {
+    const raw = localStorage.getItem(VIEWPORT_STORAGE_KEY);
+    if (raw === null) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) return new Map();
+
+    return new Map(
+      Object.entries(parsed).flatMap(([k, v]) =>
+        isViewportSizing(v) ? [[k, v] as const] : [],
+      ),
+    );
+  } catch {
+    return new Map();
+  }
+}
+
+function readThreadViewport(threadId: string | null): ViewportSizing {
+  if (!threadId) return {kind: 'auto'};
+
+  return readViewportMap().get(threadId) ?? {kind: 'auto'};
+}
+
+function writeThreadViewport(threadId: string | null, next: ViewportSizing) {
+  if (!threadId) return;
+
+  try {
+    const map = readViewportMap();
+    map.delete(threadId);
+    if (next.kind !== 'auto') map.set(threadId, next);
+    const kept = [...map].slice(-MAX_STORED_THREADS);
+
+    if (kept.length === 0) localStorage.removeItem(VIEWPORT_STORAGE_KEY);
+    else {
+      localStorage.setItem(
+        VIEWPORT_STORAGE_KEY,
+        JSON.stringify(Object.fromEntries(kept)),
+      );
+    }
+  } catch {
+    // Ignore storage errors (e.g. private mode or quota).
+  }
+}
+
+const VIEWPORT_PRESETS: {
+  id: PresetId;
+  label: string;
+  width: number;
+  height: number;
+  icon: ReactNode;
+}[] = [
+  {
+    id: 'desktop',
+    label: 'Desktop',
+    width: DESKTOP_WIDTH,
+    height: DESKTOP_HEIGHT,
+    icon: <MonitorIcon size={13} />,
+  },
+  {
+    id: 'tablet',
+    label: 'Tablet',
+    width: 768,
+    height: 1024,
+    icon: <TabletIcon size={13} />,
+  },
+  {
+    id: 'mobile',
+    label: 'Mobile',
+    width: 390,
+    height: 844,
+    icon: <SmartphoneIcon size={13} />,
+  },
+];
+
+function nextZoom(current: number, dir: 1 | -1): number {
+  const eps = 0.005;
+
+  if (dir > 0) return ZOOM_STEPS.find(z => z > current + eps) ?? MAX_ZOOM;
+
+  for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+    const z = ZOOM_STEPS[i];
+    if (z !== undefined && z < current - eps) return z;
+  }
+
+  return MIN_ZOOM;
+}
+
+const DEFAULT_FILL_RATIO = 0.88;
+
+function resolveViewport(
+  viewport: ViewportSizing,
+  page: PreviewPage,
+  box: {w: number; h: number},
+): {width: number; height: number; fills: boolean} {
+  if (viewport.kind === 'fill') {
+    return {
+      width: Math.max(MIN_VIEWPORT_WIDTH, box.w),
+      height: Math.max(MIN_VIEWPORT_HEIGHT, box.h),
+      fills: true,
+    };
+  }
+
+  if (viewport.kind === 'preset' || viewport.kind === 'custom') {
+    return {width: viewport.width, height: viewport.height, fills: false};
+  }
+
+  // Pages with an explicit width (e.g. a sidebar prototype) keep that width; others open slightly inset so there's
+  // breathing room around the frame and space to drag larger or smaller.
+  if (page.width) {
+    return {
+      width: page.width,
+      height: Math.max(
+        MIN_VIEWPORT_HEIGHT,
+        Math.round(box.h * DEFAULT_FILL_RATIO),
+      ),
+      fills: false,
+    };
+  }
+
+  return {
+    width: Math.max(MIN_VIEWPORT_WIDTH, Math.round(box.w * DEFAULT_FILL_RATIO)),
+    height: Math.max(
+      MIN_VIEWPORT_HEIGHT,
+      Math.round(box.h * DEFAULT_FILL_RATIO),
+    ),
+    fills: false,
+  };
+}
+
+function clampViewport(
+  w: number,
+  h: number,
+  maxW: number,
+  maxH: number,
+): {width: number; height: number} {
+  return {
+    width: Math.round(Math.max(MIN_VIEWPORT_WIDTH, Math.min(maxW, w))),
+    height: Math.round(Math.max(MIN_VIEWPORT_HEIGHT, Math.min(maxH, h))),
+  };
+}
+
+const RESIZE_EDGES: {
+  dx: -1 | 0 | 1;
+  dy: -1 | 0 | 1;
+  label: string;
+  className: string;
+  grip?: 'vertical' | 'horizontal';
+}[] = [
+  {
+    dx: -1,
+    dy: 0,
+    label: 'Resize preview width',
+    className:
+      'group/edge inset-y-3 -left-2 z-10 w-3 cursor-ew-resize items-center justify-center',
+    grip: 'vertical',
+  },
+  {
+    dx: 1,
+    dy: 0,
+    label: 'Resize preview width',
+    className:
+      'group/edge inset-y-3 -right-2 z-10 w-3 cursor-ew-resize items-center justify-center',
+    grip: 'vertical',
+  },
+  {
+    dx: 0,
+    dy: -1,
+    label: 'Resize preview height',
+    className:
+      'group/edge inset-x-3 -top-2 z-10 h-3 cursor-ns-resize items-center justify-center',
+    grip: 'horizontal',
+  },
+  {
+    dx: 0,
+    dy: 1,
+    label: 'Resize preview height',
+    className:
+      'group/edge inset-x-3 -bottom-2 z-10 h-3 cursor-ns-resize items-center justify-center',
+    grip: 'horizontal',
+  },
+  {
+    dx: -1,
+    dy: -1,
+    label: 'Resize preview corner',
+    className: '-top-2 -left-2 z-20 size-4 cursor-nwse-resize',
+  },
+  {
+    dx: 1,
+    dy: -1,
+    label: 'Resize preview corner',
+    className: '-top-2 -right-2 z-20 size-4 cursor-nesw-resize',
+  },
+  {
+    dx: -1,
+    dy: 1,
+    label: 'Resize preview corner',
+    className: '-bottom-2 -left-2 z-20 size-4 cursor-nesw-resize',
+  },
+  {
+    dx: 1,
+    dy: 1,
+    label: 'Resize preview corner',
+    className: '-right-2 -bottom-2 z-20 size-4 cursor-nwse-resize',
+  },
+];
+
+function ResizeHandles({
+  onStart,
+  onReset,
+}: {
+  onStart: (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => (e: React.PointerEvent) => void;
+  onReset: () => void;
+}) {
+  return (
+    <>
+      {RESIZE_EDGES.map(edge => (
+        <div
+          key={`${edge.dx},${edge.dy}`}
+          aria-label={edge.label}
+          onPointerDown={onStart(edge.dx, edge.dy)}
+          onDoubleClick={onReset}
+          className={cn('absolute flex touch-none', edge.className)}
+        >
+          {edge.grip && (
+            <div
+              className={cn(
+                'rounded-full bg-ink/15 transition-all group-hover/edge:bg-ink/45',
+                edge.grip === 'vertical'
+                  ? 'h-9 w-[3px] group-hover/edge:h-14'
+                  : 'h-[3px] w-9 group-hover/edge:w-14',
+              )}
+            />
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/**
+ * A live page laid out at its viewport size (default desktop/page width, fill, or user-dragged) and scaled to fit or
+ * to the user's zoom, with drag handles on its edges and corners to resize the viewport.
+ */
 function FitFrame({
   src,
   page,
   kit,
   of,
   interactive = true,
+  zoom = null,
+  viewport = {kind: 'auto'},
+  onViewport,
+  onZoom,
+  onFitScale,
 }: {
   src: string;
   page: PreviewPage;
@@ -227,6 +519,12 @@ function FitFrame({
   /** Which artifact this is, for Fix it; absent shows the error without it. */
   of?: FrameOf;
   interactive?: boolean;
+  /** Explicit scale multiplier, or null to fit inside the available box (never scaling above 100%). */
+  zoom?: number | null;
+  viewport?: ViewportSizing;
+  onViewport?: (next: ViewportSizing) => void;
+  onZoom?: (next: number | null) => void;
+  onFitScale?: (scale: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -235,6 +533,8 @@ function FitFrame({
   const [size, setSize] = useState({w: 0, h: 0});
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [dragging, setDragging] = useState(false);
+
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -259,45 +559,132 @@ function FitFrame({
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  const width = page.width ?? DESKTOP_WIDTH;
-  // A fixed-width page keeps the box's height; any other is a desktop window.
-  const height = page.width ? Math.max(DESKTOP_HEIGHT, size.h) : DESKTOP_HEIGHT;
-  const scale = Math.min(1, size.w / width, size.h / height) || 0;
+  const {width, height} = resolveViewport(viewport, page, size);
+  const fitScale =
+    size.w > 0 && size.h > 0 ? Math.min(1, size.w / width, size.h / height) : 0;
+
+  const scale = fitScale > 0 ? (zoom ?? fitScale) : 0;
+
+  useEffect(() => {
+    if (fitScale > 0) onFitScale?.(fitScale);
+  }, [fitScale, onFitScale]);
+
+  const scaledW = width * scale;
+  const scaledH = height * scale;
+  const overflows = scaledW > size.w + 0.5 || scaledH > size.h + 0.5;
+
+  const startResize =
+    (dxSign: -1 | 0 | 1, dySign: -1 | 0 | 1) => (e: React.PointerEvent) => {
+      if (!onViewport || scale <= 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const target = e.currentTarget as HTMLElement;
+      target.setPointerCapture(e.pointerId);
+      // Lock the scale for the drag so pulling an edge wider than the tab grows the card instead of auto-shrinking it.
+      const dragScale = scale;
+      if (zoom === null) onZoom?.(dragScale);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startW = width;
+      const startH = height;
+      // When the card is centered, dragging one edge changes both sides equally so the pointer stays on the edge.
+      const factor = overflows ? 1 : 2;
+      // Keep drag-resizing inside the visible tab so pulling an edge can't push the preview off-screen.
+      const maxW = Math.max(MIN_VIEWPORT_WIDTH, Math.floor(size.w / dragScale));
+      const maxH = Math.max(
+        MIN_VIEWPORT_HEIGHT,
+        Math.floor(size.h / dragScale),
+      );
+
+      setDragging(true);
+
+      const onMove = (ev: PointerEvent) => {
+        const nextW = dxSign
+          ? startW + ((ev.clientX - startX) * dxSign * factor) / dragScale
+          : startW;
+
+        const nextH = dySign
+          ? startH + ((ev.clientY - startY) * dySign * factor) / dragScale
+          : startH;
+
+        onViewport({
+          kind: 'custom',
+          ...clampViewport(nextW, nextH, maxW, maxH),
+        });
+      };
+
+      const onEnd = () => {
+        setDragging(false);
+        target.removeEventListener('pointermove', onMove);
+        target.removeEventListener('pointerup', onEnd);
+        target.removeEventListener('pointercancel', onEnd);
+      };
+
+      target.addEventListener('pointermove', onMove);
+      target.addEventListener('pointerup', onEnd);
+      target.addEventListener('pointercancel', onEnd);
+    };
+
+  const canResize = interactive && Boolean(onViewport);
 
   return (
-    <div ref={box} className="relative size-full overflow-hidden">
+    <div
+      ref={box}
+      className={cn(
+        'relative size-full',
+        overflows ? 'overflow-auto' : 'overflow-visible',
+      )}
+    >
       {scale > 0 && (
         <div
-          className={cn(
-            'absolute overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
-            kit ? 'bg-surface' : 'bg-white',
-          )}
+          className="relative flex min-h-full min-w-full items-center justify-center"
           style={{
-            width: width * scale,
-            height: height * scale,
-            left: (size.w - width * scale) / 2,
-            top: (size.h - height * scale) / 2,
+            width: Math.max(size.w, scaledW),
+            height: Math.max(size.h, scaledH),
           }}
         >
-          <iframe
-            // Remount on a mode switch: a src that differs only in its #mode hash doesn't reload the page, and its
-            // diagrams bake their colours in when drawn.
-            key={kit ? mode : undefined}
-            ref={frame}
-            title={page.label}
-            src={kit ? pageFrameUrl(src, {mode}) : src}
-            // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
-            sandbox="allow-scripts allow-forms"
-            className="block border-0"
-            style={{
-              width,
-              height,
-              transform: `scale(${scale})`,
-              transformOrigin: '0 0',
-              pointerEvents: interactive ? 'auto' : 'none',
-              ...(kit && {colorScheme: mode}),
-            }}
-          />
+          <div
+            className="relative shrink-0"
+            style={{width: scaledW, height: scaledH}}
+          >
+            <div className="size-full overflow-hidden rounded-[10px] bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft">
+              <iframe
+                // Remount on a mode switch: a src that differs only in its #mode hash doesn't reload the page, and its
+                // diagrams bake their colours in when drawn.
+                key={kit ? mode : undefined}
+                ref={frame}
+                title={page.label}
+                src={kit ? pageFrameUrl(src, {mode}) : src}
+                // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
+                sandbox="allow-scripts allow-forms"
+                className="block border-0"
+                style={{
+                  width,
+                  height,
+                  transform: `scale(${scale})`,
+                  transformOrigin: '0 0',
+                  pointerEvents: interactive && !dragging ? 'auto' : 'none',
+                  colorScheme: mode,
+                }}
+              />
+            </div>
+
+            {canResize && (
+              <ResizeHandles
+                onStart={startResize}
+                onReset={() => {
+                  onViewport?.({kind: 'auto'});
+                  onZoom?.(null);
+                }}
+              />
+            )}
+
+            {dragging && (
+              <div className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-hairline bg-surface/95 px-2.5 py-0.5 type-caption font-medium text-ink tabular-nums shadow-(--shadow-md)">
+                {Math.round(width)} × {Math.round(height)}
+              </div>
+            )}
+          </div>
         </div>
       )}
       {error && !dismissed && (
@@ -322,9 +709,15 @@ const MODES: {value: Mode; label: string; icon: ReactNode}[] = [
 function SliderCompare({
   shown,
   base,
+  zoom,
+  viewport,
+  onFitScale,
 }: {
   shown: {src: string; page: PreviewPage; kit?: boolean};
   base: {src: string; page: PreviewPage; kit?: boolean};
+  zoom?: number | null;
+  viewport?: ViewportSizing;
+  onFitScale?: (scale: number) => void;
 }) {
   const [pos, setPos] = useState(50);
   const area = useRef<HTMLDivElement>(null);
@@ -343,13 +736,24 @@ function SliderCompare({
   return (
     <div ref={area} className="relative size-full select-none">
       <div className="absolute inset-0">
-        <FitFrame {...shown} interactive={false} />
+        <FitFrame
+          {...shown}
+          interactive={false}
+          zoom={zoom}
+          viewport={viewport}
+          onFitScale={onFitScale}
+        />
       </div>
       <div
         className="absolute inset-0"
         style={{clipPath: `inset(0 ${100 - pos}% 0 0)`}}
       >
-        <FitFrame {...base} interactive={false} />
+        <FitFrame
+          {...base}
+          interactive={false}
+          zoom={zoom}
+          viewport={viewport}
+        />
       </div>
       <div className={cn(tag, 'left-2')}>{base.page.label}</div>
       <div className={cn(tag, 'right-2')}>{shown.page.label}</div>
@@ -606,6 +1010,177 @@ export function ArtifactView(props: ArtifactViewProps) {
   );
 }
 
+function viewportLabel(viewport: ViewportSizing, page: PreviewPage): string {
+  if (viewport.kind === 'fill') return 'Fill';
+
+  if (viewport.kind === 'preset') {
+    return VIEWPORT_PRESETS.find(p => p.id === viewport.id)?.label ?? 'Custom';
+  }
+
+  if (viewport.kind === 'custom') return `${viewport.width}×${viewport.height}`;
+
+  return page.width ? `${page.width}px` : 'Fit';
+}
+
+function ViewportMenu({
+  viewport,
+  page,
+  zoom,
+  effectiveZoom,
+  onViewport,
+  onZoom,
+  onZoomStep,
+}: {
+  viewport: ViewportSizing;
+  page: PreviewPage;
+  zoom: number | null;
+  effectiveZoom: number;
+  onViewport: (next: ViewportSizing) => void;
+  onZoom: (next: number | null) => void;
+  onZoomStep: (dir: 1 | -1) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const zoomPercent = Math.round(effectiveZoom * 100);
+  const canZoomOut = effectiveZoom > MIN_ZOOM + 0.005;
+  const canZoomIn = effectiveZoom < MAX_ZOOM - 0.005;
+  const isAuto = viewport.kind === 'auto';
+  const isFill = viewport.kind === 'fill';
+
+  const label = viewportLabel(viewport, page);
+  const showZoom = zoom !== null || Math.abs(effectiveZoom - 1) > 0.005;
+  const hasCustom = !isAuto || zoom !== null;
+
+  const choose = (next: ViewportSizing) => {
+    onViewport(next);
+    onZoom(null);
+    setOpen(false);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        aria-label="Preview size and zoom"
+        className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-hairline-soft bg-surface px-2.5 type-caption text-ink tabular-nums transition-colors hover:bg-floor-hover"
+      >
+        <span>{label}</span>
+        {showZoom && (
+          <>
+            <span className="text-muted-soft">·</span>
+            <span className="text-muted-ink">{zoomPercent}%</span>
+          </>
+        )}
+        <ChevronDownIcon size={12} className="text-muted-ink" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-56 gap-1 p-1.5">
+        <div className="flex flex-col">
+          <button
+            type="button"
+            onClick={() => choose({kind: 'auto'})}
+            className="flex h-7 cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small text-ink transition-colors hover:bg-floor-hover"
+          >
+            <FrameIcon size={13} className="shrink-0 text-muted-ink" />
+            <span className="flex-1 text-left">Fit</span>
+            {page.width && (
+              <span className="type-caption text-muted-soft tabular-nums">
+                {page.width}px
+              </span>
+            )}
+            {isAuto && <CheckIcon size={13} className="shrink-0 text-ink" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => choose({kind: 'fill'})}
+            className="flex h-7 cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small text-ink transition-colors hover:bg-floor-hover"
+          >
+            <Maximize2Icon size={13} className="shrink-0 text-muted-ink" />
+            <span className="flex-1 text-left">Fill window</span>
+            {isFill && <CheckIcon size={13} className="shrink-0 text-ink" />}
+          </button>
+          {VIEWPORT_PRESETS.map(preset => {
+            const active =
+              viewport.kind === 'preset' && viewport.id === preset.id;
+
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() =>
+                  choose({
+                    kind: 'preset',
+                    id: preset.id,
+                    width: preset.width,
+                    height: preset.height,
+                  })
+                }
+                className="flex h-7 cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 type-small text-ink transition-colors hover:bg-floor-hover"
+              >
+                <span className="shrink-0 text-muted-ink">{preset.icon}</span>
+                <span className="flex-1 text-left">{preset.label}</span>
+                <span className="type-caption text-muted-soft tabular-nums">
+                  {preset.width}×{preset.height}
+                </span>
+                {active && (
+                  <CheckIcon size={13} className="shrink-0 text-ink" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="my-0.5 h-px bg-hairline-soft" />
+
+        <div className="flex items-center justify-between px-2 py-0.5">
+          <span className="type-caption text-muted-ink">Zoom</span>
+          <div className="flex items-center gap-0.5">
+            <IconButton
+              label="Zoom out"
+              disabled={!canZoomOut}
+              onClick={() => onZoomStep(-1)}
+              className="size-6"
+            >
+              <MinusIcon size={13} />
+            </IconButton>
+            <button
+              type="button"
+              aria-label={
+                zoom === null ? 'Actual size (100%)' : 'Reset zoom to fit'
+              }
+              onClick={() => onZoom(zoom === null ? 1 : null)}
+              className="w-11 cursor-pointer rounded-(--radius-sm) py-0.5 text-center type-caption text-ink tabular-nums transition-colors hover:bg-floor-hover"
+            >
+              {zoomPercent}%
+            </button>
+            <IconButton
+              label="Zoom in"
+              disabled={!canZoomIn}
+              onClick={() => onZoomStep(1)}
+              className="size-6"
+            >
+              <PlusIcon size={13} />
+            </IconButton>
+          </div>
+        </div>
+
+        {hasCustom && (
+          <>
+            <div className="my-0.5 h-px bg-hairline-soft" />
+            <button
+              type="button"
+              onClick={() => choose({kind: 'auto'})}
+              className="flex h-7 cursor-pointer items-center justify-between rounded-(--radius-sm) px-2 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+            >
+              <span>Reset</span>
+              <span className="type-caption text-muted-soft">
+                {MAC ? '⌘0' : 'Ctrl+0'}
+              </span>
+            </button>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function PageArtifactView({
   artifact,
   at,
@@ -623,8 +1198,38 @@ function PageArtifactView({
   const versions = artifact.versions.length;
   const [mode, setMode] = useState<Mode>('single');
   const [baseIndex, setBaseIndex] = useState(0);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [fitScale, setFitScale] = useState(1);
+  const [viewport, setViewportState] = useState<ViewportSizing>(() =>
+    readThreadViewport(threadId),
+  );
+
+  const [lastThreadId, setLastThreadId] = useState(threadId);
+
+  if (threadId !== lastThreadId) {
+    setLastThreadId(threadId);
+    setViewportState(readThreadViewport(threadId));
+    setZoom(null);
+  }
+
+  const setViewport = (next: ViewportSizing) => {
+    setViewportState(next);
+    writeThreadViewport(threadId, next);
+  };
+
   const basePage = v.pages[Math.min(baseIndex, v.pages.length - 1)]!;
   const comparing = several && mode === 'compare';
+  const effectiveZoom = zoom ?? fitScale;
+  const stepZoom = (dir: 1 | -1) => setZoom(nextZoom(effectiveZoom, dir));
+
+  const resetView = () => {
+    setZoom(null);
+    setViewport({kind: 'auto'});
+  };
+
+  const stepZoomRef = useLatest(stepZoom);
+  const resetViewRef = useLatest(resetView);
+
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (active) root.current?.focus();
@@ -650,8 +1255,7 @@ function PageArtifactView({
         }
       : undefined;
 
-  // Once the page has focus its keys stay in its frame; it passes Escape on, which goes back to the chat too, and
-  // Cmd+S and right-clicks, which save it.
+  // Once the page has focus its keys stay in its frame; it passes Escape, Cmd+S, zoom keys/pinch and right-clicks on.
   const back = useRef(onBack);
   back.current = onBack;
   const saveRef = useLatest(save);
@@ -667,7 +1271,11 @@ function PageArtifactView({
 
       if (msg.type === 'escape') back.current();
       else if (msg.type === 'save') void saveRef.current?.();
-      else if (msg.type === 'contextmenu' && saveRef.current) {
+      else if (msg.type === 'zoom') {
+        if (msg.dir === 'in') stepZoomRef.current(1);
+        else if (msg.dir === 'out') stepZoomRef.current(-1);
+        else resetViewRef.current();
+      } else if (msg.type === 'contextmenu' && saveRef.current) {
         // The frame is drawn scaled: its point in the app is its box's corner plus the point at that scale.
         const box = from.getBoundingClientRect();
         const scale = from.offsetWidth ? box.width / from.offsetWidth : 1;
@@ -686,7 +1294,29 @@ function PageArtifactView({
     window.addEventListener('message', onMessage);
 
     return () => window.removeEventListener('message', onMessage);
-  }, [active, saveRef]);
+  }, [active, resetViewRef, saveRef, stepZoomRef]);
+
+  // Trackpad pinch-to-zoom over the canvas area outside the iframe.
+  useEffect(() => {
+    const el = root.current;
+    if (!active || !el) return;
+    let pinch = 0;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      pinch += e.deltaY;
+
+      if (Math.abs(pinch) >= 24) {
+        stepZoomRef.current(pinch < 0 ? 1 : -1);
+        pinch = 0;
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, {passive: false});
+
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [active, stepZoomRef]);
 
   if (!threadId) return null;
 
@@ -707,6 +1337,36 @@ function PageArtifactView({
   const go = (p: number) => onMove({...at, page: p});
   const flip = (d: number) => go((index + d + v.pages.length) % v.pages.length);
 
+  const handleModKey = (e: React.KeyboardEvent): boolean => {
+    if (e.altKey) return false;
+
+    if (e.code === 'KeyS' && !e.shiftKey) {
+      if (save) void save();
+
+      return true;
+    }
+
+    if (e.key === '=' || e.key === '+') {
+      stepZoom(1);
+
+      return true;
+    }
+
+    if (e.key === '-' || e.key === '_') {
+      stepZoom(-1);
+
+      return true;
+    }
+
+    if (e.key === '0') {
+      resetView();
+
+      return true;
+    }
+
+    return false;
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     // Keys in the panel's picker are its own, even through the portal.
     if (
@@ -715,9 +1375,14 @@ function PageArtifactView({
     )
       return;
     const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (mod && e.code === 'KeyS' && !e.altKey && !e.shiftKey) {
-      if (save) void save();
-    } else if (e.key === 'Escape') onBack();
+
+    if (mod && handleModKey(e)) {
+      e.preventDefault();
+
+      return;
+    }
+
+    if (e.key === 'Escape') onBack();
     else if (e.key === 'ArrowRight' && several) flip(1);
     else if (e.key === 'ArrowLeft' && several) flip(-1);
     else if (/^[1-9]$/.test(e.key) && Number(e.key) <= v.pages.length)
@@ -781,13 +1446,27 @@ function PageArtifactView({
             {several && page.label}
           </span>
           <span className="flex-1" />
+          <ViewportMenu
+            viewport={viewport}
+            page={page}
+            zoom={zoom}
+            effectiveZoom={effectiveZoom}
+            onViewport={setViewport}
+            onZoom={setZoom}
+            onZoomStep={stepZoom}
+          />
           <IconButton label="Close tab" onClick={onClose} className="size-7">
             <XIcon size={15} />
           </IconButton>
         </div>
 
         <SaveMenu save={save}>
-          <div className="relative min-h-0 flex-1 px-10 pt-1 pb-4">
+          <div
+            className={cn(
+              'relative min-h-0 flex-1 pt-1 pb-4',
+              several && mode === 'single' ? 'px-10' : 'px-4',
+            )}
+          >
             {several && mode === 'single' && (
               <>
                 <IconButton
@@ -811,11 +1490,19 @@ function PageArtifactView({
                 key={`${basePage.file}-${page.file}`}
                 shown={frame(page)}
                 base={frame(basePage)}
+                zoom={zoom}
+                viewport={viewport}
+                onFitScale={setFitScale}
               />
             ) : (
               <FitFrame
                 key={`${v.callId}-${page.file}`}
                 {...frame(page)}
+                zoom={zoom}
+                viewport={viewport}
+                onViewport={setViewport}
+                onZoom={setZoom}
+                onFitScale={setFitScale}
                 of={{
                   title: v.title,
                   n: v.n,
