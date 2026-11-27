@@ -432,6 +432,82 @@ export interface RequestSources {
   now?(): number;
 }
 
+export interface TargetRequest {
+  fromId: string;
+  request: BotRequest;
+}
+
+/**
+ * Every bot-handed request recorded in one target bot's conversation events, without its live status line or queued
+ * follow-ups. Scanned once per target bot so `Bots.view()` doesn't reread every bot's conversation for every other bot.
+ */
+export function scanTargetRequests(
+  target: StoredBot,
+  events: readonly CoreEvent[],
+): TargetRequest[] {
+  const out: TargetRequest[] = [];
+  // Where each piece of work starts: a turn that isn't picking up one cut off before it.
+  const starts = events.flatMap((e, i) =>
+    e.type === 'turn.started' && e.intent?.kind !== 'resume' ? [i] : [],
+  );
+
+  starts.forEach((s, n) => {
+    const start = events[s];
+    if (start?.type !== 'turn.started' || start.intent?.kind !== 'bot') return;
+    const fromId = start.intent.fromId;
+    if (fromId === target.id) return;
+    const latest = n === starts.length - 1;
+    const work = events.slice(s, starts[n + 1] ?? events.length);
+    // Its last turn decides: one cut off by a restart is followed by the turn resuming it.
+    const since = work.slice(
+      work.findLastIndex(e => e.type === 'turn.started') + 1,
+    );
+
+    const finished = since.findLast(e => e.type === 'turn.finished');
+    const base = {
+      id: `${target.id}:${start.seq}`,
+      toId: target.id,
+      toName: target.name,
+      text: stripHandoff(start.text ?? ''),
+      ...(start.at !== undefined && {at: start.at}),
+    };
+
+    if (finished?.type === 'turn.finished') {
+      out.push({
+        fromId,
+        request: {...base, state: endedState(finished.status)},
+      });
+
+      return;
+    }
+
+    // Never finished, and other work started after it: it was cut off and not picked up.
+    if (!latest) {
+      out.push({fromId, request: {...base, state: 'stopped'}});
+
+      return;
+    }
+
+    const resolved = new Set(
+      since.flatMap(e => (e.type === 'approval.resolved' ? [e.requestId] : [])),
+    );
+
+    const card = since.findLast(
+      e => e.type === 'approval.request' && !resolved.has(e.requestId),
+    );
+
+    out.push({
+      fromId,
+      request:
+        card?.type === 'approval.request'
+          ? {...base, state: 'needs-you', waitingFor: cardAsks(card.action)}
+          : {...base, state: 'working'},
+    });
+  });
+
+  return out;
+}
+
 /**
  * Every request this bot handed other bots, and where each stands there, read from their conversations and queues: not
  * from what any bot said. One is open while it waits in the queue, runs, or waits on a card; it's `done` once the other
@@ -447,66 +523,16 @@ export function botRequests(
 
   for (const b of bots) {
     if (b.id === me.id) continue;
-    const ev = src.events(b.threadId);
-    // Where each piece of work starts: a turn that isn't picking up one cut off before it.
-    const starts = ev.flatMap((e, i) =>
-      e.type === 'turn.started' && e.intent?.kind !== 'resume' ? [i] : [],
-    );
+    const status = src.status?.(b.id);
 
-    starts.forEach((s, n) => {
-      const start = ev[s];
-      if (
-        start?.type !== 'turn.started' ||
-        start.intent?.kind !== 'bot' ||
-        start.intent.fromId !== me.id
-      )
-        return;
-      const latest = n === starts.length - 1;
-      const work = ev.slice(s, starts[n + 1] ?? ev.length);
-      // Its last turn decides: one cut off by a restart is followed by the turn resuming it.
-      const since = work.slice(
-        work.findLastIndex(e => e.type === 'turn.started') + 1,
-      );
-
-      const finished = since.findLast(e => e.type === 'turn.finished');
-      const base = {
-        id: `${b.id}:${start.seq}`,
-        toId: b.id,
-        toName: b.name,
-        text: stripHandoff(start.text ?? ''),
-        ...(start.at !== undefined && {at: start.at}),
-      };
-
-      if (finished?.type === 'turn.finished') {
-        out.push({...base, state: endedState(finished.status)});
-
-        return;
-      }
-
-      // Never finished, and other work started after it: it was cut off and not picked up.
-      if (!latest) {
-        out.push({...base, state: 'stopped'});
-
-        return;
-      }
-
-      const resolved = new Set(
-        since.flatMap(e =>
-          e.type === 'approval.resolved' ? [e.requestId] : [],
-        ),
-      );
-
-      const card = since.findLast(
-        e => e.type === 'approval.request' && !resolved.has(e.requestId),
-      );
-
-      const status = src.status?.(b.id);
+    for (const item of scanTargetRequests(b, src.events(b.threadId))) {
+      if (item.fromId !== me.id) continue;
       out.push(
-        card?.type === 'approval.request'
-          ? {...base, state: 'needs-you', waitingFor: cardAsks(card.action)}
-          : {...base, state: 'working', ...(status && {status})},
+        item.request.state === 'working' && status
+          ? {...item.request, status}
+          : item.request,
       );
-    });
+    }
 
     for (const [i, m] of (src.queued?.(b.threadId) ?? []).entries()) {
       if (m.intent?.kind !== 'bot' || m.intent.fromId !== me.id) continue;

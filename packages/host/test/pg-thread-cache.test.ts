@@ -156,3 +156,39 @@ test('forgetting drops everything held, for tables changed behind its back', asy
   assert.equal(log.version('t'), 0);
   assert.deepEqual(log.read('t'), {history: [], events: []});
 });
+
+test('readEvents skips thread_messages and empty journals skip thread_journal', async () => {
+  const db = await counted();
+  const log = new PgThreadLog(db.sql);
+  log.write('t', {
+    history: [{role: 'user', content: 'hi'} as never],
+    events: events(4),
+  });
+
+  // Fresh instance with cold cache: readEvents loads metas + thread_events only (no thread_messages).
+  const fresh = new PgThreadLog(db.sql);
+  const before = db.queries();
+  assert.equal(fresh.readEvents('t').length, 4);
+  assert.equal(db.queries() - before, 2, 'metas + thread_events only');
+
+  // Empty journal (journal_version === 0) hits zero SQL queries.
+  const beforeJournal = db.queries();
+  assert.deepEqual(fresh.journal('t'), []);
+  assert.equal(db.queries(), beforeJournal);
+
+  // After append + clear, journal_version is non-zero; fresh checks once, remembers empty, then skips SQL.
+  fresh.appendJournal('t', {seq: 5} as never);
+  assert.equal(fresh.journal('t').length, 1);
+  fresh.clearJournal('t');
+  const afterClear = db.queries();
+  assert.deepEqual(fresh.journal('t'), []);
+  assert.equal(db.queries(), afterClear, 'clearJournal marks empty');
+
+  const fresh2 = new PgThreadLog(db.sql);
+  fresh2.version('t');
+  const q1 = db.queries();
+  assert.deepEqual(fresh2.journal('t'), []);
+  assert.equal(db.queries(), q1 + 1, 'checks once when journal_version > 0');
+  assert.deepEqual(fresh2.journal('t'), []);
+  assert.equal(db.queries(), q1 + 1, 'remembers empty journal');
+});

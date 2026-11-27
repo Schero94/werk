@@ -586,3 +586,77 @@ test("the view lists each bot's open requests with their state, and its status l
 
   assert.equal(bots.view().requests, undefined, 'answered: gone');
 });
+
+test('the view reads each bot once on cold start and reuses cached requests while eventsVersion matches', () => {
+  const threads = new Map<string, CoreEvent[]>();
+  const versions = new Map<string, number>();
+  const reads = new Map<string, number>();
+  let places = 0;
+  const bots = new Bots({
+    documents: new MemoryDocuments(),
+    makePlace: () => {
+      places++;
+
+      return {projectId: `p${places}`, threadId: `t${places}`};
+    },
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    send: () => {},
+    post: () => {},
+    events: id => {
+      reads.set(id, (reads.get(id) ?? 0) + 1);
+
+      return threads.get(id) ?? [];
+    },
+    eventsVersion: id => String(versions.get(id) ?? 0),
+    thread: () => undefined,
+    changed: () => {},
+    now: () => NINE,
+  });
+
+  const mira = bots.save(null, input);
+  const scout = bots.save(null, {...input, name: 'Scout', routines: []});
+  const ops = bots.save(null, {...input, name: 'Ops', routines: []});
+
+  threads.set(scout.threadId, [
+    {
+      type: 'turn.started',
+      seq: 1,
+      at: NINE,
+      text: '[From Mira] Check logs',
+      intent: {
+        kind: 'bot',
+        fromId: mira.id,
+        fromName: 'Mira',
+        chain: [mira.id],
+      },
+    },
+  ] as unknown as CoreEvent[]);
+
+  // Cold view: each bot's thread is read at most once (not N-1 times).
+  const first = bots.view();
+  assert.equal(first.requests?.[mira.id]?.length, 1);
+  assert.equal(reads.get(mira.threadId), 1);
+  assert.equal(reads.get(scout.threadId), 1);
+  assert.equal(reads.get(ops.threadId), 1);
+
+  // Warm view with unchanged versions: zero thread reads.
+  reads.clear();
+  const second = bots.view();
+  assert.deepEqual(second.requests, first.requests);
+  assert.equal(reads.size, 0);
+
+  // Version bump on Scout: only Scout's thread is reread.
+  threads.get(scout.threadId)!.push({
+    type: 'turn.finished',
+    status: 'completed',
+  } as unknown as CoreEvent);
+
+  versions.set(scout.threadId, 1);
+  const third = bots.view();
+  assert.equal(third.requests, undefined);
+  assert.equal(reads.get(scout.threadId), 1);
+  assert.equal(reads.get(mira.threadId), undefined);
+  assert.equal(reads.get(ops.threadId), undefined);
+});

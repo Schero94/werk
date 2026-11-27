@@ -8,6 +8,7 @@ import type {
 import {
   type Bot,
   type BotInput,
+  type BotRequest,
   type BotRoutine,
   type BotsView,
   MAX_BOT_RULES,
@@ -29,9 +30,10 @@ import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
 import type {OutgoingMessage} from '../threads/message-queue';
 import {
-  botRequests,
   currentRequests,
   handoffReply,
+  scanTargetRequests,
+  type TargetRequest,
   taskAsker,
   taskReply,
 } from './bot-handoff';
@@ -77,6 +79,8 @@ export interface BotsDeps {
   post(threadId: string, message: OutgoingMessage): void;
   /** The conversation's history. */
   events(threadId: string): readonly CoreEvent[];
+  /** Changes whenever `events(threadId)` changes, so the view can reuse scanned requests without rereading threads. */
+  eventsVersion?(threadId: string): string;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
   /** A thread's title, and the thread that started it, if one did. */
@@ -110,6 +114,11 @@ export class Bots {
   private readonly asked = new Map<string, string[]>();
   /** Each bot's latest line, by conversation, read once from its history and dropped when a message comes or goes. */
   private readonly lastLines = new Map<string, string | null>();
+  /** Incoming bot requests scanned from each bot's events, reused while its events version and name match. */
+  private readonly incomingRequests = new Map<
+    string,
+    {version: string; name: string; items: readonly TargetRequest[]}
+  >();
 
   constructor(private readonly deps: BotsDeps) {
     this.doc = new JsonDoc<Partial<BotsFile>>(
@@ -164,25 +173,58 @@ export class Bots {
 
   view(): BotsView {
     const bots = this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt);
-    const last = Object.fromEntries(
-      bots.flatMap(b => {
-        const line = this.lastLine(b.threadId);
+    const lastEntries: Array<readonly [string, string]> = [];
+    const byAsker = new Map<string, BotRequest[]>();
 
-        return line ? [[b.id, line] as const] : [];
-      }),
-    );
+    const pushRequest = (fromId: string, request: BotRequest) => {
+      let list = byAsker.get(fromId);
 
+      if (!list) {
+        list = [];
+        byAsker.set(fromId, list);
+      }
+
+      list.push(request);
+    };
+
+    for (const b of bots) {
+      let loaded: readonly CoreEvent[] | undefined;
+      const getEvents = () => (loaded ??= this.deps.events(b.threadId));
+
+      const line = this.lastLine(b.threadId, getEvents);
+      if (line) lastEntries.push([b.id, line]);
+
+      if (bots.length <= 1) continue;
+
+      const items = this.targetRequests(b, getEvents);
+      const status = this.status.get(b.id);
+
+      for (const item of items) {
+        pushRequest(
+          item.fromId,
+          item.request.state === 'working' && status
+            ? {...item.request, status}
+            : item.request,
+        );
+      }
+
+      for (const [i, m] of (this.deps.queued?.(b.threadId) ?? []).entries()) {
+        if (m.intent?.kind !== 'bot' || m.intent.fromId === b.id) continue;
+        pushRequest(m.intent.fromId, {
+          id: `${b.id}:queued:${i}:${m.text.length}`,
+          toId: b.id,
+          toName: b.name,
+          text: stripHandoff(m.text),
+          state: 'queued',
+        });
+      }
+    }
+
+    const last = Object.fromEntries(lastEntries);
     const now = this.now();
     const requests = Object.fromEntries(
       bots.flatMap(b => {
-        const list = currentRequests(
-          botRequests(b, bots, {
-            events: this.deps.events,
-            ...(this.deps.queued && {queued: this.deps.queued}),
-            status: id => this.status.get(id),
-          }),
-          now,
-        );
+        const list = currentRequests(byAsker.get(b.id) ?? [], now);
 
         return list.length > 0 ? [[b.id, list] as const] : [];
       }),
@@ -196,11 +238,34 @@ export class Bots {
     };
   }
 
+  /** Incoming bot requests scanned from one bot's events, cached while its events version and name match. */
+  private targetRequests(
+    bot: StoredBot,
+    getEvents: () => readonly CoreEvent[],
+  ): readonly TargetRequest[] {
+    const version = this.deps.eventsVersion?.(bot.threadId);
+
+    if (version !== undefined) {
+      const kept = this.incomingRequests.get(bot.threadId);
+      if (kept && kept.version === version && kept.name === bot.name)
+        return kept.items;
+    }
+
+    const items = scanTargetRequests(bot, getEvents());
+    if (version !== undefined)
+      this.incomingRequests.set(bot.threadId, {version, name: bot.name, items});
+
+    return items;
+  }
+
   /** The conversation's latest line: the first of its last answer, else the last message it got. */
-  private lastLine(threadId: string): string | null {
+  private lastLine(
+    threadId: string,
+    getEvents: () => readonly CoreEvent[] = () => this.deps.events(threadId),
+  ): string | null {
     const kept = this.lastLines.get(threadId);
     if (kept !== undefined) return kept;
-    const events = this.deps.events(threadId);
+    const events = getEvents();
     const asked = events.findLast(
       e => e.type === 'turn.started' || e.type === 'turn.steered',
     );
@@ -226,7 +291,10 @@ export class Bots {
       event.type === 'approval.request' ||
       event.type === 'approval.resolved'
     ) {
-      if (this.ofThread(threadId)) this.deps.changed();
+      if (this.ofThread(threadId)) {
+        this.incomingRequests.delete(threadId);
+        this.deps.changed();
+      }
 
       return;
     }
@@ -242,6 +310,7 @@ export class Bots {
 
     // A message in or an answer out changes the line the bot's row shows.
     this.lastLines.delete(threadId);
+    this.incomingRequests.delete(threadId);
     this.describing.get(bot.id)?.abort();
     this.describing.delete(bot.id);
 
@@ -492,6 +561,8 @@ export class Bots {
       data.bots = data.bots.filter(b => b.id !== id);
     });
 
+    this.lastLines.delete(bot.threadId);
+    this.incomingRequests.delete(bot.threadId);
     this.deps.removePlace(bot);
     this.deps.changed();
   }

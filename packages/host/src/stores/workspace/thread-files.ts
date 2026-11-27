@@ -105,14 +105,43 @@ export class ThreadFiles {
     return data;
   }
 
+  /**
+   * Like `load`, but skips reading and unpacking `history` when there's no journal to recover and the log supports
+   * reading events alone. Opening a thread to read it only needs events; history loads on demand when a turn starts.
+   */
+  loadEvents(
+    id: string,
+    save: (data: ThreadData) => void = data => this.write(id, data),
+  ): {events: CoreEvent[]; history: History | null} {
+    const journal = this.log.journal(id);
+
+    if (journal.length === 0 || this.log.writtenElsewhere(id, journal)) {
+      if (this.log.readEvents)
+        return {events: this.log.readEvents(id), history: null};
+      const saved = this.log.read(id);
+
+      return {events: saved.events, history: saved.history};
+    }
+
+    const data = this.load(id, save);
+
+    return {events: data.events, history: data.history};
+  }
+
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
   peekEvents(id: string): CoreEvent[] {
-    return recoverThread(this.log.read(id), this.log.journal(id)).events;
+    const journal = this.log.journal(id);
+    if (journal.length === 0 && this.log.readEvents)
+      return this.log.readEvents(id);
+
+    return recoverThread(this.log.read(id), journal).events;
   }
 
   /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
   peekHistory(id: string): History {
-    return this.log.read(id).history;
+    return this.log.readHistory
+      ? this.log.readHistory(id)
+      : this.log.read(id).history;
   }
 
   /** The version of the saved thread, to tell whether another copy of the app saved it. */
