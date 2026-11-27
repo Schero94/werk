@@ -21,6 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
@@ -310,24 +311,38 @@ function NeedDot({
   if (!need || !needy) return null;
 
   return (
-    <span
-      role="button"
-      tabIndex={-1}
-      data-need
-      className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
-      title={`Open ${needy.title}: ${need.text}`}
-      aria-label={`Open ${needy.title}, ${need.text}`}
-      onClick={e => {
-        // Inside the fold button of a git project's row: open the thread, don't fold.
-        e.stopPropagation();
-        onOpenThread?.();
-        void host.openThread(needy.id);
-      }}
-      // Out of the tab order (a button can't sit in the row's button); the keyboard opens it from the thread menu.
-      onKeyDown={e => e.stopPropagation()}
-    >
-      <span className={need.dot} />
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="button"
+            tabIndex={-1}
+            data-need
+            className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+            aria-label={`Open ${needy.title}, ${need.text}`}
+            onClick={e => {
+              // Inside the fold button of a git project's row: open the thread, don't fold.
+              e.stopPropagation();
+              onOpenThread?.();
+              void host.openThread(needy.id);
+            }}
+            // Out of the tab order (a button can't sit in the row's button); the keyboard opens it from the thread menu.
+            onKeyDown={e => e.stopPropagation()}
+          />
+        }
+      >
+        <span className={need.dot} />
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        className="flex-col items-start gap-0.5 py-1.5"
+      >
+        <span className="truncate font-medium text-ink">{needy.title}</span>
+        <span className={cn('text-[11px] leading-3.5', need.tone)}>
+          {need.label}
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

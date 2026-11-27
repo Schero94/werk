@@ -114,7 +114,7 @@ export function PlaceGroup({
 
   return (
     // A gap between places, so each reads as its own group.
-    <div className="mb-2">
+    <div className="mb-3">
       {header({
         folded,
         onToggle: () => setFolded(place, !folded),
@@ -127,13 +127,13 @@ export function PlaceGroup({
         <div className="min-h-0 overflow-hidden" inert={folded}>
           {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
           {own.length === 0 && (
-            <p className="mb-1 py-1 pl-5 type-caption text-muted-soft">
-              No threads have been created
+            <p className="mb-1 px-2 py-1 type-caption text-muted-soft">
+              No threads yet
             </p>
           )}
           {shown.length > 0 && (
             <div
-              className={`mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
+              className={`mt-0.5 mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
               style={{height: clip ?? height ?? undefined}}
               onTransitionEnd={e => {
                 if (e.target === e.currentTarget) finishFewer();
@@ -159,7 +159,7 @@ export function PlaceGroup({
             fewer={limit > PAGE}
             onMore={showMore}
             onFewer={showFewer}
-            className="pl-5"
+            className="px-2"
           />
         </div>
       </div>

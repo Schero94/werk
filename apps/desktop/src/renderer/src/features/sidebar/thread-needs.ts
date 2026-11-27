@@ -21,21 +21,29 @@ export function sideNeed(threads: ThreadSummary[]) {
   if (threads.some(t => t.status === 'waiting'))
     return {
       dot: NEED_DOT.waiting,
+      label: 'Needs input',
+      tone: 'text-attention-ink',
       text: 'a thread needs approval',
     };
   if (threads.some(t => t.status === 'running'))
     return {
       dot: NEED_DOT.running,
+      label: 'Running',
+      tone: 'text-muted-soft',
       text: 'a thread is running',
     };
   if (threads.some(t => t.interrupted))
     return {
       dot: NEED_DOT.interrupted,
+      label: 'Interrupted',
+      tone: 'text-danger',
       text: 'a thread was interrupted',
     };
   if (threads.some(t => t.unread))
     return {
       dot: NEED_DOT.unread,
+      label: 'Finished',
+      tone: 'text-muted-soft',
       text: 'a thread finished, not read yet',
     };
 

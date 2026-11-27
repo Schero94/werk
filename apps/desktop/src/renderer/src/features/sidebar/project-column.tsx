@@ -141,6 +141,9 @@ export function ProjectColumn({
     workspace.activeProjectId === project.id &&
     workspace.activeThreadId === null;
 
+  /** The list has scrolled under New thread. */
+  const [scrolled, setScrolled] = useState(false);
+
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
 
   // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
@@ -196,16 +199,33 @@ export function ProjectColumn({
           />
         }
       />
-      <SidebarScroll className="pt-0.5">
+      {/* New thread stays put above the list as it scrolls, matching Home; once rows pass under it, a hairline sets it apart. */}
+      <div
+        data-scrolled={scrolled || undefined}
+        className="shrink-0 border-b border-transparent px-2 pt-0.5 pb-2 transition-colors duration-200 data-scrolled:border-hairline-soft"
+      >
+        <SidebarNav active={drafting} onClick={newThread}>
+          <ComposeIcon size={14} />
+          New thread
+        </SidebarNav>
+      </div>
+      <SidebarScroll
+        className="pt-0.5"
+        onScroll={e => setScrolled(e.currentTarget.scrollTop > 0)}
+      >
         <SidebarSection
-          className="mt-2"
+          className={plain ? 'mt-2' : 'mt-2 mb-2'}
           action={
-            <span className="flex items-center gap-1">
-              {!plain && cloudOn && switchable && (
-                <MachineSwitch value={side} onChange={setSide} threads={own} />
-              )}
-              {/* The worktrees below register their dialog once they've read git. */}
-              {!plain && (
+            !plain && (
+              <span className="flex items-center gap-1">
+                {cloudOn && switchable && (
+                  <MachineSwitch
+                    value={side}
+                    onChange={setSide}
+                    threads={own}
+                  />
+                )}
+                {/* The worktrees below register their dialog once they've read git. */}
                 <SidebarAction
                   aria-label="New worktree"
                   title="New worktree"
@@ -213,20 +233,8 @@ export function ProjectColumn({
                 >
                   <PlusIcon size={14} />
                 </SidebarAction>
-              )}
-              {/* A git project starts threads from each place's row; a plain folder has no rows, so it keeps this. */}
-              {plain && (
-                <SidebarAction
-                  aria-label="New thread"
-                  title="New thread"
-                  aria-pressed={drafting}
-                  onClick={newThread}
-                  className={drafting ? 'text-ink' : undefined}
-                >
-                  <ComposeIcon size={14} />
-                </SidebarAction>
-              )}
-            </span>
+              </span>
+            )
           }
         >
           Threads
@@ -252,6 +260,7 @@ export function ProjectColumn({
                 active={t.id === workspace.activeThreadId}
                 project={project}
                 localBranch={localBranch}
+                nested
                 onOpen={onOpenThread}
               />
             ))}

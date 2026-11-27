@@ -63,11 +63,48 @@ function threadPlace(
   };
 }
 
+/** Compact state label and colour for a thread's second line inside a project column. */
+function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
+  if (thread.status === 'running')
+    return {label: 'Running', tone: 'text-muted-soft'};
+  if (thread.status === 'waiting')
+    return {label: 'Needs input', tone: 'font-medium text-attention-ink'};
+  if (thread.interrupted)
+    return {label: 'Interrupted', tone: 'font-medium text-danger'};
+  if (thread.unread) return {label: 'Finished', tone: 'text-muted-soft'};
+
+  return {
+    label: 'Idle',
+    // Quietest subtitle on dark while staying above AA (~5.5:1); light stays at muted-soft.
+    tone: 'text-muted-soft dark:text-[color-mix(in_oklch,var(--color-muted-soft)_86%,var(--color-floor))]',
+  };
+}
+
+/** Title weight and colour: inside a project column, idle titles stay regular prose so active/urgent rows lead. */
+function threadTitleTone(
+  nested: boolean,
+  active: boolean,
+  needsYou: boolean,
+): string {
+  if (nested) {
+    if (active) return 'font-medium text-ink';
+    if (needsYou) return 'font-semibold text-ink';
+
+    return 'font-normal text-prose';
+  }
+
+  return cn(
+    'text-muted-ink',
+    active && 'text-ink',
+    needsYou && 'font-medium text-ink',
+  );
+}
+
 /**
- * A thread in the sidebar column. Its title, and under it where it works; across projects (Home), its
- * project's icon to the left. On the right, what it needs as a dot, or its age when it needs nothing; on
- * hover the archive action shows beside it. Memoized on the thread object so a busy workspace only re-renders
- * the rows that changed.
+ * A thread in the sidebar column. Its title, and under it either where it works (on Home, with its project's icon
+ * to the left) or its status (inside a project, where its group header already says where it works).
+ * On the right, what it needs as a dot, or its age when it needs nothing; on hover the archive action shows beside it.
+ * Memoized on the thread object so a busy workspace only re-renders the rows that changed.
  */
 export const ThreadItem = memo(
   ThreadItemInner,
@@ -96,7 +133,7 @@ function ThreadItemInner({
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
-  /** Listed under its place's row: one line, its title in line with the place's name, as the row says where it works. */
+  /** Listed inside a project column: shows status on the second line instead of repeating the place. */
   nested?: boolean;
   onOpen?: () => void;
 }) {
@@ -116,6 +153,7 @@ function ThreadItemInner({
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its
   // title stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
+  const status = !place && nested ? threadStatus(thread) : null;
 
   return (
     <li>
@@ -134,13 +172,9 @@ function ThreadItemInner({
               ? `${thread.title} · ${project.name}`
               : thread.title
           }
-          className={cn(
-            'flex min-w-0 flex-1 cursor-pointer items-start gap-2 pr-1 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring',
-            // Nested, the title sits a short step in from its place's name (8px), close enough to read as its own.
-            nested ? 'py-[5px] pl-5' : 'py-[7px] pl-2',
-          )}
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
-          {/* The project's icon sits level with the title; the place line lines up under the title. */}
+          {/* The project's icon sits level with the title; the second line lines up under the title. */}
           {showProject && project && (
             <span className="flex h-5 shrink-0 items-center">
               <ProjectGlyph icon={project.icon} size={14} />
@@ -150,27 +184,25 @@ function ThreadItemInner({
             <span
               className={cn(
                 'truncate type-small',
-                // Under a place, titles sit between the place's name and the age: a step below muted-ink so the
-                // name leads, a step above muted-soft so the age reads quieter. The age can't go dimmer instead:
-                // muted-soft is already near the WCAG AA floor in light themes. Hover brings the row up.
-                nested && !active && !needsYou
-                  ? 'text-[color-mix(in_oklch,var(--color-muted)_60%,var(--color-muted-soft))] group-hover/row:text-muted-ink'
-                  : 'text-muted-ink',
-                active && 'text-ink',
-                needsYou && 'font-medium text-ink',
+                threadTitleTone(nested, active, needsYou),
               )}
             >
               {thread.title}
             </span>
             {place && (
-              <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-soft/55">
+              <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-soft">
                 <span className="flex shrink-0">{place.icon}</span>
                 <span className="truncate">{place.label}</span>
               </span>
             )}
+            {status && (
+              <span className={cn('truncate type-caption', status.tone)}>
+                {status.label}
+              </span>
+            )}
           </span>
         </button>
-        <span className="flex shrink-0 items-center pr-2">
+        <span className="flex shrink-0 items-center gap-1.5 pr-2">
           {/* On hover the archive action shows; the dot or age stays in view beside it. */}
           <span className="sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only">
             <SidebarAction
@@ -181,9 +213,8 @@ function ThreadItemInner({
               <ArchiveIcon size={12} />
             </SidebarAction>
           </span>
-          {/* One slot for the dot and the age, right-aligned, so dots line up with ages and the archive action sits in
-              the same place on every row. */}
-          <span className="flex min-w-8 justify-end">
+          {/* One slot for the dot and the age, right-aligned. */}
+          <span className={cn('flex justify-end', mark && 'pr-0.5')}>
             {mark ? (
               <ThreadStatusMark thread={thread} />
             ) : (

@@ -12,13 +12,12 @@ import {
   LaptopIcon,
   MessageSquareIcon,
 } from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {
   AlertIcon,
   CheckIcon,
   ChevronDownIcon,
-  ComposeIcon,
   MoreIcon,
 } from '@/components/icons';
 import {
@@ -26,6 +25,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -121,6 +121,28 @@ export function PlaceHeader({
   fold?: PlaceFold;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
+  const nameRef = useRef<HTMLButtonElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  // CSS ellipsis leaves up to a character of slack inside the button's box before the clip edge; measure overflow so
+  // the fold chevron pulls in slightly when truncated and sits at a clean gap when the full name fits.
+  useLayoutEffect(() => {
+    const el = nameRef.current;
+
+    if (!el || !fold) {
+      setTruncated(false);
+
+      return;
+    }
+
+    const measure = () => setTruncated(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+
+    return () => ro.disconnect();
+  }, [fold, name, title, renaming]);
+
   // Threads listed under the row show their own dots; the row's is for those out of sight.
   const unseen = fold ? fold.offscreen : threads;
   const need = sideNeed(unseen);
@@ -155,14 +177,14 @@ export function PlaceHeader({
     <span
       className={cn(
         'flex h-5 w-4 shrink-0 items-center justify-center',
-        active ? 'text-ink' : 'text-muted-ink',
+        active ? 'text-ink' : fold ? 'text-muted-soft' : 'text-muted-ink',
       )}
       title={tooltip}
     >
       {iconPicker && !renaming && !removing ? (
-        iconPicker(<Icon size={14} />)
+        iconPicker(<Icon size={fold ? 12 : 14} />)
       ) : (
-        <Icon size={14} />
+        <Icon size={fold ? 12 : 14} />
       )}
     </span>
   );
@@ -170,16 +192,23 @@ export function PlaceHeader({
   return (
     <SidebarRow
       active={active}
-      className={cn('mb-px h-[30px]', twoLines && 'h-auto min-h-[42px]')}
+      header={Boolean(fold)}
+      className={cn(
+        'mb-px',
+        fold ? 'h-[26px]' : 'h-[30px]',
+        twoLines && 'h-auto min-h-[42px]',
+      )}
     >
-      {/* A click on the row starts a new thread in the place; its own controls (branch picker, badges) keep theirs.
+      {/* A click on the row folds its group or starts a new thread in the place; its own controls keep theirs.
       The keyboard reaches the same through the name's button. */}
       <div
         role="presentation"
         className={cn(
-          'flex h-full min-w-0 flex-1 gap-2 px-2 type-small',
-          // Heading its threads, the place reads as a heading: heavier and brighter than the titles under it.
-          fold ? 'font-medium text-ink' : 'text-body-strong',
+          'flex h-full min-w-0 flex-1 gap-1.5 px-2',
+          // Heading its threads, the place sits back as a quiet section divider so the thread titles lead.
+          fold
+            ? 'type-caption font-medium text-muted-soft hover:text-muted-ink'
+            : 'type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
@@ -197,7 +226,7 @@ export function PlaceHeader({
           else onNewThread();
         }}
       >
-        {!fold && placeIcon}
+        {placeIcon}
         {renaming ? (
           <input
             className="mr-1 h-6 min-w-0 flex-1 rounded-(--radius-xs) border border-hairline-strong bg-surface px-1 type-small text-ink outline-3 outline-focus-ring outline-solid"
@@ -220,61 +249,106 @@ export function PlaceHeader({
           <div className="flex min-w-0 flex-1 flex-col">
             <div
               className={cn(
-                'flex h-5 min-w-0 items-center gap-1.5',
+                'flex h-5 min-w-0 items-center gap-1',
                 removing && 'text-muted-ink',
               )}
             >
-              {onStartRename ? (
-                <button
-                  type="button"
-                  data-place-name
-                  aria-expanded={fold ? !fold.folded : undefined}
-                  className="min-w-0 shrink cursor-pointer truncate text-left"
-                  title={`${tooltip}\nDouble-click to rename.`}
-                  onDoubleClick={onStartRename}
-                >
-                  {name}
-                </button>
-              ) : (
-                // A button so the keyboard reaches the row's click too; the row does what the click does.
-                <button
-                  type="button"
-                  data-place-name
-                  aria-expanded={fold ? !fold.folded : undefined}
-                  className="min-w-0 shrink cursor-pointer truncate text-left"
-                  title={tooltip}
-                >
-                  {title ?? name}
-                </button>
+              <span className="mr-auto flex min-w-0 items-center gap-1">
+                {onStartRename ? (
+                  <button
+                    ref={nameRef}
+                    type="button"
+                    data-place-name
+                    aria-expanded={fold ? !fold.folded : undefined}
+                    className="min-w-0 shrink cursor-pointer truncate text-left"
+                    title={`${tooltip}\nDouble-click to rename.`}
+                    onDoubleClick={onStartRename}
+                  >
+                    {name}
+                  </button>
+                ) : (
+                  // A button so the keyboard reaches the row's click too; the row does what the click does.
+                  <button
+                    ref={nameRef}
+                    type="button"
+                    data-place-name
+                    aria-expanded={fold ? !fold.folded : undefined}
+                    className="min-w-0 shrink cursor-pointer truncate text-left"
+                    title={tooltip}
+                  >
+                    {title ?? name}
+                  </button>
+                )}
+                {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
+                name's button carries aria-expanded, so the chevron is only for the eye. */}
+                {!removing && fold && (
+                  <ChevronDownIcon
+                    size={12}
+                    aria-hidden
+                    className={cn(
+                      'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                      fold.folded && '-rotate-90',
+                      truncated && '-ml-1.5',
+                    )}
+                  />
+                )}
+              </span>
+              {/* Heading a list, the actions menu keeps its 24px slot in layout and fades in on hover so hovering never
+              shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge. */}
+              {fold && !removing && (
+                <span className="pointer-events-none flex shrink-0 items-center opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <SidebarAction
+                          title={`${name} actions`}
+                          aria-label={`Actions for ${name}`}
+                        />
+                      }
+                    >
+                      <MoreIcon size={14} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={6}
+                      className="min-w-56"
+                    >
+                      {menu}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </span>
               )}
-              {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
-              name's button carries aria-expanded, so the chevron is only for the eye. */}
-              {!removing && fold && (
-                <ChevronDownIcon
-                  size={12}
-                  aria-hidden
-                  className={cn(
-                    'shrink-0 text-muted-soft transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
-                    fold.folded && '-rotate-90',
-                  )}
-                />
-              )}
-              <span className="flex-1" />
               {/* On the right, like a project's: a click opens the thread that needs you. */}
               {!removing && need && needy && (
-                <button
-                  type="button"
-                  data-need
-                  className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
-                  title={`Open ${needy.title}: ${need.text}`}
-                  aria-label={`Open ${needy.title}, ${need.text}`}
-                  onClick={() => {
-                    onOpenThread?.();
-                    void host.openThread(needy.id);
-                  }}
-                >
-                  <span className={need.dot} />
-                </button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-need
+                        className="relative z-10 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-hairline-soft"
+                        aria-label={`Open ${needy.title}, ${need.text}`}
+                        onClick={() => {
+                          onOpenThread?.();
+                          void host.openThread(needy.id);
+                        }}
+                      />
+                    }
+                  >
+                    <span className={need.dot} />
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="right"
+                    className="flex-col items-start gap-0.5 py-1.5"
+                  >
+                    <span className="truncate font-medium text-ink">
+                      {needy.title}
+                    </span>
+                    <span className={cn('text-[11px] leading-3.5', need.tone)}>
+                      {need.label}
+                    </span>
+                  </TooltipContent>
+                </Tooltip>
               )}
               {removing ? null : trouble ? (
                 <ProblemMark text={trouble} />
@@ -307,22 +381,11 @@ export function PlaceHeader({
         )}
       </div>
       {/* Beside the name only, so a place with a line per repository keeps those lines readable on hover. */}
-      {!renaming && !removing && (
+      {!fold && !renaming && !removing && (
         // The buttons are 24px: centred in a one-line row, and on the name's line (3px pad + 20px line) in a two-line one.
-        // Heading a list they sit inline, so a long name truncates sooner and the chevron stays in view.
         <SidebarRowActions
-          inline={Boolean(fold)}
           className={cn(twoLines && 'inset-y-auto top-px h-6')}
         >
-          {fold && (
-            <SidebarAction
-              title={`New thread in ${name}`}
-              aria-label={`New thread in ${name}`}
-              onClick={onNewThread}
-            >
-              <ComposeIcon size={13} />
-            </SidebarAction>
-          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -343,18 +406,6 @@ export function PlaceHeader({
             </DropdownMenuContent>
           </DropdownMenu>
         </SidebarRowActions>
-      )}
-      {/* Heading a list, the name leads and its kind (branch or worktree) sits at the row's far edge, after the
-      hover actions so it never moves. */}
-      {fold && (
-        <span
-          className={cn(
-            'flex shrink-0 pr-2',
-            twoLines ? 'mt-[3px] self-start' : 'self-center',
-          )}
-        >
-          {placeIcon}
-        </span>
       )}
     </SidebarRow>
   );
