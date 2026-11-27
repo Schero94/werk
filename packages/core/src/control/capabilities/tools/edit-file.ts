@@ -25,6 +25,12 @@ export const editFile = toolFromDef({
   },
   files: ({path}) => [path],
   async run({path: p, old_string, new_string, replace_all}, {sandbox}) {
+    if (old_string === new_string) {
+      return fail(
+        `old_string and new_string are identical; nothing changed in ${p}. Change new_string or move on.`,
+      );
+    }
+
     const text = await sandbox.readFile(p);
     const count = text.split(old_string).length - 1;
     if (count === 0)

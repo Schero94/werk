@@ -87,3 +87,38 @@ test('all edits are written together when they all apply', async () => {
   assert.equal(result.ok, true);
   assert.equal(readFileSync(path.join(dir, 'f.txt'), 'utf8'), 'ALPHA BETA\n');
 });
+
+test('identical old_string and new_string is refused without writing', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'f.txt'), 'alpha beta\n');
+
+  const refused = applyEdits('alpha beta\n', [
+    {old_string: 'alpha', new_string: 'alpha'},
+  ]);
+
+  assert.equal(refused.ok, false);
+  assert.match(refused.ok ? '' : refused.error, /identical/);
+
+  const result = await multiEdit.run(
+    {
+      path: 'f.txt',
+      edits: [
+        {old_string: 'alpha', new_string: 'ALPHA'},
+        {old_string: 'beta', new_string: 'beta'},
+      ],
+    },
+    {
+      sandbox,
+      signal: new AbortController().signal,
+      onOutput: () => {},
+    },
+  );
+
+  assert.equal(result.ok, false);
+  assert.match(
+    result.output,
+    /Edit 2 of 2: old_string and new_string are identical/,
+  );
+
+  assert.equal(readFileSync(path.join(dir, 'f.txt'), 'utf8'), 'alpha beta\n');
+});

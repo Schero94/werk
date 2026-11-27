@@ -269,3 +269,125 @@ test('Session resets the read-loop streak after an edit and completes normally',
   assert.equal(result.status, 'completed');
   assert.equal(result.text, 'Updated x to 2.');
 });
+
+test('ReadLoopGuard warns and pauses on repeated identical non-read tool calls and A-B-A-B oscillations', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterCallRepeats: 2,
+    stopAfterCallRepeats: 4,
+  });
+
+  const editA = {
+    tool: 'edit_file',
+    input: {path: 'a.ts', old_string: 'x = 1', new_string: 'x = 2'},
+  };
+
+  const editB = {
+    tool: 'edit_file',
+    input: {path: 'a.ts', old_string: 'x = 2', new_string: 'x = 1'},
+  };
+
+  assert.equal(guard.record([editA]).kind, 'ok');
+  assert.equal(guard.record([editB]).kind, 'ok');
+  assert.equal(guard.record([editA]).kind, 'ok');
+
+  const warn = guard.record([editB]);
+  assert.equal(warn.kind, 'warn');
+  if (warn.kind === 'warn')
+    assert.match(warn.message, /repeated edit_file 3 times/);
+
+  assert.equal(guard.record([editA]).kind, 'ok');
+
+  const stop = guard.record([editB]);
+  assert.equal(stop.kind, 'stop');
+  if (stop.kind === 'stop')
+    assert.match(stop.reason, /repeated edit_file 5 times/);
+});
+
+test('ReadLoopGuard warns and pauses on consecutive no-op edits even with varying inputs', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterCallRepeats: 2,
+    stopAfterCallRepeats: 4,
+  });
+
+  assert.equal(
+    guard.record([
+      {
+        tool: 'edit_file',
+        input: {path: 'a.ts', old_string: 'a', new_string: 'a'},
+      },
+    ]).kind,
+    'ok',
+  );
+
+  const warn = guard.record([
+    {
+      tool: 'edit_file',
+      input: {path: 'b.ts', old_string: 'b', new_string: 'b'},
+    },
+  ]);
+
+  assert.equal(warn.kind, 'warn');
+  if (warn.kind === 'warn')
+    assert.match(warn.message, /2 consecutive no-op edits/);
+
+  assert.equal(
+    guard.record([
+      {
+        tool: 'edit_file',
+        input: {path: 'c.ts', old_string: 'c', new_string: 'c'},
+      },
+    ]).kind,
+    'ok',
+  );
+
+  const stop = guard.record([
+    {
+      tool: 'edit_file',
+      input: {path: 'd.ts', old_string: 'd', new_string: 'd'},
+    },
+  ]);
+
+  assert.equal(stop.kind, 'stop');
+  if (stop.kind === 'stop') assert.match(stop.reason, /4 no-op edits in a row/);
+});
+
+test('Session fails no-op edit_file calls and pauses if the model keeps repeating them', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-noop-loop-'));
+  writeFileSync(path.join(dir, 'app.ts'), 'export const x = 1;\n');
+
+  const noop = {path: 'app.ts', old_string: 'x = 1', new_string: 'x = 1'};
+  const model = new MockLanguageModelV4({
+    doStream: [
+      toolCall('c1', 'edit_file', noop),
+      toolCall('c2', 'edit_file', noop),
+      toolCall('c3', 'edit_file', noop),
+      toolCall('c4', 'edit_file', noop),
+      reply('should not be reached'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    maxSteps: 50,
+    readLoopGuard: {
+      warnAfterCallRepeats: 2,
+      stopAfterCallRepeats: 4,
+    },
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  });
+
+  const result = await session.run('fix app.ts');
+
+  assert.equal(result.status, 'step-limit');
+  assert.match(result.error ?? '', /^Paused: .*4 no-op edits in a row/);
+
+  const outputs = toolResults(session.history);
+  assert.equal(outputs.length, 4);
+  assert.match(outputs[0] ?? '', /old_string and new_string are identical/);
+  assert.match(
+    outputs[1] ?? '',
+    /<system_reminder>[\s\S]*2 consecutive no-op edits/,
+  );
+});

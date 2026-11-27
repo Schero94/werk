@@ -1,5 +1,7 @@
 import {
+  EDIT_FILE,
   LIST_FILES,
+  MULTI_EDIT,
   READ_FILE,
   READ_HISTORY,
   SEARCH,
@@ -32,6 +34,10 @@ export interface ReadLoopOptions {
   warnAfterRepeats?: number;
   /** Re-reads of lines already read (or repeats of the same search) in the streak before pausing. */
   stopAfterRepeats?: number;
+  /** Consecutive steps repeating the same non-read tool call (or no-op edits) before nudging. */
+  warnAfterCallRepeats?: number;
+  /** Consecutive steps repeating the same non-read tool call (or no-op edits) before pausing. */
+  stopAfterCallRepeats?: number;
 }
 
 /**
@@ -43,6 +49,8 @@ export const READ_LOOP_DEFAULTS = {
   stopAfterSteps: 80,
   warnAfterRepeats: 4,
   stopAfterRepeats: 8,
+  warnAfterCallRepeats: 3,
+  stopAfterCallRepeats: 6,
 } as const satisfies Required<ReadLoopOptions>;
 
 export type ReadLoopAction =
@@ -53,8 +61,9 @@ export type ReadLoopAction =
 type Range = readonly [number, number];
 
 /**
- * Tracks consecutive read-only steps within a single turn and trips when the agent is stuck reading without making
- * progress, above all reading lines it already read. Any step that calls a non-read tool resets the streak.
+ * Tracks loop patterns within a single turn and trips when the agent is stuck without making progress:
+ * - consecutive read-only steps or re-reading lines / repeating searches already done;
+ * - repeating the exact same non-read tool call (or alternating between two calls), or consecutive no-op edits.
  */
 export class ReadLoopGuard {
   private readonly opts: Required<ReadLoopOptions>;
@@ -65,18 +74,35 @@ export class ReadLoopGuard {
   private repeats = new Map<string, number>();
   private searches = new Set<string>();
   private warned = false;
+  /** Recent serialized non-read step signatures (used to detect A-A-A and A-B-A-B loops). */
+  private recentSteps: string[] = [];
+  private repeatCallStreak = 0;
+  private noopEditStreak = 0;
+  private repeatWarned = false;
 
   constructor(opts: ReadLoopOptions = {}) {
     this.opts = {...READ_LOOP_DEFAULTS, ...opts};
   }
 
-  /** Clears the current streak (e.g. when a user steers the turn or a non-read tool runs). */
+  /** Clears the current streak (e.g. when a user steers the turn). */
   reset(): void {
+    this.resetReadStreak();
+    this.resetRepeatStreak();
+  }
+
+  private resetReadStreak(): void {
     this.readOnlySteps = 0;
     this.ranges.clear();
     this.repeats.clear();
     this.searches.clear();
     this.warned = false;
+  }
+
+  private resetRepeatStreak(): void {
+    this.recentSteps = [];
+    this.repeatCallStreak = 0;
+    this.noopEditStreak = 0;
+    this.repeatWarned = false;
   }
 
   /**
@@ -86,12 +112,69 @@ export class ReadLoopGuard {
   record(calls: readonly StepCall[]): ReadLoopAction {
     if (calls.length === 0) return {kind: 'ok'};
 
-    if (!calls.every(c => READ_TOOLS.has(c.tool))) {
-      this.reset();
+    if (calls.every(c => READ_TOOLS.has(c.tool))) {
+      this.resetRepeatStreak();
+
+      return this.recordReadStep(calls);
+    }
+
+    if (calls.every(isNoopEdit)) {
+      this.noopEditStreak++;
+    } else {
+      this.noopEditStreak = 0;
+      this.resetReadStreak();
+    }
+
+    const sig = stepSignature(calls);
+    const len = this.recentSteps.length;
+    const repeated =
+      (len >= 1 && this.recentSteps[len - 1] === sig) ||
+      (len >= 2 && this.recentSteps[len - 2] === sig);
+
+    this.recentSteps.push(sig);
+    if (this.recentSteps.length > 4) this.recentSteps.shift();
+
+    if (repeated) {
+      this.repeatCallStreak++;
+    } else {
+      this.repeatCallStreak = 0;
+    }
+
+    const count = Math.max(this.noopEditStreak, this.repeatCallStreak);
+
+    if (count === 0) {
+      this.repeatWarned = false;
 
       return {kind: 'ok'};
     }
 
+    const firstCall = calls[0];
+    const toolLabel =
+      calls.length === 1 && firstCall ? firstCall.tool : 'the same tool calls';
+
+    const isNoop = this.noopEditStreak >= this.repeatCallStreak;
+
+    if (count >= this.opts.stopAfterCallRepeats) {
+      const reason = isNoop
+        ? `Paused: the agent attempted ${this.noopEditStreak} no-op edits in a row without changing any file. Continue to let it keep going, or send a message to steer it.`
+        : `Paused: the agent repeated ${toolLabel} ${this.repeatCallStreak + 1} times in a row without making progress. Continue to let it keep going, or send a message to steer it.`;
+
+      return {kind: 'stop', reason};
+    }
+
+    if (!this.repeatWarned && count >= this.opts.warnAfterCallRepeats) {
+      this.repeatWarned = true;
+      const message = isNoop
+        ? `You have made ${this.noopEditStreak} consecutive no-op edits where old_string and new_string were identical. Stop repeating edits that change nothing, inspect the current file state, and either make a real change or reply to the user. The turn will pause for the user if this continues.`
+        : `You have repeated ${toolLabel} ${this.repeatCallStreak + 1} times in a row with the same inputs. Stop repeating the same call and either try a different approach or reply to the user. The turn will pause for the user if this continues.`;
+
+      return {kind: 'warn', message};
+    }
+
+    return {kind: 'ok'};
+  }
+
+  private recordReadStep(calls: readonly StepCall[]): ReadLoopAction {
     this.readOnlySteps++;
     for (const call of calls) this.track(call);
 
@@ -202,4 +285,41 @@ function mostlyRead(next: Range, seen: Range): boolean {
   const shared = Math.min(next[1], seen[1]) - Math.max(next[0], seen[0]) + 1;
 
   return shared > 0 && shared * 2 >= next[1] - next[0] + 1;
+}
+
+/** Whether a tool call is an edit whose replacement text is identical to the text it replaces. */
+function isNoopEdit(call: StepCall): boolean {
+  if (!call.input || typeof call.input !== 'object') return false;
+
+  if (call.tool === EDIT_FILE) {
+    const {old_string, new_string} = call.input as {
+      old_string?: unknown;
+      new_string?: unknown;
+    };
+
+    return typeof old_string === 'string' && old_string === new_string;
+  }
+
+  if (call.tool === MULTI_EDIT) {
+    const {edits} = call.input as {edits?: unknown};
+
+    return (
+      Array.isArray(edits) &&
+      edits.length > 0 &&
+      edits.every(
+        e =>
+          e &&
+          typeof e === 'object' &&
+          typeof (e as {old_string?: unknown}).old_string === 'string' &&
+          (e as {old_string?: unknown}).old_string ===
+            (e as {new_string?: unknown}).new_string,
+      )
+    );
+  }
+
+  return false;
+}
+
+function stepSignature(calls: readonly StepCall[]): string {
+  return JSON.stringify(calls.map(c => [c.tool, c.input]));
 }

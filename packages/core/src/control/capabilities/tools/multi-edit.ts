@@ -24,6 +24,14 @@ export function applyEdits(
 
   for (const [i, edit] of edits.entries()) {
     const label = `Edit ${i + 1} of ${edits.length}`;
+
+    if (edit.old_string === edit.new_string) {
+      return {
+        ok: false,
+        error: `${label}: old_string and new_string are identical. Nothing was changed.`,
+      };
+    }
+
     const count = current.split(edit.old_string).length - 1;
 
     if (count === 0) {
