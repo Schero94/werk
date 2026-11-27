@@ -19,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {useNewThreadDraftKeys} from '@/features/composer/kept-drafts';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
@@ -396,6 +397,39 @@ export function HomeColumn({
 
   useArchiveOrder(recent);
 
+  // New threads being shaped, across projects: above the recent ones, the last typed in first, and the open page
+  // (even with nothing typed yet) on top.
+  const draftKeys = useNewThreadDraftKeys();
+  const openPlace =
+    workspace.activeWorktreeId ??
+    (workspace.activePlacement === 'cloud' ? 'cloud' : 'local');
+
+  const drafting =
+    workspace.activeProjectId !== null && workspace.activeThreadId === null
+      ? `${workspace.activeProjectId}:${openPlace}`
+      : null;
+
+  const drafts = useMemo(() => {
+    const ids = draftKeys.map(k => k.slice('new:'.length));
+    if (drafting && !ids.includes(drafting)) ids.unshift(drafting);
+
+    return ids.flatMap(id => {
+      const at = id.indexOf(':');
+      const project = projectById.get(id.slice(0, at));
+      const place = id.slice(at + 1);
+      // A worktree removed since leaves its page behind; it has nowhere to open.
+      if (
+        !project ||
+        (place !== 'local' &&
+          place !== 'cloud' &&
+          !project.worktrees.some(w => w.id === place))
+      )
+        return [];
+
+      return [{id, project, place}];
+    });
+  }, [draftKeys, drafting, projectById]);
+
   const shown = recent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
@@ -425,10 +459,26 @@ export function HomeColumn({
         >
           Recent
         </SidebarSection>
+        <ul className="flex flex-col gap-px empty:hidden">
+          {drafts.map((d, i) => (
+            <DraftItem
+              key={d.id}
+              project={d.project}
+              place={d.place}
+              active={d.id === drafting}
+              showProject
+              localBranch={localBranchOf(d.project)}
+              below={drafts[i + 1]}
+              onOpen={onOpenThread}
+            />
+          ))}
+        </ul>
         {recent.length === 0 ? (
-          <p className="px-2 py-1 type-small text-muted-ink">
-            Your threads will show up here.
-          </p>
+          drafts.length === 0 && (
+            <p className="px-2 py-1 type-small text-muted-ink">
+              Your threads will show up here.
+            </p>
+          )
         ) : (
           <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => {
