@@ -5,6 +5,8 @@ import {
   otherPlaceNotes,
   type OtherPlace,
   placesWorked,
+  projectAppTool,
+  type ProjectHost,
 } from '../../src/control/capabilities/app/project-tool.ts';
 
 test('writes, working folders and cd targets count; reads and relative cds do not', () => {
@@ -97,4 +99,80 @@ test('nothing when every path is where the thread works', async () => {
     }),
     undefined,
   );
+});
+
+test('projectAppTool proposes create, allows revising name and move, and applies it', async () => {
+  const applied: unknown[] = [];
+  const host: ProjectHost = {
+    show: () => 'Current: Data',
+    plan(input) {
+      if (input.action === 'create') {
+        return {
+          action: 'create',
+          from: 'Data',
+          to: input.name ?? 'app',
+          folders: input.dirs ?? [],
+          move: Boolean(input.move),
+          canMove: (input.dirs?.length ?? 0) > 0,
+        };
+      }
+
+      return {
+        action: 'move',
+        projectId: 'p2',
+        from: 'Data',
+        to: input.to,
+        folders: ['/p2'],
+      };
+    },
+    async apply(proposal) {
+      applied.push(proposal);
+
+      return `Applied ${proposal.action} ${proposal.to}`;
+    },
+    placeOf: () => undefined,
+  };
+
+  const tool = projectAppTool(host);
+  const input = {
+    action: 'create' as const,
+    dirs: ['/tmp/app'],
+    reason: 'New workspace',
+  };
+
+  const approval = await tool.policy.approval?.(input, {} as never);
+  assert.ok(approval && approval.action.kind === 'app');
+  assert.equal(approval.action.proposal.domain, 'project');
+  if (approval.action.proposal.domain !== 'project') return;
+
+  assert.equal(approval.action.proposal.action, 'create');
+  assert.equal(approval.action.proposal.to, 'app');
+  assert.equal(approval.action.proposal.move, false);
+
+  const revised = approval.revise?.({
+    kind: 'app',
+    proposal: {
+      ...approval.action.proposal,
+      to: 'My App',
+      move: true,
+      folders: ['/hacked'],
+    },
+  });
+
+  assert.ok(revised && revised.kind === 'app');
+  assert.equal(revised.proposal.domain, 'project');
+  if (revised.proposal.domain !== 'project') return;
+  // Name and move can be edited; folders stay as planned.
+  assert.equal(revised.proposal.to, 'My App');
+  assert.equal(revised.proposal.move, true);
+  assert.deepEqual(revised.proposal.folders, ['/tmp/app']);
+
+  const res = await tool.run(input, {
+    approved: revised,
+    signal: new AbortController().signal,
+  } as never);
+
+  assert.equal(res.ok, true);
+  assert.equal(res.summary, 'Added My App and moved there');
+  assert.equal(applied.length, 1);
 });

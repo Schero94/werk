@@ -1,4 +1,4 @@
-import {existsSync, realpathSync} from 'node:fs';
+import {existsSync, realpathSync, statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {
   basename,
@@ -10,8 +10,10 @@ import {
 } from 'node:path';
 
 import type {OtherPlace, ProjectHost} from '@n8n-loop/core';
+import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
+import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import {nameOf, placementOf} from './worktree-service';
 
@@ -43,10 +45,33 @@ interface Place {
   dirs: string[];
 }
 
+const REPO_URL_RE = /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/;
+
+function expandHome(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '~') return homedir();
+  if (trimmed.startsWith('~/')) return join(homedir(), trimmed.slice(2));
+
+  return trimmed;
+}
+
+function defaultRepoName(url: string): string {
+  return (
+    url
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\.git$/, '')
+      .split(/[/:]/)
+      .pop()
+      ?.replace(/[^\w.-]/g, '') || 'repo'
+  );
+}
+
 /**
- * What the agent's project tool reaches for one thread: where a path it worked in belongs, the user's projects, and
- * the move itself, which points the thread and its live sandbox at the new project's folders at once. The session is
- * rebuilt after the turn, so the project's rules, memory and skills apply from the next message.
+ * What the agent's project tool reaches for one thread: where a path it worked in belongs, the user's projects,
+ * registering new projects, and moving the thread (pointing the thread and its live sandbox at the new project's
+ * folders at once). The session is rebuilt after the turn, so the project's rules, memory and skills apply from the
+ * next message.
  */
 export function threadProjectHost(
   ctx: AppContext,
@@ -84,82 +109,288 @@ export function threadProjectHost(
   const folders = (projectId: string) =>
     sandboxMounts(store.project(projectId)?.sources ?? []).map(m => m.path);
 
+  const sourceList = (projectId: string) => {
+    const sources = store.project(projectId)?.sources ?? [];
+    const list = sources.map(s => (s.kind === 'folder' ? s.path : s.url));
+
+    return list.join(', ') || 'no folders';
+  };
+
+  function moveThreadTo(
+    from: {id: string; name: string},
+    target: {
+      id: string;
+      name: string;
+      sources: Parameters<typeof sandboxMounts>[0];
+    },
+    beforeWorktreeId: string | null,
+  ): string {
+    const mounts = sandboxMounts(target.sources);
+    store.setThreadProject(threadId, target.id);
+
+    try {
+      ctx.threads.retarget(threadId, mounts, {unrelated: true});
+    } catch (err) {
+      store.setThreadProject(threadId, from.id);
+      store.setThreadsWorktree([threadId], beforeWorktreeId);
+      throw new Error(`Couldn't move this thread: ${(err as Error).message}`);
+    }
+
+    // Rebuilt once the turn ends, with the new project's rules, memory and skills.
+    ctx.threads.invalidate(threadId);
+
+    // The open thread follows its project, or the sidebar would close it.
+    if (store.activeThreadId === threadId) ctx.activate(target.id, threadId);
+    else {
+      ctx.broadcastWorkspace();
+      ctx.broadcastSession();
+    }
+
+    return [
+      `This thread is now in the ${target.name} project. Its folders: ${mounts.map(m => `${m.name} → ${m.path}`).join(', ')}.`,
+      `Every path and command from here on is in these folders. ${target.name}'s rules, memory and skills apply from the user's next message. Paths into ${from.name} work as any folder outside the workspace does.`,
+    ].join('\n');
+  }
+
   return {
     show() {
       const {p} = here();
       const others = store.projects.filter(x => x.id !== p.id);
 
       return [
-        `This thread is in the ${p.name} project: ${folders(p.id).join(', ') || 'no folders'}.`,
+        `This thread is in the ${p.name} project: ${sourceList(p.id)}.`,
         others.length
-          ? `The user's other projects:\n${others.map(o => `- ${o.name}: ${folders(o.id).join(', ') || 'no folders'}`).join('\n')}`
+          ? `The user's other projects:\n${others.map(o => `- ${o.name}: ${sourceList(o.id)}`).join('\n')}`
           : 'The user has no other projects.',
       ].join('\n');
     },
 
-    plan(to) {
+    plan(input) {
       const {t, p} = here();
-      if (t.placement === 'cloud')
-        throw new Error(
-          "Moving a cloud thread to another project isn't supported. The user can start a thread there instead.",
-        );
-      const q = to.trim().toLowerCase();
-      const target =
-        store.projects.find(x => x.id === to) ??
-        store.projects.find(x => x.name.toLowerCase() === q);
 
-      if (!target)
+      if (input.action === 'move') {
+        if (t.placement === 'cloud')
+          throw new Error(
+            "Moving a cloud thread to another project isn't supported. The user can start a thread there instead.",
+          );
+        const q = input.to.trim().toLowerCase();
+        const target =
+          store.projects.find(x => x.id === input.to) ??
+          store.projects.find(x => x.name.toLowerCase() === q);
+
+        if (!target)
+          throw new Error(
+            `No project is called "${input.to}". There are: ${store.projects.map(x => x.name).join(', ')}.`,
+          );
+
+        if (target.id === p.id)
+          throw new Error(`This thread is already in ${p.name}.`);
+        const dirs = folders(target.id);
+
+        if (dirs.length === 0)
+          throw new Error(
+            `${target.name} has no folders on this computer to work in.`,
+          );
+
+        return {
+          action: 'move',
+          projectId: target.id,
+          from: p.name,
+          to: target.name,
+          folders: dirs,
+        };
+      }
+
+      // action === 'create'
+      const cloudOnly = Boolean(ctx.env?.cloudOnly);
+      const rawDirs = (input.dirs ?? []).map(d => d.trim()).filter(Boolean);
+      const rawRepos = (input.repos ?? [])
+        .map(r => ({
+          url: r.url.trim(),
+          ...(r.branch?.trim() ? {branch: r.branch.trim()} : {}),
+        }))
+        .filter(r => r.url);
+
+      if (rawDirs.length === 0 && rawRepos.length === 0)
         throw new Error(
-          `No project is called "${to}". There are: ${store.projects.map(x => x.name).join(', ')}.`,
+          cloudOnly
+            ? 'create needs at least one repository URL in repos.'
+            : 'create needs at least one folder in dirs or repository URL in repos.',
         );
 
-      if (target.id === p.id)
-        throw new Error(`This thread is already in ${p.name}.`);
-      const dirs = folders(target.id);
-
-      if (dirs.length === 0)
+      if (cloudOnly && rawDirs.length > 0)
         throw new Error(
-          `${target.name} has no folders on this computer to work in.`,
+          'This host runs every thread in the cloud, so projects are git repositories (repos), not local folders (dirs).',
         );
+
+      const resolvedDirs: string[] = [];
+      const seenDirs = new Set<string>();
+
+      for (const raw of rawDirs) {
+        const expanded = expandHome(raw);
+        if (!isAbsolute(expanded))
+          throw new Error(`Folder path must be absolute: "${raw}".`);
+        const abs = resolve(expanded);
+        if (!existsSync(abs))
+          throw new Error(`Folder does not exist: "${abs}".`);
+        let isDir = false;
+
+        try {
+          isDir = statSync(abs).isDirectory();
+        } catch {
+          isDir = false;
+        }
+
+        if (!isDir) throw new Error(`Path is not a directory: "${abs}".`);
+        const canonical = real(abs);
+
+        if (!seenDirs.has(canonical)) {
+          seenDirs.add(canonical);
+          resolvedDirs.push(abs);
+        }
+      }
+
+      const validatedRepos: Array<{url: string; branch?: string}> = [];
+      const seenRepos = new Set<string>();
+
+      for (const repo of rawRepos) {
+        if (!REPO_URL_RE.test(repo.url))
+          throw new Error(
+            `Repository URL must be an https or ssh URL: "${repo.url}".`,
+          );
+        const key = repo.url
+          .replace(/\/+$/, '')
+          .replace(/\.git$/, '')
+          .toLowerCase();
+
+        if (!seenRepos.has(key)) {
+          seenRepos.add(key);
+          validatedRepos.push(repo);
+        }
+      }
+
+      // Check if a project with the exact same local folder already exists (single-folder common case).
+      if (resolvedDirs.length === 1 && validatedRepos.length === 0) {
+        const canonical = real(resolvedDirs[0]!);
+        const existing = store.projects.find(
+          proj =>
+            proj.sources.length === 1 &&
+            proj.sources[0]?.kind === 'folder' &&
+            real(proj.sources[0].path) === canonical,
+        );
+
+        if (existing)
+          throw new Error(
+            `A project for "${resolvedDirs[0]}" already exists: "${existing.name}". Use action "move" with to: "${existing.name}" instead.`,
+          );
+      }
+
+      const defaultName =
+        (resolvedDirs[0] ? basename(resolvedDirs[0]) : undefined) ||
+        (validatedRepos[0]
+          ? defaultRepoName(validatedRepos[0].url)
+          : undefined) ||
+        'Untitled';
+
+      const name = input.name?.trim() || defaultName;
+
+      const canMove = t.placement !== 'cloud' && resolvedDirs.length > 0;
+      const move = canMove ? Boolean(input.move) : false;
 
       return {
-        projectId: target.id,
+        action: 'create',
         from: p.name,
-        to: target.name,
-        folders: dirs,
+        to: name,
+        folders: resolvedDirs,
+        ...(validatedRepos.length > 0 && {repos: validatedRepos}),
+        move,
+        canMove,
       };
     },
 
     async apply(proposal) {
       const {t, p: from} = here();
-      const target = store.project(proposal.projectId);
-      if (!target) throw new Error(`The ${proposal.to} project is gone.`);
-      const mounts = sandboxMounts(target.sources);
-      const before = t.worktreeId;
-      store.setThreadProject(threadId, target.id);
 
-      try {
-        ctx.threads.retarget(threadId, mounts, {unrelated: true});
-      } catch (err) {
-        store.setThreadProject(threadId, from.id);
-        store.setThreadsWorktree([threadId], before);
-        throw new Error(`Couldn't move this thread: ${(err as Error).message}`);
-      }
+      if (proposal.action === 'create') {
+        const sources: SourceInput[] = [
+          ...proposal.folders.map(
+            dir => ({kind: 'folder', path: dir}) as const,
+          ),
+          ...(proposal.repos ?? []).map(
+            r =>
+              ({
+                kind: 'repo',
+                url: r.url,
+                ...(r.branch !== undefined ? {branch: r.branch} : {}),
+              }) as const,
+          ),
+        ];
 
-      // Rebuilt once the turn ends, with the new project's rules, memory and skills.
-      ctx.threads.invalidate(threadId);
+        if (sources.length === 0)
+          throw new Error('A project needs at least one folder or repository.');
+        if (ctx.env?.cloudOnly && sources.some(s => s.kind === 'folder'))
+          throw new Error(
+            'This host runs every thread in the cloud, so projects are git repositories, not folders.',
+          );
 
-      // The open thread follows its project, or the sidebar would close it.
-      if (store.activeThreadId === threadId) ctx.activate(target.id, threadId);
-      else {
+        // If the single folder is a checkout of an unbound account project, bind it instead of duplicating.
+        let project = undefined as ReturnType<typeof store.project>;
+
+        if (sources.length === 1 && sources[0]?.kind === 'folder') {
+          const remote = (
+            await repoIdentity(sources[0].path).catch(() => undefined)
+          )?.remote;
+
+          const unbound = remote ? store.unboundFolder(remote) : undefined;
+
+          if (unbound) {
+            store.bindFolder(
+              unbound.projectId,
+              unbound.sourceId,
+              sources[0].path,
+            );
+
+            ctx.threads.invalidateAll?.(unbound.projectId);
+            project = store.project(unbound.projectId);
+          }
+        }
+
+        if (!project) {
+          project = store.createProject({
+            name: proposal.to,
+            sources,
+          });
+
+          void refreshRepoIdentities(store, project.id);
+        }
+
+        const shouldMove =
+          Boolean(proposal.move) &&
+          t.placement !== 'cloud' &&
+          sandboxMounts(project.sources).length > 0;
+
+        if (shouldMove) {
+          const moved = moveThreadTo(from, project, t.worktreeId);
+
+          return `Added the ${project.name} project.\n${moved}`;
+        }
+
         ctx.broadcastWorkspace();
-        ctx.broadcastSession();
+
+        const locs = project.sources
+          .map(s => (s.kind === 'folder' ? s.path : s.url))
+          .join(', ');
+
+        return `Added the ${project.name} project (${locs}). This thread stays in ${from.name}.`;
       }
 
-      return [
-        `This thread is now in the ${target.name} project. Its folders: ${mounts.map(m => `${m.name} → ${m.path}`).join(', ')}.`,
-        `Every path and command from here on is in these folders. ${target.name}'s rules, memory and skills apply from the user's next message. Paths into ${from.name} work as any folder outside the workspace does.`,
-      ].join('\n');
+      const target = proposal.projectId
+        ? store.project(proposal.projectId)
+        : undefined;
+
+      if (!target) throw new Error(`The ${proposal.to} project is gone.`);
+
+      return moveThreadTo(from, target, t.worktreeId);
     },
 
     placeOf(raw): OtherPlace | undefined {
@@ -167,6 +398,7 @@ export function threadProjectHost(
       if (!t || t.placement === 'cloud') return undefined;
       const expanded =
         raw === '~' ? homedir() : raw.replace(/^~\//, `${homedir()}/`);
+
       // Workspace-relative paths are where the thread already works.
       if (!isAbsolute(expanded)) return undefined;
       const path = real(resolve(expanded));

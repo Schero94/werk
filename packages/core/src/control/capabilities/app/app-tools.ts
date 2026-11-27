@@ -104,7 +104,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     summary:
       "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys" +
       (opts.worktree ? '; moving this thread into a git worktree' : '') +
-      (opts.project ? '; moving this thread to another project' : '') +
+      (opts.project
+        ? '; managing projects and moving this thread between them'
+        : '') +
       (opts.threads ? '; starting new threads' : ''),
     tools: deferred,
   };

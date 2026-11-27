@@ -14,6 +14,7 @@ export type {
   OtherPlace,
   ProjectHost,
   ProjectPlan,
+  ProjectPlanInput,
 } from './control/capabilities/app/project-tool.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export type {

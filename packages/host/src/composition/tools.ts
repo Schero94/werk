@@ -183,12 +183,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ...(store.thread(threadId)?.placement !== 'cloud' && {
           worktree: threadWorktreeHost(ctx, threadId),
         }),
-        // Offering a move waits on a card, which nobody answers while a bot works through a routine; and a bot's
-        // conversation stays in its own place.
-        ...(store.thread(threadId)?.placement !== 'cloud' &&
-          !ctx.bots.ofThread(threadId) && {
-            project: threadProjectHost(ctx, threadId),
-          }),
+        // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
+        // bot's conversation stays in its own place. Cloud threads can still list and create repo projects (moves are
+        // rejected in plan()).
+        ...(!ctx.bots.ofThread(threadId) && {
+          project: threadProjectHost(ctx, threadId),
+        }),
         threads: threadStarterHost(ctx, threadId),
         // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
         // run while nobody watches, and the thread asks the user itself before anything risky.

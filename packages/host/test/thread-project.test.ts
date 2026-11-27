@@ -104,8 +104,9 @@ test('plan names both projects and refuses the one the thread is in', () => {
   const host = threadProjectHost(ctx, thread.id);
 
   assert.deepEqual(
-    {...host.plan('ROKURA'), projectId: '…'},
+    {...host.plan({action: 'move', to: 'ROKURA'}), projectId: '…'},
     {
+      action: 'move',
       projectId: '…',
       from: 'Data Exploration',
       to: 'rokura',
@@ -113,15 +114,25 @@ test('plan names both projects and refuses the one the thread is in', () => {
     },
   );
 
-  assert.throws(() => host.plan('Data Exploration'), /already in/);
-  assert.throws(() => host.plan('nope'), /No project is called "nope"/);
+  assert.throws(
+    () => host.plan({action: 'move', to: 'Data Exploration'}),
+    /already in/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'move', to: 'nope'}),
+    /No project is called "nope"/,
+  );
 });
 
 test('moving points the thread, its sandbox and the open view at the new project', async () => {
   const {store, ctx, thread, rokura, rokuraDir, calls} = setup();
   const host = threadProjectHost(ctx, thread.id);
 
-  const text = await host.apply({domain: 'project', ...host.plan('rokura')});
+  const text = await host.apply({
+    domain: 'project',
+    ...host.plan({action: 'move', to: 'rokura'}),
+  });
 
   assert.equal(store.thread(thread.id)?.projectId, rokura.id);
   assert.equal(store.thread(thread.id)?.worktreeId, null);
@@ -143,7 +154,10 @@ test("a thread that isn't open moves without opening it", async () => {
   store.setActive(data.id, other.id);
   const host = threadProjectHost(ctx, thread.id);
 
-  await host.apply({domain: 'project', ...host.plan('rokura')});
+  await host.apply({
+    domain: 'project',
+    ...host.plan({action: 'move', to: 'rokura'}),
+  });
 
   assert.equal(store.activeThreadId, other.id);
   assert.deepEqual(calls.slice(-2), ['workspace', 'session']);
@@ -159,9 +173,128 @@ test('a failed sandbox move leaves the thread where it was', async () => {
   const host = threadProjectHost(ctx, thread.id);
 
   await assert.rejects(
-    host.apply({domain: 'project', ...host.plan('rokura')}),
+    host.apply({
+      domain: 'project',
+      ...host.plan({action: 'move', to: 'rokura'}),
+    }),
     /Couldn't move this thread: bad folder/,
   );
 
   assert.equal(store.thread(thread.id)?.projectId, data.id);
+});
+
+test('create plans a new local project, validates paths, and defaults the name', () => {
+  const {ctx, thread, rokuraDir} = setup();
+  const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'new-proj-')));
+  const host = threadProjectHost(ctx, thread.id);
+
+  assert.deepEqual(host.plan({action: 'create', dirs: [newDir]}), {
+    action: 'create',
+    from: 'Data Exploration',
+    to: path.basename(newDir),
+    folders: [newDir],
+    move: false,
+    canMove: true,
+  });
+
+  assert.deepEqual(
+    host.plan({action: 'create', name: 'My App', dirs: [newDir], move: true}),
+    {
+      action: 'create',
+      from: 'Data Exploration',
+      to: 'My App',
+      folders: [newDir],
+      move: true,
+      canMove: true,
+    },
+  );
+
+  assert.throws(
+    () => host.plan({action: 'create'}),
+    /needs at least one folder/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'create', dirs: ['relative/path']}),
+    /must be absolute/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'create', dirs: ['/definitely/not/existing/dir']}),
+    /does not exist/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'create', dirs: [rokuraDir]}),
+    /already exists: "rokura"/,
+  );
+});
+
+test('create registers a project without moving, or with moving when requested', async () => {
+  const {store, ctx, data, thread, calls} = setup();
+  const dirA = realpathSync(mkdtempSync(path.join(tmpdir(), 'alpha-')));
+  const dirB = realpathSync(mkdtempSync(path.join(tmpdir(), 'beta-')));
+  const host = threadProjectHost(ctx, thread.id);
+
+  const stayText = await host.apply({
+    domain: 'project',
+    ...host.plan({action: 'create', name: 'Alpha', dirs: [dirA]}),
+  });
+
+  const alpha = store.projects.find(p => p.name === 'Alpha');
+  assert.ok(alpha);
+  assert.equal(store.thread(thread.id)?.projectId, data.id);
+  assert.match(stayText, /Added the Alpha project/);
+  assert.match(stayText, /stays in Data Exploration/);
+  assert.ok(calls.includes('workspace'));
+
+  const moveText = await host.apply({
+    domain: 'project',
+    ...host.plan({action: 'create', name: 'Beta', dirs: [dirB], move: true}),
+  });
+
+  const beta = store.projects.find(p => p.name === 'Beta');
+  assert.ok(beta);
+  assert.equal(store.thread(thread.id)?.projectId, beta.id);
+  assert.match(moveText, /Added the Beta project/);
+  assert.match(moveText, /now in the Beta project/);
+});
+
+test('create respects cloud-only mode and supports git repos', async () => {
+  const {store, ctx, thread} = setup();
+  (ctx as {env?: {cloudOnly?: boolean}}).env = {cloudOnly: true};
+  const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cloud-deny-')));
+  const host = threadProjectHost(ctx, thread.id);
+
+  assert.throws(
+    () => host.plan({action: 'create', dirs: [newDir]}),
+    /in the cloud/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'create', repos: [{url: 'not-a-url'}]}),
+    /https or ssh URL/,
+  );
+
+  const plan = host.plan({
+    action: 'create',
+    repos: [{url: 'https://github.com/n8n-io/n8n.git', branch: 'main'}],
+    move: true,
+  });
+
+  assert.deepEqual(plan, {
+    action: 'create',
+    from: 'Data Exploration',
+    to: 'n8n',
+    folders: [],
+    repos: [{url: 'https://github.com/n8n-io/n8n.git', branch: 'main'}],
+    move: false,
+    canMove: false,
+  });
+
+  const text = await host.apply({domain: 'project', ...plan});
+  const created = store.projects.find(p => p.name === 'n8n');
+  assert.ok(created);
+  assert.equal(created.sources[0]?.kind, 'repo');
+  assert.match(text, /Added the n8n project/);
 });

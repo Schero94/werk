@@ -76,14 +76,30 @@ export const AppProposal = z.discriminatedUnion('domain', [
   }),
   z.object({
     domain: z.literal('project'),
-    /** The project the thread would move to; it works in that project's main checkout. */
-    projectId: z.string(),
-    /** The project the thread is in now and the one it would move to, by name. */
+    /** Move this thread to an existing project, or register a new project (optionally moving this thread into it). */
+    action: z.enum(['move', 'create']).default('move'),
+    /** move: the project the thread would move to; it works in that project's main checkout. */
+    projectId: z.string().optional(),
+    /** The project the thread is in now and the one it would move to (or the new project's name for create). */
     from: z.string().max(200),
     to: z.string().max(200),
-    /** The folders it would work in. */
+    /** The folders the project works in. */
     folders: z.array(z.string().max(1000)).max(50),
-    /** Why the agent offers the move, in its words. */
+    /** create: repository URLs when registering a project from git repositories instead of local folders. */
+    repos: z
+      .array(
+        z.object({
+          url: z.string().max(2048),
+          branch: z.string().max(255).nullable().optional(),
+        }),
+      )
+      .max(50)
+      .optional(),
+    /** create: also move this thread into the new project once it's created. */
+    move: z.boolean().optional(),
+    /** create: whether this thread can be moved into the new project (false for cloud threads or repo-only projects). */
+    canMove: z.boolean().optional(),
+    /** Why the agent offers the move or creation, in its words. */
     reason: z.string().max(500).optional(),
   }),
   z.object({
@@ -173,7 +189,12 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
-  if (p.domain === 'project') return `Move this thread to the ${p.to} project`;
+  if (p.domain === 'project')
+    return p.action === 'create'
+      ? p.move
+        ? `Add the ${p.to} project and move this thread there`
+        : `Add the ${p.to} project`
+      : `Move this thread to the ${p.to} project`;
   if (p.domain === 'thread')
     return p.newWorktree
       ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`

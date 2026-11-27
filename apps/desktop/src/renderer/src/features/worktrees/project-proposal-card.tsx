@@ -14,9 +14,16 @@ type ProjectProposal = Extract<AppProposal, {domain: 'project'}>;
 /** The row the keyboard is on, or the pointer is over; the same tint the question card uses. */
 const CURSOR = 'bg-[color-mix(in_srgb,var(--color-ink)_5%,transparent)]';
 
+interface Choice {
+  label: string;
+  description?: string;
+  approved: boolean;
+  move?: boolean;
+}
+
 /**
- * The thread worked in another of the user's projects, and the agent offers to move it there. Asked once a thread,
- * drawn like the worktree card: the ask, a quiet line on which folders, then move or stay. Staying changes nothing.
+ * The agent offers to move this thread to another project, or to register a new project (optionally moving this thread
+ * into it). Drawn like the worktree card: the ask, a quiet line on which folders or repositories, then the choices.
  */
 export function ProjectProposalCard({
   proposal,
@@ -24,8 +31,10 @@ export function ProjectProposalCard({
   result,
   onAnswer,
 }: ProposalCardProps<ProjectProposal>) {
+  const creating = proposal.action === 'create';
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState(0);
+  const [name, setName] = useState(proposal.to);
   const card = useRef<HTMLDivElement>(null);
   const pending = status === 'pending';
   useEffect(() => {
@@ -35,7 +44,7 @@ export function ProjectProposalCard({
   if (status === 'rejected')
     return (
       <ProposalNote icon={<XIcon size={12} />}>
-        Stayed in {proposal.from}
+        {creating ? `Didn't add ${proposal.to}` : `Stayed in ${proposal.from}`}
       </ProposalNote>
     );
 
@@ -43,7 +52,9 @@ export function ProjectProposalCard({
     if (result?.status === 'error')
       return (
         <ProposalNote icon={<AlertIcon size={12} />}>
-          Couldn't move: {result.summary}
+          {creating
+            ? `Couldn't add ${proposal.to}: ${result.summary}`
+            : `Couldn't move: ${result.summary}`}
         </ProposalNote>
       );
 
@@ -58,33 +69,108 @@ export function ProjectProposalCard({
         }
       >
         {result?.status === 'running'
-          ? `Moving to ${proposal.to}…`
-          : `Working in ${proposal.to}. Its rules and memory apply from your next message`}
+          ? creating
+            ? proposal.move
+              ? `Adding ${proposal.to} and moving there…`
+              : `Adding ${proposal.to}…`
+            : `Moving to ${proposal.to}…`
+          : creating
+            ? proposal.move
+              ? `Added ${proposal.to} and moved this thread there. Its rules and memory apply from your next message`
+              : `Added ${proposal.to} to your projects`
+            : `Working in ${proposal.to}. Its rules and memory apply from your next message`}
       </ProposalNote>
     );
   }
 
-  const choices = [
-    {label: `Move to ${proposal.to}`, approved: true},
-    {label: `Stay in ${proposal.from}`, approved: false},
-  ];
+  const trimmedName = name.trim() || proposal.to;
+  const canMove = creating && Boolean(proposal.canMove);
+
+  const choices: Choice[] = creating
+    ? [
+        ...(canMove && proposal.move
+          ? [
+              {
+                label: `Add ${trimmedName} and move this thread there`,
+                approved: true,
+                move: true,
+              },
+              {
+                label: `Add ${trimmedName}`,
+                description: `Stay in ${proposal.from}`,
+                approved: true,
+                move: false,
+              },
+            ]
+          : [
+              {
+                label: `Add ${trimmedName}`,
+                description: canMove ? `Stay in ${proposal.from}` : undefined,
+                approved: true,
+                move: false,
+              },
+              ...(canMove
+                ? [
+                    {
+                      label: `Add ${trimmedName} and move this thread there`,
+                      approved: true,
+                      move: true,
+                    },
+                  ]
+                : []),
+            ]),
+        {label: "Don't add", approved: false},
+      ]
+    : [
+        {label: `Move to ${proposal.to}`, approved: true},
+        {label: `Stay in ${proposal.from}`, approved: false},
+      ];
 
   const at = Math.min(cursor, choices.length - 1);
 
-  const pick = async (approved: boolean) => {
+  const pick = async (c: Choice) => {
     if (busy) return;
     setBusy(true);
-    await onAnswer(approved).catch(() => setBusy(false));
+    const revised =
+      creating &&
+      c.approved &&
+      (trimmedName !== proposal.to ||
+        Boolean(c.move) !== Boolean(proposal.move))
+        ? {...proposal, to: trimmedName, move: Boolean(c.move)}
+        : undefined;
+
+    await onAnswer(c.approved, revised).catch(() => setBusy(false));
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (busy) return;
+
+    if (e.target instanceof HTMLInputElement) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void pick(choices[at]!);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        card.current?.focus({preventScroll: true});
+        setCursor(Math.min(choices.length - 1, at + 1));
+      }
+
+      return;
+    }
+
     if (e.key === 'ArrowDown') setCursor(Math.min(choices.length - 1, at + 1));
     else if (e.key === 'ArrowUp') setCursor(Math.max(0, at - 1));
-    else if (e.key === 'Enter') void pick(choices[at]!.approved);
+    else if (e.key === 'Enter') void pick(choices[at]!);
     else return;
     e.preventDefault();
   };
+
+  const sources = [
+    ...proposal.folders,
+    ...(proposal.repos ?? []).map(r =>
+      r.branch ? `${r.url} (${r.branch})` : r.url,
+    ),
+  ];
 
   return (
     <div
@@ -96,21 +182,36 @@ export function ProjectProposalCard({
     >
       <div className="flex flex-col gap-0.5 px-4 pt-3.5 pb-1">
         <h3 className="type-body text-pretty text-ink">
-          Move this thread to {proposal.to}?
+          {creating
+            ? `Add ${trimmedName} as a project?`
+            : `Move this thread to ${proposal.to}?`}
         </h3>
         <p
           className="min-w-0 truncate type-small text-muted-soft"
-          title={proposal.folders.join('\n')}
+          title={sources.join('\n')}
         >
-          In{' '}
-          <span className="font-mono text-muted-ink">
-            {proposal.folders.join(', ')}
-          </span>
+          {proposal.folders.length > 0 ? 'In ' : 'From '}
+          <span className="font-mono text-muted-ink">{sources.join(', ')}</span>
         </p>
         {proposal.reason && (
           <p className="type-small text-pretty text-muted-soft">
             {proposal.reason}
           </p>
+        )}
+        {creating && (
+          <label className="mt-1.5 flex items-center gap-2 type-small text-muted-soft">
+            <span className="shrink-0">Name</span>
+            <input
+              type="text"
+              value={name}
+              disabled={busy}
+              maxLength={200}
+              onChange={e => setName(e.target.value)}
+              placeholder={proposal.to}
+              aria-label="Project name"
+              className="h-7 min-w-0 flex-1 rounded-(--radius-control) border border-hairline bg-surface-soft px-2 type-small text-ink outline-none focus:border-ink/40"
+            />
+          </label>
         )}
       </div>
 
@@ -121,7 +222,7 @@ export function ProjectProposalCard({
             type="button"
             disabled={busy}
             onMouseMove={() => setCursor(n)}
-            onClick={() => void pick(c.approved)}
+            onClick={() => void pick(c)}
             className={cn(
               'flex min-h-8 min-w-0 items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
               n === at && CURSOR,
@@ -135,7 +236,7 @@ export function ProjectProposalCard({
               {c.label}
             </span>
             <span className="ml-auto min-w-0 truncate text-muted-soft">
-              {busy && n === at && <SpinnerIcon size={12} />}
+              {busy && n === at ? <SpinnerIcon size={12} /> : c.description}
             </span>
           </button>
         ))}
@@ -148,7 +249,9 @@ export function ProjectProposalCard({
         <span className="flex items-center gap-1">
           <Kbd>↵</Kbd> Pick
         </span>
-        <span className="ml-auto">Asked once in this thread</span>
+        {!creating && (
+          <span className="ml-auto">Asked once in this thread</span>
+        )}
       </div>
     </div>
   );

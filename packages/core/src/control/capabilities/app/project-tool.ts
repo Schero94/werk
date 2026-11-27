@@ -18,8 +18,19 @@ import {fail, ok} from '../tools/define-tool.ts';
 
 type Proposal = Extract<AppProposal, {domain: 'project'}>;
 
-/** What a move would be, worked out by the host before the user is asked. */
+/** What a move or project creation would be, worked out by the host before the user is asked. */
 export type ProjectPlan = Omit<Proposal, 'domain' | 'reason'>;
+
+/** What the agent asks `loop_project` to plan. */
+export type ProjectPlanInput =
+  | {action: 'move'; to: string}
+  | {
+      action: 'create';
+      name?: string;
+      dirs?: string[];
+      repos?: Array<{url: string; branch?: string}>;
+      move?: boolean;
+    };
 
 /**
  * Where a path the agent worked in belongs, when it isn't where this thread works: another of the user's projects,
@@ -37,13 +48,13 @@ export type OtherPlace =
       here: string;
     };
 
-/** Where the host keeps projects; the tool reads them and moves the thread only through it. */
+/** Where the host keeps projects; the tool reads, creates, and moves the thread only through it. */
 export interface ProjectHost {
   /** The project this thread is in and the user's other projects, as text for the agent. */
   show(): string;
-  /** The move to another project a call would make; throws, saying why, when it can't be made. */
-  plan(to: string): ProjectPlan;
-  /** Moves the thread to the project the user approved, mid-turn; returns what the agent should know after. */
+  /** The move or project creation a call would make; throws, saying why, when it can't be made. */
+  plan(input: ProjectPlanInput): ProjectPlan;
+  /** Applies the move or project creation the user approved, mid-turn; returns what the agent should know after. */
   apply(proposal: Proposal): Promise<string>;
   /**
    * Where `path` (a workspace path, absolute or starting with ~) belongs, when it's another project or another
@@ -53,24 +64,64 @@ export interface ProjectHost {
 }
 
 const Input = z.object({
-  action: z.enum(['show', 'move']),
+  action: z.enum(['show', 'move', 'create']),
   to: z
     .string()
     .optional()
     .describe('move: the project to move this thread to, by name.'),
+  name: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'create: the new project name; defaults to the first folder or repository name.',
+    ),
+  dirs: z
+    .array(z.string().max(4096))
+    .max(50)
+    .optional()
+    .describe(
+      'create: one or more absolute local folder paths (or ~ paths) for the new project. Not allowed in cloud-only mode.',
+    ),
+  repos: z
+    .array(
+      z.object({
+        url: z
+          .string()
+          .max(2048)
+          .describe('An https or ssh git repository URL.'),
+        branch: z
+          .string()
+          .max(255)
+          .optional()
+          .describe('Optional branch name.'),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe(
+      'create: one or more git repository URLs for the new project (required in cloud-only mode).',
+    ),
+  move: z
+    .boolean()
+    .optional()
+    .describe(
+      'create: also move this thread into the new project once created (default false; the user can choose on the card).',
+    ),
   reason: z
     .string()
     .max(500)
     .optional()
     .describe(
-      "move: one sentence for the user on why, e.g. 'The files you asked me to change are in rokura.'",
+      "move, create: one sentence for the user on why, e.g. 'The files you asked me to change are in rokura.'",
     ),
 });
 
-const DESCRIPTION = `Moves this thread to another of the user's projects, so it works in that project's folders with its rules, memory and skills.
-- show: the project this thread is in, and the user's other projects with their folders. Runs right away.
+const DESCRIPTION = `Shows the user's projects, moves this thread to another project, or registers a new project in n8n Loop.
+- show: the project this thread is in, and the user's other projects with their folders or repositories. Runs right away.
 - move: moves this thread to another project's main checkout. Shown to the user as a card; you get the outcome once they answer.
-After a move, the new project's folders are the workspace right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old project work as any folder outside the workspace does.`;
+- create: registers a new project from one or more local folders (dirs) or git repositories (repos), optionally moving this thread into it. Shown to the user as a card where they can review the name and choose whether to add it or also move this thread there; you get the outcome once they answer.
+After a move (or create with move), the new project's folders are the workspace right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old project work as any folder outside the workspace does.`;
 
 export function projectAppTool(host: ProjectHost) {
   return appActionTool({
@@ -81,10 +132,32 @@ export function projectAppTool(host: ProjectHost) {
     propose(input) {
       if (input.action === 'show') return null;
 
+      const plan =
+        input.action === 'create'
+          ? host.plan({
+              action: 'create',
+              ...(input.name !== undefined && {name: input.name}),
+              ...(input.dirs !== undefined && {dirs: input.dirs}),
+              ...(input.repos !== undefined && {repos: input.repos}),
+              ...(input.move !== undefined && {move: input.move}),
+            })
+          : host.plan({action: 'move', to: input.to!});
+
       return {
         domain: 'project',
-        ...host.plan(input.to!),
+        ...plan,
         ...(input.reason && {reason: input.reason}),
+      };
+    },
+    revise(proposed, revised) {
+      if (proposed.action !== 'create') return proposed;
+      const to = revised.to.trim() || proposed.to;
+      const move = proposed.canMove ? Boolean(revised.move) : false;
+
+      return {
+        ...proposed,
+        to,
+        move,
       };
     },
     async run(_input, approved) {
@@ -92,8 +165,15 @@ export function projectAppTool(host: ProjectHost) {
 
       try {
         const text = await host.apply(approved.proposal);
+        const p = approved.proposal;
+        const summary =
+          p.action === 'create'
+            ? p.move
+              ? `Added ${p.to} and moved there`
+              : `Added project ${p.to}`
+            : `Moved to ${p.to}`;
 
-        return ok(text, `Moved to ${approved.proposal.to}`);
+        return ok(text, summary);
       } catch (err) {
         return fail(errorMessage(err));
       }
