@@ -84,9 +84,9 @@ function ReleaseRow({
   state: UpdateState;
 }) {
   // The update waiting to install opens on its notes: they're what the user came to read.
-  const [open, setOpen] = useState(
-    () => state.status === 'ready' && release.version === state.next,
-  );
+  const isReady = state.status === 'ready' && release.version === state.next;
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const open = toggled ?? isReady;
 
   return (
     <div className="flex flex-col [&+&]:border-t [&+&]:border-hairline-soft">
@@ -94,7 +94,7 @@ function ReleaseRow({
         type="button"
         className="flex w-full min-w-0 items-center gap-2.5 py-3.5 text-left"
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setToggled(!open)}
       >
         <ChevronRightIcon
           size={12}

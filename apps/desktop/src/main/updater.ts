@@ -51,6 +51,9 @@ async function fetchReleases(): Promise<ReleaseInfo[]> {
  */
 export class Updater {
   private state: UpdateState;
+  /** The version already downloaded and staged for install, so re-checks don't re-download it or drop it on error. */
+  private readyVersion?: string;
+  private checking = false;
 
   constructor(
     private readonly onChange: (state: UpdateState) => void,
@@ -70,28 +73,35 @@ export class Updater {
     if (!feed) void this.refreshReleases();
     if (!app.isPackaged) return;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
-    autoUpdater.autoDownload = true;
+    // Check first, then download only when the release is newer than what's already staged.
+    autoUpdater.autoDownload = false;
     autoUpdater.autoInstallOnAppQuit = true;
-    autoUpdater.on('checking-for-update', () => this.set({status: 'checking'}));
-    autoUpdater.on('update-not-available', () => this.set({status: 'latest'}));
-    autoUpdater.on('update-available', info =>
-      this.set({status: 'downloading', next: info.version, percent: 0}),
-    );
+    autoUpdater.on('checking-for-update', () => {
+      if (!this.readyVersion) this.set({status: 'checking'});
+    });
+
+    autoUpdater.on('update-not-available', () => {
+      if (!this.readyVersion) this.set({status: 'latest'});
+    });
+
+    autoUpdater.on('update-available', info => {
+      if (info.version === this.readyVersion) return;
+      this.set({status: 'downloading', next: info.version, percent: 0});
+      void autoUpdater.downloadUpdate().catch(() => {
+        // The 'error' listener restores readyVersion or records the error.
+      });
+    });
 
     autoUpdater.on('download-progress', p =>
       this.set({status: 'downloading', percent: Math.round(p.percent)}),
     );
 
-    autoUpdater.on('update-downloaded', info =>
-      this.set({status: 'ready', next: info.version, percent: 100}),
-    );
+    autoUpdater.on('update-downloaded', info => {
+      this.readyVersion = info.version;
+      this.set({status: 'ready', next: info.version, percent: 100});
+    });
 
-    autoUpdater.on('error', e =>
-      // A download that's already done stays installable even if a later check fails.
-      this.state.status === 'ready'
-        ? undefined
-        : this.set({status: 'error', error: e.message}),
-    );
+    autoUpdater.on('error', e => this.handleError(e));
 
     setTimeout(
       () => void this.check(),
@@ -107,23 +117,43 @@ export class Updater {
     this.onChange(this.state);
   }
 
+  private handleError(e: Error): void {
+    // A download that's already done stays installable even if a later check or newer download fails.
+    if (this.readyVersion) {
+      if (
+        this.state.status !== 'ready' ||
+        this.state.next !== this.readyVersion
+      )
+        this.set({status: 'ready', next: this.readyVersion, percent: 100});
+
+      return;
+    }
+
+    this.set({status: 'error', error: e.message});
+  }
+
   private async check(): Promise<UpdateState> {
     // A release published since the last look shows up in the list even while an update downloads or waits.
     if (this.state.status !== 'disabled' && !process.env.LOOP_UPDATE_FEED)
       void this.refreshReleases();
 
-    // Busy or already downloaded: nothing to look for.
+    // Busy: nothing to look for. Keep checking when `ready` so a newer release replaces the staged one.
     if (
-      ['disabled', 'checking', 'downloading', 'ready', 'installing'].includes(
+      this.checking ||
+      ['disabled', 'checking', 'downloading', 'installing'].includes(
         this.state.status,
       )
     )
       return this.state;
 
+    this.checking = true;
+
     try {
       await autoUpdater.checkForUpdates();
     } catch (e) {
-      this.set({status: 'error', error: (e as Error).message});
+      this.handleError(e as Error);
+    } finally {
+      this.checking = false;
     }
 
     return this.state;
