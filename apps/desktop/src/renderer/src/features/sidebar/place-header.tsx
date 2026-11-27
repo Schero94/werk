@@ -63,7 +63,6 @@ export function PlaceHeader({
   pending: removing,
   renaming,
   onRename,
-  onStartRename,
   status,
   base,
   merged,
@@ -92,7 +91,6 @@ export function PlaceHeader({
   renaming?: boolean;
   /** The new name, or null when editing was cancelled. */
   onRename?: (name: string | null) => void;
-  onStartRename?: () => void;
   status?: BranchStatus;
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
@@ -194,8 +192,7 @@ export function PlaceHeader({
       active={active}
       header={Boolean(fold)}
       className={cn(
-        'mb-px',
-        fold ? 'h-[26px]' : 'h-[30px]',
+        fold ? 'h-[26px]' : 'mb-px h-[30px]',
         twoLines && 'h-auto min-h-[42px]',
       )}
     >
@@ -217,8 +214,7 @@ export function PlaceHeader({
         )}
         title={renaming || removing ? undefined : rowTitle}
         onClick={e => {
-          // A double-click renames a worktree; it shouldn't also start two threads or fold it back.
-          if (renaming || removing || e.detail > 1) return;
+          if (renaming || removing) return;
           const control = (e.target as Element).closest(
             'button:not([data-place-name]), input, a, [role=button], [role=combobox], [aria-haspopup]',
           );
@@ -257,31 +253,17 @@ export function PlaceHeader({
               )}
             >
               <span className="mr-auto flex min-w-0 items-center gap-1">
-                {onStartRename ? (
-                  <button
-                    ref={nameRef}
-                    type="button"
-                    data-place-name
-                    aria-expanded={fold ? !fold.folded : undefined}
-                    className="min-w-0 shrink cursor-pointer truncate text-left"
-                    title={`${tooltip}\nDouble-click to rename.`}
-                    onDoubleClick={onStartRename}
-                  >
-                    {name}
-                  </button>
-                ) : (
-                  // A button so the keyboard reaches the row's click too; the row does what the click does.
-                  <button
-                    ref={nameRef}
-                    type="button"
-                    data-place-name
-                    aria-expanded={fold ? !fold.folded : undefined}
-                    className="min-w-0 shrink cursor-pointer truncate text-left"
-                    title={tooltip}
-                  >
-                    {title ?? name}
-                  </button>
-                )}
+                {/* A button so the keyboard reaches the row's click too; the row does what the click does. */}
+                <button
+                  ref={nameRef}
+                  type="button"
+                  data-place-name
+                  aria-expanded={fold ? !fold.folded : undefined}
+                  className="min-w-0 shrink cursor-pointer truncate text-left"
+                  title={tooltip}
+                >
+                  {title ?? name}
+                </button>
                 {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
                 name's button carries aria-expanded, so the chevron is only for the eye. */}
                 {!removing && fold && (

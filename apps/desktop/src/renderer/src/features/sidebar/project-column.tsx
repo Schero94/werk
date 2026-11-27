@@ -4,11 +4,21 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ListIcon, PlusIcon} from 'lucide-react';
+import {ListIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useRef, useState} from 'react';
 
-import {ComposeIcon, TerminalIcon} from '@/components/icons';
-import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {
+  ComposeIcon,
+  MoreIcon,
+  PlusIcon,
+  TerminalIcon,
+} from '@/components/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
@@ -16,6 +26,7 @@ import {host} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {useGlide} from '@/lib/use-glide';
 
+import {DraftItem} from './draft-item';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
@@ -29,13 +40,33 @@ import {ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
-  SidebarNav,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
 import {ThreadItem} from './thread-item';
 import {cachedWorktreeStatus, useWorktreeStatus} from './use-worktree-status';
+
+/** New thread, beside its list's caption; lit while the new thread view is open. */
+function NewThreadAction({
+  active,
+  onClick,
+}: {
+  active: boolean;
+  onClick: () => void;
+}): ReactNode {
+  return (
+    <SidebarAction
+      aria-label="New thread"
+      title="New thread"
+      aria-pressed={active}
+      onClick={onClick}
+      className={active ? 'bg-selected text-ink hover:bg-selected' : undefined}
+    >
+      <ComposeIcon size={14} />
+    </SidebarAction>
+  );
+}
 
 /**
  * What Local threads go by in Home, from the git state last read for the project (Home doesn't ask git for every
@@ -136,13 +167,10 @@ export function ProjectColumn({
     void host.newThread(project.id, worktreeId, placement);
   };
 
-  // The new thread view, open in this project, fills the New thread row the way an open thread fills its own.
+  // The new thread view, open in this project, keeps the New thread button lit.
   const drafting =
     workspace.activeProjectId === project.id &&
     workspace.activeThreadId === null;
-
-  /** The list has scrolled under New thread. */
-  const [scrolled, setScrolled] = useState(false);
 
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
 
@@ -199,42 +227,50 @@ export function ProjectColumn({
           />
         }
       />
-      {/* New thread stays put above the list as it scrolls, matching Home; once rows pass under it, a hairline sets it apart. */}
-      <div
-        data-scrolled={scrolled || undefined}
-        className="shrink-0 border-b border-transparent px-2 pt-0.5 pb-2 transition-colors duration-200 data-scrolled:border-hairline-soft"
-      >
-        <SidebarNav active={drafting} onClick={newThread}>
-          <ComposeIcon size={14} />
-          New thread
-        </SidebarNav>
-      </div>
-      <SidebarScroll
-        className="pt-0.5"
-        onScroll={e => setScrolled(e.currentTarget.scrollTop > 0)}
-      >
+      <SidebarScroll className="pt-0.5">
         <SidebarSection
-          className={plain ? 'mt-2' : 'mt-2 mb-2'}
+          // 6px down puts the caption level with the rail's Projects button, as the header is with the logo.
+          className={plain ? 'mt-1.5' : 'mt-1.5 mb-2'}
           action={
-            !plain && (
-              <span className="flex items-center gap-1">
-                {cloudOn && switchable && (
-                  <MachineSwitch
-                    value={side}
-                    onChange={setSide}
-                    threads={own}
-                  />
-                )}
-                {/* The worktrees below register their dialog once they've read git. */}
-                <SidebarAction
-                  aria-label="New worktree"
-                  title="New worktree"
-                  onClick={() => requestNewWorktree(project.id)}
-                >
-                  <PlusIcon size={14} />
-                </SidebarAction>
-              </span>
-            )
+            <span className="flex items-center gap-1">
+              <NewThreadAction active={drafting} onClick={newThread} />
+              {!plain && (
+                <>
+                  {cloudOn && switchable && (
+                    <MachineSwitch
+                      value={side}
+                      onChange={setSide}
+                      threads={own}
+                    />
+                  )}
+                  {/* The worktrees below register their dialog once they've read git. */}
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <SidebarAction
+                          aria-label="Thread actions"
+                          title="Thread actions"
+                        />
+                      }
+                    >
+                      <MoreIcon size={14} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={6}
+                      className="min-w-44"
+                    >
+                      <DropdownMenuItem
+                        onClick={() => requestNewWorktree(project.id)}
+                      >
+                        <PlusIcon size={13} />
+                        New workspace
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </>
+              )}
+            </span>
           }
         >
           Threads
@@ -249,9 +285,25 @@ export function ProjectColumn({
             onOpenConflicts={onOpenConflicts}
             onOpenCloudSettings={onOpenCloudSettings}
           />
-        ) : own.length === 0 ? (
-          <p className="px-2 py-1 type-small text-muted-ink">No threads yet.</p>
         ) : (
+          <>
+            {/* A new thread being shaped, above the threads already started. */}
+            <ul className="flex flex-col gap-px empty:hidden">
+              <DraftItem
+                project={project}
+                place="local"
+                active={drafting}
+                onOpen={onOpenThread}
+              />
+            </ul>
+            {own.length === 0 && !drafting && (
+              <p className="px-2 py-1 type-small text-muted-ink">
+                No threads yet.
+              </p>
+            )}
+          </>
+        )}
+        {plain && own.length > 0 && (
           <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => (
               <ThreadItem
@@ -351,34 +403,28 @@ export function HomeColumn({
     shown.map(t => t.id),
   );
 
-  /** The list has scrolled under New thread. */
-  const [scrolled, setScrolled] = useState(false);
-
   return (
     <>
       <SidebarTop title="Projects" />
-      {/* New thread stays put above the list as it scrolls; once rows pass under it, a hairline sets it apart, like
-          the one above the usage card. */}
-      {onNewThread && (
-        <div
-          data-scrolled={scrolled || undefined}
-          className="shrink-0 border-b border-transparent px-2 pt-0.5 pb-2 transition-colors duration-200 data-scrolled:border-hairline-soft"
+      <SidebarScroll className="pt-0.5">
+        <SidebarSection
+          // Level with the rail's Projects button, as in a project's column.
+          className="mt-1.5"
+          action={
+            onNewThread && (
+              // The new thread view keeps the button lit.
+              <NewThreadAction
+                active={
+                  workspace.activeProjectId !== null &&
+                  workspace.activeThreadId === null
+                }
+                onClick={onNewThread}
+              />
+            )
+          }
         >
-          {/* The new thread view fills the row the way an open thread fills its own. */}
-          <SidebarNav
-            active={
-              workspace.activeProjectId !== null &&
-              workspace.activeThreadId === null
-            }
-            onClick={onNewThread}
-          >
-            <ComposeIcon size={14} />
-            New thread
-          </SidebarNav>
-        </div>
-      )}
-      <SidebarScroll onScroll={e => setScrolled(e.currentTarget.scrollTop > 0)}>
-        <SidebarSection className="mt-3">Recent</SidebarSection>
+          Recent
+        </SidebarSection>
         {recent.length === 0 ? (
           <p className="px-2 py-1 type-small text-muted-ink">
             Your threads will show up here.

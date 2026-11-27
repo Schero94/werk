@@ -374,7 +374,6 @@ export function PlaceTree({
                     .renameWorktree(project.id, w.id, name)
                     .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
                 }}
-                onStartRename={() => onRenaming(w.id)}
                 {...placeOf(w.id, own)}
                 status={ws}
                 base={base}
