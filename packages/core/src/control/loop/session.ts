@@ -1191,6 +1191,9 @@ export class Session {
     let finishReason: string | undefined;
     // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
     let cost: Metered['cost'] = null;
+    // Usage reported on `finish`, applied to `this.budget` once `this.messages` reflects what was kept.
+    let measuredInput = 0;
+    let measuredOutput = 0;
 
     try {
       for await (const part of result.fullStream) {
@@ -1237,7 +1240,8 @@ export class Session {
 
             // Each call resends the whole conversation, so this call's input plus its reply is the context size.
             if (input > 0) {
-              this.budget.contextTokens = input + output;
+              measuredInput = input;
+              measuredOutput = output;
               this.emit({
                 type: 'context.updated',
                 contextTokens: input + output,
@@ -1294,7 +1298,9 @@ export class Session {
         calls.length === 0 &&
         staleThinking(streamError) &&
         this.dropThinking(0)
-      )
+      ) {
+        this.budget.unmeasure();
+
         return this.modelStep(
           signal,
           usage,
@@ -1303,6 +1309,7 @@ export class Session {
           imageRetries,
           retryHint,
         );
+      }
 
       // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
       // itself, and the turn ends for memory to take it in (see `runTurn`).
@@ -1336,18 +1343,18 @@ export class Session {
 
     const responseMessages = await result.responseMessages;
 
-    // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Unmeasure
-    // the budget because `finish` recorded `input + output` for a reply that was discarded (and may have included an
-    // ephemeral retry hint), without advancing `measuredAt`.
+    // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
+    // `measuredInput` (not the discarded output tokens) at the current `this.messages.length`.
     if (!written.trim() && calls.length === 0) {
-      this.budget.unmeasure();
+      if (measuredInput > 0)
+        this.budget.measure(measuredInput, this.messages.length);
 
       return {calls, answered: false, empty: true, finishReason};
     }
 
     this.messages.push(...responseMessages);
-    if (this.budget.contextTokens > 0)
-      this.budget.measuredAt = this.messages.length;
+    if (measuredInput > 0)
+      this.budget.measure(measuredInput + measuredOutput, this.messages.length);
 
     // The SDK already answers some invalid calls itself; don't answer those twice.
     const answered = new Set(

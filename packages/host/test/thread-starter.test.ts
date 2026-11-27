@@ -15,7 +15,16 @@ import {threadStarterHost} from '../src/threads/thread-starter.ts';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
 
-function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
+function setup(
+  opts: {
+    failStart?: boolean;
+    asBot?: boolean;
+    appPolicy?: 'read-only' | 'ask' | 'auto' | 'yolo';
+    appNetwork?: 'off' | 'git' | 'full';
+    parentPolicy?: 'read-only' | 'ask' | 'auto' | 'yolo';
+    parentNetwork?: 'off' | 'git' | 'full';
+  } = {},
+) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));
   const store = new WorkspaceStore(null, dir);
   // App's folder is a git checkout on main, with one commit.
@@ -68,7 +77,17 @@ function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
     id: 'bot-mira',
     name: 'Mira',
     projectId: miraPlace.id,
-    threadId: store.createThread(miraPlace.id, 'Mira', 'model-1').id,
+    threadId: store.createThread(
+      miraPlace.id,
+      'Mira',
+      'model-1',
+      undefined,
+      'local',
+      {
+        ...(opts.parentPolicy && {policy: opts.parentPolicy}),
+        ...(opts.parentNetwork && {network: opts.parentNetwork}),
+      },
+    ).id,
   };
 
   const scout = {
@@ -81,7 +100,17 @@ function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
   const bots = [mira, scout];
   const parent = opts.asBot
     ? store.thread(mira.threadId)!
-    : store.createThread(app.id, 'Plan the release', 'model-1');
+    : store.createThread(
+        app.id,
+        'Plan the release',
+        'model-1',
+        undefined,
+        'local',
+        {
+          ...(opts.parentPolicy && {policy: opts.parentPolicy}),
+          ...(opts.parentNetwork && {network: opts.parentNetwork}),
+        },
+      );
 
   const started: {threadId: string; text: string}[] = [];
   const queued: {threadId: string; text: string; intent?: unknown}[] = [];
@@ -92,6 +121,8 @@ function setup(opts: {failStart?: boolean; asBot?: boolean} = {}) {
     env: {dataDir: path.join(dir, 'data')},
     gitLocks: new GitLocks(),
     settings: {
+      policy: opts.appPolicy ?? 'auto',
+      network: opts.appNetwork ?? 'git',
       modelFor: (id?: string) => ({id: id ?? 'default'}),
       worktreeCopy: ['.env*'],
     },
@@ -368,4 +399,50 @@ test('only a bot keeps a thread to itself', async () => {
   const plan = await host.plan({title: 't', prompt: 'p'});
   await host.start({domain: 'thread', ...plan, private: true});
   assert.equal(store.thread(plan.threadId)!.privateTo, undefined);
+});
+
+test("a bot's thread that appears in a project inherits the project's permissions, not the bot's", async () => {
+  const {host, store} = setup({
+    asBot: true,
+    appPolicy: 'yolo',
+    appNetwork: 'full',
+    parentPolicy: 'read-only',
+    parentNetwork: 'off',
+  });
+
+  // Visible in the project (for_user: true -> not private): gets the project's/app's permissions.
+  const visible = await host.plan({
+    title: 'Visible',
+    prompt: 'p',
+    project: 'app',
+  });
+
+  await host.start({domain: 'thread', ...visible});
+  assert.equal(store.thread(visible.threadId)!.policy, 'yolo');
+  assert.equal(store.thread(visible.threadId)!.network, 'full');
+
+  // Private bot working thread: keeps the bot's own permissions.
+  const scratch = await host.plan({
+    title: 'Scratch',
+    prompt: 'p',
+    project: 'app',
+  });
+
+  await host.start({domain: 'thread', ...scratch, private: true});
+  assert.equal(store.thread(scratch.threadId)!.policy, 'read-only');
+  assert.equal(store.thread(scratch.threadId)!.network, 'off');
+});
+
+test('a non-bot thread still passes its own permissions to threads it starts', async () => {
+  const {host, store} = setup({
+    appPolicy: 'yolo',
+    appNetwork: 'full',
+    parentPolicy: 'ask',
+    parentNetwork: 'off',
+  });
+
+  const plan = await host.plan({title: 'Child', prompt: 'p'});
+  await host.start({domain: 'thread', ...plan});
+  assert.equal(store.thread(plan.threadId)!.policy, 'ask');
+  assert.equal(store.thread(plan.threadId)!.network, 'off');
 });

@@ -56,3 +56,72 @@ test("a turn notes the model and effort it switched to, not the thread's first",
     [undefined, undefined, undefined, {model: 'Opus', effort: 'low'}],
   );
 });
+
+test('loading a batch of events matches applying them one by one', () => {
+  const step = {
+    model: 'Opus',
+    inputTokens: 10,
+    outputTokens: 5,
+    cachedTokens: 0,
+  };
+
+  const events: CoreEvent[] = [
+    ev({type: 'turn.started', text: 'first'}),
+    ev({
+      type: 'tool.started',
+      callId: 'c1',
+      tool: 'read_file',
+      input: {path: 'a'},
+    }),
+    ev({type: 'tool.output', callId: 'c1', chunk: 'ok'}),
+    ev({
+      type: 'approval.request',
+      requestId: 'r1',
+      callId: 'c1',
+      action: {kind: 'tool', tool: 'read_file', input: {}},
+    }),
+    ev({type: 'context.updated', contextTokens: 100, step}),
+    // Turn fails with an auth error while c1 and r1 are still open.
+    ev({
+      type: 'turn.finished',
+      status: 'failed',
+      error: '401 Unauthorized API key',
+      usage: {inputTokens: 10, outputTokens: 5},
+    }),
+    // Next turn closes the auth offer; assistant reply resolves it.
+    ev({type: 'turn.started', text: 'second'}),
+    ev({type: 'assistant.delta', text: 'hello'}),
+    ev({
+      type: 'tool.started',
+      callId: 'c2',
+      tool: 'read_file',
+      input: {path: 'b'},
+    }),
+    ev({type: 'tool.finished', callId: 'c2', ok: true, output: 'done'}),
+    done(),
+    // Withdrawn turn rolls back items.
+    ev({type: 'turn.started', text: 'withdrawn'}),
+    ev({
+      type: 'turn.finished',
+      status: 'cancelled',
+      withdrawn: true,
+      usage: {inputTokens: 0, outputTokens: 0},
+    }),
+  ];
+
+  const batch = reduce(emptyTranscript, {type: 'load', events});
+  const single = events.reduce(
+    (s, event) => reduce(s, {type: 'event', event}),
+    emptyTranscript,
+  );
+
+  const stripIds = (t: typeof batch) => ({
+    ...t,
+    items: t.items.map(i => ({
+      ...i,
+      id: i.id.startsWith('local-') ? 'local' : i.id,
+    })),
+  });
+
+  assert.deepEqual(stripIds(batch), stripIds(single));
+});

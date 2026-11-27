@@ -36,6 +36,7 @@ import {
   parseOutput,
   REFLECTOR_SYSTEM,
   touchedFiles,
+  withObservation,
 } from '../../src/intelligence/memory/index.ts';
 import {
   callChunks,
@@ -2327,4 +2328,163 @@ test('empty <observations> in a session still advances covers and preserves the 
     second?.suggestedResponse,
     'Edit a.txt instead of reading it again.',
   );
+});
+
+test('an empty reply right after resuming from memory keeps measuredAt current instead of recounting the whole history', async () => {
+  const {sandbox} = tempSandbox();
+  // Raw history far larger than the 10k window, already compacted by an observation on its last message.
+  const bulk = 'x'.repeat(60_000);
+  const history: ModelMessage[] = [
+    {role: ROLE.user, content: bulk},
+    withObservation(
+      {role: ROLE.assistant, content: 'Summarized earlier work.'},
+      {
+        observations: '* 🔴 (10:00) Earlier work summarized.',
+        tokens: 50,
+        covers: 2,
+        at: Date.now() - 600_000,
+        files: {},
+        reflected: false,
+      },
+    ),
+  ];
+
+  const emptyMalformed = () => ({
+    stream: simulateReadableStream({
+      chunks: [
+        {type: 'reasoning-start' as const, id: 'r'},
+        {type: 'reasoning-delta' as const, id: 'r', delta: 'thinking'},
+        {type: 'reasoning-end' as const, id: 'r'},
+        {
+          type: 'finish' as const,
+          usage: {
+            ...usage,
+            inputTokens: {
+              total: 1_200,
+              noCache: 1_200,
+              cacheRead: 0,
+              cacheWrite: 0,
+            },
+            outputTokens: {total: 300, text: 0, reasoning: 300},
+          },
+          finishReason: {
+            unified: 'other' as const,
+            raw: 'MALFORMED_FUNCTION_CALL',
+          },
+        },
+      ],
+    }),
+  });
+
+  const observer = memoryModel(
+    '<observations>\n* 🔴 (10:05) Should not be forced.\n</observations>',
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [emptyMalformed(), textStep('Recovered.')],
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model,
+    history,
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer.model},
+      cacheTtlMs: -1,
+      observeAtShare: 0,
+      observeNewShare: 0.5,
+    },
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  const result = await session.run('continue');
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Recovered.');
+  assert.equal(model.doStreamCalls.length, 2);
+  assert.equal(
+    events.some(
+      e => e.type === 'memory.updated' && e.phase === 'observing' && e.forced,
+    ),
+    false,
+  );
+});
+
+test('consecutive empty replies after resuming from memory do not leave a stale measuredAt for the next turn', async () => {
+  const {sandbox} = tempSandbox();
+  const bulk = 'y'.repeat(60_000);
+  const history: ModelMessage[] = [
+    {role: ROLE.user, content: bulk},
+    withObservation(
+      {role: ROLE.assistant, content: 'Summarized earlier work.'},
+      {
+        observations: '* 🔴 (10:00) Earlier work summarized.',
+        tokens: 50,
+        covers: 2,
+        at: Date.now() - 600_000,
+        files: {},
+        reflected: false,
+      },
+    ),
+  ];
+
+  const emptyMalformed = () => ({
+    stream: simulateReadableStream({
+      chunks: [
+        {
+          type: 'finish' as const,
+          usage: {
+            ...usage,
+            inputTokens: {
+              total: 1_200,
+              noCache: 1_200,
+              cacheRead: 0,
+              cacheWrite: 0,
+            },
+            outputTokens: {total: 300, text: 0, reasoning: 300},
+          },
+          finishReason: {
+            unified: 'other' as const,
+            raw: 'MALFORMED_FUNCTION_CALL',
+          },
+        },
+      ],
+    }),
+  });
+
+  const observer = memoryModel(
+    '<observations>\n* 🔴 (10:05) Unused.\n</observations>',
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      emptyMalformed(),
+      emptyMalformed(),
+      emptyMalformed(),
+      textStep('Next turn works.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    history,
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer.model},
+      cacheTtlMs: 300_000,
+      observeAtShare: 0,
+      observeNewShare: 0.5,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const first = await session.run('first try');
+  assert.equal(first.status, 'failed');
+  assert.match(first.error ?? '', /MALFORMED_FUNCTION_CALL/);
+
+  const second = await session.run('second try');
+  assert.equal(second.status, 'completed');
+  assert.equal(second.text, 'Next turn works.');
 });

@@ -409,6 +409,10 @@ export class WorkspaceStore {
     return this.files.load(id, data => this.saveThread(id, data));
   }
 
+  loadThreadEvents(id: string): {events: CoreEvent[]; history: History | null} {
+    return this.files.loadEvents(id, data => this.saveThread(id, data));
+  }
+
   peekEvents(id: string): CoreEvent[] {
     return this.files.peekEvents(id);
   }

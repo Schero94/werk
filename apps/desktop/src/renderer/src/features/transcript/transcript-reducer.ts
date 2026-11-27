@@ -252,22 +252,90 @@ function appendOutput(output: string, chunk: string): string {
 }
 
 /**
- * While a batch of events is applied, the item list the batch has made so far. Only the batch's own in-between states
- * hold it, so later events in the batch change it in place rather than copying it again: copying the whole list once
- * per event made loading a thread of thousands of events quadratic, the bulk of the stall when opening a long one.
+ * Per-batch mutable arrays and indices kept while `applyBatch` runs, so loading a thread of thousands of events is
+ * linear instead of quadratic. Only the batch's own in-between states hold these arrays, so later events in the batch
+ * mutate them in place rather than copying or rescanning the whole transcript on every turn and tool call.
  */
-let batchItems: Item[] | null = null;
-let batching = false;
+interface BatchState {
+  items: Item[] | null;
+  steps: StepUsage[] | null;
+  turnSteps: StepUsage[] | null;
+  byId: Map<string, number>;
+  openOffers: Set<number>;
+  unresolvedAuth: Set<number>;
+  openPending: Set<number>;
+}
 
-/** Applies events in order; the item list is copied at most once, however many of them change it. */
+let batch: BatchState | null = null;
+
+function isOpenOffer(item: Item): boolean {
+  return (
+    item.kind === 'notice' &&
+    Boolean(
+      item.resumable ||
+      item.contextFull?.offer ||
+      item.turnFailed?.offer ||
+      item.authFailed?.offer,
+    )
+  );
+}
+
+function isUnresolvedAuth(item: Item): boolean {
+  return (
+    item.kind === 'notice' &&
+    Boolean(item.authFailed && !item.authFailed.resolved)
+  );
+}
+
+function isOpenPending(item: Item): boolean {
+  return (
+    (item.kind === 'approval' && item.status === 'pending') ||
+    (item.kind === 'tool' &&
+      (item.status === 'running' || item.agent?.status === 'running'))
+  );
+}
+
+function trackBatchItem(b: BatchState, index: number, item: Item): void {
+  if (item.kind === 'tool' || item.kind === 'approval')
+    b.byId.set(item.id, index);
+
+  if (isOpenOffer(item)) b.openOffers.add(index);
+  else b.openOffers.delete(index);
+
+  if (isUnresolvedAuth(item)) b.unresolvedAuth.add(index);
+  else b.unresolvedAuth.delete(index);
+
+  if (isOpenPending(item)) b.openPending.add(index);
+  else b.openPending.delete(index);
+}
+
+function rebuildBatchIndex(b: BatchState, items: readonly Item[]): void {
+  b.byId.clear();
+  b.openOffers.clear();
+  b.unresolvedAuth.clear();
+  b.openPending.clear();
+  for (let i = 0; i < items.length; i++) trackBatchItem(b, i, items[i]!);
+}
+
+/** Applies events in order; the item and step lists are copied at most once, however many events change them. */
 function applyBatch(state: Transcript, events: CoreEvent[]): Transcript {
-  batching = true;
+  const b: BatchState = {
+    items: null,
+    steps: null,
+    turnSteps: null,
+    byId: new Map(),
+    openOffers: new Set(),
+    unresolvedAuth: new Set(),
+    openPending: new Set(),
+  };
+
+  if (state.items.length > 0) rebuildBatchIndex(b, state.items);
+  batch = b;
 
   try {
     return coalesce(events).reduce(applyEvent, state);
   } finally {
-    batching = false;
-    batchItems = null;
+    batch = null;
   }
 }
 
@@ -280,6 +348,12 @@ let toolIds: {items: Item[]; ids: Set<string>} | null = null;
 
 /** Whether `items` has a tool call with this id. */
 function hasTool(items: Item[], id: string): boolean {
+  if (batch) {
+    const idx = batch.byId.get(id);
+
+    return idx !== undefined && items[idx]?.kind === 'tool';
+  }
+
   if (toolIds?.items !== items) {
     const ids = new Set<string>();
     for (const item of items) if (item.kind === 'tool') ids.add(item.id);
@@ -291,29 +365,45 @@ function hasTool(items: Item[], id: string): boolean {
 
 /** `items` to change: itself when the running batch made it and no one else has seen it, otherwise a copy. */
 function own(items: Item[]): Item[] {
-  if (items === batchItems) return items;
+  if (batch && items === batch.items) return items;
   const copy = items.slice();
-  if (batching) batchItems = copy;
+  if (batch) batch.items = copy;
   // The copy has the same calls; changes made to it in place never add or remove one except through `append`.
   if (toolIds?.items === items) toolIds.items = copy;
 
   return copy;
 }
 
-/** A list the running batch just made, so later events in the batch may change it in place. */
-function adopt(items: Item[]): Item[] {
-  if (batching) batchItems = items;
-
-  return items;
-}
-
 /** `items` with `item` added at the end, copied or not as `own` decides. */
 function append(items: Item[], item: Item): Item[] {
   const next = own(items);
+  const idx = next.length;
   next.push(item);
+  if (batch) trackBatchItem(batch, idx, item);
   if (item.kind === 'tool' && toolIds?.items === next) toolIds.ids.add(item.id);
 
   return next;
+}
+
+function appendStep(
+  steps: StepUsage[],
+  step: StepUsage,
+  kind: 'steps' | 'turnSteps',
+): StepUsage[] {
+  if (!batch) return [...steps, step];
+  const owned = batch[kind];
+
+  if (steps === owned) {
+    steps.push(step);
+
+    return steps;
+  }
+
+  const copy = steps.slice();
+  copy.push(step);
+  batch[kind] = copy;
+
+  return copy;
 }
 
 export function reduce(state: Transcript, action: Action): Transcript {
@@ -383,6 +473,65 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         next &&
         (prev.model.id !== next.model.id || prev.effort !== next.effort);
 
+      const closeOffer = (item: Item): Item =>
+        item.kind === 'notice' &&
+        (item.resumable ||
+          item.contextFull?.offer ||
+          item.turnFailed?.offer ||
+          item.authFailed?.offer)
+          ? {
+              ...item,
+              resumable: false,
+              ...(item.resumable &&
+                e.intent?.kind === 'resume' &&
+                e.intent.after !== 'context-full' && {resumed: true}),
+              ...(item.contextFull && {contextFull: {offer: false}}),
+              ...(item.turnFailed && {
+                turnFailed: {
+                  offer: false,
+                  resumed:
+                    item.turnFailed.offer &&
+                    e.intent?.kind === 'resume' &&
+                    e.intent.after === 'failed',
+                },
+              }),
+              ...(item.authFailed && {
+                authFailed: {...item.authFailed, offer: false},
+              }),
+            }
+          : item;
+
+      const userItem: Item = {
+        kind: 'user',
+        id: localId(),
+        text: e.text,
+        threadId: e.sessionId,
+        attachments: e.attachments ?? [],
+        intent: e.intent,
+        ...(switched && {
+          switchedTo: {model: next.model.name, effort: next.effort},
+        }),
+      };
+
+      const items = own(state.items);
+
+      // A new turn takes over from an interrupted or full one, so it can't be continued any more.
+      if (batch) {
+        for (const i of batch.openOffers) {
+          const item = items[i];
+          if (!item) continue;
+          const updated = closeOffer(item);
+          items[i] = updated;
+          trackBatchItem(batch, i, updated);
+        }
+      } else {
+        for (let i = 0; i < items.length; i++) items[i] = closeOffer(items[i]!);
+      }
+
+      const idx = items.length;
+      items.push(userItem);
+      if (batch) trackBatchItem(batch, idx, userItem);
+
       return {
         ...state,
         running: true,
@@ -390,48 +539,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         turnRecalled: undefined,
         turnStartedAt: e.at,
         runtime: next ?? prev,
-        items: adopt([
-          // A new turn takes over from an interrupted or full one, so it can't be continued any more.
-          ...state.items.map((item): Item =>
-            item.kind === 'notice' &&
-            (item.resumable ||
-              item.contextFull?.offer ||
-              item.turnFailed?.offer ||
-              item.authFailed?.offer)
-              ? {
-                  ...item,
-                  resumable: false,
-                  ...(item.resumable &&
-                    e.intent?.kind === 'resume' &&
-                    e.intent.after !== 'context-full' && {resumed: true}),
-                  ...(item.contextFull && {contextFull: {offer: false}}),
-                  ...(item.turnFailed && {
-                    turnFailed: {
-                      offer: false,
-                      resumed:
-                        item.turnFailed.offer &&
-                        e.intent?.kind === 'resume' &&
-                        e.intent.after === 'failed',
-                    },
-                  }),
-                  ...(item.authFailed && {
-                    authFailed: {...item.authFailed, offer: false},
-                  }),
-                }
-              : item,
-          ),
-          {
-            kind: 'user',
-            id: localId(),
-            text: e.text,
-            threadId: e.sessionId,
-            attachments: e.attachments ?? [],
-            intent: e.intent,
-            ...(switched && {
-              switchedTo: {model: next.model.name, effort: next.effort},
-            }),
-          },
-        ]),
+        items,
       };
     }
 
@@ -526,13 +634,17 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       // Continuing right after the observations were updated: the update's divider becomes this one, in place, so the
       // two read as one line and nothing below shifts.
       const before = items[at - 1];
+
       if (
         e.phase === 'resumed' &&
         before?.kind === 'memory' &&
         before.phase === 'observed'
       ) {
         items[at - 1] = {...item, id: before.id};
-      } else items.splice(at, 0, item);
+      } else {
+        items.splice(at, 0, item);
+        if (batch && at < items.length - 1) rebuildBatchIndex(batch, items);
+      }
 
       return {...state, items};
     }
@@ -548,18 +660,39 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       }
 
       const items = own(state.items);
+
       // A reply means the provider accepted the key, so earlier key errors show as fixed.
-      items.forEach((item, i) => {
-        if (
-          item.kind === 'notice' &&
-          item.authFailed &&
-          !item.authFailed.resolved
-        )
-          items[i] = {
-            ...item,
-            authFailed: {...item.authFailed, resolved: true},
-          };
-      });
+      if (batch) {
+        for (const i of batch.unresolvedAuth) {
+          const item = items[i];
+
+          if (
+            item?.kind === 'notice' &&
+            item.authFailed &&
+            !item.authFailed.resolved
+          ) {
+            const updated: Item = {
+              ...item,
+              authFailed: {...item.authFailed, resolved: true},
+            };
+
+            items[i] = updated;
+            trackBatchItem(batch, i, updated);
+          }
+        }
+      } else {
+        items.forEach((item, i) => {
+          if (
+            item.kind === 'notice' &&
+            item.authFailed &&
+            !item.authFailed.resolved
+          )
+            items[i] = {
+              ...item,
+              authFailed: {...item.authFailed, resolved: true},
+            };
+        });
+      }
 
       items.push({kind: 'assistant', id: localId(), text: e.text});
 
@@ -666,8 +799,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         contextBreakdown: e.breakdown ?? null,
         ...(e.step
           ? {
-              steps: [...state.steps, e.step],
-              turnSteps: [...state.turnSteps, e.step],
+              steps: appendStep(state.steps, e.step, 'steps'),
+              turnSteps: appendStep(state.turnSteps, e.step, 'turnSteps'),
             }
           : {}),
       };
@@ -763,8 +896,8 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           ...agent,
           steps: [...agent.steps, e.step],
         })),
-        steps: [...state.steps, e.step],
-        turnSteps: [...state.turnSteps, e.step],
+        steps: appendStep(state.steps, e.step, 'steps'),
+        turnSteps: appendStep(state.turnSteps, e.step, 'turnSteps'),
       };
 
     case 'agent.finished':
@@ -783,6 +916,11 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
         const items = start === -1 ? state.items : state.items.slice(0, start);
 
+        if (batch && start !== -1) {
+          batch.items = items;
+          rebuildBatchIndex(batch, items);
+        }
+
         return {
           ...state,
           running: false,
@@ -797,39 +935,58 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         outputTokens: state.usage.outputTokens + e.usage.outputTokens,
       };
 
+      const finishPending = (item: Item): Item => {
+        if (item.kind === 'approval' && item.status === 'pending')
+          return {...item, status: 'rejected'};
+        if (item.kind !== 'tool') return item;
+        const agent =
+          item.agent?.status === 'running'
+            ? {
+                ...item.agent,
+                status:
+                  e.status === 'completed'
+                    ? ('interrupted' as const)
+                    : e.status,
+              }
+            : item.agent;
+
+        if (item.status === 'running')
+          return {
+            ...item,
+            status: 'error',
+            agent,
+            ...(e.status === 'cancelled' && {stopped: true}),
+          };
+
+        // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
+        return agent === item.agent ? item : {...item, agent};
+      };
+
       // Anything still pending can no longer be answered, and nothing still running will report back.
-      const items = adopt(
-        state.items.map((item): Item => {
-          if (item.kind === 'approval' && item.status === 'pending')
-            return {...item, status: 'rejected'};
-          if (item.kind !== 'tool') return item;
-          const agent =
-            item.agent?.status === 'running'
-              ? {
-                  ...item.agent,
-                  status:
-                    e.status === 'completed'
-                      ? ('interrupted' as const)
-                      : e.status,
-                }
-              : item.agent;
+      const items = own(state.items);
 
-          if (item.status === 'running')
-            return {
-              ...item,
-              status: 'error',
-              agent,
-              ...(e.status === 'cancelled' && {stopped: true}),
-            };
+      if (batch) {
+        for (const i of batch.openPending) {
+          const item = items[i];
+          if (!item) continue;
+          const updated = finishPending(item);
+          items[i] = updated;
+          trackBatchItem(batch, i, updated);
+        }
+      } else {
+        for (let i = 0; i < items.length; i++)
+          items[i] = finishPending(items[i]!);
+      }
 
-          // Unchanged items keep their identity, so earlier turns' groups and rows are reused.
-          return agent === item.agent ? item : {...item, agent};
-        }),
-      );
+      const pushItem = (item: Item) => {
+        const idx = items.length;
+        items.push(item);
+        if (batch) trackBatchItem(batch, idx, item);
+      };
 
       if (e.status === 'failed') {
         const text = e.error ?? 'The turn failed.';
-        items.push({
+        pushItem({
           kind: 'notice',
           id: localId(),
           tone: 'error',
@@ -844,7 +1001,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       }
 
       if (e.status === 'cancelled')
-        items.push({
+        pushItem({
           kind: 'notice',
           id: localId(),
           tone: 'info',
@@ -852,7 +1009,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         });
 
       if (e.status === 'interrupted') {
-        items.push({
+        pushItem({
           kind: 'notice',
           id: localId(),
           tone: 'info',
@@ -862,7 +1019,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       }
 
       if (e.status === 'step-limit') {
-        items.push({
+        pushItem({
           kind: 'notice',
           id: localId(),
           tone: 'info',
@@ -872,7 +1029,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       }
 
       if (e.status === 'context-full') {
-        items.push({
+        pushItem({
           kind: 'notice',
           id: localId(),
           tone: 'info',
@@ -888,7 +1045,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           ? state.turnStartedAt + e.durationMs
           : undefined;
 
-      items.push({
+      pushItem({
         kind: 'turn-end',
         id: localId(),
         durationMs: e.durationMs,
@@ -927,11 +1084,15 @@ function update(
   id: string,
   fn: (item: Item) => Item,
 ): Transcript {
-  // Usually the item is near the end, so search from there and copy the array once.
-  const i = state.items.findLastIndex(item => item.id === id);
+  const i = batch
+    ? (batch.byId.get(id) ?? -1)
+    : state.items.findLastIndex(item => item.id === id);
+
   if (i === -1) return state;
   const items = own(state.items);
-  items[i] = fn(items[i]!);
+  const next = fn(items[i]!);
+  items[i] = next;
+  if (batch) trackBatchItem(batch, i, next);
 
   return {...state, items};
 }

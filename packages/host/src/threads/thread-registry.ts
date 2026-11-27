@@ -41,7 +41,8 @@ interface LiveThread {
   session: Session | null;
   /** The session's sandbox, shared with its subagents and pages; retargeted in place when the thread moves mid-turn. */
   sandbox?: Runtime['sandbox'];
-  history: History;
+  /** Loaded on demand when a turn starts or history is requested; null while only viewing the thread's events. */
+  history: History | null;
   events: CoreEvent[];
   status: ThreadStatus;
   /** Cards (questions, approvals) the running turn is waiting on the user to answer, by request id. */
@@ -112,10 +113,10 @@ export interface ThreadRegistryDeps {
 }
 
 /** How many recently used threads stay loaded; older idle ones are dropped and reloaded from disk when needed. */
-export const KEEP_LOADED = 5;
+export const KEEP_LOADED = 16;
 
 /** How much saved thread the recently used ones may add up to; a few very long threads count for many short ones. */
-export const LOADED_BYTES = 24 * 1024 * 1024;
+export const LOADED_BYTES = 48 * 1024 * 1024;
 
 /**
  * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by
@@ -184,8 +185,11 @@ export class ThreadRegistry {
   peekHistory(id: string): Readonly<History> {
     const t = this.live.get(id);
     if (t?.session?.running) return t.session.history;
-    if (t && t.version === this.deps.store.threadVersion(id))
-      return t.session ? t.session.history : t.history;
+
+    if (t && t.version === this.deps.store.threadVersion(id)) {
+      if (t.session) return t.session.history;
+      if (t.history !== null) return t.history;
+    }
 
     return this.deps.store.peekHistory(id);
   }
@@ -210,6 +214,14 @@ export class ThreadRegistry {
     return edits;
   }
 
+  /** Changes whenever `peekEvents(id)` can return different events, including during a running turn. */
+  eventsVersion(id: string): string {
+    const running = this.runningEvents(id);
+    const persisted = this.deps.store.eventsVersion(id);
+
+    return running ? `${persisted}:running:${running.length}` : persisted;
+  }
+
   /** The events of a thread whose turn is running, which are ahead of its saved file; null otherwise. */
   runningEvents(id: string): readonly CoreEvent[] | null {
     const t = this.live.get(id);
@@ -222,7 +234,7 @@ export class ThreadRegistry {
     const t = this.get(id);
 
     return {
-      history: t.session ? [...t.session.history] : t.history,
+      history: t.session ? [...t.session.history] : this.ensureHistory(id, t),
       events: t.events,
     };
   }
@@ -302,7 +314,7 @@ export class ThreadRegistry {
                 ),
               ),
       },
-      history: [...t.history],
+      history: [...this.ensureHistory(threadId, t)],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>
@@ -366,7 +378,10 @@ export class ThreadRegistry {
     );
 
     const preamble = requestPreamble(extra);
-    const messages = t.session ? t.session.history : t.history;
+    const messages = t.session
+      ? t.session.history
+      : this.ensureHistory(threadId, t);
+
     const usage: ThreadContext['usage'] = [];
     const memory: ThreadContext['memory'] = [];
 
@@ -536,7 +551,7 @@ export class ThreadRegistry {
       this.live.set(id, t);
     } else {
       const version = this.deps.store.threadVersion(id);
-      const data = this.deps.store.loadThread(id);
+      const data = this.deps.store.loadThreadEvents(id);
       t = {
         session: null,
         history: data.history,
@@ -659,13 +674,20 @@ export class ThreadRegistry {
     }
   }
 
+  /** Loads `t.history` from storage the first time a viewed thread actually needs its model history. */
+  private ensureHistory(id: string, t: LiveThread): History {
+    if (t.history === null) t.history = this.deps.store.peekHistory(id);
+
+    return t.history;
+  }
+
   /** Saves the whole thread, which then holds everything the running turn's journal did. */
   private persist(threadId: string): void {
     const t = this.live.get(threadId);
     if (!t) return;
     if (t.session) t.history = [...t.session.history];
     this.deps.store.saveThread(threadId, {
-      history: t.history,
+      history: this.ensureHistory(threadId, t),
       events: t.events,
     });
 
@@ -749,7 +771,11 @@ export class ThreadRegistry {
     const last = t.events.findLast(e => e.type === 'context.updated');
     if (last?.type !== 'context.updated' || last.breakdown) return;
     if (!this.deps.store.thread(threadId)) return;
-    last.breakdown = estimateContextBreakdown(t.history, last.contextTokens);
+    last.breakdown = estimateContextBreakdown(
+      this.ensureHistory(threadId, t),
+      last.contextTokens,
+    );
+
     this.deps.onThreadChanged(threadId);
   }
 }
