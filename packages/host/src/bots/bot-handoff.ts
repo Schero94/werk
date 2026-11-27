@@ -20,10 +20,10 @@ import {z} from 'zod';
 import type {OutgoingMessage} from '../threads/message-queue';
 import type {StoredBot} from './bots';
 
-/** How many bots one request may pass through, the first sender included. A→B→C is fine; a fourth is refused. */
-export const MAX_CHAIN = 3;
+/** How many bots one request may pass through, the first sender included. A→B→C→D→E→F is fine; a seventh is refused. */
+export const MAX_CHAIN = 6;
 /** Handoffs one turn may make, so a bot can't fan work out without end. */
-export const MAX_PER_TURN = 4;
+export const MAX_PER_TURN = 16;
 /** Answers one request may come back with, so two bots can't trade messages without end. */
 export const MAX_ROUNDS = 4;
 
@@ -103,12 +103,41 @@ function lastRequestFrom(
   return undefined;
 }
 
+/**
+ * Accepted `message_bot` calls in the current turn, read from completed `tool.finished` events with `ok: true`.
+ * Counting `tool.started` instead double-counts calls (streaming emits `tool.started` on `tool-input-start` before
+ * `ToolRunner` emits it again with input), pre-counts unexecuted parallel calls in the same step, and penalizes
+ * failed/rejected calls.
+ */
 function handoffsThisTurn(events: readonly CoreEvent[]): number {
   const start = events.findLastIndex(e => e.type === 'turn.started');
+  const turn = start < 0 ? events : events.slice(start);
+  const started = new Set<string>();
+  const accepted = new Set<string>();
 
-  return events
-    .slice(Math.max(0, start))
-    .filter(e => e.type === 'tool.started' && e.tool === MESSAGE_BOT).length;
+  for (const e of turn) {
+    if (e.type === 'tool.started' && e.tool === MESSAGE_BOT) {
+      started.add(e.callId);
+    } else if (e.type === 'tool.finished' && e.ok && started.has(e.callId)) {
+      accepted.add(e.callId);
+    }
+  }
+
+  return accepted.size;
+}
+
+type TurnStartedEvent = Extract<CoreEvent, {type: 'turn.started'}>;
+
+function sameTurn(
+  a: TurnStartedEvent | undefined,
+  b: TurnStartedEvent | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.seq !== undefined && b.seq !== undefined) return a.seq === b.seq;
+  if (a.at !== undefined && b.at !== undefined) return a.at === b.at;
+
+  return false;
 }
 
 /** A bot as the others are told of it: its name and the first line of its job. */
@@ -157,6 +186,26 @@ function findBot(
  */
 export function botHandoffTools(deps: HandoffDeps): ExtraTools {
   if (!deps.self()) return {tools: {}};
+
+  // Tracks accepted handoffs atomically within the current turn so parallel calls in one step can't race past
+  // `MAX_PER_TURN` before `tool.finished` is emitted, while resetting cleanly on every new `turn.started`.
+  let lastTurnIndex = -1;
+  let lastTurnEvent: TurnStartedEvent | undefined;
+  let usedInTurn = 0;
+
+  const usedThisTurn = (events: readonly CoreEvent[]): number => {
+    const start = events.findLastIndex(e => e.type === 'turn.started');
+    const raw = start >= 0 ? events[start] : undefined;
+    const turnEvent = raw?.type === 'turn.started' ? raw : undefined;
+
+    if (start !== lastTurnIndex || !sameTurn(turnEvent, lastTurnEvent)) {
+      lastTurnIndex = start;
+      lastTurnEvent = turnEvent;
+      usedInTurn = 0;
+    }
+
+    return Math.max(handoffsThisTurn(events), usedInTurn);
+  };
 
   return {
     // A request stuck on the user's go-ahead in the other bot's chat is invisible from here; the bot is told at each
@@ -266,7 +315,8 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
               return fail(
                 `${target.name} never asked you anything, so there's nothing to answer. Leave answering out to ask it.`,
               );
-            if (handoffsThisTurn(mine) > MAX_PER_TURN)
+            const used = usedThisTurn(mine);
+            if (used >= MAX_PER_TURN)
               return fail(
                 `You've messaged other bots ${MAX_PER_TURN} times this turn. Carry on with what you have.`,
               );
@@ -282,6 +332,8 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
                 round: (request.round ?? 0) + 1,
               },
             });
+
+            usedInTurn = used + 1;
 
             return ok(
               `Sent to ${target.name} as your answer to what it asked. Tell the user in a few words.`,
@@ -303,7 +355,8 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
             return fail(
               `You and the other bots have gone back and forth ${round} times on this. Finish with what you have, or tell the user what's missing.`,
             );
-          if (handoffsThisTurn(mine) > MAX_PER_TURN)
+          const used = usedThisTurn(mine);
+          if (used >= MAX_PER_TURN)
             return fail(
               `You've handed off ${MAX_PER_TURN} times this turn. Carry on with what you have.`,
             );
@@ -319,6 +372,8 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
               ...(round > 0 && {round}),
             },
           });
+
+          usedInTurn = used + 1;
 
           return ok(
             `Sent to ${target.name}. Its answer arrives as a new message in this conversation when it's done; end your turn now.`,

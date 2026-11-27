@@ -5,6 +5,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 import {MESSAGE_BOT} from '@n8n-loop/protocol/host-api/bots';
 
 import {
+  MAX_CHAIN,
   MAX_PER_TURN,
   MAX_ROUNDS,
   botHandoffTools,
@@ -382,47 +383,272 @@ test('answering refuses a bot that never asked, and one asking in this very turn
   assert.match(text(r2), /goes back to it on its own/);
 });
 
-test('stops a request that already passed through the most bots', async () => {
-  const fourth = bot('d', 'Ledger');
-  const {deps, sent} = world({
-    self: WATCH,
-    bots: [MIRA, SCOUT, WATCH, fourth],
+test('allows multi-hop chains up to MAX_CHAIN, blocks cycles, and stops once MAX_CHAIN is reached', async () => {
+  const bots = Array.from({length: MAX_CHAIN + 1}, (_, i) =>
+    bot(`b${i}`, `Bot${i}`),
+  );
+
+  // A 4-level hierarchy A -> B -> C -> D succeeds (chain length 3 < MAX_CHAIN).
+  const level3 = world({
+    self: bots[2]!,
+    bots,
     start: {
       type: 'turn.started',
       at: 1,
       intent: {
         kind: 'bot',
-        fromId: SCOUT.id,
-        fromName: 'Scout',
-        chain: [MIRA.id, SCOUT.id],
+        fromId: bots[1]!.id,
+        fromName: bots[1]!.name,
+        chain: [bots[0]!.id, bots[1]!.id],
       },
     } as unknown as CoreEvent,
   });
 
-  const r = await call(deps, {bot: 'Ledger', message: 'x'});
-  assert.equal(sent.length, 0);
-  assert.match(text(r), /went through 3 bots/);
+  const okHop = await call(level3.deps, {bot: bots[3]!.name, message: 'x'});
+  assert.equal(okHop.ok, true);
+  assert.equal(level3.sent.length, 1);
+  assert.deepEqual(level3.sent[0]!.message.intent, {
+    kind: 'bot',
+    fromId: bots[2]!.id,
+    fromName: bots[2]!.name,
+    chain: [bots[0]!.id, bots[1]!.id, bots[2]!.id],
+  });
+
+  // Cycle back to an earlier bot in the 4-level chain is still blocked.
+  const cycle = await call(level3.deps, {bot: bots[0]!.name, message: 'x'});
+  assert.equal(cycle.ok, false);
+  assert.match(text(cycle), /already working on this request/);
+
+  // Once the request has already passed through MAX_CHAIN bots, the next hop is refused.
+  const atLimit = world({
+    self: bots[MAX_CHAIN - 1]!,
+    bots,
+    start: {
+      type: 'turn.started',
+      at: 1,
+      intent: {
+        kind: 'bot',
+        fromId: bots[MAX_CHAIN - 2]!.id,
+        fromName: bots[MAX_CHAIN - 2]!.name,
+        chain: bots.slice(0, MAX_CHAIN - 1).map(b => b.id),
+      },
+    } as unknown as CoreEvent,
+  });
+
+  const refused = await call(atLimit.deps, {
+    bot: bots[MAX_CHAIN]!.name,
+    message: 'x',
+  });
+
+  assert.equal(refused.ok, false);
+  assert.equal(atLimit.sent.length, 0);
+  assert.match(text(refused), new RegExp(`went through ${MAX_CHAIN} bots`));
 });
 
-test('allows a set number of handoffs per turn, then refuses', async () => {
-  const before = Array.from(
-    {length: MAX_PER_TURN},
-    (_, i) =>
-      ({
-        type: 'tool.started',
-        callId: `c${i}`,
-        tool: MESSAGE_BOT,
-      }) as unknown as CoreEvent,
-  );
+const completedHandoff = (callId: string, ok = true): CoreEvent[] =>
+  [
+    // Mirrors real streaming + ToolRunner: two tool.started events per call, then tool.finished.
+    {type: 'tool.started', callId, tool: MESSAGE_BOT},
+    {type: 'tool.started', callId, tool: MESSAGE_BOT, input: {bot: 'Scout'}},
+    {type: 'tool.finished', callId, ok, summary: ok ? 'Asked Scout' : 'Failed'},
+  ] as unknown as CoreEvent[];
+
+test('allows a set number of accepted handoffs per turn, then refuses', async () => {
+  const before = Array.from({length: MAX_PER_TURN}, (_, i) =>
+    completedHandoff(`c${i}`, true),
+  ).flat();
 
   const {deps, sent} = world({extra: before});
   const r = await call(deps, {bot: 'Scout', message: 'x'});
+  assert.equal(r.ok, false);
   assert.equal(sent.length, 0);
   assert.match(text(r), new RegExp(`handed off ${MAX_PER_TURN} times`));
 
-  const fine = world({extra: before.slice(1)});
-  await call(fine.deps, {bot: 'Scout', message: 'x'});
+  const fine = world({extra: before.slice(3)});
+  const okRes = await call(fine.deps, {bot: 'Scout', message: 'x'});
+  assert.equal(okRes.ok, true);
   assert.equal(fine.sent.length, 1);
+});
+
+test('parallel fan-out with pre-emitted tool.started events succeeds up to MAX_PER_TURN and only rejects overflow', async () => {
+  const reports = Array.from({length: MAX_PER_TURN + 3}, (_, i) =>
+    bot(`em-${i}`, `EM${i}`),
+  );
+
+  const events: CoreEvent[] = [
+    {
+      type: 'turn.started',
+      seq: 1,
+      at: 10,
+      intent: {
+        kind: 'bot',
+        fromId: WATCH.id,
+        fromName: 'Watch',
+        chain: [WATCH.id],
+      },
+    } as unknown as CoreEvent,
+    // Streaming emits tool.started (without input) for every parallel call in the step before any run() executes,
+    // and ToolRunner emits a second tool.started (with input) when each call runs.
+    ...reports.map(
+      (b, i) =>
+        ({
+          type: 'tool.started',
+          callId: `p${i}`,
+          tool: MESSAGE_BOT,
+        }) as unknown as CoreEvent,
+    ),
+    ...reports.map(
+      (b, i) =>
+        ({
+          type: 'tool.started',
+          callId: `p${i}`,
+          tool: MESSAGE_BOT,
+          input: {bot: b.name, message: 'status?'},
+        }) as unknown as CoreEvent,
+    ),
+  ];
+
+  const sent: {threadId: string; message: OutgoingMessage}[] = [];
+  const tool = botHandoffTools({
+    self: () => MIRA,
+    bots: () => [MIRA, WATCH, ...reports],
+    events: id => (id === MIRA.threadId ? events : []),
+    send(threadId, message) {
+      sent.push({threadId, message});
+    },
+  }).tools[MESSAGE_BOT]!;
+
+  const ctx = {signal: new AbortController().signal} as never;
+  const results = (await Promise.all(
+    reports.map(b => tool.run({bot: b.name, message: 'status?'}, ctx)),
+  )) as {ok: boolean; output?: string; error?: string}[];
+
+  assert.equal(sent.length, MAX_PER_TURN);
+  assert.equal(results.filter(r => r.ok).length, MAX_PER_TURN);
+  const rejected = results.filter(r => !r.ok);
+  assert.equal(rejected.length, 3);
+
+  for (const r of rejected) {
+    assert.match(text(r), new RegExp(`handed off ${MAX_PER_TURN} times`));
+  }
+});
+
+test('failed message_bot calls do not consume handoff budget', async () => {
+  const reports = Array.from({length: MAX_PER_TURN}, (_, i) =>
+    bot(`em-${i}`, `EM${i}`),
+  );
+
+  // Prior failed message_bot calls in the event log should not count.
+  const events: CoreEvent[] = [
+    {type: 'turn.started', seq: 1, at: 1} as unknown as CoreEvent,
+    ...Array.from({length: MAX_PER_TURN}, (_, i) =>
+      completedHandoff(`fail-${i}`, false),
+    ).flat(),
+  ];
+
+  const sent: {threadId: string; message: OutgoingMessage}[] = [];
+  const tool = botHandoffTools({
+    self: () => MIRA,
+    bots: () => [MIRA, ...reports],
+    events: id => (id === MIRA.threadId ? events : []),
+    send(threadId, message) {
+      sent.push({threadId, message});
+    },
+  }).tools[MESSAGE_BOT]!;
+
+  const ctx = {signal: new AbortController().signal} as never;
+
+  // Live failed calls (unknown bot) also must not consume budget.
+  for (let i = 0; i < 4; i++) {
+    const bad = (await tool.run({bot: 'Nobody', message: 'x'}, ctx)) as {
+      ok: boolean;
+    };
+
+    assert.equal(bad.ok, false);
+  }
+
+  // All MAX_PER_TURN valid calls still succeed.
+  for (const b of reports) {
+    const r = (await tool.run({bot: b.name, message: 'go'}, ctx)) as {
+      ok: boolean;
+    };
+
+    assert.equal(r.ok, true);
+  }
+
+  assert.equal(sent.length, MAX_PER_TURN);
+});
+
+test('a fresh [From <bot>] turn gets a clean per-turn handoff budget on the same tool instance', async () => {
+  const reports = Array.from({length: 8}, (_, i) => bot(`em-${i}`, `EM${i}`));
+  const events: CoreEvent[] = [
+    {
+      type: 'turn.started',
+      seq: 1,
+      at: 1,
+      intent: {
+        kind: 'bot',
+        fromId: WATCH.id,
+        fromName: 'Watch',
+        chain: [WATCH.id],
+      },
+    } as unknown as CoreEvent,
+  ];
+
+  const sent: {threadId: string; message: OutgoingMessage}[] = [];
+  const tool = botHandoffTools({
+    self: () => MIRA,
+    bots: () => [MIRA, WATCH, ...reports],
+    events: id => (id === MIRA.threadId ? events : []),
+    send(threadId, message) {
+      sent.push({threadId, message});
+    },
+  }).tools[MESSAGE_BOT]!;
+
+  const ctx = {signal: new AbortController().signal} as never;
+
+  // Turn 1: exhaust the full budget.
+  for (let i = 0; i < MAX_PER_TURN; i++) {
+    const b = reports[i % reports.length]!;
+    const r = (await tool.run({bot: b.name, message: `t1-${i}`}, ctx)) as {
+      ok: boolean;
+    };
+
+    assert.equal(r.ok, true);
+    events.push(...completedHandoff(`t1-${i}`, true));
+  }
+
+  const over = (await tool.run(
+    {bot: reports[0]!.name, message: 'overflow'},
+    ctx,
+  )) as {ok: boolean};
+
+  assert.equal(over.ok, false);
+  assert.equal(sent.length, MAX_PER_TURN);
+
+  // Turn 2: brand-new [From Watch] turn resets the budget cleanly.
+  events.push({
+    type: 'turn.started',
+    seq: 100,
+    at: 2,
+    intent: {
+      kind: 'bot',
+      fromId: WATCH.id,
+      fromName: 'Watch',
+      chain: [WATCH.id],
+    },
+  } as unknown as CoreEvent);
+
+  const batch2 = (await Promise.all(
+    reports.map(b => tool.run({bot: b.name, message: 't2'}, ctx)),
+  )) as {ok: boolean}[];
+
+  assert.equal(
+    batch2.every(r => r.ok),
+    true,
+  );
+
+  assert.equal(sent.length, MAX_PER_TURN + reports.length);
 });
 
 const handoff = (chain: string[], round?: number): CoreEvent =>
