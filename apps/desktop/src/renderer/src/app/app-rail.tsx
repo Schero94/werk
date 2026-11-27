@@ -3,8 +3,8 @@ import type {
   BotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, FoldersIcon, SearchIcon} from 'lucide-react';
-import type {ComponentProps, ReactNode} from 'react';
+import {BotIcon, FoldersIcon} from 'lucide-react';
+import {useState, type ComponentProps, type ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
 import {Logo} from '@/components/logo';
@@ -29,6 +29,8 @@ export type RailView =
   | {kind: 'settings'}
   | {kind: 'none'};
 
+type RailMode = 'projects' | 'bots';
+
 const moveProject = (id: string, index: number) =>
   void host.moveProject(id, index);
 
@@ -42,10 +44,10 @@ export interface RailBot {
 }
 
 /**
- * The app's first layer, left of the column: Projects, Bots and Find, then every project as its icon with a button to
- * add one, then Memory and Settings at the foot. Picking Projects, a project or Bots sets what the column lists. The
- * project icons show only under Projects; under Bots the column lists the bots, and the rail lists the bots' faces
- * itself only while the column is hidden. The rest open their pages. Labels show as tooltips. It stays when the column is hidden.
+ * The app's first layer, left of the column: a vertical Projects/Bots mode pill at the top, then the active mode's
+ * items (every project as its icon or every bot as its face, plus a button to add one), then Memory and Settings at
+ * the foot. Picking Projects or Bots switches the mode and what the column lists; while on Memory or Settings the rail
+ * keeps whichever mode was active before. Labels show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -55,7 +57,6 @@ export function AppRail({
   creatingProject,
   onHome,
   onProject,
-  onFind,
   onNewProject,
   onBots,
   botsNeed,
@@ -74,12 +75,11 @@ export function AppRail({
   creatingProject: boolean;
   onHome: () => void;
   onProject: (id: string) => void;
-  onFind: () => void;
   onNewProject: () => void;
   onBots: () => void;
-  /** What the bots' conversations need, for the button's dot. */
+  /** What the bots' conversations need, for the Bots pill segment's dot while in Projects mode. */
   botsNeed?: ReturnType<typeof sideNeed>;
-  /** Listed in place of the projects while Bots is picked and the column, which lists them otherwise, is hidden. */
+  /** Listed in place of the projects while in Bots mode. */
   bots?: readonly RailBot[];
   onBot: (id: string) => void;
   onNewBot: () => void;
@@ -95,15 +95,25 @@ export function AppRail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const showingBots = view.kind === 'bots';
-  // The project icons belong to Projects: listed on its home, a project, or a page opened from them (usage, the project
-  // editor), and left out under Bots, Memory and Settings.
-  const showingProjects =
-    view.kind === 'home' || view.kind === 'project' || view.kind === 'none';
+  const railBots = bots ?? [];
 
-  // Every project's threads together, for the Projects button's dot, only while the icons and their own dots are out.
-  const projectsNeed = showingProjects
-    ? null
-    : sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []));
+  // Remember the last active mode while visiting Memory, Settings or other pages so the rail stays stable.
+  const derivedMode: RailMode | null =
+    view.kind === 'bots'
+      ? 'bots'
+      : view.kind === 'home' || view.kind === 'project'
+        ? 'projects'
+        : null;
+
+  const [lastMode, setLastMode] = useState<RailMode>(derivedMode ?? 'projects');
+  if (derivedMode && derivedMode !== lastMode) setLastMode(derivedMode);
+  const mode: RailMode = derivedMode ?? lastMode;
+
+  // Every project's threads together, for the Projects pill segment's dot only while in Bots mode.
+  const projectsNeed =
+    mode === 'bots'
+      ? sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []))
+      : null;
 
   return (
     // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
@@ -115,38 +125,38 @@ export function AppRail({
       <span className="mb-2 flex h-9 items-center justify-center select-none">
         {share ? <ShareLogo size={18} /> : <Logo size={15} />}
       </span>
-      <div className="flex flex-col items-center gap-1">
-        <RailButton
+      <div
+        role="tablist"
+        aria-label="Mode"
+        aria-orientation="vertical"
+        className="flex flex-col items-center gap-0.5 rounded-[11px] border border-hairline-soft bg-[color-mix(in_oklab,var(--color-floor),var(--color-ink)_4%)] p-[3px]"
+      >
+        <PillSegment
           label="Projects"
-          status={projectsNeed?.text}
-          active={view.kind === 'home'}
-          onClick={onHome}
+          active={mode === 'projects'}
           dot={projectsNeed?.dot ?? null}
+          status={projectsNeed?.text}
+          onClick={onHome}
         >
-          <FoldersIcon size={17} />
-        </RailButton>
-        <RailButton
+          <FoldersIcon size={16} />
+        </PillSegment>
+        <PillSegment
           label="Bots"
-          status={botsNeed?.text}
-          active={
-            showingBots && (!bots || (view.botId === null && !view.creating))
-          }
+          active={mode === 'bots'}
+          dot={mode === 'projects' ? (botsNeed?.dot ?? null) : null}
+          status={mode === 'projects' ? botsNeed?.text : undefined}
           onClick={onBots}
-          dot={botsNeed?.dot ?? null}
         >
-          <BotIcon size={17} />
-        </RailButton>
-        <RailButton label="Find" shortcut="⌘K" active={false} onClick={onFind}>
-          <SearchIcon size={17} />
-        </RailButton>
+          <BotIcon size={16} />
+        </PillSegment>
       </div>
       <span aria-hidden className="my-2.5 h-px w-5.5 shrink-0 bg-hairline" />
       {/* Projects or bots scroll on their own when there are more than fit, so the foot stays put. */}
-      {showingBots && bots ? (
+      {mode === 'bots' ? (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
-          {bots.map(b => {
+          {railBots.map(b => {
             const need = sideNeed(b.thread ? [b.thread] : []);
-            const active = view.botId === b.id;
+            const active = showingBots && view.botId === b.id;
 
             return (
               <div key={b.id} className="relative">
@@ -169,12 +179,14 @@ export function AppRail({
               </div>
             );
           })}
-          <RailButton label="New bot" active={view.creating} onClick={onNewBot}>
+          <RailButton
+            label="New bot"
+            active={showingBots && view.creating}
+            onClick={onNewBot}
+          >
             <PlusIcon size={16} />
           </RailButton>
         </div>
-      ) : !showingProjects ? (
-        <div className="flex-1" />
       ) : (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
           <div
@@ -251,6 +263,64 @@ export function AppRail({
         </RailButton>
       </div>
     </nav>
+  );
+}
+
+/** One half of the top Projects/Bots mode pill. */
+function PillSegment({
+  active,
+  label,
+  status,
+  dot,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  label: string;
+  status?: string;
+  dot?: string | null;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-label={status ? `${label} · ${status}` : label}
+            onClick={onClick}
+            className={cn(
+              'relative flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-muted-soft outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring',
+              active &&
+                'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
+            )}
+          />
+        }
+      >
+        {children}
+        {dot && (
+          <span aria-hidden className="absolute top-1 right-1 flex">
+            <span className={dot} />
+          </span>
+        )}
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        sideOffset={10}
+        className="flex-col items-start gap-0.5 text-left"
+      >
+        <span>{label}</span>
+        {status && (
+          <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
+            {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
+            <span>{status}</span>
+          </div>
+        )}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

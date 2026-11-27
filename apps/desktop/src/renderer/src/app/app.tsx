@@ -2037,11 +2037,23 @@ export function App() {
               memorySuggestions={memory.pending.length}
               creatingProject={editingProject === null}
               onHome={() => {
-                column.openHome();
+                // Back from Bots, Projects is as it was left: Home or the project it showed, at the thread last open.
+                if (botsColumn) column.leaveBots();
+                else column.openHome();
                 dispatch({type: 'leave'});
                 if (!openBotOf) return;
 
-                // Leaving a bot's conversation for Projects opens the latest thread, so the page matches the column.
+                const last = listedWorkspace.threads.find(
+                  t => t.id === column.lastThreadId && !t.archivedAt,
+                );
+
+                if (last) {
+                  void host.openThread(last.id);
+
+                  return;
+                }
+
+                // With no thread left from before, the latest one, so the page matches the column.
                 let latest: ThreadSummary | null = null;
 
                 for (const t of listedWorkspace.threads) {
@@ -2063,22 +2075,16 @@ export function App() {
                 column.openProject(id);
                 dispatch({type: 'leave'});
               }}
-              onFind={() => setPaletteOpen(true)}
               onNewProject={() => openProject(null)}
               onBots={openBots}
               botsNeed={sideNeed(botThreads)}
-              // The column lists the bots while it shows; hidden, the rail lists them instead.
-              bots={
-                columnShown
-                  ? undefined
-                  : (botsView?.bots ?? []).map(b => ({
-                      id: b.id,
-                      name: b.name,
-                      face: b.face,
-                      shape: b.shape,
-                      thread: botThreads.find(t => t.id === b.threadId),
-                    }))
-              }
+              bots={(botsView?.bots ?? []).map(b => ({
+                id: b.id,
+                name: b.name,
+                face: b.face,
+                shape: b.shape,
+                thread: botThreads.find(t => t.id === b.threadId),
+              }))}
               onBot={id => {
                 const bot = botsView?.bots.find(b => b.id === id);
                 if (bot) openBot(bot);
