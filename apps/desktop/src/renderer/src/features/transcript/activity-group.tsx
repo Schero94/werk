@@ -15,7 +15,14 @@ import {type ActivityItem, activityLabel} from './group-items';
 import {ToolRow} from './tool-row';
 import type {Item} from './transcript-reducer';
 
-export function ActivityGroup({items}: {items: ActivityItem[]}) {
+export function ActivityGroup({
+  items,
+  tail,
+}: {
+  items: ActivityItem[];
+  /** Quiet note appended after the activity parts (e.g. a mid-turn context refresh). */
+  tail?: React.ReactNode;
+}) {
   const tools = items.filter(
     (i): i is Extract<Item, {kind: 'tool'}> => i.kind === 'tool',
   );
@@ -64,6 +71,12 @@ export function ActivityGroup({items}: {items: ActivityItem[]}) {
             </span>
           ))}
         </span>
+        {tail && (
+          <span className="inline-flex shrink-0 items-center gap-1.5">
+            <Dot />
+            {tail}
+          </span>
+        )}
         {running ? (
           <span className="inline-flex shrink-0 items-center type-caption text-muted-soft">
             <SpinnerIcon size={11} />

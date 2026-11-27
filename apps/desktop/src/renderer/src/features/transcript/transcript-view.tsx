@@ -230,12 +230,12 @@ function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
     case 'resumed':
       return item.limit
         ? {
-            text: 'Resumed from memory (context full)',
-            hint: 'Context window filled up, so the agent got a summary. Full history is kept.',
+            text: 'Context refreshed (context full)',
+            hint: 'Context window filled up, so the agent continued from a summary. Full history is kept.',
           }
         : {
-            text: 'Resumed from memory',
-            hint: 'Cache expired, so the agent got a summary. Full history is kept.',
+            text: 'Context refreshed',
+            hint: 'Cache expired, so the agent continued from a summary. Full history is kept.',
           };
     default:
       return item.reflected
@@ -369,15 +369,18 @@ function memorySummary(memory: MemoryItem[]): {
 }
 
 /**
- * One chip for all of a turn's memory events: how many times the context was refreshed from memory, with a log of each
- * on click. Hidden until the turn is hovered, like the time; kept while a save is under way.
+ * One quiet trigger for a turn's context refreshes: either folded into the latest activity line while the turn runs
+ * (`inline` = "refreshed context"), or in the turn footer on hover ("1 refresh" / "N refreshes"). Click opens the log.
  */
 function MemoryChip({
   summary,
   onRetry,
+  inActivity,
 }: {
   summary: NonNullable<ReturnType<typeof memorySummary>>;
   onRetry?: () => void;
+  /** Folded into the end of an activity summary line while the turn is running. */
+  inActivity?: boolean;
 }) {
   const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing, pending} =
     summary;
@@ -396,46 +399,47 @@ function MemoryChip({
         render={
           <button
             type="button"
+            // Inside an ActivityGroup <summary>, clicking the chip shouldn't also expand or collapse the group.
+            onClick={inActivity ? e => e.preventDefault() : undefined}
             className={cn(
-              'flex cursor-pointer items-center gap-1.5 text-muted-soft transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink data-popup-open:text-ink data-popup-open:opacity-100',
-              !observing && 'opacity-0 group-hover/turn:opacity-100',
+              'inline-flex cursor-pointer items-center gap-1.5 text-muted-soft transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink data-popup-open:text-ink data-popup-open:opacity-100',
+              inActivity
+                ? 'underline decoration-hairline-strong decoration-dotted underline-offset-3 hover:decoration-ink'
+                : cn(
+                    'type-caption',
+                    !observing && 'opacity-0 group-hover/turn:opacity-100',
+                  ),
             )}
           />
         }
       >
-        <HistoryIcon size={12} className="shrink-0" />
         <span>
-          {resumes.length === 1
-            ? 'Resumed from memory'
-            : `Context refreshed ${resumes.length}×`}
+          {inActivity
+            ? resumes.length === 1
+              ? 'refreshed context'
+              : `refreshed context ${resumes.length}×`
+            : resumes.length === 1
+              ? '1 refresh'
+              : `${resumes.length} refreshes`}
         </span>
-        {observing ? (
+        {observing && (
           <>
             <Dot />
             <span className="animate-pulse">saving…</span>
           </>
-        ) : (
-          memoryNow !== undefined && (
-            <>
-              <Dot />
-              <span className="tabular-nums opacity-70">
-                memory {kilo(memoryNow)}
-              </span>
-            </>
-          )
         )}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80">
         <div className="flex flex-col gap-2">
           <div className="type-small font-medium text-ink">
             {resumes.length === 1
-              ? 'Resumed from memory once this turn'
+              ? 'Continued from summary once this turn'
               : `Context refreshed ${resumes.length} times this turn`}
           </div>
           <p className="type-caption text-muted-ink">
             {allFull
-              ? 'Each time the context window filled up, the agent continued from its memory instead.'
-              : 'The agent continued from its memory when the context window filled up or the cache expired.'}{' '}
+              ? 'Each time the context window filled up, the agent continued from a summary of earlier work.'
+              : 'The agent continued from a summary when the context window filled up or the cache expired.'}{' '}
             The full history is kept.
           </p>
           <table className="w-full type-caption tabular-nums">
@@ -446,7 +450,7 @@ function MemoryChip({
                   <th className="py-1 text-left font-normal">Why</th>
                 )}
                 <th className="py-1 text-right font-normal">Context</th>
-                <th className="py-1 text-right font-normal">Memory</th>
+                <th className="py-1 text-right font-normal">Summary</th>
               </tr>
             </thead>
             <tbody className="text-muted-ink">
@@ -480,8 +484,8 @@ function MemoryChip({
             memoryFirst !== undefined &&
             memoryNow !== undefined && (
               <div className="type-caption text-muted-soft">
-                Memory grew {kilo(memoryFirst)} → {kilo(memoryNow)} over {saves}{' '}
-                {saves === 1 ? 'save' : 'saves'}.
+                Summary grew {kilo(memoryFirst)} → {kilo(memoryNow)} over{' '}
+                {saves} {saves === 1 ? 'save' : 'saves'}.
               </div>
             )}
         </div>
@@ -835,14 +839,30 @@ export function TranscriptView({
                                             seg.memory,
                                           );
 
+                                          // While a turn is running (no fork-point yet), fold its context-refresh note
+                                          // into its last activity row instead of adding a standalone footer row.
+                                          const activityId =
+                                            !seg.fork &&
+                                            memory &&
+                                            memory.resumes.length > 0 &&
+                                            memory.pending?.phase !== 'failed'
+                                              ? seg.items.findLast(
+                                                  x => x.kind === 'activity',
+                                                )?.id
+                                              : undefined;
+
+                                          const footerMemory = activityId
+                                            ? null
+                                            : memory;
+
                                           const footer = ((seg.fork &&
                                             (onFork || seg.at !== undefined)) ||
-                                            memory ||
+                                            footerMemory ||
                                             footerMarks) && (
                                             <TurnFooter
                                               inline={botWorked !== undefined}
                                               at={seg.fork ? seg.at : undefined}
-                                              memory={memory}
+                                              memory={footerMemory}
                                               marks={
                                                 footerMarks ? marks : undefined
                                               }
@@ -949,6 +969,11 @@ export function TranscriptView({
                                                     marks={
                                                       item.id === workedId
                                                         ? marks
+                                                        : undefined
+                                                    }
+                                                    activityMemory={
+                                                      item.id === activityId
+                                                        ? (memory ?? undefined)
                                                         : undefined
                                                     }
                                                   />
@@ -1489,6 +1514,8 @@ interface GroupedItemProps {
   onAnswer: Answer;
   /** For a turn's work block, shown beside its cost. */
   marks?: Marks;
+  /** For the latest activity row of an in-progress turn, folded into its summary line. */
+  activityMemory?: NonNullable<ReturnType<typeof memorySummary>>;
 }
 
 const sameMarks = (a?: Marks, b?: Marks) =>
@@ -1499,6 +1526,18 @@ const sameMarks = (a?: Marks, b?: Marks) =>
     a.recalled === b.recalled &&
     a.learned === b.learned);
 
+const sameActivityMemory = (
+  a?: NonNullable<ReturnType<typeof memorySummary>>,
+  b?: NonNullable<ReturnType<typeof memorySummary>>,
+) =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.resumes.length === b.resumes.length &&
+    a.saves === b.saves &&
+    a.observing === b.observing &&
+    a.memoryNow === b.memoryNow);
+
 const GroupedItem = memo(
   GroupedItemBody,
   (a: GroupedItemProps, b: GroupedItemProps) =>
@@ -1506,6 +1545,7 @@ const GroupedItem = memo(
     a.onShowCost === b.onShowCost &&
     a.onAnswer === b.onAnswer &&
     sameMarks(a.marks, b.marks) &&
+    sameActivityMemory(a.activityMemory, b.activityMemory) &&
     sameGrouped(a.item, b.item),
 );
 
@@ -1515,6 +1555,7 @@ function GroupedItemBody({
   onShowCost,
   onAnswer,
   marks,
+  activityMemory,
 }: GroupedItemProps) {
   const inBot = useContext(InBotContext);
   const {color: botColor, name: botName} = useContext(BotColorContext);
@@ -1532,7 +1573,14 @@ function GroupedItemBody({
         />
       );
     case 'activity':
-      return <ActivityGroup items={item.items} />;
+      return (
+        <ActivityGroup
+          items={item.items}
+          tail={
+            activityMemory && <MemoryChip summary={activityMemory} inActivity />
+          }
+        />
+      );
     case 'agents':
       return <AgentsCard calls={item.calls} pricing={pricing} />;
     case 'asked-bot':
