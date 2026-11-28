@@ -342,6 +342,11 @@ export interface BranchStatus {
   conflicts: number;
   /** A merge or rebase is in progress, waiting to be finished or aborted, conflicts resolved or not. */
   unfinished: boolean;
+  /**
+   * True when at least one repository's HEAD has moved past the commit the worktree started on (`baseCommit`). Lets the
+   * UI tell a branch whose commits were merged back into its base apart from a brand-new worktree with no commits yet.
+   */
+  movedFromBase?: boolean;
   /** Each repository's own branch and counts, in the project's order; absent when the place has one or none. */
   repos?: RepoBranchStatus[];
 }

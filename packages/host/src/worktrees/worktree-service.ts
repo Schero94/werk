@@ -843,12 +843,17 @@ export function worktreeService(ctx: AppContext) {
       exclusive(projectId, placement, async () => {
         const m = machineFor(projectId, placement);
         assertIdle(projectId, [worktreeId]);
+        const repos = w.repos.map(r => ({...r}));
         const report = await wt.syncWorktrees(
-          w.repos,
+          repos,
           input.strategy,
           {commit: input.commit},
           m.g,
         );
+
+        if (repos.some((r, i) => r.baseCommit !== w.repos[i]?.baseCommit)) {
+          store.updateWorktreeRepos(projectId, worktreeId, repos);
+        }
 
         return synced(report, nameOf(w), 'Brought the base branch in.');
       }),

@@ -382,7 +382,7 @@ export async function syncWorktrees(
   for (const r of repos) {
     if (!r.baseBranch || !(await g.branchExists(r.repoRoot, r.baseBranch)))
       continue;
-    const {behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
+    const {ahead, behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
     if (behind === 0) continue;
     const dirty = (await g.changedFiles(r.path)).length > 0;
 
@@ -451,6 +451,13 @@ export async function syncWorktrees(
     }
 
     if (sha) await g.stashDrop(r.path, sha);
+
+    // Fast-forwarding an empty branch from its base shouldn't make it look like it committed and merged.
+    if (ahead === 0 && !(dirty && options.commit) && r.baseCommit) {
+      const after = await g.headCommit(r.path).catch(() => '');
+      if (after) r.baseCommit = after;
+    }
+
     report.updated++;
   }
 
@@ -754,17 +761,29 @@ export async function branchStatus(
   // The repositories side by side: one after another they add up to seconds in large repositories.
   const read = await Promise.all(
     repos.map(async r => {
-      const one = await checkoutStatus(
-        r.path,
-        r.baseBranch ? {base: r.baseBranch, branch: r.branch} : null,
-        g,
-      );
+      const [one, head] = await Promise.all([
+        checkoutStatus(
+          r.path,
+          r.baseBranch ? {base: r.baseBranch, branch: r.branch} : null,
+          g,
+        ),
+        r.baseCommit
+          ? g.headCommit(r.path).catch(() => '')
+          : Promise.resolve(''),
+      ]);
 
-      return one && {r, ...one};
+      return (
+        one && {
+          r,
+          ...one,
+          moved: !!r.baseCommit && !!head && head !== r.baseCommit,
+        }
+      );
     }),
   );
 
   const each: RepoBranchStatus[] = [];
+  let moved = false;
 
   for (const one of read) {
     if (!one) {
@@ -778,6 +797,7 @@ export async function branchStatus(
     status.unfinished ||= one.unfinished;
     status.ahead += ahead;
     status.behind += one.behind;
+    moved ||= one.moved;
     each.push({
       name: name(r.repoRoot),
       branch: r.branch,
@@ -786,6 +806,8 @@ export async function branchStatus(
       ahead,
     });
   }
+
+  if (moved) status.movedFromBase = true;
 
   return repos.length > 1 ? {...status, repos: each} : status;
 }

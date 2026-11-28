@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import type {
+  BranchPr,
+  BranchStatus,
+  Worktree,
+} from '@n8n-loop/protocol/host-api/types';
+
+import {worktreeFinished} from '../src/renderer/src/features/sidebar/place-format.ts';
+
+const worktree: Worktree = {
+  id: 'w1',
+  name: 'feat/x',
+  createdAt: 0,
+  problem: null,
+  placement: 'local',
+  repos: [
+    {repoRoot: '/repo', path: '/wt', branch: 'feat/x', baseBranch: 'main'},
+  ],
+};
+
+const status = (overrides: Partial<BranchStatus> = {}): BranchStatus => ({
+  dirty: 0,
+  ahead: 0,
+  behind: 0,
+  missing: false,
+  conflicts: 0,
+  unfinished: false,
+  ...overrides,
+});
+
+const mergedPr: BranchPr = {
+  number: 42,
+  title: 'feat: x',
+  url: 'https://github.com/org/repo/pull/42',
+  state: 'merged',
+};
+
+test('brand-new worktree with no commits is not marked merged', () => {
+  assert.equal(worktreeFinished(worktree, status(), null, true), null);
+});
+
+test('worktree whose commits landed in base is marked merged', () => {
+  assert.equal(
+    worktreeFinished(worktree, status({movedFromBase: true}), null, true),
+    'merged',
+  );
+});
+
+test('worktree with a merged PR is marked merged even when still ahead locally', () => {
+  assert.equal(
+    worktreeFinished(worktree, status({ahead: 2}), mergedPr, true),
+    'merged',
+  );
+});
+
+test('worktree with uncommitted changes or conflicts is not locally merged', () => {
+  assert.equal(
+    worktreeFinished(
+      worktree,
+      status({movedFromBase: true, dirty: 1}),
+      null,
+      true,
+    ),
+    null,
+  );
+
+  assert.equal(
+    worktreeFinished(
+      worktree,
+      status({movedFromBase: true, conflicts: 1}),
+      null,
+      true,
+    ),
+    null,
+  );
+});
+
+test('missing worktree folder is marked deleted', () => {
+  assert.equal(
+    worktreeFinished(worktree, status({missing: true}), mergedPr, true),
+    'deleted',
+  );
+});

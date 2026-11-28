@@ -223,6 +223,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           base,
         ]);
 
+        const baseCommit = (
+          await g.git(dir, ['rev-parse', 'HEAD']).catch(() => '')
+        ).trim();
+
         const carried = await sendCheckout(machine, r.path, dir, base);
         total.commits += carried.commits;
         total.changed += carried.changed;
@@ -232,6 +236,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           path: dir,
           branch: cloudBranch,
           baseBranch: r.baseBranch,
+          ...(baseCommit && {baseCommit}),
         });
       }
 
@@ -321,11 +326,16 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
               : ['worktree', 'add', '-b', branch, dir, base],
           );
 
+          const baseCommit = (
+            await localRepos.git(dir, ['rev-parse', 'HEAD']).catch(() => '')
+          ).trim();
+
           repos.push({
             repoRoot: root,
             path: dir,
             branch,
             baseBranch: r.baseBranch,
+            ...(baseCommit && {baseCommit}),
           });
         }
 

@@ -58,6 +58,7 @@ export function worktreeFinished(
     !!base &&
     !!ws &&
     !ws.missing &&
+    !!ws.movedFromBase &&
     ws.ahead === 0 &&
     ws.dirty === 0 &&
     !hasConflicts(ws) &&

@@ -131,6 +131,7 @@ test('syncing brings the base in, around uncommitted work', async () => {
     missing: false,
     conflicts: 0,
     unfinished: false,
+    movedFromBase: true,
   });
 
   const report = await syncWorktrees([r!], 'merge');
@@ -595,4 +596,24 @@ test('the main checkouts are read together: a detached one gets its line, confli
     unfinished: false,
     repos: undefined,
   });
+});
+
+test('movedFromBase stays unset on a brand-new or fast-forwarded empty worktree, and turns on once commits land', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('m'), 'feat');
+  assert.equal((await branchStatus([r!])).movedFromBase, undefined);
+
+  // Main advances and the empty worktree syncs from it: still no work of its own.
+  commit(root, 'base.txt', 'base\n');
+  assert.equal((await syncWorktrees([r!], 'merge')).updated, 1);
+  assert.equal((await branchStatus([r!])).movedFromBase, undefined);
+
+  // Committing moves HEAD past baseCommit, and stays true after merging back into main.
+  commit(r!.path, 'mine.txt', 'mine\n');
+  assert.equal((await branchStatus([r!])).movedFromBase, true);
+
+  sh(root, 'merge', '--no-edit', 'feat');
+  const merged = await branchStatus([r!]);
+  assert.equal(merged.ahead, 0);
+  assert.equal(merged.movedFromBase, true);
 });
