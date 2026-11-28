@@ -97,6 +97,26 @@ export {
   type SnapshotImportCount,
   type StorageSnapshot,
 } from './data/snapshot.ts';
+export {
+  buildSyncManifest,
+  diffSyncManifests,
+  exportSyncMeta,
+  importSyncMeta,
+  importSyncThreadBatch,
+  isSafeSyncBlobKey,
+  listBlobManifest,
+  listDataDirBlobManifest,
+  readSyncBlob,
+  SYNC_MAX_BLOB_BYTES,
+  SYNC_MAX_THREAD_BATCH_BYTES,
+  SYNC_THREAD_BATCH_BYTES,
+  type SyncManifest,
+  type SyncMeta,
+  type SyncMetaResult,
+  type SyncThreadBatch,
+  type SyncThreadBatchResult,
+  writeSyncBlob,
+} from './data/sync.ts';
 export {fileStorage} from './data/file-storage.ts';
 export {
   DATABASE_DIR,
@@ -109,8 +129,16 @@ export {
 export type {Storage} from './data/storage.ts';
 export {BindingBackend} from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
-export {type PgStorage, pgStorage} from './data/pg/pg-storage.ts';
-export {ServerSql} from './data/pg/server-sql.ts';
+export {
+  LOCAL_ACCOUNT_ID,
+  type PgStorage,
+  pgStorage,
+} from './data/pg/pg-storage.ts';
+export {
+  ServerSql,
+  SharedPgPool,
+  type SharedPoolOptions,
+} from './data/pg/server-sql.ts';
 export {type Sql, type SqlValue} from './data/pg/sql.ts';
 export {
   type BlobStore,
@@ -121,6 +149,10 @@ export {
 } from './data/blob-store.ts';
 export {GcsBlobStore, type GcsBlobStoreOptions} from './data/gcs-blob-store.ts';
 export {
+  DEFAULT_BLOB_PREFIXES,
+  EAGER_BLOB_PREFIXES,
+  ensureBlobHydrated,
   flushDataDirToBlobs,
   hydrateDataDirFromBlobs,
+  hydrateThreadBlobs,
 } from './data/blob-sync.ts';

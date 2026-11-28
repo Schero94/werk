@@ -398,10 +398,34 @@ test(
         existsSync,
       } = await import('node:fs');
 
-      mkdirSync(join(entry.dataDir, 'threads', 't1'), {recursive: true});
+      const threadId = '11111111-2222-4333-8444-555555555555';
+      mkdirSync(join(entry.dataDir, 'themes'), {recursive: true});
       writeFileSync(
-        join(entry.dataDir, 'threads', 't1', 'note.txt'),
-        'persisted-in-blob',
+        join(entry.dataDir, 'themes', 'custom.json'),
+        '{"name":"custom"}',
+      );
+
+      mkdirSync(
+        join(
+          entry.dataDir,
+          'threads',
+          threadId,
+          'previews',
+          '0123456789abcdef',
+        ),
+        {recursive: true},
+      );
+
+      writeFileSync(
+        join(
+          entry.dataDir,
+          'threads',
+          threadId,
+          'previews',
+          '0123456789abcdef',
+          'index.html',
+        ),
+        '<h1>persisted-in-blob</h1>',
       );
 
       // While a subscriber is attached, eviction skips the account even past idleMs.
@@ -416,19 +440,59 @@ test(
       assert.deepEqual(await hosts.evictIdle(), [accountId]);
       assert.equal(hosts.has(accountId), false);
 
-      // BlobStore now has the file.
+      // BlobStore now has both the theme and thread preview.
       assert.equal(
         (
-          await blobs.get(`accounts/${accountId}/threads/t1/note.txt`)
+          await blobs.get(
+            `accounts/${accountId}/threads/${threadId}/previews/0123456789abcdef/index.html`,
+          )
         )?.toString('utf8'),
-        'persisted-in-blob',
+        '<h1>persisted-in-blob</h1>',
       );
 
       // Wipe the local scratch folder to simulate a cold Cloud Run container, then reopen.
+      // Themes hydrate eagerly; thread blobs stay lazy until requested via preview/sync.
       rm(entry.dataDir, {recursive: true, force: true});
       const reopened = await hosts.get(accountId);
       assert.equal(
-        existsSync(join(reopened.dataDir, 'threads', 't1', 'note.txt')),
+        existsSync(join(reopened.dataDir, 'themes', 'custom.json')),
+        true,
+      );
+
+      assert.equal(
+        existsSync(
+          join(
+            reopened.dataDir,
+            'threads',
+            threadId,
+            'previews',
+            '0123456789abcdef',
+            'index.html',
+          ),
+        ),
+        false,
+      );
+
+      // Requesting the thread's preview lazily hydrates `threads/<threadId>/`.
+      const previewRes = await reopened.preview(
+        new Request(
+          `http://preview.local/_preview/${threadId}.0123456789abcdef/index.html`,
+        ),
+      );
+
+      assert.equal(previewRes.status, 200);
+      assert.match(await previewRes.text(), /persisted-in-blob/);
+      assert.equal(
+        existsSync(
+          join(
+            reopened.dataDir,
+            'threads',
+            threadId,
+            'previews',
+            '0123456789abcdef',
+            'index.html',
+          ),
+        ),
         true,
       );
     } finally {

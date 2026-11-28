@@ -2,7 +2,10 @@ import type {
   CloudMachineSize,
   ThreadPlacementDefault,
 } from '@n8n-loop/protocol';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {
+  AccountSyncProgress,
+  AppSettings,
+} from '@n8n-loop/protocol/host-api/types';
 import {LogOutIcon, RefreshCwIcon} from 'lucide-react';
 import {useState} from 'react';
 
@@ -262,7 +265,8 @@ function DesktopAccountSection() {
             title={status.account?.name || status.account?.email || 'Signed in'}
             description={
               status.busy === 'signing-out'
-                ? 'Copying your account data to this computer…'
+                ? (status.syncProgress?.label ??
+                  'Copying your account data to this computer…')
                 : `${status.account?.email ? `${status.account.email} · ` : ''}${status.serverUrl}`
             }
           >
@@ -276,6 +280,9 @@ function DesktopAccountSection() {
               {status.busy === 'signing-out' ? 'Signing out…' : 'Sign out'}
             </Button>
           </SettingsRow>
+          {status.syncProgress && (
+            <SyncProgressBar progress={status.syncProgress} />
+          )}
           <SettingsRow
             title="GitHub CLI token"
             description={
@@ -310,7 +317,10 @@ function DesktopAccountSection() {
     signInDescription = 'Finish signing in in your browser…';
     signInLabel = 'Waiting for browser…';
   } else if (status.busy === 'uploading') {
-    signInDescription = 'Uploading your local threads and settings…';
+    signInDescription =
+      status.syncProgress?.label ??
+      'Uploading your local threads and settings…';
+
     signInLabel = 'Uploading…';
   }
 
@@ -333,6 +343,9 @@ function DesktopAccountSection() {
             {signInLabel}
           </Button>
         </SettingsRow>
+        {status.syncProgress && (
+          <SyncProgressBar progress={status.syncProgress} />
+        )}
         {showServer ? (
           <SettingsRow
             title="Server"
@@ -380,6 +393,49 @@ function DesktopAccountSection() {
         )}
       </SettingsCard>
     </SettingsSection>
+  );
+}
+
+function formatSyncBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function SyncProgressBar({progress}: {progress: AccountSyncProgress}) {
+  const pct =
+    progress.total > 0
+      ? Math.min(100, Math.round((progress.done / progress.total) * 100))
+      : progress.stage === 'meta'
+        ? 95
+        : 8;
+
+  return (
+    <div className="space-y-1.5 py-2.5">
+      <div className="flex items-center justify-between gap-2 type-caption text-muted-ink">
+        <span className="truncate">{progress.label}</span>
+        <span className="shrink-0 tabular-nums">
+          {progress.bytesTotal > 0
+            ? `${formatSyncBytes(progress.bytesDone)} / ${formatSyncBytes(progress.bytesTotal)}`
+            : progress.total > 0
+              ? `${pct}%`
+              : ''}
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+        <div
+          className="h-full rounded-full bg-cta transition-[width] duration-200"
+          style={{width: `${pct}%`}}
+        />
+      </div>
+      {progress.alreadySynced ? (
+        <div className="type-caption text-muted-ink">
+          Skipped {progress.alreadySynced.toLocaleString()} already-synced{' '}
+          {progress.alreadySynced === 1 ? 'thread' : 'threads'}.
+        </div>
+      ) : null}
+    </div>
   );
 }
 

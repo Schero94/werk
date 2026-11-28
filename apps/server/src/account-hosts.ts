@@ -4,26 +4,38 @@ import {join} from 'node:path';
 import {
   BindingBackend,
   type BlobStore,
+  buildSyncManifest,
   createHost,
   type Dispatcher,
   exportStorageSnapshot,
+  exportSyncMeta,
   flushDataDirToBlobs,
   type Host,
   hostId,
   hydrateDataDirFromBlobs,
+  hydrateThreadBlobs,
   importStorageSnapshot,
+  importSyncMeta,
+  importSyncThreadBatch,
   KeyCipher,
   migrate,
   type OAuthCallback,
   pgStorage,
   PrefixedBlobStore,
   previewHandler,
-  ServerSql,
+  readSyncBlob,
+  SharedPgPool,
   type SnapshotImportCount,
   stagedDir,
   type Storage,
   type StorageSnapshot,
+  type SyncManifest,
+  type SyncMeta,
+  type SyncMetaResult,
+  type SyncThreadBatch,
+  type SyncThreadBatchResult,
   threadAttachmentsDir,
+  writeSyncBlob,
 } from '@n8n-loop/host';
 import {type CloudProvider, localBoxes} from '@n8n-loop/sandbox';
 
@@ -52,19 +64,29 @@ interface Entry {
   lastUsedAt: number;
 }
 
-/** An account's tables live in a schema of their own, so one account can never read another's rows. */
-export const accountSchema = (accountId: string) => {
+/** Default schema where the shared multi-tenant tables live (row-level isolated by `account_id`). */
+export const DEFAULT_DATA_SCHEMA = 'public';
+
+/** Validates an account id before scoping a Postgres transaction or scratch folder to it. */
+export const validateAccountId = (accountId: string): string => {
   if (!/^[0-9a-f]{16}$/.test(accountId))
     throw new Error(`Invalid account id "${accountId}".`);
 
-  return `acct_${accountId}`;
+  return accountId;
 };
 
 /**
+ * Legacy helper retained for compatibility with older diagnostics/migrations.
+ * New accounts share one set of RLS-protected tables in `public` keyed by `account_id`.
+ */
+export const accountSchema = (accountId: string) =>
+  `acct_${validateAccountId(accountId)}`;
+
+/**
  * A host per account, started the first time the account is used and kept warm until idle or the server stops.
- * Its records, documents and conversations are in Postgres under the account's schema; when a `BlobStore` is
- * configured (GCS on Cloud Run), attachments, saved previews, code guides and themes are hydrated on open and flushed
- * back on idle eviction or shutdown so containers stay stateless.
+ * All accounts share one bounded `SharedPgPool` and one set of Postgres tables isolated by Row-Level Security
+ * (`app.account_id` set via `SET LOCAL` per transaction). When a `BlobStore` is configured (GCS on Cloud Run),
+ * attachments, saved previews, code guides and themes are backed by `accounts/<accountId>/...`.
  */
 export class AccountHosts {
   private hosts = new Map<string, Entry>();
@@ -72,23 +94,45 @@ export class AccountHosts {
   private sweepTimer?: ReturnType<typeof setInterval>;
   private readonly idleMs: number;
   private readonly now: () => number;
+  private readonly pool: SharedPgPool;
+  private readonly ownsPool: boolean;
+  private readonly dataSchema: string;
+  private schemaMigrated: Promise<void> | null = null;
 
   constructor(
     private readonly config: Pick<
       ServerConfig,
       'dataDir' | 'secretKey' | 'databaseUrl'
     > &
-      Partial<Pick<ServerConfig, 'sandbox' | 'hostIdleMs'>>,
+      Partial<
+        Pick<
+          ServerConfig,
+          'sandbox' | 'hostIdleMs' | 'dataSchema' | 'dbPoolMax'
+        >
+      >,
     private readonly options: {
       cloudProvider?: CloudProvider;
       loadCatalog?: boolean;
       mcpOAuthCallback?: OAuthCallback;
       blobs?: BlobStore;
+      pool?: SharedPgPool;
       now?: () => number;
     } = {},
   ) {
     this.idleMs = config.hostIdleMs ?? DEFAULT_IDLE_MS;
     this.now = options.now ?? Date.now;
+    this.dataSchema = config.dataSchema ?? DEFAULT_DATA_SCHEMA;
+
+    if (options.pool) {
+      this.pool = options.pool;
+      this.ownsPool = false;
+    } else {
+      this.pool = new SharedPgPool(config.databaseUrl!, {
+        max: config.dbPoolMax,
+      });
+
+      this.ownsPool = true;
+    }
 
     if (this.idleMs > 0) {
       const interval = Math.max(
@@ -102,6 +146,28 @@ export class AccountHosts {
 
       this.sweepTimer.unref();
     }
+  }
+
+  /** Runs shared-table migrations once per server startup (idempotent). */
+  async prepare(): Promise<void> {
+    if (!this.schemaMigrated) {
+      this.schemaMigrated = (async () => {
+        if (this.dataSchema !== 'public') {
+          await this.pool.ensureSchema(this.dataSchema);
+        }
+
+        const adminSql = this.pool.forSchema(
+          this.dataSchema === 'public' ? undefined : this.dataSchema,
+        );
+
+        await migrate(adminSql);
+      })().catch(err => {
+        this.schemaMigrated = null;
+        throw err;
+      });
+    }
+
+    await this.schemaMigrated;
   }
 
   /** Number of account hosts currently warm in memory. */
@@ -142,6 +208,9 @@ export class AccountHosts {
   }
 
   private async open(accountId: string): Promise<AccountHost> {
+    validateAccountId(accountId);
+    await this.prepare();
+
     const dataDir = join(this.config.dataDir, 'accounts', accountId);
     mkdirSync(dataDir, {recursive: true, mode: 0o700});
 
@@ -153,13 +222,13 @@ export class AccountHosts {
       await hydrateDataDirFromBlobs(blobs, dataDir);
     }
 
-    const sql = new ServerSql(
-      this.config.databaseUrl!,
-      accountSchema(accountId),
+    const sql = this.pool.forAccount(
+      accountId,
+      this.dataSchema === 'public' ? undefined : this.dataSchema,
     );
 
-    await migrate(sql);
     const storage = pgStorage(sql, {
+      accountId,
       workspace: records => new BindingBackend(records, hostId(dataDir)),
     });
 
@@ -176,15 +245,56 @@ export class AccountHosts {
       storage,
     });
 
+    const rawPreview = previewHandler(
+      id => threadAttachmentsDir(dataDir, id),
+      undefined,
+      undefined,
+      () => stagedDir(dataDir),
+    );
+
+    const preview = async (req: Request): Promise<Response> => {
+      const first = await rawPreview(req);
+      if (first.status !== 404 || !blobs) return first;
+
+      // Lazy on-demand hydration for thread attachments & saved previews (threads/<threadId>/...).
+      try {
+        const parsed = new URL(req.url);
+        let hostSegment = parsed.hostname;
+
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          const rest = parsed.pathname.replace(
+            /^\/_preview\/(?:~[^/]+\/)?/,
+            '',
+          );
+
+          hostSegment = rest.split('/')[0] ?? '';
+        }
+
+        const threadMatch =
+          /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\./i.exec(
+            hostSegment,
+          );
+
+        if (threadMatch?.[1]) {
+          const hydrated = await hydrateThreadBlobs(
+            blobs,
+            dataDir,
+            threadMatch[1],
+          );
+
+          if (hydrated > 0) return rawPreview(req);
+        }
+      } catch {
+        // Ignore malformed preview URLs; return the original 404.
+      }
+
+      return first;
+    };
+
     return {
       host,
       dispatcher: host.dispatcher(() => noAppHandlers),
-      preview: previewHandler(
-        id => threadAttachmentsDir(dataDir, id),
-        undefined,
-        undefined,
-        () => stagedDir(dataDir),
-      ),
+      preview,
       storage,
       dataDir,
       blobs,
@@ -270,6 +380,92 @@ export class AccountHosts {
     return count;
   }
 
+  /** Lightweight inventory of thread versions and blob hashes for chunked/resumable sync. */
+  async syncManifest(accountId: string): Promise<SyncManifest> {
+    const account = await this.get(accountId);
+
+    return buildSyncManifest(account.storage, {
+      dataDir: account.dataDir,
+      blobs: account.blobs,
+    });
+  }
+
+  /** Exports workspace records, documents (`auth.json` decrypted), and logs without thread histories or blobs. */
+  async exportSyncMeta(accountId: string): Promise<SyncMeta> {
+    const account = await this.get(accountId);
+    const cipher = new KeyCipher(this.config.secretKey);
+
+    return exportSyncMeta(account.storage, cipher);
+  }
+
+  /** Imports workspace records, documents, and logs, then reloads the warm host so connected clients see them. */
+  async importSyncMeta(
+    accountId: string,
+    meta: SyncMeta,
+    mode: 'merge' | 'replace' = 'merge',
+  ): Promise<SyncMetaResult> {
+    const account = await this.get(accountId);
+    const cipher = new KeyCipher(this.config.secretKey);
+    const result = await importSyncMeta(account.storage, meta, mode, cipher);
+
+    if (this.hosts.get(accountId)?.account === account) {
+      this.hosts.delete(accountId);
+      await this.disposeEntry(account);
+    }
+
+    return result;
+  }
+
+  /** Reads a batch of thread histories by id for chunked sign-out copy-down. */
+  async exportSyncThreads(
+    accountId: string,
+    ids: readonly string[],
+  ): Promise<Record<string, unknown>> {
+    const account = await this.get(accountId);
+    const threads: Record<string, unknown> = {};
+
+    for (const id of ids) {
+      if ((await account.storage.threadLog.version(id)) === 0) continue;
+      threads[id] = await account.storage.threadLog.read(id);
+    }
+
+    return threads;
+  }
+
+  /** Imports one chunk of thread histories into the account's storage. */
+  async importSyncThreads(
+    accountId: string,
+    batch: SyncThreadBatch,
+  ): Promise<SyncThreadBatchResult> {
+    const account = await this.get(accountId);
+
+    return importSyncThreadBatch(account.storage, batch);
+  }
+
+  /** Reads one blob by key for chunked sign-out copy-down. */
+  async readSyncBlob(
+    accountId: string,
+    key: string,
+  ): Promise<Uint8Array | undefined> {
+    const account = await this.get(accountId);
+
+    return readSyncBlob(key, {dataDir: account.dataDir, blobs: account.blobs});
+  }
+
+  /** Writes one blob by key directly to local scratch and GCS (if configured). */
+  async writeSyncBlob(
+    accountId: string,
+    key: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    const account = await this.get(accountId);
+
+    await writeSyncBlob(key, bytes, {
+      dataDir: account.dataDir,
+      blobs: account.blobs,
+    });
+  }
+
   async close(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
@@ -281,5 +477,6 @@ export class AccountHosts {
     const all = [...this.hosts.values()].map(e => e.account);
     this.hosts.clear();
     await Promise.all(all.map(account => this.disposeEntry(account)));
+    if (this.ownsPool) await this.pool.close();
   }
 }

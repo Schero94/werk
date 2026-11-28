@@ -858,6 +858,20 @@ export type BtwEvent =
   | {threadId: string; id: string; type: 'done'}
   | {threadId: string; id: string; type: 'error'; message: string};
 
+/** Live progress reported during chunked sign-in upload or sign-out copy-down. */
+export interface AccountSyncProgress {
+  direction: 'upload' | 'download';
+  stage: 'preparing' | 'blobs' | 'threads' | 'meta';
+  /** Human-readable current step, e.g. "Uploading threads (412 / 1,420)". */
+  label: string;
+  done: number;
+  total: number;
+  bytesDone: number;
+  bytesTotal: number;
+  /** Number of threads skipped because the destination already had the latest version. */
+  alreadySynced?: number;
+}
+
 /** Desktop cloud account state: signed out (all local) or signed in to an account server. */
 export interface AccountStatus {
   /** Whether the desktop is currently signed in to a cloud account. */
@@ -872,6 +886,8 @@ export interface AccountStatus {
   };
   /** Sign-in or sync activity currently in progress, if any. */
   busy?: 'signing-in' | 'uploading' | 'signing-out';
+  /** Granular progress while `busy` is `'uploading'` or `'signing-out'`. */
+  syncProgress?: AccountSyncProgress;
   /** Last error from sign-in or sync, if any. */
   error?: string;
 }

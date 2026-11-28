@@ -45,6 +45,13 @@ export interface ServerConfig {
   /** How long an inactive account host stays warm in memory before being evicted (ms, default 30 min; 0 disables). */
   hostIdleMs?: number;
   /**
+   * Optional separate schema for shared tenant tables (default `'public'`). Mostly used by tests to isolate runs
+   * inside one Postgres database.
+   */
+  dataSchema?: string;
+  /** Maximum Postgres connections in the shared pool (default 15, override via `N8N_LOOP_DB_POOL_MAX`). */
+  dbPoolMax?: number;
+  /**
    * Where threads run: Daytona from each account's settings (default), or `local`, folders inside this server's data
    * folder standing in for cloud machines, for trying things out without a Daytona account.
    */
@@ -98,6 +105,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ? Math.max(0, Number(idleRaw))
       : undefined;
 
+  const poolMaxRaw = get('DB_POOL_MAX');
+  const dbPoolMax =
+    poolMaxRaw !== undefined && Number.isFinite(Number(poolMaxRaw))
+      ? Math.max(2, Math.floor(Number(poolMaxRaw)))
+      : undefined;
+
   return {
     dataDir: resolve(get('DATA_DIR') ?? defaultDataDir()),
     secretKey,
@@ -115,6 +128,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     allowedEmails: parseList(get('ALLOWED_EMAILS')),
     gcsBucket: get('GCS_BUCKET'),
     hostIdleMs,
+    dataSchema: get('DATA_SCHEMA'),
+    dbPoolMax,
     sandbox: get('SANDBOX') === 'local' ? 'local' : 'daytona',
   };
 }

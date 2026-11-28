@@ -7,27 +7,36 @@ types.setTypeParser(20, v => v);
 
 /** How long one statement may take before Postgres cancels it. */
 const STATEMENT_MS = 60_000;
+/** Recycle pooled connections after this many checkouts to cap per-connection memory growth. */
+const MAX_USES = 7_500;
+/** Default shared pool size: fits comfortably under Cloud SQL db-f1-micro (~25 max connections). */
+const DEFAULT_POOL_MAX = 15;
+
+const VALID_SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
+const VALID_ACCOUNT = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export interface SharedPoolOptions {
+  /** Maximum concurrent connections in this pool (default 15). */
+  max?: number;
+  /** Statement timeout in ms (default 60_000). */
+  statementTimeoutMs?: number;
+}
 
 /**
- * Native async Postgres driver backed by `pg.Pool`.
- *
- * `schema` keeps one account's tables apart from another's in the same database without holding a dedicated worker
- * thread or blocking the Node event loop.
+ * One shared `pg.Pool` owned by the server process. Individual accounts borrow lightweight scoped `Sql` handles
+ * (`forAccount(accountId)`) that set `app.account_id` per transaction via `SET LOCAL`, so thousands of accounts share
+ * one small connection pool while Postgres Row-Level Security enforces strict tenant isolation.
  */
-export class ServerSql implements Sql {
-  private readonly pool: Pool;
-  private readonly schema?: string;
-  private schemaReady: Promise<void> | null = null;
+export class SharedPgPool {
+  readonly pool: Pool;
   private closed = false;
 
-  constructor(url: string, schema?: string) {
-    if (schema && !/^[a-z_][a-z0-9_]{0,62}$/.test(schema))
-      throw new Error(`Invalid schema name "${schema}".`);
-    this.schema = schema;
+  constructor(url: string, options: SharedPoolOptions = {}) {
     this.pool = new Pool({
       connectionString: url,
-      max: 8,
-      statement_timeout: STATEMENT_MS,
+      max: options.max ?? DEFAULT_POOL_MAX,
+      maxUses: MAX_USES,
+      statement_timeout: options.statementTimeoutMs ?? STATEMENT_MS,
     });
 
     // Prevent unhandled pool idle-client errors from crashing the process; the pool replaces broken clients.
@@ -36,14 +45,98 @@ export class ServerSql implements Sql {
     });
   }
 
+  /** A scoped `Sql` handle for one tenant (`app.account_id` set via `SET LOCAL` on every query/transaction). */
+  forAccount(accountId: string, schema?: string): Sql {
+    return new ScopedPoolSql(this, {accountId, schema, createSchema: false});
+  }
+
+  /** A scoped `Sql` handle for a specific schema without a tenant (e.g. `directory` or migrations). */
+  forSchema(schema?: string, options?: {createSchema?: boolean}): Sql {
+    return new ScopedPoolSql(this, {
+      schema,
+      createSchema: options?.createSchema ?? false,
+    });
+  }
+
+  async ensureSchema(schema: string): Promise<void> {
+    if (!VALID_SCHEMA.test(schema))
+      throw new Error(`Invalid schema name "${schema}".`);
+    const client = await this.pool.connect();
+
+    try {
+      await client.query(`create schema if not exists "${schema}"`);
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Ensures a non-superuser app role exists or runs a raw admin query on the shared pool. */
   async query<T = Record<string, unknown>>(
     text: string,
     params: readonly SqlValue[] = [],
   ): Promise<T[]> {
+    if (this.closed) throw new Error('The database is closed.');
+    const client = await this.pool.connect();
+
+    try {
+      return await runQuery<T>(client, text, params);
+    } finally {
+      client.release();
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.pool.end();
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
+  }
+}
+
+class ScopedPoolSql implements Sql {
+  private readonly schema?: string;
+  private readonly accountId?: string;
+  private readonly shouldCreateSchema: boolean;
+  private schemaReady: Promise<void> | null = null;
+  private closed = false;
+
+  constructor(
+    private readonly shared: SharedPgPool,
+    options: {schema?: string; accountId?: string; createSchema?: boolean},
+  ) {
+    if (options.schema && !VALID_SCHEMA.test(options.schema))
+      throw new Error(`Invalid schema name "${options.schema}".`);
+
+    if (options.accountId && !VALID_ACCOUNT.test(options.accountId))
+      throw new Error(`Invalid account id "${options.accountId}".`);
+    this.schema = options.schema;
+    this.accountId = options.accountId;
+    this.shouldCreateSchema = options.createSchema ?? false;
+  }
+
+  async query<T = Record<string, unknown>>(
+    text: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<T[]> {
+    // When tenant-scoped, wrap single statements in a short transaction so `SET LOCAL app.account_id`
+    // is strictly transaction-scoped and can never leak across pooled checkouts.
+    if (this.accountId) {
+      return this.transaction(tx => tx.query<T>(text, params));
+    }
+
     return this.withClient(client => runQuery<T>(client, text, params));
   }
 
   async exec(text: string): Promise<void> {
+    if (this.accountId) {
+      await this.transaction(tx => tx.exec(text));
+
+      return;
+    }
+
     await this.withClient(client => runExec(client, text));
   }
 
@@ -51,17 +144,27 @@ export class ServerSql implements Sql {
     return this.withClient(async client => {
       await client.query('begin');
 
-      const tx: Sql = {
-        query: <R = Record<string, unknown>>(
-          text: string,
-          params: readonly SqlValue[] = [],
-        ) => runQuery<R>(client, text, params),
-        exec: (text: string) => runExec(client, text),
-        transaction: <R>(inner: (nested: Sql) => Promise<R>) => inner(tx),
-        close: () => Promise.resolve(),
-      };
-
       try {
+        if (this.schema) {
+          await client.query(`set local search_path to "${this.schema}"`);
+        }
+
+        if (this.accountId) {
+          await client.query("select set_config('app.account_id', $1, true)", [
+            this.accountId,
+          ]);
+        }
+
+        const tx: Sql = {
+          query: <R = Record<string, unknown>>(
+            text: string,
+            params: readonly SqlValue[] = [],
+          ) => runQuery<R>(client, text, params),
+          exec: (text: string) => runExec(client, text),
+          transaction: <R>(inner: (nested: Sql) => Promise<R>) => inner(tx),
+          close: () => Promise.resolve(),
+        };
+
         const result = await fn(tx);
         await client.query('commit');
 
@@ -73,26 +176,19 @@ export class ServerSql implements Sql {
     });
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
+  /** Closing a scoped handle only marks this handle closed; the underlying `SharedPgPool` stays open for other accounts. */
+  close(): Promise<void> {
     this.closed = true;
-    await this.pool.end();
+
+    return Promise.resolve();
   }
 
   private async ensureSchema(): Promise<void> {
-    if (!this.schema) return;
+    if (!this.schema || !this.shouldCreateSchema) return;
 
     if (!this.schemaReady) {
       const schema = this.schema;
-      this.schemaReady = (async () => {
-        const client = await this.pool.connect();
-
-        try {
-          await client.query(`create schema if not exists "${schema}"`);
-        } finally {
-          client.release();
-        }
-      })().catch(err => {
+      this.schemaReady = this.shared.ensureSchema(schema).catch(err => {
         this.schemaReady = null;
         throw err;
       });
@@ -104,19 +200,60 @@ export class ServerSql implements Sql {
   private async withClient<T>(
     fn: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
-    if (this.closed) throw new Error('The database is closed.');
+    if (this.closed || this.shared.isClosed)
+      throw new Error('The database is closed.');
     await this.ensureSchema();
-    const client = await this.pool.connect();
+    const client = await this.shared.pool.connect();
 
     try {
-      if (this.schema) {
+      if (this.schema && !this.accountId) {
         await client.query(`set search_path to "${this.schema}"`);
       }
 
       return await fn(client);
     } finally {
+      if (this.schema && !this.accountId) {
+        await client.query('reset search_path').catch(() => {});
+      }
+
       client.release();
     }
+  }
+}
+
+/**
+ * Standalone native async Postgres driver backed by its own `pg.Pool`. Useful in tests and scripts; multi-tenant
+ * servers should prefer `SharedPgPool` so all accounts share one bounded pool.
+ */
+export class ServerSql implements Sql {
+  private readonly shared: SharedPgPool;
+  private readonly inner: Sql;
+
+  constructor(url: string, schema?: string, accountId?: string) {
+    this.shared = new SharedPgPool(url, {max: 8});
+    this.inner = accountId
+      ? this.shared.forAccount(accountId, schema)
+      : this.shared.forSchema(schema, {createSchema: Boolean(schema)});
+  }
+
+  query<T = Record<string, unknown>>(
+    text: string,
+    params: readonly SqlValue[] = [],
+  ): Promise<T[]> {
+    return this.inner.query<T>(text, params);
+  }
+
+  exec(text: string): Promise<void> {
+    return this.inner.exec(text);
+  }
+
+  transaction<T>(fn: (tx: Sql) => Promise<T>): Promise<T> {
+    return this.inner.transaction(fn);
+  }
+
+  async close(): Promise<void> {
+    await this.inner.close();
+    await this.shared.close();
   }
 }
 

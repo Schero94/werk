@@ -12,6 +12,7 @@ import {
   flushDataDirToBlobs,
   GcsBlobStore,
   hydrateDataDirFromBlobs,
+  hydrateThreadBlobs,
   MemoryBlobStore,
   normalizeBlobKey,
   PrefixedBlobStore,
@@ -114,10 +115,25 @@ test('flushDataDirToBlobs and hydrateDataDirFromBlobs round-trip thread files', 
     const uploaded = await flushDataDirToBlobs(remote, src);
     assert.equal(uploaded, 3);
 
-    const downloaded = await hydrateDataDirFromBlobs(remote, dst);
-    assert.equal(downloaded, 3);
+    // Default eager hydrate skips `threads/` (hydrated lazily on demand) and only pulls themes/skills/bots.
+    const eager = await hydrateDataDirFromBlobs(remote, dst);
+    assert.equal(eager, 1);
 
     const dstStore = new FileBlobStore(dst);
+    assert.equal(
+      (await dstStore.get('themes/custom.json'))?.toString('utf8'),
+      '{"name":"custom"}',
+    );
+
+    assert.equal(
+      await dstStore.get('threads/t1/previews/abc/index.html'),
+      undefined,
+    );
+
+    // Lazy per-thread hydration pulls `threads/t1/` on demand.
+    const lazy = await hydrateThreadBlobs(remote, dst, 't1');
+    assert.equal(lazy, 2);
+
     assert.equal(
       (await dstStore.get('threads/t1/previews/abc/index.html'))?.toString(
         'utf8',
@@ -125,13 +141,9 @@ test('flushDataDirToBlobs and hydrateDataDirFromBlobs round-trip thread files', 
       '<h1>ok</h1>',
     );
 
-    assert.equal(
-      (await dstStore.get('themes/custom.json'))?.toString('utf8'),
-      '{"name":"custom"}',
-    );
-
     // Second hydrate skips files that already exist locally.
     assert.equal(await hydrateDataDirFromBlobs(remote, dst), 0);
+    assert.equal(await hydrateThreadBlobs(remote, dst, 't1'), 0);
   } finally {
     rmSync(src, {recursive: true, force: true});
     rmSync(dst, {recursive: true, force: true});

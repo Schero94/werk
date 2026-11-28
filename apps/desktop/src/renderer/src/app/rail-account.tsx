@@ -150,6 +150,32 @@ export function RailAccountButton({
               <CheckIcon size={13} className="shrink-0 text-primary" />
               Cloud sandboxes &amp; sync active
             </div>
+            {status.syncProgress && (
+              <div className="space-y-1">
+                <div className="truncate type-caption text-muted-ink">
+                  {status.syncProgress.label}
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-floor-hover">
+                  <div
+                    className="h-full rounded-full bg-cta transition-[width] duration-200"
+                    style={{
+                      width: `${
+                        status.syncProgress.total > 0
+                          ? Math.min(
+                              100,
+                              Math.round(
+                                (status.syncProgress.done /
+                                  status.syncProgress.total) *
+                                  100,
+                              ),
+                            )
+                          : 15
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {shownError && (
               <div className="type-caption text-error-ink">{shownError}</div>
             )}
@@ -203,6 +229,32 @@ export function RailAccountButton({
                 Sync threads, bots &amp; keys across devices
               </li>
             </ul>
+            {status.syncProgress && (
+              <div className="space-y-1">
+                <div className="truncate type-caption text-muted-ink">
+                  {status.syncProgress.label}
+                </div>
+                <div className="h-1 w-full overflow-hidden rounded-full bg-floor-hover">
+                  <div
+                    className="h-full rounded-full bg-cta transition-[width] duration-200"
+                    style={{
+                      width: `${
+                        status.syncProgress.total > 0
+                          ? Math.min(
+                              100,
+                              Math.round(
+                                (status.syncProgress.done /
+                                  status.syncProgress.total) *
+                                  100,
+                              ),
+                            )
+                          : 15
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
             {shownError && (
               <div className="type-caption text-error-ink">{shownError}</div>
             )}

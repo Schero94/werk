@@ -1,0 +1,513 @@
+import {createHash} from 'node:crypto';
+import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
+import {dirname, join, posix} from 'node:path';
+
+import type {SecretCipher} from '../env';
+import type {ThreadData} from '../stores/workspace/types';
+import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
+import type {BlobStore} from './blob-store';
+import {DEFAULT_BLOB_PREFIXES} from './blob-sync';
+import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
+import type {Storage} from './storage';
+
+/** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
+export const SYNC_THREAD_BATCH_BYTES = 2 * 1024 * 1024;
+/** Max single thread batch payload accepted by the server (20 MiB uncompressed). */
+export const SYNC_MAX_THREAD_BATCH_BYTES = 20 * 1024 * 1024;
+/** Max single blob size accepted by `/api/sync/blobs` (25 MiB). */
+export const SYNC_MAX_BLOB_BYTES = 25 * 1024 * 1024;
+
+/** Compact inventory of one storage + blob directory, used to diff local vs cloud without transferring unchanged data. */
+export interface SyncManifest {
+  version: 1;
+  /** Thread id → `{version, events}` for every thread in `threadLog`. */
+  threads: Record<string, {version: number; events: number}>;
+  /** Safe POSIX blob key → `{size, sha256}` for every file under `threads/`, `themes/`, `skills/`, `bots/`. */
+  blobs: Record<string, {size: number; sha256: string}>;
+  /** Workspace record counts per collection (informational, for progress UI). */
+  recordCounts: Record<string, number>;
+}
+
+/** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
+export interface SyncMeta {
+  version: 1;
+  collections: Record<string, unknown[]>;
+  documents: Record<string, string>;
+  logs: Record<string, unknown[]>;
+}
+
+/** One chunk of thread histories transferred via `/api/sync/threads`. */
+export interface SyncThreadBatch {
+  version: 1;
+  mode: 'merge' | 'replace';
+  threads: Record<string, ThreadData>;
+}
+
+/** Summary returned by `/api/sync/meta` and `/api/sync/threads`. */
+export interface SyncMetaResult {
+  records: number;
+  documents: number;
+  logEntries: number;
+}
+
+export interface SyncThreadBatchResult {
+  written: number;
+  skipped: number;
+}
+
+export function isSafeSyncBlobKey(key: string): boolean {
+  if (!key || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
+    return false;
+  }
+
+  const parts = key.split('/');
+  if (parts.some(p => p === '' || p === '.' || p === '..')) return false;
+
+  return (DEFAULT_BLOB_PREFIXES as readonly string[]).includes(parts[0]!);
+}
+
+const sha256Hex = (bytes: Uint8Array): string =>
+  createHash('sha256').update(bytes).digest('hex');
+
+interface Listing {
+  documents: {names?(): Promise<string[]>};
+  threadLog: {ids?(): Promise<string[]>};
+}
+
+function transformAuthJson(
+  text: string,
+  transform: (value: string) => string,
+): string {
+  try {
+    const parsed = JSON.parse(text) as {
+      credentials?: Record<string, string>;
+      daytona?: {apiKey?: string; gitToken?: string};
+      mcpSecrets?: Record<string, string>;
+      mcpAuth?: Record<string, string>;
+    };
+
+    const mapRecord = (rec?: Record<string, string>) => {
+      if (!rec) return rec;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rec)) out[k] = transform(v);
+
+      return out;
+    };
+
+    const next = {
+      ...parsed,
+      ...(parsed.credentials && {credentials: mapRecord(parsed.credentials)}),
+      ...(parsed.daytona && {
+        daytona: {
+          ...parsed.daytona,
+          ...(parsed.daytona.apiKey !== undefined && {
+            apiKey: transform(parsed.daytona.apiKey),
+          }),
+          ...(parsed.daytona.gitToken !== undefined && {
+            gitToken: transform(parsed.daytona.gitToken),
+          }),
+        },
+      }),
+      ...(parsed.mcpSecrets && {mcpSecrets: mapRecord(parsed.mcpSecrets)}),
+      ...(parsed.mcpAuth && {mcpAuth: mapRecord(parsed.mcpAuth)}),
+    };
+
+    return JSON.stringify(next, null, 2) + '\n';
+  } catch {
+    return text;
+  }
+}
+
+function isNewerRecord(
+  incoming: {id: string; updatedAt?: unknown},
+  existing: {id: string; updatedAt?: unknown},
+): boolean {
+  return (
+    typeof incoming.updatedAt === 'number' &&
+    typeof existing.updatedAt === 'number' &&
+    incoming.updatedAt > existing.updatedAt
+  );
+}
+
+/** Walks `dataDir` under `DEFAULT_BLOB_PREFIXES` and returns `{size, sha256}` per blob key. */
+export async function listDataDirBlobManifest(
+  dataDir: string,
+  prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+): Promise<Record<string, {size: number; sha256: string}>> {
+  const out: Record<string, {size: number; sha256: string}> = {};
+
+  const walk = async (dir: string, relBase: string): Promise<void> => {
+    let entries;
+
+    try {
+      entries = await readdir(dir, {withFileTypes: true});
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+
+    for (const entry of entries) {
+      const rel = relBase ? posix.join(relBase, entry.name) : entry.name;
+      const full = join(dir, entry.name);
+
+      if (entry.isDirectory()) {
+        await walk(full, rel);
+      } else if (entry.isFile()) {
+        const st = await stat(full);
+        if (st.size > SYNC_MAX_BLOB_BYTES) continue;
+        const bytes = await readFile(full);
+        out[rel] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
+      }
+    }
+  };
+
+  for (const prefix of prefixes) {
+    const clean = prefix.replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    await walk(join(dataDir, clean), clean);
+  }
+
+  return out;
+}
+
+/** Lists blobs from either a `BlobStore` or `dataDir` (merging both when both exist). */
+export async function listBlobManifest(options: {
+  dataDir?: string;
+  blobs?: BlobStore;
+}): Promise<Record<string, {size: number; sha256: string}>> {
+  const out: Record<string, {size: number; sha256: string}> = {};
+
+  if (options.dataDir) {
+    Object.assign(out, await listDataDirBlobManifest(options.dataDir));
+  }
+
+  if (options.blobs) {
+    for (const prefix of DEFAULT_BLOB_PREFIXES) {
+      const keys = await options.blobs.list(`${prefix}/`);
+
+      for (const key of keys) {
+        if (!isSafeSyncBlobKey(key) || out[key]) continue;
+        const bytes = await options.blobs.get(key);
+        if (!bytes || bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+        out[key] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
+      }
+    }
+  }
+
+  return out;
+}
+
+/** Reads one blob by safe key from `dataDir` (or falls back to `blobs` store). */
+export async function readSyncBlob(
+  key: string,
+  options: {dataDir?: string; blobs?: BlobStore},
+): Promise<Uint8Array | undefined> {
+  if (!isSafeSyncBlobKey(key)) return undefined;
+
+  if (options.dataDir) {
+    try {
+      const full = join(options.dataDir, ...key.split('/'));
+      const bytes = await readFile(full);
+
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  if (options.blobs) {
+    return options.blobs.get(key);
+  }
+
+  return undefined;
+}
+
+/** Writes one blob by safe key to `dataDir` and/or `blobs` store. */
+export async function writeSyncBlob(
+  key: string,
+  bytes: Uint8Array,
+  options: {dataDir?: string; blobs?: BlobStore},
+): Promise<void> {
+  if (!isSafeSyncBlobKey(key)) {
+    throw new Error(`Unsafe blob key "${key}".`);
+  }
+
+  if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) {
+    throw new Error(`Blob "${key}" exceeds ${SYNC_MAX_BLOB_BYTES} bytes.`);
+  }
+
+  if (options.dataDir) {
+    const full = join(options.dataDir, ...key.split('/'));
+    await mkdir(dirname(full), {recursive: true});
+    await writeFile(full, bytes);
+  }
+
+  if (options.blobs) {
+    await options.blobs.put(key, bytes);
+  }
+}
+
+/** Builds a lightweight manifest of thread versions and blob hashes for diffing before a chunked sync. */
+export async function buildSyncManifest(
+  source: Storage,
+  options: {dataDir?: string; blobs?: BlobStore} = {},
+): Promise<SyncManifest> {
+  const listing = source as unknown as Listing;
+  const recordCounts: Record<string, number> = {};
+
+  for (const {kind} of WORKSPACE_COLLECTIONS) {
+    if (kind === 'selection') continue;
+    recordCounts[kind] = (await source.workspace.load(kind)).length;
+  }
+
+  const threadIds = new Set<string>();
+
+  if (listing.threadLog.ids) {
+    for (const id of await listing.threadLog.ids()) threadIds.add(id);
+  } else {
+    const rows = (await source.workspace.load('threads')) as {id?: string}[];
+    for (const row of rows) if (row.id) threadIds.add(row.id);
+  }
+
+  const threads: SyncManifest['threads'] = {};
+
+  for (const id of threadIds) {
+    const version = await source.threadLog.version(id);
+    if (version === 0) continue;
+    const events = (await source.threadLog.read(id)).events?.length ?? 0;
+    threads[id] = {version, events};
+  }
+
+  const blobs = await listBlobManifest(options);
+
+  return {version: 1, threads, blobs, recordCounts};
+}
+
+/** Exports workspace collections, documents, and logs without thread histories or blobs. */
+export async function exportSyncMeta(
+  source: Storage,
+  decrypt?: Pick<SecretCipher, 'decrypt'>,
+): Promise<SyncMeta> {
+  const listing = source as unknown as Listing;
+  const collections: Record<string, unknown[]> = {};
+
+  for (const {kind} of WORKSPACE_COLLECTIONS) {
+    if (kind === 'selection') continue;
+    collections[kind] = await source.workspace.load(kind);
+  }
+
+  const docNames = listing.documents.names
+    ? await listing.documents.names()
+    : [...DOCUMENT_NAMES];
+
+  const documents: Record<string, string> = {};
+
+  for (const name of docNames) {
+    const text = await source.documents.read(name);
+    if (text === undefined) continue;
+    documents[name] =
+      name === 'auth.json' && decrypt
+        ? transformAuthJson(text, v => decrypt.decrypt(v) ?? v)
+        : text;
+  }
+
+  const logStreams = new Set<string>();
+
+  for (const prefix of LOG_PREFIXES) {
+    for (const stream of await source.logs.streams(prefix))
+      logStreams.add(stream);
+  }
+
+  const logs: Record<string, unknown[]> = {};
+
+  for (const stream of logStreams) {
+    const entries = await source.logs.read(stream);
+    if (entries.length > 0) logs[stream] = entries;
+  }
+
+  return {version: 1, collections, documents, logs};
+}
+
+/** Imports workspace collections, documents, and logs into `target`. */
+export async function importSyncMeta(
+  target: Storage,
+  meta: SyncMeta,
+  mode: 'merge' | 'replace',
+  encrypt?: Pick<SecretCipher, 'encrypt'>,
+): Promise<SyncMetaResult> {
+  const result: SyncMetaResult = {records: 0, documents: 0, logEntries: 0};
+
+  for (const {kind} of WORKSPACE_COLLECTIONS) {
+    if (kind === 'selection') continue;
+    const incoming = (meta.collections[kind] ?? []) as {
+      id: string;
+      updatedAt?: unknown;
+    }[];
+
+    if (mode === 'replace') {
+      const existing = (await target.workspace.load(kind)) as {id: string}[];
+      const incomingIds = new Set(incoming.map(r => r.id));
+      const toDelete = existing
+        .map(r => r.id)
+        .filter(id => !incomingIds.has(id));
+
+      await target.workspace.write({
+        [kind]: {
+          put: incoming,
+          delete: toDelete,
+          order: incoming.map(r => r.id),
+        },
+      });
+
+      result.records += incoming.length;
+    } else {
+      const existing = (await target.workspace.load(kind)) as {
+        id: string;
+        updatedAt?: unknown;
+      }[];
+
+      const existingById = new Map(existing.map(r => [r.id, r]));
+      const toPut: {id: string; updatedAt?: unknown}[] = [];
+      const addedIds: string[] = [];
+
+      for (const rec of incoming) {
+        const prev = existingById.get(rec.id);
+
+        if (!prev) {
+          toPut.push(rec);
+          addedIds.push(rec.id);
+        } else if (isNewerRecord(rec, prev)) {
+          toPut.push(rec);
+        }
+      }
+
+      if (toPut.length > 0) {
+        await target.workspace.write({
+          [kind]: {
+            put: toPut,
+            delete: [],
+            order: [...existing.map(r => r.id), ...addedIds],
+          },
+        });
+
+        result.records += toPut.length;
+      }
+    }
+  }
+
+  for (const [name, rawText] of Object.entries(meta.documents)) {
+    const text =
+      name === 'auth.json' && encrypt
+        ? transformAuthJson(rawText, v => encrypt.encrypt(v))
+        : rawText;
+
+    if (mode === 'merge') {
+      const existing = await target.documents.read(name);
+      if (existing !== undefined) continue;
+    }
+
+    await target.documents.write(name, text);
+    result.documents++;
+  }
+
+  for (const [stream, entries] of Object.entries(meta.logs)) {
+    if (entries.length === 0) continue;
+
+    if (mode === 'merge') {
+      const existing = await target.logs.read(stream);
+      if (existing.length >= entries.length) continue;
+    }
+
+    await target.logs.replace(stream, entries);
+    result.logEntries += entries.length;
+  }
+
+  return result;
+}
+
+/** Imports one batch of threads into `target`. */
+export async function importSyncThreadBatch(
+  target: Storage,
+  batch: SyncThreadBatch,
+): Promise<SyncThreadBatchResult> {
+  let written = 0;
+  let skipped = 0;
+
+  for (const [id, data] of Object.entries(batch.threads)) {
+    if (batch.mode === 'merge' && (await target.threadLog.version(id)) !== 0) {
+      const existing = await target.threadLog.read(id);
+      const existingLen = existing.events?.length ?? 0;
+      const incomingLen = data.events?.length ?? 0;
+
+      if (incomingLen <= existingLen) {
+        skipped++;
+        continue;
+      }
+    }
+
+    await target.threadLog.write(id, data);
+    written++;
+  }
+
+  return {written, skipped};
+}
+
+/** Computes which threads and blobs need to be transferred from `source` to `target`. */
+export function diffSyncManifests(
+  source: SyncManifest,
+  target: SyncManifest,
+  mode: 'merge' | 'replace',
+): {
+  threadIds: string[];
+  alreadySyncedThreads: number;
+  blobKeys: string[];
+  alreadySyncedBlobs: number;
+  blobBytes: number;
+} {
+  const threadIds: string[] = [];
+  let alreadySyncedThreads = 0;
+
+  for (const [id, info] of Object.entries(source.threads)) {
+    const dest = target.threads[id];
+
+    if (mode === 'merge') {
+      if (dest && dest.events >= info.events) {
+        alreadySyncedThreads++;
+        continue;
+      }
+    } else if (
+      dest &&
+      dest.events === info.events &&
+      dest.version === info.version
+    ) {
+      alreadySyncedThreads++;
+      continue;
+    }
+
+    threadIds.push(id);
+  }
+
+  const blobKeys: string[] = [];
+  let alreadySyncedBlobs = 0;
+  let blobBytes = 0;
+
+  for (const [key, info] of Object.entries(source.blobs)) {
+    const dest = target.blobs[key];
+
+    if (dest && dest.sha256 === info.sha256) {
+      alreadySyncedBlobs++;
+      continue;
+    }
+
+    blobKeys.push(key);
+    blobBytes += info.size;
+  }
+
+  return {
+    threadIds,
+    alreadySyncedThreads,
+    blobKeys,
+    alreadySyncedBlobs,
+    blobBytes,
+  };
+}

@@ -1,4 +1,5 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
+import {gunzipSync, gzipSync} from 'node:zlib';
 
 import {
   API_VERSION_HEADER,
@@ -7,6 +8,8 @@ import {
 
 /** Largest request body accepted: attachments travel inside calls. */
 const MAX_BODY = 25 * 1024 * 1024;
+/** Minimum JSON response size before applying gzip compression. */
+const GZIP_THRESHOLD = 1024;
 
 export class HttpError extends Error {
   constructor(
@@ -17,15 +20,31 @@ export class HttpError extends Error {
   }
 }
 
-export function send(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
+export function send(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  req?: IncomingMessage,
+): void {
+  const raw = Buffer.from(JSON.stringify(body), 'utf8');
+  const acceptEncoding = String(req?.headers['accept-encoding'] ?? '');
+  const useGzip =
+    raw.length >= GZIP_THRESHOLD && /\bgzip\b/i.test(acceptEncoding);
+
+  const payload = useGzip ? gzipSync(raw, {level: 6}) : raw;
+  const headers: Record<string, string> = {
     'content-type': 'application/json',
     'cache-control': 'no-store',
     [API_VERSION_HEADER]: String(HOST_API_VERSION),
-  });
+  };
 
-  res.end(text);
+  if (useGzip) {
+    headers['content-encoding'] = 'gzip';
+    headers.vary = 'accept-encoding';
+  }
+
+  res.writeHead(status, headers);
+  res.end(payload);
 }
 
 export function sendHtml(res: ServerResponse, status: number, html: string) {
@@ -44,10 +63,10 @@ export function redirect(res: ServerResponse, location: string): void {
   res.end();
 }
 
-async function readBody(
+export async function readRawBody(
   req: IncomingMessage,
   maxBytes = MAX_BODY,
-): Promise<string> {
+): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
 
@@ -57,7 +76,35 @@ async function readBody(
     chunks.push(chunk);
   }
 
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+
+async function readBody(
+  req: IncomingMessage,
+  maxBytes = MAX_BODY,
+): Promise<string> {
+  const raw = await readRawBody(req, maxBytes);
+  const encoding = String(req.headers['content-encoding'] ?? '')
+    .trim()
+    .toLowerCase();
+
+  if (encoding === 'gzip') {
+    try {
+      const inflated = gunzipSync(raw, {maxOutputLength: maxBytes});
+
+      return inflated.toString('utf8');
+    } catch (err) {
+      const code = (err as {code?: string}).code;
+
+      if (code === 'ERR_BUFFER_TOO_LARGE') {
+        throw new HttpError(413, 'Request too large.');
+      }
+
+      throw new HttpError(400, 'Invalid gzip body.');
+    }
+  }
+
+  return raw.toString('utf8');
 }
 
 export async function readJson(

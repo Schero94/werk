@@ -6,7 +6,7 @@ import {DataStore, type CollectionSpec} from '../src/data/data-store';
 import {BindingBackend} from '../src/data/host-bindings';
 import {migrate} from '../src/data/pg/migrations';
 import {pgStorage} from '../src/data/pg/pg-storage';
-import {ServerSql} from '../src/data/pg/server-sql';
+import {ServerSql, SharedPgPool} from '../src/data/pg/server-sql';
 import {openPglite, type Sql} from '../src/data/pg/sql';
 import {RevConflict} from '../src/data/record';
 
@@ -267,6 +267,118 @@ if (PG_URL) {
       } finally {
         await sql.exec(`drop schema if exists "${schema}" cascade`);
         await sql.close();
+      }
+    });
+  });
+
+  describe('SharedPgPool multi-tenant RLS isolation', () => {
+    it('isolates two accounts sharing one pool and one set of tables under concurrent load', async () => {
+      const schema = `t_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
+      const admin = new SharedPgPool(PG_URL, {max: 6});
+
+      try {
+        await admin.ensureSchema(schema);
+        await migrate(admin.forSchema(schema));
+
+        // Create a non-superuser role to verify Postgres RLS is actually enforced (superusers bypass RLS).
+        const role = `loop_rls_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
+        await admin.query(
+          `create role "${role}" login password 'test' nosuperuser nobypassrls`,
+        );
+
+        await admin.query(`grant usage on schema "${schema}" to "${role}"`);
+        await admin.query(
+          `grant select, insert, update, delete on all tables in schema "${schema}" to "${role}"`,
+        );
+
+        await admin.query(
+          `grant usage, select, update on all sequences in schema "${schema}" to "${role}"`,
+        );
+
+        const parsed = new URL(PG_URL);
+        parsed.username = role;
+        parsed.password = 'test';
+        const appPool = new SharedPgPool(parsed.toString(), {max: 6});
+
+        try {
+          const sqlA = appPool.forAccount('acct_alpha', schema);
+          const sqlB = appPool.forAccount('acct_beta', schema);
+          const storeA = pgStorage(sqlA, {accountId: 'acct_alpha'});
+          const storeB = pgStorage(sqlB, {accountId: 'acct_beta'});
+
+          // Write overlapping ids simultaneously across both accounts on the same shared pool.
+          await Promise.all([
+            storeA.workspace.write({
+              threads: {put: [{id: 't1', title: 'Alpha secret'}], delete: []},
+            }),
+            storeB.workspace.write({
+              threads: {put: [{id: 't1', title: 'Beta secret'}], delete: []},
+            }),
+            storeA.documents.write('settings.json', '{"owner":"alpha"}'),
+            storeB.documents.write('settings.json', '{"owner":"beta"}'),
+            storeA.threadLog.write('t1', {
+              history: [{role: 'user', content: 'from alpha'}],
+              events: [],
+            }),
+            storeB.threadLog.write('t1', {
+              history: [{role: 'user', content: 'from beta'}],
+              events: [],
+            }),
+          ]);
+
+          // Even raw unscoped queries without a WHERE clause only return the transaction's own account rows.
+          const rawA = await sqlA.query<{account_id: string; id: string}>(
+            'select account_id, id from records',
+          );
+
+          const rawB = await sqlB.query<{account_id: string; id: string}>(
+            'select account_id, id from records',
+          );
+
+          assert.deepEqual(rawA, [{account_id: 'acct_alpha', id: 't1'}]);
+          assert.deepEqual(rawB, [{account_id: 'acct_beta', id: 't1'}]);
+
+          // Unscoped role without app.account_id sees zero rows (fail-closed RLS).
+          const unscoped = appPool.forSchema(schema);
+          const rawNone = await unscoped.query('select id from records');
+          assert.equal(rawNone.length, 0);
+
+          // Storage reads stay isolated across both accounts.
+          assert.equal(
+            await storeA.documents.read('settings.json'),
+            '{"owner":"alpha"}',
+          );
+
+          assert.equal(
+            await storeB.documents.read('settings.json'),
+            '{"owner":"beta"}',
+          );
+
+          assert.equal(
+            ((await storeA.workspace.load('threads'))[0] as {title: string})
+              .title,
+            'Alpha secret',
+          );
+
+          assert.equal(
+            ((await storeB.workspace.load('threads'))[0] as {title: string})
+              .title,
+            'Beta secret',
+          );
+
+          // Deleting in A records a tombstone for A only and does not affect B.
+          await storeA.workspace.write({threads: {put: [], delete: ['t1']}});
+          assert.equal((await storeA.workspace.load('threads')).length, 0);
+          assert.equal((await storeB.workspace.load('threads')).length, 1);
+          assert.equal((await storeA.records.tombstones('threads')).length, 1);
+          assert.equal((await storeB.records.tombstones('threads')).length, 0);
+        } finally {
+          await appPool.close();
+          await admin.query(`drop schema if exists "${schema}" cascade`);
+          await admin.query(`drop role if exists "${role}"`);
+        }
+      } finally {
+        await admin.close();
       }
     });
   });

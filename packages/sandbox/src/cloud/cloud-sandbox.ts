@@ -127,6 +127,8 @@ export class CloudSandbox implements Sandbox {
   private origins: string[] = [];
   private starting: Promise<string> | undefined;
   private readonly maxOutputBytes: number;
+  private readonly restoredWorktrees = new Set<string>();
+  private readonly restoringWorktrees = new Map<string, Promise<void>>();
 
   /** The machine this is a view of, when it works in another checkout on the same machine (a cloud worktree). */
   private readonly parent: CloudSandbox | undefined;
@@ -149,7 +151,61 @@ export class CloudSandbox implements Sandbox {
       }));
 
     if (view) {
-      this.git = view.parent.git;
+      const parent = view.parent;
+
+      this.git = {
+        git: async (cwd, args, env) => {
+          await this.ensureMountsReady();
+
+          return parent.git.git(cwd, args, env);
+        },
+        gitRaw: async (cwd, args, env) => {
+          await this.ensureMountsReady();
+
+          return parent.git.gitRaw(cwd, args, env);
+        },
+        exists: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.exists(abs);
+        },
+        realpath: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.realpath(abs);
+        },
+        mkdir: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.mkdir(abs);
+        },
+        readFile: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.readFile(abs);
+        },
+        size: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.size(abs);
+        },
+        tempPath: () => parent.git.tempPath(),
+        writeFile: async (abs, data) => {
+          await this.ensureMountsReady();
+
+          return parent.git.writeFile(abs, data);
+        },
+        copyFile: async (from, to) => {
+          await this.ensureMountsReady();
+
+          return parent.git.copyFile(from, to);
+        },
+        remove: async abs => {
+          await this.ensureMountsReady();
+
+          return parent.git.remove(abs);
+        },
+      };
 
       return;
     }
@@ -271,19 +327,73 @@ export class CloudSandbox implements Sandbox {
     }
 
     this.starting = undefined;
+    this.restoredWorktrees.clear();
+  }
+
+  /** Lazily restores any missing cloud worktree matching this sandbox's current mounts. */
+  async ensureMountsReady(id?: string): Promise<void> {
+    const root = this.parent ?? this;
+    const boxId = id ?? (await root.ready());
+    const worktrees = root.opts.worktrees?.() ?? [];
+    if (worktrees.length === 0) return;
+
+    const mountPaths = new Set(this.mounts.map(m => m.path));
+    const needed = worktrees.filter(wt => mountPaths.has(wt.path));
+    if (needed.length === 0) return;
+
+    for (const wt of needed) {
+      if (root.restoredWorktrees.has(wt.path)) continue;
+
+      let pending = root.restoringWorktrees.get(wt.path);
+
+      if (!pending) {
+        pending = (async () => {
+          if (
+            !(await root.opts.provider.stat(boxId, posix.join(wt.path, '.git')))
+          ) {
+            const checkoutRoot = root.checkouts.find(
+              c => c.name === wt.repoName,
+            )?.path;
+
+            if (checkoutRoot) {
+              root.opts.onProgress?.({
+                stage: 'worktrees',
+                message: `Restoring worktree ${wt.branch}…`,
+              });
+
+              try {
+                await root.restoreWorktree(boxId, checkoutRoot, wt);
+              } finally {
+                root.opts.onProgress?.(null);
+              }
+            }
+          }
+
+          root.restoredWorktrees.add(wt.path);
+        })().finally(() => {
+          root.restoringWorktrees.delete(wt.path);
+        });
+
+        root.restoringWorktrees.set(wt.path, pending);
+      }
+
+      await pending;
+    }
   }
 
   /** Runs a provider call against the ready box, waking/replacing the box and retrying once if it auto-stopped. */
   private async withBox<T>(fn: (id: string) => Promise<T>): Promise<T> {
-    if (this.parent) return this.parent.withBox(fn);
-    const id = await this.ready();
+    const root = this.parent ?? this;
+    const id = await root.ready();
+    await this.ensureMountsReady(id);
 
     try {
       return await fn(id);
     } catch (err) {
-      if (!isBoxStoppedError(err, this.opts.provider)) throw err;
-      this.invalidate();
-      const nextId = await this.ready();
+      if (!isBoxStoppedError(err, root.opts.provider)) throw err;
+      root.invalidate();
+      const nextId = await root.ready();
+      await this.ensureMountsReady(nextId);
 
       return fn(nextId);
     }
@@ -488,26 +598,8 @@ export class CloudSandbox implements Sandbox {
       await this.clone(id, repo.name, origins[i]!, dir);
     }
 
-    const worktrees = this.opts.worktrees?.() ?? [];
-    const totalWorktrees = worktrees.length;
-
-    for (const [i, wt] of worktrees.entries()) {
-      if (await provider.stat(id, posix.join(wt.path, '.git'))) continue;
-      const root = this.checkouts.find(c => c.name === wt.repoName)?.path;
-      if (!root) continue;
-      emit({
-        stage: 'worktrees',
-        message: `Restoring worktree ${wt.branch}…`,
-        detail:
-          totalWorktrees > 1
-            ? `Worktree ${i + 1} of ${totalWorktrees}`
-            : undefined,
-        step: i + 1,
-        totalSteps: totalWorktrees,
-      });
-
-      await this.restoreWorktree(id, root, wt);
-    }
+    // Worktrees are restored lazily on demand by `ensureMountsReady` when a thread/view
+    // actually touches them, so accounts with dozens of worktrees wake in seconds.
 
     // Secrets and the like come fresh from this computer on every start, so they're never kept in the machine's image.
     const files = (await this.opts.files?.()) ?? [];

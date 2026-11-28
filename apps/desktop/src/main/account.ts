@@ -14,16 +14,25 @@ import {
 } from 'node:http';
 import {hostname} from 'node:os';
 import {dirname, join} from 'node:path';
+import {gzipSync} from 'node:zlib';
 
 import {
-  exportStorageSnapshot,
-  importStorageSnapshot,
+  buildSyncManifest,
+  diffSyncManifests,
+  exportSyncMeta,
+  importSyncMeta,
+  importSyncThreadBatch,
   openStorage,
   plainCipher,
-  type StorageSnapshot,
+  readSyncBlob,
+  SYNC_THREAD_BATCH_BYTES,
+  type SyncManifest,
+  type SyncMeta,
+  writeSyncBlob,
 } from '@n8n-loop/host';
 import type {
   AccountStatus,
+  AccountSyncProgress,
   GhTokenSyncResult,
 } from '@n8n-loop/protocol/host-api/types';
 import {
@@ -71,6 +80,44 @@ function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+/** Retries transient network/5xx errors with exponential backoff (up to 3 attempts). */
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown;
+
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 >= attempts) break;
+      await new Promise(resolve => setTimeout(resolve, 400 * 2 ** i));
+    }
+  }
+
+  throw lastErr;
+}
+
+/** Runs `worker` across `items` with at most `limit` concurrent promises. */
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+
+  const workers = Array.from(
+    {length: Math.min(limit, items.length)},
+    async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        await worker(items[idx]!);
+      }
+    },
+  );
+
+  await Promise.all(workers);
+}
+
 function readGhToken(): Promise<string | null> {
   return new Promise(resolve => {
     execFile('gh', ['auth', 'token'], {timeout: 5_000}, (err, stdout) => {
@@ -109,6 +156,7 @@ export class AccountManager {
   private session: StoredAccountSession | null = null;
   private serverUrl: string = DEFAULT_SERVER_URL;
   private busy: AccountStatus['busy'] | undefined;
+  private syncProgress: AccountSyncProgress | undefined;
   private error: string | undefined;
   private activeSignIn: {cancel: () => void} | undefined;
 
@@ -140,8 +188,14 @@ export class AccountManager {
         },
       }),
       ...(this.busy && {busy: this.busy}),
+      ...(this.syncProgress && {syncProgress: this.syncProgress}),
       ...(this.error && {error: this.error}),
     };
+  }
+
+  private setSyncProgress(progress: AccountSyncProgress | undefined): void {
+    this.syncProgress = progress;
+    this.emit();
   }
 
   private emit(): void {
@@ -294,6 +348,7 @@ export class AccountManager {
 
       this.session = nextSession;
       this.busy = undefined;
+      this.syncProgress = undefined;
       this.error = undefined;
       this.save();
 
@@ -306,6 +361,7 @@ export class AccountManager {
       return this.status();
     } catch (err) {
       this.busy = undefined;
+      this.syncProgress = undefined;
       this.error = err instanceof Error ? err.message : String(err);
       this.emit();
       throw err;
@@ -339,6 +395,7 @@ export class AccountManager {
       await this.copyAccountToLocal(active);
     } catch (err) {
       this.busy = undefined;
+      this.syncProgress = undefined;
       this.error =
         err instanceof Error
           ? err.message
@@ -356,6 +413,7 @@ export class AccountManager {
 
     this.session = null;
     this.busy = undefined;
+    this.syncProgress = undefined;
     this.error = undefined;
     this.save();
 
@@ -444,7 +502,13 @@ export class AccountManager {
     }
   }
 
-  /** Exports local storage and blobs and merges them into the remote account via `POST /api/snapshot`. */
+  /**
+   * Chunked, resumable upload of local storage + blobs to the remote account:
+   * 1. Diff local vs remote `/api/sync/manifest` so retries skip already-synced threads & blobs.
+   * 2. Upload missing/changed blobs with bounded concurrency (4).
+   * 3. Upload missing/newer threads in ~2 MiB gzipped batches.
+   * 4. Commit workspace metadata (`POST /api/sync/meta`) last so readers never see dangling pointers.
+   */
   private async uploadLocalToAccount(
     session: StoredAccountSession,
   ): Promise<void> {
@@ -452,62 +516,391 @@ export class AccountManager {
     const opened = await openStorage(dir, serverFlag(dir));
 
     try {
-      const snapshot = await exportStorageSnapshot(
-        opened.storage,
-        plainCipher,
-        dir,
-      );
-
-      const res = await fetch(`${session.serverUrl}/api/snapshot`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${session.token}`,
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify(snapshot),
+      this.setSyncProgress({
+        direction: 'upload',
+        stage: 'preparing',
+        label: 'Checking what needs to sync…',
+        done: 0,
+        total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
       });
 
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(
-          `Upload failed (${res.status})${text ? `: ${text}` : ''}.`,
-        );
+      const [localManifest, remoteManifest] = await Promise.all([
+        buildSyncManifest(opened.storage, {dataDir: dir}),
+        this.fetchJson<SyncManifest>(session, '/api/sync/manifest'),
+      ]);
+
+      const diff = diffSyncManifests(localManifest, remoteManifest, 'merge');
+      const totalThreads = Object.keys(localManifest.threads).length;
+      let bytesDone = 0;
+      const bytesTotal = diff.blobBytes;
+
+      // Step 1: upload blobs first (up to 4 in flight) with per-item retry.
+      if (diff.blobKeys.length > 0) {
+        let blobsDone = 0;
+
+        this.setSyncProgress({
+          direction: 'upload',
+          stage: 'blobs',
+          label: `Uploading attachments (0 / ${diff.blobKeys.length})…`,
+          done: 0,
+          total: diff.blobKeys.length,
+          bytesDone,
+          bytesTotal,
+          alreadySynced: diff.alreadySyncedThreads,
+        });
+
+        await runWithConcurrency(diff.blobKeys, 4, async key => {
+          const bytes = await readSyncBlob(key, {dataDir: dir});
+          if (!bytes) return;
+
+          await withRetry(async () => {
+            const res = await fetch(
+              `${session.serverUrl}/api/sync/blob?key=${encodeURIComponent(key)}`,
+              {
+                method: 'PUT',
+                headers: {
+                  authorization: `Bearer ${session.token}`,
+                  'content-type': 'application/octet-stream',
+                },
+                body: Buffer.from(bytes),
+              },
+            );
+
+            if (!res.ok) {
+              const text = await res.text().catch(() => '');
+              throw new Error(
+                `Upload blob ${key} failed (${res.status})${text ? `: ${text}` : ''}.`,
+              );
+            }
+          });
+
+          blobsDone++;
+          bytesDone += bytes.byteLength;
+          this.setSyncProgress({
+            direction: 'upload',
+            stage: 'blobs',
+            label: `Uploading attachments (${blobsDone} / ${diff.blobKeys.length})…`,
+            done: blobsDone,
+            total: diff.blobKeys.length,
+            bytesDone,
+            bytesTotal,
+            alreadySynced: diff.alreadySyncedThreads,
+          });
+        });
       }
+
+      // Step 2: upload thread histories in ~2 MiB gzipped chunks.
+      let threadsDone = 0;
+      let batch: Record<string, unknown> = {};
+      let batchBytes = 0;
+      let batchCount = 0;
+
+      const flushBatch = async () => {
+        if (batchCount === 0) return;
+        const payload = {
+          version: 1 as const,
+          mode: 'merge' as const,
+          threads: batch,
+        };
+
+        const sentCount = batchCount;
+        batch = {};
+        batchBytes = 0;
+        batchCount = 0;
+
+        await withRetry(() =>
+          this.postGzipJson(session, '/api/sync/threads', payload),
+        );
+
+        threadsDone += sentCount;
+        this.setSyncProgress({
+          direction: 'upload',
+          stage: 'threads',
+          label: `Uploading threads (${threadsDone + diff.alreadySyncedThreads} / ${totalThreads})…`,
+          done: threadsDone,
+          total: diff.threadIds.length,
+          bytesDone,
+          bytesTotal,
+          alreadySynced: diff.alreadySyncedThreads,
+        });
+      };
+
+      if (diff.threadIds.length > 0) {
+        this.setSyncProgress({
+          direction: 'upload',
+          stage: 'threads',
+          label: `Uploading threads (${diff.alreadySyncedThreads} / ${totalThreads})…`,
+          done: 0,
+          total: diff.threadIds.length,
+          bytesDone,
+          bytesTotal,
+          alreadySynced: diff.alreadySyncedThreads,
+        });
+
+        for (const id of diff.threadIds) {
+          const data = await opened.storage.threadLog.read(id);
+          const est = Buffer.byteLength(JSON.stringify(data), 'utf8');
+
+          if (batchCount > 0 && batchBytes + est > SYNC_THREAD_BATCH_BYTES) {
+            await flushBatch();
+          }
+
+          batch[id] = data;
+          batchBytes += est;
+          batchCount++;
+
+          if (batchBytes >= SYNC_THREAD_BATCH_BYTES) {
+            await flushBatch();
+          }
+        }
+
+        await flushBatch();
+      }
+
+      // Step 3: commit workspace metadata last so all referenced threads & blobs already exist.
+      this.setSyncProgress({
+        direction: 'upload',
+        stage: 'meta',
+        label: 'Finishing workspace sync…',
+        done: 1,
+        total: 1,
+        bytesDone,
+        bytesTotal,
+        alreadySynced: diff.alreadySyncedThreads,
+      });
+
+      const meta = await exportSyncMeta(opened.storage, plainCipher);
+      await withRetry(() =>
+        this.postGzipJson(session, '/api/sync/meta', {...meta, mode: 'merge'}),
+      );
     } finally {
       await opened.storage.close?.();
     }
   }
 
-  /** Fetches the remote account's snapshot via `GET /api/snapshot` and replaces local storage + blobs. */
+  /**
+   * Incremental, chunked copy-down of the remote account into local PGlite + blobs on sign-out.
+   * Only transfers threads and blobs that differ from what is already in local PGlite.
+   */
   private async copyAccountToLocal(
     session: StoredAccountSession,
   ): Promise<void> {
-    const res = await fetch(`${session.serverUrl}/api/snapshot`, {
-      headers: {authorization: `Bearer ${session.token}`},
+    const dir = this.dataDir();
+    const opened = await openStorage(dir, serverFlag(dir));
+
+    try {
+      this.setSyncProgress({
+        direction: 'download',
+        stage: 'preparing',
+        label: 'Checking cloud data to copy down…',
+        done: 0,
+        total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+      });
+
+      const [remoteManifest, localManifest] = await Promise.all([
+        this.fetchJson<SyncManifest>(session, '/api/sync/manifest'),
+        buildSyncManifest(opened.storage, {dataDir: dir}),
+      ]);
+
+      const diff = diffSyncManifests(remoteManifest, localManifest, 'replace');
+      const totalThreads = Object.keys(remoteManifest.threads).length;
+      let bytesDone = 0;
+      const bytesTotal = diff.blobBytes;
+
+      // Step 1: download missing/changed blobs (up to 4 in flight).
+      if (diff.blobKeys.length > 0) {
+        let blobsDone = 0;
+
+        this.setSyncProgress({
+          direction: 'download',
+          stage: 'blobs',
+          label: `Downloading attachments (0 / ${diff.blobKeys.length})…`,
+          done: 0,
+          total: diff.blobKeys.length,
+          bytesDone,
+          bytesTotal,
+          alreadySynced: diff.alreadySyncedThreads,
+        });
+
+        await runWithConcurrency(diff.blobKeys, 4, async key => {
+          const bytes = await withRetry(async () => {
+            const res = await fetch(
+              `${session.serverUrl}/api/sync/blob?key=${encodeURIComponent(key)}`,
+              {headers: {authorization: `Bearer ${session.token}`}},
+            );
+
+            if (!res.ok) {
+              const text = await res.text().catch(() => '');
+              throw new Error(
+                `Download blob ${key} failed (${res.status})${text ? `: ${text}` : ''}.`,
+              );
+            }
+
+            return new Uint8Array(await res.arrayBuffer());
+          });
+
+          await writeSyncBlob(key, bytes, {dataDir: dir});
+          blobsDone++;
+          bytesDone += bytes.byteLength;
+          this.setSyncProgress({
+            direction: 'download',
+            stage: 'blobs',
+            label: `Downloading attachments (${blobsDone} / ${diff.blobKeys.length})…`,
+            done: blobsDone,
+            total: diff.blobKeys.length,
+            bytesDone,
+            bytesTotal,
+            alreadySynced: diff.alreadySyncedThreads,
+          });
+        });
+      }
+
+      // Step 2: download threads in batches of 40 ids (each response gzipped).
+      if (diff.threadIds.length > 0) {
+        const FETCH_BATCH = 40;
+        let threadsDone = 0;
+
+        this.setSyncProgress({
+          direction: 'download',
+          stage: 'threads',
+          label: `Downloading threads (${diff.alreadySyncedThreads} / ${totalThreads})…`,
+          done: 0,
+          total: diff.threadIds.length,
+          bytesDone,
+          bytesTotal,
+          alreadySynced: diff.alreadySyncedThreads,
+        });
+
+        for (let i = 0; i < diff.threadIds.length; i += FETCH_BATCH) {
+          const chunkIds = diff.threadIds.slice(i, i + FETCH_BATCH);
+          const body = await withRetry(() =>
+            this.postJson<{version: 1; threads: Record<string, unknown>}>(
+              session,
+              '/api/sync/threads/fetch',
+              {ids: chunkIds},
+            ),
+          );
+
+          await importSyncThreadBatch(opened.storage, {
+            version: 1,
+            mode: 'replace',
+            threads: body.threads as Record<string, never>,
+          });
+
+          threadsDone += chunkIds.length;
+          this.setSyncProgress({
+            direction: 'download',
+            stage: 'threads',
+            label: `Downloading threads (${threadsDone + diff.alreadySyncedThreads} / ${totalThreads})…`,
+            done: threadsDone,
+            total: diff.threadIds.length,
+            bytesDone,
+            bytesTotal,
+            alreadySynced: diff.alreadySyncedThreads,
+          });
+        }
+      }
+
+      // Step 3: apply workspace metadata last.
+      this.setSyncProgress({
+        direction: 'download',
+        stage: 'meta',
+        label: 'Finishing local workspace…',
+        done: 1,
+        total: 1,
+        bytesDone,
+        bytesTotal,
+        alreadySynced: diff.alreadySyncedThreads,
+      });
+
+      const meta = await withRetry(() =>
+        this.fetchJson<SyncMeta>(session, '/api/sync/meta'),
+      );
+
+      await importSyncMeta(opened.storage, meta, 'replace', plainCipher);
+    } finally {
+      await opened.storage.close?.();
+    }
+  }
+
+  private async fetchJson<T>(
+    session: StoredAccountSession,
+    path: string,
+  ): Promise<T> {
+    const res = await fetch(`${session.serverUrl}${path}`, {
+      headers: {
+        authorization: `Bearer ${session.token}`,
+        'accept-encoding': 'gzip',
+      },
     });
 
     if (!res.ok) {
       const text = await res.text().catch(() => '');
       throw new Error(
-        `Couldn't copy account data down (${res.status})${text ? `: ${text}` : ''}.`,
+        `Sync request ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
       );
     }
 
-    const snapshot = (await res.json()) as StorageSnapshot;
-    const dir = this.dataDir();
-    const opened = await openStorage(dir, serverFlag(dir));
+    return (await res.json()) as T;
+  }
 
-    try {
-      await importStorageSnapshot(
-        opened.storage,
-        snapshot,
-        'replace',
-        plainCipher,
-        dir,
+  private async postJson<T>(
+    session: StoredAccountSession,
+    path: string,
+    body: unknown,
+  ): Promise<T> {
+    const res = await fetch(`${session.serverUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${session.token}`,
+        'content-type': 'application/json',
+        'accept-encoding': 'gzip',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(
+        `Sync request ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
       );
-    } finally {
-      await opened.storage.close?.();
     }
+
+    return (await res.json()) as T;
+  }
+
+  private async postGzipJson(
+    session: StoredAccountSession,
+    path: string,
+    body: unknown,
+  ): Promise<unknown> {
+    const compressed = gzipSync(Buffer.from(JSON.stringify(body), 'utf8'), {
+      level: 6,
+    });
+
+    const res = await fetch(`${session.serverUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${session.token}`,
+        'content-type': 'application/json',
+        'content-encoding': 'gzip',
+        'accept-encoding': 'gzip',
+      },
+      body: compressed,
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(
+        `Sync upload ${path} failed (${res.status})${text ? `: ${text}` : ''}.`,
+      );
+    }
+
+    return res.json().catch(() => ({}));
   }
 
   /** Spins up a one-shot loopback HTTP server on 127.0.0.1, opens `/auth/start` in the system browser, and awaits `?code=`. */

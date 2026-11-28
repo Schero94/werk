@@ -102,6 +102,134 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       );
     `,
   },
+  {
+    id: 3,
+    name: 'shared_tenant_tables',
+    sql: `
+      -- Scope all storage tables by account_id (default 'local' for single-user PGlite) so cloud accounts share one
+      -- schema and one Postgres connection pool with Row-Level Security enforcing tenant isolation.
+
+      update records set account_id = 'local' where account_id is null or account_id = '';
+      alter table records alter column account_id set default 'local';
+      alter table records alter column account_id set not null;
+      alter table records drop constraint records_pkey;
+      alter table records add primary key (account_id, kind, id);
+      drop index if exists records_order;
+      create index records_order on records (account_id, kind, pos);
+
+      alter table documents add column account_id text not null default 'local';
+      alter table documents drop constraint documents_pkey;
+      alter table documents add primary key (account_id, name);
+
+      alter table log_entries add column account_id text not null default 'local';
+      alter table log_entries drop constraint log_entries_pkey;
+      alter table log_entries add primary key (account_id, stream, seq);
+
+      alter table thread_logs add column account_id text not null default 'local';
+      alter table thread_logs drop constraint thread_logs_pkey;
+      alter table thread_logs add primary key (account_id, thread_id);
+
+      alter table thread_messages add column account_id text not null default 'local';
+      alter table thread_messages drop constraint thread_messages_pkey;
+      alter table thread_messages add primary key (account_id, thread_id, idx);
+
+      alter table thread_events add column account_id text not null default 'local';
+      alter table thread_events drop constraint thread_events_pkey;
+      alter table thread_events add primary key (account_id, thread_id, idx);
+
+      alter table thread_journal add column account_id text not null default 'local';
+      alter table thread_journal drop constraint thread_journal_pkey;
+      alter table thread_journal add primary key (account_id, thread_id, idx);
+
+      alter table meta add column account_id text not null default 'local';
+      alter table meta drop constraint meta_pkey;
+      alter table meta add primary key (account_id, key);
+
+      alter table thread_leases add column account_id text not null default 'local';
+      alter table thread_leases drop constraint thread_leases_pkey;
+      alter table thread_leases add primary key (account_id, thread_id);
+
+      alter table collection_versions add column account_id text not null default 'local';
+      alter table collection_versions drop constraint collection_versions_pkey;
+      alter table collection_versions add primary key (account_id, kind);
+
+      -- Deleted record tombstones so incremental sync does not resurrect threads or projects deleted on another device.
+      create table sync_tombstones (
+        account_id text not null default 'local',
+        kind text not null,
+        id text not null,
+        deleted_at bigint not null,
+        primary key (account_id, kind, id)
+      );
+
+      -- Row-Level Security: fail-closed unless the transaction sets app.account_id via set_config(..., true).
+      alter table records enable row level security;
+      alter table records force row level security;
+      create policy tenant_isolation on records
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table documents enable row level security;
+      alter table documents force row level security;
+      create policy tenant_isolation on documents
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table log_entries enable row level security;
+      alter table log_entries force row level security;
+      create policy tenant_isolation on log_entries
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_logs enable row level security;
+      alter table thread_logs force row level security;
+      create policy tenant_isolation on thread_logs
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_messages enable row level security;
+      alter table thread_messages force row level security;
+      create policy tenant_isolation on thread_messages
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_events enable row level security;
+      alter table thread_events force row level security;
+      create policy tenant_isolation on thread_events
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_journal enable row level security;
+      alter table thread_journal force row level security;
+      create policy tenant_isolation on thread_journal
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table meta enable row level security;
+      alter table meta force row level security;
+      create policy tenant_isolation on meta
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table thread_leases enable row level security;
+      alter table thread_leases force row level security;
+      create policy tenant_isolation on thread_leases
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table collection_versions enable row level security;
+      alter table collection_versions force row level security;
+      create policy tenant_isolation on collection_versions
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      alter table sync_tombstones enable row level security;
+      alter table sync_tombstones force row level security;
+      create policy tenant_isolation on sync_tombstones
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

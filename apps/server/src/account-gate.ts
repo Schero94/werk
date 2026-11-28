@@ -1,4 +1,11 @@
-import type {StorageSnapshot} from '@n8n-loop/host';
+import {
+  isSafeSyncBlobKey,
+  SYNC_MAX_BLOB_BYTES,
+  SYNC_MAX_THREAD_BATCH_BYTES,
+  type StorageSnapshot,
+  type SyncMeta,
+  type SyncThreadBatch,
+} from '@n8n-loop/host';
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
@@ -9,11 +16,34 @@ import {
   previewCookieHeader,
   readForm,
   readJson,
+  readRawBody,
   redirect,
   send,
   sendHtml,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
+
+/** Caps concurrent bulk sync writes so background uploads never starve live chat RPCs on the shared pool. */
+function createSemaphore(limit: number) {
+  let active = 0;
+  const queue: (() => void)[] = [];
+
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) {
+      await new Promise<void>(resolve => queue.push(resolve));
+    }
+
+    active++;
+
+    try {
+      return await fn();
+    } finally {
+      active--;
+      const next = queue.shift();
+      if (next) next();
+    }
+  };
+}
 
 /**
  * Accounts: people sign in (Google, or the local stand-in), each device gets a session of its own, and each account
@@ -29,6 +59,8 @@ export function accountGate(
   hosts: AccountHosts,
   signIn: SignIn,
 ): Gate {
+  const withSyncWriteSlot = createSemaphore(3);
+
   const session = async (token: string | undefined) => {
     const found = await directory.authenticate(token);
     if (!found) throw new HttpError(401, 'Sign in first.');
@@ -152,7 +184,7 @@ export function accountGate(
       if (method === 'GET' && path === '/api/snapshot') {
         const found = await session(bearer(req));
         const snapshot = await hosts.exportSnapshot(found.accountId);
-        send(res, 200, snapshot);
+        send(res, 200, snapshot, req);
 
         return true;
       }
@@ -171,10 +203,143 @@ export function accountGate(
           throw new HttpError(400, 'Invalid storage snapshot.');
         }
 
-        const count = await hosts.importSnapshot(found.accountId, body);
-        send(res, 200, count);
+        const count = await withSyncWriteSlot(() =>
+          hosts.importSnapshot(found.accountId, body),
+        );
+
+        send(res, 200, count, req);
 
         return true;
+      }
+
+      // --- Chunked, resumable sync protocol (/api/sync/*) ---
+
+      if (method === 'GET' && path === '/api/sync/manifest') {
+        const found = await session(bearer(req));
+        const manifest = await hosts.syncManifest(found.accountId);
+        send(res, 200, manifest, req);
+
+        return true;
+      }
+
+      if (method === 'GET' && path === '/api/sync/meta') {
+        const found = await session(bearer(req));
+        const meta = await hosts.exportSyncMeta(found.accountId);
+        send(res, 200, meta, req);
+
+        return true;
+      }
+
+      if (method === 'POST' && path === '/api/sync/meta') {
+        const found = await session(bearer(req));
+        const body = (await readJson(req, 20 * 1024 * 1024)) as SyncMeta & {
+          mode?: 'merge' | 'replace';
+        };
+
+        if (
+          !body ||
+          body.version !== 1 ||
+          typeof body.collections !== 'object' ||
+          typeof body.documents !== 'object'
+        ) {
+          throw new HttpError(400, 'Invalid sync metadata.');
+        }
+
+        const mode = body.mode === 'replace' ? 'replace' : 'merge';
+        const result = await withSyncWriteSlot(() =>
+          hosts.importSyncMeta(found.accountId, body, mode),
+        );
+
+        send(res, 200, result, req);
+
+        return true;
+      }
+
+      if (method === 'POST' && path === '/api/sync/threads/fetch') {
+        const found = await session(bearer(req));
+        const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
+
+        if (!Array.isArray(body?.ids) || body.ids.length > 500) {
+          throw new HttpError(400, 'Expected ids array (max 500).');
+        }
+
+        const ids = body.ids.filter(
+          (id): id is string => typeof id === 'string',
+        );
+
+        const threads = await hosts.exportSyncThreads(found.accountId, ids);
+        send(res, 200, {version: 1, threads}, req);
+
+        return true;
+      }
+
+      if (method === 'POST' && path === '/api/sync/threads') {
+        const found = await session(bearer(req));
+        const body = (await readJson(
+          req,
+          SYNC_MAX_THREAD_BATCH_BYTES,
+        )) as SyncThreadBatch;
+
+        if (
+          !body ||
+          body.version !== 1 ||
+          typeof body.threads !== 'object' ||
+          body.threads === null
+        ) {
+          throw new HttpError(400, 'Invalid thread batch.');
+        }
+
+        const batch: SyncThreadBatch = {
+          version: 1,
+          mode: body.mode === 'replace' ? 'replace' : 'merge',
+          threads: body.threads,
+        };
+
+        const result = await withSyncWriteSlot(() =>
+          hosts.importSyncThreads(found.accountId, batch),
+        );
+
+        send(res, 200, result, req);
+
+        return true;
+      }
+
+      if (path === '/api/sync/blob') {
+        const found = await session(bearer(req));
+        const key = url.searchParams.get('key') ?? '';
+
+        if (!isSafeSyncBlobKey(key)) {
+          throw new HttpError(400, 'Invalid blob key.');
+        }
+
+        if (method === 'GET') {
+          const bytes = await hosts.readSyncBlob(found.accountId, key);
+
+          if (!bytes) {
+            throw new HttpError(404, 'Blob not found.');
+          }
+
+          res.writeHead(200, {
+            'content-type': 'application/octet-stream',
+            'content-length': String(bytes.byteLength),
+            'cache-control': 'no-store',
+          });
+
+          res.end(bytes);
+
+          return true;
+        }
+
+        if (method === 'PUT') {
+          const raw = await readRawBody(req, SYNC_MAX_BLOB_BYTES);
+          await withSyncWriteSlot(() =>
+            hosts.writeSyncBlob(found.accountId, key, raw),
+          );
+
+          send(res, 200, {ok: true, bytes: raw.byteLength}, req);
+
+          return true;
+        }
       }
 
       const end = /^\/api\/sessions\/([0-9a-f]+)$/.exec(path);

@@ -20,10 +20,46 @@ export const DEFAULT_BLOB_PREFIXES = [
   'bots',
 ] as const;
 
+/**
+ * Small config-like prefixes safe to hydrate eagerly on account open.
+ * `threads/` can grow to hundreds of megabytes of attachments/previews and is hydrated lazily on demand.
+ */
+export const EAGER_BLOB_PREFIXES = ['themes', 'skills', 'bots'] as const;
+
+/** Hydrates a single blob key from `blobs` into `dataDir` on demand if not already present locally. */
+export async function ensureBlobHydrated(
+  blobs: BlobStore,
+  dataDir: string,
+  key: string,
+): Promise<boolean> {
+  const clean = key.replace(/^\/+/, '');
+  if (!clean || clean.includes('..') || clean.includes('\\')) return false;
+  const full = join(dataDir, ...clean.split('/'));
+  if (existsSync(full)) return true;
+
+  const bytes = await blobs.get(clean);
+  if (!bytes) return false;
+  await mkdir(dirname(full), {recursive: true});
+  await writeFile(full, bytes);
+
+  return true;
+}
+
+/** Hydrates all blobs for one thread (`threads/<threadId>/`) on demand. */
+export async function hydrateThreadBlobs(
+  blobs: BlobStore,
+  dataDir: string,
+  threadId: string,
+): Promise<number> {
+  if (!threadId || threadId.includes('/') || threadId.includes('..')) return 0;
+
+  return hydrateDataDirFromBlobs(blobs, dataDir, [`threads/${threadId}/`]);
+}
+
 export async function hydrateDataDirFromBlobs(
   blobs: BlobStore,
   dataDir: string,
-  prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES.map(p => `${p}/`),
+  prefixes: readonly string[] = EAGER_BLOB_PREFIXES.map(p => `${p}/`),
 ): Promise<number> {
   let count = 0;
 

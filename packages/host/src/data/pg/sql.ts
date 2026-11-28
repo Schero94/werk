@@ -25,6 +25,8 @@ export async function openPglite(dir?: string): Promise<Sql> {
   // Loaded only when a database is used, so the app doesn't load PGlite unless the `database` flag is on.
   const {PGlite} = await import('@electric-sql/pglite');
   const db = await PGlite.create(dir);
+  // Set the session tenant to 'local' so RLS policies allow single-user desktop queries cleanly.
+  await db.query("select set_config('app.account_id', 'local', false)");
 
   return new PgliteSql(db);
 }

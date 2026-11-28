@@ -51,14 +51,20 @@ const nextVersion = async (sql: Sql): Promise<number> => {
   return Number(rows[0]!.v);
 };
 
-/** Records as rows of one table, by kind and id, each kind in its own order. Writes are saved before they resolve. */
+/** Default tenant id used by local PGlite databases and single-tenant tests. */
+export const LOCAL_ACCOUNT_ID = 'local';
+
+/** Records as rows of one table, by account_id, kind and id, each kind in its own order. Writes are saved before they resolve. */
 export class PgRecords implements DataBackend {
-  constructor(private readonly sql: Sql) {}
+  constructor(
+    private readonly sql: Sql,
+    private readonly accountId: string = LOCAL_ACCOUNT_ID,
+  ) {}
 
   async load(kind: string): Promise<unknown[]> {
     const rows = await this.sql.query<{data: unknown}>(
-      'select data from records where kind = $1 order by pos, id',
-      [kind],
+      'select data from records where account_id = $1 and kind = $2 order by pos, id',
+      [this.accountId, kind],
     );
 
     return rows.map(r => r.data);
@@ -66,8 +72,8 @@ export class PgRecords implements DataBackend {
 
   async collectionVersion(kind: string): Promise<number> {
     const rows = await this.sql.query<{version: string}>(
-      'select version::text as version from collection_versions where kind = $1',
-      [kind],
+      'select version::text as version from collection_versions where account_id = $1 and kind = $2',
+      [this.accountId, kind],
     );
 
     return rows[0] ? Number(rows[0].version) : 0;
@@ -82,6 +88,8 @@ export class PgRecords implements DataBackend {
   }
 
   async write(batch: Batch): Promise<void> {
+    const acct = this.accountId;
+
     await this.sql.transaction(async tx => {
       for (const [kind, write] of Object.entries(batch)) {
         if (write.expectedRev) {
@@ -89,8 +97,8 @@ export class PgRecords implements DataBackend {
 
           if (ids.length > 0) {
             const current = await tx.query<{id: string; rev: string | null}>(
-              'select id, rev::text as rev from records where kind = $1 and id in (select json_array_elements_text($2::json))',
-              [kind, ids],
+              'select id, rev::text as rev from records where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
+              [acct, kind, ids],
             );
 
             const byId = new Map(
@@ -105,16 +113,26 @@ export class PgRecords implements DataBackend {
           }
         }
 
-        if (write.delete.length > 0)
+        if (write.delete.length > 0) {
           await tx.query(
-            'delete from records where kind = $1 and id in (select json_array_elements_text($2::json))',
-            [kind, write.delete],
+            'delete from records where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
+            [acct, kind, write.delete],
           );
+
+          const now = Date.now();
+          await insertRows(
+            tx,
+            'sync_tombstones',
+            ['account_id', 'kind', 'id', 'deleted_at'],
+            write.delete.map(id => [acct, kind, id, now]),
+            'on conflict (account_id, kind, id) do update set deleted_at = excluded.deleted_at',
+          );
+        }
 
         if (write.put.length > 0) {
           const topRows = await tx.query<{top: string | null}>(
-            'select max(pos)::text as top from records where kind = $1',
-            [kind],
+            'select max(pos)::text as top from records where account_id = $1 and kind = $2',
+            [acct, kind],
           );
 
           const top = topRows[0]?.top;
@@ -123,46 +141,84 @@ export class PgRecords implements DataBackend {
           await insertRows(
             tx,
             'records',
-            ['kind', 'id', 'account_id', 'rev', 'pos', 'data'],
+            ['account_id', 'kind', 'id', 'rev', 'pos', 'data'],
             write.put.map(row => {
-              const r = row as {id: string; accountId?: string; rev?: number};
+              const r = row as {id: string; rev?: number};
 
               return [
+                acct,
                 kind,
                 r.id,
-                r.accountId ?? null,
                 r.rev ?? null,
                 pos++,
                 JSON.stringify(row),
               ];
             }),
-            `on conflict (kind, id) do update set data = excluded.data, rev = excluded.rev,
-             account_id = excluded.account_id, updated_at = now()`,
+            `on conflict (account_id, kind, id) do update set data = excluded.data, rev = excluded.rev,
+             updated_at = now()`,
+          );
+
+          await tx.query(
+            'delete from sync_tombstones where account_id = $1 and kind = $2 and id in (select json_array_elements_text($3::json))',
+            [acct, kind, write.put.map(row => (row as {id: string}).id)],
           );
         }
 
         // An order names every row the collection keeps, in order; rows it leaves out are gone.
         if (write.order) {
-          await tx.query(
-            `delete from records where kind = $1
-             and id not in (select json_array_elements_text($2::json))`,
-            [kind, write.order],
+          const removed = await tx.query<{id: string}>(
+            `delete from records where account_id = $1 and kind = $2
+             and id not in (select json_array_elements_text($3::json))
+             returning id`,
+            [acct, kind, write.order],
           );
 
+          if (removed.length > 0) {
+            const now = Date.now();
+            await insertRows(
+              tx,
+              'sync_tombstones',
+              ['account_id', 'kind', 'id', 'deleted_at'],
+              removed.map(r => [acct, kind, r.id, now]),
+              'on conflict (account_id, kind, id) do update set deleted_at = excluded.deleted_at',
+            );
+          }
+
           await tx.query(
-            `update records set pos = o.ord from json_array_elements_text($2::json) with ordinality as o(id, ord)
-             where records.kind = $1 and records.id = o.id`,
-            [kind, write.order],
+            `update records set pos = o.ord from json_array_elements_text($3::json) with ordinality as o(id, ord)
+             where records.account_id = $1 and records.kind = $2 and records.id = o.id`,
+            [acct, kind, write.order],
           );
         }
 
         await tx.query(
-          `insert into collection_versions (kind, version) values ($1, nextval('versions'))
-           on conflict (kind) do update set version = excluded.version`,
-          [kind],
+          `insert into collection_versions (account_id, kind, version) values ($1, $2, nextval('versions'))
+           on conflict (account_id, kind) do update set version = excluded.version`,
+          [acct, kind],
         );
       }
     });
+  }
+
+  /** Tombstones for deleted records in this account, used by incremental sync. */
+  async tombstones(
+    kind?: string,
+  ): Promise<{kind: string; id: string; deletedAt: number}[]> {
+    const rows = kind
+      ? await this.sql.query<{kind: string; id: string; deleted_at: string}>(
+          'select kind, id, deleted_at::text as deleted_at from sync_tombstones where account_id = $1 and kind = $2 order by kind, id',
+          [this.accountId, kind],
+        )
+      : await this.sql.query<{kind: string; id: string; deleted_at: string}>(
+          'select kind, id, deleted_at::text as deleted_at from sync_tombstones where account_id = $1 order by kind, id',
+          [this.accountId],
+        );
+
+    return rows.map(r => ({
+      kind: r.kind,
+      id: r.id,
+      deletedAt: Number(r.deleted_at),
+    }));
   }
 
   flush(): Promise<void> {
@@ -187,6 +243,7 @@ export class PgDocuments implements DocumentStore {
      * settings.json at launch.
      */
     private readonly mirror?: {names: readonly string[]; to: DocumentStore},
+    private readonly accountId: string = LOCAL_ACCOUNT_ID,
   ) {}
 
   async read(name: string): Promise<string | undefined> {
@@ -194,12 +251,13 @@ export class PgDocuments implements DocumentStore {
   }
 
   async write(name: string, text: string): Promise<void> {
+    const acct = this.accountId;
     const version = await this.sql.transaction(async tx => {
       const v = await nextVersion(tx);
       await tx.query(
-        `insert into documents (name, body, version) values ($1, $2, $3)
-         on conflict (name) do update set body = excluded.body, version = excluded.version, updated_at = now()`,
-        [name, text, v],
+        `insert into documents (account_id, name, body, version) values ($1, $2, $3, $4)
+         on conflict (account_id, name) do update set body = excluded.body, version = excluded.version, updated_at = now()`,
+        [acct, name, text, v],
       );
 
       return v;
@@ -220,10 +278,10 @@ export class PgDocuments implements DocumentStore {
       `${name} couldn't be read (${reason}); set it aside as ${aside}.`,
     );
 
-    await this.sql.query('update documents set name = $2 where name = $1', [
-      name,
-      aside,
-    ]);
+    await this.sql.query(
+      'update documents set name = $3 where account_id = $1 and name = $2',
+      [this.accountId, name, aside],
+    );
 
     this.cache.delete(name);
   }
@@ -236,7 +294,8 @@ export class PgDocuments implements DocumentStore {
   /** Every document's name, for copying out. */
   async names(): Promise<string[]> {
     const rows = await this.sql.query<{name: string}>(
-      'select name from documents order by name',
+      'select name from documents where account_id = $1 order by name',
+      [this.accountId],
     );
 
     return rows.map(r => r.name).filter(n => !n.includes('.corrupt-'));
@@ -249,8 +308,8 @@ export class PgDocuments implements DocumentStore {
     if (cached !== undefined) return cached;
 
     const rows = await this.sql.query<{body: string; version: string}>(
-      'select body, version::text as version from documents where name = $1',
-      [name],
+      'select body, version::text as version from documents where account_id = $1 and name = $2',
+      [this.accountId, name],
     );
 
     const row = rows[0];
@@ -263,30 +322,38 @@ export class PgDocuments implements DocumentStore {
 
 /** Logs as rows by stream, in the order they were added. */
 export class PgEntryLog implements EntryLog {
-  constructor(private readonly sql: Sql) {}
+  constructor(
+    private readonly sql: Sql,
+    private readonly accountId: string = LOCAL_ACCOUNT_ID,
+  ) {}
 
   async append(stream: string, entries: readonly unknown[]): Promise<void> {
     if (entries.length === 0) return;
+    const acct = this.accountId;
     await this.sql.transaction(async tx =>
       insertRows(
         tx,
         'log_entries',
-        ['stream', 'entry'],
-        entries.map(e => [stream, JSON.stringify(e)]),
+        ['account_id', 'stream', 'entry'],
+        entries.map(e => [acct, stream, JSON.stringify(e)]),
       ),
     );
   }
 
   async replace(stream: string, entries: readonly unknown[]): Promise<void> {
+    const acct = this.accountId;
     await this.sql.transaction(async tx => {
-      await tx.query('delete from log_entries where stream = $1', [stream]);
+      await tx.query(
+        'delete from log_entries where account_id = $1 and stream = $2',
+        [acct, stream],
+      );
 
       if (entries.length > 0) {
         await insertRows(
           tx,
           'log_entries',
-          ['stream', 'entry'],
-          entries.map(e => [stream, JSON.stringify(e)]),
+          ['account_id', 'stream', 'entry'],
+          entries.map(e => [acct, stream, JSON.stringify(e)]),
         );
       }
     });
@@ -295,8 +362,8 @@ export class PgEntryLog implements EntryLog {
   async read<T>(stream: string): Promise<T[]> {
     const rows = await this.sql.query<{body: string}>(
       `select '[' || coalesce(string_agg(entry::text, ',' order by seq), '') || ']' as body
-       from log_entries where stream = $1`,
-      [stream],
+       from log_entries where account_id = $1 and stream = $2`,
+      [this.accountId, stream],
     );
 
     return JSON.parse(rows[0]!.body) as T[];
@@ -304,8 +371,8 @@ export class PgEntryLog implements EntryLog {
 
   async streams(prefix: string): Promise<string[]> {
     const rows = await this.sql.query<{stream: string}>(
-      'select distinct stream from log_entries where left(stream, length($1)) = $1 order by stream',
-      [prefix],
+      'select distinct stream from log_entries where account_id = $1 and left(stream, length($2)) = $2 order by stream',
+      [this.accountId, prefix],
     );
 
     return rows.map(r => r.stream);
@@ -381,6 +448,7 @@ export class PgThreadLog implements ThreadLog {
   constructor(
     private readonly sql: Sql,
     private readonly budget = THREAD_TEXT_BUDGET,
+    private readonly accountId: string = LOCAL_ACCOUNT_ID,
   ) {}
 
   async read(id: string): Promise<ThreadData> {
@@ -487,8 +555,8 @@ export class PgThreadLog implements ThreadLog {
   ): Promise<string> {
     const result = await this.sql.query<{body: string}>(
       `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-       from ${table} where thread_id = $1`,
-      [id],
+       from ${table} where account_id = $1 and thread_id = $2`,
+      [this.accountId, id],
     );
 
     const row = result[0]!;
@@ -556,15 +624,16 @@ export class PgThreadLog implements ThreadLog {
       messages,
       () => [],
     );
+
     await this.rewrite(tx, 'thread_events', id, kept.events, events, i => [
       (compacted[i] as {seq?: number} | undefined)?.seq ?? null,
     ]);
 
     const res = await tx.query<{version: string}>(
-      `insert into thread_logs (thread_id, version, size) values ($1, nextval('versions'), $2)
-       on conflict (thread_id) do update set version = excluded.version, size = excluded.size
+      `insert into thread_logs (account_id, thread_id, version, size) values ($1, $2, nextval('versions'), $3)
+       on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size
        returning version::text as version`,
-      [id, size],
+      [this.accountId, id, size],
     );
 
     return Number(res[0]!.version);
@@ -575,8 +644,8 @@ export class PgThreadLog implements ThreadLog {
       return [];
     const rows = (
       await this.sql.query<{body: JournalEntry}>(
-        'select body from thread_journal where thread_id = $1 order by idx',
-        [id],
+        'select body from thread_journal where account_id = $1 and thread_id = $2 order by idx',
+        [this.accountId, id],
       )
     ).map(r => r.body);
 
@@ -590,8 +659,8 @@ export class PgThreadLog implements ThreadLog {
 
     await this.sql.transaction(async tx => {
       await tx.query(
-        'insert into thread_journal (thread_id, body) values ($1, $2)',
-        [id, JSON.stringify(entry)],
+        'insert into thread_journal (account_id, thread_id, body) values ($1, $2, $3)',
+        [this.accountId, id, JSON.stringify(entry)],
       );
 
       journal = await this.bumpJournal(tx, id);
@@ -605,7 +674,11 @@ export class PgThreadLog implements ThreadLog {
     let journal = 0;
 
     await this.sql.transaction(async tx => {
-      await tx.query('delete from thread_journal where thread_id = $1', [id]);
+      await tx.query(
+        'delete from thread_journal where account_id = $1 and thread_id = $2',
+        [this.accountId, id],
+      );
+
       journal = await this.bumpJournal(tx, id);
     });
 
@@ -625,12 +698,12 @@ export class PgThreadLog implements ThreadLog {
   ): Promise<boolean> {
     const expiresAt = now + ttlMs;
     const rows = await this.sql.query<{owner: string}>(
-      `insert into thread_leases (thread_id, owner, expires_at) values ($1, $2, $3)
-       on conflict (thread_id) do update
+      `insert into thread_leases (account_id, thread_id, owner, expires_at) values ($1, $2, $3, $4)
+       on conflict (account_id, thread_id) do update
          set owner = excluded.owner, expires_at = excluded.expires_at
-         where thread_leases.owner = $2 or thread_leases.expires_at <= $4
+         where thread_leases.owner = $3 or thread_leases.expires_at <= $5
        returning owner`,
-      [id, owner, expiresAt, now],
+      [this.accountId, id, owner, expiresAt, now],
     );
 
     return rows.length > 0 && rows[0]!.owner === owner;
@@ -638,15 +711,15 @@ export class PgThreadLog implements ThreadLog {
 
   async releaseLease(id: string, owner: string): Promise<void> {
     await this.sql.query(
-      'delete from thread_leases where thread_id = $1 and owner = $2',
-      [id, owner],
+      'delete from thread_leases where account_id = $1 and thread_id = $2 and owner = $3',
+      [this.accountId, id, owner],
     );
   }
 
   async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
     const rows = await this.sql.query<{owner: string}>(
-      'select owner from thread_leases where thread_id = $1 and expires_at > $2',
-      [id, now],
+      'select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > $3',
+      [this.accountId, id, now],
     );
 
     return rows[0]?.owner ?? null;
@@ -679,7 +752,10 @@ export class PgThreadLog implements ThreadLog {
         'thread_journal',
         'thread_logs',
       ])
-        await tx.query(`delete from ${table} where thread_id = $1`, [id]);
+        await tx.query(
+          `delete from ${table} where account_id = $1 and thread_id = $2`,
+          [this.accountId, id],
+        );
     });
 
     this.kept.delete(id);
@@ -701,7 +777,8 @@ export class PgThreadLog implements ThreadLog {
   /** Every thread with a saved conversation or journal, for copying out. */
   async ids(): Promise<string[]> {
     const rows = await this.sql.query<{thread_id: string}>(
-      'select thread_id from thread_logs order by thread_id',
+      'select thread_id from thread_logs where account_id = $1 order by thread_id',
+      [this.accountId],
     );
 
     return rows.map(r => r.thread_id);
@@ -725,7 +802,8 @@ export class PgThreadLog implements ThreadLog {
         size: string;
       }>(
         `select thread_id, version::text as version, journal_version::text as journal_version, size::text as size
-         from thread_logs`,
+         from thread_logs where account_id = $1`,
+        [this.accountId],
       );
 
       const map = new Map(
@@ -754,10 +832,10 @@ export class PgThreadLog implements ThreadLog {
   private async bumpJournal(tx: Sql, id: string): Promise<number> {
     // A thread with only a journal (its first turn still running) has no version yet: 0 until its first save.
     const rows = await tx.query<{v: string}>(
-      `insert into thread_logs (thread_id, version, journal_version) values ($1, 0, nextval('versions'))
-       on conflict (thread_id) do update set journal_version = excluded.journal_version
+      `insert into thread_logs (account_id, thread_id, version, journal_version) values ($1, $2, 0, nextval('versions'))
+       on conflict (account_id, thread_id) do update set journal_version = excluded.journal_version
        returning journal_version::text as v`,
-      [id],
+      [this.accountId, id],
     );
 
     return Number(rows[0]!.v);
@@ -769,8 +847,8 @@ export class PgThreadLog implements ThreadLog {
   ): Promise<{messages: string[]; events: string[]}> {
     const hashes = async (table: string) => {
       const rows = await tx.query<{hash: string}>(
-        `select hash from ${table} where thread_id = $1 order by idx`,
-        [id],
+        `select hash from ${table} where account_id = $1 and thread_id = $2 order by idx`,
+        [this.accountId, id],
       );
 
       return rows.map(r => r.hash);
@@ -802,14 +880,14 @@ export class PgThreadLog implements ThreadLog {
 
     if (from < kept.length)
       await tx.query(
-        `delete from ${table} where thread_id = $1 and idx >= $2`,
-        [id, from],
+        `delete from ${table} where account_id = $1 and thread_id = $2 and idx >= $3`,
+        [this.accountId, id, from],
       );
 
     const columns =
       table === 'thread_events'
-        ? ['thread_id', 'idx', 'hash', 'body', 'seq']
-        : ['thread_id', 'idx', 'hash', 'body'];
+        ? ['account_id', 'thread_id', 'idx', 'hash', 'body', 'seq']
+        : ['account_id', 'thread_id', 'idx', 'hash', 'body'];
 
     await insertRows(
       tx,
@@ -817,36 +895,49 @@ export class PgThreadLog implements ThreadLog {
       columns,
       rows
         .slice(from)
-        .map((r, i) => [id, from + i, r.hash, r.json, ...extra(from + i)]),
+        .map((r, i) => [
+          this.accountId,
+          id,
+          from + i,
+          r.hash,
+          r.json,
+          ...extra(from + i),
+        ]),
     );
   }
 }
 
-/** Postgres storage on `sql`: every part in one database. */
+/** Postgres storage on `sql`: every part in one database, scoped to `accountId` (default `'local'`). */
 export interface PgStorage extends Storage {
   workspace: DataBackend;
+  records: PgRecords;
   documents: PgDocuments;
   logs: PgEntryLog;
   threadLog: PgThreadLog;
   sql: Sql;
+  accountId: string;
 }
 
 /** Storage in a database; records go through `workspace` as given, e.g. split into account rows and host bindings. */
 export function pgStorage(
   sql: Sql,
   options: {
+    accountId?: string;
     workspace?: (records: PgRecords) => DataBackend;
     mirror?: {names: readonly string[]; to: DocumentStore};
   } = {},
 ): PgStorage {
-  const records = new PgRecords(sql);
+  const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
+  const records = new PgRecords(sql, accountId);
 
   return {
     sql,
+    accountId,
+    records,
     workspace: options.workspace?.(records) ?? records,
-    documents: new PgDocuments(sql, options.mirror),
-    logs: new PgEntryLog(sql),
-    threadLog: new PgThreadLog(sql),
+    documents: new PgDocuments(sql, options.mirror, accountId),
+    logs: new PgEntryLog(sql, accountId),
+    threadLog: new PgThreadLog(sql, undefined, accountId),
     close: () => sql.close(),
   };
 }

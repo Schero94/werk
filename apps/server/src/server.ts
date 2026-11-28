@@ -7,7 +7,7 @@ import {
   GcsBlobStore,
   type Host,
   previewHandler,
-  ServerSql,
+  SharedPgPool,
   stagedDir,
   threadAttachmentsDir,
 } from '@n8n-loop/host';
@@ -44,6 +44,8 @@ type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
       | 'allowedEmails'
       | 'gcsBucket'
       | 'hostIdleMs'
+      | 'dataSchema'
+      | 'dbPoolMax'
       | 'sandbox'
     >
   >;
@@ -130,12 +132,19 @@ async function accountsServer(
       ? new GcsBlobStore({bucket: config.gcsBucket})
       : undefined);
 
-  const directorySql = new ServerSql(config.databaseUrl!, 'directory');
+  const pool = new SharedPgPool(config.databaseUrl!, {
+    max: config.dbPoolMax,
+  });
+
+  await pool.ensureSchema('directory');
+  const directorySql = pool.forSchema('directory');
   const directory = await AccountDirectory.open(directorySql);
   const hosts = new AccountHosts(
     {...config, databaseUrl: config.databaseUrl},
-    {...options, mcpOAuthCallback: mcpOAuth, blobs},
+    {...options, mcpOAuthCallback: mcpOAuth, blobs, pool},
   );
+
+  await hosts.prepare();
 
   const signIn = new SignIn({
     publicUrl,
@@ -162,6 +171,7 @@ async function accountsServer(
       await new Promise<void>(resolve => http.close(() => resolve()));
       await hosts.close();
       await directorySql.close();
+      await pool.close();
     },
   };
 }
