@@ -159,6 +159,8 @@ export function Row({
   const [subClipped, setSubClipped] = useState(false);
   const subRef = useRef<HTMLSpanElement>(null);
   const hasChildren = Boolean(children);
+  const expandable = hasChildren || (Boolean(sub) && !onPress && subClipped);
+  const clickable = expandable || Boolean(onPress);
 
   useLayoutEffect(() => {
     const el = subRef.current;
@@ -180,10 +182,8 @@ export function Row({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [sub, open]);
+  }, [sub, open, clickable]);
 
-  const expandable = hasChildren || (Boolean(sub) && !onPress && subClipped);
-  const clickable = expandable || Boolean(onPress);
   const body = (
     <>
       {lead}
