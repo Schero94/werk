@@ -48,8 +48,9 @@ export function useScrollFade<T extends HTMLElement>() {
     };
   }, [el]);
 
-  const bottom = bottomEdge ? FADE : 0;
-  const mask = `linear-gradient(to bottom, black calc(100% - ${bottom}px), transparent)`;
+  if (!bottomEdge) return [ref, undefined, el] as const;
+
+  const mask = `linear-gradient(to bottom, black calc(100% - ${FADE}px), transparent)`;
   const style: CSSProperties = {maskImage: mask, WebkitMaskImage: mask};
 
   return [ref, style, el] as const;

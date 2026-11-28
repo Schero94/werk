@@ -6,13 +6,22 @@ import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+// Kept across mounts so pages using these hooks render their rows on the first frame instead of jumping once IPC returns.
+let cachedSettings: AppSettings | null = null;
+let cachedProviders: ProviderSummary[] = [];
+
 /** The app's settings, kept current as any client or the agent changes them. */
 export function useSettings(): AppSettings | null {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [settings, setSettings] = useState<AppSettings | null>(cachedSettings);
   useEffect(() => {
-    void host.getSettings().then(setSettings);
+    const apply = (next: AppSettings) => {
+      cachedSettings = next;
+      setSettings(next);
+    };
 
-    return host.onSettingsChanged(setSettings);
+    void host.getSettings().then(apply);
+
+    return host.onSettingsChanged(apply);
   }, []);
 
   return settings;
@@ -20,9 +29,14 @@ export function useSettings(): AppSettings | null {
 
 /** The providers Rokura can save a key for. */
 export function useProviders(): ProviderSummary[] {
-  const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [providers, setProviders] =
+    useState<ProviderSummary[]>(cachedProviders);
+
   useEffect(() => {
-    void host.getProviders().then(setProviders);
+    void host.getProviders().then(next => {
+      cachedProviders = next;
+      setProviders(next);
+    });
   }, []);
 
   return providers;

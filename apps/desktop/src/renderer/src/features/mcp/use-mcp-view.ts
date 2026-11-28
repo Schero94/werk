@@ -4,15 +4,19 @@ import {useCallback, useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+// Kept across mounts so pages like New bot render their server list on the first frame instead of jumping once IPC returns.
+let cachedView: McpView | null = null;
+
 /** The MCP view, kept current as servers change. */
 export function useMcpView() {
-  const [view, setView] = useState<McpView | null>(null);
+  const [view, setView] = useState<McpView | null>(cachedView);
   const [error, setError] = useState<string | null>(null);
 
-  const send = useCallback(
-    async (req: McpRequest) => setView(await host.mcp(req)),
-    [],
-  );
+  const send = useCallback(async (req: McpRequest) => {
+    const next = await host.mcp(req);
+    cachedView = next;
+    setView(next);
+  }, []);
 
   /** Sends a request, showing its error instead of throwing; resolves whether it worked. */
   const run = useCallback(

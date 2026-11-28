@@ -3,14 +3,22 @@ import {useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+// Kept across mounts so pages like New bot don't flash an empty workspace list while IPC resolves.
+let cachedProjects: Project[] = [];
+
 /** The workspace's projects, kept current. */
 export function useProjects(): Project[] {
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [projects, setProjects] = useState<Project[]>(cachedProjects);
 
   useEffect(() => {
-    void host.getWorkspace().then(w => setProjects(w.projects));
+    const apply = (next: Project[]) => {
+      cachedProjects = next;
+      setProjects(next);
+    };
 
-    return host.onWorkspaceChanged(w => setProjects(w.projects));
+    void host.getWorkspace().then(w => apply(w.projects));
+
+    return host.onWorkspaceChanged(w => apply(w.projects));
   }, []);
 
   return projects;
