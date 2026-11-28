@@ -1,18 +1,25 @@
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
-import {type ReactNode, useEffect, useRef} from 'react';
+import {type ReactNode, useEffect, useLayoutEffect, useRef} from 'react';
 
 import {
   keptDrafts,
   resetNewThread,
   useKeptDraft,
+  useKeptDraftAt,
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
 import {ProjectGlyph} from '@/features/projects';
-import {closeRows, listedBelowDraft} from '@/lib/archive';
+import {
+  closeRows,
+  isFreshlyOpened,
+  listedBelowDraft,
+  openRow,
+} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {newThreadKey} from '@/lib/places';
+import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {SidebarAction} from './sidebar-parts';
@@ -69,6 +76,7 @@ export function DraftItem({
   const {worktreeId, placement} = pageOf({project, place});
   const key = newThreadKey(project.id, worktreeId ?? null, placement);
   const segments = useKeptDraft(key);
+  const draftedAt = useKeptDraftAt(key);
   // Its first line stands for it, as a thread's title does.
   const text = segmentsToText(segments ?? [])
     .trim()
@@ -77,14 +85,30 @@ export function DraftItem({
 
   const row = useRef<HTMLLIElement>(null);
 
+  // Listed from when its page is opened until it's archived or sent, with or without text.
+  const listed = segments !== undefined;
+  const visible = listed || active;
+
   // Opening its page brings the row into view, wherever the list was scrolled to.
   useEffect(() => {
     if (active) row.current?.scrollIntoView({block: 'nearest'});
   }, [active]);
 
-  // Listed from when its page is opened until it's archived or sent, with or without text.
-  const listed = segments !== undefined;
-  if (!listed && !active) return null;
+  // The row is newly opened when it flips from hidden to visible (in PlaceGroup / plain ProjectColumn), or when it
+  // mounts freshly on Home right as the new-thread page opens (active, not yet in keptDrafts) or after Undo.
+  const wasVisible = useRef(visible);
+  const freshOnMount = useRef((active && !listed) || isFreshlyOpened(key));
+  useLayoutEffect(() => {
+    const appeared = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    const animate = appeared || freshOnMount.current;
+    freshOnMount.current = false;
+    if (!visible || !animate || !row.current) return;
+
+    return openRow(row.current);
+  }, [visible, key]);
+
+  if (!visible) return null;
 
   const where = showProject
     ? threadPlace(
@@ -103,6 +127,7 @@ export function DraftItem({
   // As archiving a thread does: the open page gives way to the row below it, and Undo brings the text back.
   const archive = async () => {
     const kept = keptDrafts.get(key) ?? [];
+    const keptAt = keptDrafts.at(key);
     const wt = worktreeId ?? null;
     const nextThread =
       active && !below
@@ -135,8 +160,8 @@ export function DraftItem({
           label: 'Undo',
           onClick: () => {
             dismissNotice(id);
-            keptDrafts.open(key);
-            keptDrafts.set(key, kept);
+            keptDrafts.open(key, keptAt);
+            keptDrafts.set(key, kept, keptAt);
             if (active) open();
           },
         },
@@ -210,9 +235,15 @@ export function DraftItem({
               </SidebarAction>
             </span>
           )}
-          {/* On Home the second line says where, so "Draft" takes the age's place. */}
-          {showProject && (
+          {/* On Home the second line says where, so "Draft" takes the age's place; inside a project, the age goes here like a thread's. */}
+          {showProject ? (
             <span className="type-caption text-muted-soft">Draft</span>
+          ) : (
+            draftedAt !== undefined && (
+              <span className="type-caption text-muted-soft tabular-nums dark:text-[color-mix(in_oklch,var(--color-muted-soft)_90%,var(--color-floor))]">
+                {relativeTime(draftedAt)}
+              </span>
+            )
           )}
         </span>
       </div>

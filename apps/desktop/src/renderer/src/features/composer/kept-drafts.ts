@@ -1,11 +1,15 @@
 import {useSyncExternalStore} from 'react';
 
+import {markFreshlyOpened} from '@/lib/archive';
 import {viewState} from '@/lib/view-state';
 
 import type {Segment} from './segments';
 
 /** Where unsent text is kept between runs of the app, in the host's view state. */
 const KEY = 'drafts';
+
+/** When each draft was last opened or typed in, keyed the same way, in the host's view state. */
+const AT_KEY = 'draftsAt';
 
 /** How many threads' drafts are kept; the ones typed in longest ago drop out first. */
 const MAX_DRAFTS = 100;
@@ -38,9 +42,22 @@ function read(): Map<string, Segment[]> {
   );
 }
 
+function readAt(): Map<string, number> {
+  const parsed = viewState.get(AT_KEY);
+  if (typeof parsed !== 'object' || parsed === null) return new Map();
+
+  return new Map(
+    Object.entries(parsed).flatMap(([k, ms]) =>
+      typeof ms === 'number' && Number.isFinite(ms) ? [[k, ms] as const] : [],
+    ),
+  );
+}
+
 /** Read once view state has loaded, which is before anything renders. */
 let loaded: Map<string, Segment[]> | undefined;
+let loadedAt: Map<string, number> | undefined;
 const drafts = () => (loaded ??= read());
+const timestamps = () => (loadedAt ??= readAt());
 
 function keep() {
   const kept = [...drafts()]
@@ -48,9 +65,18 @@ function keep() {
     .filter(([k, list]) => list.length > 0 || isNewThread(k))
     .slice(-MAX_DRAFTS);
 
+  const keptKeys = new Set(kept.map(([k]) => k));
+  const keptAt = [...timestamps()].filter(([k]) => keptKeys.has(k));
+
   viewState.set(
     KEY,
     kept.length ? Object.fromEntries(kept) : undefined,
+    WRITE_DELAY,
+  );
+
+  viewState.set(
+    AT_KEY,
+    keptAt.length ? Object.fromEntries(keptAt) : undefined,
     WRITE_DELAY,
   );
 }
@@ -68,29 +94,46 @@ viewState.subscribe(KEY, () => {
   notify();
 });
 
+viewState.subscribe(AT_KEY, () => {
+  loadedAt = undefined;
+  notify();
+});
+
 /** Unsent text per thread (with its link chips), kept across switching threads and restarts. */
 export const keptDrafts = {
   get: (key: string): Segment[] | undefined => drafts().get(key),
-  set(key: string, segments: Segment[]): void {
+  /** When this draft was last opened or typed in, in ms since epoch, if known. */
+  at: (key: string): number | undefined => timestamps().get(key),
+  set(key: string, segments: Segment[], at = Date.now()): void {
     // A new thread's page emptied stays listed; only `open` adds one with nothing typed.
     const stays = isNewThread(key) && drafts().has(key);
     // Newest last, so the oldest drop out first.
     drafts().delete(key);
-    if (segments.length || stays) drafts().set(key, segments);
+
+    if (segments.length || stays) {
+      drafts().set(key, segments);
+      timestamps().set(key, at);
+    } else {
+      timestamps().delete(key);
+    }
+
     keep();
     // Set from inside the composer's state update, so readers hear of it once that render is done.
     queueMicrotask(notify);
   },
   /** Lists a new thread's page from when it's first opened, before anything is typed in it. */
-  open(key: string): void {
+  open(key: string, at = Date.now()): void {
     if (!isNewThread(key) || drafts().has(key)) return;
+    markFreshlyOpened(key);
     drafts().set(key, []);
+    timestamps().set(key, at);
     keep();
     queueMicrotask(notify);
   },
   /** A new thread's page is done with: archived, or its message sent. */
   drop(key: string): void {
     if (!drafts().delete(key)) return;
+    timestamps().delete(key);
     keep();
     queueMicrotask(notify);
   },
@@ -105,6 +148,11 @@ const subscribe = (l: () => void) => {
 /** One key's unsent text, kept up to date as it's typed anywhere. */
 export function useKeptDraft(key: string): Segment[] | undefined {
   return useSyncExternalStore(subscribe, () => drafts().get(key));
+}
+
+/** When one key's draft was last opened or typed in, in ms since epoch, if known. */
+export function useKeptDraftAt(key: string): number | undefined {
+  return useSyncExternalStore(subscribe, () => timestamps().get(key));
 }
 
 /** Fired when a new thread's page is archived; `detail` is its key. Its box and attachments start over. */

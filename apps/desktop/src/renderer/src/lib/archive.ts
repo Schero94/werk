@@ -70,8 +70,70 @@ export function listedBelowDraft(
   return own || listed[0];
 }
 
-/** How long an archived row takes to fold away. */
-const CLOSE_DURATION = 90;
+/**
+ * Keys whose draft row was just added by user action (opening a new thread or undoing an archive), so it folds open
+ * even when its `DraftItem` mounts freshly (e.g. on Home, where `drafts` only renders listed items). Already-listed
+ * drafts mounted on view switch or app launch aren't in here and appear in place.
+ */
+const freshlyOpened = new Set<string>();
+
+/** Mark `key` to fold open on mount, matching `closeRows` in reverse. */
+export function markFreshlyOpened(key: string): void {
+  freshlyOpened.add(key);
+  // Clear on the next frame so a key opened while its view was hidden doesn't animate much later when switched to.
+  requestAnimationFrame(() => freshlyOpened.delete(key));
+}
+
+/** Whether `key` was just opened this frame and should fold in. */
+export function isFreshlyOpened(key: string): boolean {
+  return freshlyOpened.has(key);
+}
+
+/** How long a row takes to fold shut on archive, or open in when a new draft appears. */
+const ROW_MOTION_DURATION = 90;
+
+/**
+ * Folds a row open from 0px to its natural height, matching `closeRows` in reverse. Safe to call in `useLayoutEffect`
+ * right after a newly opened draft row mounts; with reduced motion on, does nothing.
+ */
+export function openRow(row: HTMLElement): () => void {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return () => {};
+
+  const height = row.offsetHeight;
+
+  if (height === 0) return () => {};
+
+  const gap = row.parentElement
+    ? parseFloat(getComputedStyle(row.parentElement).rowGap) || 0
+    : 0;
+
+  const side = row.nextElementSibling ? 'marginBottom' : 'marginTop';
+  const shut = row.nextElementSibling || row.previousElementSibling ? gap : 0;
+
+  row.style.overflow = 'hidden';
+  const anim = row.animate(
+    [
+      {height: '0px', opacity: 0, [side]: `${-shut}px`},
+      {height: `${height}px`, opacity: 1, [side]: '0px'},
+    ],
+    {
+      duration: ROW_MOTION_DURATION,
+      easing: 'cubic-bezier(0, 0, 0.2, 1)',
+    },
+  );
+
+  const restore = () => {
+    row.style.overflow = '';
+  };
+
+  void anim.finished.then(restore, restore);
+
+  return () => {
+    anim.cancel();
+    restore();
+  };
+}
 
 /**
  * Folds the sidebar's rows for `ids` (threads' ids, or new threads' page keys, marked `data-archive-row`) shut, so an
@@ -105,7 +167,7 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
             {height: '0px', opacity: 0, [side]: `${-shut}px`},
           ],
           {
-            duration: CLOSE_DURATION,
+            duration: ROW_MOTION_DURATION,
             easing: 'cubic-bezier(0.4, 0, 1, 1)',
             fill: 'forwards',
           },
