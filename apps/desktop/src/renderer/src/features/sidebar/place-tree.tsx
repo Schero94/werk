@@ -9,11 +9,21 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {CloudIcon, GitBranchIcon} from 'lucide-react';
+import type {ReactNode} from 'react';
 
-import {ChevronDownIcon, SpinnerIcon} from '@/components/icons';
-import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
+import {
+  ChevronDownIcon,
+  MoreIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from '@/components/icons';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
@@ -23,6 +33,7 @@ import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
 import {mainActions, worktreeActions} from './place-actions';
 import {PlaceActionsPicker} from './place-actions-picker';
+import {usePlaceFolds} from './place-folds';
 import {
   BRANCH_LINE,
   branchesOf,
@@ -33,6 +44,7 @@ import {
 } from './place-format';
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
+import {SidebarAction} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
@@ -136,8 +148,10 @@ export function PlaceTree({
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
 }): ReactNode {
-  const [finishedOpen, setFinishedOpen] = useState(true);
   const {project, threads, git, placeOf, openConflicts} = shared;
+  const [folds, setFolded] = usePlaceFolds(project.id);
+  const finishedKey = `${pl}:closed`;
+  const finishedOpen = !folds.has(finishedKey);
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const defaultBranch = status?.defaultBranch ?? null;
@@ -268,6 +282,18 @@ export function PlaceTree({
                     : 'Not on a branch (detached HEAD).',
                 ]),
           ].join('\n')}
+          branchTooltip={
+            <BranchTooltip
+              displayName={split ? main : (localBranch ?? 'detached HEAD')}
+              branch={localBranch}
+              repos={
+                split
+                  ? repos.map(r => ({name: r.name, branch: r.branch}))
+                  : undefined
+              }
+            />
+          }
+          alwaysShowBranchTooltip={split}
           branch={
             // Repositories on different branches get a line and a picker each under the name.
             split && (
@@ -415,6 +441,24 @@ export function PlaceTree({
                   ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
                   : 'No threads yet',
               ].join('\n')}
+              branchTooltip={
+                <BranchTooltip
+                  displayName={w.name}
+                  branch={branch}
+                  repos={
+                    new Set(w.repos.map(r => r.branch)).size > 1
+                      ? w.repos.map(r => ({
+                          name: repoName(r),
+                          branch: r.branch,
+                        }))
+                      : undefined
+                  }
+                />
+              }
+              alwaysShowBranchTooltip={
+                new Set(w.repos.map(r => r.branch)).size > 1 ||
+                Boolean(branch && w.name !== branch)
+              }
               branch={worktreeBranch(w)}
               pending={
                 going && (
@@ -521,7 +565,7 @@ export function PlaceTree({
 
     if (
       !confirm(
-        `Clean up ${finishedEntries.length} finished ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
+        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
       )
     )
       return;
@@ -569,15 +613,15 @@ export function PlaceTree({
       {activeWorktreeGroups}
       {pending}
       {finishedEntries.length > 0 && (
-        <div className="mt-3 border-t border-hairline-soft pt-2.5">
+        <div className="mt-3 border-t border-hairline-soft pt-2.5 opacity-[0.52] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none">
           <div className="mb-1.5 flex items-center justify-between px-2">
             <button
               type="button"
               aria-expanded={finishedOpen}
-              onClick={() => setFinishedOpen(v => !v)}
+              onClick={() => setFolded(finishedKey, finishedOpen)}
               className="flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
             >
-              <span>Finished ({finishedEntries.length})</span>
+              <span>Closed</span>
               <ChevronDownIcon
                 size={12}
                 aria-hidden
@@ -587,13 +631,31 @@ export function PlaceTree({
                 )}
               />
             </button>
-            <button
-              type="button"
-              onClick={cleanupAllFinished}
-              className="cursor-pointer font-sans text-[11px] font-medium text-muted-soft hover:text-ink"
-            >
-              Clean up all
-            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <SidebarAction
+                    title="Closed worktrees actions"
+                    aria-label="Closed worktrees actions"
+                  />
+                }
+              >
+                <MoreIcon size={14} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="min-w-44"
+              >
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={cleanupAllFinished}
+                >
+                  <TrashIcon size={13} />
+                  Delete all
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
           {finishedOpen && (
             <div>
@@ -672,6 +734,59 @@ export function CloudSetupPlace({
         }
       />
     </div>
+  );
+}
+
+/** Hover tooltip for a place row: shows the full branch name, and calls out the display name when it differs. */
+function BranchTooltip({
+  displayName,
+  branch,
+  repos,
+}: {
+  displayName: string;
+  branch: string | null;
+  repos?: Array<{name: string; branch: string | null}>;
+}): ReactNode {
+  if (repos && repos.length > 1) {
+    return (
+      <>
+        <span className="font-medium text-ink">{displayName}</span>
+        <span className="flex flex-col gap-0.5">
+          {repos.map(r => (
+            <span
+              key={r.name}
+              className="flex items-center gap-1.5 text-[11px] leading-3.5"
+            >
+              <span className="text-muted-soft">{r.name}</span>
+              <span className="font-mono text-ink">
+                {r.branch ?? 'detached HEAD'}
+              </span>
+            </span>
+          ))}
+        </span>
+      </>
+    );
+  }
+
+  const branchText = branch ?? 'detached HEAD';
+  const renamed = Boolean(branch && displayName !== branch);
+
+  return renamed ? (
+    <>
+      <span className="font-medium text-ink">{displayName}</span>
+      <span className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-soft">
+        <span className="shrink-0">Branch</span>
+        <span className="flex items-center gap-1 font-mono text-[11.5px] text-ink">
+          <GitBranchIcon size={11} className="shrink-0 text-muted-soft" />
+          <span className="break-all">{branchText}</span>
+        </span>
+      </span>
+    </>
+  ) : (
+    <span className="flex items-center gap-1.5 font-mono text-[11.5px] leading-4 text-ink">
+      <GitBranchIcon size={11} className="shrink-0 text-muted-soft" />
+      <span className="break-all">{branchText}</span>
+    </span>
   );
 }
 

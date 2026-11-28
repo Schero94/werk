@@ -299,11 +299,7 @@ export function PlaceHeader({
                       <TooltipTrigger
                         render={
                           <SidebarAction
-                            aria-label={
-                              finished === 'merged'
-                                ? `Remove ${name} and archive threads`
-                                : `Clean up ${name}`
-                            }
+                            aria-label={`Delete ${name} and archive threads`}
                             onClick={onCleanup}
                           />
                         }
@@ -311,9 +307,7 @@ export function PlaceHeader({
                         <Trash2Icon size={12} />
                       </TooltipTrigger>
                       <TooltipContent side="right">
-                        {finished === 'merged'
-                          ? 'Remove worktree & archive threads'
-                          : 'Clean up & archive threads'}
+                        Delete worktree &amp; archive threads
                       </TooltipContent>
                     </Tooltip>
                   )}
