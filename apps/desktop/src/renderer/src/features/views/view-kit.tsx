@@ -67,17 +67,19 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <div className="w-full max-w-[600px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
-      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
-        <Icon size={14} className="shrink-0 text-muted-ink" />
-        <span className="flex min-w-0 items-center truncate">{title}</span>
-        {meta && (
-          <span className="min-w-0 truncate type-caption font-normal text-muted-ink">
-            · {meta}
-          </span>
-        )}
+    <div className="w-full max-w-[680px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-start gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+        <Icon size={14} className="mt-[3px] shrink-0 text-muted-ink" />
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+          <span className="max-w-full min-w-0 truncate">{title}</span>
+          {meta && (
+            <span className="max-w-full min-w-0 truncate type-caption font-normal text-muted-ink">
+              · {meta}
+            </span>
+          )}
+        </div>
         {right && (
-          <span className="ml-auto flex shrink-0 items-center gap-2 type-caption font-normal text-muted-soft">
+          <span className="ml-auto flex shrink-0 items-center gap-2 pt-px type-caption font-normal text-muted-soft">
             {right}
           </span>
         )}
@@ -108,7 +110,7 @@ export function Band({
     <div
       className={cn(
         '[&+&]:border-t [&+&]:border-hairline-soft',
-        !flush && 'px-3 py-2.5',
+        !flush && 'px-3.5 py-3',
       )}
     >
       {children}
@@ -119,7 +121,7 @@ export function Band({
 /** A caption line heading a group of rows ("In Progress 2"). */
 export function Group({label, count}: {label: string; count?: number}) {
   return (
-    <li className="flex items-center gap-1.5 bg-surface-soft/60 px-3 py-1.5 type-caption font-medium text-muted-soft [&+*]:border-t [&+*]:border-hairline-soft [*+&]:border-t [*+&]:border-hairline-soft">
+    <li className="flex items-center gap-1.5 bg-surface-soft/60 px-3.5 py-1.5 type-caption font-medium text-muted-soft [&+*]:border-t [&+*]:border-hairline-soft [*+&]:border-t [*+&]:border-hairline-soft">
       {label}
       {count !== undefined && (
         <span className="font-normal tabular-nums">{count}</span>
@@ -187,18 +189,18 @@ export function Row({
   const body = (
     <>
       {lead}
-      <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="flex min-w-0 items-center gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
           <span
             className={cn(
-              'truncate type-small',
+              'min-w-0 type-small wrap-break-word',
               quiet ? 'text-muted-ink' : 'font-medium text-ink',
             )}
           >
             {title}
           </span>
           {qualifier && (
-            <span className="truncate type-small text-muted-ink">
+            <span className="min-w-0 truncate type-small text-muted-ink">
               {qualifier}
             </span>
           )}
@@ -244,7 +246,7 @@ export function Row({
   );
 
   const cls = cn(
-    'group flex w-full gap-2.5 px-3 py-2.5 text-left',
+    'group flex w-full gap-2.5 px-3.5 py-2.5 text-left',
     sub ? 'items-start' : 'items-center',
     clickable &&
       'cursor-pointer transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
@@ -265,7 +267,12 @@ export function Row({
         <div className={cls}>{body}</div>
       )}
       {open && hasChildren && (
-        <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-[42px]">
+        <div
+          className={cn(
+            'flex flex-col gap-3 pt-1 pr-3.5 pb-3.5',
+            lead ? 'pl-[44px]' : 'pl-3.5',
+          )}
+        >
           {children}
         </div>
       )}
@@ -399,9 +406,9 @@ export function Footer({
   children?: ReactNode;
 }) {
   return (
-    <div className="-mt-0.5 flex min-h-9 items-center gap-2 px-4 pb-2 type-caption text-muted-soft">
-      <span className="min-w-0 truncate">{source}</span>
-      <span className="ml-auto flex shrink-0 items-center gap-1.5">
+    <div className="-mt-0.5 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-2 type-caption text-muted-soft">
+      {source && <span className="min-w-0 truncate">{source}</span>}
+      <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
         {children}
       </span>
     </div>
@@ -487,11 +494,12 @@ export function Steps({steps, at}: {steps: string[]; at: number}) {
           />
         ))}
       </div>
-      <div className="flex justify-between type-caption">
+      <div className="flex justify-between gap-2 type-caption">
         {steps.map((s, n) => (
           <span
             key={`${n}-${s}`}
             className={cn(
+              'min-w-0 truncate',
               n === now ? 'text-ink' : 'text-muted-soft',
               n === 0
                 ? 'text-left'

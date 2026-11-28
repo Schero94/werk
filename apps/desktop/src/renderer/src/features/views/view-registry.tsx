@@ -108,8 +108,8 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
     },
 
     Section: ({props, children}) => (
-      <div className="flex flex-col gap-1">
-        <span className="type-caption font-medium text-muted-soft">
+      <div className="flex flex-col gap-1.5 border-t border-hairline-soft/70 pt-2.5 first:border-t-0 first:pt-1">
+        <span className="text-[11px] font-medium tracking-[0.02em] text-muted-ink">
           {props.label}
         </span>
         {children}
@@ -117,20 +117,20 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
     ),
 
     Text: ({props}) => (
-      <div className="flex flex-col gap-0.5">
+      <div className="flex flex-col gap-1">
         {props.label && (
-          <span className="type-caption font-medium text-muted-soft">
+          <span className="text-[11px] font-medium tracking-[0.02em] text-muted-ink">
             {props.label}
           </span>
         )}
         <p
           className={cn(
-            'm-0 type-small',
+            'm-0 leading-relaxed wrap-break-word',
             props.tone === 'muted'
               ? 'type-caption text-muted-ink'
               : props.tone === 'strong'
-                ? 'font-medium text-ink'
-                : 'text-body-strong',
+                ? 'type-small font-medium text-ink'
+                : 'type-small text-body-strong',
           )}
         >
           <Inline text={props.text} />
@@ -180,12 +180,15 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
             <span className="truncate type-caption text-muted-soft">
               {s.label}
             </span>
-            <span className="text-[20px] leading-tight font-light text-ink tabular-nums">
+            <span className="truncate text-[20px] leading-tight font-light text-ink tabular-nums">
               {s.value}
             </span>
             {s.change && (
               <span
-                className={cn('type-caption tabular-nums', toneText(s.good))}
+                className={cn(
+                  'truncate type-caption tabular-nums',
+                  toneText(s.good),
+                )}
               >
                 {s.change}
               </span>
@@ -195,37 +198,57 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
       </div>
     ),
 
-    Fields: ({props}) => (
-      <dl className="m-0 flex flex-col gap-1 type-caption">
-        {props.items.map((f, n) => (
-          <div
-            key={`${n}-${f.label}`}
-            className={cn('flex gap-3', props.split && 'justify-between')}
-          >
-            <dt className="w-16 shrink-0 text-muted-soft">{f.label}</dt>
-            <dd
-              className={cn(
-                'm-0 min-w-0',
-                f.strong ? 'font-medium text-ink' : 'text-body-strong',
-                props.split && 'text-right',
-              )}
+    Fields: ({props}) =>
+      props.split ? (
+        <dl className="m-0 flex flex-col gap-1.5 type-caption leading-relaxed">
+          {props.items.map((f, n) => (
+            <div
+              key={`${n}-${f.label}`}
+              className="flex items-baseline justify-between gap-4"
             >
-              <Inline text={f.value} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    ),
+              <dt className="min-w-0 shrink-0 text-muted-soft">{f.label}</dt>
+              <dd
+                className={cn(
+                  'm-0 min-w-0 text-right wrap-break-word',
+                  f.strong ? 'font-medium text-ink' : 'text-body-strong',
+                )}
+              >
+                <Inline text={f.value} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <dl className="m-0 grid grid-cols-[minmax(4.5rem,max-content)_1fr] gap-x-4 gap-y-2 type-caption leading-relaxed">
+          {props.items.map((f, n) => (
+            <div key={`${n}-${f.label}`} className="contents">
+              <dt className="max-w-[11rem] text-muted-soft wrap-break-word">
+                {f.label}
+              </dt>
+              <dd
+                className={cn(
+                  'm-0 min-w-0 wrap-break-word',
+                  f.strong ? 'font-medium text-ink' : 'text-body-strong',
+                )}
+              >
+                <Inline text={f.value} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ),
 
     Route: ({props}) => (
       <ol className="m-0 flex list-none flex-col gap-1 p-0 type-caption">
         {props.stops.flatMap((s, n) => [
-          <li key={`s${n}`} className="flex gap-3">
+          <li key={`s${n}`} className="flex min-w-0 gap-3">
             <span className="w-[4.75rem] shrink-0 whitespace-nowrap text-ink tabular-nums">
               <Inline text={s.time ?? ''} />
             </span>
-            {s.code && <span className="font-medium text-ink">{s.code}</span>}
-            <span className="truncate text-muted-ink">{s.place}</span>
+            {s.code && (
+              <span className="shrink-0 font-medium text-ink">{s.code}</span>
+            )}
+            <span className="min-w-0 truncate text-muted-ink">{s.place}</span>
           </li>,
           ...(s.leg && n < props.stops.length - 1
             ? [
@@ -243,6 +266,7 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
       const min = Math.min(...props.items.map(d => d.low));
       const max = Math.max(...props.items.map(d => d.high));
       const unit = props.unit ?? '';
+      const hasNotes = props.items.some(d => Boolean(d.note));
 
       return (
         <ul className={ROWS_CLS}>
@@ -252,21 +276,23 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
             return (
               <li
                 key={`${n}-${d.label}`}
-                className="flex items-center gap-3 px-3 py-2 type-small"
+                className="flex items-center gap-3 px-3.5 py-2 type-small"
               >
-                <span className="w-11 shrink-0 truncate font-medium text-ink">
+                <span className="min-w-11 max-w-20 shrink-0 truncate font-medium text-ink">
                   {d.label}
                 </span>
                 {Icon && <Icon size={14} className="shrink-0 text-muted-ink" />}
-                <span className="w-24 shrink-0 truncate type-caption text-muted-ink">
-                  {d.note}
-                </span>
-                <span className="w-8 shrink-0 text-right text-muted-soft tabular-nums">
+                {hasNotes && (
+                  <span className="w-24 shrink-0 truncate type-caption text-muted-ink">
+                    {d.note}
+                  </span>
+                )}
+                <span className="min-w-8 shrink-0 text-right whitespace-nowrap text-muted-soft tabular-nums">
                   {d.low}
                   {unit}
                 </span>
                 <Range lo={d.low} hi={d.high} min={min} max={max} />
-                <span className="w-8 shrink-0 text-ink tabular-nums">
+                <span className="min-w-8 shrink-0 whitespace-nowrap text-ink tabular-nums">
                   {d.high}
                   {unit}
                 </span>
@@ -282,18 +308,21 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
         {props.items.map((e, n) => (
           <li
             key={`${n}-${e.time}`}
-            className="flex gap-3 px-3 py-2 type-caption"
+            className="flex items-baseline gap-3 px-3.5 py-2 type-caption leading-relaxed"
           >
-            <span className="w-16 shrink-0 text-muted-soft tabular-nums">
+            <span className="min-w-16 shrink-0 whitespace-nowrap text-muted-soft tabular-nums">
               {e.time}
             </span>
             <span
-              className={n === 0 ? 'font-medium text-ink' : 'text-body-strong'}
+              className={cn(
+                'min-w-0 flex-1 wrap-break-word',
+                n === 0 ? 'font-medium text-ink' : 'text-body-strong',
+              )}
             >
               <Inline text={e.title} />
             </span>
             {e.detail && (
-              <span className="ml-auto truncate text-muted-soft">
+              <span className="ml-auto max-w-[35%] shrink-0 truncate text-muted-soft">
                 {e.detail}
               </span>
             )}
@@ -307,29 +336,29 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
         {props.items.map((e, n) => (
           <li
             key={`${n}-${e.start}`}
-            className="flex items-start gap-3 px-3 py-2"
+            className="flex items-stretch gap-3 px-3.5 py-2"
           >
-            <span className="flex w-11 shrink-0 flex-col type-caption tabular-nums">
+            <span className="flex min-w-11 shrink-0 flex-col whitespace-nowrap type-caption tabular-nums">
               <span className="text-ink">{e.start}</span>
               {e.end && <span className="text-muted-soft">{e.end}</span>}
             </span>
             <span
               className={cn(
-                'mt-0.5 h-8 w-0.5 shrink-0 rounded-full',
+                'my-0.5 min-h-6 w-0.5 shrink-0 self-stretch rounded-full',
                 e.quiet ? 'bg-hairline-strong' : 'bg-ink/60',
               )}
             />
-            <span className="flex min-w-0 flex-col gap-px">
+            <span className="flex min-w-0 flex-1 flex-col gap-px">
               <span
                 className={cn(
-                  'truncate type-small',
+                  'min-w-0 type-small wrap-break-word',
                   e.quiet ? 'text-muted-ink' : 'font-medium text-ink',
                 )}
               >
                 <Inline text={e.title} />
               </span>
               {e.detail && (
-                <span className="truncate type-caption text-muted-soft">
+                <span className="min-w-0 truncate type-caption text-muted-soft">
                   <Inline text={e.detail} />
                 </span>
               )}
@@ -345,28 +374,28 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
       <div
         className="grid type-small"
         style={{
-          gridTemplateColumns: `88px repeat(${props.columns.length}, minmax(0, 1fr))`,
+          gridTemplateColumns: `minmax(5.5rem, max-content) repeat(${props.columns.length}, minmax(0, 1fr))`,
         }}
       >
         <span />
         {props.columns.map((c, n) => (
           <span
             key={`${n}-${c}`}
-            className="truncate px-3 py-2 type-caption font-medium text-muted-soft"
+            className="min-w-0 truncate px-3 py-2 type-caption font-medium text-muted-soft"
           >
             {c}
           </span>
         ))}
         {props.rows.map((r, rn) => (
           <div key={`${rn}-${r.label}`} className="contents">
-            <span className="border-t border-hairline-soft px-3 py-2 type-caption text-muted-soft">
+            <span className="max-w-[9.5rem] border-t border-hairline-soft px-3 py-2 type-caption text-muted-soft wrap-break-word">
               {r.label}
             </span>
             {props.columns.map((_, n) => (
               <span
                 key={n}
                 className={cn(
-                  'border-t border-hairline-soft px-3 py-2 tabular-nums',
+                  'min-w-0 border-t border-hairline-soft px-3 py-2 leading-snug wrap-break-word tabular-nums',
                   r.best === n ? 'font-medium text-ink' : 'text-muted-ink',
                 )}
               >

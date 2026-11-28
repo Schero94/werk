@@ -70,7 +70,7 @@ export function Choice({
               role={multiple ? 'checkbox' : 'radio'}
               aria-checked={on}
               onClick={() => pick(v)}
-              className="flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) hover:bg-floor-hover"
+              className="flex w-full cursor-pointer items-start gap-2.5 px-3.5 py-2.5 text-left transition-[background-color] duration-(--duration-fast) hover:bg-floor-hover"
             >
               <span
                 className={cn(
@@ -171,7 +171,7 @@ export function Form({
         <div className="flex flex-col gap-1.5 px-3 py-2">
           {lines.map(f => (
             <label key={f.name} className="flex items-center gap-3 type-small">
-              <span className="w-14 shrink-0 type-caption text-muted-soft">
+              <span className="min-w-14 shrink-0 type-caption text-muted-soft">
                 {f.label}
               </span>
               <input
