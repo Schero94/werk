@@ -4,7 +4,7 @@ import {useCallback, useEffect, useState} from 'react';
 
 import {local} from '@/lib/host';
 
-import {onResetDraft} from './kept-drafts';
+import {keptDrafts, onResetDraft} from './kept-drafts';
 
 export interface PendingAttachment {
   key: string;
@@ -47,6 +47,7 @@ export function useAttachments(draftKey: string) {
     (fn: (prev: PendingAttachment[]) => PendingAttachment[]) =>
       setByDraft(all => {
         const next = fn(all[draftKey] ?? EMPTY);
+        keptDrafts.setAttachments(draftKey, next.length);
         const {[draftKey]: _, ...rest} = all;
 
         return next.length ? {...rest, [draftKey]: next} : rest;

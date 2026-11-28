@@ -19,12 +19,15 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {useNewThreadDraftKeys} from '@/features/composer/kept-drafts';
+import {
+  useHasDraft,
+  useNewThreadDraftKeys,
+} from '@/features/composer/kept-drafts';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
-import type {Place} from '@/lib/places';
+import {newThreadKey, type Place} from '@/lib/places';
 import {useGlide} from '@/lib/use-glide';
 
 import {DraftItem} from './draft-item';
@@ -173,6 +176,8 @@ export function ProjectColumn({
     workspace.activeProjectId === project.id &&
     workspace.activeThreadId === null;
 
+  const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
+
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
 
   // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
@@ -297,7 +302,7 @@ export function ProjectColumn({
                 onOpen={onOpenThread}
               />
             </ul>
-            {own.length === 0 && !drafting && (
+            {own.length === 0 && !hasLocalDraft && (
               <p className="px-2 py-1 type-small text-muted-ink">
                 No threads yet.
               </p>
@@ -397,8 +402,7 @@ export function HomeColumn({
 
   useArchiveOrder(recent);
 
-  // New threads being shaped, across projects: above the recent ones, the last typed in first, and the open page
-  // (even with nothing typed yet) on top.
+  // New threads being shaped, across projects: above the recent ones, the last edited first.
   const draftKeys = useNewThreadDraftKeys();
   const openPlace =
     workspace.activeWorktreeId ??
@@ -411,7 +415,6 @@ export function HomeColumn({
 
   const drafts = useMemo(() => {
     const ids = draftKeys.map(k => k.slice('new:'.length));
-    if (drafting && !ids.includes(drafting)) ids.unshift(drafting);
 
     return ids.flatMap(id => {
       const at = id.indexOf(':');
@@ -428,7 +431,7 @@ export function HomeColumn({
 
       return [{id, project, place}];
     });
-  }, [draftKeys, drafting, projectById]);
+  }, [draftKeys, projectById]);
 
   const shown = recent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);

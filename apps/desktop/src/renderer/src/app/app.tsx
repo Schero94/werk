@@ -85,7 +85,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
-import {keptDrafts, useKeptDraft} from '@/features/composer/kept-drafts';
+import {keptDrafts} from '@/features/composer/kept-drafts';
 import {
   ContextPanel,
   ContextToggle,
@@ -450,15 +450,6 @@ export function App() {
 
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
-
-  // A new thread's page, once opened, is listed in the sidebar until it's archived or its message is sent.
-  const blankOpen = blankKey && !session?.threadId ? blankKey : null;
-  // Listed again whenever it drops out while still open (archived with nowhere else to go): otherwise its row only
-  // shows while the page is in front, and leaving for Bots and back takes it out and puts it back in.
-  const blankListed = useKeptDraft(blankOpen ?? '') !== undefined;
-  useEffect(() => {
-    if (blankOpen && !blankListed) keptDrafts.open(blankOpen);
-  }, [blankOpen, blankListed]);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -2061,9 +2052,9 @@ export function App() {
                   const {projectId, worktreeId, placement: at} = page.draft;
                   const listed =
                     listedWorkspace.projects.some(p => p.id === projectId) &&
-                    keptDrafts.get(
+                    keptDrafts.has(
                       newThreadKey(projectId, worktreeId, at ?? 'local'),
-                    ) !== undefined;
+                    );
 
                   if (listed) {
                     void host.newThread(projectId, worktreeId ?? undefined, at);

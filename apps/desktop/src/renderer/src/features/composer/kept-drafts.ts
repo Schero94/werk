@@ -26,8 +26,12 @@ const isKept = (s: unknown): s is Segment =>
       typeof (s as {mention?: {target?: unknown}}).mention?.target ===
         'string'));
 
-/** A new thread's page, which stays listed, even empty, from when it's opened until it's archived or sent. */
+/** A new thread's page, keyed per place, listed only while it has text or attachments. */
 const isNewThread = (key: string) => key.startsWith('new:');
+
+/** True when segments hold non-whitespace text or any chip. */
+export const hasDraftContent = (segments: readonly Segment[]): boolean =>
+  segments.some(s => (typeof s === 'string' ? s.trim() !== '' : true));
 
 function read(): Map<string, Segment[]> {
   const parsed = viewState.get(KEY);
@@ -37,7 +41,7 @@ function read(): Map<string, Segment[]> {
     Object.entries(parsed).flatMap(([k, list]) => {
       const kept = Array.isArray(list) ? list.filter(isKept) : [];
 
-      return kept.length || isNewThread(k) ? [[k, kept] as const] : [];
+      return hasDraftContent(kept) ? [[k, kept] as const] : [];
     }),
   );
 }
@@ -59,10 +63,22 @@ let loadedAt: Map<string, number> | undefined;
 const drafts = () => (loaded ??= read());
 const timestamps = () => (loadedAt ??= readAt());
 
+/** Attachment counts per draft key, kept in memory (attachments don't survive restarts). */
+const attachmentCounts = new Map<string, number>();
+
+const hasAttachments = (key: string) => (attachmentCounts.get(key) ?? 0) > 0;
+
+/** True when `key` has unsent text/chips or pending attachments. */
+const hasDraft = (key: string): boolean => {
+  const list = drafts().get(key);
+
+  return (list !== undefined && hasDraftContent(list)) || hasAttachments(key);
+};
+
 function keep() {
   const kept = [...drafts()]
     .map(([k, list]) => [k, list.filter(isKept)] as const)
-    .filter(([k, list]) => list.length > 0 || isNewThread(k))
+    .filter(([, list]) => hasDraftContent(list))
     .slice(-MAX_DRAFTS);
 
   const keptKeys = new Set(kept.map(([k]) => k));
@@ -102,37 +118,54 @@ viewState.subscribe(AT_KEY, () => {
 /** Unsent text per thread (with its link chips), kept across switching threads and restarts. */
 export const keptDrafts = {
   get: (key: string): Segment[] | undefined => drafts().get(key),
-  /** When this draft was last opened or typed in, in ms since epoch, if known. */
+  /** Whether this key has unsent text/chips or pending attachments. */
+  has: (key: string): boolean => hasDraft(key),
+  /** How many attachments are currently pending for this key. */
+  attachments: (key: string): number => attachmentCounts.get(key) ?? 0,
+  /** When this draft was last typed in or had an attachment added, in ms since epoch, if known. */
   at: (key: string): number | undefined => timestamps().get(key),
   set(key: string, segments: Segment[], at = Date.now()): void {
-    // A new thread's page emptied stays listed; only `open` adds one with nothing typed.
-    const stays = isNewThread(key) && drafts().has(key);
+    const had = hasDraft(key);
+    const hasText = hasDraftContent(segments);
     // Newest last, so the oldest drop out first.
     drafts().delete(key);
 
-    if (segments.length || stays) {
+    if (hasText) {
       drafts().set(key, segments);
       timestamps().set(key, at);
-    } else {
+    } else if (!hasAttachments(key)) {
       timestamps().delete(key);
     }
+
+    if (isNewThread(key) && !had && hasDraft(key)) markFreshlyOpened(key);
 
     keep();
     // Set from inside the composer's state update, so readers hear of it once that render is done.
     queueMicrotask(notify);
   },
-  /** Lists a new thread's page from when it's first opened, before anything is typed in it. */
-  open(key: string, at = Date.now()): void {
-    if (!isNewThread(key) || drafts().has(key)) return;
-    markFreshlyOpened(key);
-    drafts().set(key, []);
-    timestamps().set(key, at);
-    keep();
+  /** Tracks pending attachments for `key`, so an attachment-only new thread stays listed until removed. */
+  setAttachments(key: string, count: number, at = Date.now()): void {
+    const prev = attachmentCounts.get(key) ?? 0;
+    if (prev === count) return;
+    const had = hasDraft(key);
+    attachmentCounts.delete(key);
+
+    if (count > 0) {
+      attachmentCounts.set(key, count);
+      timestamps().set(key, at);
+    } else if (!hasDraft(key)) {
+      timestamps().delete(key);
+    }
+
+    if (isNewThread(key) && !had && hasDraft(key)) markFreshlyOpened(key);
+
     queueMicrotask(notify);
   },
   /** A new thread's page is done with: archived, or its message sent. */
   drop(key: string): void {
-    if (!drafts().delete(key)) return;
+    const removedDraft = drafts().delete(key);
+    const removedAttachments = attachmentCounts.delete(key);
+    if (!removedDraft && !removedAttachments) return;
     timestamps().delete(key);
     keep();
     queueMicrotask(notify);
@@ -150,7 +183,17 @@ export function useKeptDraft(key: string): Segment[] | undefined {
   return useSyncExternalStore(subscribe, () => drafts().get(key));
 }
 
-/** When one key's draft was last opened or typed in, in ms since epoch, if known. */
+/** Whether a key currently has unsent text/chips or pending attachments. */
+export function useHasDraft(key: string): boolean {
+  return useSyncExternalStore(subscribe, () => hasDraft(key));
+}
+
+/** Whether a key currently has pending attachments (count > 0). */
+export function useDraftAttachmentCount(key: string): number {
+  return useSyncExternalStore(subscribe, () => attachmentCounts.get(key) ?? 0);
+}
+
+/** When one key's draft was last edited, in ms since epoch, if known. */
 export function useKeptDraftAt(key: string): number | undefined {
   return useSyncExternalStore(subscribe, () => timestamps().get(key));
 }
@@ -176,7 +219,15 @@ export function onResetDraft(fn: (key: string) => void): () => void {
 let newKeys: string[] = [];
 
 const readNewKeys = () => {
-  const next = [...drafts().keys()].filter(isNewThread).reverse();
+  const keys = new Set<string>();
+  for (const k of drafts().keys())
+    if (isNewThread(k) && hasDraft(k)) keys.add(k);
+  for (const k of attachmentCounts.keys())
+    if (isNewThread(k) && hasDraft(k)) keys.add(k);
+
+  const next = [...keys].sort(
+    (a, b) => (timestamps().get(b) ?? 0) - (timestamps().get(a) ?? 0),
+  );
 
   if (next.length !== newKeys.length || next.some((k, i) => k !== newKeys[i]))
     newKeys = next;
@@ -184,7 +235,7 @@ const readNewKeys = () => {
   return newKeys;
 };
 
-/** The keys of new threads' pages still listed, most recently typed in (or opened) first. */
+/** The keys of new threads' pages with unsent text or attachments, most recently edited first. */
 export function useNewThreadDraftKeys(): string[] {
   return useSyncExternalStore(subscribe, readNewKeys);
 }

@@ -1,6 +1,9 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
+import {useHasDraft} from '@/features/composer/kept-drafts';
+import {newThreadKey} from '@/lib/places';
+
 import {DraftItem} from './draft-item';
 import {MoreFewer} from './more-fewer';
 import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
@@ -48,6 +51,15 @@ export function PlaceGroup({
   const [limit, setLimit] = usePlaceLimit(project.id, place);
   const folded = folds.has(place);
   const own = [...threads].sort(byRecent);
+  const worktree = project.worktrees.find(w => w.id === place);
+  const mainPlacement = place === 'cloud' ? 'cloud' : 'local';
+  const draftKey = newThreadKey(
+    project.id,
+    worktree?.id ?? null,
+    worktree ? (worktree.placement ?? 'local') : mainPlacement,
+  );
+
+  const hasDraft = useHasDraft(draftKey);
 
   const within = (n: number) =>
     own.filter((t, i) => i < n || t.id === activeThreadId);
@@ -139,7 +151,7 @@ export function PlaceGroup({
             />
           </ul>
           {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
-          {own.length === 0 && !drafting && (
+          {own.length === 0 && !hasDraft && (
             <p className="mb-1 px-2 py-1 type-caption text-muted-soft">
               No threads yet
             </p>
