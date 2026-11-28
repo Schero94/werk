@@ -638,6 +638,9 @@ function PlacePicker({
   );
 }
 
+/** New-thread pages already shown this session, by place: only a page opened for the first time rises in, so coming back to a draft (from Bots, another thread) doesn't replay the entrance. */
+const shownNewThreads = new Set<string>();
+
 /** An empty thread: the project it works in, the composer front and centre, and a way back to recent work. */
 export function NewThread({
   project,
@@ -675,9 +678,22 @@ export function NewThread({
   /** The composer, with the line saying where the thread works under it. */
   composer: ReactNode;
 }) {
+  const place = `${project.id}:${worktreeId ?? placement}`;
+  // Read once on mount, so the page keeps its first answer while it stays open.
+  const [rise] = useState(() => !shownNewThreads.has(place));
+
+  useEffect(() => {
+    shownNewThreads.add(place);
+  }, [place]);
+
   return (
     // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
-    <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
+    <div
+      className={cn(
+        'relative isolate flex min-h-full w-full flex-col pt-8',
+        rise && 'animate-[rise-in_300ms_var(--ease-out)]',
+      )}
+    >
       <PixelDither />
       <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
         <Mascot size={88} />

@@ -85,7 +85,7 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
-import {keptDrafts} from '@/features/composer/kept-drafts';
+import {keptDrafts, useKeptDraft} from '@/features/composer/kept-drafts';
 import {
   ContextPanel,
   ContextToggle,
@@ -423,7 +423,15 @@ export function App() {
   // What the rail picked for the project column: Home, or a project.
   const botsView = useBots();
   const botProjectIds = useBotProjectIds(botsView);
-  const column = useSidebarSection(workspace, botProjectIds);
+  const draftPlace = useMemo(
+    () =>
+      session?.projectId && !session.threadId
+        ? {projectId: session.projectId, worktreeId: placeWorktreeId, placement}
+        : null,
+    [session?.projectId, session?.threadId, placeWorktreeId, placement],
+  );
+
+  const column = useSidebarSection(workspace, botProjectIds, draftPlace);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
   const blankKey = session?.projectId
@@ -445,9 +453,12 @@ export function App() {
 
   // A new thread's page, once opened, is listed in the sidebar until it's archived or its message is sent.
   const blankOpen = blankKey && !session?.threadId ? blankKey : null;
+  // Listed again whenever it drops out while still open (archived with nowhere else to go): otherwise its row only
+  // shows while the page is in front, and leaving for Bots and back takes it out and puts it back in.
+  const blankListed = useKeptDraft(blankOpen ?? '') !== undefined;
   useEffect(() => {
-    if (blankOpen) keptDrafts.open(blankOpen);
-  }, [blankOpen]);
+    if (blankOpen && !blankListed) keptDrafts.open(blankOpen);
+  }, [blankOpen, blankListed]);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -2043,9 +2054,30 @@ export function App() {
                 dispatch({type: 'leave'});
                 if (!openBotOf) return;
 
-                const last = listedWorkspace.threads.find(
-                  t => t.id === column.lastThreadId && !t.archivedAt,
-                );
+                const page = column.lastPage;
+
+                // A draft, while it's still listed (not archived or sent).
+                if (page && 'draft' in page) {
+                  const {projectId, worktreeId, placement: at} = page.draft;
+                  const listed =
+                    listedWorkspace.projects.some(p => p.id === projectId) &&
+                    keptDrafts.get(
+                      newThreadKey(projectId, worktreeId, at ?? 'local'),
+                    ) !== undefined;
+
+                  if (listed) {
+                    void host.newThread(projectId, worktreeId ?? undefined, at);
+
+                    return;
+                  }
+                }
+
+                const last =
+                  page && 'threadId' in page
+                    ? listedWorkspace.threads.find(
+                        t => t.id === page.threadId && !t.archivedAt,
+                      )
+                    : undefined;
 
                 if (last) {
                   void host.openThread(last.id);

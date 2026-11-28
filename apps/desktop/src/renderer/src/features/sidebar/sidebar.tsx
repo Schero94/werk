@@ -6,6 +6,7 @@ import {ChevronLeftIcon} from '@/components/icons';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import type {Place} from '@/lib/places';
+import {cn} from '@/lib/utils';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
 import {
@@ -206,8 +207,6 @@ export function Sidebar({
     );
   }
 
-  if (botsNav) return <SidebarFrame>{botsNav}</SidebarFrame>;
-
   if (settingsTab) {
     return (
       <SidebarFrame>
@@ -271,39 +270,48 @@ export function Sidebar({
     ? projectById.get(currentProjectId)
     : undefined;
 
+  // Bots covers the column rather than replacing it, so going back finds it as it was left: scrolled where it was,
+  // without rebuilding its rows or replaying the usage chart.
   return (
-    <SidebarFrame>
-      {shownProject ? (
-        <ProjectColumn
-          key={shownProject.id}
-          project={shownProject}
-          workspace={workspace}
-          footer={footer}
-          onEditProject={onEditProject}
-          onOpenThread={onOpenThread}
-          onOpenConflicts={onOpenConflicts}
-          onOpenTerminal={onOpenTerminal}
-          onOpenCloudSettings={onOpenCloudSettings}
-        />
-      ) : (
-        <>
-          <HomeColumn
+    <>
+      {botsNav && <SidebarFrame>{botsNav}</SidebarFrame>}
+      {/* Hidden by visibility, not display: coming back from display:none restarts its CSS animations. */}
+      <SidebarFrame
+        inert={Boolean(botsNav)}
+        className={cn(botsNav && 'invisible absolute inset-y-0 left-0')}
+      >
+        {shownProject ? (
+          <ProjectColumn
+            key={shownProject.id}
+            project={shownProject}
             workspace={workspace}
-            projectById={projectById}
-            threads={liveThreads}
             footer={footer}
-            onNewThread={currentProject ? onNewThread : undefined}
+            onEditProject={onEditProject}
             onOpenThread={onOpenThread}
+            onOpenConflicts={onOpenConflicts}
+            onOpenTerminal={onOpenTerminal}
+            onOpenCloudSettings={onOpenCloudSettings}
           />
-          {currentProject && (
-            <HiddenPlaces
-              key={currentProject.id}
-              project={currentProject}
+        ) : (
+          <>
+            <HomeColumn
               workspace={workspace}
+              projectById={projectById}
+              threads={liveThreads}
+              footer={footer}
+              onNewThread={currentProject ? onNewThread : undefined}
+              onOpenThread={onOpenThread}
             />
-          )}
-        </>
-      )}
-    </SidebarFrame>
+            {currentProject && (
+              <HiddenPlaces
+                key={currentProject.id}
+                project={currentProject}
+                workspace={workspace}
+              />
+            )}
+          </>
+        )}
+      </SidebarFrame>
+    </>
   );
 }

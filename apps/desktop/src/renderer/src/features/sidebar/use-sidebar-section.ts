@@ -1,9 +1,64 @@
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useState} from 'react';
 
-import {returnToProject} from '@/lib/places';
+import {type Place, returnToProject} from '@/lib/places';
 
 const SECTION_KEY = 'rokura.sidebarSection';
+const LAST_PAGE_KEY = 'rokura.lastProjectsPage';
+
+/** The page last open outside Bots: a thread, or a place's new thread page (a draft). */
+export type ProjectsPage = {threadId: string} | {draft: Place};
+
+function loadLastPage(): ProjectsPage | null {
+  try {
+    const raw = localStorage.getItem(LAST_PAGE_KEY);
+    const page: unknown = raw ? JSON.parse(raw) : null;
+    if (typeof page !== 'object' || page === null) return null;
+    if ('threadId' in page && typeof page.threadId === 'string')
+      return {threadId: page.threadId};
+    if ('draft' in page && typeof page.draft === 'object' && page.draft)
+      return {draft: page.draft as Place};
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastPage(page: ProjectsPage): void {
+  try {
+    localStorage.setItem(LAST_PAGE_KEY, JSON.stringify(page));
+  } catch {
+    // Without storage Projects opens on the latest thread after a reload.
+  }
+}
+
+/** The last page open outside Bots (a thread or a draft), which Projects goes back to when left for Bots. */
+function useLastProjectsPage(
+  threadId: string | null,
+  draft: Place | null,
+): ProjectsPage | null {
+  const [lastPage, setLastPage] = useState(loadLastPage);
+
+  const keep = (page: ProjectsPage) => {
+    setLastPage(page);
+    saveLastPage(page);
+  };
+
+  useEffect(() => {
+    if (threadId) keep({threadId});
+  }, [threadId]);
+
+  const projectId = draft?.projectId ?? null;
+  const worktreeId = draft?.worktreeId ?? null;
+  const placement = draft?.placement;
+
+  useEffect(() => {
+    if (projectId) keep({draft: {projectId, worktreeId, placement}});
+  }, [projectId, worktreeId, placement]);
+
+  return lastPage;
+}
 
 /** What the project column shows: Home (recent threads everywhere) or one project's threads. */
 export type ColumnSection =
@@ -31,6 +86,8 @@ function loadHome(): boolean {
 export function useSidebarSection(
   workspace: Workspace | null,
   botProjectIds: ReadonlySet<string> = new Set(),
+  /** The new thread page open now, if one is: Projects goes back to it from Bots. */
+  draftOpen: Place | null = null,
 ) {
   const [home, setHome] = useState(loadHome);
   const activeProjectId = workspace?.activeProjectId ?? null;
@@ -51,6 +108,11 @@ export function useSidebarSection(
   useEffect(() => {
     if (activeThreadId) setBots(activeIsBot);
   }, [activeThreadId, activeIsBot]);
+
+  const lastPage = useLastProjectsPage(
+    activeIsBot ? null : activeThreadId,
+    draftOpen && !botProjectIds.has(draftOpen.projectId) ? draftOpen : null,
+  );
 
   // The column follows the open project. A page over the thread (Bots, Settings) clears it for a moment; the column
   // keeps the last one rather than going blank. A bot's place isn't a project the column lists, so it doesn't follow.
@@ -101,6 +163,11 @@ export function useSidebarSection(
     setBots(true);
   }, []);
 
+  /** Gives the column back from Bots as it was left: Home or the project it showed. */
+  const leaveBots = useCallback(() => {
+    setBots(false);
+  }, []);
+
   // With no project yet, Home is all there is.
   const section: ColumnSection =
     home || !shownId ? {kind: 'home'} : {kind: 'project', projectId: shownId};
@@ -111,5 +178,7 @@ export function useSidebarSection(
     openHome,
     openProject,
     openBots,
+    leaveBots,
+    lastPage,
   } as const;
 }
