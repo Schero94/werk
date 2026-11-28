@@ -2,6 +2,7 @@ import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {ArchiveIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useLayoutEffect, useRef} from 'react';
 
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   hasDraftContent,
   keptDrafts,
@@ -11,6 +12,7 @@ import {
   useKeptDraftAt,
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
+import {ProjectGlyph} from '@/features/projects';
 import {
   closeRows,
   isFreshlyOpened,
@@ -66,7 +68,7 @@ export function DraftItem({
   place: string;
   /** Its page is the one open. */
   active: boolean;
-  /** Across projects (Home): the project's name, then its place, on the second line. */
+  /** Across projects (Home): the project's icon (name on hover), then its place, on the second line. */
   showProject?: boolean;
   /** The branch Local has checked out, which names Local's draft on Home. */
   localBranch?: string | null;
@@ -207,14 +209,21 @@ export function DraftItem({
             </span>
             {showProject ? (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                <span
-                  className={cn(
-                    'truncate text-muted-soft',
-                    where && 'max-w-1/2 shrink-0',
-                  )}
-                >
-                  {project.name}
-                </span>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        className="inline-flex shrink-0 items-center justify-center rounded-[4px] text-muted-soft"
+                        aria-label={project.name}
+                      />
+                    }
+                  >
+                    <ProjectGlyph icon={project.icon} size={12} />
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={5}>
+                    {project.name}
+                  </TooltipContent>
+                </Tooltip>
                 {where && (
                   <>
                     <span aria-hidden className="shrink-0 text-muted-soft">

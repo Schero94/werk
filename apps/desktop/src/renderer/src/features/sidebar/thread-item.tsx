@@ -3,6 +3,7 @@ import {ArchiveIcon} from 'lucide-react';
 import {memo, useRef} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProjectGlyph} from '@/features/projects';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -32,19 +33,16 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
 
 /**
  * Title weight and colour: in a project column and on Home, titles stay regular weight except urgent rows; the selected
- * fill marks the active one. Rows whose branch or worktree is merged or deleted dim to muted-soft when not active or
- * urgent.
+ * fill marks the active one.
  */
 function threadTitleTone(
   quiet: boolean,
   active: boolean,
   needsYou: boolean,
-  finished: boolean,
 ): string {
   if (quiet) {
     if (active) return 'font-normal text-ink';
     if (needsYou) return 'font-semibold text-ink';
-    if (finished) return 'font-normal text-muted-soft';
 
     return 'font-normal text-prose';
   }
@@ -57,8 +55,9 @@ function threadTitleTone(
 }
 
 /**
- * A thread in the sidebar column. Its title, and under it: on Home its project name and where it works, in
- * the monospace the place headers use; inside a project its status, as its group header already says where it works.
+ * A thread in the sidebar column. Its title, and under it: on Home its project icon (with the project name on hover)
+ * and where it works, in the monospace the place headers use; inside a project its status, as its group header already
+ * says where it works.
  * On the right, what it needs as a dot (its tooltip saying what), or its age when it needs nothing; on hover the
  * archive action shows beside it.
  * Memoized on the thread object so a busy workspace only re-renders the rows that changed.
@@ -90,7 +89,7 @@ function ThreadItemInner({
   thread: ThreadSummary;
   active: boolean;
   project: Project | undefined;
-  /** Across projects (Home): the project's name, then its place, on the second line. */
+  /** Across projects (Home): the project's icon (name on hover), then its place, on the second line. */
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
@@ -128,8 +127,12 @@ function ThreadItemInner({
       <div
         data-active={active || undefined}
         className={cn(
-          'group/row relative flex items-center rounded-(--radius-sm) transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+          'group/row relative flex items-center rounded-(--radius-sm) transition-[background-color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
           active && 'selected bg-selected hover:bg-selected',
+          finished &&
+            !active &&
+            !needsYou &&
+            'opacity-[0.52] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
         )}
       >
         <button
@@ -146,28 +149,30 @@ function ThreadItemInner({
             <span
               className={cn(
                 'truncate type-small',
-                threadTitleTone(
-                  nested || showProject,
-                  active,
-                  needsYou,
-                  finished !== null,
-                ),
+                threadTitleTone(nested || showProject, active, needsYou),
               )}
             >
               {thread.title}
             </span>
             {(status || place || (showProject && project)) && (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                {/* On Home, its project first, keeping up to half the line before the branch. */}
+                {/* On Home, its project icon first (project name on hover), separated from the branch by a dot. */}
                 {showProject && project && (
-                  <span
-                    className={cn(
-                      'truncate text-muted-soft',
-                      place && 'max-w-1/2 shrink-0',
-                    )}
-                  >
-                    {project.name}
-                  </span>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className="inline-flex shrink-0 items-center justify-center rounded-[4px] text-muted-soft"
+                          aria-label={project.name}
+                        />
+                      }
+                    >
+                      <ProjectGlyph icon={project.icon} size={12} />
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={5}>
+                      {project.name}
+                    </TooltipContent>
+                  </Tooltip>
                 )}
                 {showProject && project && place && (
                   <span aria-hidden className="shrink-0 text-muted-soft">
@@ -182,15 +187,7 @@ function ThreadItemInner({
                 {/* Where it works, in the monospace the place headers use. */}
                 {place && (
                   <span className="flex min-w-0 items-center gap-1 text-muted-soft">
-                    <span
-                      className={cn(
-                        'flex shrink-0',
-                        finished === 'merged' && 'text-unread',
-                        finished === 'deleted' && 'text-attention-ink',
-                      )}
-                    >
-                      {place.icon}
-                    </span>
+                    <span className="flex shrink-0">{place.icon}</span>
                     <span
                       className={cn(
                         'truncate font-mono text-[11px] tracking-[0.01em]',
