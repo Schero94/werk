@@ -15,7 +15,7 @@ const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
- * between opened threads, then the breadcrumb (`children`), and on the right the right panel's tabs and toggle.
+ * between opened threads, then the breadcrumb (`children`), and on the right the right panel toggle.
  */
 export function WindowBar({
   sidebarOpen,
@@ -26,7 +26,6 @@ export function WindowBar({
   onForward,
   panelOpen,
   onTogglePanel,
-  panelTabs,
   panelNeed,
   children,
 }: {
@@ -39,8 +38,6 @@ export function WindowBar({
   panelOpen: boolean;
   /** Absent when the page has no right panel. */
   onTogglePanel?: () => void;
-  /** The open panel's tabs, drawn above it. */
-  panelTabs?: ReactNode;
   /**
    * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
    * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
@@ -93,16 +90,7 @@ export function WindowBar({
         </BarButton>
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
-      {/* Over the open right panel, as wide as it and continuing its edge line: its tabs on the left, the toggle in
-          the corner. */}
-      <div
-        className={cn(
-          'flex h-full shrink-0 items-center justify-between',
-          panelOpen &&
-            'ml-1 w-(--panel-width) border-l border-hairline-soft pl-1',
-        )}
-      >
-        {panelOpen && panelTabs}
+      <div className="flex h-full shrink-0 items-center">
         <Tooltip>
           <TooltipTrigger
             render={

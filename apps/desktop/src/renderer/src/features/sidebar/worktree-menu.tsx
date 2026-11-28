@@ -8,6 +8,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {
   CloudIcon,
+  CopyIcon,
   FolderOpenIcon,
   GitMergeIcon,
   GlobeIcon,
@@ -130,6 +131,14 @@ export function worktreeMenu({
         <PencilIcon size={13} />
         Rename
       </DropdownMenuItem>
+      {branch && (
+        <DropdownMenuItem
+          onClick={() => void navigator.clipboard.writeText(branch)}
+        >
+          <CopyIcon size={13} />
+          Copy branch name
+        </DropdownMenuItem>
+      )}
     </>,
     placement === 'local' && reveal(project.id, worktree.id),
     move,
@@ -195,6 +204,16 @@ export function mainMenu({
             <PlusIcon size={13} />
             New worktree…
           </DropdownMenuItem>
+          {status?.branch && (
+            <DropdownMenuItem
+              onClick={() =>
+                void navigator.clipboard.writeText(status.branch ?? '')
+              }
+            >
+              <CopyIcon size={13} />
+              Copy branch name
+            </DropdownMenuItem>
+          )}
         </>,
         pl === 'local' && folder !== null && reveal(project.id, null),
       )}

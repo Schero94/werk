@@ -77,8 +77,8 @@ const tabLabel = (tab: PanelTab) => {
 };
 
 /**
- * The panel's tabs as icons: across the window bar above the panel (`top`), or down its right edge (`side`). Right-click
- * them to move them.
+ * The panel's tabs as icons: across the top of the panel (`top`), or down its right edge (`side`). Right-click them to
+ * move them.
  */
 export function PanelTabs({
   tab,
@@ -103,7 +103,11 @@ export function PanelTabs({
             value={tab}
             onValueChange={v => onTab(v as PanelTab)}
             orientation={side ? 'vertical' : 'horizontal'}
-            className={cn(side && 'w-10 shrink-0 justify-center gap-0 pt-2')}
+            className={cn(
+              side
+                ? 'w-10 shrink-0 justify-center gap-0 pt-2'
+                : 'h-full shrink-0 justify-center gap-0 px-1',
+            )}
           />
         }
       >
@@ -179,12 +183,14 @@ export function PanelTabs({
   );
 }
 
-/** The open tab's name, for the window bar when the tabs are on the side. */
+/** The open tab's name, at the top of the panel when the tabs are on the side. */
 export function PanelTitle({tab}: {tab: PanelTab}) {
   return (
-    <span className="truncate px-2 type-caption font-semibold tracking-wider text-muted-ink uppercase">
-      {TAB_INFO[tab].title}
-    </span>
+    <div className="flex h-full items-center px-3">
+      <span className="truncate type-caption font-semibold tracking-wider text-muted-ink uppercase">
+        {TAB_INFO[tab].title}
+      </span>
+    </div>
   );
 }
 
@@ -197,7 +203,11 @@ export function BotPanelTabs({
   onTab: (tab: BotPanelTab) => void;
 }) {
   return (
-    <Tabs value={tab} onValueChange={v => onTab(v as BotPanelTab)}>
+    <Tabs
+      value={tab}
+      onValueChange={v => onTab(v as BotPanelTab)}
+      className="h-full shrink-0 justify-center gap-0 px-1"
+    >
       <TabsList variant="line">
         <Tooltip>
           <TooltipTrigger
@@ -222,18 +232,21 @@ export function BotPanelTabs({
 
 /**
  * The panel on the page's right, as in an editor: the project's files, past agent sessions, source control, the
- * branch's pull request checks and the ports its servers listen on. Its tabs are in the window bar above it, or down
- * its right edge (`tabs`). A tab is drawn once first opened and then kept, so switching back keeps its state (a tree's
- * open folders). Its left edge drags to resize it.
+ * branch's pull request checks and the ports its servers listen on. Its tabs sit across its top (`header`) or down its
+ * right edge (`tabs`). A tab is drawn once first opened and then kept, so switching back keeps its state (a tree's open
+ * folders). Its left edge drags to resize it.
  */
 export function RightPanel({
   tab,
   size,
+  header,
   tabs,
   panels,
 }: {
   tab: PanelTab;
   size: ReturnType<typeof usePanelWidth>;
+  /** The strip across the top of the panel: its tabs (`top`) or the active tab's title (`side`). */
+  header?: ReactNode;
   /** The tab strip, when the tabs are on the side. */
   tabs?: ReactNode;
   panels: Record<PanelTab, ReactNode>;
@@ -245,7 +258,7 @@ export function RightPanel({
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
 
   return (
-    <PanelAside size={size} tabs={tabs}>
+    <PanelAside size={size} header={header} tabs={tabs}>
       {PANEL_TABS.filter(id => opened.has(id)).map(id => (
         <div
           key={id}
@@ -260,14 +273,16 @@ export function RightPanel({
 
 /**
  * The right panel's frame, its left edge dragging to resize it: the files and changes, or a bot's requests; with
- * `tabs`, the tab strip down its right edge.
+ * `header`, a top strip inside the panel, and with `tabs`, the tab strip down its right edge.
  */
 export function PanelAside({
   size,
+  header,
   tabs,
   children,
 }: {
   size: ReturnType<typeof usePanelWidth>;
+  header?: ReactNode;
   tabs?: ReactNode;
   children: ReactNode;
 }) {
@@ -283,7 +298,14 @@ export function PanelAside({
         onWidth={size.setWidth}
         onResizing={size.setResizing}
       />
-      <div className="flex min-w-0 flex-1 flex-col pt-3">{children}</div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {header && (
+          <div className="h-9 shrink-0 border-b border-hairline-soft">
+            {header}
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1 flex-col pt-3">{children}</div>
+      </div>
       {tabs && (
         <div className="flex shrink-0 border-l border-hairline-soft">
           {tabs}

@@ -212,9 +212,19 @@ function ThreadItemInner({
             )}
           </span>
         </button>
-        <span className="flex shrink-0 items-center gap-1.5 pr-2">
-          {/* On hover the archive action shows; the dot or age stays in view beside it. */}
-          <span className="sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only">
+        {/* Right-hand slot: dot or age stays in place; on hover the archive action overlays beside it so the title and
+            Merged/Deleted tag never shift. */}
+        <span className="relative flex shrink-0 items-center self-stretch pr-2">
+          <span
+            className={cn(
+              'sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only',
+              'group-hover/row:absolute group-hover/row:inset-y-0 group-hover/row:right-full group-hover/row:flex group-hover/row:items-center group-hover/row:pr-1 group-hover/row:pl-4',
+              'group-has-[:focus-visible]/row:absolute group-has-[:focus-visible]/row:inset-y-0 group-has-[:focus-visible]/row:right-full group-has-[:focus-visible]/row:flex group-has-[:focus-visible]/row:items-center group-has-[:focus-visible]/row:pr-1 group-has-[:focus-visible]/row:pl-4',
+              active
+                ? 'bg-[linear-gradient(to_right,transparent,var(--color-selected)_14px),linear-gradient(to_right,transparent,var(--color-canvas)_14px)]'
+                : 'bg-[linear-gradient(to_right,transparent,var(--color-floor-hover)_14px),linear-gradient(to_right,transparent,var(--color-canvas)_14px)]',
+            )}
+          >
             <SidebarAction
               onClick={() => void archiveThreads([thread.id])}
               title="Archive"

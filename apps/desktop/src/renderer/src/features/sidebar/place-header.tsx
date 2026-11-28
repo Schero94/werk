@@ -61,6 +61,8 @@ export function PlaceHeader({
   name,
   title,
   tooltip,
+  branchTooltip,
+  alwaysShowBranchTooltip = false,
   branch,
   pending: removing,
   renaming,
@@ -87,6 +89,10 @@ export function PlaceHeader({
   /** Shown in place of the name, with a branch icon: Local's branch when all its repositories share one. */
   title?: ReactNode;
   tooltip: string;
+  /** Rich hover tooltip shown on the place name after a short delay (e.g. branch name, and display name when different). */
+  branchTooltip?: ReactNode;
+  /** Show branchTooltip even when the name isn't truncated (e.g. when the display name differs from the branch name). */
+  alwaysShowBranchTooltip?: boolean;
   /** The branch, on a line under the name: Local's picker, or a worktree's label. */
   branch: ReactNode;
   /** It's being made or removed: shown in place of the branch, and its badges, actions and clicks step aside. */
@@ -131,11 +137,12 @@ export function PlaceHeader({
   const [truncated, setTruncated] = useState(false);
 
   // CSS ellipsis leaves up to a character of slack inside the button's box before the clip edge; measure overflow so
-  // the fold chevron pulls in slightly when truncated and sits at a clean gap when the full name fits.
+  // the fold chevron pulls in slightly when truncated and sits at a clean gap when the full name fits, and so we know
+  // whether the branch tooltip has clipped text to reveal.
   useLayoutEffect(() => {
     const el = nameRef.current;
 
-    if (!el || !fold) {
+    if (!el || (!fold && !branchTooltip)) {
       setTruncated(false);
 
       return;
@@ -147,7 +154,10 @@ export function PlaceHeader({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [fold, name, title, renaming]);
+  }, [fold, branchTooltip, name, title, renaming]);
+
+  const showBranchTooltip =
+    Boolean(branchTooltip) && (truncated || alwaysShowBranchTooltip);
 
   // Threads listed under the row show their own dots; the row's is for those out of sight.
   const unseen = fold ? fold.offscreen : threads;
@@ -224,7 +234,7 @@ export function PlaceHeader({
           twoLines ? 'items-start py-[3px]' : 'items-center',
           !renaming && !removing && 'cursor-pointer',
         )}
-        title={renaming || removing ? undefined : rowTitle}
+        title={renaming || removing || branchTooltip ? undefined : rowTitle}
         onClick={e => {
           if (renaming || removing) return;
           const control = (e.target as Element).closest(
@@ -266,16 +276,42 @@ export function PlaceHeader({
             >
               <span className="mr-auto flex min-w-0 items-center gap-1">
                 {/* A button so the keyboard reaches the row's click too; the row does what the click does. */}
-                <button
-                  ref={nameRef}
-                  type="button"
-                  data-place-name
-                  aria-expanded={fold ? !fold.folded : undefined}
-                  className="min-w-0 shrink cursor-pointer truncate text-left"
-                  title={tooltip}
-                >
-                  {title ?? name}
-                </button>
+                {showBranchTooltip ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      delay={400}
+                      render={
+                        <button
+                          ref={nameRef}
+                          type="button"
+                          data-place-name
+                          aria-label={name}
+                          aria-expanded={fold ? !fold.folded : undefined}
+                          className="min-w-0 shrink cursor-pointer truncate text-left"
+                        />
+                      }
+                    >
+                      {title ?? name}
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      className="flex-col items-start gap-1 py-1.5"
+                    >
+                      {branchTooltip}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <button
+                    ref={nameRef}
+                    type="button"
+                    data-place-name
+                    aria-expanded={fold ? !fold.folded : undefined}
+                    className="min-w-0 shrink cursor-pointer truncate text-left"
+                    title={branchTooltip ? undefined : tooltip}
+                  >
+                    {title ?? name}
+                  </button>
+                )}
                 {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The
                 name's button carries aria-expanded, so the chevron is only for the eye. */}
                 {!removing && fold && (
@@ -290,46 +326,64 @@ export function PlaceHeader({
                   />
                 )}
               </span>
-              {/* Heading a list, the actions menu keeps its 24px slot in layout and fades in on hover so hovering never
-              shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge. */}
+              {/* Heading a list, the actions menu keeps its slot in layout and fades in on hover so hovering never
+              shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge.
+              For finished rows, the actions share the same grid cell as FinishedMark so swapping them never jumps. */}
               {fold && !removing && (
-                <span className="pointer-events-none flex shrink-0 items-center opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
-                  {finished && onCleanup && (
-                    <Tooltip>
-                      <TooltipTrigger
+                <span
+                  className={cn(
+                    'shrink-0 items-center',
+                    finished ? 'group/actions grid justify-items-end' : 'flex',
+                  )}
+                >
+                  {finished && (
+                    <span className="col-start-1 row-start-1 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[:focus-visible]/row:pointer-events-none group-has-[:focus-visible]/row:opacity-0 group-has-data-popup-open/actions:pointer-events-none group-has-data-popup-open/actions:opacity-0">
+                      <FinishedMark kind={finished} placeKind={kind} />
+                    </span>
+                  )}
+                  <span
+                    className={cn(
+                      'pointer-events-none flex shrink-0 items-center opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100',
+                      finished && 'col-start-1 row-start-1',
+                    )}
+                  >
+                    {finished && onCleanup && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <SidebarAction
+                              aria-label={`Delete ${name} and archive threads`}
+                              onClick={onCleanup}
+                            />
+                          }
+                        >
+                          <Trash2Icon size={12} />
+                        </TooltipTrigger>
+                        <TooltipContent side="right">
+                          Delete worktree &amp; archive threads
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
                         render={
                           <SidebarAction
-                            aria-label={`Delete ${name} and archive threads`}
-                            onClick={onCleanup}
+                            title={`${name} actions`}
+                            aria-label={`Actions for ${name}`}
                           />
                         }
                       >
-                        <Trash2Icon size={12} />
-                      </TooltipTrigger>
-                      <TooltipContent side="right">
-                        Delete worktree &amp; archive threads
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <SidebarAction
-                          title={`${name} actions`}
-                          aria-label={`Actions for ${name}`}
-                        />
-                      }
-                    >
-                      <MoreIcon size={14} />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      sideOffset={6}
-                      className="min-w-56"
-                    >
-                      {menu}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                        <MoreIcon size={14} />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent
+                        align="end"
+                        sideOffset={6}
+                        className="min-w-56"
+                      >
+                        {menu}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </span>
                 </span>
               )}
               {/* On the right, like a project's: a click opens the thread that needs you. */}
@@ -364,11 +418,11 @@ export function PlaceHeader({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {removing ? null : finished ? (
-                <span className="group-hover/row:hidden group-focus-within/row:hidden">
-                  <FinishedMark kind={finished} />
+              {removing ? null : finished && !fold ? (
+                <span className="group-hover/row:opacity-0 group-focus-within/row:opacity-0">
+                  <FinishedMark kind={finished} placeKind={kind} />
                 </span>
-              ) : trouble ? (
+              ) : finished ? null : trouble ? (
                 <ProblemMark text={trouble} />
               ) : (
                 SHOW_COUNTS &&
@@ -430,11 +484,19 @@ export function PlaceHeader({
 }
 
 /** Why a worktree is in the Finished section: its PR/branch was merged, or its folder was deleted on disk. */
-function FinishedMark({kind}: {kind: 'merged' | 'deleted'}) {
+function FinishedMark({
+  kind,
+  placeKind,
+}: {
+  kind: 'merged' | 'deleted';
+  placeKind: 'local' | 'worktree' | 'cloud' | 'folder';
+}) {
   if (kind === 'merged') {
+    const MergedIcon = placeKind === 'worktree' ? GitForkIcon : GitMergeIcon;
+
     return (
       <span className="flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-unread">
-        <GitMergeIcon size={11} />
+        <MergedIcon size={11} />
         Merged
       </span>
     );

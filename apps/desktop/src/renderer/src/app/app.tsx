@@ -1938,7 +1938,6 @@ export function App() {
           style={
             {
               '--sidebar-width': `${sidebarWidth.width}px`,
-              '--panel-width': `${panelWidth.width}px`,
             } as CSSProperties
           }
         >
@@ -1956,21 +1955,6 @@ export function App() {
                 : requestsAllowed
                   ? () => setRequestsOpen(open => !open)
                   : undefined
-            }
-            panelTabs={
-              requestsAllowed ? (
-                <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
-              ) : barPosition === 'top' ? (
-                <PanelTabs
-                  tab={panelTab}
-                  onTab={setPanelTab}
-                  badges={panelBadges}
-                  position={barPosition}
-                  onPosition={setBarPosition}
-                />
-              ) : (
-                <PanelTitle tab={panelTab} />
-              )
             }
           >
             <Titlebar
@@ -2614,7 +2598,12 @@ export function App() {
                 </div>
               </div>
               {requestsOpen && requestsAllowed && openBotOf && (
-                <PanelAside size={panelWidth}>
+                <PanelAside
+                  size={panelWidth}
+                  header={
+                    <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />
+                  }
+                >
                   {botPanelTab === 'folders' ? (
                     <FoldersPanel
                       bot={openBotOf}
@@ -2635,6 +2624,19 @@ export function App() {
                 <RightPanel
                   tab={panelTab}
                   size={panelWidth}
+                  header={
+                    barPosition === 'top' ? (
+                      <PanelTabs
+                        tab={panelTab}
+                        onTab={setPanelTab}
+                        badges={panelBadges}
+                        position={barPosition}
+                        onPosition={setBarPosition}
+                      />
+                    ) : (
+                      <PanelTitle tab={panelTab} />
+                    )
+                  }
                   tabs={
                     barPosition === 'side' && (
                       <PanelTabs
