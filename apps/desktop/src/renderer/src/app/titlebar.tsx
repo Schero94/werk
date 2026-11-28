@@ -197,7 +197,7 @@ export function Titlebar({
                 BREADCRUMB_ITEM,
                 BREADCRUMB_LINK,
                 'group/place',
-                place && 'max-w-[320px]',
+                place && 'max-w-[360px] gap-2',
               )}
               onClick={place ? place.onNewThread : onNewThread}
               title={
@@ -206,24 +206,24 @@ export function Titlebar({
                   : project.sources.map(s => sourceDetail(s)).join('\n')
               }
             >
-              <ProjectGlyph icon={project.icon} size={14} />
-              {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
-              <BreadcrumbText className="text-inherit">
-                {project.name}
-              </BreadcrumbText>
+              <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+                <ProjectGlyph icon={project.icon} size={14} />
+                {/* Muted like the inactive tabs beside it, darkening on hover with them. */}
+                <BreadcrumbText className="max-w-[160px] text-inherit">
+                  {project.name}
+                </BreadcrumbText>
+              </span>
               {place && (
-                // Quieter than the name: it says where, not what.
-                <span className="ml-1 inline-flex min-w-0 items-center gap-1 text-muted-soft transition-colors duration-(--duration-fast) group-hover/place:text-muted-ink">
+                // Quieter than the name: a compact mono chip that says where, not what.
+                <span className="inline-flex h-5 max-w-[180px] min-w-0 items-center gap-1 rounded-(--radius-xs) border border-hairline-soft bg-surface-soft/60 px-1.5 font-mono text-[11.5px] font-normal text-muted-soft transition-colors duration-(--duration-fast) group-hover/place:border-hairline group-hover/place:text-muted-ink">
                   {place.kind === 'cloud' ? (
-                    <CloudIcon size={14} />
+                    <CloudIcon size={11.5} />
                   ) : place.kind === 'worktree' ? (
-                    <GitForkIcon size={14} />
+                    <GitForkIcon size={11.5} />
                   ) : (
-                    <GitBranchIcon size={14} />
+                    <GitBranchIcon size={11.5} />
                   )}
-                  <BreadcrumbText className="max-w-[180px] text-inherit">
-                    {place.label}
-                  </BreadcrumbText>
+                  <span className="truncate">{place.label}</span>
                 </span>
               )}
             </button>
