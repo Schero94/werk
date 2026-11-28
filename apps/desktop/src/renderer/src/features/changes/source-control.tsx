@@ -10,7 +10,6 @@ import type {
   UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ArrowUpRightIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -18,10 +17,10 @@ import {
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
+  FolderIcon,
+  GitBranchIcon,
+  GitCommitHorizontalIcon,
+  ListIcon,
   LoaderIcon,
   MessageSquareIcon,
   MinusIcon,
@@ -30,11 +29,24 @@ import {
   SearchIcon,
   SparklesIcon,
   Undo2Icon,
+  XIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
-import {isNullableString, useStoredState} from '@/app/use-stored-state';
+import {
+  isBoolean,
+  isNullableString,
+  useStoredState,
+} from '@/app/use-stored-state';
+import {SpinnerIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {
+  CommandFooter,
+  CommandLabel,
+  CommandNote,
+  CommandSearch,
+  commandPanelClass,
+} from '@/components/ui/command';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -47,16 +59,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {Input} from '@/components/ui/input';
+import {menuItemClass} from '@/components/ui/menu-styles';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {VirtualRows} from '@/components/virtual-rows';
+import {useChecks} from '@/features/checks/use-checks';
 import {BranchPicker, SidebarAction} from '@/features/sidebar';
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
-import {FilePath} from './diff-stat';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
 import type {ReviewComment} from './review';
@@ -64,21 +76,23 @@ import {
   sourceControlAction,
   sourceControlMenuItems,
 } from './source-control-action';
+import {PrGlanceStrip, SourceControlPrTab} from './source-control-pr';
 import {type FileStatus, type LoadedDiff, lineStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 import {useIndex} from './use-index';
-
-/** Every file row is this tall, so the list can draw only the rows in view. */
-const ROW_HEIGHT = 28;
 
 /** A file's status is its icon, so the row needs no letter column. */
 const STATUS: Record<
   FileStatus,
   {icon: typeof FileIcon; label: string; className: string}
 > = {
-  new: {icon: FilePlusIcon, label: 'Added', className: 'text-success-ink'},
+  new: {icon: FilePlusIcon, label: 'Added', className: 'text-diff-insert-ink'},
   modified: {icon: FileIcon, label: 'Modified', className: 'text-muted-soft'},
-  deleted: {icon: FileMinusIcon, label: 'Deleted', className: 'text-error-ink'},
+  deleted: {
+    icon: FileMinusIcon,
+    label: 'Deleted',
+    className: 'text-diff-delete-ink',
+  },
 };
 
 /** The main button's dropdown entries, by what `sourceControlMenuItems` returns. */
@@ -103,11 +117,30 @@ function copyRelativePath(path: string) {
   void navigator.clipboard.writeText(path);
 }
 
+function splitPath(path: string) {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  if (i < 0) return {name: path, dir: ''};
+
+  return {name: path.slice(i + 1), dir: path.slice(0, i)};
+}
+
+function groupByFolder<T extends {path: string}>(items: T[]) {
+  const map = new Map<string, T[]>();
+
+  for (const item of items) {
+    const {dir} = splitPath(item.path);
+    const key = dir || '.';
+    const list = map.get(key) ?? [];
+    list.push(item);
+    map.set(key, list);
+  }
+
+  return Array.from(map.entries());
+}
+
 /**
- * The right panel's Changes tab, as an editor's source control shows it: the thread's branch against the default one
- * (switchable in Local), what's staged in git's index with a box to commit it, the checkout's other uncommitted files
- * (the thread's first), which can be staged or discarded, and the branch's latest commits. The changes bar above the composer still commits
- * the thread's files on its own, through a scratch index.
+ * The right panel's Changes tab (Source Control): branch header with diff bar and primary action,
+ * pinned PR glance strip, and 3-way Changes / Commits / PR underline tabs.
  */
 export function SourceControl({
   at,
@@ -120,10 +153,8 @@ export function SourceControl({
   git,
   cloud,
   worktrees,
-  hasPr,
   onOpenFile,
   onViewAll,
-  onCreatePr,
 }: {
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
@@ -140,23 +171,22 @@ export function SourceControl({
   cloud: boolean;
   /** The project's worktrees, so the branch picker can go to the one that holds a branch. */
   worktrees: {id: string; name: string}[];
-  /** Whether the branch has a pull request open; null until the Checks tab has loaded that. */
-  hasPr: boolean | null;
   /** A file was clicked: open that row's change, staged, unstaged or committed on the branch since `base`, in a tab. */
   onOpenFile: (path: string, stage: ChangeStage, base?: string) => void;
   onViewAll: () => void;
-  /** The main button offered to create a PR: bring the Checks tab to the front. */
-  onCreatePr: () => void;
 }) {
-  const [stagedOpen, setStagedOpen] = useState(true);
-  const [changesOpen, setChangesOpen] = useState(true);
+  const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
+  const [grouped, setGrouped] = useStoredState(
+    'sourceControlGrouped',
+    false,
+    isBoolean,
+  );
+
+  const [showOrigin, setShowOrigin] = useState(false);
   const [message, setMessage] = useState('');
-  const [branchOpen, setBranchOpen] = useState(true);
-  const [commitsOpen, setCommitsOpen] = useState(true);
   const [note, setNote] = useState<string | null>(null);
   const [fetching, setFetching] = useState(false);
   const [writing, setWriting] = useState(false);
-  const [filterOpen, setFilterOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [base, setBase] = useStoredState<string | null>(
     `sourceControlBase:${place?.projectId ?? ''}`,
@@ -169,7 +199,28 @@ export function SourceControl({
   const dirty = useLocalDirty(place, git);
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
-  const pr = useBranchPr(threadId, log?.branch ?? null, git.version);
+  const branchPr = useBranchPr(threadId, log?.branch ?? null, git.version);
+
+  // Reuse the real Checks API for the PR glance strip and PR tab.
+  // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.
+  const checks = useChecks(place ?? null, tab === 'pr' || branchPr !== null);
+  const openPrThreads = useMemo(
+    () =>
+      checks.view?.kind === 'pr'
+        ? checks.view.threads.filter(t => !t.resolved).length
+        : 0,
+    [checks.view],
+  );
+
+  const glancePr =
+    checks.view?.kind === 'pr'
+      ? {
+          number: checks.view.pr.number,
+          title: checks.view.pr.title,
+          state: checks.view.pr.state,
+          isDraft: checks.view.pr.isDraft,
+        }
+      : branchPr;
 
   const writeMessage = async () => {
     if (!threadId) return;
@@ -244,7 +295,6 @@ export function SourceControl({
     ];
   }, [shownUnstaged]);
 
-  // A row opens its part of the change as git has it; the Changes page shows the thread's whole edit instead.
   const open = (path: string) => onOpenFile(path, 'unstaged');
 
   const notesByPath = useMemo(() => {
@@ -254,6 +304,8 @@ export function SourceControl({
     return counts;
   }, [comments]);
 
+  const hasChanges = staged.length > 0 || unstaged.length > 0;
+  const changeCount = staged.length + unstaged.length;
   const canDiscard = git.busy === null;
   const canCommit =
     !cloud && git.busy === null && staged.length > 0 && !!message.trim();
@@ -263,6 +315,13 @@ export function SourceControl({
   };
 
   const hasUpstream = !!log && log.upstream !== null;
+  const effectiveHasPr =
+    checks.view?.kind === 'pr'
+      ? true
+      : checks.view?.kind === 'no-pr'
+        ? false
+        : null;
+
   const mainAction = log
     ? sourceControlAction({
         hasUnstaged: unstaged.length > 0,
@@ -272,7 +331,7 @@ export function SourceControl({
         ahead: log.upstream?.ahead ?? 0,
         behind: log.upstream?.behind ?? 0,
         isDefaultBranch: !!log.branch && log.branch === log.defaultBranch,
-        hasPr,
+        hasPr: effectiveHasPr,
       })
     : null;
 
@@ -300,7 +359,7 @@ export function SourceControl({
         // A failed pull keeps its error; pushing anyway would only replace it with git's rejection.
         return git.pull().then(ok => (ok ? git.push() : undefined));
       case 'create-pr':
-        return onCreatePr();
+        return void setTab('pr');
       default:
         return undefined;
     }
@@ -382,86 +441,76 @@ export function SourceControl({
     );
   };
 
-  /** A changed file's row: one of the thread's, with its line counts, or another in the checkout, with its git status. */
-  const renderRow = (change: FileChange | UnstagedChange) => {
+  const renderUnstagedRow = (
+    change: FileChange | UnstagedChange,
+    showDir: 'below' | 'none' = 'below',
+  ) => {
     const {path} = change;
     const ours = 'hunks' in change;
     const status = ours ? statuses.get(path) : change.status;
     const diff = diffs.get(path);
     const stats = ours ? lineStats(change, diff) : change.lines;
-    // A binary file has no lines to count, like the checkout's other binary rows.
     const binary = diff && !('error' in diff) && diff.binary;
     const notes = notesByPath.get(path) ?? 0;
     const seen = viewed.has(path);
 
     return (
-      <ContextMenu>
+      <ContextMenu key={path}>
         <ContextMenuTrigger
           render={
-            <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover" />
-          }
-        >
-          <button
-            type="button"
-            onClick={() => open(path)}
-            className={cn(
-              'flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left',
-              seen ? 'text-muted-ink' : 'text-body-strong',
-            )}
-          >
-            <StatusIcon status={status} />
-            <FilePath path={path} />
-            {seen && (
-              <CheckIcon
-                size={13}
-                aria-label="Viewed"
-                className="shrink-0 text-success-ink"
-              />
-            )}
-          </button>
-          {notes > 0 && (
-            <span
-              title={`${notes} review comment${notes === 1 ? '' : 's'}`}
-              className="inline-flex shrink-0 items-center gap-0.5 text-[12px] text-muted-ink"
-            >
-              <MessageSquareIcon size={12} />
-              {notes}
-            </span>
-          )}
-          {!cloud && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
-                    aria-label={`Stage ${path}`}
-                    disabled={git.busy !== null}
-                    onClick={() => void git.stage([path])}
-                    className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                  />
+            <div>
+              <FileRow
+                path={path}
+                status={status}
+                lines={stats && !binary ? stats : undefined}
+                showDir={showDir}
+                seen={seen}
+                notes={notes}
+                onSelect={() => open(path)}
+                actions={
+                  <>
+                    {!cloud && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <SidebarAction
+                              aria-label={`Stage ${path}`}
+                              disabled={git.busy !== null}
+                              onClick={e => {
+                                e.stopPropagation();
+                                void git.stage([path]);
+                              }}
+                            />
+                          }
+                        >
+                          <PlusIcon size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>Stage</TooltipContent>
+                      </Tooltip>
+                    )}
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <SidebarAction
+                            aria-label={`Discard changes in ${path}`}
+                            disabled={!canDiscard}
+                            onClick={e => {
+                              e.stopPropagation();
+                              void discard([path]);
+                            }}
+                          />
+                        }
+                      >
+                        <Undo2Icon size={13} />
+                      </TooltipTrigger>
+                      <TooltipContent>Discard changes</TooltipContent>
+                    </Tooltip>
+                  </>
                 }
-              >
-                <PlusIcon size={13} />
-              </TooltipTrigger>
-              <TooltipContent>Stage</TooltipContent>
-            </Tooltip>
-          )}
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarAction
-                  aria-label={`Discard changes in ${path}`}
-                  disabled={!canDiscard}
-                  onClick={() => void discard([path])}
-                  className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                />
-              }
-            >
-              <Undo2Icon size={13} />
-            </TooltipTrigger>
-            <TooltipContent>Discard changes</TooltipContent>
-          </Tooltip>
-          {stats && !binary && <LineStat {...stats} />}
-        </ContextMenuTrigger>
+              />
+            </div>
+          }
+        />
         <ContextMenuContent>
           <FileRowMenu
             path={path}
@@ -478,46 +527,45 @@ export function SourceControl({
     );
   };
 
-  const renderStaged = ({path, status, partial, lines}: StagedChange) => (
-    <ContextMenu>
+  const renderStagedRow = (
+    {path, status, partial, lines}: StagedChange,
+    showDir: 'below' | 'none' = 'below',
+  ) => (
+    <ContextMenu key={path}>
       <ContextMenuTrigger
         render={
-          <div className="group/file flex h-full items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover" />
+          <div>
+            <FileRow
+              path={path}
+              status={status}
+              lines={lines ?? undefined}
+              showDir={showDir}
+              badge={partial ? 'partly' : undefined}
+              badgeTitle="It has changes that aren't staged too"
+              onSelect={() => onOpenFile(path, 'staged')}
+              actions={
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <SidebarAction
+                        aria-label={`Unstage ${path}`}
+                        disabled={git.busy !== null}
+                        onClick={e => {
+                          e.stopPropagation();
+                          void git.unstage([path]);
+                        }}
+                      />
+                    }
+                  >
+                    <MinusIcon size={13} />
+                  </TooltipTrigger>
+                  <TooltipContent>Unstage</TooltipContent>
+                </Tooltip>
+              }
+            />
+          </div>
         }
-      >
-        <button
-          type="button"
-          onClick={() => onOpenFile(path, 'staged')}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-body-strong"
-        >
-          <StatusIcon status={status} />
-          <FilePath path={path} />
-          {partial && (
-            <span
-              title="It has changes that aren't staged too"
-              className="shrink-0 type-caption text-muted-ink"
-            >
-              partly
-            </span>
-          )}
-        </button>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarAction
-                aria-label={`Unstage ${path}`}
-                disabled={git.busy !== null}
-                onClick={() => void git.unstage([path])}
-                className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-              />
-            }
-          >
-            <MinusIcon size={13} />
-          </TooltipTrigger>
-          <TooltipContent>Unstage</TooltipContent>
-        </Tooltip>
-        {lines && <LineStat {...lines} />}
-      </ContextMenuTrigger>
+      />
       <ContextMenuContent>
         <FileRowMenu
           path={path}
@@ -532,119 +580,152 @@ export function SourceControl({
     </ContextMenu>
   );
 
-  const renderBranchFile = ({path, status, lines}: BranchLog['files'][0]) => (
-    <button
-      type="button"
-      onClick={() => onOpenFile(path, 'branch', log?.base ?? undefined)}
-      className="flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 pl-2 text-left text-body-strong transition-colors duration-(--duration-fast) hover:bg-floor-hover"
-    >
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <StatusIcon status={status} />
-        <FilePath path={path} />
-      </span>
-      {lines && <LineStat {...lines} />}
-    </button>
+  const renderBranchFileRow = (
+    {path, status, lines}: BranchLog['files'][0],
+    showDir: 'below' | 'none' = 'below',
+  ) => (
+    <FileRow
+      key={path}
+      path={path}
+      status={status}
+      lines={lines ?? undefined}
+      showDir={showDir}
+      onSelect={() => onOpenFile(path, 'branch', log?.base ?? undefined)}
+    />
   );
+
+  const tabs = [
+    {
+      id: 'changes' as const,
+      label: 'Changes',
+      count:
+        changeCount > 0
+          ? `${changeCount}`
+          : log?.files.length
+            ? `${log.files.length}`
+            : undefined,
+    },
+    {
+      id: 'commits' as const,
+      label: 'Commits',
+      count: log
+        ? log.ahead > 0
+          ? `↑${log.ahead}`
+          : log.commits.length > 0
+            ? `${log.commits.length}`
+            : undefined
+        : undefined,
+    },
+    {
+      id: 'pr' as const,
+      label: 'PR',
+      badge: openPrThreads > 0 ? `${openPrThreads}` : undefined,
+    },
+  ];
+
+  const mainLabel =
+    mainAction?.kind === 'stage-all'
+      ? `Stage all (${unstaged.length})`
+      : mainAction?.kind === 'push' &&
+          log &&
+          log.upstream &&
+          log.upstream.ahead > 0
+        ? `Push ${log.upstream.ahead} ${log.upstream.ahead === 1 ? 'commit' : 'commits'}`
+        : mainAction?.kind === 'sync' && log?.upstream
+          ? `Sync · ↓${log.upstream.behind} ↑${log.upstream.ahead}`
+          : mainAction?.label;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {log && (
-        <div className="shrink-0 px-4 pb-2 text-[11px] text-muted-ink">
-          <div className="flex items-center justify-end gap-1">
-            {place && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <SidebarAction
-                      aria-label="Fetch from remote"
-                      disabled={fetching}
-                      onClick={() => void fetchRemote()}
+      {/* Top header */}
+      <div className="shrink-0 border-b border-hairline-soft px-3.5 pt-3 pb-0">
+        {log && (
+          <>
+            {/* Branch identity */}
+            <div className="flex items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                {local && local.worktreeId === null ? (
+                  <BranchPicker
+                    projectId={local.projectId}
+                    placement={pl}
+                    current={log.branch}
+                    dirty={dirty}
+                    disabled={git.busy !== null}
+                    triggerTitle={log.branch ?? 'Detached HEAD'}
+                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[13px] font-semibold text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
+                    trigger={
+                      <>
+                        <GitBranchIcon
+                          size={13}
+                          className="shrink-0 text-muted-soft"
+                        />
+                        <span className="truncate">
+                          {log.branch ?? 'Detached HEAD'}
+                        </span>
+                        <ChevronDownIcon
+                          size={12}
+                          className="shrink-0 text-muted-soft"
+                        />
+                      </>
+                    }
+                    onSwitch={(branch, create) =>
+                      void switchBranch(branch, create)
+                    }
+                    onAgent={text => void askAgent(text)}
+                    onWorktree={branch =>
+                      void host.createWorktree(local.projectId, {
+                        existing: branch,
+                        placement: pl,
+                      })
+                    }
+                    onGoTo={goTo}
+                    onNewWorktree={() =>
+                      void host.createWorktree(local.projectId, {placement: pl})
+                    }
+                  />
+                ) : (
+                  <span
+                    className="flex min-w-0 items-center gap-1.5 px-1 py-0.5 font-mono text-[13px] font-semibold text-ink"
+                    title={log.branch ?? 'Detached HEAD'}
+                  >
+                    <GitBranchIcon
+                      size={13}
+                      className="shrink-0 text-muted-soft"
                     />
-                  }
-                >
-                  <CloudDownloadIcon
-                    size={13}
-                    className={cn(fetching && 'animate-pulse')}
-                  />
-                </TooltipTrigger>
-                <TooltipContent>Fetch from remote</TooltipContent>
-              </Tooltip>
-            )}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
-                    aria-label="Filter files"
-                    onClick={() => {
-                      setFilterOpen(o => !o);
-                      setFilter('');
-                    }}
-                  />
-                }
-              >
-                <SearchIcon size={13} />
-              </TooltipTrigger>
-              <TooltipContent>Filter files</TooltipContent>
-            </Tooltip>
-          </div>
-          <div className="mt-1 flex min-w-0 items-center gap-2 font-mono">
-            <span className="flex min-w-0 flex-1 items-center">
-              {local && local.worktreeId === null ? (
-                <BranchPicker
-                  projectId={local.projectId}
-                  placement={pl}
-                  current={log.branch}
-                  dirty={dirty}
-                  disabled={git.busy !== null}
-                  onSwitch={(branch, create) =>
-                    void switchBranch(branch, create)
-                  }
-                  onAgent={text => void askAgent(text)}
-                  onWorktree={branch =>
-                    void host.createWorktree(local.projectId, {
-                      existing: branch,
-                      placement: pl,
-                    })
-                  }
-                  onGoTo={goTo}
-                  onNewWorktree={() =>
-                    void host.createWorktree(local.projectId, {placement: pl})
-                  }
-                />
-              ) : (
-                <span
-                  className="truncate font-medium text-body-strong"
-                  title={log.branch ?? 'Detached HEAD'}
-                >
-                  {log.branch ?? 'Detached HEAD'}
-                </span>
-              )}
-            </span>
-            {log.lines &&
-              (log.lines.additions > 0 || log.lines.deletions > 0) && (
-                <span
-                  className="flex shrink-0 gap-1 tabular-nums"
-                  title={`Lines changed since the branch left ${log.base}, uncommitted ones included`}
-                >
-                  {log.lines.additions > 0 && (
-                    <span className="text-diff-insert-ink">
-                      +{log.lines.additions.toLocaleString()}
+                    <span className="truncate">
+                      {log.branch ?? 'Detached HEAD'}
                     </span>
-                  )}
-                  {log.lines.deletions > 0 && (
-                    <span className="text-diff-delete-ink">
-                      −{log.lines.deletions.toLocaleString()}
-                    </span>
-                  )}
-                </span>
+                  </span>
+                )}
+              </div>
+
+              {place && (
+                <div className="flex shrink-0 items-center">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <SidebarAction
+                          aria-label="Fetch from remote"
+                          disabled={fetching}
+                          onClick={() => void fetchRemote()}
+                        />
+                      }
+                    >
+                      <CloudDownloadIcon
+                        size={13}
+                        className={cn(fetching && 'animate-pulse')}
+                      />
+                    </TooltipTrigger>
+                    <TooltipContent>Fetch from remote</TooltipContent>
+                  </Tooltip>
+                </div>
               )}
-          </div>
-          {log.base && log.base !== log.branch && (
-            <div className="flex min-w-0 items-center gap-1.5 font-mono">
-              <span aria-hidden className="shrink-0 text-muted-soft">
-                →
-              </span>
-              <span className="flex min-w-0 flex-1">
+            </div>
+
+            {/* Base branch on its own quiet line */}
+            {log.base && log.base !== log.branch && (
+              <div className="mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-soft">
+                <span className="shrink-0">from</span>
                 {place ? (
                   <CompareBase
                     projectId={place.projectId}
@@ -654,56 +735,79 @@ export function SourceControl({
                     onChange={setBase}
                   />
                 ) : (
-                  <span className="truncate text-body-strong">{log.base}</span>
+                  <span className="truncate font-mono" title={log.base}>
+                    {log.base}
+                  </span>
                 )}
-              </span>
-              {log.ahead > 0 && (
-                <span
-                  className="shrink-0 tabular-nums text-muted-soft"
-                  title={`${log.ahead} ${log.ahead === 1 ? 'commit' : 'commits'} ahead of ${log.base}`}
+              </div>
+            )}
+
+            {/* Quiet status line: diff stat + 5-block bar + ahead/behind */}
+            {((log.lines &&
+              (log.lines.additions > 0 || log.lines.deletions > 0)) ||
+              log.ahead > 0 ||
+              log.behind > 0) && (
+              <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted-soft">
+                <div
+                  className="flex items-center gap-2"
+                  title={
+                    log.base
+                      ? `Lines changed since the branch left ${log.base}, uncommitted ones included`
+                      : undefined
+                  }
                 >
-                  ↑{log.ahead}
-                </span>
-              )}
-              {log.behind > 0 && (
-                <span
-                  className="shrink-0 tabular-nums text-muted-soft"
-                  title={`${log.behind} ${log.behind === 1 ? 'commit' : 'commits'} behind ${log.base}`}
-                >
-                  ↓{log.behind}
-                </span>
-              )}
-            </div>
-          )}
-          {pr && <PrLink pr={pr} />}
-        </div>
-      )}
-      {filterOpen && (
-        <div className="shrink-0 px-4 pb-2">
-          <Input
-            aria-label="Filter files by name"
-            autoFocus
-            value={filter}
-            onChange={e => setFilter(e.target.value)}
-            placeholder="Filter files"
-            className="h-7 type-small"
-          />
-        </div>
-      )}
-      {(git.error ?? note) && (
-        <p
-          aria-live="polite"
-          className="shrink-0 px-4 pb-2 type-caption text-muted-ink"
-        >
-          {git.error ?? note}
-        </p>
-      )}
-      {!cloud && (
-        <div className="shrink-0 px-4 pb-2">
-          <div className="relative">
+                  {log.lines &&
+                    (log.lines.additions > 0 || log.lines.deletions > 0) && (
+                      <>
+                        <LineStat
+                          additions={log.lines.additions}
+                          deletions={log.lines.deletions}
+                          className="text-[11px]"
+                        />
+                        <DiffBar
+                          additions={log.lines.additions}
+                          deletions={log.lines.deletions}
+                        />
+                      </>
+                    )}
+                </div>
+                <div className="flex items-center gap-2 font-mono tabular-nums">
+                  {log.ahead > 0 && (
+                    <span
+                      className="text-ink"
+                      title={`${log.ahead} ${log.ahead === 1 ? 'commit' : 'commits'} ahead of ${log.base}`}
+                    >
+                      ↑{log.ahead}
+                    </span>
+                  )}
+                  {log.behind > 0 && (
+                    <span
+                      title={`${log.behind} ${log.behind === 1 ? 'commit' : 'commits'} behind ${log.base}`}
+                    >
+                      ↓{log.behind}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {(git.error ?? note) && (
+          <p
+            aria-live="polite"
+            className="mt-2 px-1 type-caption text-muted-ink"
+          >
+            {git.error ?? note}
+          </p>
+        )}
+
+        {/* Commit composer (only when working tree has edits) */}
+        {!cloud && hasChanges && (
+          <div className="relative mt-2.5">
             <Textarea
               aria-label="Commit message"
-              placeholder="Message"
+              placeholder="Write a commit message…"
               rows={2}
               value={message}
               onChange={e => setMessage(e.target.value)}
@@ -713,7 +817,7 @@ export function SourceControl({
                   if (canCommit) void commit();
                 }
               }}
-              className="min-h-0 resize-none py-1.5 pr-7 pl-2 type-small"
+              className="min-h-0 resize-none py-1.5 pr-8 pl-2.5 text-[13px]"
             />
             <Tooltip>
               <TooltipTrigger
@@ -722,7 +826,7 @@ export function SourceControl({
                     aria-label="Write commit message"
                     disabled={!threadId || staged.length === 0 || writing}
                     onClick={() => void writeMessage()}
-                    className="absolute top-1 right-1"
+                    className="absolute top-1.5 right-1.5"
                   />
                 }
               >
@@ -735,210 +839,564 @@ export function SourceControl({
               <TooltipContent>Write commit message</TooltipContent>
             </Tooltip>
           </div>
-          {mainAction && (
-            <div className="mt-1.5 flex">
-              <Button
-                size="sm"
-                className={cn(
-                  'flex-1',
-                  menuItems.length > 0 && 'rounded-r-none',
-                )}
-                disabled={mainAction.disabled || git.busy !== null}
-                title={
-                  mainAction.kind === 'commit' && staged.length === 0
-                    ? 'Stage files to commit them'
-                    : mainAction.label
-                }
-                onClick={() => void runMainAction()}
-              >
-                {mainAction.label}
-              </Button>
-              {menuItems.length > 0 && (
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <DropdownMenuTrigger
+        )}
+
+        {/* Primary action */}
+        {!cloud && mainAction && (
+          <div className="mt-2.5 flex">
+            <Button
+              size="sm"
+              className={cn(
+                'h-8 flex-1 text-[12px] font-medium',
+                menuItems.length > 0 && 'rounded-r-none',
+              )}
+              disabled={mainAction.disabled || git.busy !== null}
+              title={
+                mainAction.kind === 'commit' && staged.length === 0
+                  ? 'Stage files to commit them'
+                  : mainAction.label
+              }
+              onClick={() => void runMainAction()}
+            >
+              {mainLabel}
+            </Button>
+            {menuItems.length > 0 && (
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            size="sm"
+                            aria-label="More actions"
+                            disabled={git.busy !== null}
+                            className="h-8 w-7 rounded-l-none border-l border-canvas/20 px-0"
+                          />
+                        }
+                      />
+                    }
+                  >
+                    <ChevronDownIcon size={13} />
+                  </TooltipTrigger>
+                  <TooltipContent>More actions</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="end">
+                  {menuItems.map(item => (
+                    <DropdownMenuItem
+                      key={item}
+                      onClick={() => void runMenuItem(item)}
+                    >
+                      {MENU_LABEL[item]}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
+
+        {/* Pinned PR glance strip */}
+        {glancePr && (
+          <PrGlanceStrip
+            pr={glancePr}
+            view={checks.view}
+            active={tab === 'pr'}
+            onClick={() => setTab('pr')}
+          />
+        )}
+
+        {/* 3-way underline tabs */}
+        <div className="mt-2 flex items-center gap-5" role="tablist">
+          {tabs.map(t => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={cn(
+                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
+                tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
+              )}
+            >
+              <span>{t.label}</span>
+              {t.count && (
+                <span className="font-mono text-[11px] tabular-nums opacity-70">
+                  {t.count}
+                </span>
+              )}
+              {t.badge && (
+                <span className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-ink tabular-nums">
+                  {t.badge}
+                </span>
+              )}
+              {tab === t.id && (
+                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-ink" />
+              )}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Single scrollable tab body */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {tab === 'changes' && (
+          <>
+            <InlineFilterBar
+              value={filter}
+              onChange={setFilter}
+              placeholder="Filter files…"
+              right={
+                <button
+                  type="button"
+                  onClick={() => setGrouped(g => !g)}
+                  title={grouped ? 'Show flat list' : 'Group by folder'}
+                  className={cn(
+                    'flex h-7 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-2 text-[11px] transition-colors',
+                    grouped
+                      ? 'bg-selected/15 text-ink'
+                      : 'bg-surface text-muted-soft hover:bg-floor-hover hover:text-ink',
+                  )}
+                >
+                  {grouped ? <FolderIcon size={12} /> : <ListIcon size={12} />}
+                  <span>{grouped ? 'Tree' : 'Flat'}</span>
+                </button>
+              }
+            />
+            <div className="divide-y divide-hairline-soft">
+              {shownStaged.length > 0 && (
+                <section className="px-2.5 py-2.5">
+                  <SectionHeading
+                    title="Staged"
+                    count={shownStaged.length}
+                    right={
+                      <Tooltip>
+                        <TooltipTrigger
                           render={
-                            <Button
-                              size="sm"
-                              aria-label="More actions"
+                            <SidebarAction
+                              aria-label="Unstage all"
                               disabled={git.busy !== null}
-                              className="w-6 rounded-l-none border-l border-canvas/20 px-0"
+                              onClick={() =>
+                                void git.unstage(staged.map(s => s.path))
+                              }
                             />
                           }
-                        />
-                      }
-                    >
-                      <ChevronDownIcon size={13} />
-                    </TooltipTrigger>
-                    <TooltipContent>More actions</TooltipContent>
-                  </Tooltip>
-                  <DropdownMenuContent align="end">
-                    {menuItems.map(item => (
-                      <DropdownMenuItem
-                        key={item}
-                        onClick={() => void runMenuItem(item)}
-                      >
-                        {MENU_LABEL[item]}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {staged.length > 0 && (
-        <>
-          <Section
-            title="Staged Changes"
-            count={shownStaged.length}
-            open={stagedOpen}
-            onToggle={() => setStagedOpen(o => !o)}
-          >
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
-                    aria-label="Unstage all"
-                    disabled={git.busy !== null}
-                    onClick={() => void git.unstage(staged.map(s => s.path))}
+                        >
+                          <MinusIcon size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>Unstage all</TooltipContent>
+                      </Tooltip>
+                    }
                   />
-                }
-              >
-                <MinusIcon size={13} />
-              </TooltipTrigger>
-              <TooltipContent>Unstage all</TooltipContent>
-            </Tooltip>
-          </Section>
-          {stagedOpen && (
-            <div className="max-h-[30%] min-h-0 shrink-0 overflow-y-auto px-2">
-              <VirtualRows
-                rows={shownStaged}
-                rowHeight={ROW_HEIGHT}
-                rowKey={s => s.path}
-                renderRow={renderStaged}
-              />
+                  {grouped ? (
+                    <FolderGroupedList
+                      items={shownStaged}
+                      renderItem={item => renderStagedRow(item, 'none')}
+                    />
+                  ) : (
+                    <div className="space-y-0.5">
+                      {shownStaged.map(s => renderStagedRow(s))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {files.length > 0 && (
+                <section className="px-2.5 py-2.5">
+                  <SectionHeading
+                    title="Working tree"
+                    count={shownUnstaged.length}
+                    right={
+                      <div className="flex items-center gap-0.5">
+                        {!cloud && unstaged.length > 0 && (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <SidebarAction
+                                  aria-label="Stage all changes"
+                                  disabled={git.busy !== null}
+                                  onClick={() =>
+                                    void git.stage(unstaged.map(c => c.path))
+                                  }
+                                />
+                              }
+                            >
+                              <PlusIcon size={13} />
+                            </TooltipTrigger>
+                            <TooltipContent>Stage all changes</TooltipContent>
+                          </Tooltip>
+                        )}
+                        {canDiscard && unstaged.length > 0 && (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <SidebarAction
+                                  aria-label="Discard all changes"
+                                  onClick={() =>
+                                    void discard(unstaged.map(c => c.path))
+                                  }
+                                />
+                              }
+                            >
+                              <Undo2Icon size={13} />
+                            </TooltipTrigger>
+                            <TooltipContent>Discard all changes</TooltipContent>
+                          </Tooltip>
+                        )}
+                        {threadId && (
+                          <button
+                            type="button"
+                            onClick={onViewAll}
+                            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                          >
+                            View all
+                          </button>
+                        )}
+                      </div>
+                    }
+                  />
+                  {grouped ? (
+                    <FolderGroupedList
+                      items={files}
+                      renderItem={item => renderUnstagedRow(item, 'none')}
+                    />
+                  ) : (
+                    <div className="space-y-0.5">
+                      {files.map(c => renderUnstagedRow(c))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {branchFiles.length > 0 && (
+                <section className="px-2.5 py-2.5">
+                  <SectionHeading
+                    title="Changed on branch"
+                    count={branchFiles.length}
+                    countTitle={
+                      query
+                        ? undefined
+                        : `${branchFiles.length} ${branchFiles.length === 1 ? 'file' : 'files'} changed vs ${log?.base}`
+                    }
+                    right={
+                      !files.length && threadId && staged.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={onViewAll}
+                          className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                        >
+                          View all
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                  {grouped ? (
+                    <FolderGroupedList
+                      items={branchFiles}
+                      renderItem={item => renderBranchFileRow(item, 'none')}
+                    />
+                  ) : (
+                    <div className="space-y-0.5">
+                      {branchFiles.map(f => renderBranchFileRow(f))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {shownStaged.length === 0 &&
+                files.length === 0 &&
+                branchFiles.length === 0 && (
+                  <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
+                    {query
+                      ? `No files matching "${filter.trim()}".`
+                      : 'No changes yet.'}
+                  </p>
+                )}
             </div>
+          </>
+        )}
+
+        {tab === 'commits' && (
+          <>
+            <InlineFilterBar
+              value={filter}
+              onChange={setFilter}
+              placeholder="Search commits or hash…"
+            />
+            {log ? (
+              <CommitTimeline
+                log={log}
+                query={query}
+                showOrigin={showOrigin}
+                onToggleOrigin={() => setShowOrigin(o => !o)}
+                onRefresh={log.reload}
+              />
+            ) : (
+              <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
+                No commits yet.
+              </p>
+            )}
+          </>
+        )}
+
+        {tab === 'pr' && (
+          <SourceControlPrTab
+            place={place}
+            checks={checks}
+            branchPr={branchPr}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DiffBar({
+  additions,
+  deletions,
+}: {
+  additions: number;
+  deletions: number;
+}) {
+  const total = additions + deletions;
+  if (total === 0) return null;
+  const blocks = 5;
+  const addBlocks = Math.max(
+    additions > 0 ? 1 : 0,
+    Math.round((additions / total) * blocks),
+  );
+
+  const delBlocks = Math.min(
+    blocks - addBlocks,
+    deletions > 0 ? Math.max(1, blocks - addBlocks) : 0,
+  );
+
+  return (
+    <span className="inline-flex items-center gap-[2px]" aria-hidden>
+      {Array.from({length: blocks}).map((_, i) => (
+        <span
+          key={i}
+          className={cn(
+            'size-[5px] rounded-[1px]',
+            i < addBlocks
+              ? 'bg-diff-insert-ink'
+              : i < addBlocks + delBlocks
+                ? 'bg-diff-delete-ink'
+                : 'bg-hairline',
           )}
-        </>
-      )}
-      <Section
-        title="Changes"
-        count={shownUnstaged.length}
-        open={changesOpen}
-        onToggle={() => setChangesOpen(o => !o)}
-      >
-        {!cloud && unstaged.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarAction
-                  aria-label="Stage all changes"
-                  disabled={git.busy !== null}
-                  onClick={() => void git.stage(unstaged.map(c => c.path))}
-                />
-              }
-            >
-              <PlusIcon size={13} />
-            </TooltipTrigger>
-            <TooltipContent>Stage all changes</TooltipContent>
-          </Tooltip>
-        )}
-        {canDiscard && unstaged.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarAction
-                  aria-label="Discard all changes"
-                  onClick={() => void discard(unstaged.map(c => c.path))}
-                />
-              }
-            >
-              <Undo2Icon size={13} />
-            </TooltipTrigger>
-            <TooltipContent>Discard all changes</TooltipContent>
-          </Tooltip>
-        )}
-        {/* The page loads its diffs through the thread, so a checkout with no thread yet has none. */}
-        {threadId && (unstaged.length > 0 || staged.length > 0) && (
+        />
+      ))}
+    </span>
+  );
+}
+
+function InlineFilterBar({
+  value,
+  onChange,
+  placeholder,
+  right,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  right?: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 px-3 py-2">
+      <div className="relative flex-1">
+        <SearchIcon
+          size={12}
+          className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
+        />
+        <input
+          type="text"
+          aria-label={placeholder}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+          placeholder={placeholder}
+          className="h-7 w-full rounded-(--radius-sm) bg-surface pr-7 pl-7 text-[12px] text-ink placeholder:text-muted-soft focus:ring-1 focus:ring-hairline focus:outline-none"
+        />
+        {value && (
           <button
             type="button"
-            onClick={onViewAll}
-            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-hairline-soft hover:text-ink"
+            aria-label="Clear filter"
+            onClick={() => onChange('')}
+            className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-soft hover:text-ink"
           >
-            View all
+            <XIcon size={12} />
           </button>
         )}
-      </Section>
-      {changesOpen && (
-        <div className="min-h-[20%] flex-1 overflow-y-auto px-2">
-          {unstaged.length > 0 ? (
-            <VirtualRows
-              rows={files}
-              rowHeight={ROW_HEIGHT}
-              rowKey={c => c.path}
-              renderRow={renderRow}
-            />
-          ) : (
-            <p className="px-2 py-1 type-small text-muted-ink">
-              {staged.length > 0 ? 'Everything is staged.' : 'No changes yet.'}
-            </p>
-          )}
-        </div>
+      </div>
+      {right}
+    </div>
+  );
+}
+
+function SectionHeading({
+  title,
+  count,
+  countTitle,
+  right,
+  collapsible,
+  open,
+  onToggle,
+}: {
+  title: string;
+  count?: number | string;
+  countTitle?: string;
+  right?: ReactNode;
+  collapsible?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  const inner = (
+    <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+      {collapsible && (
+        <ChevronRightIcon
+          size={12}
+          className={cn('transition-transform', open && 'rotate-90')}
+        />
       )}
-      {branchFiles.length > 0 && (
-        <>
-          <Section
-            title="Committed on Branch"
-            count={branchFiles.length}
-            countTitle={
-              query
-                ? undefined
-                : `${branchFiles.length} ${branchFiles.length === 1 ? 'file' : 'files'} changed vs ${log?.base}`
-            }
-            open={branchOpen}
-            onToggle={() => setBranchOpen(o => !o)}
-          />
-          {branchOpen && (
-            <div className="max-h-[30%] min-h-0 shrink overflow-y-auto px-2">
-              <VirtualRows
-                rows={branchFiles}
-                rowHeight={ROW_HEIGHT}
-                rowKey={f => f.path}
-                renderRow={renderBranchFile}
+      <span>{title}</span>
+      {count !== undefined && (
+        <span
+          title={countTitle}
+          className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-muted-soft tabular-nums"
+        >
+          {count}
+        </span>
+      )}
+    </span>
+  );
+
+  return (
+    <div className="mb-1.5 flex items-center justify-between px-1.5">
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="flex cursor-pointer items-center hover:text-ink"
+        >
+          {inner}
+        </button>
+      ) : (
+        inner
+      )}
+      {right}
+    </div>
+  );
+}
+
+function FileRow({
+  path,
+  status,
+  lines,
+  showDir = 'below',
+  seen,
+  notes = 0,
+  badge,
+  badgeTitle,
+  onSelect,
+  actions,
+}: {
+  path: string;
+  status: FileStatus | undefined;
+  lines?: LineCount;
+  showDir?: 'below' | 'none';
+  seen?: boolean;
+  notes?: number;
+  badge?: string;
+  badgeTitle?: string;
+  onSelect: () => void;
+  actions?: ReactNode;
+}) {
+  const {name, dir} = splitPath(path);
+
+  return (
+    <div
+      title={path}
+      className="group/file flex items-center gap-2 rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover"
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+      >
+        <StatusIcon status={status} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span
+              className={cn(
+                'truncate text-[13px] font-medium',
+                seen ? 'text-muted-ink' : 'text-ink',
+              )}
+            >
+              {name}
+            </span>
+            {seen && (
+              <CheckIcon
+                size={13}
+                aria-label="Viewed"
+                className="shrink-0 text-success-ink"
               />
+            )}
+            {badge && (
+              <span
+                title={badgeTitle}
+                className="shrink-0 type-caption text-muted-ink"
+              >
+                {badge}
+              </span>
+            )}
+          </div>
+          {showDir === 'below' && dir && (
+            <div className="truncate text-[11px] leading-tight text-muted-soft">
+              {dir}
             </div>
           )}
-        </>
+        </div>
+      </button>
+      {notes > 0 && (
+        <span
+          title={`${notes} review comment${notes === 1 ? '' : 's'}`}
+          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-muted-ink"
+        >
+          <MessageSquareIcon size={11} />
+          {notes}
+        </span>
       )}
-      {log && (
-        <>
-          <Section
-            title="Commits"
-            count={log.commits.length}
-            open={commitsOpen}
-            onToggle={() => setCommitsOpen(o => !o)}
-          >
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
-                    aria-label="Refresh commits"
-                    onClick={log.reload}
-                  />
-                }
-              >
-                <RotateCwIcon size={13} />
-              </TooltipTrigger>
-              <TooltipContent>Refresh commits</TooltipContent>
-            </Tooltip>
-          </Section>
-          {commitsOpen && <Commits log={log} />}
-        </>
+      {actions && (
+        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100">
+          {actions}
+        </div>
       )}
+      {lines && <LineStat {...lines} className="text-[11px]" />}
+    </div>
+  );
+}
+
+function FolderGroupedList<T extends {path: string}>({
+  items,
+  renderItem,
+}: {
+  items: T[];
+  renderItem: (item: T) => ReactNode;
+}) {
+  const groups = useMemo(() => groupByFolder(items), [items]);
+
+  return (
+    <div className="space-y-2.5">
+      {groups.map(([dir, groupItems]) => (
+        <div key={dir}>
+          <div className="mb-0.5 flex items-center gap-1.5 px-2 text-[11px] text-muted-soft">
+            <FolderIcon size={11} className="shrink-0 opacity-70" />
+            <span className="truncate font-mono">{dir}</span>
+          </div>
+          <div className="space-y-0.5 pl-2">{groupItems.map(renderItem)}</div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -1000,7 +1458,7 @@ function FileRowMenu({
   );
 }
 
-/** A collapsible heading with a count, and its actions on the right. */
+/** A collapsible heading with a count, and its actions on the right. Shared with PortsPanel. */
 export function Section({
   title,
   count,
@@ -1039,54 +1497,13 @@ export function Section({
   );
 }
 
-const PR_STATE: Record<
-  BranchPr['state'],
-  {icon: typeof GitPullRequestIcon; label?: string}
-> = {
-  open: {icon: GitPullRequestIcon},
-  draft: {icon: GitPullRequestDraftIcon, label: 'Draft'},
-  merged: {icon: GitMergeIcon, label: 'Merged'},
-  closed: {icon: GitPullRequestClosedIcon, label: 'Closed'},
-};
-
-/** The branch's pull request as a small card that opens it on GitHub, with its number and state under the title. */
-function PrLink({pr}: {pr: BranchPr}) {
-  const {icon: Icon, label} = PR_STATE[pr.state];
-
-  return (
-    <a
-      href={pr.url}
-      target="_blank"
-      rel="noreferrer"
-      title={`${pr.title}\n${pr.url}`}
-      className="group/pr mt-3 flex items-center gap-2.5 rounded-(--radius-sm) border border-hairline-soft px-2.5 py-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover"
-    >
-      <Icon size={15} className="shrink-0 text-muted-ink" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate type-small text-body-strong">
-          {pr.title}
-        </span>
-        <span className="block truncate type-caption text-muted-soft tabular-nums">
-          #{pr.number}
-          {label && ` · ${label}`}
-        </span>
-      </span>
-      <ArrowUpRightIcon
-        size={14}
-        aria-hidden
-        className="mt-0.5 shrink-0 text-muted-soft opacity-0 transition-opacity group-hover/pr:opacity-100"
-      />
-    </a>
-  );
-}
-
 function StatusIcon({status}: {status: FileStatus | undefined}) {
   const {icon: Icon, label, className} = STATUS[status ?? 'modified'];
 
   return (
     <Icon
       size={14}
-      strokeWidth={1.5}
+      strokeWidth={1.6}
       aria-label={status ? label : undefined}
       className={cn('shrink-0', className)}
     />
@@ -1104,80 +1521,180 @@ function age(time: number): string {
 }
 
 /**
- * The branch's latest commits, newest first, split where the base points: the ones not pushed yet above, the ones
- * already on the base below in quieter text.
+ * The branch's commits in a vertical timeline: unpushed commits above with HEAD badge,
+ * older commits already on the base collapsed below by default.
  */
-function Commits({log}: {log: BranchLog}) {
-  if (log.commits.length === 0)
+function CommitTimeline({
+  log,
+  query,
+  showOrigin,
+  onToggleOrigin,
+  onRefresh,
+}: {
+  log: BranchLog;
+  query: string;
+  showOrigin: boolean;
+  onToggleOrigin: () => void;
+  onRefresh: () => void;
+}) {
+  const shownCommits = useMemo(
+    () =>
+      query
+        ? log.commits.filter(
+            c =>
+              c.subject.toLowerCase().includes(query) ||
+              c.hash.toLowerCase().includes(query) ||
+              c.author.toLowerCase().includes(query),
+          )
+        : log.commits,
+    [log.commits, query],
+  );
+
+  if (shownCommits.length === 0) {
     return (
-      <p className="shrink-0 px-4 py-1 type-small text-muted-ink">
-        No commits yet.
+      <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
+        {query ? `No commits matching "${query}".` : 'No commits yet.'}
       </p>
     );
+  }
 
   const {base} = log;
   const tracked = base !== null && base !== log.branch;
   let split = 0;
 
   if (tracked) {
-    const atBase = log.commits.findIndex(c => c.refs.includes(base));
-    // The base can sit past the commits loaded, or off the branch when it has moved on; then the ahead count says.
-    split = atBase >= 0 ? atBase : Math.min(log.ahead, log.commits.length);
+    const atBase = shownCommits.findIndex(c => c.refs.includes(base));
+    split =
+      atBase >= 0
+        ? atBase
+        : query
+          ? shownCommits.length
+          : Math.min(log.ahead, shownCommits.length);
   }
 
-  const pushed = log.commits.slice(split);
+  const unpushed = shownCommits.slice(0, split);
+  const onBase = shownCommits.slice(split);
 
   return (
-    <div className="max-h-[45%] min-h-0 shrink overflow-y-auto px-2 pb-3">
-      {split > 0 && (
-        <>
-          <CommitGroup label={`Not pushed · ${split}`} />
-          <ol>
-            {log.commits.slice(0, split).map(c => (
-              <CommitRow key={c.hash} commit={c} />
+    <div className="divide-y divide-hairline-soft">
+      {unpushed.length > 0 && (
+        <section className="px-3 py-3">
+          <SectionHeading
+            title="Not pushed"
+            count={unpushed.length}
+            right={
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <SidebarAction
+                      aria-label="Refresh commits"
+                      onClick={onRefresh}
+                    />
+                  }
+                >
+                  <RotateCwIcon size={12} />
+                </TooltipTrigger>
+                <TooltipContent>Refresh commits</TooltipContent>
+              </Tooltip>
+            }
+          />
+          <ol className="relative ml-2.5 border-l border-hairline pl-3.5">
+            {unpushed.map((c, idx) => (
+              <TimelineCommitRow key={c.hash} commit={c} isHead={idx === 0} />
             ))}
           </ol>
-        </>
+        </section>
       )}
-      {pushed.length > 0 && (
-        <>
-          {tracked && <CommitGroup label={`On ${log.base}`} />}
-          <ol>
-            {pushed.map(c => (
-              <CommitRow key={c.hash} commit={c} pushed={tracked} />
-            ))}
-          </ol>
-        </>
+
+      {onBase.length > 0 && (
+        <section className="px-3 py-3">
+          <SectionHeading
+            title={tracked ? `Already on ${base}` : 'Commits'}
+            count={onBase.length}
+            collapsible={tracked}
+            open={tracked ? showOrigin || !!query : true}
+            onToggle={onToggleOrigin}
+            right={
+              unpushed.length === 0 ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <SidebarAction
+                        aria-label="Refresh commits"
+                        onClick={onRefresh}
+                      />
+                    }
+                  >
+                    <RotateCwIcon size={12} />
+                  </TooltipTrigger>
+                  <TooltipContent>Refresh commits</TooltipContent>
+                </Tooltip>
+              ) : undefined
+            }
+          />
+          {(!tracked || showOrigin || !!query) && (
+            <ol className="mt-1.5 space-y-0.5">
+              {onBase.map(c => (
+                <li
+                  key={c.hash}
+                  title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
+                  className="flex items-center gap-2 rounded-(--radius-sm) px-2 py-1.5 text-[12px] hover:bg-floor-hover"
+                >
+                  <GitCommitHorizontalIcon
+                    size={13}
+                    className="shrink-0 text-muted-soft opacity-60"
+                  />
+                  <span className="min-w-0 flex-1 truncate text-muted-soft">
+                    {c.subject}
+                  </span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-soft tabular-nums">
+                    {age(c.time)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       )}
     </div>
   );
 }
 
-function CommitGroup({label}: {label: string}) {
-  return (
-    <p className="truncate px-2 pt-1 pb-1 text-[12px] text-muted-soft not-first:pt-4">
-      {label}
-    </p>
-  );
-}
-
-function CommitRow({commit: c, pushed}: {commit: LogCommit; pushed?: boolean}) {
+function TimelineCommitRow({
+  commit: c,
+  isHead,
+}: {
+  commit: LogCommit;
+  isHead: boolean;
+}) {
   return (
     <li
       title={`${c.subject}\n${c.author}, ${new Date(c.time * 1000).toLocaleString()}\n${c.hash.slice(0, 7)}`}
-      className="flex h-7 items-center gap-3 rounded-(--radius-sm) px-2 text-[13px] hover:bg-floor-hover"
+      className="relative pb-3 last:pb-0"
     >
       <span
         className={cn(
-          'min-w-0 flex-1 truncate',
-          pushed ? 'text-muted-soft' : 'text-body-strong',
+          'absolute top-1.5 -left-[18.5px] size-2 rounded-full ring-2 ring-canvas',
+          isHead ? 'bg-ink' : 'bg-muted-soft',
         )}
-      >
-        {c.subject}
-      </span>
-      <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
-        {age(c.time)}
-      </span>
+      />
+      <div className="-mx-2 rounded-(--radius-sm) px-2 py-1 transition-colors hover:bg-floor-hover">
+        <p className="text-[13px] leading-snug font-medium text-ink">
+          {c.subject}
+        </p>
+        <div className="mt-1 flex items-center gap-1.5 font-mono text-[11px] text-muted-soft tabular-nums">
+          <span>{c.hash.slice(0, 7)}</span>
+          <span>·</span>
+          <span className="truncate font-sans">{c.author}</span>
+          <span>·</span>
+          <span>{age(c.time)}</span>
+          {isHead && (
+            <span className="ml-auto rounded-full bg-surface px-1.5 py-[1px] font-sans text-[10px] text-ink">
+              HEAD
+            </span>
+          )}
+        </div>
+      </div>
     </li>
   );
 }
@@ -1201,7 +1718,7 @@ export function LineStat({
   );
 }
 
-/** The base the branch is compared against: a picker over the project's remote branches, remembered per project. */
+/** The base the branch is compared against: a command-menu popover over the project's remote branches, remembered per project. */
 function CompareBase({
   projectId,
   placement,
@@ -1215,50 +1732,178 @@ function CompareBase({
   value: string | null;
   onChange: (base: string | null) => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [branches, setBranches] = useState<BranchChoice[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
-  const load = () => {
-    host
-      .listBranches(projectId, '', placement)
-      .then(list => setBranches(list.filter(b => b.kind === 'remote')))
-      .catch(() => setBranches([]));
+  const defaultName = log.defaultBranch ?? 'Default branch';
+  const q = query.trim();
+  const needle = q.toLowerCase();
+
+  interface BaseItem {
+    key: string;
+    label: string;
+    value: string | null;
+    isDefault?: boolean;
+  }
+
+  const items: BaseItem[] = useMemo(() => {
+    const list: BaseItem[] = [];
+    const defaultItem: BaseItem = {
+      key: '__default__',
+      label: defaultName,
+      value: null,
+      isDefault: true,
+    };
+
+    if (
+      !needle ||
+      defaultName.toLowerCase().includes(needle) ||
+      'default'.includes(needle)
+    ) {
+      list.push(defaultItem);
+    }
+
+    if (branches) {
+      for (const b of branches) {
+        if (b.name === log.defaultBranch) continue;
+
+        if (!needle || b.name.toLowerCase().includes(needle)) {
+          list.push({key: b.name, label: b.name, value: b.name});
+        }
+      }
+    }
+
+    return list;
+  }, [branches, defaultName, log.defaultBranch, needle]);
+
+  const at = items.length > 0 ? Math.min(active, items.length - 1) : 0;
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector(`[data-item="${at}"]`)
+      ?.scrollIntoView({block: 'nearest'});
+  }, [at]);
+
+  const pick = (item: BaseItem | undefined) => {
+    if (!item) return;
+    setOpen(false);
+    onChange(item.value);
   };
 
+  const row = cn(menuItemClass, 'cursor-pointer');
+
   return (
-    <DropdownMenu onOpenChange={open => open && load()}>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            title={`Change the branch to compare with (${log.base})`}
-            className="min-w-0 cursor-pointer truncate font-medium text-body-strong underline decoration-hairline underline-offset-2 hover:text-ink hover:decoration-ink"
-          />
-        }
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+        if (!next) return;
+        setQuery('');
+        setActive(0);
+        setBranches(null);
+        void host
+          .listBranches(projectId, '', placement)
+          .then(list => setBranches(list.filter(b => b.kind === 'remote')))
+          .catch(() => setBranches([]));
+      }}
+    >
+      <PopoverTrigger
+        title={`Change the branch to compare with (${log.base})`}
+        className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
       >
-        {log.base}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <DropdownMenuItem
-          className={cn(value === null && 'font-semibold')}
-          onClick={() => onChange(null)}
-        >
-          {log.defaultBranch ?? 'Default branch'} (default)
-        </DropdownMenuItem>
-        {branches === null ? (
-          <DropdownMenuItem disabled>Loading…</DropdownMenuItem>
-        ) : (
-          branches.map(b => (
-            <DropdownMenuItem
-              key={b.name}
-              className={cn(b.name === value && 'font-semibold')}
-              onClick={() => onChange(b.name)}
-            >
-              {b.name}
-            </DropdownMenuItem>
-          ))
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        <span className="truncate">{log.base}</span>
+        <ChevronDownIcon size={10} className="shrink-0 opacity-70" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        className={commandPanelClass}
+      >
+        <CommandSearch
+          autoFocus
+          value={query}
+          onChange={e => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              if (items.length === 0) return;
+              e.preventDefault();
+              const step = e.key === 'ArrowDown' ? 1 : -1;
+              setActive((at + step + items.length) % items.length);
+            } else if (e.key === 'Enter') {
+              e.preventDefault();
+              pick(items[at]);
+            }
+          }}
+          placeholder="Compare with base branch…"
+          aria-label="Compare with base branch"
+        />
+        <div ref={listRef} className="p-1">
+          <div className="h-44 overflow-y-auto">
+            {branches === null && (
+              <CommandNote>
+                <SpinnerIcon size={11} />
+                Loading branches
+              </CommandNote>
+            )}
+            {branches !== null && items.length === 0 && (
+              <CommandNote>No matching branches</CommandNote>
+            )}
+            {branches !== null && items.length > 0 && (
+              <CommandLabel>Base branches</CommandLabel>
+            )}
+            {branches !== null &&
+              items.map((item, i) => {
+                const isSelected = item.value === value;
+
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-item={i}
+                    data-active={i === at ? '' : undefined}
+                    onMouseMove={() => i !== at && setActive(i)}
+                    onClick={() => pick(item)}
+                    className={row}
+                  >
+                    <GitBranchIcon
+                      size={14}
+                      className="shrink-0 text-muted-ink"
+                    />
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate',
+                        isSelected && 'font-medium text-ink',
+                      )}
+                    >
+                      {item.label}
+                    </span>
+                    {item.isDefault && (
+                      <span className="shrink-0 type-caption text-muted-soft">
+                        default
+                      </span>
+                    )}
+                    {isSelected && (
+                      <CheckIcon size={14} className="shrink-0 text-primary!" />
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+        <CommandFooter
+          keys={[
+            ['↵', 'Compare'],
+            ['esc', 'Close'],
+          ]}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }
 

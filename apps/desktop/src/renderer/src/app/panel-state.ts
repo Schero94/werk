@@ -1,12 +1,6 @@
 import {useSidebarWidth} from '@/features/sidebar';
 
-export const PANEL_TABS = [
-  'files',
-  'agents',
-  'changes',
-  'checks',
-  'ports',
-] as const;
+export const PANEL_TABS = ['files', 'agents', 'changes', 'ports'] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
 /** The right panel's tabs in a bot's conversation. */

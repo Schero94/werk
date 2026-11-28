@@ -3,7 +3,6 @@ import {
   FolderIcon,
   GitBranchIcon,
   HistoryIcon,
-  ListChecksIcon,
   type LucideIcon,
   PlugIcon,
   SendIcon,
@@ -35,30 +34,14 @@ import {
   type usePanelWidth,
 } from './panel-state';
 
-/** A tab's badge: a count (changed files), or how its checks stand, as a dot. */
-export type PanelBadge =
-  | number
-  | 'success'
-  | 'failure'
-  | 'pending'
-  | 'cancelled';
-
 const TAB_INFO: Record<
   PanelTab,
   {title: string; icon: LucideIcon; shortcut?: PanelShortcut}
 > = {
   files: {title: 'Explorer', icon: FilesIcon, shortcut: 'files'},
-  agents: {title: 'Agents', icon: HistoryIcon},
+  agents: {title: 'ADE Sessions', icon: HistoryIcon},
   changes: {title: 'Source Control', icon: GitBranchIcon, shortcut: 'changes'},
-  checks: {title: 'Checks', icon: ListChecksIcon},
   ports: {title: 'Ports', icon: PlugIcon, shortcut: 'ports'},
-};
-
-const DOT: Record<Exclude<PanelBadge, number>, string> = {
-  success: 'bg-success-ink',
-  failure: 'bg-error-ink',
-  pending: 'bg-warning-ink',
-  cancelled: 'bg-muted-ink',
 };
 
 const MAC = navigator.platform.startsWith('Mac');
@@ -89,7 +72,7 @@ export function PanelTabs({
 }: {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
-  badges: Partial<Record<PanelTab, PanelBadge>>;
+  badges: Partial<Record<PanelTab, number>>;
   position: BarPosition;
   onPosition: (position: BarPosition) => void;
 }) {
@@ -129,22 +112,13 @@ export function PanelTabs({
                   }
                 >
                   <Icon size={15} />
-                  {typeof badge === 'number' && badge > 0 && (
+                  {badge !== undefined && badge > 0 && (
                     <span
                       aria-hidden
                       className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
                     >
                       {badge > 99 ? '99+' : badge}
                     </span>
-                  )}
-                  {typeof badge === 'string' && (
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'absolute top-0.5 right-0.5 size-1.5 rounded-full',
-                        DOT[badge],
-                      )}
-                    />
                   )}
                 </TooltipTrigger>
                 <TooltipContent side={side ? 'left' : 'bottom'}>
@@ -231,10 +205,10 @@ export function BotPanelTabs({
 }
 
 /**
- * The panel on the page's right, as in an editor: the project's files, past agent sessions, source control, the
- * branch's pull request checks and the ports its servers listen on. Its tabs sit across its top (`header`) or down its
- * right edge (`tabs`). A tab is drawn once first opened and then kept, so switching back keeps its state (a tree's open
- * folders). Its left edge drags to resize it.
+ * The panel on the page's right, as in an editor: the project's files, past agent sessions, source control and the
+ * ports its servers listen on. Its tabs sit across its top (`header`) or down its right edge (`tabs`). A tab is drawn
+ * once first opened and then kept, so switching back keeps its state (a tree's open folders). Its left edge drags to
+ * resize it.
  */
 export function RightPanel({
   tab,

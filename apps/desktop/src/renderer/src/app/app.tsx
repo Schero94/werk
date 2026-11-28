@@ -61,7 +61,6 @@ import {
   useReview,
   withOtherFiles,
 } from '@/features/changes';
-import {ChecksPanel} from '@/features/checks/checks-panel';
 import {appCommands} from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
 import {QuickOpen} from '@/features/command-palette/quick-open';
@@ -177,7 +176,6 @@ import {useRecentStops} from './recent-stops';
 import {
   BotPanelTabs,
   PanelAside,
-  type PanelBadge,
   PanelTabs,
   PanelTitle,
   RightPanel,
@@ -314,15 +312,6 @@ export function App() {
     'top',
     oneOf(BAR_POSITIONS),
   );
-
-  // How the checkout's pull request checks stand, for the Checks tab's dot; reported by the tab once it's opened.
-  const [checksStatus, setChecksStatus] = useState<Exclude<
-    PanelBadge,
-    number
-  > | null>(null);
-
-  // Whether the checkout's branch has a pull request, for Source Control's main button; reported once Checks loads it.
-  const [hasPr, setHasPr] = useState<boolean | null>(null);
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
@@ -1376,9 +1365,8 @@ export function App() {
     await local.browserNavigate(id, url);
   };
 
-  const panelBadges: Partial<Record<PanelTab, PanelBadge>> = {
+  const panelBadges: Partial<Record<PanelTab, number>> = {
     changes: changes.length,
-    ...(checksStatus && {checks: checksStatus}),
   };
 
   /**
@@ -2690,20 +2678,10 @@ export function App() {
                         git={git}
                         cloud={cloudHere}
                         worktrees={project?.worktrees ?? []}
-                        hasPr={hasPr}
                         onOpenFile={(path, stage, base) =>
                           setActiveTabId(openFileTab(path, {diff: stage, base}))
                         }
                         onViewAll={() => openPage({kind: 'changes', all: true})}
-                        onCreatePr={() => setPanelTab('checks')}
-                      />
-                    ),
-                    checks: (
-                      <ChecksPanel
-                        place={place}
-                        active={panelTab === 'checks'}
-                        onStatus={setChecksStatus}
-                        onHasPr={setHasPr}
                       />
                     ),
                     ports: (
