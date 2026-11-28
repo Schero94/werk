@@ -3,7 +3,7 @@
 // and a chevron that opens details under a 42px indent. Matches features/transcript/agent-row.tsx so views and
 // subagents read as one family.
 import {ArrowRightIcon, ChevronRightIcon, type LucideIcon} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
@@ -156,7 +156,33 @@ export function Row({
   children?: ReactNode;
 }) {
   const [open, setOpen] = useState(startOpen);
-  const expandable = Boolean(children);
+  const [subClipped, setSubClipped] = useState(false);
+  const subRef = useRef<HTMLSpanElement>(null);
+  const hasChildren = Boolean(children);
+
+  useLayoutEffect(() => {
+    const el = subRef.current;
+
+    if (!el) {
+      setSubClipped(false);
+
+      return;
+    }
+
+    const measure = () => {
+      if (open) return;
+      setSubClipped(el.scrollHeight > el.clientHeight + 1);
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+
+    return () => ro.disconnect();
+  }, [sub, open]);
+
+  const expandable = hasChildren || (Boolean(sub) && !onPress && subClipped);
   const clickable = expandable || Boolean(onPress);
   const body = (
     <>
@@ -179,7 +205,13 @@ export function Row({
           {tag}
         </span>
         {sub && (
-          <span className="min-w-0 truncate type-caption text-muted-ink">
+          <span
+            ref={subRef}
+            className={cn(
+              'min-w-0 type-caption text-muted-ink',
+              !open && 'line-clamp-2',
+            )}
+          >
             {sub}
           </span>
         )}
@@ -232,7 +264,7 @@ export function Row({
       ) : (
         <div className={cls}>{body}</div>
       )}
-      {open && expandable && (
+      {open && hasChildren && (
         <div className="flex flex-col gap-3 pt-1 pr-3 pb-3 pl-[42px]">
           {children}
         </div>

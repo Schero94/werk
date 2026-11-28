@@ -135,7 +135,7 @@ export const viewCatalog = defineCatalog(schema, {
           .string()
           .optional()
           .describe(
-            `The grey second line, e.g. "★ 4.6 · €€ · Gipsstraße". ${INLINE}`,
+            `The grey second line, e.g. "★ 4.6 · €€ · Gipsstraße". Keep it short; put multi-sentence notes in children. ${INLINE}`,
           ),
         mark: z
           .object({icon, tone: tone.optional()})
