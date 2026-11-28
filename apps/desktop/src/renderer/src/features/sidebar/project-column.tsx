@@ -35,6 +35,7 @@ import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
 import {requestNewWorktree} from './new-worktree-request';
+import {worktreeFinished} from './place-format';
 import {
   isPlainProject,
   placesSignature,
@@ -49,7 +50,11 @@ import {
   SidebarTop,
 } from './sidebar-parts';
 import {ThreadItem} from './thread-item';
-import {cachedWorktreeStatus, useWorktreeStatus} from './use-worktree-status';
+import {
+  cachedWorktreePrs,
+  cachedWorktreeStatus,
+  useWorktreeStatus,
+} from './use-worktree-status';
 
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({
@@ -81,6 +86,29 @@ function localBranchOf(project: Project): string | null {
   if (status) return status.git ? (status.branch ?? 'Local') : null;
 
   return project.worktrees.length || project.cloud ? 'Local' : null;
+}
+
+/**
+ * Whether a thread's worktree is merged or deleted, from the git and PR state last read for its project (Home doesn't
+ * spawn git/gh for every project).
+ */
+function threadFinishedState(
+  thread: ThreadSummary,
+  project: Project | undefined,
+): 'merged' | 'deleted' | null {
+  if (!project || !thread.worktreeId) return null;
+  const worktree = project.worktrees.find(w => w.id === thread.worktreeId);
+  if (!worktree) return 'deleted';
+  const placement = worktree.placement ?? thread.placement ?? 'local';
+  const status = cachedWorktreeStatus(project.id, placement);
+  const prs = cachedWorktreePrs(project.id, placement);
+
+  return worktreeFinished(
+    worktree,
+    status?.worktrees[worktree.id],
+    prs[worktree.id],
+    true,
+  );
 }
 
 /** How many threads a list shows before "Show N more". */
@@ -495,6 +523,7 @@ export function HomeColumn({
                   project={project}
                   showProject
                   localBranch={project ? localBranchOf(project) : null}
+                  finished={threadFinishedState(t, project)}
                   onOpen={onOpenThread}
                 />
               );

@@ -27,9 +27,9 @@ import {
   BRANCH_LINE,
   branchesOf,
   displayPath,
-  hasConflicts,
   repoLine,
   repoName,
+  worktreeFinished,
 } from './place-format';
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
@@ -314,25 +314,9 @@ export function PlaceTree({
   } => {
     const ws = status?.worktrees[w.id];
     const pr = prs[w.id] ?? null;
-    const base = w.repos[0]?.baseBranch ?? null;
     const own = threads.filter(t => t.worktreeId === w.id);
-    const localMerged =
-      !!base &&
-      !!ws &&
-      !ws.missing &&
-      ws.ahead === 0 &&
-      ws.dirty === 0 &&
-      !hasConflicts(ws) &&
-      own.length > 0;
-
-    const prMerged = pr?.state === 'merged';
-    const merged = localMerged || prMerged;
-    const deleted = ws?.missing === true;
-    const finished: 'merged' | 'deleted' | null = deleted
-      ? 'deleted'
-      : merged
-        ? 'merged'
-        : null;
+    const finished = worktreeFinished(w, ws, pr, own.length > 0);
+    const merged = finished === 'merged';
 
     return {ws, pr, own, merged, finished};
   };

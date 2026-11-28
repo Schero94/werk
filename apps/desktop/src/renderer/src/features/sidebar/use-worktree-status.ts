@@ -17,7 +17,7 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
 
-function cachedWorktreePrs(
+export function cachedWorktreePrs(
   projectId: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {

@@ -33,16 +33,19 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
 
 /**
  * Title weight and colour: in a project column and on Home, titles stay regular weight except urgent rows; the selected
- * fill marks the active one.
+ * fill marks the active one. Rows whose branch or worktree is merged or deleted dim to muted-soft when not active or
+ * urgent.
  */
 function threadTitleTone(
   quiet: boolean,
   active: boolean,
   needsYou: boolean,
+  finished: boolean,
 ): string {
   if (quiet) {
     if (active) return 'font-normal text-ink';
     if (needsYou) return 'font-semibold text-ink';
+    if (finished) return 'font-normal text-muted-soft';
 
     return 'font-normal text-prose';
   }
@@ -69,6 +72,7 @@ export const ThreadItem = memo(
     a.project === b.project &&
     a.showProject === b.showProject &&
     a.localBranch === b.localBranch &&
+    a.finished === b.finished &&
     a.nested === b.nested,
 );
 
@@ -78,6 +82,7 @@ function ThreadItemInner({
   project,
   showProject = false,
   localBranch = null,
+  finished = null,
   nested = false,
   onOpen,
 }: {
@@ -88,6 +93,8 @@ function ThreadItemInner({
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
+  /** Whether this thread's branch or worktree has been merged or deleted (Home only). */
+  finished?: 'merged' | 'deleted' | null;
   /** Listed inside a project column: shows status on the second line instead of repeating the place. */
   nested?: boolean;
   onOpen?: () => void;
@@ -134,7 +141,12 @@ function ThreadItemInner({
             <span
               className={cn(
                 'truncate type-small',
-                threadTitleTone(nested || showProject, active, needsYou),
+                threadTitleTone(
+                  nested || showProject,
+                  active,
+                  needsYou,
+                  finished !== null,
+                ),
               )}
             >
               {thread.title}
@@ -168,10 +180,36 @@ function ThreadItemInner({
                 {/* Where it works, in the monospace the place headers use. */}
                 {place && (
                   <span className="flex min-w-0 items-center gap-1 text-muted-soft">
-                    <span className="flex shrink-0">{place.icon}</span>
-                    <span className="truncate font-mono text-[11px] tracking-[0.01em]">
+                    <span
+                      className={cn(
+                        'flex shrink-0',
+                        finished === 'merged' && 'text-unread',
+                        finished === 'deleted' && 'text-attention-ink',
+                      )}
+                    >
+                      {place.icon}
+                    </span>
+                    <span
+                      className={cn(
+                        'truncate font-mono text-[11px] tracking-[0.01em]',
+                        finished === 'deleted' &&
+                          'line-through decoration-muted-soft/60',
+                      )}
+                    >
                       {place.label}
                     </span>
+                    {finished && (
+                      <span
+                        className={cn(
+                          'shrink-0 font-sans text-[10px] font-medium',
+                          finished === 'merged'
+                            ? 'text-unread'
+                            : 'text-attention-ink',
+                        )}
+                      >
+                        {finished === 'merged' ? 'Merged' : 'Deleted'}
+                      </span>
+                    )}
                   </span>
                 )}
               </span>

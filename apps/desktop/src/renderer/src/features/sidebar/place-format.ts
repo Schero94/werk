@@ -1,4 +1,5 @@
 import type {
+  BranchPr,
   BranchStatus,
   RepoBranchStatus,
   Worktree,
@@ -43,3 +44,26 @@ export const branchesOf = (w: Worktree): string =>
 /** Files conflict, or a merge or rebase waits to be finished. */
 export const hasConflicts = (s: BranchStatus): boolean =>
   s.conflicts > 0 || s.unfinished;
+
+/** Whether a worktree is finished: its folder was deleted on disk, or its branch/PR was merged. */
+export function worktreeFinished(
+  worktree: Worktree,
+  ws: BranchStatus | undefined,
+  pr: BranchPr | null | undefined,
+  hasThreads: boolean,
+): 'merged' | 'deleted' | null {
+  if (ws?.missing) return 'deleted';
+  const base = worktree.repos[0]?.baseBranch ?? null;
+  const localMerged =
+    !!base &&
+    !!ws &&
+    !ws.missing &&
+    ws.ahead === 0 &&
+    ws.dirty === 0 &&
+    !hasConflicts(ws) &&
+    hasThreads;
+
+  if (localMerged || pr?.state === 'merged') return 'merged';
+
+  return null;
+}
