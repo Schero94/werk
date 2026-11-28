@@ -3,7 +3,6 @@ import {ArchiveIcon} from 'lucide-react';
 import {memo, useRef} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ProjectGlyph} from '@/features/projects';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
@@ -58,7 +57,7 @@ function threadTitleTone(
 }
 
 /**
- * A thread in the sidebar column. Its title, and under it: on Home its project (icon and name) and where it works, in
+ * A thread in the sidebar column. Its title, and under it: on Home its project name and where it works, in
  * the monospace the place headers use; inside a project its status, as its group header already says where it works.
  * On the right, what it needs as a dot (its tooltip saying what), or its age when it needs nothing; on hover the
  * archive action shows beside it.
@@ -89,7 +88,7 @@ function ThreadItemInner({
   thread: ThreadSummary;
   active: boolean;
   project: Project | undefined;
-  /** Across projects (Home): the project's icon and name, then its place, on the second line. */
+  /** Across projects (Home): the project's name, then its place, on the second line. */
   showProject?: boolean;
   /** The branch Local has checked out, which names Local threads; null in a project without git. */
   localBranch?: string | null;
@@ -153,18 +152,15 @@ function ThreadItemInner({
             </span>
             {(status || place || (showProject && project)) && (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                {/* On Home, its project first: icon and name, which keep up to half the line before the branch. */}
+                {/* On Home, its project first, keeping up to half the line before the branch. */}
                 {showProject && project && (
                   <span
                     className={cn(
-                      'flex min-w-0 items-center gap-1 text-muted-soft',
+                      'truncate text-muted-soft',
                       place && 'max-w-1/2 shrink-0',
                     )}
                   >
-                    <span className="flex shrink-0">
-                      <ProjectGlyph icon={project.icon} size={12} />
-                    </span>
-                    <span className="truncate">{project.name}</span>
+                    {project.name}
                   </span>
                 )}
                 {showProject && project && place && (

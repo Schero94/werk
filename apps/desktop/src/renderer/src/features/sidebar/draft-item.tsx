@@ -11,7 +11,6 @@ import {
   useKeptDraftAt,
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
-import {ProjectGlyph} from '@/features/projects';
 import {
   closeRows,
   isFreshlyOpened,
@@ -67,7 +66,7 @@ export function DraftItem({
   place: string;
   /** Its page is the one open. */
   active: boolean;
-  /** Across projects (Home): the project's icon and name, then its place, on the second line. */
+  /** Across projects (Home): the project's name, then its place, on the second line. */
   showProject?: boolean;
   /** The branch Local has checked out, which names Local's draft on Home. */
   localBranch?: string | null;
@@ -210,14 +209,11 @@ export function DraftItem({
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
                 <span
                   className={cn(
-                    'flex min-w-0 items-center gap-1 text-muted-soft',
+                    'truncate text-muted-soft',
                     where && 'max-w-1/2 shrink-0',
                   )}
                 >
-                  <span className="flex shrink-0">
-                    <ProjectGlyph icon={project.icon} size={12} />
-                  </span>
-                  <span className="truncate">{project.name}</span>
+                  {project.name}
                 </span>
                 {where && (
                   <>
