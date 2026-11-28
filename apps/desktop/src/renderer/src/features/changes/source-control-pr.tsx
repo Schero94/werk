@@ -393,7 +393,7 @@ export function SourceControlPrTab({
     );
   }
 
-  const {pr, checks: checkRuns, threads, comments, viewer} = view;
+  const {pr, checks: checkRuns, threads, comments} = view;
   const summary = summarizeChecksView(view);
   const meta = prStateMeta(pr.state, pr.isDraft);
   const StateIcon = meta.icon;
@@ -510,20 +510,17 @@ export function SourceControlPrTab({
 
       {/* Review threads */}
       {threads.length > 0 && (
-        <section className="px-1.5 py-2">
-          <ReviewThreads
-            pr={pr.number}
-            threads={threads}
-            viewer={viewer}
-            act={act}
-          />
+        <section>
+          <ReviewThreads threads={threads} act={act} />
         </section>
       )}
 
       {/* Top-level PR comments */}
-      <section className="px-1.5 py-1">
-        <PrComments key={pr.url} pr={pr.url} comments={comments} act={act} />
-      </section>
+      {comments.length > 0 && (
+        <section>
+          <PrComments comments={comments} />
+        </section>
+      )}
     </div>
   );
 }

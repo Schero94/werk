@@ -170,7 +170,9 @@ import {
   type BotPanelTab,
   PANEL_TABS,
   type PanelTab,
+  resolvePanelTab,
   usePanelWidth,
+  visiblePanelTabs,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {
@@ -302,7 +304,7 @@ export function App() {
 
   const [panelTab, setPanelTab] = useStoredState<PanelTab>(
     'rokura.panel.tab',
-    'files',
+    'changes',
     oneOf(PANEL_TABS),
   );
 
@@ -538,6 +540,16 @@ export function App() {
         (placement === 'local' && hasLocalWorktrees)),
     `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
   );
+
+  // Source Control and Ports only appear in workspaces that have git.
+  const workspaceHasGit =
+    placeWorktreeId !== null ||
+    placement === 'cloud' ||
+    (currentProject?.worktrees.length ?? 0) > 0 ||
+    checkoutGit?.git === true;
+
+  const shownPanelTabs = visiblePanelTabs(workspaceHasGit);
+  const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
 
   // Kept as the user moves between tabs, for onSessionShown above.
   useEffect(() => {
@@ -1328,10 +1340,16 @@ export function App() {
     panel: action => {
       // Not in a bot's conversation, which has no files panel.
       if (!panelAllowed) return false;
+      if (
+        action !== 'toggle' &&
+        action !== 'search' &&
+        !shownPanelTabs.includes(action)
+      )
+        return false;
 
       if (action === 'toggle') setPanelOpen(open => !open);
       // A tab's shortcut closes the panel when that tab is already in front, as in an editor.
-      else if (action !== 'search' && panelOpen && panelTab === action)
+      else if (action !== 'search' && panelOpen && activePanelTab === action)
         setPanelOpen(false);
       else {
         setPanelOpen(true);
@@ -2606,26 +2624,29 @@ export function App() {
               )}
               {panelOpen && panelAllowed && (
                 <RightPanel
-                  tab={panelTab}
+                  tab={activePanelTab}
+                  shown={shownPanelTabs}
                   size={panelWidth}
                   header={
                     barPosition === 'top' ? (
                       <PanelTabs
-                        tab={panelTab}
+                        tab={activePanelTab}
                         onTab={setPanelTab}
+                        tabs={shownPanelTabs}
                         badges={panelBadges}
                         position={barPosition}
                         onPosition={setBarPosition}
                       />
                     ) : (
-                      <PanelTitle tab={panelTab} />
+                      <PanelTitle tab={activePanelTab} />
                     )
                   }
                   tabs={
                     barPosition === 'side' && (
                       <PanelTabs
-                        tab={panelTab}
+                        tab={activePanelTab}
                         onTab={setPanelTab}
+                        tabs={shownPanelTabs}
                         badges={panelBadges}
                         position={barPosition}
                         onPosition={setBarPosition}
@@ -2637,7 +2658,7 @@ export function App() {
                       // Keyed by thread, so each thread's tree starts at its own project.
                       <ProjectTree
                         key={explorerKey}
-                        active={panelTab === 'files'}
+                        active={activePanelTab === 'files'}
                         reveal={
                           tabs.reveal?.key === explorerKey ? tabs.reveal : null
                         }
@@ -2658,7 +2679,7 @@ export function App() {
                     agents: (
                       <AgentSessionsPanel
                         place={place}
-                        active={panelTab === 'agents'}
+                        active={activePanelTab === 'agents'}
                         onRun={
                           local && !cloudHere
                             ? command => void runInTerminal(command)
@@ -2687,7 +2708,7 @@ export function App() {
                     ports: (
                       <PortsPanel
                         place={cloudHere ? null : place}
-                        active={panelTab === 'ports'}
+                        active={activePanelTab === 'ports'}
                         onOpenUrl={url => void openInBrowserTab(url)}
                       />
                     ),

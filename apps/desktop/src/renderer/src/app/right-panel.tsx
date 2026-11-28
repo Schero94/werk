@@ -66,12 +66,14 @@ const tabLabel = (tab: PanelTab) => {
 export function PanelTabs({
   tab,
   onTab,
+  tabs = PANEL_TABS,
   badges,
   position,
   onPosition,
 }: {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
+  tabs?: readonly PanelTab[];
   badges: Partial<Record<PanelTab, number>>;
   position: BarPosition;
   onPosition: (position: BarPosition) => void;
@@ -95,7 +97,7 @@ export function PanelTabs({
         }
       >
         <TabsList variant="line" className={cn(side && 'gap-1')}>
-          {PANEL_TABS.map(id => {
+          {tabs.map(id => {
             const {title, icon: Icon} = TAB_INFO[id];
             const shortcut = tabShortcut(id);
             const badge = id === tab ? undefined : badges[id];
@@ -212,12 +214,15 @@ export function BotPanelTabs({
  */
 export function RightPanel({
   tab,
+  shown = PANEL_TABS,
   size,
   header,
   tabs,
   panels,
 }: {
   tab: PanelTab;
+  /** The tabs available in this workspace; hidden ones are not rendered. */
+  shown?: readonly PanelTab[];
   size: ReturnType<typeof usePanelWidth>;
   /** The strip across the top of the panel: its tabs (`top`) or the active tab's title (`side`). */
   header?: ReactNode;
@@ -233,14 +238,19 @@ export function RightPanel({
 
   return (
     <PanelAside size={size} header={header} tabs={tabs}>
-      {PANEL_TABS.filter(id => opened.has(id)).map(id => (
-        <div
-          key={id}
-          className={cn('flex min-h-0 flex-1 flex-col', id !== tab && 'hidden')}
-        >
-          {panels[id]}
-        </div>
-      ))}
+      {shown
+        .filter(id => opened.has(id))
+        .map(id => (
+          <div
+            key={id}
+            className={cn(
+              'flex min-h-0 flex-1 flex-col',
+              id !== tab && 'hidden',
+            )}
+          >
+            {panels[id]}
+          </div>
+        ))}
     </PanelAside>
   );
 }

@@ -13,7 +13,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CloudDownloadIcon,
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
@@ -25,6 +24,7 @@ import {
   MessageSquareIcon,
   MinusIcon,
   PlusIcon,
+  RefreshCwIcon,
   RotateCwIcon,
   SearchIcon,
   SparklesIcon,
@@ -711,12 +711,15 @@ export function SourceControl({
                         />
                       }
                     >
-                      <CloudDownloadIcon
+                      <RefreshCwIcon
                         size={13}
-                        className={cn(fetching && 'animate-pulse')}
+                        className={cn(fetching && 'animate-spin')}
                       />
                     </TooltipTrigger>
-                    <TooltipContent>Fetch from remote</TooltipContent>
+                    <TooltipContent>
+                      Fetch from remote (updates remote branches without
+                      changing local files)
+                    </TooltipContent>
                   </Tooltip>
                 </div>
               )}
