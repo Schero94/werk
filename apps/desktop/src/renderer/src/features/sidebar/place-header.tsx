@@ -6,11 +6,13 @@ import type {
 import {
   CloudIcon,
   FileDiffIcon,
+  FolderXIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
   LaptopIcon,
   MessageSquareIcon,
+  Trash2Icon,
 } from 'lucide-react';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
@@ -66,6 +68,8 @@ export function PlaceHeader({
   status,
   base,
   merged,
+  finished,
+  onCleanup,
   problem,
   menu,
   onNewThread,
@@ -95,6 +99,10 @@ export function PlaceHeader({
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
   merged: boolean;
+  /** The worktree is in the Finished section: either its PR/branch was merged or its folder was deleted on disk. */
+  finished?: 'merged' | 'deleted' | null;
+  /** Quick clean-up action shown on hover for a finished worktree. */
+  onCleanup?: () => void;
   problem?: string | null;
   menu: ReactNode;
   /** What a click on the row does: starts a new thread in the place. */
@@ -161,7 +169,11 @@ export function PlaceHeader({
           ? MessageSquareIcon
           : GitForkIcon;
 
-  const trouble = problem ?? (status?.missing ? 'Folder missing' : null);
+  const trouble =
+    finished === 'deleted'
+      ? null
+      : (problem ?? (status?.missing ? 'Folder missing' : null));
+
   const doing = !removing && !renaming && (
     <Doing activity={activity} jobs={jobs} />
   );
@@ -282,6 +294,29 @@ export function PlaceHeader({
               shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge. */}
               {fold && !removing && (
                 <span className="pointer-events-none flex shrink-0 items-center opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-has-[:focus-visible]/row:pointer-events-auto group-has-[:focus-visible]/row:opacity-100 has-data-popup-open:pointer-events-auto has-data-popup-open:opacity-100">
+                  {finished && onCleanup && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <SidebarAction
+                            aria-label={
+                              finished === 'merged'
+                                ? `Remove ${name} and archive threads`
+                                : `Clean up ${name}`
+                            }
+                            onClick={onCleanup}
+                          />
+                        }
+                      >
+                        <Trash2Icon size={12} />
+                      </TooltipTrigger>
+                      <TooltipContent side="right">
+                        {finished === 'merged'
+                          ? 'Remove worktree & archive threads'
+                          : 'Clean up & archive threads'}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       render={
@@ -335,7 +370,11 @@ export function PlaceHeader({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {removing ? null : trouble ? (
+              {removing ? null : finished ? (
+                <span className="group-hover/row:hidden group-focus-within/row:hidden">
+                  <FinishedMark kind={finished} />
+                </span>
+              ) : trouble ? (
                 <ProblemMark text={trouble} />
               ) : (
                 SHOW_COUNTS &&
@@ -393,6 +432,25 @@ export function PlaceHeader({
         </SidebarRowActions>
       )}
     </SidebarRow>
+  );
+}
+
+/** Why a worktree is in the Finished section: its PR/branch was merged, or its folder was deleted on disk. */
+function FinishedMark({kind}: {kind: 'merged' | 'deleted'}) {
+  if (kind === 'merged') {
+    return (
+      <span className="flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-unread">
+        <GitMergeIcon size={11} />
+        Merged
+      </span>
+    );
+  }
+
+  return (
+    <span className="flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-attention-ink">
+      <FolderXIcon size={11} />
+      Deleted
+    </span>
   );
 }
 

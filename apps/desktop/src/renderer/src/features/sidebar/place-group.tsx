@@ -32,6 +32,7 @@ export function PlaceGroup({
   threads,
   activeThreadId,
   drafting = false,
+  defaultFolded = false,
   onOpenThread,
   header,
 }: {
@@ -43,13 +44,22 @@ export function PlaceGroup({
   activeThreadId: string | null;
   /** The place's new thread page is the one open. */
   drafting?: boolean;
+  /** Folded by default unless the user explicitly opened it (used for finished worktrees). */
+  defaultFolded?: boolean;
   onOpenThread?: () => void;
   /** The place's row, given how it folds. */
   header: (fold: PlaceFold) => ReactNode;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);
+  const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
-  const folded = folds.has(place);
+  const hasActiveThread =
+    activeThreadId !== null && threads.some(t => t.id === activeThreadId);
+
+  const folded = defaultFolded
+    ? !openedHere && !hasActiveThread && !drafting
+    : folds.has(place);
+
   const own = [...threads].sort(byRecent);
   const worktree = project.worktrees.find(w => w.id === place);
   const mainPlacement = place === 'cloud' ? 'cloud' : 'local';
@@ -133,7 +143,10 @@ export function PlaceGroup({
     <div className="mb-2.5 not-first:border-t not-first:border-hairline-soft not-first:pt-2.5">
       {header({
         folded,
-        onToggle: () => setFolded(place, !folded),
+        onToggle: () => {
+          if (defaultFolded) setOpenedHere(v => !v);
+          else setFolded(place, !folded);
+        },
         offscreen,
       })}
       {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}

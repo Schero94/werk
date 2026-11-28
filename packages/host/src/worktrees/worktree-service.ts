@@ -15,6 +15,7 @@ import type {
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
+import {branchPr} from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
 import * as conflicts from '../git/conflicts';
 import {type Git, splitRemoteRef} from '../git/git';
@@ -1067,8 +1068,32 @@ export function worktreeService(ctx: AppContext) {
   const abortConflicts: Handlers['abortConflicts'] = place =>
     onConflicts(place, conflicts.abortConflicts);
 
+  /**
+   * Pull requests for a project's worktree branches, by worktree id. Asked separately from `getWorktreeStatus` so `gh`'s
+   * network waits never hold up the sidebar's local git state.
+   */
+  const prs: Handlers['getWorktreePrs'] = async (
+    projectId,
+    placement = 'local',
+  ) => {
+    const p = project(projectId);
+    if (placement === 'cloud') return {};
+    const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
+    if (!own.length) return {};
+
+    const found = await mapLimit(own, STATUS_CONCURRENCY, async w => {
+      const repo = w.repos[0];
+      if (!repo?.branch || repo.branch === repo.baseBranch) return null;
+
+      return branchPr(repo.repoRoot, repo.branch);
+    });
+
+    return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));
+  };
+
   return {
     status,
+    prs,
     localBranches,
     checkout,
     rename,

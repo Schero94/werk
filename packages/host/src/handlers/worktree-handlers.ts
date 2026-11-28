@@ -5,6 +5,7 @@ import {worktreeService} from '../worktrees/worktree-service';
 type WorktreeHandlers = Pick<
   Handlers,
   | 'getWorktreeStatus'
+  | 'getWorktreePrs'
   | 'createWorktree'
   | 'listBranches'
   | 'fetchBranches'
@@ -32,6 +33,7 @@ export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
 
   return {
     getWorktreeStatus: s.status,
+    getWorktreePrs: s.prs,
     createWorktree: s.create,
     listBranches: s.branches,
     fetchBranches: s.fetch,

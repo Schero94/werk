@@ -94,6 +94,7 @@ export const invokeChannels = {
   suggestCommitMessage: 'thread:suggest-commit-message',
   getBranchPr: 'thread:branch-pr',
   getWorktreeStatus: 'worktree:status',
+  getWorktreePrs: 'worktree:prs',
   createWorktree: 'worktree:create',
   listLocalBranches: 'worktree:local-branches',
   listBranches: 'worktree:branches',

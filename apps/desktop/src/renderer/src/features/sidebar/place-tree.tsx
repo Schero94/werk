@@ -1,5 +1,6 @@
 import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
+  BranchPr,
   GitJob,
   Placement,
   Project,
@@ -9,9 +10,9 @@ import type {
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {CloudIcon} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useState} from 'react';
 
-import {SpinnerIcon} from '@/components/icons';
+import {ChevronDownIcon, SpinnerIcon} from '@/components/icons';
 import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -116,6 +117,7 @@ export function PlaceTree({
   shared,
   placement: pl,
   status,
+  prs = {},
   folder,
   cloudItems,
   renaming,
@@ -124,6 +126,8 @@ export function PlaceTree({
   shared: PlaceShared;
   placement: Placement;
   status: WorktreeStatus | null;
+  /** Pull requests for worktree branches, by worktree id. */
+  prs?: Record<string, BranchPr | null>;
   /** The project's first folder: Local's path, where its terminal opens. */
   folder: string | null;
   /** Cloud's own menu items. */
@@ -132,6 +136,7 @@ export function PlaceTree({
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
 }): ReactNode {
+  const [finishedOpen, setFinishedOpen] = useState(true);
   const {project, threads, git, placeOf, openConflicts} = shared;
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
@@ -292,148 +297,262 @@ export function PlaceTree({
     />
   );
 
-  // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others.
-  const worktreeGroups = [...worktrees]
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .map(w => {
-      const ws = status?.worktrees[w.id];
-      const branch = branchesOf(w);
-      const base = w.repos[0]?.baseBranch ?? null;
-      const own = threads.filter(t => t.worktreeId === w.id);
-      // Nothing left that its base lacks, after threads worked in it: a fresh worktree with no threads isn't "merged".
-      const merged =
-        !!base &&
-        !!ws &&
-        !ws.missing &&
-        ws.ahead === 0 &&
-        ws.dirty === 0 &&
-        !hasConflicts(ws) &&
-        own.length > 0;
+  // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others. Merged and deleted
+  // worktrees move into a collapsible Finished section at the bottom so active work stays at the top.
+  const sortedWorktrees = [...worktrees].sort(
+    (a, b) => a.createdAt - b.createdAt,
+  );
 
-      const blocked = stuck(w);
-      const last = Math.max(0, ...own.map(t => t.updatedAt));
-      const going = shared.removing.find(r => r.worktreeId === w.id);
-      /** Its git actions, in its row's actions picker. */
-      const actions = worktreeActions({
-        project,
-        worktree: w,
-        branch,
-        base,
-        defaultBranch,
-        busy,
-        ws,
-        run,
-        blocked,
-        placement: pl,
-      });
+  const classify = (
+    w: Worktree,
+  ): {
+    ws: WorktreeStatus['worktrees'][string] | undefined;
+    pr: BranchPr | null;
+    own: ThreadSummary[];
+    merged: boolean;
+    finished: 'merged' | 'deleted' | null;
+  } => {
+    const ws = status?.worktrees[w.id];
+    const pr = prs[w.id] ?? null;
+    const base = w.repos[0]?.baseBranch ?? null;
+    const own = threads.filter(t => t.worktreeId === w.id);
+    const localMerged =
+      !!base &&
+      !!ws &&
+      !ws.missing &&
+      ws.ahead === 0 &&
+      ws.dirty === 0 &&
+      !hasConflicts(ws) &&
+      own.length > 0;
 
-      return (
-        <PlaceGroup
-          key={w.id}
-          project={project}
-          place={w.id}
-          threads={own}
-          activeThreadId={shared.activeThreadId}
-          drafting={shared.draftPlace === w.id}
-          onOpenThread={shared.onOpenThread}
-          header={fold => (
-            <>
-              <PlaceHeader
-                fold={fold}
-                kind="worktree"
-                name={w.name}
-                tooltip={[
-                  `${w.name} · worktree`,
+    const prMerged = pr?.state === 'merged';
+    const merged = localMerged || prMerged;
+    const deleted = ws?.missing === true;
+    const finished: 'merged' | 'deleted' | null = deleted
+      ? 'deleted'
+      : merged
+        ? 'merged'
+        : null;
+
+    return {ws, pr, own, merged, finished};
+  };
+
+  const confirmAndRemove = (
+    w: Worktree,
+    branch: string,
+    ws: WorktreeStatus['worktrees'][string] | undefined,
+    own: ThreadSummary[],
+  ) => {
+    const dirty = ws?.dirty ?? 0;
+    const threadNote =
+      own.length === 1
+        ? 'Its thread is archived'
+        : `Its ${own.length} threads are archived`;
+
+    if (
+      !confirm(
+        `Remove the ${w.name} worktree${pl === 'cloud' ? ' from Cloud' : ''}?\n${own.length ? `${threadNote}. ` : ''}The ${branch} branch is deleted too, unless it has unmerged work.`,
+      )
+    )
+      return;
+    const force = dirty > 0;
+    if (
+      force &&
+      !confirm(
+        `It has ${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'} that will be lost. Remove it anyway?`,
+      )
+    )
+      return;
+    shared.onRemoveWorktree(w.id, pl, force);
+  };
+
+  const renderWorktree = (
+    w: Worktree,
+    info: ReturnType<typeof classify>,
+  ): ReactNode => {
+    const {ws, pr, own, merged, finished} = info;
+    const branch = branchesOf(w);
+    const base = w.repos[0]?.baseBranch ?? null;
+    const blocked = stuck(w);
+    const last = Math.max(0, ...own.map(t => t.updatedAt));
+    const going = shared.removing.find(r => r.worktreeId === w.id);
+    /** Its git actions, in its row's actions picker. */
+    const actions = worktreeActions({
+      project,
+      worktree: w,
+      branch,
+      base,
+      defaultBranch,
+      busy,
+      ws,
+      run,
+      blocked,
+      placement: pl,
+    });
+
+    const finishedLine =
+      finished === 'deleted'
+        ? 'Worktree folder was deleted on disk.'
+        : finished === 'merged'
+          ? pr?.state === 'merged'
+            ? `PR #${pr.number} merged.`
+            : `Merged into ${base ?? 'its base branch'}.`
+          : null;
+
+    return (
+      <PlaceGroup
+        key={w.id}
+        project={project}
+        place={w.id}
+        threads={own}
+        activeThreadId={shared.activeThreadId}
+        drafting={shared.draftPlace === w.id}
+        defaultFolded={finished !== null}
+        onOpenThread={shared.onOpenThread}
+        header={fold => (
+          <>
+            <PlaceHeader
+              fold={fold}
+              kind="worktree"
+              name={w.name}
+              tooltip={[
+                `${w.name} · worktree`,
+                finishedLine ??
                   'A separate folder n8n Loop keeps for its threads.',
-                  ...(ws?.repos
-                    ? ws.repos.map(
-                        r =>
-                          `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
-                      )
-                    : [
-                        `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
-                      ]),
-                  own.length
-                    ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
-                    : 'No threads yet',
-                ].join('\n')}
-                branch={worktreeBranch(w)}
-                pending={
-                  going && (
-                    <RemovingLine
-                      name={w.name}
-                      branch={branch}
-                      folders={w.repos.length}
-                      threads={own.length}
-                      cloud={pl === 'cloud'}
-                      waiting={waits(shared, pl, going.turn)}
-                    />
-                  )
-                }
-                renaming={renaming === w.id && !going}
-                onRename={name => {
-                  onRenaming(null);
-                  if (name === null || name === w.name) return;
-                  void host
-                    .renameWorktree(project.id, w.id, name)
-                    .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
-                }}
-                {...placeOf(w.id, own)}
-                status={ws}
-                base={base}
-                merged={merged}
-                problem={
-                  w.problem ??
-                  (blocked
-                    ? `${defaultBranch} is checked out here, so ${main} can't use it`
-                    : null)
-                }
-                onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
-                iconPicker={icon => (
-                  <PlaceActionsPicker
+                ...(ws?.repos
+                  ? ws.repos.map(
+                      r =>
+                        `${repoLine(r)}${r.baseBranch ? `, made from ${r.baseBranch}` : ''}`,
+                    )
+                  : [
+                      `On ${branch}${base && base !== defaultBranch ? `, made from ${base}` : ''}.`,
+                    ]),
+                own.length
+                  ? `${own.length} ${own.length === 1 ? 'thread' : 'threads'}, last active ${relativeTime(last)}`
+                  : 'No threads yet',
+              ].join('\n')}
+              branch={worktreeBranch(w)}
+              pending={
+                going && (
+                  <RemovingLine
                     name={w.name}
-                    actions={actions}
-                    icon={icon}
+                    branch={branch}
+                    folders={w.repos.length}
+                    threads={own.length}
+                    cloud={pl === 'cloud'}
+                    waiting={waits(shared, pl, going.turn)}
                   />
-                )}
-                onNewThread={() => void host.newThread(project.id, w.id)}
-                menu={worktreeMenu({
-                  project,
-                  worktree: w,
-                  branch,
-                  busy,
-                  ws,
-                  run,
-                  own,
-                  merged,
-                  placement: pl,
-                  onRename: () => onRenaming(w.id),
-                  onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
-                  openConflicts:
-                    openConflicts && (() => openConflicts(w.id, pl)),
-                })}
-              />
-              {blocked && localBranch && (
-                <RepairCard
-                  text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
-                  action={`Swap with ${main}`}
-                  disabled={busy}
-                  onRun={() =>
-                    void run(() => host.swapWithLocal(project.id, w.id), {
-                      activity: {
-                        at: w.id,
-                        text: `Swapping with ${main}…`,
-                        title: `Swapping branches with ${main}`,
-                      },
-                    })
-                  }
+                )
+              }
+              renaming={renaming === w.id && !going}
+              onRename={name => {
+                onRenaming(null);
+                if (name === null || name === w.name) return;
+                void host
+                  .renameWorktree(project.id, w.id, name)
+                  .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
+              }}
+              {...placeOf(w.id, own)}
+              status={ws}
+              base={base}
+              merged={merged}
+              finished={finished}
+              onCleanup={
+                finished
+                  ? () => confirmAndRemove(w, branch, ws, own)
+                  : undefined
+              }
+              problem={
+                w.problem ??
+                (blocked
+                  ? `${defaultBranch} is checked out here, so ${main} can't use it`
+                  : null)
+              }
+              onConflicts={openConflicts && (() => openConflicts(w.id, pl))}
+              iconPicker={icon => (
+                <PlaceActionsPicker
+                  name={w.name}
+                  actions={actions}
+                  icon={icon}
                 />
               )}
-            </>
-          )}
-        />
+              onNewThread={() => void host.newThread(project.id, w.id)}
+              menu={worktreeMenu({
+                project,
+                worktree: w,
+                branch,
+                busy,
+                ws,
+                run,
+                own,
+                merged,
+                placement: pl,
+                onRename: () => onRenaming(w.id),
+                onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
+                openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
+              })}
+            />
+            {blocked && localBranch && (
+              <RepairCard
+                text={`${defaultBranch} is checked out in this worktree, so ${main} can't switch to it or merge into it. Swap them: ${main} takes ${defaultBranch} and this worktree takes ${localBranch}, each with its threads.`}
+                action={`Swap with ${main}`}
+                disabled={busy}
+                onRun={() =>
+                  void run(() => host.swapWithLocal(project.id, w.id), {
+                    activity: {
+                      at: w.id,
+                      text: `Swapping with ${main}…`,
+                      title: `Swapping branches with ${main}`,
+                    },
+                  })
+                }
+              />
+            )}
+          </>
+        )}
+      />
+    );
+  };
+
+  const classified = sortedWorktrees.map(w => ({w, info: classify(w)}));
+  const activeWorktreeGroups = classified
+    .filter(({info}) => info.finished === null)
+    .map(({w, info}) => renderWorktree(w, info));
+
+  const finishedEntries = classified.filter(({info}) => info.finished !== null);
+
+  const cleanupAllFinished = () => {
+    const dirtyCount = finishedEntries.filter(
+      ({info}) => (info.ws?.dirty ?? 0) > 0,
+    ).length;
+
+    const totalThreads = finishedEntries.reduce(
+      (sum, {info}) => sum + info.own.length,
+      0,
+    );
+
+    const threadNote = totalThreads
+      ? `Its ${totalThreads === 1 ? 'thread is' : `${totalThreads} threads are`} archived. `
+      : '';
+
+    if (
+      !confirm(
+        `Clean up ${finishedEntries.length} finished ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
+      )
+    )
+      return;
+    const force =
+      dirtyCount > 0 &&
+      confirm(
+        `${dirtyCount} of them ${dirtyCount === 1 ? 'has' : 'have'} uncommitted changes that will be lost. Remove those anyway?`,
       );
-    });
+
+    for (const {w, info} of finishedEntries) {
+      const hasDirty = (info.ws?.dirty ?? 0) > 0;
+      if (hasDirty && !force) continue;
+      shared.onRemoveWorktree(w.id, pl, hasDirty);
+    }
+  };
 
   // Worktrees being made stand where they will appear, last, until they're in the list.
   const pending = shared.creating
@@ -463,8 +582,42 @@ export function PlaceTree({
   return (
     <>
       {localGroup}
-      {worktreeGroups}
+      {activeWorktreeGroups}
       {pending}
+      {finishedEntries.length > 0 && (
+        <div className="mt-3 border-t border-hairline-soft pt-2.5">
+          <div className="mb-1.5 flex items-center justify-between px-2">
+            <button
+              type="button"
+              aria-expanded={finishedOpen}
+              onClick={() => setFinishedOpen(v => !v)}
+              className="flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
+            >
+              <span>Finished ({finishedEntries.length})</span>
+              <ChevronDownIcon
+                size={12}
+                aria-hidden
+                className={cn(
+                  'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+                  !finishedOpen && '-rotate-90',
+                )}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={cleanupAllFinished}
+              className="cursor-pointer font-sans text-[11px] font-medium text-muted-soft hover:text-ink"
+            >
+              Clean up all
+            </button>
+          </div>
+          {finishedOpen && (
+            <div>
+              {finishedEntries.map(({w, info}) => renderWorktree(w, info))}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

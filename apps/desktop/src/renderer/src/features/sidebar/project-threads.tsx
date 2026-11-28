@@ -28,7 +28,7 @@ import {
 } from './place-tree';
 import {placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
-import {useWorktreeStatus} from './use-worktree-status';
+import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /** What a place's row says while a blocked change runs again with the go-ahead. */
@@ -90,6 +90,17 @@ export function ProjectThreads({
 
   const signature = placesSignature(project, threads);
   const [localStatus, reloadLocal] = local;
+
+  const hasLocalWorktrees = project.worktrees.some(
+    w => (w.placement ?? 'local') === 'local',
+  );
+
+  const localPrs = useWorktreePrs(
+    project.id,
+    open && localStatus?.git === true && hasLocalWorktrees,
+    signature,
+    'local',
+  );
 
   // Cloud's state is read from the project's machine, so only once Cloud is set up.
   const [cloudStatus, reloadCloud] = useWorktreeStatus(
@@ -293,6 +304,7 @@ export function ProjectThreads({
       shared={shared}
       placement={pl}
       status={pl === 'local' ? localStatus : cloudStatus}
+      prs={pl === 'local' ? localPrs : undefined}
       folder={folder}
       cloudItems={cloudMenuItems({
         project,

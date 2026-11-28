@@ -331,6 +331,8 @@ export interface BranchStatus {
   behind: number;
   /** The worktree's folder is gone from disk. */
   missing: boolean;
+  /** Pull request opened from the worktree's branch, when known. */
+  pr?: BranchPr | null;
   /** Files git left with conflicts, across the repositories. */
   conflicts: number;
   /** A merge or rebase is in progress, waiting to be finished or aborted, conflicts resolved or not. */
