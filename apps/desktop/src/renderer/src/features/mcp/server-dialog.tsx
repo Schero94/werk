@@ -211,7 +211,7 @@ export function ServerDialog({
           <Field>
             <HintedLabel
               htmlFor="mcp-command"
-              hint="Runs on this computer in your home folder, or the project's first folder for project servers."
+              hint="Runs on this computer in your home folder, or the workspace's first folder for workspace servers."
             >
               Command
             </HintedLabel>

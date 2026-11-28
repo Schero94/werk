@@ -31,9 +31,12 @@ const placeOf = (scope: MemoryScope) =>
     ? 'Yours'
     : scope.kind === 'system'
       ? scope.name
-      : 'This project';
+      : 'This workspace';
 
-const WHERE: Record<string, string> = {yours: 'Yours', project: 'This project'};
+const WHERE: Record<string, string> = {
+  yours: 'Yours',
+  project: 'This workspace',
+};
 
 function Row({
   text,

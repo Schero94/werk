@@ -153,14 +153,14 @@ export function mentionSections(
       ? [
           {label: 'Files', rows: query.trim() ? fileRows(files, query) : []},
           {label: 'Threads', rows: rank(threads, query)},
-          {label: 'Projects', rows: rank(projects, query)},
+          {label: 'Workspaces', rows: rank(projects, query)},
           {label: 'Bots', rows: rank(bots, query)},
           {label: 'Apps', rows: rank(apps, query)},
         ]
       : [
           {label: 'Bots', rows: rank(bots, query)},
           {label: 'Apps', rows: rank(apps, query)},
-          {label: 'Projects', rows: rank(projects, query)},
+          {label: 'Workspaces', rows: rank(projects, query)},
           {label: 'Threads', rows: rank(threads, query)},
         ];
 

@@ -24,7 +24,7 @@ const scopeLabel = (scope: MemoryScope) =>
       ? scope.remote
       : scope.kind === 'system'
         ? `${scope.name} (shared)`
-        : 'This project';
+        : 'This workspace';
 
 /**
  * Something the agent wants to remember, change or forget. The user can reword a new or changed entry, and move a
@@ -152,7 +152,7 @@ export function MemoryProposalCard({
               onChange={e => setToUser(e.target.checked)}
               disabled={busy}
             />
-            Keep for all my projects
+            Keep for all my workspaces
           </label>
         )}
         <div className="ml-auto flex shrink-0 items-center gap-2">

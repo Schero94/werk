@@ -77,7 +77,7 @@ export function ProjectProposalCard({
           : creating
             ? proposal.move
               ? `Added ${proposal.to} and moved this thread there. Its rules and memory apply from your next message`
-              : `Added ${proposal.to} to your projects`
+              : `Added ${proposal.to} to your workspaces`
             : `Working in ${proposal.to}. Its rules and memory apply from your next message`}
       </ProposalNote>
     );
@@ -183,7 +183,7 @@ export function ProjectProposalCard({
       <div className="flex flex-col gap-0.5 px-4 pt-3.5 pb-1">
         <h3 className="type-body text-pretty text-ink">
           {creating
-            ? `Add ${trimmedName} as a project?`
+            ? `Add ${trimmedName} as a workspace?`
             : `Move this thread to ${proposal.to}?`}
         </h3>
         <p
@@ -208,7 +208,7 @@ export function ProjectProposalCard({
               maxLength={200}
               onChange={e => setName(e.target.value)}
               placeholder={proposal.to}
-              aria-label="Project name"
+              aria-label="Workspace name"
               className="h-7 min-w-0 flex-1 rounded-(--radius-control) border border-hairline bg-surface-soft px-2 type-small text-ink outline-none focus:border-ink/40"
             />
           </label>

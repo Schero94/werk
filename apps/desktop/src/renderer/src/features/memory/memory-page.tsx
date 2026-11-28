@@ -413,8 +413,8 @@ function PlaceView({
         title={isUser ? 'Your memory' : place.name}
         description={
           isUser
-            ? 'What the agent remembers about you, in every project.'
-            : 'What the agent remembers about this project.'
+            ? 'What the agent remembers about you, in every workspace.'
+            : 'What the agent remembers about this workspace.'
         }
       >
         <Button
@@ -476,7 +476,7 @@ function PlaceView({
                 ? 'Try other words, or look in archived entries.'
                 : isUser
                   ? 'Tell the agent how you like to work, or add a memory here.'
-                  : 'The agent suggests facts worth keeping as it works in this project.'
+                  : 'The agent suggests facts worth keeping as it works in this workspace.'
             }
           />
         </SettingsCard>

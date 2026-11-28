@@ -22,7 +22,7 @@ const SLICES = [
   },
   {key: 'skills', label: 'Skills', hint: 'Skill list and loader'},
   {key: 'mcp', label: 'MCP servers', hint: 'Connected server tools'},
-  {key: 'rules', label: 'Project rules', hint: 'AGENTS.md and similar files'},
+  {key: 'rules', label: 'Workspace rules', hint: 'AGENTS.md and similar files'},
   {
     key: 'conversation',
     label: 'Conversation',

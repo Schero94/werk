@@ -186,15 +186,15 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     actions.push({
       id: 'project',
       group: 'Actions',
-      label: 'Switch project',
+      label: 'Switch workspace',
       icon: <FolderIcon />,
-      keywords: 'project workspace open change',
+      keywords: 'workspace project open change',
       meta: current?.name,
-      placeholder: 'Pick a project…',
+      placeholder: 'Pick a workspace…',
       items: () =>
         a.projects!.map(p => ({
           id: p.id,
-          group: 'Project',
+          group: 'Workspace',
           label: p.name,
           icon: <FolderIcon />,
           meta: p.id === current?.id ? 'Current' : undefined,
@@ -208,11 +208,11 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
     for (const p of a.projects!)
       projects.push({
         id: `project:${p.id}`,
-        group: 'Projects',
+        group: 'Workspaces',
         label: p.name,
         icon: <FolderIcon />,
-        keywords: 'project',
-        meta: p.id === current?.id ? 'Current project' : 'Project',
+        keywords: 'workspace project',
+        meta: p.id === current?.id ? 'Current workspace' : 'Workspace',
         searchOnly: true,
         run: () => {
           if (p.id !== current?.id) a.switchProject!(p.id);

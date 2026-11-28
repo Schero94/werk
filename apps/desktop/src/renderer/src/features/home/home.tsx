@@ -161,7 +161,7 @@ export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
         <PageActions>
           <Button onClick={onCreateProject}>
             <PlusIcon size={13} />
-            New project
+            New workspace
           </Button>
         </PageActions>
       </PageBody>
@@ -209,7 +209,7 @@ export function StartError({
           onClick={onEditProject}
           className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
         >
-          Edit project
+          Edit workspace
           <ArrowRightIcon />
         </Button>
       ) : (
@@ -703,7 +703,7 @@ export function NewThread({
             <DropdownMenu>
               <DropdownMenuTrigger
                 className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"
-                title="Choose a project"
+                title="Choose a workspace"
               >
                 {project.name}
               </DropdownMenuTrigger>
@@ -722,7 +722,7 @@ export function NewThread({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={onNewProject}>
                   <PlusIcon size={13} />
-                  <span className="flex-1">New project</span>
+                  <span className="flex-1">New workspace</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

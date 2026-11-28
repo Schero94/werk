@@ -265,7 +265,7 @@ export function ProjectColumn({
                         onClick={() => requestNewWorktree(project.id)}
                       >
                         <PlusIcon size={13} />
-                        New workspace
+                        New worktree…
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -439,7 +439,7 @@ export function HomeColumn({
 
   return (
     <>
-      <SidebarTop title="Projects" />
+      <SidebarTop title="Workspaces" />
       <SidebarScroll className="pt-0.5">
         <SidebarSection
           // Level with the rail's Projects button, as in a project's column.

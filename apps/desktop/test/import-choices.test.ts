@@ -136,7 +136,7 @@ test('titles, previews and the summary read naturally', () => {
   const result = {connections: 13, projects: 11, skills: 1, problems: []};
   assert.equal(
     importSummary(result),
-    'Imported 13 connections, 11 projects and 1 skill.',
+    'Imported 13 connections, 11 workspaces and 1 skill.',
   );
 
   assert.equal(

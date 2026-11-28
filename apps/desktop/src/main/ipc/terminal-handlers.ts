@@ -35,7 +35,7 @@ export function terminalHandlers(
     async openTerminalTab(place, owner, index = 0) {
       const folder = (await folders(place))[index];
       if (!folder)
-        throw new Error("That folder isn't in this project anymore.");
+        throw new Error("That folder isn't in this workspace anymore.");
 
       return tabs.openTerminal(place, folder, owner);
     },

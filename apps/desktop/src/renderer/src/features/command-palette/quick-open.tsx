@@ -193,7 +193,7 @@ export function QuickOpen({
 
   const placeholder =
     picking === 'project'
-      ? 'Pick a project…'
+      ? 'Pick a workspace…'
       : picking === 'place'
         ? 'Pick a branch or worktree…'
         : currentProject
@@ -243,7 +243,7 @@ export function QuickOpen({
                 onClick={() => startPicking('project')}
               >
                 <FolderIcon />
-                <span className="flex-1 text-left">Switch project</span>
+                <span className="flex-1 text-left">Switch workspace</span>
                 {currentProject && (
                   <CommandMeta>{currentProject.name}</CommandMeta>
                 )}
@@ -285,7 +285,7 @@ export function QuickOpen({
               </CommandItem>
             ))}
           {picking === 'project' && projectRows.length === 0 && (
-            <CommandNote>No matching projects</CommandNote>
+            <CommandNote>No matching workspaces</CommandNote>
           )}
           {picking === 'place' &&
             placeRows.map((p, i) => {

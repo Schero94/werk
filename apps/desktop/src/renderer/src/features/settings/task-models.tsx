@@ -26,7 +26,7 @@ export function TaskModels({
   return (
     <SettingsSection
       title="Default models"
-      hint="Pick from your enabled models. Applies to every project from the next message."
+      hint="Pick from your enabled models. Applies to every workspace from the next message."
     >
       <SettingsCard>
         <TaskModelRow

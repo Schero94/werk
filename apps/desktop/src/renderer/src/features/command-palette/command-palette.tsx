@@ -400,7 +400,7 @@ export function CommandPalette({
             rescroll.current = undefined;
             setQuery(e.target.value);
           }}
-          placeholder={parent?.placeholder ?? 'Search commands and projects…'}
+          placeholder={parent?.placeholder ?? 'Search commands and workspaces…'}
         />
         {/* No scrollbar track: the app's is 10px and invisible until scrolling, which left the rows lopsided. */}
         <div

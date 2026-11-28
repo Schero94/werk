@@ -250,8 +250,8 @@ export function PlaceTree({
           }
           tooltip={[
             pl === 'cloud'
-              ? "Cloud · the project's cloud machine"
-              : `Local · ${folder ? displayPath(folder) : "the project's folders"}`,
+              ? "Cloud · the workspace's cloud machine"
+              : `Local · ${folder ? displayPath(folder) : "the workspace's folders"}`,
             pl === 'cloud'
               ? 'Its own checkout, kept between threads. Threads here run on the machine.'
               : 'Your own checkout: what your terminal and editor see.',
@@ -503,7 +503,7 @@ export function CloudSetupPlace({
         kind="cloud"
         name="Cloud"
         tooltip={[
-          "Cloud · the project's cloud machine",
+          "Cloud · the workspace's cloud machine",
           cloudState === 'setting-up'
             ? 'Being set up: a thread is getting the machine ready.'
             : cloudAvailable

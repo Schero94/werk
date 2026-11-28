@@ -376,7 +376,7 @@ export function ProjectMenu({
       <DropdownMenuTrigger
         render={
           <SidebarAction
-            title="Project actions"
+            title="Workspace actions"
             aria-label={`Actions for ${project.name}`}
           />
         }
@@ -393,7 +393,7 @@ export function ProjectMenu({
         {extra}
         <DropdownMenuItem onClick={onEdit}>
           <PencilIcon size={13} />
-          Edit project
+          Edit workspace
         </DropdownMenuItem>
         {threadIds && (
           <DropdownMenuItem
@@ -429,7 +429,7 @@ export function ProjectMenu({
           }}
         >
           <TrashIcon size={13} />
-          Delete project
+          Delete workspace
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

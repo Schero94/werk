@@ -37,7 +37,7 @@ type Step = 'start' | 'project' | 'place';
 
 const PROMPTS: Record<Step, string> = {
   start: 'Start a new thread?',
-  project: 'Which project?',
+  project: 'Which workspace?',
   place: 'Which branch or worktree?',
 };
 

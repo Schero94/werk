@@ -3,7 +3,7 @@ import type {
   BotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, FoldersIcon} from 'lucide-react';
+import {BotIcon, OrbitIcon} from 'lucide-react';
 import {useState, type ComponentProps, type ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
@@ -132,13 +132,13 @@ export function AppRail({
         className="flex flex-col items-center gap-0.5 rounded-[11px] border border-hairline-soft bg-[color-mix(in_oklab,var(--color-floor),var(--color-ink)_4%)] p-[3px]"
       >
         <PillSegment
-          label="Projects"
+          label="Workspaces"
           active={mode === 'projects'}
           dot={projectsNeed?.dot ?? null}
           status={projectsNeed?.text}
           onClick={onHome}
         >
-          <FoldersIcon size={16} />
+          <OrbitIcon size={16} />
         </PillSegment>
         <PillSegment
           label="Bots"
@@ -232,7 +232,7 @@ export function AppRail({
             })}
           </div>
           <RailButton
-            label="New project"
+            label="New workspace"
             active={creatingProject}
             onClick={onNewProject}
           >

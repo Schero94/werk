@@ -49,7 +49,7 @@ import {host} from '@/lib/host';
 const STEPS = [
   {
     title: 'Start a machine and clone the repository',
-    detail: 'One Linux machine for this project, kept between threads.',
+    detail: 'One Linux machine for this workspace, kept between threads.',
     icon: CloudIcon,
   },
   {

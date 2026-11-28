@@ -48,7 +48,7 @@ export function McpPanel() {
             Servers <SettingsCount>{servers.length}</SettingsCount>
           </>
         }
-        hint="Every project can use these."
+        hint="Every workspace can use these."
         hintTitle={view.globalFile}
         actions={
           <Button
@@ -95,7 +95,7 @@ export function McpPanel() {
       {dialog && (
         <ServerDialog
           server={dialog.server}
-          where="in every project"
+          where="in every workspace"
           onClose={() => setDialog(null)}
           onSave={entries => save(entries, dialog.server?.name)}
           secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}

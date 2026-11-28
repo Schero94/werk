@@ -69,7 +69,7 @@ export function describeRule(rule: PermissionRule): string {
         return m.scope === 'user'
           ? 'Remember things about you'
           : m.scope
-            ? 'Remember things about this project'
+            ? 'Remember things about this workspace'
             : 'Change long-term memory';
 
       return `Change n8n Loop's ${m.domain} settings`;

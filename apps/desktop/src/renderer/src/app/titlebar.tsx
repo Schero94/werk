@@ -174,7 +174,7 @@ export function Titlebar({
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
             <FolderPlusIcon size={14} />
-            <BreadcrumbText className="text-ink">New project</BreadcrumbText>
+            <BreadcrumbText className="text-ink">New workspace</BreadcrumbText>
           </span>
         </Breadcrumb>
       ) : bot ? (

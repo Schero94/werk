@@ -346,7 +346,7 @@ function FieldPicker({
 
   const name = (v: string) =>
     options.find(o => o.value === v)?.label ??
-    (field.projects ? 'a removed project' : v);
+    (field.projects ? 'a removed workspace' : v);
 
   const picked = values.length ? values.map(name).join(' or ') : undefined;
   const label = field.projects

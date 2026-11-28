@@ -85,12 +85,12 @@ const COPY_MODES: {value: CopyMode; label: string; description: string}[] = [
   {
     value: 'add',
     label: 'Add to default',
-    description: 'Copy the default, plus patterns for this project.',
+    description: 'Copy the default, plus patterns for this workspace.',
   },
   {
     value: 'replace',
     label: 'Replace default',
-    description: 'Ignore the default and copy only this project’s patterns.',
+    description: 'Ignore the default and copy only this workspace’s patterns.',
   },
 ];
 
@@ -222,7 +222,7 @@ export function ProjectPage({
       <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
         <PageBody>
           <SettingsHeader
-            title="New project"
+            title="New workspace"
             description={
               onLaptop
                 ? 'n8n Loop reads and changes files only inside the folders you add.'
@@ -232,7 +232,7 @@ export function ProjectPage({
           <PageForm onSubmit={onSubmit}>
             <SettingsGroup>
               <SettingsGroupHead>
-                <SettingsGroupTitle>Project</SettingsGroupTitle>
+                <SettingsGroupTitle>Workspace</SettingsGroupTitle>
               </SettingsGroupHead>
               <SettingsCard>
                 <SettingsRow
@@ -242,13 +242,13 @@ export function ProjectPage({
                   <ProjectIconPicker value={icon} onChange={setIcon} />
                   <Input
                     id="project-name"
-                    aria-label="Project name"
+                    aria-label="Workspace name"
                     className="h-8 w-64"
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder={
                       drafts[0]?.name ??
-                      (pending ? draftName(pending) : 'My project')
+                      (pending ? draftName(pending) : 'My workspace')
                     }
                     autoFocus
                   />
@@ -302,7 +302,7 @@ export function ProjectPage({
                 Cancel
               </Button>
               <Button type="submit" size="sm">
-                Create project
+                Create workspace
               </Button>
             </PageActions>
           </PageForm>
@@ -343,7 +343,7 @@ export function ProjectPage({
             <PageForm onSubmit={onSubmit}>
               <SettingsGroup>
                 <SettingsGroupHead>
-                  <SettingsGroupTitle>Project</SettingsGroupTitle>
+                  <SettingsGroupTitle>Workspace</SettingsGroupTitle>
                 </SettingsGroupHead>
                 <SettingsCard>
                   <SettingsRow
@@ -353,11 +353,11 @@ export function ProjectPage({
                     <ProjectIconPicker value={icon} onChange={setIcon} />
                     <Input
                       id="project-name"
-                      aria-label="Project name"
+                      aria-label="Workspace name"
                       className="h-8 w-64"
                       value={name}
                       onChange={e => setName(e.target.value)}
-                      placeholder={drafts[0]?.name ?? 'My project'}
+                      placeholder={drafts[0]?.name ?? 'My workspace'}
                     />
                   </SettingsRow>
                 </SettingsCard>
@@ -396,7 +396,7 @@ export function ProjectPage({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SettingsGroupTitle>Behaviour</SettingsGroupTitle>
                     <SettingsGroupHint>
-                      How threads in this project commit and remember.
+                      How threads in this workspace commit and remember.
                     </SettingsGroupHint>
                   </div>
                 </SettingsGroupHead>
@@ -413,7 +413,7 @@ export function ProjectPage({
                   </SettingsRow>
                   <SettingsRow
                     title="Use long-term memory"
-                    description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this project's threads out of memory entirely."
+                    description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this workspace's threads out of memory entirely."
                   >
                     <Switch
                       aria-label="Use long-term memory"
@@ -438,7 +438,7 @@ export function ProjectPage({
                   >
                     {copyMode !== 'default' && (
                       <Input
-                        aria-label="This project's patterns"
+                        aria-label="This workspace's patterns"
                         className="h-8 w-48 font-mono text-xs"
                         value={ownCopy}
                         placeholder={
@@ -450,7 +450,7 @@ export function ProjectPage({
                     )}
                     <SettingsSelect
                       title="Copy into new worktrees"
-                      aria-label="How this project uses the default"
+                      aria-label="How this workspace uses the default"
                       label={COPY_MODES.find(m => m.value === copyMode)!.label}
                       value={copyMode}
                       onValueChange={v => setCopyMode(v as CopyMode)}
@@ -599,7 +599,7 @@ function DeleteProjectSection({
       </SettingsGroupHead>
       <SettingsCard>
         <SettingsRow
-          title="Delete this project"
+          title="Delete this workspace"
           description={`Removes "${name}" and all of its threads. Nothing on disk is touched.`}
         >
           <Button

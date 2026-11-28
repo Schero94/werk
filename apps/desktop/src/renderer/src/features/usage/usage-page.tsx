@@ -99,7 +99,7 @@ function Explorer({
       // A deleted thread's spend stays in the ledger, under its old id.
       names: {
         bot: (id: string) => byId.get(id)?.name ?? 'Deleted bot',
-        project: (id: string) => projects.get(id)?.name ?? 'Deleted project',
+        project: (id: string) => projects.get(id)?.name ?? 'Deleted workspace',
         thread: (id: string) => {
           if (id === NO_THREAD) return 'Memory upkeep';
           const t = threads.get(id);
@@ -268,7 +268,7 @@ function Explorer({
         )}
         {all.projects.length > 0 && (
           <>
-            <SidebarSection className="mt-5">Projects</SidebarSection>
+            <SidebarSection className="mt-5">Workspaces</SidebarSection>
             <div className="flex flex-col gap-0.5">
               {all.projects.map(p =>
                 nav(
@@ -404,7 +404,7 @@ function Explorer({
                 const share = b.total > 0 ? t.cost / b.total : 0;
                 const dreaming = t.id === NO_THREAD;
                 const detail = dreaming
-                  ? 'every project'
+                  ? 'every workspace'
                   : scope.kind === 'model'
                     ? t.botId
                       ? lookup.names.bot(t.botId)

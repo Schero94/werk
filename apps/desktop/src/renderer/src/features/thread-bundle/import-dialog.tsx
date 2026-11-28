@@ -129,7 +129,7 @@ function ImportContent({
 
         {preview.note && <NoteQuote note={preview.note} />}
 
-        <Section title="Project">
+        <Section title="Workspace">
           {project ? (
             <div className="flex items-center justify-between gap-3 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-2.5 py-2">
               <div className="min-w-0 type-small">
@@ -149,14 +149,14 @@ function ImportContent({
                   singleLineDescription: true,
                 }))}
                 onValueChange={setProjectId}
-                aria-label="Project"
+                aria-label="Workspace"
               />
             </div>
           ) : (
             <Alert>
               <CircleAlertIcon />
               <AlertDescription>
-                Add a project with a folder on this computer first; imported
+                Add a workspace with a folder on this computer first; imported
                 threads run in its Local checkout.
               </AlertDescription>
             </Alert>

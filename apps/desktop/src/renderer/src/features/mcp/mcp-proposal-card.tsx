@@ -142,7 +142,7 @@ function Applied({
       {editing && (
         <ServerDialog
           server={server}
-          where="in every project"
+          where="in every workspace"
           onClose={() => setEditing(false)}
           onSave={async ([entry]) => {
             if (!entry) return;
@@ -380,7 +380,7 @@ function PendingSave({
       {editing && (
         <ServerDialog
           server={{name: draft.name, config: draft.config}}
-          where="in every project"
+          where="in every workspace"
           onClose={() => setEditing(false)}
           onSave={async ([entry]: ServerEntry[]) => {
             if (entry)
@@ -716,7 +716,7 @@ function PendingSignIn({
       {editing && server && (
         <ServerDialog
           server={{name: server.name, config: server.config}}
-          where="in every project"
+          where="in every workspace"
           onClose={() => setEditing(false)}
           // The agent is waiting on this server, so it keeps its name; only how it connects changes.
           onSave={async ([entry]: ServerEntry[]) => {

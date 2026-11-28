@@ -403,7 +403,7 @@ export function ProjectIconPicker({
             variant="outline"
             size="icon"
             title="Change icon"
-            aria-label="Change project icon"
+            aria-label="Change workspace icon"
             className="text-muted-ink"
           />
         }

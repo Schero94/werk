@@ -32,7 +32,7 @@ const UNAVAILABLE_TEXT: Record<
   cloud: {
     title: 'Not on this computer',
     detail:
-      "Checks aren't available for a checkout on the project's cloud machine yet.",
+      "Checks aren't available for a checkout on the workspace's cloud machine yet.",
   },
   'no-gh': {
     title: 'GitHub CLI not found',
@@ -161,7 +161,7 @@ export function ChecksPanel(props: {
     return (
       <EmptyState
         title="No checkout"
-        detail="Open a project to see its pull request."
+        detail="Open a workspace to see its pull request."
       />
     );
 

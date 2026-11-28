@@ -94,13 +94,13 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
         <SettingsGroupHead className="items-end">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <SettingsGroupTitle>
-              {projectId ? 'Project skills' : 'Skills'}{' '}
+              {projectId ? 'Workspace skills' : 'Skills'}{' '}
               <SettingsCount>{mine.length}</SettingsCount>
             </SettingsGroupTitle>
             <SettingsGroupHint>
               {projectId
-                ? `Found in ${list(folders)} inside this project's folders.`
-                : `Found in ${list(folders)}. Every project sees these.`}
+                ? `Found in ${list(folders)} inside this workspace's folders.`
+                : `Found in ${list(folders)}. Every workspace sees these.`}
             </SettingsGroupHint>
           </div>
           {view.skills.length > 0 && (
@@ -128,7 +128,7 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
                 <>
                   A skill is a folder with a SKILL.md file. Put one in{' '}
                   {folders[0]}
-                  {projectId ? ' in this project' : ''} and it shows up here.
+                  {projectId ? ' in this workspace' : ''} and it shows up here.
                 </>
               }
             />
@@ -151,7 +151,7 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
                 <SettingsCount>{learned.length}</SettingsCount>
               </SettingsGroupTitle>
               <SettingsGroupHint>
-                Written and improved by the agent as it works in this project,
+                Written and improved by the agent as it works in this workspace,
                 kept by n8n Loop rather than in the repository.
               </SettingsGroupHint>
             </div>
@@ -171,7 +171,8 @@ export function SkillsPanel({projectId}: {projectId: string | null}) {
                 <SettingsCount>{globalSkills.length}</SettingsCount>
               </SettingsGroupTitle>
               <SettingsGroupHint>
-                Skills every project sees, found in {list(view.globalFolders)}.
+                Skills every workspace sees, found in {list(view.globalFolders)}
+                .
               </SettingsGroupHint>
             </div>
           </SettingsGroupHead>

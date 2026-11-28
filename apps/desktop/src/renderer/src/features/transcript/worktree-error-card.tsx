@@ -99,7 +99,7 @@ export function WorktreeErrorCard({
             {why}, so nothing can run here.{' '}
             {threads === 0
               ? `Delete the worktree to start new threads in ${local}.`
-              : `Move its ${plural(threads)} to ${local} to carry on in the project’s main checkout.`}
+              : `Move its ${plural(threads)} to ${local} to carry on in the workspace’s main checkout.`}
           </p>
         </div>
         {error && <p className="type-small text-error-ink">{error}</p>}

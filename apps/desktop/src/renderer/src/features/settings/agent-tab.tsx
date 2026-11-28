@@ -153,7 +153,7 @@ export function AgentTab({
     if (rule.match.kind !== 'external' || !rule.match.project) return verdict;
     const id = rule.match.project;
 
-    return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed project'}`;
+    return `${verdict} in ${projects.find(p => p.id === id)?.name ?? 'a removed workspace'}`;
   };
 
   return (
@@ -162,7 +162,7 @@ export function AgentTab({
 
       <SettingsSection
         title="Permissions"
-        hint="What new threads start with, in every project. A thread keeps its own, changed in its composer."
+        hint="What new threads start with, in every workspace. A thread keeps its own, changed in its composer."
       >
         <SettingsCard>
           <SettingsRow
@@ -238,7 +238,7 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Start threads without asking"
-            description="The agent starts new threads without a card, in the project and worktree it picked. A thread in a new worktree also needs worktrees to be allowed."
+            description="The agent starts new threads without a card, in the workspace and worktree it picked. A thread in a new worktree also needs worktrees to be allowed."
           >
             <Switch
               checked={settings.autoThreads}
@@ -258,7 +258,7 @@ export function AgentTab({
           </SettingsRow>
           <SettingsRow
             title="Copy into new worktrees"
-            description="Files git ignores, like .env, that each new worktree gets a copy of, in every project. Separate patterns with commas; leave empty to copy nothing."
+            description="Files git ignores, like .env, that each new worktree gets a copy of, in every workspace. Separate patterns with commas; leave empty to copy nothing."
           >
             <PatternsInput
               key={settings.worktreeCopy.join(',')}

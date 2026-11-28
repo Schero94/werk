@@ -201,7 +201,7 @@ export function ApprovalCard({
                 {rules.length > 1
                   ? describeRule(rule)
                   : rule.match.kind === 'external'
-                    ? 'Always allow in this project'
+                    ? 'Always allow in this workspace'
                     : "Don't ask again"}
               </span>
             </label>

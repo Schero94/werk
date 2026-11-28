@@ -11,7 +11,7 @@ export type ImportKind = 'connections' | 'projects' | 'skills';
 /** The kinds of thing an import brings over, in the order shown. MCP servers are "connections" to the user. */
 export const IMPORT_KINDS: {id: ImportKind; one: string; many: string}[] = [
   {id: 'connections', one: 'connection', many: 'connections'},
-  {id: 'projects', one: 'project', many: 'projects'},
+  {id: 'projects', one: 'workspace', many: 'workspaces'},
   {id: 'skills', one: 'skill', many: 'skills'},
 ];
 
