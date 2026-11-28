@@ -11,6 +11,7 @@ import {
 import {useState} from 'react';
 
 import {isBoolean, useStoredState} from '@/app/use-stored-state';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -149,14 +150,21 @@ export function ChecksList({
                     </span>
                   )}
                   {link && (
-                    <button
-                      type="button"
-                      onClick={() => window.open(link, '_blank')}
-                      aria-label="Open check"
-                      className="shrink-0 text-muted-ink hover:text-ink"
-                    >
-                      <ExternalLinkIcon size={13} />
-                    </button>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            onClick={() => window.open(link, '_blank')}
+                            aria-label="Open on GitHub"
+                            className="shrink-0 cursor-pointer text-muted-ink hover:text-ink"
+                          />
+                        }
+                      >
+                        <ExternalLinkIcon size={13} />
+                      </TooltipTrigger>
+                      <TooltipContent>Open on GitHub</TooltipContent>
+                    </Tooltip>
                   )}
                 </div>
                 {check.bucket === 'fail' && check.link && (

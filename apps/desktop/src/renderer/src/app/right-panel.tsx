@@ -22,6 +22,7 @@ import {
   DropdownMenuRadioItem,
 } from '@/components/ui/dropdown-menu';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SidebarResizeHandle} from '@/features/sidebar';
 import {cn} from '@/lib/utils';
 
@@ -62,9 +63,15 @@ const DOT: Record<Exclude<PanelBadge, number>, string> = {
 
 const MAC = navigator.platform.startsWith('Mac');
 
+const tabShortcut = (tab: PanelTab) => {
+  const {shortcut} = TAB_INFO[tab];
+
+  return shortcut ? panelShortcutLabel(shortcut, MAC) : undefined;
+};
+
 const tabLabel = (tab: PanelTab) => {
-  const {title, shortcut} = TAB_INFO[tab];
-  const keys = shortcut && panelShortcutLabel(shortcut, MAC);
+  const {title} = TAB_INFO[tab];
+  const keys = tabShortcut(tab);
 
   return keys ? `${title} (${keys})` : title;
 };
@@ -102,36 +109,52 @@ export function PanelTabs({
       >
         <TabsList variant="line" className={cn(side && 'gap-1')}>
           {PANEL_TABS.map(id => {
-            const Icon = TAB_INFO[id].icon;
+            const {title, icon: Icon} = TAB_INFO[id];
+            const shortcut = tabShortcut(id);
             const badge = id === tab ? undefined : badges[id];
 
             return (
-              <TabsTrigger
-                key={id}
-                value={id}
-                aria-label={tabLabel(id)}
-                title={tabLabel(id)}
-                className={cn(side && 'size-8 justify-center')}
-              >
-                <Icon size={15} />
-                {typeof badge === 'number' && badge > 0 && (
-                  <span
-                    aria-hidden
-                    className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
-                  >
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                )}
-                {typeof badge === 'string' && (
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'absolute top-0.5 right-0.5 size-1.5 rounded-full',
-                      DOT[badge],
-                    )}
-                  />
-                )}
-              </TabsTrigger>
+              <Tooltip key={id}>
+                <TooltipTrigger
+                  render={
+                    <TabsTrigger
+                      value={id}
+                      aria-label={tabLabel(id)}
+                      className={cn(side && 'size-8 justify-center')}
+                    />
+                  }
+                >
+                  <Icon size={15} />
+                  {typeof badge === 'number' && badge > 0 && (
+                    <span
+                      aria-hidden
+                      className="absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-ink px-1 text-[9px] leading-none font-semibold text-canvas tabular-nums"
+                    >
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
+                  {typeof badge === 'string' && (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'absolute top-0.5 right-0.5 size-1.5 rounded-full',
+                        DOT[badge],
+                      )}
+                    />
+                  )}
+                </TooltipTrigger>
+                <TooltipContent side={side ? 'left' : 'bottom'}>
+                  <span>{title}</span>
+                  {shortcut && (
+                    <kbd
+                      data-slot="kbd"
+                      className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
+                    >
+                      {shortcut}
+                    </kbd>
+                  )}
+                </TooltipContent>
+              </Tooltip>
             );
           })}
         </TabsList>
@@ -176,12 +199,22 @@ export function BotPanelTabs({
   return (
     <Tabs value={tab} onValueChange={v => onTab(v as BotPanelTab)}>
       <TabsList variant="line">
-        <TabsTrigger value="requests" aria-label="Requests" title="Requests">
-          <SendIcon size={15} />
-        </TabsTrigger>
-        <TabsTrigger value="folders" aria-label="Folders" title="Folders">
-          <FolderIcon size={15} />
-        </TabsTrigger>
+        <Tooltip>
+          <TooltipTrigger
+            render={<TabsTrigger value="requests" aria-label="Requests" />}
+          >
+            <SendIcon size={15} />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Requests</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={<TabsTrigger value="folders" aria-label="Folders" />}
+          >
+            <FolderIcon size={15} />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Folders</TooltipContent>
+        </Tooltip>
       </TabsList>
     </Tabs>
   );

@@ -49,6 +49,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {BranchPicker, SidebarAction} from '@/features/sidebar';
 import {host, local as localHost} from '@/lib/host';
@@ -428,26 +429,38 @@ export function SourceControl({
             </span>
           )}
           {!cloud && (
-            <SidebarAction
-              aria-label={`Stage ${path}`}
-              title="Stage"
-              disabled={git.busy !== null}
-              onClick={() => void git.stage([path])}
-              className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-            >
-              <PlusIcon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label={`Stage ${path}`}
+                    disabled={git.busy !== null}
+                    onClick={() => void git.stage([path])}
+                    className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+                  />
+                }
+              >
+                <PlusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Stage</TooltipContent>
+            </Tooltip>
           )}
           {!cloud && (
-            <SidebarAction
-              aria-label={`Discard changes in ${path}`}
-              title="Discard changes"
-              disabled={!canDiscard}
-              onClick={() => void discard([path])}
-              className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-            >
-              <Undo2Icon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label={`Discard changes in ${path}`}
+                    disabled={!canDiscard}
+                    onClick={() => void discard([path])}
+                    className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+                  />
+                }
+              >
+                <Undo2Icon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Discard changes</TooltipContent>
+            </Tooltip>
           )}
           {stats && !binary && <LineStat {...stats} />}
         </ContextMenuTrigger>
@@ -490,15 +503,21 @@ export function SourceControl({
             </span>
           )}
         </button>
-        <SidebarAction
-          aria-label={`Unstage ${path}`}
-          title="Unstage"
-          disabled={git.busy !== null}
-          onClick={() => void git.unstage([path])}
-          className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-        >
-          <MinusIcon size={13} />
-        </SidebarAction>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <SidebarAction
+                aria-label={`Unstage ${path}`}
+                disabled={git.busy !== null}
+                onClick={() => void git.unstage([path])}
+                className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+              />
+            }
+          >
+            <MinusIcon size={13} />
+          </TooltipTrigger>
+          <TooltipContent>Unstage</TooltipContent>
+        </Tooltip>
         {lines && <LineStat {...lines} />}
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -535,28 +554,40 @@ export function SourceControl({
         <div className="shrink-0 px-4 pb-2 text-[11px] text-muted-ink">
           <div className="flex items-center justify-end gap-1">
             {place && (
-              <SidebarAction
-                aria-label="Fetch from remote"
-                title="Fetch from remote"
-                disabled={fetching}
-                onClick={() => void fetchRemote()}
-              >
-                <CloudDownloadIcon
-                  size={13}
-                  className={cn(fetching && 'animate-pulse')}
-                />
-              </SidebarAction>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <SidebarAction
+                      aria-label="Fetch from remote"
+                      disabled={fetching}
+                      onClick={() => void fetchRemote()}
+                    />
+                  }
+                >
+                  <CloudDownloadIcon
+                    size={13}
+                    className={cn(fetching && 'animate-pulse')}
+                  />
+                </TooltipTrigger>
+                <TooltipContent>Fetch from remote</TooltipContent>
+              </Tooltip>
             )}
-            <SidebarAction
-              aria-label="Filter files"
-              title="Filter files"
-              onClick={() => {
-                setFilterOpen(o => !o);
-                setFilter('');
-              }}
-            >
-              <SearchIcon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label="Filter files"
+                    onClick={() => {
+                      setFilterOpen(o => !o);
+                      setFilter('');
+                    }}
+                  />
+                }
+              >
+                <SearchIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Filter files</TooltipContent>
+            </Tooltip>
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2 font-mono">
             <span className="flex min-w-0 flex-1 items-center">
@@ -686,19 +717,25 @@ export function SourceControl({
               }}
               className="min-h-0 resize-none py-1.5 pr-7 pl-2 type-small"
             />
-            <SidebarAction
-              aria-label="Write commit message"
-              title="Write a message for the staged changes"
-              disabled={!threadId || staged.length === 0 || writing}
-              onClick={() => void writeMessage()}
-              className="absolute top-1 right-1"
-            >
-              {writing ? (
-                <LoaderIcon size={13} className="animate-spin" />
-              ) : (
-                <SparklesIcon size={13} />
-              )}
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label="Write commit message"
+                    disabled={!threadId || staged.length === 0 || writing}
+                    onClick={() => void writeMessage()}
+                    className="absolute top-1 right-1"
+                  />
+                }
+              >
+                {writing ? (
+                  <LoaderIcon size={13} className="animate-spin" />
+                ) : (
+                  <SparklesIcon size={13} />
+                )}
+              </TooltipTrigger>
+              <TooltipContent>Write commit message</TooltipContent>
+            </Tooltip>
           </div>
           {mainAction && (
             <div className="mt-1.5 flex">
@@ -720,18 +757,25 @@ export function SourceControl({
               </Button>
               {menuItems.length > 0 && (
                 <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        size="sm"
-                        aria-label="More git actions"
-                        disabled={git.busy !== null}
-                        className="w-6 rounded-l-none border-l border-canvas/20 px-0"
-                      />
-                    }
-                  >
-                    <ChevronDownIcon size={13} />
-                  </DropdownMenuTrigger>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              size="sm"
+                              aria-label="More actions"
+                              disabled={git.busy !== null}
+                              className="w-6 rounded-l-none border-l border-canvas/20 px-0"
+                            />
+                          }
+                        />
+                      }
+                    >
+                      <ChevronDownIcon size={13} />
+                    </TooltipTrigger>
+                    <TooltipContent>More actions</TooltipContent>
+                  </Tooltip>
                   <DropdownMenuContent align="end">
                     {menuItems.map(item => (
                       <DropdownMenuItem
@@ -756,14 +800,20 @@ export function SourceControl({
             open={stagedOpen}
             onToggle={() => setStagedOpen(o => !o)}
           >
-            <SidebarAction
-              aria-label="Unstage all"
-              title="Unstage all"
-              disabled={git.busy !== null}
-              onClick={() => void git.unstage(staged.map(s => s.path))}
-            >
-              <MinusIcon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label="Unstage all"
+                    disabled={git.busy !== null}
+                    onClick={() => void git.unstage(staged.map(s => s.path))}
+                  />
+                }
+              >
+                <MinusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Unstage all</TooltipContent>
+            </Tooltip>
           </Section>
           {stagedOpen && (
             <div className="max-h-[30%] min-h-0 shrink-0 overflow-y-auto px-2">
@@ -784,23 +834,35 @@ export function SourceControl({
         onToggle={() => setChangesOpen(o => !o)}
       >
         {!cloud && unstaged.length > 0 && (
-          <SidebarAction
-            aria-label="Stage all changes"
-            title="Stage all changes"
-            disabled={git.busy !== null}
-            onClick={() => void git.stage(unstaged.map(c => c.path))}
-          >
-            <PlusIcon size={13} />
-          </SidebarAction>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <SidebarAction
+                  aria-label="Stage all changes"
+                  disabled={git.busy !== null}
+                  onClick={() => void git.stage(unstaged.map(c => c.path))}
+                />
+              }
+            >
+              <PlusIcon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>Stage all changes</TooltipContent>
+          </Tooltip>
         )}
         {canDiscard && unstaged.length > 0 && (
-          <SidebarAction
-            aria-label="Discard all changes"
-            title="Discard all changes"
-            onClick={() => void discard(unstaged.map(c => c.path))}
-          >
-            <Undo2Icon size={13} />
-          </SidebarAction>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <SidebarAction
+                  aria-label="Discard all changes"
+                  onClick={() => void discard(unstaged.map(c => c.path))}
+                />
+              }
+            >
+              <Undo2Icon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>Discard all changes</TooltipContent>
+          </Tooltip>
         )}
         {/* The page loads its diffs through the thread, so a checkout with no thread yet has none. */}
         {threadId && (unstaged.length > 0 || staged.length > 0) && (
@@ -862,13 +924,19 @@ export function SourceControl({
             open={commitsOpen}
             onToggle={() => setCommitsOpen(o => !o)}
           >
-            <SidebarAction
-              aria-label="Refresh commits"
-              title="Refresh"
-              onClick={log.reload}
-            >
-              <RotateCwIcon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label="Refresh commits"
+                    onClick={log.reload}
+                  />
+                }
+              >
+                <RotateCwIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Refresh commits</TooltipContent>
+            </Tooltip>
           </Section>
           {commitsOpen && <Commits log={log} />}
         </>

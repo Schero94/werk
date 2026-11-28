@@ -6,7 +6,12 @@ import {
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
+
+import {panelShortcutLabel} from './panel-shortcut';
+
+const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -47,11 +52,11 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
-  const toggleLabel = panelOpen
-    ? 'Hide right panel'
-    : need
-      ? `Show right panel, ${need.count} ${need.count === 1 ? 'thread needs' : 'threads need'} you`
-      : 'Show right panel';
+  const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
+  const toggleTitle = panelOpen ? 'Hide right panel' : 'Show right panel';
+  const toggleNote = need
+    ? `${need.count} ${need.count === 1 ? 'thread needs' : 'threads need'} you`
+    : undefined;
 
   return (
     // The background shorthand also overrides any image layers a theme gives [data-chrome].
@@ -98,29 +103,60 @@ export function WindowBar({
         )}
       >
         {panelOpen && panelTabs}
-        <BarButton
-          onClick={onTogglePanel}
-          disabled={!onTogglePanel}
-          title={toggleLabel}
-          aria-label={toggleLabel}
-          aria-pressed={panelOpen}
-        >
-          {/* As on the Threads tab: the dot sits in a notch cut from the icon. The icon is mirrored, so the mask is
-              drawn at the top left to land top right. */}
-          <span className="relative flex">
-            <SidebarIcon
-              size={15}
-              className={cn(
-                '-scale-x-100',
-                need &&
-                  '[mask-image:radial-gradient(circle_at_1px_1px,transparent_6px,black_6.5px)]',
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <BarButton
+                onClick={onTogglePanel}
+                disabled={!onTogglePanel}
+                aria-label={
+                  toggleNote ? `${toggleTitle}, ${toggleNote}` : toggleTitle
+                }
+                aria-pressed={panelOpen}
+              />
+            }
+          >
+            {/* As on the Threads tab: the dot sits in a notch cut from the icon. The icon is mirrored, so the mask is
+                drawn at the top left to land top right. */}
+            <span className="relative flex">
+              <SidebarIcon
+                size={15}
+                className={cn(
+                  '-scale-x-100',
+                  need &&
+                    '[mask-image:radial-gradient(circle_at_1px_1px,transparent_6px,black_6.5px)]',
+                )}
+              />
+              {need && (
+                <span
+                  className={cn('absolute -top-0.5 -right-0.5', need.dot)}
+                />
               )}
-            />
-            {need && (
-              <span className={cn('absolute -top-0.5 -right-0.5', need.dot)} />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            side="bottom"
+            align="end"
+            className={cn(toggleNote && 'flex-col items-start gap-0.5')}
+          >
+            <div className="flex items-center gap-1.5">
+              <span>{toggleTitle}</span>
+              {panelToggleShortcut && (
+                <kbd
+                  data-slot="kbd"
+                  className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
+                >
+                  {panelToggleShortcut}
+                </kbd>
+              )}
+            </div>
+            {toggleNote && (
+              <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+                {toggleNote}
+              </span>
             )}
-          </span>
-        </BarButton>
+          </TooltipContent>
+        </Tooltip>
       </div>
     </header>
   );

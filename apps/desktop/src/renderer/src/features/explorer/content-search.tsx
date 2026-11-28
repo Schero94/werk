@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {type ComponentProps, useEffect, useMemo, useRef, useState} from 'react';
 
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -22,15 +23,23 @@ const FIELD =
 /** A small on/off button inside the search field, lit while it's on. */
 function Toggle({
   on,
+  tooltip,
   className,
   ...props
-}: {on: boolean} & ComponentProps<typeof SidebarAction>) {
+}: {on: boolean; tooltip: string} & ComponentProps<typeof SidebarAction>) {
   return (
-    <SidebarAction
-      aria-pressed={on}
-      className={cn(on && 'bg-hairline-soft text-ink', className)}
-      {...props}
-    />
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <SidebarAction
+            aria-pressed={on}
+            className={cn(on && 'bg-hairline-soft text-ink', className)}
+            {...props}
+          />
+        }
+      />
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -127,7 +136,7 @@ export function ContentSearch({
             <Toggle
               on={caseSensitive}
               aria-label="Match case"
-              title="Match case"
+              tooltip="Match case"
               onClick={() => setCaseSensitive(v => !v)}
             >
               <CaseSensitiveIcon size={14} />
@@ -135,7 +144,7 @@ export function ContentSearch({
             <Toggle
               on={wholeWord}
               aria-label="Whole word"
-              title="Match whole word"
+              tooltip="Match whole word"
               onClick={() => setWholeWord(v => !v)}
             >
               <WholeWordIcon size={14} />
@@ -143,7 +152,7 @@ export function ContentSearch({
             <Toggle
               on={regex}
               aria-label="Use regular expression"
-              title="Use regular expression"
+              tooltip="Use regular expression"
               onClick={() => setRegex(v => !v)}
             >
               <RegexIcon size={14} />
@@ -152,18 +161,21 @@ export function ContentSearch({
           <Toggle
             on={filters}
             aria-label="Files to include and exclude"
-            title="Files to include and exclude"
+            tooltip="Files to include and exclude"
             onClick={() => setFilters(v => !v)}
           >
             <EllipsisIcon size={13} />
           </Toggle>
-          <SidebarAction
-            aria-label="Close search"
-            title="Close"
-            onClick={onClose}
-          >
-            <XIcon size={13} />
-          </SidebarAction>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <SidebarAction aria-label="Close search" onClick={onClose} />
+              }
+            >
+              <XIcon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>Close search</TooltipContent>
+          </Tooltip>
         </div>
         {filters && (
           <>

@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {ContentSearch} from '@/features/explorer/content-search';
 import {RowMenuContent} from '@/features/explorer/row-menu';
@@ -761,13 +762,19 @@ export function ProjectTree({
         {/* A folder's own New file, shown on hover or when its row has keyboard focus. */}
         {e.dir && onCreate && (
           <span className="absolute inset-y-0 right-1 hidden items-center group-hover/tree:flex group-has-[:focus-visible]/tree:flex">
-            <SidebarAction
-              aria-label={`New file in ${e.name}`}
-              title="New file"
-              onClick={() => startCreate(path)}
-            >
-              <PlusIcon size={13} />
-            </SidebarAction>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label={`New file in ${e.name}`}
+                    onClick={() => startCreate(path)}
+                  />
+                }
+              >
+                <PlusIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>New file</TooltipContent>
+            </Tooltip>
           </span>
         )}
       </div>
@@ -790,36 +797,56 @@ export function ProjectTree({
           {single ?? 'Files'}
         </SidebarSection>
         {onCreate && (
-          <SidebarAction
-            aria-label="New file"
-            title="New file"
-            onClick={() => startCreate(newFileDir())}
-          >
-            <FilePlusIcon size={13} />
-          </SidebarAction>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <SidebarAction
+                  aria-label="New file"
+                  onClick={() => startCreate(newFileDir())}
+                />
+              }
+            >
+              <FilePlusIcon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>New file</TooltipContent>
+          </Tooltip>
         )}
-        <SidebarAction
-          aria-label="Collapse all"
-          title="Collapse all"
-          onClick={() => setExpanded(new Set())}
-        >
-          <ChevronsDownUpIcon size={13} />
-        </SidebarAction>
-        <SidebarAction
-          aria-label="Reload files"
-          title="Reload"
-          onClick={reload}
-        >
-          <RotateCwIcon size={13} />
-        </SidebarAction>
-        <DropdownMenu>
-          <DropdownMenuTrigger
+        <Tooltip>
+          <TooltipTrigger
             render={
-              <SidebarAction aria-label="Explorer options" title="More" />
+              <SidebarAction
+                aria-label="Collapse all"
+                onClick={() => setExpanded(new Set())}
+              />
             }
           >
-            <EllipsisIcon size={13} />
-          </DropdownMenuTrigger>
+            <ChevronsDownUpIcon size={13} />
+          </TooltipTrigger>
+          <TooltipContent>Collapse all</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <SidebarAction aria-label="Reload files" onClick={reload} />
+            }
+          >
+            <RotateCwIcon size={13} />
+          </TooltipTrigger>
+          <TooltipContent>Reload files</TooltipContent>
+        </Tooltip>
+        <DropdownMenu>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <DropdownMenuTrigger
+                  render={<SidebarAction aria-label="Explorer options" />}
+                />
+              }
+            >
+              <EllipsisIcon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>Explorer options</TooltipContent>
+          </Tooltip>
           <DropdownMenuContent align="end">
             <DropdownMenuCheckboxItem
               checked={showDotfiles}
