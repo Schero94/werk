@@ -3,8 +3,10 @@ import {ArchiveIcon} from 'lucide-react';
 import {type ReactNode, useEffect, useLayoutEffect, useRef} from 'react';
 
 import {
+  hasDraftContent,
   keptDrafts,
   resetNewThread,
+  useDraftAttachmentCount,
   useKeptDraft,
   useKeptDraftAt,
 } from '@/features/composer/kept-drafts';
@@ -26,9 +28,9 @@ import {SidebarAction} from './sidebar-parts';
 import {threadPlace} from './thread-place';
 
 /**
- * A new thread being shaped in a place: its page's unsent text, listed above the place's threads so it's one click
- * back to. It shows from when its page is first opened (as "New thread" until something is typed) until it's
- * archived or its message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
+ * A new thread being shaped in a place: its page's unsent text or attachments, listed above the place's threads so
+ * it's one click back to. It shows only while it has text or attachments, until they're cleared, it's archived, or its
+ * message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
  * On Home it reads like a thread there: its project and where it works under it, and "Draft" where the age goes.
  */
 /** A draft's page: its project, and 'local', 'cloud' or the worktree's id. */
@@ -76,6 +78,7 @@ export function DraftItem({
   const {worktreeId, placement} = pageOf({project, place});
   const key = newThreadKey(project.id, worktreeId ?? null, placement);
   const segments = useKeptDraft(key);
+  const attachmentCount = useDraftAttachmentCount(key);
   const draftedAt = useKeptDraftAt(key);
   // Its first line stands for it, as a thread's title does.
   const text = segmentsToText(segments ?? [])
@@ -85,19 +88,22 @@ export function DraftItem({
 
   const row = useRef<HTMLLIElement>(null);
 
-  // Listed from when its page is opened until it's archived or sent, with or without text.
-  const listed = segments !== undefined;
-  const visible = listed || active;
+  // Listed only while it has text/chips or pending attachments.
+  const listed =
+    (segments !== undefined && hasDraftContent(segments)) ||
+    attachmentCount > 0;
+
+  const visible = listed;
 
   // Opening its page brings the row into view, wherever the list was scrolled to.
   useEffect(() => {
-    if (active) row.current?.scrollIntoView({block: 'nearest'});
-  }, [active]);
+    if (active && visible) row.current?.scrollIntoView({block: 'nearest'});
+  }, [active, visible]);
 
-  // The row is newly opened when it flips from hidden to visible (in PlaceGroup / plain ProjectColumn), or when it
-  // mounts freshly on Home right as the new-thread page opens (active, not yet in keptDrafts) or after Undo.
+  // The row folds open when it flips from hidden to visible (in PlaceGroup / plain ProjectColumn), or when it mounts
+  // freshly on Home right as text/attachments are added or after Undo.
   const wasVisible = useRef(visible);
-  const freshOnMount = useRef((active && !listed) || isFreshlyOpened(key));
+  const freshOnMount = useRef(isFreshlyOpened(key));
   useLayoutEffect(() => {
     const appeared = visible && !wasVisible.current;
     wasVisible.current = visible;
@@ -110,12 +116,16 @@ export function DraftItem({
 
   if (!visible) return null;
 
+  const attachmentLabel =
+    attachmentCount === 1 ? '1 attachment' : `${attachmentCount} attachments`;
+
+  const title = text || (attachmentCount > 0 ? attachmentLabel : 'New thread');
+
   const where = showProject
     ? threadPlace(
         {worktreeId: worktreeId ?? null, placement},
         project,
         localBranch,
-        true,
       )
     : null;
 
@@ -141,8 +151,8 @@ export function DraftItem({
           )
         : undefined;
 
-    // An open page with nowhere to go stays, emptied, so its row stays too; any other row folds away first.
-    if (!active || below || nextThread) await closeRows([key]);
+    // Fold away before dropping the draft.
+    await closeRows([key]);
     resetNewThread(key);
 
     if (active && below) {
@@ -155,17 +165,18 @@ export function DraftItem({
       title: 'Draft archived',
       lines: text ? [text] : undefined,
       duration: 6000,
-      actions: [
-        {
-          label: 'Undo',
-          onClick: () => {
-            dismissNotice(id);
-            keptDrafts.open(key, keptAt);
-            keptDrafts.set(key, kept, keptAt);
-            if (active) open();
-          },
-        },
-      ],
+      actions: hasDraftContent(kept)
+        ? [
+            {
+              label: 'Undo',
+              onClick: () => {
+                dismissNotice(id);
+                keptDrafts.set(key, kept, keptAt);
+                if (active) open();
+              },
+            },
+          ]
+        : undefined,
     });
   };
 
@@ -182,8 +193,8 @@ export function DraftItem({
         <button
           type="button"
           onClick={open}
-          title={text || 'New thread'}
-          aria-label={`Draft: ${text || 'New thread'}`}
+          title={title}
+          aria-label={`Draft: ${title}`}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -193,11 +204,16 @@ export function DraftItem({
                 active ? 'text-ink' : 'text-prose',
               )}
             >
-              {text || 'New thread'}
+              {title}
             </span>
             {showProject ? (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 text-muted-soft">
+                <span
+                  className={cn(
+                    'flex min-w-0 items-center gap-1 text-muted-soft',
+                    where && 'max-w-1/2 shrink-0',
+                  )}
+                >
                   <span className="flex shrink-0">
                     <ProjectGlyph icon={project.icon} size={12} />
                   </span>

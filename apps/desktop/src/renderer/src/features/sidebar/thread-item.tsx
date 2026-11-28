@@ -100,9 +100,7 @@ function ThreadItemInner({
     void host.openThread(thread.id);
   };
 
-  const place = nested
-    ? null
-    : threadPlace(thread, project, localBranch, showProject);
+  const place = nested ? null : threadPlace(thread, project, localBranch);
 
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its
@@ -145,7 +143,12 @@ function ThreadItemInner({
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
                 {/* On Home, its project first: icon and name, which keep up to half the line before the branch. */}
                 {showProject && project && (
-                  <span className="flex max-w-1/2 min-w-0 shrink-0 items-center gap-1 text-muted-soft">
+                  <span
+                    className={cn(
+                      'flex min-w-0 items-center gap-1 text-muted-soft',
+                      place && 'max-w-1/2 shrink-0',
+                    )}
+                  >
                     <span className="flex shrink-0">
                       <ProjectGlyph icon={project.icon} size={12} />
                     </span>
