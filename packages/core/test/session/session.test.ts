@@ -268,6 +268,28 @@ test('a steered message joins the running turn after the current calls, without 
   );
 });
 
+test('a steered message keeps who sent it, for the transcript to show', async () => {
+  const {events, session} = setup(
+    [toolCallStep('list_files', {}), textStep('Rebasing.')],
+    'approve',
+  );
+
+  const intent = {kind: 'thread' as const, threadId: 't-2', title: 'Protocol'};
+  const push = events.push.bind(events);
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started') session.steer('rebase first', [], intent);
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'format it'});
+
+  const steered = events.find(e => e.type === 'turn.steered');
+  assert.deepEqual(steered?.type === 'turn.steered' && steered.intent, intent);
+});
+
 test('a turn stopped while a steered message waits leaves the message untaken', async () => {
   // A command returns its output when the turn stops it, rather than failing, so the step ends normally.
   const {events, session} = setup(

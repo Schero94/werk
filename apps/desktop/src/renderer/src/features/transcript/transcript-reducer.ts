@@ -552,6 +552,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           text: e.text,
           threadId: e.sessionId,
           attachments: e.attachments ?? [],
+          ...(e.intent && {intent: e.intent}),
           steered: true,
         }),
       };

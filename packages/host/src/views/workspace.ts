@@ -1,5 +1,6 @@
 import type {
   ModelPricing,
+  QueuedMessage,
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
@@ -21,7 +22,7 @@ export function placements(
 export function workspaceView(
   ctx: Pick<
     AppContext,
-    'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden'
+    'store' | 'threads' | 'env' | 'cloud' | 'gitQueue' | 'cloudHidden' | 'queue'
   >,
 ): Workspace {
   const {store} = ctx;
@@ -43,6 +44,7 @@ export function workspaceView(
       .filter(t => !t.reviewOf || t.id === store.activeThreadId)
       .map(t => {
         const lastTurnStatus = ctx.threads.lastTurnStatus(t.id);
+        const waitingFrom = threadsWaiting(ctx.queue.list(t.id));
 
         return {
           ...t,
@@ -51,6 +53,7 @@ export function workspaceView(
           unread: t.unread ?? false,
           interrupted: t.interrupted ?? false,
           ...(lastTurnStatus && {lastTurnStatus}),
+          ...(waitingFrom.length && {waitingFrom}),
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt),
@@ -67,6 +70,17 @@ export function workspaceView(
     placements: where,
     gitJobs: ctx.gitQueue.list(),
   };
+}
+
+/** The threads that sent the queued messages, in order, each once. */
+export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
+  return [
+    ...new Set(
+      queued.flatMap(m =>
+        m.intent?.kind === 'thread' ? [m.intent.threadId] : [],
+      ),
+    ),
+  ];
 }
 
 /** The open session; `withEvents: false` leaves out the thread's events (see `SessionInfo.eventsOmitted`). */

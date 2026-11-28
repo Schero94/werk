@@ -427,11 +427,15 @@ export class Session {
    * otherwise the turn would sit on the card with the message unread. Returns false when no turn is running. Messages
    * the turn ends before taking are dropped; the `turn.steered` event says which ones it took.
    */
-  steer(text: string, attachments: Attachment[] = []): boolean {
+  steer(
+    text: string,
+    attachments: Attachment[] = [],
+    intent?: MessageIntent,
+  ): boolean {
     if (!this.running) return false;
     if (attachments.length && !this.opts.readAttachment)
       throw new Error("This session can't receive attachments");
-    const steer: Steer = {text, attachments};
+    const steer: Steer = {text, attachments, ...(intent && {intent})};
     this.steers.push(steer);
     this.replyQuickly(steer);
     // An agent waiting on a command gets the message now rather than when the wait ends.
@@ -492,6 +496,7 @@ export class Session {
         at: Date.now(),
         text: steer.text,
         ...(steer.attachments.length ? {attachments: steer.attachments} : {}),
+        ...(steer.intent && {intent: steer.intent}),
       });
 
       this.emit({type: 'turn.replied', at: Date.now(), text: steer.reply});
@@ -986,7 +991,7 @@ export class Session {
 
     while (this.steers.length) {
       const steer = this.steers[0]!;
-      const {text, attachments} = steer;
+      const {text, attachments, intent} = steer;
       this.takingSteer = true;
       let content: Awaited<ReturnType<typeof userContent>> | string;
 
@@ -1014,6 +1019,7 @@ export class Session {
           at: Date.now(),
           text,
           ...(attachments.length ? {attachments} : {}),
+          ...(intent && {intent}),
         });
       }
 
@@ -1380,6 +1386,8 @@ export class Session {
 interface Steer {
   text: string;
   attachments: Attachment[];
+  /** Who sent it, when it wasn't the user typing it, e.g. another thread; the transcript shows it the same way. */
+  intent?: MessageIntent;
   /** The quick reply being written for it, if any (see `SessionOptions.quickReply`). */
   asking?: AbortController;
   /** Its quick reply, once written. */

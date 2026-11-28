@@ -92,6 +92,7 @@ import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
 import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
+import {ThreadMessage} from './thread-message';
 import {ThreadReportCard} from './thread-report-card';
 import {TranscriptNotice} from './transcript-notice';
 import {type Answer, awaitingUser, type Item} from './transcript-reducer';
@@ -1676,6 +1677,16 @@ function GroupedItemBody({
             threadId={item.intent.threadId}
             title={item.intent.title}
             failed={item.intent.failed}
+            text={stripHandoff(item.text)}
+          />
+        );
+
+      // Another of the user's threads messaged this one: which, and a way back to where it sent it.
+      if (item.intent?.kind === 'thread')
+        return (
+          <ThreadMessage
+            threadId={item.intent.threadId}
+            title={item.intent.title}
             text={stripHandoff(item.text)}
           />
         );

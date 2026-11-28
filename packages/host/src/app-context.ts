@@ -81,6 +81,7 @@ import {
   placements,
   sessionView,
   threadPricing,
+  threadsWaiting,
   workspaceView,
 } from './views/workspace';
 import {WorkspaceFeed} from './workspace-feed';
@@ -426,12 +427,13 @@ export class AppContext {
       },
     });
 
+    const waitingFrom = new Map<string, string>();
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
       held: threadId => this.gitQueue.holds(threadId),
       start: (threadId, message) => this.startTurn(threadId, message),
-      steer: (threadId, {text, attachments}) =>
-        this.threads.session(threadId).steer(text, attachments),
+      steer: (threadId, {text, attachments, intent}) =>
+        this.threads.session(threadId).steer(text, attachments, intent),
       unsteer: (threadId, index) =>
         this.threads.session(threadId).unsteer(index),
       cancel: threadId => this.threads.session(threadId).cancel(),
@@ -439,6 +441,14 @@ export class AppContext {
         push('queueChanged', {threadId, queued});
         // A request waiting in a bot's queue shows in the asking bot's list.
         if (this.bots.ofThread(threadId)) this.events.push('botsChanged', null);
+        // A message from another thread waiting here shows as queued on the card that sent it.
+        const waiting = threadsWaiting(queued).join(' ');
+
+        if (waiting !== (waitingFrom.get(threadId) ?? '')) {
+          if (waiting) waitingFrom.set(threadId, waiting);
+          else waitingFrom.delete(threadId);
+          this.broadcastWorkspace();
+        }
       },
     });
 

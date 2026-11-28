@@ -1,12 +1,5 @@
 import {BotIcon} from 'lucide-react';
-import {
-  type ReactElement,
-  type ReactNode,
-  type RefObject,
-  useContext,
-  useEffect,
-  useRef,
-} from 'react';
+import {type ReactElement, type ReactNode, useContext} from 'react';
 
 import {BOT_ROW} from '@/components/bot-row';
 import {ThreadsContext} from '@/features/threads/threads-context';
@@ -17,6 +10,7 @@ import {BotAskCard} from './bot-ask-card';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
 import type {ToolItem} from './group-items';
 import {answerIn, useOtherThread} from './other-thread';
+import {flash, revealIn, useRevealTarget} from './reveal';
 import {UserMessageText} from './user-message-text';
 
 function usePeer(by: {id?: string; name?: string}): BotPeer | undefined {
@@ -72,69 +66,6 @@ function PeerTag({peer, name}: {peer?: BotPeer; name?: string}): ReactElement {
       {name}
     </span>
   );
-}
-
-/** A message, for matching the same one as one bot sent it and as the other got it. */
-const gist = (text: string): string =>
-  text.replace(/\s+/g, ' ').trim().slice(0, 120);
-
-const REVEAL = 'bot-peers:reveal';
-/** A message to bring into view once the other bot's conversation opens, and when it was asked for. */
-let pending: {gist: string; at: number; from: Element} | undefined;
-
-/** Opens the other bot's conversation at the same message there, flashed, rather than at its foot. */
-function revealIn(threadId: string, text: string, from: Element): void {
-  pending = {gist: gist(text), at: Date.now(), from};
-  void host.openThread(threadId);
-  // Its conversation may be open already, kept behind this one.
-  window.dispatchEvent(new Event(REVEAL));
-}
-
-function flash(el: HTMLElement): void {
-  el.scrollIntoView({block: 'center', behavior: 'smooth'});
-  el.animate(
-    [
-      {backgroundColor: 'var(--color-surface-strong)'},
-      {backgroundColor: 'transparent'},
-    ],
-    {duration: 1400, easing: 'ease-out'},
-  );
-}
-
-/**
- * Marks an element as the place `text` sits in this conversation, so a "View" from the other bot's lands on it: it
- * scrolls into view and flashes when it is the message asked for, after the transcript's own scroll to its foot.
- */
-function useRevealTarget(
-  text: string | undefined,
-): RefObject<HTMLDivElement | null> {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!text) return;
-    const mine = gist(text);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const check = (): void => {
-      if (!pending || Date.now() - pending.at > 5000) return;
-      // The line "View" was clicked on has the same words; it isn't where to go.
-      if (ref.current?.contains(pending.from)) return;
-      if (!pending.gist.startsWith(mine) && !mine.startsWith(pending.gist))
-        return;
-      pending = undefined;
-      timer = setTimeout(() => ref.current && flash(ref.current), 250);
-    };
-
-    check();
-    window.addEventListener(REVEAL, check);
-
-    return () => {
-      window.removeEventListener(REVEAL, check);
-      clearTimeout(timer);
-    };
-  }, [text]);
-
-  return ref;
 }
 
 /**

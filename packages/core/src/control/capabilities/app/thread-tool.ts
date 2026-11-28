@@ -26,9 +26,14 @@ export interface ThreadStarterHost {
   start(proposal: Proposal): string | Promise<string>;
   /** How a thread this one started is doing, or all of them when `threadId` is absent, as text for the agent. */
   check(threadId?: string): string;
-  /** A bot's conversation only: the user's recent threads, in one project when named, as text for the agent. */
+  /** The user's recent threads, in one project when named, as text for the agent. */
   list?(project?: string): string;
-  /** A bot's conversation only: sends an existing thread of the user's a message; its answer comes back here. */
+  /** The message a call would send to an existing thread; throws, saying why, when it can't. */
+  planMessage?(
+    threadId: string,
+    text: string,
+  ): ThreadPlan | Promise<ThreadPlan>;
+  /** Sends an existing thread a message; for a bot, its answer comes back here. */
   message?(threadId: string, text: string): string | Promise<string>;
 }
 
@@ -72,7 +77,7 @@ const Input = z.object({
     .string()
     .optional()
     .describe(
-      'check: the id of a thread you started; every thread this one started when absent.',
+      'check: the id of a thread you started (all of them when absent). message: the id of the thread to message.',
     ),
   message: z
     .string()
@@ -86,7 +91,7 @@ const Input = z.object({
     .max(500)
     .optional()
     .describe(
-      "start: one sentence for the user on why it's worth its own thread.",
+      "start/message: one sentence for the user on why it's worth a new thread or messaging that one.",
     ),
   for_user: z
     .boolean()
@@ -96,10 +101,12 @@ const Input = z.object({
     ),
 });
 
-const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; and checks on the threads this one started.
+const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists or messages existing threads; and checks on the threads this one started.
 - start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. The user approves it on a card, and may pick another project or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- list: the user's recent threads, with their ids, in project when given. Runs right away.
+- message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Always asks the user on a card first. It doesn't report back here.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
-Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, or a follow-up worth its own thread. For research whose answer you need here, use spawn_agent instead.`;
+Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, a follow-up worth its own thread, or continuing work in an existing thread. For research whose answer you need here, use spawn_agent instead.`;
 
 /**
  * For a bot's conversation: the thread it starts or messages does its task, and comes back with the answer. A bot keeps
@@ -130,9 +137,28 @@ export function threadAppTool(
     description: opts.reportsBack ? BOT_DESCRIPTION : DESCRIPTION,
     schema: Input,
     autoApprove: p =>
+      p.action !== 'message' &&
       Boolean(opts.autoApprove?.()) &&
       (!p.newWorktree || Boolean(opts.autoApproveWorktree?.())),
     async propose(input) {
+      if (input.action === 'message') {
+        // Bots run unattended and message threads without a card; regular threads always ask the user first.
+        if (opts.reportsBack) return null;
+        if (!host.planMessage || !host.message)
+          throw new Error('This host cannot message threads.');
+        const thread = input.thread?.trim();
+        const text = input.message?.trim();
+        if (!thread || !text)
+          throw new Error('message needs a thread id and a message.');
+
+        return {
+          domain: 'thread',
+          action: 'message',
+          ...(await host.planMessage(thread, text)),
+          ...(input.reason && {reason: input.reason}),
+        };
+      }
+
       if (input.action !== 'start') return null;
       const title = input.title?.trim();
       const prompt = input.prompt?.trim();
@@ -160,6 +186,8 @@ export function threadAppTool(
       };
     },
     revise(proposed, revised) {
+      if (proposed.action === 'message')
+        throw new Error("This proposal can't be changed.");
       const title = revised.title.trim().slice(0, 200) || proposed.title;
       // The new worktree the agent proposed, as it was: its project, branch and base aren't the user's to change here.
       if (
@@ -195,19 +223,24 @@ export function threadAppTool(
     async run(input, approved) {
       try {
         if (input.action === 'list') {
-          if (!host.list) return fail('Only a bot can list threads.');
+          if (!host.list) return fail('This host cannot list threads.');
 
           return ok(host.list(input.project?.trim()), 'Listed threads');
         }
 
         if (input.action === 'message') {
-          if (!host.message) return fail('Only a bot can message threads.');
-          const thread = input.thread?.trim();
-          const text = input.message?.trim();
+          if (!host.message) return fail('This host cannot message threads.');
+          const thread = approved?.proposal.threadId ?? input.thread?.trim();
+          const text = approved?.proposal.prompt ?? input.message?.trim();
           if (!thread || !text)
             return fail('message needs a thread id and a message.');
 
-          return ok(await host.message(thread, text), 'Messaged a thread');
+          return ok(
+            await host.message(thread, text),
+            approved
+              ? `Messaged ${approved.proposal.title}`
+              : 'Messaged a thread',
+          );
         }
 
         if (!approved) return ok(host.check(input.thread), 'Checked threads');

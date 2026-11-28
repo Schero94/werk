@@ -68,6 +68,17 @@ export const replyText = (fromName: string, answer: string) =>
 export const taskReplyText = (title: string, answer: string) =>
   `[Message from ${title.replace(/[\]\n]/g, ' ').slice(0, 200)}] ${answer}`;
 
+/**
+ * How a message from another of the user's threads starts, so the agent reading it knows which thread sent it and can
+ * answer it there. Kept under the 200 characters `stripHandoff` takes.
+ */
+export const threadMessageText = (
+  title: string,
+  threadId: string,
+  message: string,
+) =>
+  `[From the thread "${title.replace(/["\]\n]/g, ' ').slice(0, 100)}" (id ${threadId.slice(0, 60)})] ${message}`;
+
 /** The message without its "[From …]", "[Answer from …]" or "[Message from …]" mark. */
 export const stripHandoff = (text: string) =>
   text.replace(/^\[(?:From|Answer from|Message from) [^\]\n]{1,200}\]\s*/, '');

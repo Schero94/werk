@@ -29,7 +29,7 @@ import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
-import {ThreadsContext} from '@/features/threads/threads-context';
+import {ThreadsProvider} from '@/features/threads/threads-provider';
 import type {Answer} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
@@ -558,7 +558,7 @@ function Transcript({
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
-      <ThreadsContext.Provider value={workspace.threads}>
+      <ThreadsProvider threads={workspace.threads} shown={session.threadId}>
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}
@@ -628,7 +628,7 @@ function Transcript({
             ) : undefined
           }
         />
-      </ThreadsContext.Provider>
+      </ThreadsProvider>
     </McpIconsContext.Provider>
   );
 }

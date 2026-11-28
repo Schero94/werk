@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
 import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
+import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
@@ -362,74 +363,141 @@ export function threadStarterHost(
         : `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
     },
 
-    // Only a bot's conversation lists the user's threads and sends them work, which comes back to it when done.
-    ...(ctx.bots.ofThread(parentId) && {
-      list(project?: string) {
-        const self = ctx.bots.ofThread(parentId);
-        const named = project?.toLowerCase();
-        const projects = store.projects.filter(
-          p =>
-            !isBotPlace(p.id) &&
-            (!named || p.id === project || p.name.toLowerCase() === named),
+    list(project?: string) {
+      const self = ctx.bots.ofThread(parentId);
+      const named = project?.toLowerCase();
+      const projects = store.projects.filter(
+        p =>
+          !isBotPlace(p.id) &&
+          (!named || p.id === project || p.name.toLowerCase() === named),
+      );
+
+      if (named && !projects.length)
+        throw new Error(`There is no project called ${project}.`);
+      const names = new Map(projects.map(p => [p.id, p.name]));
+      const threads = store.threads
+        .filter(
+          t =>
+            t.id !== parentId &&
+            names.has(t.projectId) &&
+            !t.archivedAt &&
+            !t.automationId &&
+            !t.reviewOf &&
+            // Another bot's own threads are its business; this bot's own it can list.
+            (!t.privateTo || t.privateTo === self?.id),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, LIST_LIMIT);
+
+      if (!threads.length)
+        return named
+          ? `There are no threads in ${projects[0]!.name}.`
+          : 'There are no threads in your projects.';
+
+      return threads
+        .map(
+          t =>
+            `- ${t.title} (id ${t.id}), in ${names.get(t.projectId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
+        )
+        .join('\n');
+    },
+
+    planMessage(threadId: string, text: string): ThreadPlan {
+      const t = store.thread(threadId);
+      if (!t || t.archivedAt)
+        throw new Error(
+          `There is no thread with id ${threadId}. List them with action list.`,
         );
 
-        if (named && !projects.length)
-          throw new Error(`There is no project called ${project}.`);
-        const names = new Map(projects.map(p => [p.id, p.name]));
-        const threads = store.threads
-          .filter(
-            t =>
-              names.has(t.projectId) &&
-              !t.archivedAt &&
-              !t.automationId &&
-              !t.reviewOf &&
-              // Another bot's own threads are its business; this bot's own it can list.
-              (!t.privateTo || t.privateTo === self?.id),
-          )
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-          .slice(0, LIST_LIMIT);
+      if (threadId === parentId) throw new Error('That is this conversation.');
+      if (isBotPlace(t.projectId))
+        throw new Error(
+          ctx.bots.ofThread(parentId)
+            ? "That is a bot's conversation: hand it work with message_bot."
+            : "That is a bot's conversation and can't be messaged from another thread.",
+        );
 
-        if (!threads.length)
-          return named
-            ? `There are no threads in ${projects[0]!.name}.`
-            : 'There are no threads in your projects.';
+      const self = ctx.bots.ofThread(parentId);
+      if (t.privateTo && t.privateTo !== self?.id)
+        throw new Error(
+          `There is no thread with id ${threadId}. List them with action list.`,
+        );
 
-        return threads
-          .map(
-            t =>
-              `- ${t.title} (id ${t.id}), in ${names.get(t.projectId)}: ${ctx.threads.status(t.id) === 'idle' ? 'idle' : 'working'}`,
-          )
-          .join('\n');
-      },
+      const place = places().find(
+        p =>
+          p.projectId === t.projectId &&
+          p.worktreeId === (t.worktreeId ?? null) &&
+          p.placement === t.placement,
+      );
 
-      message(threadId: string, text: string) {
-        const bot = ctx.bots.ofThread(parentId);
-        if (!bot) throw new Error('This bot is gone.');
-        const t = store.thread(threadId);
-        if (!t || t.archivedAt)
-          throw new Error(
-            `There is no thread with id ${threadId}. List them with action list.`,
-          );
+      return {
+        threadId: t.id,
+        title: t.title,
+        prompt: text,
+        projectId: t.projectId,
+        worktreeId: t.worktreeId ?? null,
+        placement: t.placement,
+        places: place ? [place] : [],
+      };
+    },
 
-        if (threadId === parentId)
-          throw new Error('That is this conversation.');
-        if (isBotPlace(t.projectId))
-          throw new Error(
-            "That is a bot's conversation: hand it work with message_bot.",
-          );
+    message(threadId: string, text: string) {
+      const bot = ctx.bots.ofThread(parentId);
+      const t = store.thread(threadId);
+      if (!t || t.archivedAt)
+        throw new Error(
+          `There is no thread with id ${threadId}. List them with action list.`,
+        );
 
-        // Waits for a turn running there; its answer goes back to the bot, as a thread it started does.
-        ctx.queue.add(threadId, {
-          text,
-          attachments: [],
-          intent: {kind: 'task', fromId: bot.id, fromName: bot.name},
-        });
+      if (threadId === parentId) throw new Error('That is this conversation.');
+      if (isBotPlace(t.projectId))
+        throw new Error(
+          bot
+            ? "That is a bot's conversation: hand it work with message_bot."
+            : "That is a bot's conversation and can't be messaged from another thread.",
+        );
 
-        if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+      if (t.privateTo && t.privateTo !== bot?.id)
+        throw new Error(
+          `There is no thread with id ${threadId}. List them with action list.`,
+        );
 
+      // Waits for a turn running there; for a bot, its answer goes back to the bot, as a thread it started does. From a
+      // thread, it says which one sent it, so the agent there knows and the user can follow it back.
+      const sender = store.thread(parentId);
+      const from = sender?.title ?? 'Untitled';
+      const queued = ctx.queue.add(
+        threadId,
+        bot
+          ? {
+              text,
+              attachments: [],
+              intent: {
+                kind: 'task' as const,
+                fromId: bot.id,
+                fromName: bot.name,
+              },
+            }
+          : {
+              text: threadMessageText(from, parentId, text),
+              attachments: [],
+              intent: {
+                kind: 'thread' as const,
+                threadId: parentId,
+                title: from.slice(0, 200),
+              },
+            },
+      );
+
+      if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+      if (bot)
         return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
-      },
-    }),
+
+      return queued
+        ? `Queued it for "${t.title}" (id ${threadId}): that thread is busy, so it reads the message once its current turn ends, unless the user sends it in sooner. It will see the message came from this thread, but works on its own and doesn't report back.`
+        : `Sent it to "${t.title}" (id ${threadId}). It sees the message came from this thread, but works on its own and doesn't report back.`;
+    },
 
     check(threadId) {
       if (threadId) {

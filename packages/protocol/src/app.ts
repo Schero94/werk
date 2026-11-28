@@ -104,16 +104,18 @@ export const AppProposal = z.discriminatedUnion('domain', [
   }),
   z.object({
     domain: z.literal('thread'),
-    /** The id the new thread gets, chosen when it's proposed so the card can open it once it has started. */
+    /** Start a new thread, or send a message to an existing one. Absent in saved proposals from older builds (start). */
+    action: z.enum(['start', 'message']).optional(),
+    /** The thread's id: for start, chosen when proposed so the card can open it; for message, the existing thread. */
     threadId: z.string().min(1).max(100),
     title: z.string().min(1).max(200),
-    /** Its first message, sent as the user would. */
+    /** Its first message (start), or the message to send (message). */
     prompt: z.string().min(1).max(20_000),
-    /** Where it will run: one of `places`, which the user may change on the card. */
+    /** Where it will run: one of `places`, which the user may change on the card (start); the target's place (message). */
     projectId: z.string(),
     worktreeId: z.string().nullable(),
     placement: z.enum(['local', 'cloud']),
-    /** Every place it could run, for the card's picker. */
+    /** Every place it could run, for the card's picker (start); the target's place (message). */
     places: z.array(ThreadPlace).max(500),
     /**
      * Make a new worktree in the project on this computer and start the thread there, instead of in one of `places`.
@@ -127,7 +129,7 @@ export const AppProposal = z.discriminatedUnion('domain', [
         base: z.string().min(1).max(200),
       })
       .optional(),
-    /** Why the agent wants a new thread, in its words. */
+    /** Why the agent wants a new thread or to message one, in its words. */
     reason: z.string().max(500).optional(),
     /**
      * A bot's thread for its own use rather than one the user asked for: it stays out of the user's lists until they
@@ -196,9 +198,11 @@ export function describeProposal(p: AppProposal): string {
         : `Add the ${p.to} project`
       : `Move this thread to the ${p.to} project`;
   if (p.domain === 'thread')
-    return p.newWorktree
-      ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
-      : `Start a new thread: ${p.title}`;
+    return p.action === 'message'
+      ? `Message the thread: ${p.title}`
+      : p.newWorktree
+        ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
+        : `Start a new thread: ${p.title}`;
   if (p.domain === 'bot')
     return p.action === 'create'
       ? `Make a new bot: ${p.name}`

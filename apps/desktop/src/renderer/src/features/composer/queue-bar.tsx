@@ -1,18 +1,29 @@
-import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
+import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  Project,
+  QueuedMessage,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowUpIcon,
+  ChevronDownIcon,
   ClockIcon,
   CornerDownRightIcon,
   LoaderIcon,
+  MessageSquareIcon,
   PaperclipIcon,
   XIcon,
 } from 'lucide-react';
+import {useLayoutEffect, useRef, useState} from 'react';
 
 import {
   ComposerTab,
   TAB_ICON_ACTION_LAST,
   TabIconAction,
 } from '@/components/composer-tab';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProjectGlyph} from '@/features/projects/project-icon';
+import {revealIn} from '@/features/transcript/reveal';
 import {cn} from '@/lib/utils';
 
 export type QueueAction = 'send' | 'steer' | 'unsteer' | 'remove';
@@ -25,9 +36,14 @@ export function QueueBar({
   queued,
   running,
   held = false,
+  threads = [],
+  projects = [],
   onAction,
 }: {
   queued: QueuedMessage[];
+  /** To name the project a message from another thread came from. */
+  threads?: readonly ThreadSummary[];
+  projects?: readonly Project[];
   /** The agent is working, so a message can steer it. */
   running: boolean;
   /** A git change waits to run in the thread's place: messages go out after it, and can't be sent ahead of it. */
@@ -39,85 +55,209 @@ export function QueueBar({
   return (
     <ComposerTab>
       {queued.map((m, i) => (
-        <div
+        <QueueRow
           key={m.id}
-          className={cn(
-            'flex items-center gap-1.5 py-1 pr-2 pl-4',
-            i > 0 && 'border-t border-hairline',
-          )}
-        >
-          {m.steering || m.interrupting ? (
-            <LoaderIcon
-              size={12}
-              className="shrink-0 animate-spin text-muted-ink"
-            />
-          ) : (
-            <ClockIcon size={12} className="shrink-0 text-muted-ink" />
-          )}
-          <span className="min-w-0 flex-1 truncate py-1" title={m.text}>
-            {m.text || <span className="text-muted-ink">Attachments only</span>}
-            {held && !m.steering && !m.interrupting && (
-              <span className="text-muted-ink">
-                {' '}
-                · sends after the git change
-              </span>
-            )}
-          </span>
-          {m.attachments.length > 0 && (
-            <span
-              className="inline-flex shrink-0 items-center gap-0.5 text-muted-ink"
-              title={m.attachments.map(a => a.name).join(', ')}
-            >
-              <PaperclipIcon size={11} />
-              {m.attachments.length}
-            </span>
-          )}
-          {(m.steering || m.interrupting) && (
-            <span className="shrink-0 px-1 text-muted-ink">
-              {m.interrupting ? 'Sending…' : 'Steering…'}
-            </span>
-          )}
-          {!m.interrupting && (
-            <>
-              {running && !m.steering && (
-                <TabIconAction
-                  label="Steer: the agent reads it after its current step, without stopping"
-                  onClick={() => onAction(m.id, 'steer')}
-                >
-                  <CornerDownRightIcon size={13} />
-                </TabIconAction>
-              )}
-              {/* The main action: the same shape as the others, picked out by its brighter icon. */}
-              {!held && (
-                <TabIconAction
-                  label={
-                    running
-                      ? 'Send now: stop the agent and send this instead'
-                      : 'Send now'
-                  }
-                  className="text-ink"
-                  onClick={() => onAction(m.id, 'send')}
-                >
-                  <ArrowUpIcon size={13} />
-                </TabIconAction>
-              )}
-              <TabIconAction
-                label={
-                  m.steering
-                    ? 'Stop steering: it waits for the turn to finish'
-                    : 'Remove from the queue'
-                }
-                className={TAB_ICON_ACTION_LAST}
-                onClick={() =>
-                  onAction(m.id, m.steering ? 'unsteer' : 'remove')
-                }
-              >
-                <XIcon size={13} />
-              </TabIconAction>
-            </>
-          )}
-        </div>
+          message={m}
+          first={i === 0}
+          running={running}
+          held={held}
+          project={projectOf(m, threads, projects)}
+          onAction={onAction}
+        />
       ))}
     </ComposerTab>
+  );
+}
+
+/** The project of the thread that sent a message, when another thread sent it and that thread is still around. */
+function projectOf(
+  m: QueuedMessage,
+  threads: readonly ThreadSummary[],
+  projects: readonly Project[],
+): Project | undefined {
+  if (m.intent?.kind !== 'thread') return undefined;
+  const threadId = m.intent.threadId;
+  const sender = threads.find(t => t.id === threadId);
+
+  return sender && projects.find(p => p.id === sender.projectId);
+}
+
+/** Whether the text runs past its one line, so the row offers to open it in full. */
+function useClipped(text: string) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () =>
+      setClipped(el.scrollWidth > el.clientWidth || text.includes('\n'));
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [text]);
+
+  return {ref, clipped};
+}
+
+function QueueRow({
+  message: m,
+  first,
+  running,
+  held,
+  project,
+  onAction,
+}: {
+  message: QueuedMessage;
+  first: boolean;
+  running: boolean;
+  held: boolean;
+  /** The sending thread's project, for a message from another thread. */
+  project: Project | undefined;
+  onAction: (id: string, action: QueueAction) => void;
+}) {
+  // Another of the user's threads sent it: which one, with a way back to where it sent it, rather than the agent's prefix.
+  const from = m.intent?.kind === 'thread' ? m.intent : undefined;
+  const text = from ? stripHandoff(m.text) : m.text;
+  const [open, setOpen] = useState(false);
+  const {ref, clipped} = useClipped(text);
+
+  return (
+    <div
+      className={cn(
+        'flex gap-1.5 py-1 pr-2 pl-4',
+        open ? 'items-start' : 'items-center',
+        !first && 'border-t border-hairline',
+      )}
+    >
+      {/* Lined up with the first line of the text when the row is open. */}
+      <span className={cn('flex shrink-0', open && 'h-6 items-center')}>
+        {m.steering || m.interrupting ? (
+          <LoaderIcon size={12} className="animate-spin text-muted-ink" />
+        ) : project ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  aria-label={`From ${project.name}`}
+                  className="inline-flex"
+                />
+              }
+            >
+              <ProjectGlyph
+                icon={project.icon}
+                size={12}
+                className="text-muted-ink"
+              />
+            </TooltipTrigger>
+            <TooltipContent>{project.name}</TooltipContent>
+          </Tooltip>
+        ) : from ? (
+          <MessageSquareIcon size={12} className="text-muted-ink" />
+        ) : (
+          <ClockIcon size={12} className="text-muted-ink" />
+        )}
+      </span>
+      <span
+        ref={ref}
+        className={cn(
+          'min-w-0 flex-1 py-1',
+          open
+            ? 'max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]'
+            : 'truncate',
+        )}
+      >
+        {from && (
+          <span className="text-muted-ink">
+            From{' '}
+            <button
+              type="button"
+              title="Open the thread at the card where it sent this"
+              onClick={e => revealIn(from.threadId, text, e.currentTarget)}
+              className="cursor-pointer text-ink underline-offset-2 hover:underline"
+            >
+              {from.title}
+            </button>
+            {' · '}
+          </span>
+        )}
+        {text || <span className="text-muted-ink">Attachments only</span>}
+        {held && !m.steering && !m.interrupting && (
+          <span className="text-muted-ink"> · sends after the git change</span>
+        )}
+      </span>
+      {(clipped || open) && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={open ? 'Show less' : 'Show the whole message'}
+          title={open ? 'Show less' : 'Show the whole message'}
+          onClick={() => setOpen(!open)}
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+        >
+          <ChevronDownIcon
+            size={13}
+            className={cn(
+              'transition-transform duration-(--duration-fast)',
+              open && 'rotate-180',
+            )}
+          />
+        </button>
+      )}
+      {m.attachments.length > 0 && (
+        <span
+          className="inline-flex shrink-0 items-center gap-0.5 text-muted-ink"
+          title={m.attachments.map(a => a.name).join(', ')}
+        >
+          <PaperclipIcon size={11} />
+          {m.attachments.length}
+        </span>
+      )}
+      {(m.steering || m.interrupting) && (
+        <span className="shrink-0 px-1 text-muted-ink">
+          {m.interrupting ? 'Sending…' : 'Steering…'}
+        </span>
+      )}
+      {!m.interrupting && (
+        <>
+          {running && !m.steering && (
+            <TabIconAction
+              label="Steer: the agent reads it after its current step, without stopping"
+              onClick={() => onAction(m.id, 'steer')}
+            >
+              <CornerDownRightIcon size={13} />
+            </TabIconAction>
+          )}
+          {/* The main action: the same shape as the others, picked out by its brighter icon. */}
+          {!held && (
+            <TabIconAction
+              label={
+                running
+                  ? 'Send now: stop the agent and send this instead'
+                  : 'Send now'
+              }
+              className="text-ink"
+              onClick={() => onAction(m.id, 'send')}
+            >
+              <ArrowUpIcon size={13} />
+            </TabIconAction>
+          )}
+          <TabIconAction
+            label={
+              m.steering
+                ? 'Stop steering: it waits for the turn to finish'
+                : 'Remove from the queue'
+            }
+            className={TAB_ICON_ACTION_LAST}
+            onClick={() => onAction(m.id, m.steering ? 'unsteer' : 'remove')}
+          >
+            <XIcon size={13} />
+          </TabIconAction>
+        </>
+      )}
+    </div>
   );
 }

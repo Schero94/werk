@@ -1,6 +1,7 @@
 import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
+  ClockIcon,
   CloudIcon,
   GitBranchIcon,
   GitForkIcon,
@@ -16,15 +17,19 @@ import {
   XIcon,
 } from '@/components/icons';
 import {NEED_DOT} from '@/features/sidebar/thread-needs';
+import {revealIn, useRevealTarget} from '@/features/transcript/reveal';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {ThreadsContext} from './threads-context';
+import {ShownThreadContext, ThreadsContext} from './threads-context';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
-/** What a row's mark shows: work going on, a thread waiting on the user, done, or cut off. */
-export type RunState = 'running' | 'waiting' | 'done' | 'stopped';
+/**
+ * What a row's mark shows: work going on, a message waiting for the thread to finish what it's doing, a thread waiting
+ * on the user, done, or cut off.
+ */
+export type RunState = 'running' | 'queued' | 'waiting' | 'done' | 'stopped';
 
 /**
  * The subagent card's frame (see AgentsCard), for something this thread set going elsewhere: a header line saying what
@@ -80,6 +85,8 @@ export function RunMark({state}: {state: RunState}) {
     >
       {state === 'running' ? (
         <SpinnerIcon size={12} />
+      ) : state === 'queued' ? (
+        <ClockIcon size={12} />
       ) : state === 'waiting' ? (
         <span className={NEED_DOT.waiting} />
       ) : state === 'stopped' ? (
@@ -124,6 +131,7 @@ export function BranchLine({
 
 /** The header's words for the threads, as the subagent card's "· 1 running, 2 done", in this order. */
 const PROGRESS: [RunState, string][] = [
+  ['queued', 'queued'],
   ['running', 'running'],
   ['waiting', 'needs approval'],
   ['done', 'done'],
@@ -177,15 +185,27 @@ export function StartedThreadsCard({
   avatar?: ReactNode;
 }) {
   const threads = useContext(ThreadsContext);
+  const shown = useContext(ShownThreadContext);
   const rows = started.map(s => {
     const thread = threads.find(t => t.id === s.proposal.threadId);
+    // A message this thread sent, still waiting for that thread's turn to end.
+    const queued =
+      s.proposal.action === 'message' &&
+      !!shown &&
+      !!thread?.waitingFrom?.includes(shown);
 
     return {
       ...s,
       thread,
-      state: (s.starting ? 'running' : stateOf(thread)) as RunState,
+      state: (s.starting
+        ? 'running'
+        : queued
+          ? 'queued'
+          : stateOf(thread)) as RunState,
     };
   });
+
+  const messages = rows.every(r => r.proposal.action === 'message');
 
   const progress = PROGRESS.flatMap(([state, word]) => {
     const n = rows.filter(r => r.state === state).length;
@@ -201,7 +221,15 @@ export function StartedThreadsCard({
   const card = (
     <RunCard
       icon={<MessageSquareIcon size={14} />}
-      label={rows.length === 1 ? 'Thread' : 'Threads'}
+      label={
+        messages
+          ? rows.length === 1
+            ? 'Message'
+            : 'Messages'
+          : rows.length === 1
+            ? 'Thread'
+            : 'Threads'
+      }
       progress={progress}
       chip={shared}
     >
@@ -251,10 +279,21 @@ function StartedRow({
   project?: string;
 }) {
   const chosen = chosenPlace(proposal);
+  const messaged = proposal.action === 'message';
+  // A message sent there: the thread shows it as "From …", whose click lands here, and this row's click lands on it.
+  const target = useRevealTarget<HTMLButtonElement>(
+    messaged ? proposal.prompt : undefined,
+  );
 
   // Like a subagent row: a line under the title only for live work, or what it needs.
   const subtitle = starting ? (
-    <span className="truncate animate-thinking">Starting…</span>
+    <span className="truncate animate-thinking">
+      {messaged ? 'Sending…' : 'Starting…'}
+    </span>
+  ) : state === 'queued' ? (
+    <span className="truncate">
+      Queued · it reads this once its current work is done
+    </span>
   ) : state === 'running' ? (
     <span className="truncate animate-thinking">Working…</span>
   ) : state === 'waiting' ? (
@@ -267,9 +306,14 @@ function StartedRow({
 
   return (
     <button
+      ref={target}
       type="button"
       disabled={starting || !thread}
-      onClick={() => void host.openThread(proposal.threadId)}
+      onClick={e =>
+        messaged
+          ? revealIn(proposal.threadId, proposal.prompt, e.currentTarget)
+          : void host.openThread(proposal.threadId)
+      }
       className="group flex w-full cursor-pointer items-start gap-2.5 px-3 py-2.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover disabled:cursor-default disabled:hover:bg-transparent"
     >
       <RunMark state={state} />

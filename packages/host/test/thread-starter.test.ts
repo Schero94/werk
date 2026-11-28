@@ -6,6 +6,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
+import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 
 import type {AppContext} from '../src/app-context.ts';
 import {GitLocks} from '../src/git/git-locks.ts';
@@ -19,6 +20,8 @@ function setup(
   opts: {
     failStart?: boolean;
     asBot?: boolean;
+    /** The thread messaged is working, so the message waits in its queue. */
+    busy?: boolean;
     appPolicy?: 'read-only' | 'ask' | 'auto' | 'yolo';
     appNetwork?: 'off' | 'git' | 'full';
     parentPolicy?: 'read-only' | 'ask' | 'auto' | 'yolo';
@@ -133,7 +136,7 @@ function setup(
       add: (threadId: string, m: {text: string; intent?: unknown}) => {
         queued.push({threadId, text: m.text, intent: m.intent});
 
-        return null;
+        return opts.busy ? 'queued-1' : null;
       },
     },
     attention: {markUnread: () => false},
@@ -310,9 +313,68 @@ test('check reports only the threads this one started, with what they last wrote
 
   const other = store.createThread(app.id, 'Unrelated');
   assert.throws(() => host.check(other.id), /didn't start a thread/);
-  // Only a bot lists or messages the user's threads.
-  assert.equal(host.list, undefined);
-  assert.equal(host.message, undefined);
+});
+
+test('a regular thread can list and message other user threads (without reporting back), and cannot message bots or private bot threads', async () => {
+  const {host, store, app, parent, queued, scout} = setup();
+  const notes = store.createThread(app.id, 'Release notes', 'model-1');
+  const secret = store.createThread(
+    app.id,
+    'Scout scratch',
+    'model-1',
+    undefined,
+    'local',
+    {privateTo: 'bot-scout'},
+  );
+
+  const listed = host.list!();
+  assert.match(listed, new RegExp(`Release notes \\(id ${notes.id}\\)`));
+  // Never lists itself, bots, or a bot's private threads.
+  assert.doesNotMatch(listed, new RegExp(parent.id));
+  assert.doesNotMatch(listed, /Scout|Mira/);
+  assert.doesNotMatch(listed, new RegExp(secret.id));
+
+  const planned = await host.planMessage!(notes.id, 'Add the June fixes.');
+  assert.equal(planned.threadId, notes.id);
+  assert.equal(planned.title, 'Release notes');
+  assert.equal(planned.prompt, 'Add the June fixes.');
+
+  const text = await host.message!(notes.id, 'Add the June fixes.');
+  assert.match(text, /doesn't report back/);
+  // It says which thread sent it: to the agent in its text, and to the app in its intent, for a way back.
+  assert.deepEqual(queued, [
+    {
+      threadId: notes.id,
+      text: `[From the thread "${parent.title}" (id ${parent.id})] Add the June fixes.`,
+      intent: {kind: 'thread', threadId: parent.id, title: parent.title},
+    },
+  ]);
+
+  assert.equal(stripHandoff(queued[0]!.text), 'Add the June fixes.');
+
+  await assert.rejects(
+    async () => host.planMessage!(scout.threadId, 'hi'),
+    /bot's conversation/,
+  );
+
+  await assert.rejects(
+    async () => host.planMessage!(secret.id, 'hi'),
+    /no thread/,
+  );
+
+  await assert.rejects(
+    async () => host.planMessage!(parent.id, 'hi'),
+    /this conversation/,
+  );
+});
+
+test("a message to a busy thread tells the sender it waits in that thread's queue", async () => {
+  const {host, store, app} = setup({busy: true});
+  const notes = store.createThread(app.id, 'Release notes', 'model-1');
+
+  const text = await host.message!(notes.id, 'Add the June fixes.');
+  assert.match(text, /^Queued it for "Release notes"/);
+  assert.match(text, /once its current turn ends/);
 });
 
 test("no thread starts in a bot's place: a bot names one of the user's projects", async () => {

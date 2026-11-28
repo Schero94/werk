@@ -270,6 +270,11 @@ export interface ThreadSummary {
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
   /**
+   * The threads whose messages wait in its queue for its running turn to end, so the card where each sent one can say
+   * it hasn't gone out yet. Absent when none do.
+   */
+  waitingFrom?: string[];
+  /**
    * The bot that started it for its own use, not because the user asked: such threads stay out of every list, opened
    * from the bot's conversation, until the user sends one a message and it becomes theirs.
    */

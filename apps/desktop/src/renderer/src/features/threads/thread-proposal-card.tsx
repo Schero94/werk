@@ -1,5 +1,11 @@
 import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
-import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
+import {
+  type KeyboardEvent,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   AlertIcon,
@@ -17,6 +23,7 @@ import {Mark} from '@/features/transcript/question-card';
 import {cn} from '@/lib/utils';
 
 import {StartedThreadsCard} from './started-card';
+import {ThreadsContext} from './threads-context';
 
 type ThreadProposal = Extract<AppProposal, {domain: 'thread'}>;
 
@@ -62,10 +69,14 @@ export function ThreadProposalCard({
   result,
   onAnswer,
 }: ProposalCardProps<ThreadProposal>) {
+  const messaging = proposal.action === 'message';
+
   if (status === 'rejected')
     return (
       <ProposalNote icon={<XIcon size={12} />}>
-        Didn't start {proposal.title}
+        {messaging
+          ? `Didn't message ${proposal.title}`
+          : `Didn't start ${proposal.title}`}
       </ProposalNote>
     );
 
@@ -73,7 +84,9 @@ export function ThreadProposalCard({
     if (result?.status === 'error')
       return (
         <ProposalNote icon={<AlertIcon size={12} />}>
-          Couldn't start {proposal.title}: {result.summary}
+          {messaging
+            ? `Couldn't message ${proposal.title}: ${result.summary}`
+            : `Couldn't start ${proposal.title}: ${result.summary}`}
         </ProposalNote>
       );
 
@@ -84,7 +97,131 @@ export function ThreadProposalCard({
     );
   }
 
-  return <Pending proposal={proposal} onAnswer={onAnswer} />;
+  return messaging ? (
+    <PendingMessage proposal={proposal} onAnswer={onAnswer} />
+  ) : (
+    <Pending proposal={proposal} onAnswer={onAnswer} />
+  );
+}
+
+/** The agent wants to send a message to an existing thread: one yes/no step, with the message folded beneath its title. */
+function PendingMessage({
+  proposal,
+  onAnswer,
+}: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
+  const [cursor, setCursor] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const target = useContext(ThreadsContext).find(
+    t => t.id === proposal.threadId,
+  );
+
+  // A thread at work reads it once it's done; one idle starts on it at once.
+  const working = target?.status === 'running' || target?.status === 'waiting';
+  useEffect(() => {
+    card.current?.focus({preventScroll: true});
+  }, []);
+
+  const send = async (approved: boolean) => {
+    if (busy) return;
+    setPicked(approved ? 'yes' : 'no');
+    setBusy(true);
+    await onAnswer(approved).catch(() => {
+      setPicked(null);
+      setBusy(false);
+    });
+  };
+
+  const rows: Row[] = [
+    {
+      key: 'yes',
+      label: 'Send message',
+      selected: false,
+      pick: () => void send(true),
+    },
+    {
+      key: 'no',
+      label: "Don't send",
+      selected: false,
+      pick: () => void send(false),
+    },
+  ];
+
+  const at = Math.min(cursor, rows.length - 1);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (busy || e.target !== card.current) return;
+    if (e.key === 'ArrowDown') setCursor(Math.min(rows.length - 1, at + 1));
+    else if (e.key === 'ArrowUp') setCursor(Math.max(0, at - 1));
+    else if (e.key === 'Enter') rows[at]?.pick();
+    else return;
+    e.preventDefault();
+  };
+
+  return (
+    // role="presentation": it only routes the menu's keys, and isn't a control itself.
+    <div
+      ref={card}
+      role="presentation"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      className="flex flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none"
+    >
+      <div className="flex items-baseline gap-2 px-4 pt-3.5 pb-1">
+        <h3 className="min-w-0 flex-1 type-body text-pretty text-ink">
+          Message this thread?
+        </h3>
+      </div>
+
+      <Details proposal={proposal} />
+
+      <fieldset disabled={busy} className="flex min-w-0 flex-col p-1.5">
+        <legend className="sr-only">Message this thread?</legend>
+        {rows.map((row, n) => {
+          const selected = picked === row.key;
+
+          return (
+            <button
+              key={row.key}
+              type="button"
+              aria-pressed={selected}
+              onMouseMove={() => setCursor(n)}
+              onClick={row.pick}
+              className={cn(
+                'flex min-h-8 min-w-0 items-center gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
+                n === at && CURSOR,
+              )}
+            >
+              <Mark selected={selected} round />
+              <span className="min-w-0 flex-1 truncate text-ink">
+                {row.label}
+              </span>
+              {busy && selected && (
+                <span className="text-muted-soft">
+                  <SpinnerIcon size={12} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </fieldset>
+
+      <div className="flex h-10 items-center gap-3 border-t border-hairline-soft bg-surface-soft px-4 type-caption text-muted-soft">
+        <span className="flex items-center gap-1">
+          <Kbd>↑↓</Kbd> Move
+        </span>
+        <span className="flex items-center gap-1">
+          <Kbd>↵</Kbd> Pick
+        </span>
+        <span className="ml-auto">
+          {working
+            ? 'Busy: it waits for its current work to finish'
+            : 'Sent as its next turn'}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function Pending({

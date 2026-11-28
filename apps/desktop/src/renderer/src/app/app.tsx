@@ -1481,6 +1481,8 @@ export function App() {
               queued={queued.filter(m => !m.steering)}
               running={transcript.running}
               held={false}
+              threads={workspace.threads}
+              projects={workspace.projects}
               onAction={(id, action) => void actOnQueued(id, action)}
             />
           </>
@@ -1509,6 +1511,8 @@ export function App() {
               queued={queued}
               running={transcript.running}
               held={where.gitJobs.length > 0}
+              threads={workspace.threads}
+              projects={workspace.projects}
               onAction={(id, action) => void actOnQueued(id, action)}
             />
             <ChangesBar

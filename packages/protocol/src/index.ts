@@ -297,6 +297,15 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromId: z.string().max(200),
     fromName: z.string().max(200),
   }),
+  /**
+   * Another of the user's threads sent it with loop_threads, once the user approved; nobody typed it here. The text
+   * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
+   */
+  z.object({
+    kind: z.literal('thread'),
+    threadId: z.string().max(200),
+    title: z.string().max(200),
+  }),
   /** A thread this bot handed work to is done: its answer, as a message of its own. */
   z.object({
     kind: z.literal('task-reply'),
@@ -420,6 +429,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     at: z.number().int().nonnegative(),
     text: z.string(),
     attachments: z.array(Attachment).optional(),
+    /** Who sent it, when it wasn't the user typing it (another thread), as on `turn.started`. */
+    intent: MessageIntent.optional(),
   }),
   /**
    * A chat's quick answer to a message the user sent while the agent was busy, written by a quick model so the reply

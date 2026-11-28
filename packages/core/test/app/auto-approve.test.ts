@@ -61,6 +61,25 @@ const threadHost: ThreadStarterHost = {
   }),
   start: () => 'started',
   check: () => '',
+  list: () => '- Notes (id t1), in App: idle',
+  planMessage: (threadId, prompt) => ({
+    threadId,
+    title: 'Notes',
+    prompt,
+    projectId: 'p1',
+    worktreeId: null,
+    placement: 'local',
+    places: [
+      {
+        projectId: 'p1',
+        projectName: 'App',
+        worktreeId: null,
+        placement: 'local',
+        name: 'Local',
+      },
+    ],
+  }),
+  message: () => 'sent',
 };
 
 const decide = async (
@@ -210,4 +229,38 @@ test('the setting is read on each call', async () => {
   assert.equal(await decide(tool, {...start}), 'ask');
   on = true;
   assert.equal(await decide(tool, {...start}), 'allow');
+});
+
+test('messaging an existing thread always asks in a regular thread, even when autoThreads is on, and runs directly for a bot', async () => {
+  const msg = {action: 'message', thread: 't1', message: 'Check tests.'};
+  assert.equal(await decide(threadAppTool(threadHost), {...msg}), 'ask');
+  assert.equal(
+    await decide(threadAppTool(threadHost, {autoApprove: () => true}), {
+      ...msg,
+    }),
+    'ask',
+  );
+
+  const approval = await threadAppTool(threadHost).policy.approval?.(
+    {...msg},
+    ctx,
+  );
+
+  assert.ok(approval && approval.action.kind === 'app');
+  assert.equal(approval.action.proposal.domain, 'thread');
+
+  if (approval.action.proposal.domain === 'thread') {
+    assert.equal(approval.action.proposal.action, 'message');
+    assert.equal(approval.action.proposal.threadId, 't1');
+    assert.equal(approval.action.proposal.prompt, 'Check tests.');
+  }
+
+  // A bot runs unattended and sends without a proposal card.
+  assert.equal(
+    await threadAppTool(threadHost, {reportsBack: true}).policy.approval?.(
+      {...msg},
+      ctx,
+    ),
+    null,
+  );
 });
