@@ -2,7 +2,13 @@ import {randomUUID} from 'node:crypto';
 
 import type {BrowserControl, BrowserPage} from '@n8n-loop/host';
 import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
-import {session, shell, type WebContents, WebContentsView} from 'electron';
+import {
+  type BrowserWindow,
+  session,
+  shell,
+  type WebContents,
+  WebContentsView,
+} from 'electron';
 
 import {type FindKey, findKey} from './find-keys';
 import type {MainWindow} from './window';
@@ -385,6 +391,8 @@ class BrowserTabView {
   private nextRef = 0;
   /** First ref number valid on the current document; anything smaller belongs to a previous page. */
   private pageFirstRef = 1;
+  /** Real popup windows opened by the page (e.g. Google Sign-In OAuth popups). */
+  private readonly popups = new Set<BrowserWindow>();
 
   constructor(
     readonly id: string,
@@ -494,7 +502,7 @@ class BrowserTabView {
       .catch(() => null)
       .finally(() => {
         // The user may have opened the tab while the capture ran.
-        if (parked && !this.bounds && !view.webContents.isDestroyed()) {
+        if (parked && !this.bounds && !view.webContents?.isDestroyed()) {
           view.setVisible(false);
           view.setBounds(HIDDEN_BOUNDS);
         }
@@ -528,6 +536,7 @@ class BrowserTabView {
     if (this.unlockTimer) clearTimeout(this.unlockTimer);
     this.unlockTimer = null;
     this.agentActions = 0;
+    this.closePopups();
     this.dropOverlay();
     const view = this.view;
     this.view = null;
@@ -535,7 +544,16 @@ class BrowserTabView {
     if (this.host && !this.host.isDestroyed())
       this.host.contentView.removeChildView(view);
     this.host = null;
-    if (!view.webContents.isDestroyed()) view.webContents.close();
+    if (view.webContents && !view.webContents.isDestroyed())
+      view.webContents.close();
+  }
+
+  private closePopups(): void {
+    for (const popup of this.popups) {
+      if (!popup.isDestroyed()) popup.close();
+    }
+
+    this.popups.clear();
   }
 
   /** What the agent's browser tools call; the page is locked to the user while each runs. */
@@ -714,7 +732,11 @@ class BrowserTabView {
   private ensureOverlay(): WebContentsView | null {
     const win = this.host;
     if (!win || win.isDestroyed()) return null;
-    if (this.overlay && !this.overlay.webContents.isDestroyed())
+    if (
+      this.overlay &&
+      this.overlay.webContents &&
+      !this.overlay.webContents.isDestroyed()
+    )
       return this.overlay;
     const overlay = new WebContentsView({
       webPreferences: {
@@ -744,7 +766,8 @@ class BrowserTabView {
     if (!overlay) return;
     if (this.host && !this.host.isDestroyed())
       this.host.contentView.removeChildView(overlay);
-    if (!overlay.webContents.isDestroyed()) overlay.webContents.close();
+    if (overlay.webContents && !overlay.webContents.isDestroyed())
+      overlay.webContents.close();
   }
 
   private page(): BrowserPage {
@@ -756,10 +779,22 @@ class BrowserTabView {
   /** The view, made the first time it's needed. */
   private ensure(): WebContentsView {
     const win = this.window.browserWindow;
-    if (this.view && !this.view.webContents.isDestroyed() && this.host === win)
+    if (
+      this.view &&
+      this.view.webContents &&
+      !this.view.webContents.isDestroyed() &&
+      this.host === win
+    )
       return this.view;
-    if (this.view && !this.view.webContents.isDestroyed())
-      this.view.webContents.close();
+
+    if (this.view) {
+      if (this.host && !this.host.isDestroyed())
+        this.host.contentView.removeChildView(this.view);
+      if (this.view.webContents && !this.view.webContents.isDestroyed())
+        this.view.webContents.close();
+      this.view = null;
+    }
+
     this.dropOverlay();
     const view = new WebContentsView({
       webPreferences: {
@@ -771,11 +806,58 @@ class BrowserTabView {
     });
 
     const wc = view.webContents;
-    wc.setWindowOpenHandler(({url}) => {
-      // Popups open in place, in the tab that opened them.
+    wc.setWindowOpenHandler(({url, disposition, features}) => {
+      // Real popups (e.g. OAuth / Google Sign-In) need window.opener and window.close() to work.
+      if (
+        (disposition === 'new-window' || Boolean(features)) &&
+        /^(https?|about):/i.test(url)
+      ) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            parent:
+              this.host && !this.host.isDestroyed() ? this.host : undefined,
+            width: 520,
+            height: 680,
+            autoHideMenuBar: true,
+            webPreferences: {
+              partition: PARTITION,
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
+
+      // Regular target="_blank" links open in place, in the tab that opened them.
       if (/^https?:/i.test(url)) void wc.loadURL(url);
 
       return {action: 'deny'};
+    });
+
+    wc.on('did-create-window', popup => {
+      this.popups.add(popup);
+      popup.on('closed', () => {
+        this.popups.delete(popup);
+      });
+
+      popup.webContents.on('will-navigate', e => {
+        if (!/^(https?|about):/i.test(e.url)) {
+          e.preventDefault();
+          if (/^mailto:/i.test(e.url)) void shell.openExternal(e.url);
+        }
+      });
+    });
+
+    // If page script calls window.close(), Electron detaches view.webContents; drop the dead view so the tab recovers.
+    wc.once('destroyed', () => {
+      if (this.view !== view) return;
+      if (this.host && !this.host.isDestroyed())
+        this.host.contentView.removeChildView(view);
+      this.view = null;
+      this.dropOverlay();
+      this.push();
     });
 
     wc.on('will-navigate', e => {
