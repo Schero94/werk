@@ -267,43 +267,40 @@ export function ProjectColumn({
           className={plain ? 'mt-1.5' : 'mt-1.5 mb-2'}
           action={
             <span className="flex items-center gap-1">
-              <NewThreadAction active={drafting} onClick={newThread} />
-              {!plain && (
-                <>
-                  {cloudOn && switchable && (
-                    <MachineSwitch
-                      value={side}
-                      onChange={setSide}
-                      threads={own}
-                    />
-                  )}
-                  {/* The worktrees below register their dialog once they've read git. */}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <SidebarAction
-                          aria-label="Thread actions"
-                          title="Thread actions"
-                        />
-                      }
-                    >
-                      <MoreIcon size={14} />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      sideOffset={6}
-                      className="min-w-44"
-                    >
-                      <DropdownMenuItem
-                        onClick={() => requestNewWorktree(project.id)}
-                      >
-                        <PlusIcon size={13} />
-                        New worktree…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </>
+              {!plain && cloudOn && switchable && (
+                <MachineSwitch value={side} onChange={setSide} threads={own} />
               )}
+              {/* The worktrees below register their dialog once they've read git. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarAction
+                      aria-label="Thread actions"
+                      title="Thread actions"
+                    />
+                  }
+                >
+                  <MoreIcon size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className="min-w-44"
+                >
+                  <DropdownMenuItem onClick={newThread}>
+                    <ComposeIcon size={13} />
+                    New thread
+                  </DropdownMenuItem>
+                  {!plain && (
+                    <DropdownMenuItem
+                      onClick={() => requestNewWorktree(project.id)}
+                    >
+                      <PlusIcon size={13} />
+                      New worktree…
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </span>
           }
         >
