@@ -9,6 +9,7 @@ import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
+import {ServerSql} from '../src/data/pg/server-sql.ts';
 import {openPglite} from '../src/data/pg/sql.ts';
 import type {Storage} from '../src/data/storage.ts';
 
@@ -42,12 +43,27 @@ const backends: Backend[] = [
     name: 'postgres',
     async open() {
       const sql = await openPglite();
-      migrate(sql);
+      await migrate(sql);
 
       // A fresh start has none of the last one's caches; the rows are all it gets.
       return {storage: pgStorage(sql), reopen: () => pgStorage(sql)};
     },
   },
+  // A real Postgres server, as the cloud host runs on: set LOOP_TEST_PG_URL (CI starts one in a container).
+  ...(process.env.LOOP_TEST_PG_URL
+    ? [
+        {
+          name: 'postgres server',
+          async open() {
+            const schema = `t_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+            const sql = new ServerSql(process.env.LOOP_TEST_PG_URL!, schema);
+            await migrate(sql);
+
+            return {storage: pgStorage(sql), reopen: () => pgStorage(sql)};
+          },
+        },
+      ]
+    : []),
 ];
 
 const project = (id: string, name = id) => ({
@@ -77,14 +93,14 @@ for (const backend of backends)
   describe(`storage contract: ${backend.name}`, () => {
     test('records: put, replace, delete and order survive a fresh start', async () => {
       const {storage, reopen} = await backend.open();
-      assert.deepEqual(storage.workspace.load('projects'), []);
+      assert.deepEqual(await storage.workspace.load('projects'), []);
 
-      storage.workspace.write({
+      await storage.workspace.write({
         projects: {put: [project('a'), project('b'), project('c')], delete: []},
         threads: {put: [thread('t1', 'a')], delete: []},
       });
 
-      storage.workspace.write({
+      await storage.workspace.write({
         projects: {
           put: [project('b', 'renamed')],
           delete: ['a'],
@@ -93,38 +109,42 @@ for (const backend of backends)
       });
 
       const again = reopen().workspace;
-      assert.deepEqual(ids(again.load('projects')), ['c', 'b']);
-      const b = again.load('projects')[1] as ReturnType<typeof project>;
+      assert.deepEqual(ids(await again.load('projects')), ['c', 'b']);
+      const b = (await again.load('projects'))[1] as ReturnType<typeof project>;
       assert.equal(b.name, 'renamed');
       assert.equal(b.rev, 1, 'meta is kept as given');
       assert.equal(b.accountId, 'local');
-      assert.deepEqual(ids(again.load('threads')), ['t1']);
+      assert.deepEqual(ids(await again.load('threads')), ['t1']);
     });
 
     test('records: new rows go last without an order, and what was loaded is a copy', async () => {
       const {storage} = await backend.open();
-      storage.workspace.write({
+      await storage.workspace.write({
         projects: {put: [project('a'), project('b')], delete: []},
       });
 
-      storage.workspace.write({projects: {put: [project('c')], delete: []}});
-      assert.deepEqual(ids(storage.workspace.load('projects')), [
+      await storage.workspace.write({
+        projects: {put: [project('c')], delete: []},
+      });
+      assert.deepEqual(ids(await storage.workspace.load('projects')), [
         'a',
         'b',
         'c',
       ]);
 
-      const loaded = storage.workspace.load('projects') as {name: string}[];
+      const loaded = (await storage.workspace.load('projects')) as {
+        name: string;
+      }[];
       loaded[0]!.name = 'changed by a caller';
       assert.equal(
-        (storage.workspace.load('projects')[0] as {name: string}).name,
+        ((await storage.workspace.load('projects'))[0] as {name: string}).name,
         'a',
       );
     });
 
     test('records: a data store on the backend gives revisions and saves only what changed', async () => {
       const {storage, reopen} = await backend.open();
-      const store = new DataStore(storage.workspace, [
+      const store = await DataStore.open(storage.workspace, [
         {kind: 'projects', scope: 'account'},
       ]);
 
@@ -141,7 +161,9 @@ for (const backend of backends)
         [2],
       );
 
-      const loaded = reopen().workspace.load('projects') as {
+      await store.flush();
+
+      const loaded = (await reopen().workspace.load('projects')) as {
         name: string;
         rev: number;
       }[];
@@ -153,70 +175,75 @@ for (const backend of backends)
     test('documents: read, write, version, and setting aside', async () => {
       const {storage, reopen} = await backend.open();
       const docs = storage.documents;
-      assert.equal(docs.read('memory/memory.json'), undefined);
-      assert.equal(docs.version('memory/memory.json'), 0);
+      assert.equal(await docs.read('memory/memory.json'), undefined);
+      assert.equal(await docs.version('memory/memory.json'), 0);
 
-      docs.write('memory/memory.json', '{"a":1}');
-      const v1 = docs.version('memory/memory.json');
+      await docs.write('memory/memory.json', '{"a":1}');
+      const v1 = await docs.version('memory/memory.json');
       assert.notEqual(v1, 0);
-      docs.write('memory/memory.json', '{"a":2}');
-      assert.notEqual(docs.version('memory/memory.json'), v1);
-      assert.equal(reopen().documents.read('memory/memory.json'), '{"a":2}');
+      await docs.write('memory/memory.json', '{"a":2}');
+      assert.notEqual(await docs.version('memory/memory.json'), v1);
+      assert.equal(
+        await reopen().documents.read('memory/memory.json'),
+        '{"a":2}',
+      );
 
-      docs.setAside('memory/memory.json', 'test');
-      assert.equal(docs.read('memory/memory.json'), undefined);
+      await docs.setAside('memory/memory.json', 'test');
+      assert.equal(await docs.read('memory/memory.json'), undefined);
     });
 
     test('logs: append in order, replace, and list streams by prefix', async () => {
       const {storage, reopen} = await backend.open();
       const logs = storage.logs;
-      assert.deepEqual(logs.read('usage/2026-11.jsonl'), []);
+      assert.deepEqual(await logs.read('usage/2026-11.jsonl'), []);
 
-      logs.append('usage/2026-11.jsonl', [{n: 1}, {n: 2}]);
-      logs.append('usage/2026-11.jsonl', [{n: 3}]);
-      logs.append('usage/2026-10.jsonl', [{n: 0}]);
-      logs.append('memory/history.jsonl', [{n: 9}]);
-      assert.deepEqual(reopen().logs.read('usage/2026-11.jsonl'), [
+      await logs.append('usage/2026-11.jsonl', [{n: 1}, {n: 2}]);
+      await logs.append('usage/2026-11.jsonl', [{n: 3}]);
+      await logs.append('usage/2026-10.jsonl', [{n: 0}]);
+      await logs.append('memory/history.jsonl', [{n: 9}]);
+      assert.deepEqual(await reopen().logs.read('usage/2026-11.jsonl'), [
         {n: 1},
         {n: 2},
         {n: 3},
       ]);
 
-      assert.deepEqual(logs.streams('usage/'), [
+      assert.deepEqual(await logs.streams('usage/'), [
         'usage/2026-10.jsonl',
         'usage/2026-11.jsonl',
       ]);
 
-      logs.replace('usage/2026-11.jsonl', [{n: 3}]);
-      assert.deepEqual(reopen().logs.read('usage/2026-11.jsonl'), [{n: 3}]);
+      await logs.replace('usage/2026-11.jsonl', [{n: 3}]);
+      assert.deepEqual(await reopen().logs.read('usage/2026-11.jsonl'), [
+        {n: 3},
+      ]);
     });
 
     test('thread log: conversation, journal, versions and removal', async () => {
       const {storage, reopen} = await backend.open();
       const log = storage.threadLog;
-      assert.deepEqual(log.read('t'), {history: [], events: []});
-      assert.equal(log.version('t'), 0);
+      assert.deepEqual(await log.read('t'), {history: [], events: []});
+      assert.equal(await log.version('t'), 0);
 
-      log.write('t', {history: [], events: [{type: 'x'} as never]});
-      const v = log.version('t');
-      const ev = log.eventsVersion('t');
-      log.appendJournal('t', {seq: 1} as never);
+      await log.write('t', {history: [], events: [{type: 'x'} as never]});
+      const v = await log.version('t');
+      const ev = await log.eventsVersion('t');
+      await log.appendJournal('t', {seq: 1} as never);
       assert.notEqual(
-        log.eventsVersion('t'),
+        await log.eventsVersion('t'),
         ev,
         'a journal entry changes the events version',
       );
 
-      assert.equal(reopen().threadLog.journal('t').length, 1);
-      assert.ok(log.size('t') > 0);
+      assert.equal((await reopen().threadLog.journal('t')).length, 1);
+      assert.ok((await log.size('t')) > 0);
 
-      log.clearJournal('t');
-      assert.deepEqual(log.journal('t'), []);
-      assert.equal(log.version('t'), v);
-      assert.equal(reopen().threadLog.read('t').events.length, 1);
+      await log.clearJournal('t');
+      assert.deepEqual(await log.journal('t'), []);
+      assert.equal(await log.version('t'), v);
+      assert.equal((await reopen().threadLog.read('t')).events.length, 1);
 
-      log.remove('t');
-      assert.equal(reopen().threadLog.read('t').events.length, 0);
+      await log.remove('t');
+      assert.equal((await reopen().threadLog.read('t')).events.length, 0);
     });
 
     test('thread log: a longer conversation, changed at the end or in the middle, reads back as written', async () => {
@@ -229,13 +256,13 @@ for (const backend of backends)
           tag: `${tag}${i}`,
         })) as never[];
 
-      log.write('t', {history: [], events: events(50)});
-      log.write('t', {history: [], events: events(60)});
-      assert.equal(reopen().threadLog.read('t').events.length, 60);
+      await log.write('t', {history: [], events: events(50)});
+      await log.write('t', {history: [], events: events(60)});
+      assert.equal((await reopen().threadLog.read('t')).events.length, 60);
 
       const changed = events(40, 'x');
-      log.write('t', {history: [], events: changed});
-      assert.deepEqual(reopen().threadLog.read('t').events, changed);
+      await log.write('t', {history: [], events: changed});
+      assert.deepEqual((await reopen().threadLog.read('t')).events, changed);
     });
 
     test('thread log: each read is its own copy; changing it changes nothing kept', async () => {
@@ -246,13 +273,13 @@ for (const backend of backends)
         events: [{type: 'turn.started', seq: 1}] as never[],
       };
 
-      log.write('t', saved);
+      await log.write('t', saved);
 
-      const first = log.read('t');
+      const first = await log.read('t');
       first.events.push({type: 'x'} as never);
       (first.events[0] as {seq: number}).seq = 99;
       first.history.length = 0;
 
-      assert.deepEqual(log.read('t'), saved);
+      assert.deepEqual(await log.read('t'), saved);
     });
   });

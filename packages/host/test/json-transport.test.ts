@@ -13,7 +13,7 @@ import {testEnv} from './host-env.ts';
 // The web build and the cloud carry calls as JSON, which has no bytes. A pasted file has to arrive whole all the same.
 test('a pasted file sent over a JSON transport arrives with its bytes intact', async () => {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-json-')));
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const work = join(dataDir, 'project');
   mkdirSync(work);
   // A model that answers "ok", so the turn ends on its own.

@@ -36,6 +36,11 @@ export const MAIN_CALLS = [
   'updateState',
   'updateCheck',
   'updateInstall',
+  'accountStatus',
+  'accountSignIn',
+  'accountSignOut',
+  'accountSetServerUrl',
+  'syncGhToken',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
+import {CloudSetupError} from '../cloud/cloud';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import type {WorkspaceStore} from '../stores/workspace-store';
@@ -83,6 +84,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     async createProject(input) {
       const checked = requireFolder(input, ctx.env.cloudOnly);
+      // Every project on a cloud-only host is a repository cloned onto a Daytona machine, so it needs both set up.
+      const problem = ctx.env.cloudOnly ? ctx.cloud.setupProblem() : null;
+      if (problem) throw new CloudSetupError(problem);
       const bound = await bindExisting(store, checked);
 
       if (bound) {
@@ -152,6 +156,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       for (const threadId of store.deleteProject(id))
         ctx.threads.discard(threadId);
       ctx.places?.closeProject(id);
+      ctx.terminals.closeProject(id);
       if (wasActive) ctx.activate(store.activeProjectId, null);
       else ctx.broadcastWorkspace();
     },

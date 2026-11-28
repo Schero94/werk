@@ -17,7 +17,7 @@ const KEPT = 200;
  * the push before, and nothing when nothing is.
  */
 export class WorkspaceFeed {
-  readonly epoch = randomUUID();
+  readonly epoch: string;
   private seq = 0;
   private last: Workspace | null = null;
   private kept: WorkspaceDelta[] = [];
@@ -25,7 +25,10 @@ export class WorkspaceFeed {
   constructor(
     private readonly view: () => Workspace,
     private readonly push: (update: WorkspaceUpdate) => void,
-  ) {}
+    epoch: string = randomUUID(),
+  ) {
+    this.epoch = epoch;
+  }
 
   private get cursor(): WorkspaceCursor {
     return {epoch: this.epoch, seq: this.seq};

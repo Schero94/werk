@@ -124,7 +124,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!ctx.placements().includes(where))
         throw new Error(
           where === 'cloud'
-            ? 'Cloud threads need a cloud sandbox. Set one up in Settings.'
+            ? (ctx.cloud.setupProblem() ??
+                'Cloud threads need a cloud sandbox. Set one up in Settings.')
             : 'Threads on this host run in the cloud.',
         );
       ctx.activate(projectId, null, worktreeId ?? null, where);
@@ -167,13 +168,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else ctx.broadcastWorkspace();
     },
 
-    forkThread(id, turns) {
+    async forkThread(id, turns) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
       if (ctx.bots.ofProject(meta.projectId))
         throw new Error('A bot has just the one conversation.');
-      const source = ctx.threads.data(id);
-      const fork = store.forkThread(id, turns, forkId =>
+      const source = await ctx.threads.data(id);
+      const fork = await store.forkThread(id, turns, forkId =>
         forkThreadData(source, turns, forkId),
       );
 
@@ -191,8 +192,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         if (archived && ctx.bots.ofThread(id)) continue;
 
         if (archived) {
-          if (ctx.threads.status(id) !== 'idle')
-            run(ctx.threads.session(id).handle({type: 'session.cancel'}));
+          if (ctx.threads.status(id) !== 'idle') {
+            const live = ctx.threads.liveSession(id);
+            if (live) run(live.handle({type: 'session.cancel'}));
+          }
+
           ctx.threads.stopJobs(id);
           if (store.activeThreadId === id) leftActive = meta;
         }
@@ -223,8 +227,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       } else ctx.broadcastWorkspace();
     },
 
-    getSession() {
-      ctx.syncFromDisk();
+    async getSession() {
+      await ctx.syncFromDisk();
 
       return ctx.sessionInfo();
     },
@@ -236,12 +240,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return ctx.threads.eventsSince(threadId, seq);
     },
 
-    send(msg) {
+    async send(msg) {
       if (msg.type === 'session.message')
         throw new Error('Messages are sent with sendMessage.');
       const threadId = store.activeThreadId;
       if (!threadId) return;
-      run(ctx.threads.session(threadId).handle(msg));
+      const session = await ctx.threads.session(threadId);
+      run(session.handle(msg));
     },
 
     async sendMessage({text, attachments, intent}) {
@@ -250,6 +255,8 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const projectId = store.activeProjectId;
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
+
+      const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
@@ -268,7 +275,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           title,
           modelId,
           store.draftWorktreeId ?? undefined,
-          store.draftPlacement,
+          placement,
           threadOwnSettings(settings, modelId),
         ).id;
       }
@@ -336,7 +343,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else ctx.queue.remove(threadId, id);
     },
 
-    askBtw(threadId, question) {
+    async askBtw(threadId, question) {
       const meta = store.thread(threadId);
       if (!meta) throw new Error('Thread not found.');
       const config = settings.modelFor(meta.modelId);
@@ -364,7 +371,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         },
       );
 
-      const history = ctx.threads.peekHistory(threadId);
+      const history = await ctx.threads.peekHistory(threadId);
 
       // Yield a microtask before streaming so the caller receives the returned `id` before any `btwEvent` arrives.
       queueMicrotask(() => {
@@ -408,11 +415,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       ac.abort();
     },
 
-    sendToThread(threadId, msg) {
+    async sendToThread(threadId, msg) {
       if (msg.type === 'session.message')
         throw new Error('Messages are sent with messageThread.');
       if (!store.thread(threadId)) throw new Error('Thread not found.');
-      run(ctx.threads.session(threadId).handle(msg));
+      const session = await ctx.threads.session(threadId);
+      run(session.handle(msg));
     },
 
     async messageThread(threadId, {text, attachments, intent}) {
@@ -448,7 +456,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return readCodeGuide(store.attachmentsDir(threadId), callId);
     },
 
-    listProjectArtifacts(projectId, except) {
+    async listProjectArtifacts(projectId, except) {
       const threads = store.threads
         .filter(
           t => t.projectId === projectId && !t.archivedAt && t.id !== except,
@@ -456,19 +464,23 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         .toSorted((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, RECENT_THREADS);
 
-      return threads.flatMap(t => {
-        try {
-          return artifactsIn(ctx.threads.peekEvents(t.id)).map(a => ({
-            ...a,
-            threadId: t.id,
-            threadTitle: t.title,
-            updatedAt: t.updatedAt,
-          }));
-        } catch {
-          // A thread whose file can't be read just has nothing to list.
-          return [];
-        }
-      });
+      const perThread = await Promise.all(
+        threads.map(async t => {
+          try {
+            return artifactsIn(await ctx.threads.peekEvents(t.id)).map(a => ({
+              ...a,
+              threadId: t.id,
+              threadTitle: t.title,
+              updatedAt: t.updatedAt,
+            }));
+          } catch {
+            // A thread whose file can't be read just has nothing to list.
+            return [];
+          }
+        }),
+      );
+
+      return perThread.flat();
     },
 
     getAgentTranscript(threadId, agentId) {
@@ -655,7 +667,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     inputs: AttachmentInput[],
   ): Promise<PreparedAttachment[]> {
     return inputs.length
-      ? Promise.all(inputs.map(a => prepareAttachment(a, ctx.env.images)))
+      ? Promise.all(
+          inputs.map(a =>
+            prepareAttachment(a, ctx.env.images, !ctx.env.cloudOnly),
+          ),
+        )
       : [];
   }
 
@@ -669,7 +685,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   }
 
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
-  function otherThreads(at: Checkout): OtherThread[] {
+  async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
     const sameCheckout = (t: ThreadMeta) =>
@@ -678,11 +694,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       t.projectId === here.projectId &&
       t.worktreeId === here.worktreeId;
 
-    return store.threads.filter(sameCheckout).map(t => ({
-      id: t.id,
-      title: t.title,
-      edits: ctx.threads.peekEdits(t.id),
-    }));
+    return Promise.all(
+      store.threads.filter(sameCheckout).map(async t => ({
+        id: t.id,
+        title: t.title,
+        edits: await ctx.threads.peekEdits(t.id),
+      })),
+    );
   }
 
   /**
@@ -700,10 +718,14 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     const threadId = at;
     const meta = store.thread(threadId);
     if (meta?.placement === 'cloud')
-      return new CloudThreadGit(ctx.cloud.sandbox(meta.projectId, threadId), {
-        locks: ctx.gitLocks,
-        projectId: meta.projectId,
-      });
+      return new CloudThreadGit(
+        ctx.cloud.sandbox(meta.projectId, threadId),
+        {
+          locks: ctx.gitLocks,
+          projectId: meta.projectId,
+        },
+        () => ctx.cloud.gitToken,
+      );
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
 

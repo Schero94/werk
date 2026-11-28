@@ -26,6 +26,9 @@ export default defineConfig({
       externalizeDeps: {exclude: bundled},
       minify: true,
       rollupOptions: {
+        // `pg` is pulled in transitively via `@n8n-loop/host` (used only by the cloud server) and has an
+        // optional `pg-native` require that breaks CJS bundling when left unresolved.
+        external: ['pg-native'],
         input: {
           index: path.resolve(root, 'src/main/index.ts'),
           // The local server, run as a utility process when the `server` flag is on (src/server/index.ts).

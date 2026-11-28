@@ -10,6 +10,7 @@ export function threadPlace(
   thread: Pick<ThreadSummary, 'worktreeId' | 'placement'>,
   project: Project | undefined,
   localBranch: string | null,
+  cloudBranch: string | null = null,
 ): {icon: ReactNode; label: string} | null {
   if (thread.worktreeId) {
     const w = project?.worktrees.find(x => x.id === thread.worktreeId);
@@ -20,8 +21,9 @@ export function threadPlace(
     };
   }
 
+  // By the branch the cloud machine has checked out, when known, with the cloud icon saying where.
   if (thread.placement === 'cloud')
-    return {icon: <CloudIcon size={10} />, label: 'Cloud'};
+    return {icon: <CloudIcon size={10} />, label: cloudBranch ?? 'Cloud'};
 
   // As the worktree list draws Local: by its branch with the branch icon, or as Local on the laptop when unknown.
   if (!localBranch) return null;

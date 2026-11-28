@@ -70,7 +70,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
   mkdirSync(work);
   const storage = memoryStorage();
 
-  const first = createHost({
+  const first = await createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage,
@@ -153,14 +153,14 @@ test('a host on other storage keeps everything there and nothing in the data fol
   );
 
   assert.deepEqual(readdirSync(join(dataDir, 'threads')), []);
-  assert.ok(storage.documents.read('settings.json'));
+  assert.ok(await storage.documents.read('settings.json'));
   assert.ok(
-    storage.logs.streams('usage/').length > 0,
+    (await storage.logs.streams('usage/')).length > 0,
     'the call is in the ledger',
   );
 
   // A second host on the same storage finds all of it.
-  const second = createHost({
+  const second = await createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage,
@@ -173,7 +173,10 @@ test('a host on other storage keeps everything there and nothing in the data fol
     'Prefers short answers.',
   );
 
-  assert.ok(second.context.usage.spend(threadId), 'the thread keeps its spend');
+  assert.ok(
+    await second.context.usage.spend(threadId),
+    'the thread keeps its spend',
+  );
 
   const again = connectInMemory(
     second.dispatcher(() => ({}) as never),
@@ -202,7 +205,12 @@ test('saved records hold no paths of this computer outside its host bindings', a
     workspace: new BindingBackend(rows, hostId(dataDir)),
   };
 
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false, storage});
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    storage,
+  });
+
   fakeRuntime(host, work);
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
@@ -256,17 +264,17 @@ test('saved records hold no paths of this computer outside its host bindings', a
   };
 
   for (const kind of ['projects', 'threads', 'selection'])
-    for (const row of rows.load(kind)) scan(kind, row);
+    for (const row of await rows.load(kind)) scan(kind, row);
   for (const [name, doc] of storage.documents.docs) scan(name, doc.text);
   for (const [name, lines] of storage.logs.logs) scan(name, lines.join('\n'));
   // The model's own conversation is content: it names the folders the agent worked in, as the agent saw them.
-  scan('events', storage.threadLog.read(threadId).events);
-  scan('journal', storage.threadLog.journal(threadId));
+  scan('events', (await storage.threadLog.read(threadId)).events);
+  scan('journal', await storage.threadLog.journal(threadId));
 
   assert.deepEqual(found, []);
   assert.ok(
-    (rows.load(BINDINGS) as {sources: Record<string, string>}[]).some(b =>
-      Object.values(b.sources).includes(work),
+    ((await rows.load(BINDINGS)) as {sources: Record<string, string>}[]).some(
+      b => Object.values(b.sources).includes(work),
     ),
     "the project's folder is in this host's binding",
   );

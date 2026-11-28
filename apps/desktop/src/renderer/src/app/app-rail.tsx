@@ -17,6 +17,8 @@ import {useBranding} from '@/lib/branding';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
+import {RailAccountButton} from './rail-account';
+
 /**
  * What the rail marks as current: a place in the app, or the project or bot in front. Under Bots, `botId` is the bot
  * whose conversation or settings are open, null on a new bot.
@@ -65,6 +67,7 @@ export function AppRail({
   onNewBot,
   onMemory,
   onSettings,
+  onAccountSettings,
 }: {
   view: RailView;
   projects: readonly Project[];
@@ -85,6 +88,7 @@ export function AppRail({
   onNewBot: () => void;
   onMemory: () => void;
   onSettings: () => void;
+  onAccountSettings: () => void;
 }) {
   const share = useBranding() === 'share';
   // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
@@ -261,6 +265,7 @@ export function AppRail({
         >
           <SettingsIcon size={17} />
         </RailButton>
+        <RailAccountButton onOpenAccountSettings={onAccountSettings} />
       </div>
     </nav>
   );

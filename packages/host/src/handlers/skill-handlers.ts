@@ -4,16 +4,30 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 
-type SkillDeps = Pick<AppContext, 'env' | 'learnedFor' | 'projectAt'>;
+type SkillDeps = Pick<AppContext, 'cloud' | 'env' | 'learnedFor' | 'projectAt'>;
 
 /** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
-function skillsFor(
+async function skillsFor(
   ctx: SkillDeps,
   projectId: string | undefined,
   worktreeId: string | undefined,
 ) {
   const project = projectId ? ctx.projectAt(projectId, worktreeId) : undefined;
   if (projectId && !project) throw new Error('Project not found.');
+  let sandbox: Awaited<ReturnType<SkillDeps['cloud']['place']>> | undefined;
+
+  if (
+    projectId &&
+    project &&
+    project.dirs.length === 0 &&
+    ctx.cloud.available
+  ) {
+    try {
+      sandbox = await ctx.cloud.place(projectId, worktreeId ?? null);
+    } catch {
+      sandbox = undefined;
+    }
+  }
 
   return listSkills(
     project?.id ?? null,
@@ -22,6 +36,7 @@ function skillsFor(
       undefined,
       ctx.env.appSkillsDir,
       projectId ? ctx.learnedFor(projectId)?.dir : undefined,
+      sandbox,
     ),
   );
 }

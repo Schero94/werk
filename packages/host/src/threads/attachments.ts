@@ -76,12 +76,15 @@ export interface PreparedAttachment {
 export async function prepareAttachment(
   input: AttachmentInput,
   images: ImageCodec,
+  allowLocalPaths = true,
 ): Promise<PreparedAttachment> {
   let name: string;
   let mediaType: string;
   let bytes: Buffer;
 
   if ('path' in input) {
+    if (!allowLocalPaths)
+      throw new Error('Send file contents instead of a local path.');
     const info = statSync(input.path, {throwIfNoEntry: false});
     if (!info) throw new Error(`${basename(input.path)} no longer exists.`);
     if (info.isDirectory())

@@ -108,7 +108,8 @@ const CLOUD_INTRO = {
   steps: [
     {
       title: 'Add a repository',
-      detail: 'Paste its git URL. Private ones need a git token in settings.',
+      detail:
+        'Paste its git URL. Add your Daytona key and GitHub token in Settings → Cloud first.',
       icon: BranchIcon,
     },
     DESCRIBE,

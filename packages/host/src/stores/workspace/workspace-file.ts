@@ -54,7 +54,7 @@ export class WorkspaceFile implements DataBackend {
     return this.read();
   }
 
-  load(kind: string): unknown[] {
+  async load(kind: string): Promise<unknown[]> {
     const s = this.stored;
     if (kind === 'projects') return structuredClone(s.projects);
     if (kind === 'threads') return s.threads.map(t => threadFromDisk({...t}));
@@ -73,7 +73,9 @@ export class WorkspaceFile implements DataBackend {
     return [selection];
   }
 
-  write(batch: Batch): void {
+  async write(batch: Batch): Promise<void> {
+    // Pick up changes another running copy wrote before applying our batch so we don't overwrite them.
+    this.changedOnDisk();
     const s = this.stored;
     const projects = batch.projects;
     if (projects)

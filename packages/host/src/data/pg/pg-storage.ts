@@ -7,20 +7,21 @@ import {compactEvents, type ThreadLog} from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import type {Batch, DataBackend} from '../backend';
+import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog, Storage} from '../storage';
-import type {SqlValue, SyncSql} from './sql';
+import type {Sql, SqlValue} from './sql';
 
 /** Rows per insert statement; well under Postgres' 65,535 parameters. */
 const CHUNK = 500;
 
 /** Inserts `rows` (each `columns.length` values) in as few statements as it can. */
-function insertRows(
-  sql: SyncSql,
+async function insertRows(
+  sql: Sql,
   table: string,
   columns: readonly string[],
   rows: readonly SqlValue[][],
   suffix = '',
-): void {
+): Promise<void> {
   for (let i = 0; i < rows.length; i += CHUNK) {
     const chunk = rows.slice(i, i + CHUNK);
     const params: SqlValue[] = [];
@@ -35,48 +36,92 @@ function insertRows(
       return `(${marks.join(', ')})`;
     });
 
-    sql.query(
+    await sql.query(
       `insert into ${table} (${columns.join(', ')}) values ${values.join(', ')} ${suffix}`,
       params,
     );
   }
 }
 
-const nextVersion = (sql: SyncSql) =>
-  Number(sql.query<{v: string}>("select nextval('versions')::text as v")[0]!.v);
+const nextVersion = async (sql: Sql): Promise<number> => {
+  const rows = await sql.query<{v: string}>(
+    "select nextval('versions')::text as v",
+  );
 
-/** Records as rows of one table, by kind and id, each kind in its own order. Writes are saved before they return. */
+  return Number(rows[0]!.v);
+};
+
+/** Records as rows of one table, by kind and id, each kind in its own order. Writes are saved before they resolve. */
 export class PgRecords implements DataBackend {
-  constructor(private readonly sql: SyncSql) {}
+  constructor(private readonly sql: Sql) {}
 
-  load(kind: string): unknown[] {
-    return this.sql
-      .query<{data: unknown}>(
-        'select data from records where kind = $1 order by pos, id',
-        [kind],
-      )
-      .map(r => r.data);
+  async load(kind: string): Promise<unknown[]> {
+    const rows = await this.sql.query<{data: unknown}>(
+      'select data from records where kind = $1 order by pos, id',
+      [kind],
+    );
+
+    return rows.map(r => r.data);
   }
 
-  write(batch: Batch): void {
-    this.sql.transaction(() => {
+  async collectionVersion(kind: string): Promise<number> {
+    const rows = await this.sql.query<{version: string}>(
+      'select version::text as version from collection_versions where kind = $1',
+      [kind],
+    );
+
+    return rows[0] ? Number(rows[0].version) : 0;
+  }
+
+  async nextEpoch(): Promise<string> {
+    const rows = await this.sql.query<{v: string}>(
+      "select nextval('change_epochs')::text as v",
+    );
+
+    return rows[0]!.v;
+  }
+
+  async write(batch: Batch): Promise<void> {
+    await this.sql.transaction(async tx => {
       for (const [kind, write] of Object.entries(batch)) {
+        if (write.expectedRev) {
+          const ids = Object.keys(write.expectedRev);
+
+          if (ids.length > 0) {
+            const current = await tx.query<{id: string; rev: string | null}>(
+              'select id, rev::text as rev from records where kind = $1 and id in (select json_array_elements_text($2::json))',
+              [kind, ids],
+            );
+
+            const byId = new Map(
+              current.map(r => [r.id, r.rev === null ? 0 : Number(r.rev)]),
+            );
+
+            for (const [id, expected] of Object.entries(write.expectedRev)) {
+              const actual = byId.has(id) ? byId.get(id)! : null;
+              if (actual !== expected)
+                throw new RevConflict(kind, id, expected, actual);
+            }
+          }
+        }
+
         if (write.delete.length > 0)
-          this.sql.query(
+          await tx.query(
             'delete from records where kind = $1 and id in (select json_array_elements_text($2::json))',
             [kind, write.delete],
           );
 
         if (write.put.length > 0) {
-          const top = this.sql.query<{top: string | null}>(
+          const topRows = await tx.query<{top: string | null}>(
             'select max(pos)::text as top from records where kind = $1',
             [kind],
-          )[0]?.top;
+          );
 
+          const top = topRows[0]?.top;
           let pos = top === null || top === undefined ? 0 : Number(top) + 1;
 
-          insertRows(
-            this.sql,
+          await insertRows(
+            tx,
             'records',
             ['kind', 'id', 'account_id', 'rev', 'pos', 'data'],
             write.put.map(row => {
@@ -98,18 +143,24 @@ export class PgRecords implements DataBackend {
 
         // An order names every row the collection keeps, in order; rows it leaves out are gone.
         if (write.order) {
-          this.sql.query(
+          await tx.query(
             `delete from records where kind = $1
              and id not in (select json_array_elements_text($2::json))`,
             [kind, write.order],
           );
 
-          this.sql.query(
+          await tx.query(
             `update records set pos = o.ord from json_array_elements_text($2::json) with ordinality as o(id, ord)
              where records.kind = $1 and records.id = o.id`,
             [kind, write.order],
           );
         }
+
+        await tx.query(
+          `insert into collection_versions (kind, version) values ($1, nextval('versions'))
+           on conflict (kind) do update set version = excluded.version`,
+          [kind],
+        );
       }
     });
   }
@@ -130,7 +181,7 @@ export class PgDocuments implements DocumentStore {
   >();
 
   constructor(
-    private readonly sql: SyncSql,
+    private readonly sql: Sql,
     /**
      * Also written to these files, for whoever reads them before any host starts: main reads feature flags from
      * settings.json at launch.
@@ -138,14 +189,14 @@ export class PgDocuments implements DocumentStore {
     private readonly mirror?: {names: readonly string[]; to: DocumentStore},
   ) {}
 
-  read(name: string): string | undefined {
-    return this.get(name)?.text;
+  async read(name: string): Promise<string | undefined> {
+    return (await this.get(name))?.text;
   }
 
-  write(name: string, text: string): void {
-    const version = this.sql.transaction(() => {
-      const v = nextVersion(this.sql);
-      this.sql.query(
+  async write(name: string, text: string): Promise<void> {
+    const version = await this.sql.transaction(async tx => {
+      const v = await nextVersion(tx);
+      await tx.query(
         `insert into documents (name, body, version) values ($1, $2, $3)
          on conflict (name) do update set body = excluded.body, version = excluded.version, updated_at = now()`,
         [name, text, v],
@@ -155,20 +206,21 @@ export class PgDocuments implements DocumentStore {
     });
 
     this.cache.set(name, {text, version});
-    if (this.mirror?.names.includes(name)) this.mirror.to.write(name, text);
+    if (this.mirror?.names.includes(name))
+      await this.mirror.to.write(name, text);
   }
 
-  version(name: string): number {
-    return this.get(name)?.version ?? 0;
+  async version(name: string): Promise<number> {
+    return (await this.get(name))?.version ?? 0;
   }
 
-  setAside(name: string, reason: string): void {
+  async setAside(name: string, reason: string): Promise<void> {
     const aside = `${name}.corrupt-${Date.now()}`;
     console.error(
       `${name} couldn't be read (${reason}); set it aside as ${aside}.`,
     );
 
-    this.sql.query('update documents set name = $2 where name = $1', [
+    await this.sql.query('update documents set name = $2 where name = $1', [
       name,
       aside,
     ]);
@@ -182,22 +234,26 @@ export class PgDocuments implements DocumentStore {
   }
 
   /** Every document's name, for copying out. */
-  names(): string[] {
-    return this.sql
-      .query<{name: string}>('select name from documents order by name')
-      .map(r => r.name)
-      .filter(n => !n.includes('.corrupt-'));
+  async names(): Promise<string[]> {
+    const rows = await this.sql.query<{name: string}>(
+      'select name from documents order by name',
+    );
+
+    return rows.map(r => r.name).filter(n => !n.includes('.corrupt-'));
   }
 
-  private get(name: string): {text: string; version: number} | null {
+  private async get(
+    name: string,
+  ): Promise<{text: string; version: number} | null> {
     const cached = this.cache.get(name);
     if (cached !== undefined) return cached;
 
-    const row = this.sql.query<{body: string; version: string}>(
+    const rows = await this.sql.query<{body: string; version: string}>(
       'select body, version::text as version from documents where name = $1',
       [name],
-    )[0];
+    );
 
+    const row = rows[0];
     const doc = row ? {text: row.body, version: Number(row.version)} : null;
     this.cache.set(name, doc);
 
@@ -207,13 +263,13 @@ export class PgDocuments implements DocumentStore {
 
 /** Logs as rows by stream, in the order they were added. */
 export class PgEntryLog implements EntryLog {
-  constructor(private readonly sql: SyncSql) {}
+  constructor(private readonly sql: Sql) {}
 
-  append(stream: string, entries: readonly unknown[]): void {
+  async append(stream: string, entries: readonly unknown[]): Promise<void> {
     if (entries.length === 0) return;
-    this.sql.transaction(() =>
+    await this.sql.transaction(async tx =>
       insertRows(
-        this.sql,
+        tx,
         'log_entries',
         ['stream', 'entry'],
         entries.map(e => [stream, JSON.stringify(e)]),
@@ -221,30 +277,38 @@ export class PgEntryLog implements EntryLog {
     );
   }
 
-  replace(stream: string, entries: readonly unknown[]): void {
-    this.sql.transaction(() => {
-      this.sql.query('delete from log_entries where stream = $1', [stream]);
-      this.append(stream, entries);
+  async replace(stream: string, entries: readonly unknown[]): Promise<void> {
+    await this.sql.transaction(async tx => {
+      await tx.query('delete from log_entries where stream = $1', [stream]);
+
+      if (entries.length > 0) {
+        await insertRows(
+          tx,
+          'log_entries',
+          ['stream', 'entry'],
+          entries.map(e => [stream, JSON.stringify(e)]),
+        );
+      }
     });
   }
 
-  read<T>(stream: string): T[] {
-    return JSON.parse(
-      this.sql.query<{body: string}>(
-        `select '[' || coalesce(string_agg(entry::text, ',' order by seq), '') || ']' as body
-         from log_entries where stream = $1`,
-        [stream],
-      )[0]!.body,
-    ) as T[];
+  async read<T>(stream: string): Promise<T[]> {
+    const rows = await this.sql.query<{body: string}>(
+      `select '[' || coalesce(string_agg(entry::text, ',' order by seq), '') || ']' as body
+       from log_entries where stream = $1`,
+      [stream],
+    );
+
+    return JSON.parse(rows[0]!.body) as T[];
   }
 
-  streams(prefix: string): string[] {
-    return this.sql
-      .query<{stream: string}>(
-        'select distinct stream from log_entries where left(stream, length($1)) = $1 order by stream',
-        [prefix],
-      )
-      .map(r => r.stream);
+  async streams(prefix: string): Promise<string[]> {
+    const rows = await this.sql.query<{stream: string}>(
+      'select distinct stream from log_entries where left(stream, length($1)) = $1 order by stream',
+      [prefix],
+    );
+
+    return rows.map(r => r.stream);
   }
 }
 
@@ -306,6 +370,7 @@ export class PgThreadLog implements ThreadLog {
 
   /** Every thread's saved state, loaded whole on first use. */
   private metas: Map<string, ThreadMeta> | undefined;
+  private metasLoading: Promise<Map<string, ThreadMeta>> | undefined;
 
   /** Map order is recency order. */
   private readonly texts = new Map<string, CachedText>();
@@ -314,48 +379,54 @@ export class PgThreadLog implements ThreadLog {
   private readonly emptyJournals = new Set<string>();
 
   constructor(
-    private readonly sql: SyncSql,
+    private readonly sql: Sql,
     private readonly budget = THREAD_TEXT_BUDGET,
   ) {}
 
-  read(id: string): ThreadData {
-    return {
-      history: this.readHistory(id),
-      events: this.readEvents(id),
-    };
+  async read(id: string): Promise<ThreadData> {
+    const [history, events] = await Promise.all([
+      this.readHistory(id),
+      this.readEvents(id),
+    ]);
+
+    return {history, events};
   }
 
-  readEvents(id: string): CoreEvent[] {
-    const version = this.meta(id).version;
+  async readEvents(id: string): Promise<CoreEvent[]> {
+    const version = (await this.meta(id)).version;
     if (version === 0) return [];
-    const cached = this.cachedText(id);
+    const cached = await this.cachedText(id);
     if (cached?.events !== undefined)
       return JSON.parse(cached.events) as CoreEvent[];
 
-    const events = this.bodyRows('thread_events', id);
+    const events = await this.bodyRows('thread_events', id);
+    const latest = this.texts.get(id);
     this.keepText(id, {
       version,
-      ...(cached?.messages !== undefined && {messages: cached.messages}),
+      ...(latest?.version === version &&
+        latest.messages !== undefined && {messages: latest.messages}),
       events,
     });
 
     return JSON.parse(events) as CoreEvent[];
   }
 
-  readHistory(id: string): History {
-    const version = this.meta(id).version;
+  async readHistory(id: string): Promise<History> {
+    const version = (await this.meta(id)).version;
     if (version === 0) return [];
-    const cached = this.cachedText(id);
+    const cached = await this.cachedText(id);
     if (cached?.messages !== undefined)
       return unpackHistory(
         JSON.parse(cached.messages) as ThreadData['history'],
       );
 
-    const messages = this.bodyRows('thread_messages', id);
+    const messages = await this.bodyRows('thread_messages', id);
+    const latest = this.texts.get(id);
     this.keepText(id, {
       version,
       messages,
-      ...(cached?.events !== undefined && {events: cached.events}),
+      ...(latest?.version === version &&
+        latest.events !== undefined && {events: latest.events}),
     });
 
     return unpackHistory(JSON.parse(messages) as ThreadData['history']);
@@ -366,11 +437,11 @@ export class PgThreadLog implements ThreadLog {
     return {threads: this.texts.size, chars: this.textChars};
   }
 
-  private cachedText(id: string): CachedText | undefined {
+  private async cachedText(id: string): Promise<CachedText | undefined> {
     const text = this.texts.get(id);
     if (!text) return undefined;
 
-    if (text.version !== this.meta(id).version) {
+    if (text.version !== (await this.meta(id)).version) {
       this.dropText(id);
 
       return undefined;
@@ -410,20 +481,22 @@ export class PgThreadLog implements ThreadLog {
    * a row each, which matters for threads of thousands of events. Hashes aren't fetched on read; writes look them up
    * once if needed.
    */
-  private bodyRows(
+  private async bodyRows(
     table: 'thread_messages' | 'thread_events',
     id: string,
-  ): string {
-    const row = this.sql.query<{body: string}>(
+  ): Promise<string> {
+    const result = await this.sql.query<{body: string}>(
       `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
        from ${table} where thread_id = $1`,
       [id],
-    )[0]!;
+    );
+
+    const row = result[0]!;
 
     return row.body;
   }
 
-  write(id: string, data: ThreadData): void {
+  async write(id: string, data: ThreadData): Promise<void> {
     const messages = rowsOf(packHistory(data.history));
     const compacted = compactEvents(data.events);
     const events = rowsOf(compacted);
@@ -436,8 +509,15 @@ export class PgThreadLog implements ThreadLog {
     this.dropText(id);
 
     try {
-      this.sql.transaction(() => {
-        version = this.writeRows(id, messages, events, compacted, size);
+      await this.sql.transaction(async tx => {
+        version = await this.writeRows(
+          tx,
+          id,
+          messages,
+          events,
+          compacted,
+          size,
+        );
       });
     } catch (err) {
       // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
@@ -450,7 +530,7 @@ export class PgThreadLog implements ThreadLog {
       events: events.map(e => e.hash),
     });
 
-    this.setMeta(id, {...this.meta(id), version, size});
+    await this.setMeta(id, {...(await this.meta(id)), version, size});
     this.keepText(id, {
       version,
       messages: joinRows(messages),
@@ -459,99 +539,147 @@ export class PgThreadLog implements ThreadLog {
   }
 
   /** Replaces what changed of a thread's rows; gives its new version. */
-  private writeRows(
+  private async writeRows(
+    tx: Sql,
     id: string,
     messages: readonly Row[],
     events: readonly Row[],
     compacted: readonly CoreEvent[],
     size: number,
-  ): number {
-    const kept = this.kept.get(id) ?? this.keptHashes(id);
-    this.rewrite('thread_messages', id, kept.messages, messages, () => []);
-    this.rewrite('thread_events', id, kept.events, events, i => [
+  ): Promise<number> {
+    const kept = this.kept.get(id) ?? (await this.keptHashes(tx, id));
+    await this.rewrite(
+      tx,
+      'thread_messages',
+      id,
+      kept.messages,
+      messages,
+      () => [],
+    );
+    await this.rewrite(tx, 'thread_events', id, kept.events, events, i => [
       (compacted[i] as {seq?: number} | undefined)?.seq ?? null,
     ]);
 
-    return Number(
-      this.sql.query<{version: string}>(
-        `insert into thread_logs (thread_id, version, size) values ($1, nextval('versions'), $2)
-         on conflict (thread_id) do update set version = excluded.version, size = excluded.size
-         returning version::text as version`,
-        [id, size],
-      )[0]!.version,
+    const res = await tx.query<{version: string}>(
+      `insert into thread_logs (thread_id, version, size) values ($1, nextval('versions'), $2)
+       on conflict (thread_id) do update set version = excluded.version, size = excluded.size
+       returning version::text as version`,
+      [id, size],
     );
+
+    return Number(res[0]!.version);
   }
 
-  journal(id: string): JournalEntry[] {
-    if (this.meta(id).journal === 0 || this.emptyJournals.has(id)) return [];
-    const rows = this.sql
-      .query<{body: JournalEntry}>(
+  async journal(id: string): Promise<JournalEntry[]> {
+    if ((await this.meta(id)).journal === 0 || this.emptyJournals.has(id))
+      return [];
+    const rows = (
+      await this.sql.query<{body: JournalEntry}>(
         'select body from thread_journal where thread_id = $1 order by idx',
         [id],
       )
-      .map(r => r.body);
+    ).map(r => r.body);
 
     if (rows.length === 0) this.emptyJournals.add(id);
 
     return rows;
   }
 
-  appendJournal(id: string, entry: JournalEntry): void {
+  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
     let journal = 0;
 
-    this.sql.transaction(() => {
-      this.sql.query(
+    await this.sql.transaction(async tx => {
+      await tx.query(
         'insert into thread_journal (thread_id, body) values ($1, $2)',
         [id, JSON.stringify(entry)],
       );
 
-      journal = this.bumpJournal(id);
+      journal = await this.bumpJournal(tx, id);
     });
 
     this.emptyJournals.delete(id);
-    this.setMeta(id, {...this.meta(id), journal});
+    await this.setMeta(id, {...(await this.meta(id)), journal});
   }
 
-  clearJournal(id: string): void {
+  async clearJournal(id: string): Promise<void> {
     let journal = 0;
 
-    this.sql.transaction(() => {
-      this.sql.query('delete from thread_journal where thread_id = $1', [id]);
-      journal = this.bumpJournal(id);
+    await this.sql.transaction(async tx => {
+      await tx.query('delete from thread_journal where thread_id = $1', [id]);
+      journal = await this.bumpJournal(tx, id);
     });
 
     this.emptyJournals.add(id);
-    this.setMeta(id, {...this.meta(id), journal});
+    await this.setMeta(id, {...(await this.meta(id)), journal});
   }
 
-  /** The data folder's lock lets one process at a time open the database, so no one else can be writing. */
-  writtenElsewhere(): boolean {
-    return false;
+  /**
+   * Acquires or renews an expiring write lease on `id` for `owner`. Succeeds atomically when no lease exists, `owner`
+   * already holds it, or the previous holder's lease has expired (`expires_at <= now`).
+   */
+  async acquireLease(
+    id: string,
+    owner: string,
+    ttlMs: number,
+    now = Date.now(),
+  ): Promise<boolean> {
+    const expiresAt = now + ttlMs;
+    const rows = await this.sql.query<{owner: string}>(
+      `insert into thread_leases (thread_id, owner, expires_at) values ($1, $2, $3)
+       on conflict (thread_id) do update
+         set owner = excluded.owner, expires_at = excluded.expires_at
+         where thread_leases.owner = $2 or thread_leases.expires_at <= $4
+       returning owner`,
+      [id, owner, expiresAt, now],
+    );
+
+    return rows.length > 0 && rows[0]!.owner === owner;
   }
 
-  version(id: string): number {
-    return this.meta(id).version;
+  async releaseLease(id: string, owner: string): Promise<void> {
+    await this.sql.query(
+      'delete from thread_leases where thread_id = $1 and owner = $2',
+      [id, owner],
+    );
   }
 
-  eventsVersion(id: string): string {
-    const m = this.meta(id);
+  async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
+    const rows = await this.sql.query<{owner: string}>(
+      'select owner from thread_leases where thread_id = $1 and expires_at > $2',
+      [id, now],
+    );
+
+    return rows[0]?.owner ?? null;
+  }
+
+  /** Whether another host currently holds an unexpired write lease for this thread. */
+  async writtenElsewhere(id: string): Promise<boolean> {
+    return (await this.leaseOwner(id)) !== null;
+  }
+
+  async version(id: string): Promise<number> {
+    return (await this.meta(id)).version;
+  }
+
+  async eventsVersion(id: string): Promise<string> {
+    const m = await this.meta(id);
 
     return `${m.version}:${m.journal}`;
   }
 
-  size(id: string): number {
-    return this.meta(id).size;
+  async size(id: string): Promise<number> {
+    return (await this.meta(id)).size;
   }
 
-  remove(id: string): void {
-    this.sql.transaction(() => {
+  async remove(id: string): Promise<void> {
+    await this.sql.transaction(async tx => {
       for (const table of [
         'thread_messages',
         'thread_events',
         'thread_journal',
         'thread_logs',
       ])
-        this.sql.query(`delete from ${table} where thread_id = $1`, [id]);
+        await tx.query(`delete from ${table} where thread_id = $1`, [id]);
     });
 
     this.kept.delete(id);
@@ -567,38 +695,41 @@ export class PgThreadLog implements ThreadLog {
     this.textChars = 0;
     this.emptyJournals.clear();
     this.metas = undefined;
+    this.metasLoading = undefined;
   }
 
   /** Every thread with a saved conversation or journal, for copying out. */
-  ids(): string[] {
-    return this.sql
-      .query<{thread_id: string}>(
-        'select thread_id from thread_logs order by thread_id',
-      )
-      .map(r => r.thread_id);
+  async ids(): Promise<string[]> {
+    const rows = await this.sql.query<{thread_id: string}>(
+      'select thread_id from thread_logs order by thread_id',
+    );
+
+    return rows.map(r => r.thread_id);
   }
 
-  private meta(id: string): ThreadMeta {
-    return this.allMetas().get(id) ?? NO_META;
+  private async meta(id: string): Promise<ThreadMeta> {
+    return (await this.allMetas()).get(id) ?? NO_META;
   }
 
-  private setMeta(id: string, meta: ThreadMeta): void {
-    this.allMetas().set(id, meta);
+  private async setMeta(id: string, meta: ThreadMeta): Promise<void> {
+    (await this.allMetas()).set(id, meta);
   }
 
-  private allMetas(): Map<string, ThreadMeta> {
-    this.metas ??= new Map(
-      this.sql
-        .query<{
-          thread_id: string;
-          version: string;
-          journal_version: string;
-          size: string;
-        }>(
-          `select thread_id, version::text as version, journal_version::text as journal_version, size::text as size
-           from thread_logs`,
-        )
-        .map(r => [
+  private async allMetas(): Promise<Map<string, ThreadMeta>> {
+    if (this.metas) return this.metas;
+    this.metasLoading ??= (async () => {
+      const rows = await this.sql.query<{
+        thread_id: string;
+        version: string;
+        journal_version: string;
+        size: string;
+      }>(
+        `select thread_id, version::text as version, journal_version::text as journal_version, size::text as size
+         from thread_logs`,
+      );
+
+      const map = new Map(
+        rows.map(r => [
           r.thread_id,
           {
             version: Number(r.version),
@@ -606,47 +737,60 @@ export class PgThreadLog implements ThreadLog {
             size: Number(r.size),
           },
         ]),
-    );
+      );
 
-    return this.metas;
+      this.metas = map;
+
+      return map;
+    })().catch(err => {
+      this.metasLoading = undefined;
+      throw err;
+    });
+
+    return this.metasLoading;
   }
 
   /** Gives the journal's new version. */
-  private bumpJournal(id: string): number {
+  private async bumpJournal(tx: Sql, id: string): Promise<number> {
     // A thread with only a journal (its first turn still running) has no version yet: 0 until its first save.
-    return Number(
-      this.sql.query<{v: string}>(
-        `insert into thread_logs (thread_id, version, journal_version) values ($1, 0, nextval('versions'))
-         on conflict (thread_id) do update set journal_version = excluded.journal_version
-         returning journal_version::text as v`,
-        [id],
-      )[0]!.v,
+    const rows = await tx.query<{v: string}>(
+      `insert into thread_logs (thread_id, version, journal_version) values ($1, 0, nextval('versions'))
+       on conflict (thread_id) do update set journal_version = excluded.journal_version
+       returning journal_version::text as v`,
+      [id],
     );
+
+    return Number(rows[0]!.v);
   }
 
-  private keptHashes(id: string): {messages: string[]; events: string[]} {
-    const hashes = (table: string) =>
-      this.sql
-        .query<{hash: string}>(
-          `select hash from ${table} where thread_id = $1 order by idx`,
-          [id],
-        )
-        .map(r => r.hash);
+  private async keptHashes(
+    tx: Sql,
+    id: string,
+  ): Promise<{messages: string[]; events: string[]}> {
+    const hashes = async (table: string) => {
+      const rows = await tx.query<{hash: string}>(
+        `select hash from ${table} where thread_id = $1 order by idx`,
+        [id],
+      );
+
+      return rows.map(r => r.hash);
+    };
 
     return {
-      messages: hashes('thread_messages'),
-      events: hashes('thread_events'),
+      messages: await hashes('thread_messages'),
+      events: await hashes('thread_events'),
     };
   }
 
   /** Replaces a thread's rows from the first that differs from what's kept. */
-  private rewrite(
+  private async rewrite(
+    tx: Sql,
     table: 'thread_messages' | 'thread_events',
     id: string,
     kept: readonly string[],
     rows: readonly Row[],
     extra: (i: number) => SqlValue[],
-  ): void {
+  ): Promise<void> {
     let from = 0;
     while (
       from < rows.length &&
@@ -657,7 +801,7 @@ export class PgThreadLog implements ThreadLog {
     if (from === rows.length && from === kept.length) return;
 
     if (from < kept.length)
-      this.sql.query(
+      await tx.query(
         `delete from ${table} where thread_id = $1 and idx >= $2`,
         [id, from],
       );
@@ -667,8 +811,8 @@ export class PgThreadLog implements ThreadLog {
         ? ['thread_id', 'idx', 'hash', 'body', 'seq']
         : ['thread_id', 'idx', 'hash', 'body'];
 
-    insertRows(
-      this.sql,
+    await insertRows(
+      tx,
       table,
       columns,
       rows
@@ -684,12 +828,12 @@ export interface PgStorage extends Storage {
   documents: PgDocuments;
   logs: PgEntryLog;
   threadLog: PgThreadLog;
-  sql: SyncSql;
+  sql: Sql;
 }
 
 /** Storage in a database; records go through `workspace` as given, e.g. split into account rows and host bindings. */
 export function pgStorage(
-  sql: SyncSql,
+  sql: Sql,
   options: {
     workspace?: (records: PgRecords) => DataBackend;
     mirror?: {names: readonly string[]; to: DocumentStore};

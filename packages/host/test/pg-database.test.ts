@@ -77,7 +77,11 @@ async function turn(
   text: string,
   change?: (host: Host) => void,
 ): Promise<{threadId: string; host: Host}> {
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false, storage});
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    storage,
+  });
   fakeRuntime(host, work, `re: ${text}`);
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
@@ -111,7 +115,11 @@ async function turn(
 
 /** What a host on `storage` sees of a thread: the text of its user messages and replies. */
 async function said(dataDir: string, storage: Storage, threadId: string) {
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false, storage});
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    storage,
+  });
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,
@@ -235,7 +243,7 @@ test('files written after the database took over win, and the old database is se
   );
 
   const reopened = await openStorage(dataDir, true);
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage: reopened.storage,
@@ -292,7 +300,7 @@ test('turning the database on again starts from the files, not what the database
   const inDb = await turn(dataDir, first.storage, work, 'in the database');
   const off = await openStorage(dataDir, false);
   // Deleted while on files: the database still has it, but mustn't bring it back.
-  const onFiles = createHost({
+  const onFiles = await createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage: off.storage,
@@ -310,7 +318,7 @@ test('turning the database on again starts from the files, not what the database
 
   const on = await openStorage(dataDir, true);
   assert.equal(on.copied?.direction, 'files → database');
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage: on.storage,

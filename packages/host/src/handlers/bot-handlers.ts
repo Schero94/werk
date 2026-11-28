@@ -27,17 +27,17 @@ export function botHandlers(
     deleteBot: id => ctx.bots.delete(id),
     runBotRoutine: (botId, routineId) => ctx.bots.runRoutine(botId, routineId),
     draftBot: need => draftBot(ctx, need),
-    botActivity: id => {
+    botActivity: async id => {
       const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
-      return botActivity(ctx.threads.peekEvents(bot.threadId));
+      return botActivity(await ctx.threads.peekEvents(bot.threadId));
     },
-    botPace: id => {
+    botPace: async id => {
       const bot = ctx.bots.all().find(b => b.id === id);
       if (!bot) throw new Error('Bot not found.');
 
-      return botPace(ctx.threads.peekEvents(bot.threadId));
+      return botPace(await ctx.threads.peekEvents(bot.threadId));
     },
   };
 }

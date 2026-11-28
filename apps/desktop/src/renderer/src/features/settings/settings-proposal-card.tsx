@@ -40,7 +40,7 @@ import {SettingsCard} from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {host as rokura} from '@/lib/host';
+import {host as rokura, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {capitalize, formatTokens} from '@/lib/model-format';
 
@@ -585,7 +585,9 @@ function PendingKey({
             <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
               <ShieldIcon size={12} className="shrink-0" />
               <span className="truncate">
-                Encrypted on this computer. The agent never sees it.
+                {local()
+                  ? 'Encrypted on this computer. The agent never sees it.'
+                  : 'Saved encrypted in your account. The agent never sees it.'}
               </span>
             </span>
           }
@@ -780,7 +782,9 @@ function Applied({
             name={`${providerName(providers, c.providerId, c.name)} API key`}
             tone={c.hasKey ? 'good' : 'attention'}
             label={
-              c.hasKey ? `Saved on this computer · ${uses}` : 'No key saved'
+              c.hasKey
+                ? `${local() ? 'Saved on this computer' : 'Saved encrypted in your account'} · ${uses}`
+                : 'No key saved'
             }
           />
         </SettingsCard>

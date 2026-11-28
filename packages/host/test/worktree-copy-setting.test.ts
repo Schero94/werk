@@ -12,7 +12,7 @@ testEnv(dir);
 
 test("a project's copy setting adds to or replaces the account-wide one, and null goes back to it", async () => {
   const {WorkspaceStore} = await import('../src/stores/workspace-store.ts');
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const base = {name: 'p', sources: [{kind: 'folder' as const, path: dir}]};
   const project = store.createProject(base);
   const copy = () =>

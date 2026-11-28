@@ -1,4 +1,4 @@
-import type {SyncSql} from './sql';
+import type {Sql} from './sql';
 
 /**
  * The schema, as numbered plain-SQL steps run once each, in order, each in its own transaction. They're written for
@@ -81,16 +81,39 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       );
     `,
   },
+  {
+    id: 2,
+    name: 'leases_and_versions',
+    sql: `
+      -- Expiring thread leases: only the host holding an unexpired lease runs turns for a thread.
+      create table thread_leases (
+        thread_id text primary key,
+        owner text not null,
+        expires_at bigint not null
+      );
+
+      -- Monotonic epoch for change-feed cursors across restarts / replicas.
+      create sequence change_epochs;
+
+      -- Per-collection version counter bumped on every record write so another host can detect changes cheaply.
+      create table collection_versions (
+        kind text primary key,
+        version bigint not null
+      );
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */
-export function migrate(sql: SyncSql): number[] {
-  sql.exec(
+export async function migrate(sql: Sql): Promise<number[]> {
+  await sql.exec(
     'create table if not exists schema_migrations (id integer primary key, name text not null, applied_at timestamptz not null default now())',
   );
 
   const done = new Set(
-    sql.query<{id: number}>('select id from schema_migrations').map(r => r.id),
+    (await sql.query<{id: number}>('select id from schema_migrations')).map(
+      r => r.id,
+    ),
   );
 
   const ran: number[] = [];
@@ -98,12 +121,12 @@ export function migrate(sql: SyncSql): number[] {
   for (const m of MIGRATIONS) {
     if (done.has(m.id)) continue;
 
-    sql.transaction(() => {
-      sql.exec(m.sql);
-      sql.query('insert into schema_migrations (id, name) values ($1, $2)', [
-        m.id,
-        m.name,
-      ]);
+    await sql.transaction(async tx => {
+      await tx.exec(m.sql);
+      await tx.query(
+        'insert into schema_migrations (id, name) values ($1, $2)',
+        [m.id, m.name],
+      );
     });
 
     ran.push(m.id);

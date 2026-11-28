@@ -56,7 +56,7 @@ test('a client that drops mid-turn catches up from its last seq to the same even
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const model = fakeModel(Array.from({length: 40}, (_, i) => `w${i}`));
   host.context.runtime = () =>
     ({
@@ -117,7 +117,7 @@ test('a client that drops mid-turn catches up from its last seq to the same even
   // Once the thread is only on disk, its deltas are merged: resuming inside the run gives the whole log instead,
   // which holds the same text.
   await host.dispose(1000);
-  const again = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const again = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const fresh = connectInMemory(
     again.dispatcher(() => ({}) as never),
     again.events,

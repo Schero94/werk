@@ -102,17 +102,20 @@ export function worktreePlaces(ctx: AppContext) {
     return w;
   }
 
+  const defaultPlacement = (): Placement =>
+    ctx.env.cloudOnly ? 'cloud' : 'local';
+
   /** The machine for a placement in a project. Cloud's needs the project's Cloud set up. */
   const machineFor = (
     projectId: string,
-    placement: Placement = 'local',
+    placement: Placement = defaultPlacement(),
   ): PlaceMachine => placeMachine(ctx, project(projectId), placement);
 
   /** The project's threads working in a worktree, or in a main checkout (Local or Cloud) with null. */
   function threadsIn(
     projectId: string,
     worktreeId: string | null,
-    placement: Placement = 'local',
+    placement: Placement = defaultPlacement(),
   ) {
     return store.threads.filter(
       t =>
@@ -126,7 +129,7 @@ export function worktreePlaces(ctx: AppContext) {
   function assertIdle(
     projectId: string,
     worktreeIds: (string | null)[],
-    placement: Placement = 'local',
+    placement: Placement = defaultPlacement(),
   ): void {
     for (const id of worktreeIds) {
       const running = threadsIn(projectId, id, placement).find(
@@ -205,7 +208,8 @@ export function worktreePlaces(ctx: AppContext) {
         let roots: readonly string[] = [];
 
         try {
-          if (p.cloud) roots = ctx.cloud.git(projectId).roots;
+          if (p.cloud || ctx.env.cloudOnly)
+            roots = ctx.cloud.git(projectId).roots;
         } catch {}
 
         return [...roots, ...worktreeRoots].map(r =>
@@ -221,7 +225,7 @@ export function worktreePlaces(ctx: AppContext) {
   function placeOf(place: Place): Placement {
     return place.worktreeId
       ? placementOf(worktree(project(place.projectId), place.worktreeId))
-      : (place.placement ?? 'local');
+      : (place.placement ?? defaultPlacement());
   }
 
   /** The git checkouts a place works in: the machine's main checkouts, or the worktree's copies of them. */
@@ -370,6 +374,7 @@ export function worktreeService(ctx: AppContext) {
     // Its folders are gone, so its tabs, and the shells working there, go too.
     if (m.placement === 'local')
       ctx.places?.closePlace({projectId, worktreeId});
+    else ctx.terminals.closePlace({projectId, worktreeId});
     const threads = threadsIn(projectId, worktreeId);
     const activeThread = store.activeThreadId;
 
@@ -463,20 +468,30 @@ export function worktreeService(ctx: AppContext) {
     if (placement === 'cloud') {
       // Nothing to read until the machine exists; reading it would start one.
       const own = (p.worktrees ?? []).filter(w => w.placement === 'cloud');
-      if (!p.cloud?.boxId)
+
+      if (!p.cloud?.boxId) {
+        // What the machine will check out once it's made: a repository's chosen branch, else its default. A project
+        // added by URL has no folder here, so its git is the repository's, not a checkout's on this computer.
+        const repos = p.sources.filter(s => s.kind === 'repo');
+        const identity = p.sources.find(s => s.repo?.defaultBranch)?.repo;
+        const first = repos[0];
+
         return {
-          git: (await gitRoots(p)).length > 0,
-          branch: null,
-          defaultBranch: null,
+          git: repos.length > 0 || (await gitRoots(p)).length > 0,
+          branch: first
+            ? (first.branch ?? first.repo?.defaultBranch ?? null)
+            : null,
+          defaultBranch: identity?.defaultBranch ?? null,
           current: EMPTY,
           worktrees: Object.fromEntries(own.map(w => [w.id, EMPTY])),
         };
+      }
     }
 
     const m = machineFor(projectId, placement);
     // The worktrees' branches are noted while the main checkouts are found: neither waits for the other.
     const [, roots] = await Promise.all([
-      placement === 'local' && refreshWorktreeBranches(ctx, projectId),
+      refreshWorktreeBranches(ctx, projectId, m.g, placement),
       m.roots(),
     ]);
 
@@ -509,11 +524,9 @@ export function worktreeService(ctx: AppContext) {
    * or finished since, so it never gets an answer from before the user's own commit, switch or new worktree. Changes
    * from elsewhere (a terminal, an agent) reach the UI through reads that wait longer than that after them.
    */
-  const status: Handlers['getWorktreeStatus'] = (
-    projectId,
-    placement = 'local',
-  ) => {
-    const key = `${placement}:${projectId}`;
+  const status: Handlers['getWorktreeStatus'] = (projectId, placement) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+    const key = `${effective}:${projectId}`;
     const now = Date.now();
     const under = reading.get(key);
     if (
@@ -523,7 +536,7 @@ export function worktreeService(ctx: AppContext) {
       !ctx.gitLocks.anyBusy()
     )
       return under.result;
-    const result = readStatus(projectId, placement);
+    const result = readStatus(projectId, effective);
     const entry = {started: now, locks: ctx.gitLocks.version, result};
     reading.set(key, entry);
     void result
@@ -537,11 +550,12 @@ export function worktreeService(ctx: AppContext) {
 
   const localBranches: Handlers['listLocalBranches'] = async (
     projectId,
-    placement = 'local',
+    placement,
     repo,
   ) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const p = project(projectId);
-    const m = machineFor(projectId, placement);
+    const m = machineFor(projectId, effective);
     const roots = await m.roots();
     const root = repo ? roots.find(r => basename(r) === repo) : roots[0];
     if (!root) return [];
@@ -580,17 +594,19 @@ export function worktreeService(ctx: AppContext) {
   const checkout: Handlers['checkoutLocal'] = (
     projectId,
     branch,
-    placement = 'local',
+    placement,
     repo,
     create,
-  ) =>
-    exclusive(projectId, placement, async () => {
-      const m = machineFor(projectId, placement);
+  ) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+
+    return exclusive(projectId, effective, async () => {
+      const m = machineFor(projectId, effective);
       const all = await requireRoots(m);
       const roots = repo ? all.filter(r => basename(r) === repo) : all;
       if (!roots.length)
         throw new Error(`This project has no repository called ${repo}.`);
-      assertIdle(projectId, [null], placement);
+      assertIdle(projectId, [null], effective);
       const warnings: string[] = [];
       const switching: string[] = [];
 
@@ -605,7 +621,7 @@ export function worktreeService(ctx: AppContext) {
         try {
           await wt.checkoutLocal(roots, branch, m.g, true);
         } finally {
-          changed(threadsIn(projectId, null, placement).map(t => t.id));
+          changed(threadsIn(projectId, null, effective).map(t => t.id));
         }
 
         return result(
@@ -637,7 +653,7 @@ export function worktreeService(ctx: AppContext) {
         await wt.checkoutLocal(switching, branch, m.g);
       } finally {
         // The main checkout's threads stay; their sessions pick up the files as they are now.
-        changed(threadsIn(projectId, null, placement).map(t => t.id));
+        changed(threadsIn(projectId, null, effective).map(t => t.id));
       }
 
       return result(
@@ -647,6 +663,7 @@ export function worktreeService(ctx: AppContext) {
         {warnings},
       );
     });
+  };
 
   const rename: Handlers['renameWorktree'] = (projectId, worktreeId, name) => {
     const w = worktree(project(projectId), worktreeId);
@@ -697,7 +714,8 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const create: Handlers['createWorktree'] = (projectId, input) => {
-    const placement = input.placement ?? 'local';
+    const placement =
+      input.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
 
     return exclusive(
       projectId,
@@ -748,11 +766,9 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const fetch: Handlers['fetchBranches'] = async (
-    projectId,
-    placement = 'local',
-  ) => {
-    const m = machineFor(projectId, placement);
+  const fetch: Handlers['fetchBranches'] = async (projectId, placement) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+    const m = machineFor(projectId, effective);
     const root = (await m.roots())[0];
     if (!root) return false;
 
@@ -768,9 +784,10 @@ export function worktreeService(ctx: AppContext) {
   const branches: Handlers['listBranches'] = async (
     projectId,
     query,
-    placement = 'local',
+    placement,
   ) => {
-    const m = machineFor(projectId, placement);
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+    const m = machineFor(projectId, effective);
     const root = (await m.roots())[0];
     if (!root) return [];
     // Side by side: each is its own git process.
@@ -812,7 +829,7 @@ export function worktreeService(ctx: AppContext) {
         const local = splitRemoteRef(remotes, b.name)?.branch;
         if (local && locals.has(local))
           taken =
-            placement === 'cloud'
+            effective === 'cloud'
               ? 'the machine has it'
               : 'you have it locally';
       }
@@ -860,127 +877,128 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const syncMain: Handlers['syncCurrent'] = (
-    projectId,
-    input,
-    placement = 'local',
-  ) => {
+  const syncMain: Handlers['syncCurrent'] = (projectId, input, placement) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'update' as const,
       label: async () => {
-        const m = machineFor(projectId, placement);
+        const m = machineFor(projectId, effective);
         const [root] = await requireRoots(m);
         const base = root && (await m.g.defaultBranch(root));
 
         return base ? `Update from ${base}` : 'Update from the default branch';
       },
-      place: placement === 'local' ? 'Local' : 'Cloud',
+      place: effective === 'local' ? 'Local' : 'Cloud',
     };
 
-    return nowOrQueued({projectId, worktreeId: null, placement}, job, () =>
-      exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        const repos = await currentRepos(await requireRoots(m), m.g);
-        assertIdle(projectId, [null], placement);
-        const report = await wt.syncWorktrees(
-          repos,
-          input.strategy,
-          {commit: input.commit},
-          m.g,
-        );
+    return nowOrQueued(
+      {projectId, worktreeId: null, placement: effective},
+      job,
+      () =>
+        exclusive(projectId, effective, async () => {
+          const m = machineFor(projectId, effective);
+          const repos = await currentRepos(await requireRoots(m), m.g);
+          assertIdle(projectId, [null], effective);
+          const report = await wt.syncWorktrees(
+            repos,
+            input.strategy,
+            {commit: input.commit},
+            m.g,
+          );
 
-        return synced(report, m.label, 'Brought the default branch in.');
-      }),
+          return synced(report, m.label, 'Brought the default branch in.');
+        }),
     );
   };
 
-  const pullMain: Handlers['pullCurrent'] = (
-    projectId,
-    placement = 'local',
-  ) => {
+  const pullMain: Handlers['pullCurrent'] = (projectId, placement) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'pull' as const,
       label: async () => 'Pull',
-      place: placement === 'local' ? 'Local' : 'Cloud',
+      place: effective === 'local' ? 'Local' : 'Cloud',
     };
 
-    return nowOrQueued({projectId, worktreeId: null, placement}, job, () =>
-      exclusive(projectId, placement, async () => {
-        const m = machineFor(projectId, placement);
-        const roots = await requireRoots(m);
-        assertIdle(projectId, [null], placement);
-        const warnings: string[] = [];
-        const conflicts: string[] = [];
-        let pulled = 0;
-        let tried = 0;
+    return nowOrQueued(
+      {projectId, worktreeId: null, placement: effective},
+      job,
+      () =>
+        exclusive(projectId, effective, async () => {
+          const m = machineFor(projectId, effective);
+          const roots = await requireRoots(m);
+          assertIdle(projectId, [null], effective);
+          const warnings: string[] = [];
+          const conflicts: string[] = [];
+          let pulled = 0;
+          let tried = 0;
 
-        try {
-          for (const root of roots) {
-            const name = basename(root);
+          try {
+            for (const root of roots) {
+              const name = basename(root);
 
-            if (!(await m.g.currentBranch(root))) {
-              if (roots.length > 1)
-                warnings.push(
-                  `${name} isn't on a branch, so it wasn't pulled.`,
-                );
-              continue;
-            }
-
-            if (!(await m.g.hasUpstream(root))) {
-              warnings.push(
-                `${name}'s branch doesn't track a remote branch, so there's nothing to pull.`,
-              );
-
-              continue;
-            }
-
-            tried++;
-            const before = await m.g.headCommit(root);
-
-            try {
-              // Unpushed local commits are replayed on top of the remote's, so a diverged branch never needs a merge
-              // commit; uncommitted changes are stashed for the pull and put back after.
-              await m.g.git(root, ['pull', '--rebase', '--autostash']);
-            } catch (err) {
-              // A rebase that stopped on conflicts is left in progress, for them to be resolved like a sync's.
-              const files = await m.g.unmergedFiles(root);
-
-              if (files.length) {
-                conflicts.push(...files.map(f => `${name}/${f}`));
-                pulled++;
+              if (!(await m.g.currentBranch(root))) {
+                if (roots.length > 1)
+                  warnings.push(
+                    `${name} isn't on a branch, so it wasn't pulled.`,
+                  );
                 continue;
               }
 
-              warnings.push(
-                `${name}: ${err instanceof Error ? err.message : String(err)}`,
-              );
+              if (!(await m.g.hasUpstream(root))) {
+                warnings.push(
+                  `${name}'s branch doesn't track a remote branch, so there's nothing to pull.`,
+                );
 
-              continue;
+                continue;
+              }
+
+              tried++;
+              const before = await m.g.headCommit(root);
+
+              try {
+                // Unpushed local commits are replayed on top of the remote's, so a diverged branch never needs a merge
+                // commit; uncommitted changes are stashed for the pull and put back after.
+                await m.g.git(root, ['pull', '--rebase', '--autostash']);
+              } catch (err) {
+                // A rebase that stopped on conflicts is left in progress, for them to be resolved like a sync's.
+                const files = await m.g.unmergedFiles(root);
+
+                if (files.length) {
+                  conflicts.push(...files.map(f => `${name}/${f}`));
+                  pulled++;
+                  continue;
+                }
+
+                warnings.push(
+                  `${name}: ${err instanceof Error ? err.message : String(err)}`,
+                );
+
+                continue;
+              }
+
+              if ((await m.g.headCommit(root)) !== before) pulled++;
             }
-
-            if ((await m.g.headCommit(root)) !== before) pulled++;
+          } finally {
+            changed(threadsIn(projectId, null, effective).map(t => t.id));
           }
-        } finally {
-          changed(threadsIn(projectId, null, placement).map(t => t.id));
-        }
 
-        if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
+          if (tried === 0) throw new Error(warnings[0] ?? 'Nothing to pull.');
 
-        if (conflicts.length) {
-          return result(
-            `The pull hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
-            {warnings, conflicts},
-          );
-        }
+          if (conflicts.length) {
+            return result(
+              `The pull hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
+              {warnings, conflicts},
+            );
+          }
 
-        const message = pulled
-          ? 'Pulled the latest changes.'
-          : warnings.length
-            ? 'Nothing was pulled.'
-            : 'Already up to date.';
+          const message = pulled
+            ? 'Pulled the latest changes.'
+            : warnings.length
+              ? 'Nothing was pulled.'
+              : 'Already up to date.';
 
-        return result(message, {warnings});
-      }),
+          return result(message, {warnings});
+        }),
     );
   };
 
@@ -992,15 +1010,13 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
-  const mergeMain: Handlers['mergeCurrent'] = (
-    projectId,
-    input,
-    placement = 'local',
-  ) =>
-    exclusive(projectId, placement, async () => {
-      const m = machineFor(projectId, placement);
+  const mergeMain: Handlers['mergeCurrent'] = (projectId, input, placement) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+
+    return exclusive(projectId, effective, async () => {
+      const m = machineFor(projectId, effective);
       const roots = await requireRoots(m);
-      assertIdle(projectId, [null], placement);
+      assertIdle(projectId, [null], effective);
       let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
 
       try {
@@ -1015,7 +1031,7 @@ export function worktreeService(ctx: AppContext) {
         throw err;
       }
 
-      changed(threadsIn(projectId, null, placement).map(t => t.id));
+      changed(threadsIn(projectId, null, effective).map(t => t.id));
 
       if (report.conflicts.length) {
         return result(
@@ -1031,6 +1047,7 @@ export function worktreeService(ctx: AppContext) {
 
       return result(message, report);
     });
+  };
 
   const conflictState: Handlers['getConflicts'] = async place => {
     const m = machineFor(place.projectId, placeOf(place));

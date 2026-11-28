@@ -70,8 +70,9 @@ export function useAppShortcuts({
     onToggleTerminal();
   });
 
-  // Cmd+W closes the tab in front, Cmd+N starts a new thread and Cmd+T opens a new tab. Main sends the keys, since a
-  // focused frame or browser tab keeps them from this page.
+  // Cmd+W closes the tab in front, Cmd+N starts a new thread and Cmd+T opens a new tab. On desktop, main sends these
+  // keys so a focused frame or browser tab doesn't swallow them; on the web (where browsers reserve Cmd+W/N/T),
+  // Alt+W, Alt+N and Alt+T act as safe equivalents (plus Cmd+W/N/T if the browser/PWA ever lets them through).
   useEffect(
     () => local?.onCloseKey(() => closeKey.current()),
     [local, closeKey],
@@ -83,6 +84,33 @@ export function useAppShortcuts({
     () => local?.onNewTabKey(() => newTabKey.current()),
     [local, newTabKey],
   );
+
+  useCaptureKey(e => {
+    if (local) return;
+    if (e.shiftKey) return;
+    const altOnly = e.altKey && !e.metaKey && !e.ctrlKey;
+    const modOnly = isMac()
+      ? e.metaKey && !e.ctrlKey && !e.altKey
+      : e.ctrlKey && !e.metaKey && !e.altKey;
+
+    if (!altOnly && !modOnly) return;
+    // In a terminal, Alt+W/N/T may be shell bindings; only take them outside xterm.
+    if (altOnly && (e.target as Element | null)?.closest?.('.xterm')) return;
+
+    if (e.code === 'KeyW') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeKey.current();
+    } else if (e.code === 'KeyN') {
+      e.preventDefault();
+      e.stopPropagation();
+      newKey.current();
+    } else if (e.code === 'KeyT') {
+      e.preventDefault();
+      e.stopPropagation();
+      newTabKey.current();
+    }
+  }, !local);
 
   // Ctrl+Tab moves along the tab strip and Cmd+1…9 jumps to a tab, as in a browser.
   useCaptureKey(e => {

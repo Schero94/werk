@@ -54,17 +54,18 @@ export class WorkspaceStore {
   /** Told of threads just archived, however that happened (by hand, or with their worktree): bots' triggers wait for it. */
   onArchived?: (threadIds: readonly string[]) => void;
 
-  constructor(
+  private constructor(
     legacyWorkspace: string | null,
     /** The host's data folder. */
     readonly dataDir: string,
-    /** Where records and conversations are kept; files in the data folder for what's absent. */
-    backends: {records?: WorkspaceRecords; threadLog?: ThreadLog} = {},
+    file: WorkspaceRecords,
+    files: ThreadFiles,
+    defaultPlacement?: 'local' | 'cloud',
   ) {
-    this.file = backends.records ?? WorkspaceRecords.inFolder(dataDir);
+    this.file = file;
     this.projectRepo = new ProjectRepo(this.file);
     this.threadIndex = new ThreadIndex(this.file);
-    this.selection = new SelectionState(this.file);
+    this.selection = new SelectionState(this.file, defaultPlacement);
     this.file.onReload = () => this.selection.check();
 
     if (!this.file.exists && legacyWorkspace) {
@@ -75,14 +76,52 @@ export class WorkspaceStore {
     }
 
     this.selection.check();
-    this.files = new ThreadFiles(join(dataDir, 'threads'), backends.threadLog);
+    this.files = files;
+  }
+
+  static async open(
+    legacyWorkspace: string | null,
+    /** The host's data folder. */
+    dataDir: string,
+    /** Where records and conversations are kept; files in the data folder for what's absent. */
+    backends: {
+      records?: WorkspaceRecords;
+      threadLog?: ThreadLog;
+      defaultPlacement?: 'local' | 'cloud';
+    } = {},
+  ): Promise<WorkspaceStore> {
+    const file = backends.records ?? (await WorkspaceRecords.inFolder(dataDir));
+    const files = new ThreadFiles(join(dataDir, 'threads'), backends.threadLog);
+    const store = new WorkspaceStore(
+      legacyWorkspace,
+      dataDir,
+      file,
+      files,
+      backends.defaultPlacement,
+    );
+
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
-    this.threadIndex.markInterrupted(id => this.files.interrupted(id));
+    const interruptedIds = new Set<string>();
+
+    await Promise.all(
+      store.threads.map(async t => {
+        if (await files.interrupted(t.id)) interruptedIds.add(t.id);
+      }),
+    );
+
+    store.threadIndex.markInterrupted(id => interruptedIds.has(id));
+
+    return store;
   }
 
   /** Picks up what another running copy of the app saved; this copy keeps what it has open while that still exists. */
-  refresh(): void {
-    this.file.refresh();
+  refresh(): Promise<void> {
+    return this.file.refreshAsync();
+  }
+
+  /** Monotonic epoch for this store's change-feed cursors. */
+  get epoch(): string {
+    return this.file.store.epoch;
   }
 
   get projects(): readonly StoredProject[] {
@@ -306,12 +345,12 @@ export class WorkspaceStore {
    * A new thread in the source's project with its first `turns` turns, as `cut` makes them for the new id.
    * Attachments are copied so either thread can be deleted on its own. `title` names it, else it keeps the source's.
    */
-  forkThread(
+  async forkThread(
     sourceId: string,
     turns: number,
     cut: (forkId: string) => ThreadData,
     title?: string,
-  ): ThreadMeta {
+  ): Promise<ThreadMeta> {
     this.file.refresh();
     const source = this.thread(sourceId);
     if (!source) throw new Error('Thread not found.');
@@ -319,7 +358,7 @@ export class WorkspaceStore {
     const data = cut(id);
     this.files.copyForFork(sourceId, id, !!source.imported);
     const thread = this.threadIndex.fork(source, id, turns, title);
-    this.saveThread(id, data);
+    await this.saveThread(id, data);
 
     return thread;
   }
@@ -350,7 +389,10 @@ export class WorkspaceStore {
       if (existsSync(dir)) void dropSnapshot(dir, id).catch(() => {});
     this.threadIndex.forget(id);
     this.selection.closeThread(id);
-    this.files.remove(id);
+    void this.files.remove(id).catch(err => {
+      console.warn(`Couldn't remove thread ${id}:`, err);
+    });
+
     this.file.save();
   }
 
@@ -359,12 +401,12 @@ export class WorkspaceStore {
    * `build` writes its files (attachments, subagents, turn history, the bundle's context) into the folders it's given
    * and returns the thread; it appears only once that's done, and when `build` throws nothing is left behind.
    */
-  importThread(
+  async importThread(
     projectId: string,
     build: (
       dirs: ThreadDirs & {id: string},
     ) => ImportedMeta & {data: ThreadData},
-  ): ThreadMeta {
+  ): Promise<ThreadMeta> {
     this.file.refresh();
     if (!this.project(projectId)) throw new Error('Project not found.');
     const id = randomUUID();
@@ -373,12 +415,12 @@ export class WorkspaceStore {
       const {data, ...input} = build({id, ...this.files.dirs(id)});
       // Listed first: saveThread only writes threads it knows.
       const thread = this.threadIndex.addImported(projectId, id, input);
-      this.saveThread(id, data);
+      await this.saveThread(id, data);
 
       return thread;
     } catch (err) {
       if (this.threadIndex.forget(id)) this.file.save();
-      this.files.removeImport(id);
+      await this.files.removeImport(id);
       throw err;
     }
   }
@@ -387,9 +429,9 @@ export class WorkspaceStore {
    * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
    * as they are (nothing is recovered), and its folders.
    */
-  threadSources(
+  async threadSources(
     id: string,
-  ): ThreadDirs & {saved: ThreadData; journal: JournalEntry[]} {
+  ): Promise<ThreadDirs & {saved: ThreadData; journal: JournalEntry[]}> {
     return this.files.sources(id);
   }
 
@@ -405,49 +447,51 @@ export class WorkspaceStore {
     return this.files.attachmentsDir(id);
   }
 
-  loadThread(id: string): ThreadData {
+  async loadThread(id: string): Promise<ThreadData> {
     return this.files.load(id, data => this.saveThread(id, data));
   }
 
-  loadThreadEvents(id: string): {events: CoreEvent[]; history: History | null} {
+  async loadThreadEvents(
+    id: string,
+  ): Promise<{events: CoreEvent[]; history: History | null}> {
     return this.files.loadEvents(id, data => this.saveThread(id, data));
   }
 
-  peekEvents(id: string): CoreEvent[] {
+  async peekEvents(id: string): Promise<CoreEvent[]> {
     return this.files.peekEvents(id);
   }
 
-  peekHistory(id: string): History {
+  async peekHistory(id: string): Promise<History> {
     return this.files.peekHistory(id);
   }
 
-  threadVersion(id: string): number {
+  async threadVersion(id: string): Promise<number> {
     return this.files.version(id);
   }
 
-  threadSize(id: string): number {
+  async threadSize(id: string): Promise<number> {
     return this.files.size(id);
   }
 
-  eventsVersion(id: string): string {
+  async eventsVersion(id: string): Promise<string> {
     return this.files.eventsVersion(id);
   }
 
   /** Saves the whole thread, atomically, when it's still listed; a running turn's journal is folded in, so it can be cleared after. */
-  saveThread(id: string, data: ThreadData): void {
+  async saveThread(id: string, data: ThreadData): Promise<void> {
     this.file.refresh();
     const thread = this.thread(id);
     if (!thread) return;
     this.ensureOwner(thread);
-    this.files.write(id, data);
+    await this.files.write(id, data);
   }
 
   /** Saves a running turn's progress, flushed to disk before it returns, when the thread is still listed. */
-  appendJournal(id: string, entry: JournalEntry): void {
+  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
     const thread = this.thread(id);
     if (!thread) return;
     this.ensureOwner(thread);
-    this.files.appendJournal(id, entry);
+    await this.files.appendJournal(id, entry);
   }
 
   /**
@@ -460,8 +504,23 @@ export class WorkspaceStore {
       throw new NotThreadOwner(thread.id, owner);
   }
 
-  clearJournal(id: string): void {
-    this.files.clearJournal(id);
+  async clearJournal(id: string): Promise<void> {
+    await this.files.clearJournal(id);
+  }
+
+  /** Acquires or renews an expiring write lease for this host on thread `id`. */
+  async acquireThreadLease(id: string, ttlMs: number): Promise<boolean> {
+    return this.files.acquireLease(id, this.file.hostId, ttlMs);
+  }
+
+  /** Releases this host's write lease on thread `id`. */
+  async releaseThreadLease(id: string): Promise<void> {
+    await this.files.releaseLease(id, this.file.hostId);
+  }
+
+  /** Current unexpired lease holder for `id`, or `null`. */
+  async threadLeaseOwner(id: string): Promise<string | null> {
+    return this.files.leaseOwner(id);
   }
 
   agentStore(threadId: string): AgentStore {
@@ -470,5 +529,15 @@ export class WorkspaceStore {
 
   flushAgentSaves(dir?: string): void {
     this.files.flushAgentSaves(dir);
+  }
+
+  /** Reloads workspace records from the backend. */
+  async refreshAsync(): Promise<void> {
+    await this.file.refreshAsync();
+  }
+
+  /** Waits for any in-flight workspace record saves to finish. */
+  async flush(): Promise<void> {
+    await this.file.flush();
   }
 }

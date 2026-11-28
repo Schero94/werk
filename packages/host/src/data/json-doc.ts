@@ -14,8 +14,8 @@ export class JsonDoc<T> {
   ) {}
 
   /** The document, or the fallback when there's none or it can't be read, parsed or checked. */
-  read(): T {
-    const text = this.docs.read(this.name);
+  async read(): Promise<T> {
+    const text = await this.docs.read(this.name);
     if (text === undefined) return this.fresh();
 
     try {
@@ -30,12 +30,12 @@ export class JsonDoc<T> {
   }
 
   /** `indent` for documents people open by hand. */
-  write(value: T, indent?: number): void {
-    this.docs.write(this.name, JSON.stringify(value, null, indent));
+  async write(value: T, indent?: number): Promise<void> {
+    await this.docs.write(this.name, JSON.stringify(value, null, indent));
   }
 
   /** Changes whenever the document does; 0 when there's none. */
-  version(): number {
+  async version(): Promise<number> {
     return this.docs.version(this.name);
   }
 

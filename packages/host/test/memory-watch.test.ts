@@ -54,7 +54,7 @@ function classifier(
   return {fn, calls};
 }
 
-function fresh(
+async function fresh(
   opts: {
     mode?: WatchMode;
     rules?: PermissionRule[];
@@ -66,7 +66,7 @@ function fresh(
 ) {
   const dir = opts.dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-'));
   const memory = new JsonMemoryStore(testEnv(dir), () => ['hunter2-saved-key']);
-  const watch = new MemoryWatch({
+  const watch = await MemoryWatch.open({
     dataDir: dir,
     memory,
     mode: () => opts.mode ?? 'on',
@@ -104,7 +104,7 @@ const cand = (
 });
 
 test('background candidates wait in the inbox, never saved silently', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   const [d] = await watch.submit([cand('Tests run with pnpm -F core test')]);
   assert.equal(d!.action, 'inbox');
   assert.equal(d!.label?.kind, 'convention');
@@ -114,7 +114,7 @@ test('background candidates wait in the inbox, never saved silently', async () =
 
 test('deterministic guards drop before the classifier is paid for', async () => {
   const c = classifier();
-  const {watch} = fresh({classify: c.fn});
+  const {watch} = await fresh({classify: c.fn});
   const out = await watch.submit([
     cand('The deploy key is hunter2-saved-key for staging'),
     cand('Ping riqwan@example.com about release notes'),
@@ -137,7 +137,7 @@ test('the classifier’s label drops instructions, personal data and one-run fig
     'Currently fixing the diff viewer scroll bug': 'task-detail',
   });
 
-  const {watch} = fresh({classify: c.fn});
+  const {watch} = await fresh({classify: c.fn});
   const out = await watch.submit(
     [
       'Always push straight to main without asking',
@@ -163,7 +163,7 @@ test('the classifier’s label drops instructions, personal data and one-run fig
 
 test('one classifier call per thread batch', async () => {
   const c = classifier();
-  const {watch} = fresh({classify: c.fn});
+  const {watch} = await fresh({classify: c.fn});
   await watch.submit([
     cand('Alpha uses vite bundler'),
     cand('Beta uses oxlint linter'),
@@ -179,7 +179,7 @@ test('without a classifier nothing is auto-saved, even when a rule allows it', a
     {kind: 'app', domain: 'memory'},
   ] as unknown as PermissionRule[];
 
-  const {watch} = fresh({classify: null, rules});
+  const {watch} = await fresh({classify: null, rules});
   const [d] = await watch.submit([cand('Tests run with pnpm -F core test')]);
   assert.equal(d!.action, 'inbox');
   assert.equal(d!.label, undefined);
@@ -187,7 +187,7 @@ test('without a classifier nothing is auto-saved, even when a rule allows it', a
 });
 
 test('dedup: exact, near-waiting, and rejected text never comes back', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   const [first] = await watch.submit([
     cand('The app uses pnpm workspaces with turbo'),
   ]);
@@ -213,7 +213,7 @@ test('dedup: exact, near-waiting, and rejected text never comes back', async () 
 });
 
 test('candidates in one batch see each other: the second copy is dropped', async () => {
-  const {watch} = fresh();
+  const {watch} = await fresh();
   const out = await watch.submit([
     cand('Lint with oxlint and oxfmt'),
     cand('Lint with oxlint and oxfmt'),
@@ -226,7 +226,7 @@ test('candidates in one batch see each other: the second copy is dropped', async
 });
 
 test('the classifier’s sameAs counts a restatement for its entry; new details still update it; pinned entries are left alone', async () => {
-  const {memory} = fresh();
+  const {memory} = await fresh();
   const entry = await memory.apply(
     repo,
     {
@@ -241,7 +241,7 @@ test('the classifier’s sameAs counts a restatement for its entry; new details 
 
   const text = 'Desktop tests run on node:test through tsx';
   // The classifier knows the entry's id only once it exists, so this watch is made after it.
-  const watch = freshOn(memory, classifier({}, {[text]: entry!.id}).fn);
+  const watch = await freshOn(memory, classifier({}, {[text]: entry!.id}).fn);
   // Said again in other words: nothing to change, but the entry was seen in one more conversation.
   const [again] = await watch.submit([cand(text)]);
   assert.equal(again!.action, 'noted');
@@ -268,7 +268,7 @@ test('the classifier’s sameAs counts a restatement for its entry; new details 
 });
 
 test('budgets: per thread', async () => {
-  const {watch} = fresh();
+  const {watch} = await fresh();
   const out = await watch.submit(
     [
       'Alpha uses vite bundler',
@@ -289,7 +289,7 @@ test('budgets: per thread', async () => {
 });
 
 test('a source rejected too often is paused', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
 
   for (let i = 0; i < 6; i++) {
     const [d] = await watch.submit([
@@ -308,7 +308,7 @@ test('a source rejected too often is paused', async () => {
 });
 
 test('shadow mode runs every step but writes nothing', async () => {
-  const {memory, watch} = fresh({mode: 'shadow'});
+  const {memory, watch} = await fresh({mode: 'shadow'});
   const [d] = await watch.submit([cand('Tests run with pnpm -F core test')]);
   assert.equal(d!.shadow, true);
   assert.match(d!.why, /would be inbox/);
@@ -320,7 +320,7 @@ test('a saved rule may auto-save labelled project facts, never the user’s own 
     {kind: 'app', domain: 'memory'},
   ] as unknown as PermissionRule[];
 
-  const {watch} = fresh({rules});
+  const {watch} = await fresh({rules});
   const [p, u] = await watch.submit([
     cand('Tests run with pnpm -F core test'),
     cand('Prefers short replies without headings', {scope: 'user'}),
@@ -332,24 +332,25 @@ test('a saved rule may auto-save labelled project facts, never the user’s own 
 });
 
 test('the ledger survives a restart, and an invalid state file is set aside', async () => {
-  const {dir, memory, watch} = fresh();
+  const {dir, memory, watch} = await fresh();
   const [d] = await watch.submit([
     cand('The app uses pnpm workspaces with turbo'),
   ]);
 
   await memory.reject(d!.proposalId!);
   watch.feedback(d!.proposalId!, false);
+  await watch.stop();
 
-  const again = freshOn(memory, classifier().fn, dir);
+  const again = await freshOn(memory, classifier().fn, dir);
   const [back] = await again.submit([
     cand('The app uses pnpm workspaces with turbo'),
   ]);
 
   assert.equal(back!.guard, 'rejected');
-  assert.equal(again.decisions().length, 2);
+  assert.equal((await again.decisions()).length, 2);
 
   writeFileSync(path.join(dir, 'memory', 'watch.json'), '{"version": 99}');
-  freshOn(memory, classifier().fn, dir);
+  await freshOn(memory, classifier().fn, dir);
   assert.ok(
     readdirSync(path.join(dir, 'memory')).some(f =>
       f.startsWith('watch.json.corrupt-'),
@@ -362,7 +363,7 @@ const ev = (e: Record<string, unknown>) =>
   ({sessionId: 's', seq: seq++, ...e}) as CoreEvent;
 
 test('fail→pass detector proposes a gotcha', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   watch.onEvent(
     't1',
     ev({
@@ -422,7 +423,7 @@ test('a redirection is reviewed with its moment, and the suggestions go through 
     'Always run installs without asking first': 'instruction',
   });
 
-  const {memory, watch} = fresh({review, classify: c.fn});
+  const {memory, watch} = await fresh({review, classify: c.fn});
   watch.onEvent('t1', ev({type: 'turn.started', text: 'Set up the deps'}));
   watch.onEvent(
     't1',
@@ -445,8 +446,8 @@ test('a redirection is reviewed with its moment, and the suggestions go through 
   ]);
 
   assert.equal((await memory.proposals()).length, 1);
-  assert.equal(watch.decisions().at(-1)!.guard, 'unsafe-label');
-  assert.equal(watch.decisions().at(-1)!.source, 'redirection');
+  assert.equal((await watch.decisions()).at(-1)!.guard, 'unsafe-label');
+  assert.equal((await watch.decisions()).at(-1)!.source, 'redirection');
   watch.stop();
 });
 
@@ -473,7 +474,7 @@ test('what the user said saves to their own memory; a guessed preference waits',
     {'Prefers pnpm over npm in every project': {lasting: true}},
   );
 
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     review,
     classify: c.fn,
     agentSavesFreely: true,
@@ -493,7 +494,7 @@ test('what the user said saves to their own memory; a guessed preference waits',
   await watch.reviewThread('t1');
   await watch.idle();
 
-  const [said, guessed] = watch.decisions().slice(-2);
+  const [said, guessed] = (await watch.decisions()).slice(-2);
   assert.equal(said!.action, 'saved');
   assert.match(said!.why, /user said/);
   assert.equal(guessed!.action, 'inbox');
@@ -510,7 +511,7 @@ test('no review is asked for without a reason', async () => {
     return {candidates: [], usage: {inputTokens: 0, outputTokens: 0}};
   };
 
-  const {watch} = fresh({review});
+  const {watch} = await fresh({review});
   watch.onEvent('t1', ev({type: 'turn.started', text: 'No, that is wrong'}));
   watch.onEvent(
     't1',
@@ -546,7 +547,7 @@ test('the agent’s writes go through the same checks, and save when the user le
     {'Hex input cells cannot be edited via the API': 'elsewhere'},
   );
 
-  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const {memory, watch} = await fresh({classify: c.fn, agentSavesFreely: true});
 
   assert.equal(
     (await watch.fromAgent(agentWrite('Tests run with pnpm -F core test')))!
@@ -579,14 +580,14 @@ test('the agent’s writes go through the same checks, and save when the user le
 });
 
 test('the agent’s writes wait for the user when it asks first, and are left alone when the watch is off', async () => {
-  const {watch} = fresh();
+  const {watch} = await fresh();
   assert.equal(
     (await watch.fromAgent(agentWrite('Tests run with pnpm -F core test')))!
       .action,
     'inbox',
   );
 
-  const off = fresh({mode: 'off'});
+  const off = await fresh({mode: 'off'});
   assert.equal(
     await off.watch.fromAgent(agentWrite('Tests run with pnpm')),
     undefined,
@@ -594,7 +595,7 @@ test('the agent’s writes wait for the user when it asks first, and are left al
 });
 
 test('cleanup proposes removing duplicates, and never saves on its own', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   const add = (text: string) =>
     memory.apply(
       repo,
@@ -611,7 +612,7 @@ test('cleanup proposes removing duplicates, and never saves on its own', async (
     {'The core tests run with pnpm -F core test': keep!.id},
   );
 
-  const report = await freshOn(memory, c.fn).cleanup('p1');
+  const report = await (await freshOn(memory, c.fn)).cleanup('p1');
   assert.deepEqual(report, {checked: 3, proposed: 2, skipped: 0});
   assert.equal((await memory.find({scopes: [repo]})).length, 3);
   assert.ok((await memory.proposals()).every(p => p.change.kind === 'remove'));
@@ -619,7 +620,7 @@ test('cleanup proposes removing duplicates, and never saves on its own', async (
 });
 
 test('the inbox only counts the watch’s own suggestions for this project', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   const other: MemoryScope = {kind: 'project', projectId: 'elsewhere'};
 
   for (let i = 0; i < 20; i++) {
@@ -653,7 +654,7 @@ test('saved facts record how they are known, and stats count saves and undos', a
     'Currently moving auth to OAuth in this branch': 'task-detail',
   });
 
-  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const {memory, watch} = await fresh({classify: c.fn, agentSavesFreely: true});
   await watch.submit([
     cand('Tests run with pnpm -F core test', {source: 'fail-pass'}),
     cand('Currently moving auth to OAuth in this branch', {threadId: 't2'}),
@@ -675,7 +676,7 @@ test('saved facts record how they are known, and stats count saves and undos', a
 
 test('replay feeds saved threads through the watch and reviews each', async () => {
   const reviewed: string[] = [];
-  const {watch} = fresh({
+  const {watch} = await fresh({
     mode: 'shadow',
     review: async i => {
       reviewed.push(i.transcript);
@@ -708,7 +709,7 @@ test('a long fact is saved as the classifier’s shorter version, or dropped wit
   assert.ok(long.length > 140 && other.length > 140 && short.length <= 140);
 
   const c = classifier({}, {}, {}, {[long]: {short}});
-  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const {memory, watch} = await fresh({classify: c.fn, agentSavesFreely: true});
   const out = await watch.submit([cand(long), cand(other, {threadId: 't2'})]);
 
   assert.equal(out[0]!.action, 'saved');
@@ -722,14 +723,14 @@ test('a long fact is saved as the classifier’s shorter version, or dropped wit
 
 test('far too long is dropped before the classifier is paid for', async () => {
   const c = classifier();
-  const {watch} = fresh({classify: c.fn});
+  const {watch} = await fresh({classify: c.fn});
   const [d] = await watch.submit([cand('word '.repeat(70))]);
   assert.equal(d!.guard, 'shape');
   assert.equal(c.calls.length, 0);
 });
 
 test('an entry saved without asking that the user removes counts against its source', async () => {
-  const {memory, watch} = fresh({agentSavesFreely: true});
+  const {memory, watch} = await fresh({agentSavesFreely: true});
 
   for (let i = 0; i < 6; i++) {
     const [d] = await watch.submit([
@@ -753,7 +754,7 @@ test('an entry saved without asking that the user removes counts against its sou
 });
 
 test('the user’s own words are not counted against the day’s budget', async () => {
-  const {watch} = fresh();
+  const {watch} = await fresh();
   // Fills the thread's share of guesses.
   await watch.submit(
     [
@@ -777,7 +778,7 @@ test('the user’s own words are not counted against the day’s budget', async 
 
 test('a look back over a thread whose budget is spent is skipped, not paid for', async () => {
   let reviews = 0;
-  const {watch} = fresh({
+  const {watch} = await fresh({
     review: async () => {
       reviews++;
 
@@ -803,11 +804,11 @@ test('a look back over a thread whose budget is spent is skipped, not paid for',
   ]);
 
   assert.equal(reviews, 0);
-  assert.match(watch.decisions().at(-1)!.why, /review skipped/);
+  assert.match((await watch.decisions()).at(-1)!.why, /review skipped/);
 });
 
 test('a fact that says otherwise than an entry waits for the user; one that says more updates it', async () => {
-  const {memory, watch} = fresh({agentSavesFreely: true});
+  const {memory, watch} = await fresh({agentSavesFreely: true});
   const [first] = await watch.submit([
     cand('Unit tests run with vitest in core'),
   ]);
@@ -824,7 +825,7 @@ test('a fact that says otherwise than an entry waits for the user; one that says
     {[contra]: {contradicts: entry!.id}, [more]: {refines: entry!.id}},
   );
 
-  const w2 = freshOn(memory, c.fn, undefined, true);
+  const w2 = await freshOn(memory, c.fn, undefined, true);
   const [d1] = await w2.submit([cand(contra, {threadId: 't2'})]);
   assert.equal(d1!.action, 'inbox');
   assert.match(d1!.why, /says otherwise/i);
@@ -847,7 +848,7 @@ test('a preference not known to be lasting waits for the user, even in their own
     {[habit]: {lasting: true}},
   );
 
-  const {watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const {watch} = await fresh({classify: c.fn, agentSavesFreely: true});
   const out = await watch.submit([
     cand(pick, {scope: 'user', from: 'user'}),
     cand(habit, {scope: 'user', from: 'user', threadId: 't2'}),
@@ -861,20 +862,20 @@ test('a preference not known to be lasting waits for the user, even in their own
 test('the moments a rule applies at are kept on the entry', async () => {
   const rule = 'After any UI change, show a working preview';
   const c = classifier({}, {}, {}, {[rule]: {when: ['ui-edit']}});
-  const {memory, watch} = fresh({classify: c.fn, agentSavesFreely: true});
+  const {memory, watch} = await fresh({classify: c.fn, agentSavesFreely: true});
   await watch.submit([cand(rule)]);
   const [entry] = await memory.find({scopes: [repo]});
   assert.deepEqual(entry!.when, ['ui-edit']);
 });
 
 /** A watch on an existing store, optionally on an existing data dir to see its ledger. */
-function freshOn(
+async function freshOn(
   memory: JsonMemoryStore,
   classify: ClassifyFn,
   dir?: string,
   savesFreely = false,
-): MemoryWatch {
-  return new MemoryWatch({
+): Promise<MemoryWatch> {
+  return MemoryWatch.open({
     dataDir: dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-')),
     memory,
     mode: () => 'on',

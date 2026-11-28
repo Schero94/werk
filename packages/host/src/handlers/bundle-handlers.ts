@@ -108,8 +108,8 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       return importPreview(ctx.settings, bundle, token);
     },
 
-    importThread(token, projectId) {
-      const meta = importThreadBundle(
+    async importThread(token, projectId) {
+      const meta = await importThreadBundle(
         {store: ctx.store, settings: ctx.settings, homeDir: ctx.env.homeDir},
         imports.get(token),
         projectId,

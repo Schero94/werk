@@ -233,14 +233,12 @@ export class AgentReviews {
     const parent = store.thread(parentId);
     if (!parent) throw new Error('Thread not found.');
     if (parent.reviewOf) throw new Error('A review can’t be reviewed.');
-    if (parent.placement === 'cloud')
-      throw new Error('Agent review runs on threads on this computer for now.');
 
     const model = settings.modelFor(parent.modelId);
     if (!model)
       throw new Error('There is no model to review with. Add one in Settings.');
-    // Throws, saying why, when the project has no folder or the model has no key.
-    this.ctx.runtime(parent.projectId, null);
+    // Throws, saying why, when the project has no folder, cloud isn't set up, or the model has no key.
+    this.ctx.runtime(parent.projectId, parentId);
 
     if (this.ctx.threads.running(parentId))
       throw new Error(
@@ -257,7 +255,7 @@ export class AgentReviews {
       `Review: ${parent.title}`,
       model.id,
       parent.worktreeId ?? undefined,
-      'local',
+      parent.placement,
       {
         ...threadOwnSettings(settings, model.id, parent),
         reviewOf: parentId,
@@ -314,7 +312,7 @@ export class AgentReviews {
     const run = review.agentReview;
     if (!run || run.status !== 'running') return;
     if (this.ctx.threads.running(run.reviewThreadId))
-      await this.ctx.threads.session(run.reviewThreadId).cancel();
+      await this.ctx.threads.liveSession(run.reviewThreadId)?.cancel();
     else
       await this.update(parentId, prev =>
         prev.agentReview?.reviewThreadId === run.reviewThreadId
@@ -388,7 +386,7 @@ export class AgentReviews {
       return;
     }
 
-    const digest = runDigest(this.ctx.threads.peekEvents(threadId));
+    const digest = runDigest(this.ctx.threads.cachedEvents(threadId));
     const end = ending(event.status, event.error);
 
     void this.update(parentId, prev => {

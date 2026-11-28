@@ -26,7 +26,7 @@ import {
   PlaceTree,
   type Removing,
 } from './place-tree';
-import {placesSignature, sidebarThreads} from './project-places';
+import {homePlacement, placesSignature, sidebarThreads} from './project-places';
 import {useGitActions} from './use-git-actions';
 import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
@@ -37,6 +37,9 @@ const AGAIN_TEXT = {
   update: 'Updating…',
   rebase: 'Rebasing…',
 } as const;
+
+/** Local's state on a cloud-only server, which has no Local. */
+const NO_STATUS = [null, async () => {}] as const;
 
 let turns = 0;
 /** The order worktrees were asked to be made or removed in, which is the order the host gets to them. */
@@ -52,7 +55,7 @@ export function ProjectThreads({
   project,
   workspace,
   open,
-  local,
+  home,
   onOpenThread,
   onOpenConflicts,
   onOpenCloudSettings,
@@ -60,8 +63,11 @@ export function ProjectThreads({
   project: Project;
   workspace: Workspace;
   open: boolean;
-  /** Local's git state and a way to read it again, read by the project's row so it knows whether there's git. */
-  local: readonly [WorktreeStatus | null, () => Promise<void>];
+  /**
+   * The git state of the project's own checkout and a way to read it again, read by the project's row so it knows
+   * whether there's git: Local's, or Cloud's on a cloud-only server (see `homePlacement`).
+   */
+  home: readonly [WorktreeStatus | null, () => Promise<void>];
   onOpenThread?: () => void;
   onOpenConflicts?: (place: Place) => void;
   /** Opens Settings → Cloud, where the cloud sandbox is set up. */
@@ -89,7 +95,9 @@ export function ProjectThreads({
       : null;
 
   const signature = placesSignature(project, threads);
-  const [localStatus, reloadLocal] = local;
+  // On a cloud-only server the project's own checkout is Cloud's: there is no Local to list or switch to.
+  const cloudHome = homePlacement(workspace) === 'cloud';
+  const [localStatus, reloadLocal] = cloudHome ? NO_STATUS : home;
 
   const hasLocalWorktrees = project.worktrees.some(
     w => (w.placement ?? 'local') === 'local',
@@ -97,18 +105,20 @@ export function ProjectThreads({
 
   const localPrs = useWorktreePrs(
     project.id,
-    open && localStatus?.git === true && hasLocalWorktrees,
+    open && !cloudHome && localStatus?.git === true && hasLocalWorktrees,
     signature,
     'local',
   );
 
-  // Cloud's state is read from the project's machine, so only once Cloud is set up.
-  const [cloudStatus, reloadCloud] = useWorktreeStatus(
+  // Cloud's state is read from the project's machine, so only once Cloud is set up; read by the row when it's home.
+  const cloudRead = useWorktreeStatus(
     project.id,
-    open && project.cloud?.state === 'ready',
+    open && !cloudHome && project.cloud?.state === 'ready',
     signature,
     'cloud',
   );
+
+  const [cloudStatus, reloadCloud] = cloudHome ? home : cloudRead;
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
@@ -141,23 +151,26 @@ export function ProjectThreads({
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
   }, [activeSide, workspace.activeThreadId, setSide]);
 
-  // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to.
-  const switchable = localStatus?.git === true;
+  // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to, and only
+  // where there's a computer of the host's own to switch from.
+  const switchable = !cloudHome && localStatus?.git === true;
+  /** Whether the project's own checkout is a git repository, which Cloud clones. */
+  const hasGit = (cloudHome ? cloudStatus : localStatus)?.git === true;
 
   useEffect(() => {
     setSwitchable(project.id, switchable);
   }, [project.id, switchable]);
 
-  // The palette's "New worktree…" opens this project's dialog, on this computer. Its status is cached, so a folded
-  // project still knows it's a git repository.
+  // The palette's "New worktree…" opens this project's dialog, on the machine holding its own checkout. Its status is
+  // cached, so a folded project still knows it's a git repository.
   useEffect(() => {
-    if (!switchable) return;
+    if (!hasGit) return;
 
     return registerNewWorktree(project.id, () => {
       setGoAfter(true);
-      setNaming('local');
+      setNaming(cloudHome ? 'cloud' : 'local');
     });
-  }, [project.id, switchable]);
+  }, [project.id, hasGit, cloudHome]);
 
   /**
    * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
@@ -321,20 +334,22 @@ export function ProjectThreads({
 
   // Cloud works on a clone of the project's git repository, so a project without one has no Cloud. Until it's set up
   // it's one row: a new thread there opens the page that sets it up.
-  const cloudNodes =
-    localStatus?.git !== true ? null : project.cloud?.state === 'ready' ? (
-      tree('cloud')
-    ) : (
-      <CloudSetupPlace
-        key="cloud"
-        shared={shared}
-        cloudAvailable={workspace.placements.includes('cloud')}
-        onOpenCloudSettings={onOpenCloudSettings}
-      />
-    );
+  const cloudNodes = !hasGit ? null : project.cloud?.state === 'ready' ? (
+    tree('cloud')
+  ) : (
+    <CloudSetupPlace
+      key="cloud"
+      shared={shared}
+      cloudAvailable={workspace.placements.includes('cloud')}
+      onOpenCloudSettings={onOpenCloudSettings}
+    />
+  );
 
-  const nodes =
-    !switchable || !cloudOn || side === 'local' ? tree('local') : cloudNodes;
+  const nodes = cloudHome
+    ? cloudNodes
+    : !switchable || !cloudOn || side === 'local'
+      ? tree('local')
+      : cloudNodes;
 
   return (
     <div className="space-y-1">

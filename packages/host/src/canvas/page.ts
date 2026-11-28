@@ -188,6 +188,7 @@ export function pageTools({
   threadDir,
   sandbox,
   designDir,
+  projectKey,
   choices,
   inspect,
 }: {
@@ -196,6 +197,8 @@ export function pageTools({
   sandbox: Sandbox;
   /** A project folder on this computer, to find its design system for canvases; absent for none. */
   designDir?: string;
+  /** Fallback key for saving/recalling canvas theme choices on cloud-only projects without a local folder. */
+  projectKey?: string;
   choices?: ThemeChoices;
   /** Draws the page out of sight to check it; absent without a desktop. */
   inspect?: PageInspector;
@@ -205,9 +208,21 @@ export function pageTools({
   // A cloud thread's files are on another machine: its paths aren't this computer's, and only its shell reaches them.
   const remote = sandbox instanceof CloudSandbox;
 
-  if (projectDir && remote) {
+  if (projectDir && !remote) {
+    try {
+      ensurePagesIgnored(projectDir);
+    } catch {
+      // A folder the app can't write to can't hold pages either; the tool says so when it's used.
+    }
+  }
+
+  let remoteIgnored = false;
+
+  const ensureRemoteIgnored = async () => {
+    if (!projectDir || !remote || remoteIgnored) return;
+    remoteIgnored = true;
     const dir = posix.join(projectDir, PAGES_DIR);
-    void sandbox
+    await sandbox
       .run(
         'sh',
         [
@@ -219,14 +234,10 @@ export function pageTools({
         ],
         {cwd: projectDir},
       )
-      .catch(() => {});
-  } else if (projectDir) {
-    try {
-      ensurePagesIgnored(projectDir);
-    } catch {
-      // A folder the app can't write to can't hold pages either; the tool says so when it's used.
-    }
-  }
+      .catch(() => {
+        remoteIgnored = false;
+      });
+  };
 
   const root = !projectDir
     ? undefined
@@ -240,7 +251,7 @@ export function pageTools({
     : isInside;
 
   const folder = projectDir
-    ? `${workspacePath(mounts, join(PAGES_DIR, threadId))}/`
+    ? `${workspacePath(mounts, remote ? posix.join(PAGES_DIR, threadId) : join(PAGES_DIR, threadId))}/`
     : undefined;
 
   const check = (
@@ -287,6 +298,7 @@ export function pageTools({
       choice: input.theme,
       choices,
       projectDir: designDir,
+      projectKey,
     });
 
     try {
@@ -388,6 +400,7 @@ export function pageTools({
     }
 
     try {
+      await ensureRemoteIgnored();
       const dest = join(threadDir, 'previews', previewKey(callId));
       if (remote) await snapshotRemoteFolder(sandbox, dir, dest);
       else await snapshotFolder(dir, dest);

@@ -22,6 +22,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
+import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CatalogPicker} from './catalog-picker';
@@ -64,13 +65,17 @@ export function ServerDialog({
   /** Names of the servers already where new ones are added. */
   taken?: string[];
 }) {
+  const allowCommand = Boolean(local());
   const config = server?.config;
   const [step, setStep] = useState<Step>(server ? 'form' : 'catalog');
   const [entry, setEntry] = useState<McpCatalogEntry | null>(null);
   const [details, setDetails] = useState(false);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<Mode>(config?.command ? 'command' : 'url');
+  const [mode, setMode] = useState<Mode>(
+    allowCommand && config?.command ? 'command' : 'url',
+  );
+
   const [name, setName] = useState(server?.name ?? '');
   const [commandLine, setCommandLine] = useState(
     config?.command ? joinCommand(config.command, config.args) : '',
@@ -101,7 +106,16 @@ export function ServerDialog({
   const ready = !needsFile && asks.every(s => secretValues[s.name]?.trim());
 
   const entries = (): ServerEntry[] => {
-    if (mode === 'json') return unique(parseJson(json, name));
+    if (mode === 'json') {
+      const list = unique(parseJson(json, name));
+      if (!allowCommand && list.some(e => 'command' in e.config))
+        throw new Error(
+          'Command-based MCP servers can only run on this computer. Use a URL-based server here.',
+        );
+
+      return list;
+    }
+
     const keep = config?.disabled ? {disabled: true} : {};
     let draft: unknown;
 
@@ -147,9 +161,10 @@ export function ServerDialog({
 
   /** Fills the form with the entry's config; servers that need nothing are added right away. */
   const pick = (e: McpCatalogEntry) => {
+    if (!allowCommand && e.config.command) return;
     setEntry(e);
     setName(e.server);
-    setMode(e.config.command ? 'command' : 'url');
+    setMode(allowCommand && e.config.command ? 'command' : 'url');
     setCommandLine(
       e.config.command ? joinCommand(e.config.command, e.config.args) : '',
     );
@@ -199,7 +214,7 @@ export function ServerDialog({
       <Tabs value={mode} onValueChange={value => setMode(value as Mode)}>
         <TabsList>
           <TabsTrigger value="url">URL</TabsTrigger>
-          <TabsTrigger value="command">Command</TabsTrigger>
+          {allowCommand && <TabsTrigger value="command">Command</TabsTrigger>}
           {!server && !fromEntry && (
             <TabsTrigger value="json">Paste JSON</TabsTrigger>
           )}
@@ -278,7 +293,9 @@ export function ServerDialog({
             value={json}
             onChange={e => setJson(e.target.value)}
             placeholder={
-              '{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "…"] } } }'
+              allowCommand
+                ? '{ "mcpServers": { "github": { "command": "npx", "args": ["-y", "…"] } } }'
+                : '{ "mcpServers": { "linear": { "url": "https://mcp.linear.app/mcp" } } }'
             }
             className="font-mono"
             rows={8}
@@ -337,8 +354,10 @@ export function ServerDialog({
                 </>
               ) : step === 'catalog' ? (
                 `Connect a service to give the agent its tools ${where}.`
-              ) : (
+              ) : allowCommand ? (
                 `Its tools become available to the agent ${where}. Servers started with a command run on this computer as you, outside the sandbox.`
+              ) : (
+                `Its tools become available to the agent ${where}. Remote servers connect over HTTPS.`
               )}
             </DialogDescription>
           </DialogHeader>
@@ -348,6 +367,7 @@ export function ServerDialog({
               onPick={pick}
               onCustom={back('form')}
               disabled={busy}
+              allowCommand={allowCommand}
             />
           )}
 

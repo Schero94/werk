@@ -172,12 +172,18 @@ function memoryHost() {
     autoWorktrees: false,
     autoThreads: false,
     worktreeCopy: ['.env*'],
-    featureFlags: {cloud: false, server: false},
+    featureFlags: {cloud: false, server: false, account: false},
     turnHistoryMB: 50,
     maxSteps: 200,
     maxImages: 50,
     theme: 'n8n',
-    daytona: {hasApiKey: false, apiUrl: null, hasGitToken: false},
+    daytona: {
+      hasApiKey: false,
+      apiUrl: null,
+      hasGitToken: false,
+      defaultPlacement: 'cloud',
+      machineSize: 'medium',
+    },
   };
 
   const keys = new Map<string, string>();

@@ -49,6 +49,7 @@ import {
   isSignedIn,
   markNeedsSignIn,
   needsSignIn,
+  type OAuthCallback,
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
@@ -72,6 +73,13 @@ export interface McpServiceOptions {
   onChange?: () => void;
   /** Where OAuth registrations and tokens are kept. */
   auth?: AuthStore;
+  /** Where OAuth sign-in callbacks return; a local loopback server on 127.0.0.1 when absent. */
+  oauthCallback?: OAuthCallback;
+  /**
+   * Whether to allow local stdio (`command`) MCP servers and fall back to `process.env` for `${NAME}` secrets.
+   * Defaults to true; cloud-only hosts set this to false so accounts cannot spawn server commands or read server env.
+   */
+  allowLocal?: boolean;
   /** Look up the logo of each URL server's site, for clients that show them. */
   findIcons?: boolean;
   /** Opens a sign-in page in the user's browser. Without it, clients open `authorizationUrl` themselves. */
@@ -142,7 +150,9 @@ export class McpService {
   private readonly auth: AuthStore;
   private readonly openUrl?: (url: string) => void;
   private readonly onChange: () => void;
-  private readonly callback = new OAuthCallbackServer();
+  private readonly callback: OAuthCallback;
+  private readonly ownsCallback: boolean;
+  private readonly allowLocal: boolean;
   private readonly icons?: IconFinder;
   private readonly catalogSource: McpCatalogSource;
   /** Sign-ins in progress or that failed, by connection key. */
@@ -160,6 +170,9 @@ export class McpService {
     this.auth = opts.auth ?? new FileAuthStore();
     this.openUrl = opts.openUrl;
     this.onChange = opts.onChange ?? (() => {});
+    this.ownsCallback = !opts.oauthCallback;
+    this.callback = opts.oauthCallback ?? new OAuthCallbackServer();
+    this.allowLocal = opts.allowLocal ?? true;
     this.manager = new McpManager(this.onChange);
     this.icons = opts.findIcons ? new IconFinder(this.onChange) : undefined;
     this.catalogSource = new McpCatalogSource({
@@ -171,17 +184,38 @@ export class McpService {
 
   /** Known servers to add: matches for a query or one entry by id, without waiting for the registry. */
   catalog(query: McpCatalogQuery = {}): McpCatalog {
-    return this.catalogSource.list(query);
+    return this.filterCatalog(this.catalogSource.list(query));
   }
 
   /** Catalog matches for `query`, waiting up to `timeoutMs` for the registry's. */
-  searchCatalog(query: string, timeoutMs = 8_000): Promise<McpCatalog> {
-    return this.catalogSource.search(query, timeoutMs);
+  async searchCatalog(query: string, timeoutMs = 8_000): Promise<McpCatalog> {
+    return this.filterCatalog(
+      await this.catalogSource.search(query, timeoutMs),
+    );
   }
 
   /** A curated entry, or a registry entry an earlier search found. */
   catalogEntry(id: string): McpCatalogEntry | undefined {
-    return this.catalogSource.entry(id);
+    const entry = this.catalogSource.entry(id);
+    if (entry && !this.allowLocal && !entry.config.url) return undefined;
+
+    return entry;
+  }
+
+  private filterCatalog(catalog: McpCatalog): McpCatalog {
+    if (this.allowLocal) return catalog;
+
+    return {
+      ...catalog,
+      entries: catalog.entries.filter(e => Boolean(e.config.url)),
+    };
+  }
+
+  private resolveSecret(name: string): string | undefined {
+    return (
+      this.secrets.get(name) ??
+      (this.allowLocal ? process.env[name] : undefined)
+    );
   }
 
   view(): McpView {
@@ -221,8 +255,7 @@ export class McpService {
 
   /** The `${NAME}` values of a config that no saved secret or environment variable provides. */
   missingSecrets(config: McpServerConfig): string[] {
-    return expandConfig(config, n => this.secrets.get(n) ?? process.env[n])
-      .missing;
+    return expandConfig(config, n => this.resolveSecret(n)).missing;
   }
 
   /** Applies a client's request. */
@@ -232,6 +265,10 @@ export class McpService {
         return;
 
       case 'mcp.save': {
+        if (!this.allowLocal && !req.config.url)
+          throw new Error(
+            'Local command MCP servers only run on the desktop app. Use a remote URL server instead.',
+          );
         this.config.update(servers => {
           servers[req.name] = req.config;
         });
@@ -531,7 +568,7 @@ export class McpService {
   }
 
   close(): Promise<void> {
-    this.callback.close();
+    if (this.ownsCallback) this.callback.close();
 
     return this.manager.closeAll();
   }
@@ -629,9 +666,20 @@ export class McpService {
     return fileServers(file).map((server: ResolvedServer): Plan => {
       const key = this.key(server.name);
       if (server.disabled) return {server, key, blocked: 'disabled'};
-      const {config, missing} = expandConfig(
-        server.config,
-        n => this.secrets.get(n) ?? process.env[n],
+
+      if (!this.allowLocal && !server.config.url) {
+        return {
+          server,
+          key,
+          blocked: {
+            error:
+              'Local command MCP servers only run on the desktop app. Use a remote URL server instead.',
+          },
+        };
+      }
+
+      const {config, missing} = expandConfig(server.config, n =>
+        this.resolveSecret(n),
       );
 
       // Saved but unreadable: the keychain wouldn't decrypt it, e.g. it was saved by another build of the app.

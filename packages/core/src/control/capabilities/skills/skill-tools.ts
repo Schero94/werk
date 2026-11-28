@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   APP_TOOLS,
   LOAD_SKILL,
+  type Sandbox,
   type SkillInfo,
   WRITE_SKILL,
 } from '@n8n-loop/protocol';
@@ -43,13 +44,18 @@ const LEARNED_BODY = [
  * without skills, so saving the first one changes the context rather than the system prompt and tool list.
  * With `learned`, a `skill` tool writes the project's learned skills and notes on any of them.
  */
+type SkillSandbox = Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>;
+
 export async function skillsForSession(
   projectDirs: readonly string[],
   home?: string,
   appDir?: string,
   learned?: LearnedSkillsOptions,
+  sandbox?: SkillSandbox,
 ): Promise<ToolProvider> {
-  const scan = () => scanSkills(projectDirs, home, appDir, learned?.store.dir);
+  const scan = () =>
+    scanSkills(projectDirs, home, appDir, learned?.store.dir, sandbox);
+
   let byName = await scan();
 
   const body = [
@@ -84,9 +90,30 @@ export async function skillsForSession(
       const {skill} = found;
       // As listed, so notes and the state folder are the same whichever way the agent named it.
       const name = skill.name;
-      const dir = await realpath(path.dirname(skill.file));
+      const inSandbox = skill.scope === 'project' && sandbox !== undefined;
+      const dir = inSandbox
+        ? path.posix.dirname(skill.file)
+        : await realpath(path.dirname(skill.file));
 
       if (file) {
+        if (inSandbox) {
+          const target = path.posix.resolve(dir, file);
+          if (!target.startsWith(dir + '/'))
+            return fail(`${file} is outside skill ${name}'s folder.`);
+          let text: string;
+
+          try {
+            text = await sandbox.readFile(target);
+          } catch {
+            return fail(`Skill ${name} has no file ${file}.`);
+          }
+
+          return ok(
+            clip(text, MAX_FILE_CHARS),
+            `Read ${file} from skill ${name}`,
+          );
+        }
+
         let target: string;
 
         try {
@@ -105,9 +132,15 @@ export async function skillsForSession(
         );
       }
 
-      const text = await readFile(skill.file, 'utf8');
+      const text = inSandbox
+        ? await sandbox.readFile(skill.file)
+        : await readFile(skill.file, 'utf8');
+
       const instructions = (frontmatter(text)?.body ?? text).trim();
-      const files = (await listFiles(dir)).filter(f => f !== 'SKILL.md');
+      const files = (
+        inSandbox ? await listSandboxFiles(sandbox, dir) : await listFiles(dir)
+      ).filter(f => f !== 'SKILL.md');
+
       const notes = learned
         ? (await learned.store.notes(name).catch(() => '')).trim()
         : '';
@@ -196,10 +229,11 @@ export async function scanSkills(
   home?: string,
   appDir?: string,
   learnedDir?: string,
+  sandbox?: SkillSandbox,
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
-    skillRoots(projectDirs, home, appDir, learnedDir),
+    skillRoots(projectDirs, home, appDir, learnedDir, sandbox),
   );
 
   const byName = new Map<string, SkillInfo>();
@@ -211,6 +245,33 @@ export async function scanSkills(
   }
 
   return byName;
+}
+
+/** Files under `dir` inside a sandbox, relative to it, skipping hidden ones. */
+async function listSandboxFiles(
+  sandbox: SkillSandbox,
+  dir: string,
+  rel = '',
+  depth = 0,
+  out: string[] = [],
+): Promise<string[]> {
+  if (depth > MAX_DEPTH || out.length >= MAX_LISTED_FILES) return out;
+  let entries: {name: string; dir: boolean}[];
+
+  try {
+    entries = await sandbox.readDir(rel ? path.posix.join(dir, rel) : dir);
+  } catch {
+    return out;
+  }
+
+  for (const e of [...entries].sort((a, b) => a.name.localeCompare(b.name))) {
+    if (e.name.startsWith('.') || out.length >= MAX_LISTED_FILES) continue;
+    const p = rel ? path.posix.join(rel, e.name) : e.name;
+    if (e.dir) await listSandboxFiles(sandbox, dir, p, depth + 1, out);
+    else out.push(p);
+  }
+
+  return out;
 }
 
 /** Files under `dir`, relative to it, skipping hidden ones. */

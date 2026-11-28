@@ -18,7 +18,7 @@ import {testEnv} from './host-env.ts';
 async function setup() {
   const base = mkdtempSync(join(tmpdir(), 'rokura-explorer-'));
   const app = join(base, 'app');
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(base, 'data')),
     loadCatalog: false,
   });

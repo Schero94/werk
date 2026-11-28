@@ -121,7 +121,7 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
   const dir = join(dataDir, DATABASE_DIR);
   mkdirSync(dir, {recursive: true, mode: 0o700});
   const sql = await openPglite(join(dir, 'pg'));
-  migrate(sql);
+  await migrate(sql);
 
   return pgStorage(sql, {
     workspace: records => new BindingBackend(records, hostId(dataDir)),
@@ -161,7 +161,7 @@ export async function openStorage(
     const started = performance.now();
 
     try {
-      const count = copyStorage(db, files);
+      const count = await copyStorage(db, files);
       rmSync(mark, {force: true});
 
       return {
@@ -185,10 +185,20 @@ export async function openStorage(
 
   try {
     // What the database had is older than the files: they were the data since it was last turned off.
-    const count = db.sql.transaction(() => {
-      clearDatabase(db);
+    // Run inside a transaction on `tx`, using a temporary `pgStorage(tx, ...)` so copy writes don't deadlock on
+    // PgliteSql's outer queue.
+    const count = await db.sql.transaction(async tx => {
+      await clearDatabase(db, tx);
+      const txDb = pgStorage(tx, {
+        workspace: records => new BindingBackend(records, hostId(dataDir)),
+        mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
+      });
 
-      return copyStorage(files, db);
+      const copied = await copyStorage(files, txDb);
+      db.documents.forget();
+      db.threadLog.forget();
+
+      return copied;
     });
 
     const noted: InUseMark = {at: new Date().toISOString(), files: before};
@@ -218,8 +228,8 @@ function setAside(dataDir: string): void {
   renameSync(pg, join(dir, SET_ASIDE));
 }
 
-function clearDatabase(db: PgStorage): void {
-  db.sql.exec(
+async function clearDatabase(db: PgStorage, sql = db.sql): Promise<void> {
+  await sql.exec(
     'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal',
   );
 

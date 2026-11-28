@@ -6,7 +6,6 @@ import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
-import {localRepos} from '../git/git';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -36,10 +35,12 @@ export function threadStarterHost(
     projectId: string,
     branch: string,
     from: string | undefined,
+    placement: 'local' | 'cloud',
   ): Promise<string> {
-    const roots = await requireRoots(machineFor(projectId, 'local'));
+    const m = machineFor(projectId, placement);
+    const roots = await requireRoots(m);
     const first = roots[0]!;
-    const g = localRepos;
+    const {g} = m;
     if (await g.branchExists(first, branch))
       throw new Error(
         `There's a branch called ${branch} already. Pick another name, or start the thread in an existing place.`,
@@ -58,7 +59,7 @@ export function threadStarterHost(
     // The branch this thread works on, when the new one is in the same project here; else the default one.
     const parent = own();
     const here =
-      parent?.projectId === projectId && parent.placement === 'local'
+      parent?.projectId === projectId && parent.placement === placement
         ? parent.worktreeId
           ? store
               .project(projectId)
@@ -77,9 +78,10 @@ export function threadStarterHost(
   function makeWorktree(
     projectId: string,
     {branch, base}: {branch: string; base: string},
+    placement: 'local' | 'cloud',
   ) {
-    return exclusive(projectId, 'local', async () => {
-      const m = machineFor(projectId, 'local');
+    return exclusive(projectId, placement, async () => {
+      const m = machineFor(projectId, placement);
       const roots = await requireRoots(m);
       const id = randomUUID();
       const repos = await wt.createWorktrees(
@@ -91,7 +93,12 @@ export function threadStarterHost(
         m.copy,
       );
 
-      store.addWorktree(projectId, {id, createdAt: Date.now(), repos});
+      store.addWorktree(projectId, {
+        id,
+        createdAt: Date.now(),
+        repos,
+        ...(placement === 'cloud' && {placement: 'cloud' as const}),
+      });
 
       return {id, repos};
     });
@@ -132,11 +139,15 @@ export function threadStarterHost(
               name: w.name,
             }));
 
+        const hasCloud =
+          cloudReady &&
+          (p.cloud?.state === 'ready' ||
+            (Boolean(ctx.env.cloudOnly) &&
+              p.sources.some(s => s.kind === 'repo')));
+
         return [
           ...(ctx.env.cloudOnly ? [] : [main('local'), ...worktrees('local')]),
-          ...(cloudReady && p.cloud?.state === 'ready'
-            ? [main('cloud'), ...worktrees('cloud')]
-            : []),
+          ...(hasCloud ? [main('cloud'), ...worktrees('cloud')] : []),
         ];
       });
   };
@@ -148,10 +159,10 @@ export function threadStarterHost(
       .filter(t => t.startedBy === parentId)
       .sort((a, b) => a.createdAt - b.createdAt);
 
-  const describe = (threadId: string, full: boolean): string => {
+  const describe = async (threadId: string, full: boolean): Promise<string> => {
     const t = store.thread(threadId)!;
     const status = ctx.threads.status(threadId);
-    const digest = runDigest(ctx.threads.peekEvents(threadId));
+    const digest = runDigest(await ctx.threads.peekEvents(threadId));
     const state =
       status === 'running'
         ? 'working'
@@ -220,17 +231,19 @@ export function threadStarterHost(
         throw new Error('That project has nowhere to run a thread right now.');
 
       if (branch) {
-        // A new worktree goes on this computer, next to the project's main checkout.
-        const main = all.find(
-          p =>
-            p.projectId === projectId &&
-            p.worktreeId === null &&
-            p.placement === 'local',
-        );
+        const targetPlacement = ctx.env.cloudOnly ? 'cloud' : place.placement;
+        const main =
+          all.find(
+            p =>
+              p.projectId === projectId &&
+              p.worktreeId === null &&
+              p.placement === targetPlacement,
+          ) ??
+          all.find(p => p.projectId === projectId && p.worktreeId === null);
 
         if (!main)
           throw new Error(
-            "A new worktree for a thread can only be made on this computer, and this project can't run one here. Leave out branch.",
+            "This project can't create a new worktree here. Leave out branch.",
           );
 
         return {
@@ -239,9 +252,12 @@ export function threadStarterHost(
           prompt,
           projectId,
           worktreeId: null,
-          placement: 'local',
+          placement: main.placement,
           places: all,
-          newWorktree: {branch, base: await baseFor(projectId, branch, from)},
+          newWorktree: {
+            branch,
+            base: await baseFor(projectId, branch, from, main.placement),
+          },
         };
       }
 
@@ -262,11 +278,14 @@ export function threadStarterHost(
       if (store.thread(p.threadId))
         throw new Error('That thread has already been started.');
 
+      const worktreePlacement =
+        p.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+
       const place = places().find(
         x =>
           x.projectId === p.projectId &&
           (p.newWorktree
-            ? x.worktreeId === null && x.placement === 'local'
+            ? x.worktreeId === null && x.placement === worktreePlacement
             : x.worktreeId === p.worktreeId && x.placement === p.placement),
       );
 
@@ -284,15 +303,16 @@ export function threadStarterHost(
       ctx.runtime(p.projectId, null);
 
       const made = p.newWorktree
-        ? await makeWorktree(p.projectId, p.newWorktree)
+        ? await makeWorktree(p.projectId, p.newWorktree, place.placement)
         : null;
 
       // Made just for this thread and still empty, so it goes again when the thread can't start.
       const unmake = async () => {
         if (!made) return;
+        const m = machineFor(p.projectId, place.placement);
         store.removeWorktree(p.projectId, made.id);
         await wt
-          .removeWorktrees(made.repos, {deleteBranch: true, force: true})
+          .removeWorktrees(made.repos, {deleteBranch: true, force: true}, m.g)
           .catch(() => {});
       };
 
@@ -499,7 +519,7 @@ export function threadStarterHost(
         : `Sent it to "${t.title}" (id ${threadId}). It sees the message came from this thread, but works on its own and doesn't report back.`;
     },
 
-    check(threadId) {
+    async check(threadId) {
       if (threadId) {
         const t = store.thread(threadId);
         if (!t || t.startedBy !== parentId)
@@ -513,7 +533,9 @@ export function threadStarterHost(
       const started = children();
       if (!started.length) return "This thread hasn't started any threads.";
 
-      return started.map(t => describe(t.id, false)).join('\n');
+      return (await Promise.all(started.map(t => describe(t.id, false)))).join(
+        '\n',
+      );
     },
   };
 }

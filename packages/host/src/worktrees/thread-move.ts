@@ -2,34 +2,35 @@ import {randomUUID} from 'node:crypto';
 import {basename} from 'node:path';
 
 import type {WorktreeHost} from '@n8n-loop/core';
+import type {Mount} from '@n8n-loop/sandbox';
 
 import type {AppContext} from '../app-context';
-import {gitRoots} from '../git/branch-sync';
-import {localRepos} from '../git/git';
+import {type Git} from '../git/git';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
-import {requireRoots} from './place-machine';
+import {type PlaceMachine, requireRoots} from './place-machine';
 import {nameOf, placementOf, worktreePlaces} from './worktree-service';
 import * as wt from './worktrees';
 
 /** A place's git checkouts, each with the repository it is a copy of. */
 async function placeCheckouts(
-  p: StoredProject,
+  m: PlaceMachine,
   w: StoredWorktree | undefined,
 ): Promise<{repoRoot: string; path: string}[]> {
   if (w) return w.repos.map(r => ({repoRoot: r.repoRoot, path: r.path}));
 
-  return (await gitRoots(p)).map(r => ({repoRoot: r, path: r}));
+  return (await m.roots()).map(r => ({repoRoot: r, path: r}));
 }
 
 /** Uncommitted files in a place, prefixed with their repository's name when there are several. */
 async function placeChanges(
+  g: Git,
   checkouts: {repoRoot: string; path: string}[],
 ): Promise<string[]> {
   const out: string[] = [];
 
   for (const c of checkouts) {
-    const lines = await localRepos.changedFiles(c.path).catch(() => []);
+    const lines = await g.changedFiles(c.path).catch(() => []);
 
     for (const l of lines) {
       const file = l.slice(3).replace(/^.* -> /, '');
@@ -40,8 +41,19 @@ async function placeChanges(
   return out;
 }
 
-const localWorktrees = (p: StoredProject) =>
-  (p.worktrees ?? []).filter(w => placementOf(w) === 'local');
+const worktreesFor = (p: StoredProject, placement: 'local' | 'cloud') =>
+  (p.worktrees ?? []).filter(w => placementOf(w) === placement);
+
+function mountsFor(
+  ctx: AppContext,
+  p: StoredProject,
+  placement: 'local' | 'cloud',
+  w: StoredWorktree | undefined,
+): readonly Mount[] {
+  if (placement === 'local') return sandboxMounts(p.sources, w);
+
+  return ctx.cloud.place(p.id, w?.id ?? null).mounts;
+}
 
 /**
  * What the agent's worktree tool reaches for one thread: it plans a move for the card, and once the user approves,
@@ -59,38 +71,47 @@ export function threadWorktreeHost(
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
-    if (t.placement === 'cloud')
-      throw new Error(
-        "Moving a cloud thread into a worktree isn't supported yet. The user can start a thread in one from the workspace bar.",
-      );
+    const placement = t.placement;
     const p = project(t.projectId);
     const w = t.worktreeId ? worktree(p, t.worktreeId) : undefined;
+    const mainLabel =
+      placement === 'cloud' ? 'your cloud checkout' : 'your main checkout';
 
-    return {t, p, w, label: w ? nameOf(w) : 'your main checkout'};
+    return {
+      t,
+      p,
+      w,
+      placement,
+      mainLabel,
+      label: w ? nameOf(w) : mainLabel,
+    };
   }
 
   return {
     async show() {
-      const {p, w, label} = here();
-      const checkouts = await placeCheckouts(p, w);
+      const {p, w, placement, label} = here();
+      const m = machineFor(p.id, placement);
+      const checkouts = await placeCheckouts(m, w);
       const branch = checkouts[0]
-        ? await localRepos.currentBranch(checkouts[0].path)
+        ? await m.g.currentBranch(checkouts[0].path)
         : null;
 
-      const others = localWorktrees(p).filter(x => x.id !== w?.id);
-      const changes = await placeChanges(checkouts);
+      const others = worktreesFor(p, placement).filter(x => x.id !== w?.id);
+      const changes = await placeChanges(m.g, checkouts);
+      const mounts = mountsFor(ctx, p, placement, w);
 
       return [
-        `This thread works in ${label}${branch ? `, on ${branch}` : ''}: ${sandboxMounts(
-          p.sources,
-          w,
-        )
-          .map(m => m.path)
+        `This thread works in ${label}${branch ? `, on ${branch}` : ''}: ${mounts
+          .map(x => x.path)
           .join(', ')}.`,
         `${changes.length} uncommitted file${changes.length === 1 ? '' : 's'} there.`,
         others.length || w
           ? `Other places: ${[
-              ...(w ? ['main (the main checkout)'] : []),
+              ...(w
+                ? [
+                    `main (${placement === 'cloud' ? 'the cloud checkout' : 'the main checkout'})`,
+                  ]
+                : []),
               ...others.map(o => `${nameOf(o)} (${o.repos[0]?.branch})`),
             ].join(', ')}.`
           : 'The project has no other worktrees.',
@@ -98,15 +119,16 @@ export function threadWorktreeHost(
     },
 
     async plan(input) {
-      const {p, w, label} = here();
-      const checkouts = await placeCheckouts(p, w);
+      const {p, w, placement, mainLabel, label} = here();
+      const m = machineFor(p.id, placement);
+      const checkouts = await placeCheckouts(m, w);
       if (checkouts.length === 0)
         throw new Error("None of this project's folders is a git repository.");
       const first = checkouts[0]!.path;
-      const changes = await placeChanges(checkouts);
+      const changes = await placeChanges(m.g, checkouts);
 
       if (input.action === 'create') {
-        const g = localRepos;
+        const g = m.g;
         const branch =
           input.branch?.trim() || `rokura/${randomUUID().slice(0, 8)}`;
 
@@ -148,10 +170,11 @@ export function threadWorktreeHost(
       }
 
       const q = input.to.trim().toLowerCase();
-      const toMain = ['main', 'local', 'main checkout'].includes(q);
+      const toMain = ['main', 'local', 'cloud', 'main checkout'].includes(q);
+      const candidates = worktreesFor(p, placement);
       const target = toMain
         ? undefined
-        : localWorktrees(p).find(
+        : candidates.find(
             x =>
               x.id === input.to ||
               x.name?.toLowerCase() === q ||
@@ -159,7 +182,7 @@ export function threadWorktreeHost(
           );
 
       if (!toMain && !target) {
-        const names = localWorktrees(p).map(nameOf);
+        const names = candidates.map(nameOf);
         throw new Error(
           `No worktree matches "${input.to}". ${names.length ? `There are: ${names.join(', ')}, and main.` : 'The project has none; use create.'}`,
         );
@@ -167,10 +190,10 @@ export function threadWorktreeHost(
 
       if ((target?.id ?? null) === (w?.id ?? null))
         throw new Error(`This thread already works in ${label}.`);
+      const roots = await m.roots();
       const branch = target
         ? (target.repos[0]?.branch ?? '')
-        : ((await localRepos.currentBranch((await gitRoots(p))[0] ?? first)) ??
-          'detached HEAD');
+        : ((await m.g.currentBranch(roots[0] ?? first)) ?? 'detached HEAD');
 
       return {
         action: 'switch',
@@ -178,7 +201,7 @@ export function threadWorktreeHost(
         base: null,
         worktreeId: target?.id ?? null,
         from: label,
-        to: target ? nameOf(target) : 'your main checkout',
+        to: target ? nameOf(target) : mainLabel,
         changes,
       };
     },
@@ -186,9 +209,9 @@ export function threadWorktreeHost(
     apply(proposal) {
       const {t} = here();
 
-      return exclusive(t.projectId, 'local', async () => {
-        const {p: proj, w: fromW, label} = here();
-        const m = machineFor(proj.id, 'local');
+      return exclusive(t.projectId, t.placement, async () => {
+        const {p: proj, w: fromW, placement, mainLabel, label} = here();
+        const m = machineFor(proj.id, placement);
         let target: StoredWorktree | undefined;
 
         if (proposal.action === 'create') {
@@ -211,18 +234,24 @@ export function threadWorktreeHost(
                 m.copy,
               );
 
-          store.addWorktree(proj.id, {id, createdAt: Date.now(), repos});
+          store.addWorktree(proj.id, {
+            id,
+            createdAt: Date.now(),
+            repos,
+            ...(placement === 'cloud' && {placement: 'cloud' as const}),
+          });
+
           target = worktree(project(proj.id), id);
         } else if (proposal.worktreeId) {
           target = worktree(proj, proposal.worktreeId);
         }
 
-        const where = target ? nameOf(target) : 'your main checkout';
+        const where = target ? nameOf(target) : mainLabel;
         const notes: string[] = [];
 
         if (proposal.carry) {
-          const from = await placeCheckouts(proj, fromW);
-          const to = await placeCheckouts(proj, target);
+          const from = await placeCheckouts(m, fromW);
+          const to = await placeCheckouts(m, target);
 
           for (const c of from) {
             const dest = to.find(d => d.repoRoot === c.repoRoot);
@@ -251,7 +280,7 @@ export function threadWorktreeHost(
           );
         }
 
-        const mounts = sandboxMounts(proj.sources, target);
+        const mounts = mountsFor(ctx, proj, placement, target);
         store.setThreadsWorktree([threadId], target?.id ?? null);
 
         try {

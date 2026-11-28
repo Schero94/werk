@@ -72,7 +72,7 @@ async function askingThread(expireMs: number) {
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
   const {ThreadRegistry} = await import('../src/threads/thread-registry.ts');
   const {askUserTools} = await import('@n8n-loop/core');
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const project =
     store.projects[0] ??
     store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
@@ -104,7 +104,7 @@ async function askingThread(expireMs: number) {
 
   const runs = {events: () => events, bots: () => []};
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(env),
+    settings: await SettingsStore.open(env),
     store,
     runtime: () =>
       ({
@@ -128,7 +128,7 @@ async function askingThread(expireMs: number) {
 
   return {
     registry,
-    session: registry.session(thread.id),
+    session: await registry.session(thread.id),
     thread,
     events,
     request,
@@ -300,7 +300,7 @@ test("a bot's card tells the user with a notification that opens its chat, unles
   assert.deepEqual(looking.sent, []);
 });
 
-test("a routine's run that ends while the user is away says so once, naming what it skipped", () => {
+test("a routine's run that ends while the user is away says so once, naming what it skipped", async () => {
   const routine = [
     started({kind: 'routine', routineId: 'r'}),
     card,
@@ -313,15 +313,15 @@ test("a routine's run that ends while the user is away says so once, naming what
   ];
 
   const away = notices(false, routine);
-  away.notices.onTurnFinished('t-mail');
+  await away.notices.onTurnFinished('t-mail');
   assert.equal(away.sent.length, 1);
   assert.equal(away.sent[0]?.title, 'Mail finished, but skipped something');
   assert.match(away.sent[0]?.body ?? '', /Nobody answered: run `git push`/);
 
   // A turn the user started, or one they watched, sends nothing.
   const typed = notices(false, [started()]);
-  typed.notices.onTurnFinished('t-mail');
+  await typed.notices.onTurnFinished('t-mail');
   const watched = notices(true, routine);
-  watched.notices.onTurnFinished('t-mail');
+  await watched.notices.onTurnFinished('t-mail');
   assert.deepEqual([...typed.sent, ...watched.sent], []);
 });

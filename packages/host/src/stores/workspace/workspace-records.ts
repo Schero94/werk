@@ -27,18 +27,29 @@ export class WorkspaceRecords {
   /** Called after `refresh` took in another copy's save, to check what's open still exists. */
   onReload: () => void = () => {};
 
-  constructor(
+  private constructor(
     readonly backend: DataBackend,
     /** This host, which owns the threads it makes. */
     readonly hostId: string,
+    store: DataStore,
   ) {
-    this.store = new DataStore(backend, WORKSPACE_COLLECTIONS);
+    this.store = store;
     this.data = this.view();
   }
 
+  static async open(
+    backend: DataBackend,
+    /** This host, which owns the threads it makes. */
+    hostId: string,
+  ): Promise<WorkspaceRecords> {
+    const store = await DataStore.open(backend, WORKSPACE_COLLECTIONS);
+
+    return new WorkspaceRecords(backend, hostId, store);
+  }
+
   /** The workspace kept in workspace.json in the data folder. */
-  static inFolder(dataDir: string): WorkspaceRecords {
-    return new WorkspaceRecords(new WorkspaceFile(dataDir), hostId(dataDir));
+  static async inFolder(dataDir: string): Promise<WorkspaceRecords> {
+    return WorkspaceRecords.open(new WorkspaceFile(dataDir), hostId(dataDir));
   }
 
   /** Whether there was anything saved to start from. */
@@ -55,13 +66,32 @@ export class WorkspaceRecords {
   refresh(): void {
     if (!(this.backend instanceof WorkspaceFile)) return;
     if (!this.backend.changedOnDisk()) return;
-    this.store.reload('projects');
-    this.store.reload('threads');
-    this.onReload();
+    void this.refreshAsync();
+  }
+
+  async refreshAsync(): Promise<void> {
+    if (this.backend instanceof WorkspaceFile) {
+      await this.store.flush();
+      // Always re-read projects and threads from the file: an earlier write() may have merged disk changes into
+      // backend.stored already (updating backend.version) without updating store's in-memory collections.
+      this.backend.changedOnDisk();
+      await this.store.reload('projects');
+      await this.store.reload('threads');
+      this.onReload();
+
+      return;
+    }
+
+    const changes = await this.store.ensureFresh(['projects', 'threads']);
+    if (changes.length > 0) this.onReload();
   }
 
   save(): void {
     this.store.commit();
+  }
+
+  async flush(): Promise<void> {
+    await this.store.flush();
   }
 
   private get selection(): SelectionRecord {

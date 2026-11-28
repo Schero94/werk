@@ -28,7 +28,7 @@ function clone(remote: string): string {
 }
 
 /** A host on its own data folder (so its own host id) whose workspace is the shared account records. */
-function computer(rows: MemoryBackend): Host {
+async function computer(rows: MemoryBackend): Promise<Host> {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-host-')));
   mkdirSync(dataDir, {recursive: true});
 
@@ -45,7 +45,7 @@ function computer(rows: MemoryBackend): Host {
 // A project is its repository: a second computer adding its own checkout joins the project, it doesn't make another.
 test('a checkout of a repository the account already has joins its project on this host', async () => {
   const rows = new MemoryBackend();
-  const laptop = computer(rows);
+  const laptop = await computer(rows);
   const mine = clone('git@github.com:acme/api.git');
   const onLaptop = connectInMemory(
     laptop.dispatcher(() => ({}) as never),
@@ -62,7 +62,7 @@ test('a checkout of a repository the account already has joins its project on th
   onLaptop.close();
   await laptop.dispose(1000);
 
-  const desktop = computer(rows);
+  const desktop = await computer(rows);
   const theirs = desktop.context.store.projects;
   assert.equal(theirs.length, 1);
   const folder = theirs[0]!.sources[0]!;
@@ -89,13 +89,13 @@ test('a checkout of a repository the account already has joins its project on th
   assert.equal(bound.kind === 'folder' && bound.path, other);
 
   // Each computer keeps its own folder for the project, and its own selection.
-  const bindings = rows.load(BINDINGS) as HostBinding[];
+  const bindings = (await rows.load(BINDINGS)) as HostBinding[];
   assert.deepEqual(
     bindings.map(b => Object.values(b.sources)[0]).sort(),
     [mine, other].sort(),
   );
 
-  assert.equal(rows.load('selection').length, 2);
+  assert.equal((await rows.load('selection')).length, 2);
 
   // A folder of another repository still makes its own project.
   const unrelated = clone('git@github.com:acme/web.git');
@@ -113,7 +113,7 @@ test('a checkout of a repository the account already has joins its project on th
 // One store, one writer per thread: the host that made a thread runs it, and another computer can't write its turns.
 test('only the host that owns a thread writes its conversation', async () => {
   const rows = new MemoryBackend();
-  const laptop = computer(rows);
+  const laptop = await computer(rows);
   const project = laptop.context.store.createProject({
     name: 'notes',
     sources: [
@@ -127,25 +127,29 @@ test('only the host that owns a thread writes its conversation', async () => {
   const thread = laptop.context.store.createThread(project.id, 'Plan', 'm');
   assert.equal(thread.owner?.hostId, laptop.context.store.file.hostId);
   const entry = {kind: 'step', events: []} as never;
-  laptop.context.store.appendJournal(thread.id, entry);
+  await laptop.context.store.appendJournal(thread.id, entry);
   await laptop.dispose(1000);
 
-  const desktop = computer(rows);
+  const desktop = await computer(rows);
   const store = desktop.context.store;
   assert.ok(store.thread(thread.id), 'the desktop sees the thread');
-  assert.throws(() => store.appendJournal(thread.id, entry), NotThreadOwner);
-  assert.throws(
+  await assert.rejects(
+    () => store.appendJournal(thread.id, entry),
+    NotThreadOwner,
+  );
+
+  await assert.rejects(
     () => store.saveThread(thread.id, {history: [], events: []}),
     NotThreadOwner,
   );
 
   // Its own forks are its own.
-  const fork = store.forkThread(thread.id, 0, () => ({
+  const fork = await store.forkThread(thread.id, 0, () => ({
     history: [],
     events: [],
   }));
 
   assert.equal(fork.owner?.hostId, store.file.hostId);
-  store.appendJournal(fork.id, entry);
+  await store.appendJournal(fork.id, entry);
   await desktop.dispose(1000);
 });

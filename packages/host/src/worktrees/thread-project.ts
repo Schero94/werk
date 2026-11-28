@@ -106,8 +106,25 @@ export function threadProjectHost(
     ]);
   }
 
-  const folders = (projectId: string) =>
-    sandboxMounts(store.project(projectId)?.sources ?? []).map(m => m.path);
+  const folders = (
+    projectId: string,
+    placement: 'local' | 'cloud' = 'local',
+  ) => {
+    const p = store.project(projectId);
+    if (!p) return [];
+
+    if (placement === 'cloud') {
+      if (
+        !p.cloud &&
+        !(ctx.env.cloudOnly && p.sources.some(s => s.kind === 'repo'))
+      )
+        return [];
+
+      return p.sources.map(s => s.name);
+    }
+
+    return sandboxMounts(p.sources).map(m => m.path);
+  };
 
   const sourceList = (projectId: string) => {
     const sources = store.project(projectId)?.sources ?? [];
@@ -124,9 +141,29 @@ export function threadProjectHost(
       sources: Parameters<typeof sandboxMounts>[0];
     },
     beforeWorktreeId: string | null,
+    placement: 'local' | 'cloud' = 'local',
   ): string {
-    const mounts = sandboxMounts(target.sources);
     store.setThreadProject(threadId, target.id);
+
+    if (placement === 'cloud') {
+      // Each project has its own cloud machine, so rebuild the session on the new project's box for the next turn.
+      ctx.threads.invalidate(threadId);
+
+      if (store.activeThreadId === threadId) ctx.activate(target.id, threadId);
+      else {
+        ctx.broadcastWorkspace();
+        ctx.broadcastSession();
+      }
+
+      const repos = folders(target.id, 'cloud');
+
+      return [
+        `This thread is now in the ${target.name} project (${repos.join(', ')}).`,
+        `${target.name}'s cloud machine, rules, memory and skills apply from the user's next message.`,
+      ].join('\n');
+    }
+
+    const mounts = sandboxMounts(target.sources);
 
     try {
       ctx.threads.retarget(threadId, mounts, {unrelated: true});
@@ -154,13 +191,17 @@ export function threadProjectHost(
 
   return {
     show() {
-      const {p} = here();
+      const {t, p} = here();
       const others = store.projects.filter(x => x.id !== p.id);
+      const describe = (id: string) =>
+        t.placement === 'cloud'
+          ? folders(id, 'cloud').join(', ') || sourceList(id)
+          : sourceList(id);
 
       return [
-        `This thread is in the ${p.name} project: ${sourceList(p.id)}.`,
+        `This thread is in the ${p.name} project: ${describe(p.id)}.`,
         others.length
-          ? `The user's other projects:\n${others.map(o => `- ${o.name}: ${sourceList(o.id)}`).join('\n')}`
+          ? `The user's other projects:\n${others.map(o => `- ${o.name}: ${describe(o.id)}`).join('\n')}`
           : 'The user has no other projects.',
       ].join('\n');
     },
@@ -169,10 +210,6 @@ export function threadProjectHost(
       const {t, p} = here();
 
       if (input.action === 'move') {
-        if (t.placement === 'cloud')
-          throw new Error(
-            "Moving a cloud thread to another project isn't supported. The user can start a thread there instead.",
-          );
         const q = input.to.trim().toLowerCase();
         const target =
           store.projects.find(x => x.id === input.to) ??
@@ -185,11 +222,13 @@ export function threadProjectHost(
 
         if (target.id === p.id)
           throw new Error(`This thread is already in ${p.name}.`);
-        const dirs = folders(target.id);
+        const dirs = folders(target.id, t.placement);
 
         if (dirs.length === 0)
           throw new Error(
-            `${target.name} has no folders on this computer to work in.`,
+            t.placement === 'cloud'
+              ? `${target.name} has no cloud repositories set up.`
+              : `${target.name} has no folders on this computer to work in.`,
           );
 
         return {
@@ -390,7 +429,7 @@ export function threadProjectHost(
 
       if (!target) throw new Error(`The ${proposal.to} project is gone.`);
 
-      return moveThreadTo(from, target, t.worktreeId);
+      return moveThreadTo(from, target, t.worktreeId, t.placement);
     },
 
     placeOf(raw): OtherPlace | undefined {

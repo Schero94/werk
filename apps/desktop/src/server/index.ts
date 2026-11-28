@@ -128,7 +128,7 @@ async function start(config: ServerStart): Promise<void> {
     );
   }
 
-  const built = createHost({
+  const built = await createHost({
     storage: opened.storage,
     env: {
       dataDir: config.dataDir,

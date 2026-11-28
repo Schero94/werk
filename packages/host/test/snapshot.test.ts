@@ -1,88 +1,312 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {test} from 'node:test';
+import {describe, it} from 'node:test';
 
-import {restoreSnapshot, snapshotThread} from '../src/index.ts';
+import {memoryStorage} from '../src/data/memory-storage.ts';
+import {
+  exportStorageSnapshot,
+  importStorageSnapshot,
+} from '../src/data/snapshot.ts';
+import type {SecretCipher} from '../src/env.ts';
 
-const git = (dir: string, ...args: string[]) =>
-  execFileSync('git', ['-C', dir, ...args], {encoding: 'utf8'}).trim();
-
-function repo(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-snap-'));
-  git(dir, 'init', '--quiet', '-b', 'main');
-  git(dir, 'config', 'user.email', 't@t');
-  git(dir, 'config', 'user.name', 't');
-  writeFileSync(join(dir, 'a.txt'), 'one\n');
-  writeFileSync(join(dir, '.gitignore'), 'build/\n');
-  git(dir, 'add', '.');
-  git(dir, 'commit', '--quiet', '-m', 'init');
-
-  return dir;
+function prefixCipher(prefix: string): SecretCipher {
+  return {
+    encrypt(plain: string) {
+      return `${prefix}:${plain}`;
+    },
+    decrypt(cipher: string) {
+      return cipher.startsWith(`${prefix}:`)
+        ? cipher.slice(prefix.length + 1)
+        : undefined;
+    },
+  };
 }
 
-test('a snapshot keeps uncommitted work without touching the branch, index or files', async () => {
-  const dir = repo();
-  const head = git(dir, 'rev-parse', 'HEAD');
-  writeFileSync(join(dir, 'a.txt'), 'two\n');
-  writeFileSync(join(dir, 'new.txt'), 'untracked\n');
-  writeFileSync(join(dir, '.env'), 'SECRET=1\n');
-  execFileSync('mkdir', ['-p', join(dir, 'build')]);
-  writeFileSync(join(dir, 'build', 'out.js'), 'ignored\n');
-  const status = git(dir, 'status', '--porcelain');
+describe('storage snapshot export/import', () => {
+  it('round-trips records, documents, logs, and threads while re-encrypting auth.json and excluding selection', async () => {
+    const local = memoryStorage();
+    const localCipher = prefixCipher('local');
+    const cloudCipher = prefixCipher('cloud');
 
-  const result = await snapshotThread({dir, threadId: 't1'});
+    const project = {
+      id: 'proj-1',
+      name: 'Alpha',
+      dirs: ['/tmp/alpha'],
+      createdAt: 100,
+    };
 
-  assert.equal(result.status, 'saved');
-  assert.equal(git(dir, 'rev-parse', 'HEAD'), head);
-  assert.equal(git(dir, 'status', '--porcelain'), status);
-  assert.equal(git(dir, 'show', 'refs/rokura/t1:a.txt'), 'two');
-  assert.equal(git(dir, 'show', 'refs/rokura/t1:new.txt'), 'untracked');
-  assert.throws(() => git(dir, 'show', 'refs/rokura/t1:.env'));
-  assert.throws(() => git(dir, 'show', 'refs/rokura/t1:build/out.js'));
-  assert.equal(git(dir, 'rev-parse', 'refs/rokura/t1^1'), head);
+    const thread = {
+      id: 'thread-1',
+      projectId: 'proj-1',
+      title: 'Hello',
+      createdAt: 101,
+      updatedAt: 102,
+      worktreeId: null,
+      placement: 'local',
+    };
 
-  assert.equal(
-    (await snapshotThread({dir, threadId: 't1'})).status,
-    'unchanged',
-  );
-});
+    await local.workspace.write({
+      projects: {put: [project], delete: []},
+      threads: {put: [thread], delete: []},
+      selection: {
+        put: [
+          {id: 'active', activeThreadId: 'thread-1', activeProjectId: 'proj-1'},
+        ],
+        delete: [],
+      },
+    });
 
-test('restoring puts the snapshot back as uncommitted changes on its base', async () => {
-  const dir = repo();
-  writeFileSync(join(dir, 'a.txt'), 'changed\n');
-  writeFileSync(join(dir, 'b.txt'), 'added\n');
-  await snapshotThread({dir, threadId: 't2'});
+    await local.documents.write(
+      'auth.json',
+      JSON.stringify({
+        credentials: {anthropic: localCipher.encrypt('sk-secret-123')},
+        daytona: {gitToken: localCipher.encrypt('ghp-token-456')},
+      }),
+    );
 
-  const target = join(mkdtempSync(join(tmpdir(), 'rokura-restore-')), 'wt');
-  const {base} = await restoreSnapshot(dir, 't2', target);
+    await local.documents.write(
+      'settings.json',
+      JSON.stringify({defaultPlacement: 'cloud', machineSize: 'large'}),
+    );
 
-  assert.equal(git(target, 'rev-parse', 'HEAD'), base);
-  assert.equal(readFileSync(join(target, 'a.txt'), 'utf8'), 'changed\n');
-  assert.equal(readFileSync(join(target, 'b.txt'), 'utf8'), 'added\n');
-  assert.match(git(target, 'status', '--porcelain'), /M a\.txt/);
-  git(dir, 'worktree', 'remove', '--force', target);
-  assert.ok(!existsSync(target));
-});
+    await local.logs.append('usage/2026-11.jsonl', [{cost: 1}]);
+    await local.threadLog.write('thread-1', {events: [], history: []});
 
-test('snapshots are skipped outside a repository and over the size cap', async () => {
-  const plain = mkdtempSync(join(tmpdir(), 'rokura-plain-'));
-  assert.equal(
-    (await snapshotThread({dir: plain, threadId: 't'})).status,
-    'skipped',
-  );
+    const snapshot = await exportStorageSnapshot(local, localCipher);
+    assert.equal(snapshot.version, 1);
+    assert.ok(
+      !snapshot.collections.selection,
+      'selection must not be exported',
+    );
 
-  const dir = repo();
-  writeFileSync(join(dir, 'big.bin'), Buffer.alloc(2048));
-  const result = await snapshotThread({dir, threadId: 't3', maxBytes: 1024});
-  assert.equal(result.status, 'skipped');
-  rmSync(plain, {recursive: true, force: true});
+    // Verify auth.json in snapshot is decrypted (plain) so another host can re-encrypt with its own cipher.
+    assert.match(snapshot.documents['auth.json']!, /sk-secret-123/);
+    assert.ok(!snapshot.documents['auth.json']!.includes('local:'));
+
+    // Import into a cloud account that already has another project & thread (merge mode).
+    const cloud = memoryStorage();
+    await cloud.workspace.write({
+      projects: {
+        put: [{id: 'proj-existing', name: 'Existing', dirs: [], createdAt: 50}],
+        delete: [],
+      },
+    });
+
+    await importStorageSnapshot(cloud, snapshot, 'merge', cloudCipher);
+
+    const cloudProjects = await cloud.workspace.load('projects');
+    assert.equal(cloudProjects.length, 2);
+
+    const cloudAuth = JSON.parse((await cloud.documents.read('auth.json'))!);
+    assert.equal(cloudAuth.credentials.anthropic, 'cloud:sk-secret-123');
+    assert.equal(cloudAuth.daytona.gitToken, 'cloud:ghp-token-456');
+
+    assert.deepEqual(await cloud.threadLog.read('thread-1'), {
+      events: [],
+      history: [],
+    });
+
+    assert.deepEqual(await cloud.logs.read('usage/2026-11.jsonl'), [{cost: 1}]);
+
+    // Copy back down in replace mode (sign-out): replaces local data cleanly.
+    const downloaded = await exportStorageSnapshot(cloud, cloudCipher);
+    const signedOutLocal = memoryStorage();
+    await signedOutLocal.workspace.write({
+      projects: {
+        put: [{id: 'stale', name: 'Stale', dirs: [], createdAt: 1}],
+        delete: [],
+      },
+    });
+
+    await importStorageSnapshot(
+      signedOutLocal,
+      downloaded,
+      'replace',
+      localCipher,
+    );
+
+    const finalProjects = await signedOutLocal.workspace.load('projects');
+    assert.deepEqual(finalProjects.map(r => (r as {id: string}).id).sort(), [
+      'proj-1',
+      'proj-existing',
+    ]);
+
+    const finalAuth = JSON.parse(
+      (await signedOutLocal.documents.read('auth.json'))!,
+    );
+
+    assert.equal(finalAuth.credentials.anthropic, 'local:sk-secret-123');
+  });
+
+  it('merges newer local edits on re-sign-in and round-trips dataDir blobs', async () => {
+    const localDir = await mkdtemp(join(tmpdir(), 'loop-snap-local-'));
+    const cloudDir = await mkdtemp(join(tmpdir(), 'loop-snap-cloud-'));
+    const backDir = await mkdtemp(join(tmpdir(), 'loop-snap-back-'));
+
+    try {
+      // Seed a thread attachment and custom theme on local disk.
+      await mkdir(join(localDir, 'threads', 'thread-1', 'attachments'), {
+        recursive: true,
+      });
+
+      await mkdir(join(localDir, 'themes'), {recursive: true});
+      await writeFile(
+        join(localDir, 'threads', 'thread-1', 'attachments', 'note.txt'),
+        'hello from local',
+      );
+
+      await writeFile(join(localDir, 'themes', 'warm.json'), '{"bg":"#fff"}');
+
+      const local = memoryStorage();
+      const cloud = memoryStorage();
+
+      // Cloud has an older version of thread-1 (1 event, updatedAt 100) and a newer version of thread-2 (updatedAt 300).
+      await cloud.workspace.write({
+        threads: {
+          put: [
+            {
+              id: 'thread-1',
+              projectId: 'p1',
+              title: 'Old title',
+              createdAt: 10,
+              updatedAt: 100,
+              worktreeId: null,
+              placement: 'cloud',
+            },
+            {
+              id: 'thread-2',
+              projectId: 'p1',
+              title: 'Cloud newer',
+              createdAt: 10,
+              updatedAt: 300,
+              worktreeId: null,
+              placement: 'cloud',
+            },
+          ],
+          delete: [],
+        },
+      });
+
+      await cloud.threadLog.write('thread-1', {
+        events: [{type: 'text', text: 'turn 1'} as never],
+        history: [],
+      });
+
+      await cloud.threadLog.write('thread-2', {
+        events: [
+          {type: 'text', text: 'a'} as never,
+          {type: 'text', text: 'b'} as never,
+        ],
+        history: [],
+      });
+
+      // User signed out, edited thread-1 locally (2 events, updatedAt 200), left thread-2 older (updatedAt 150).
+      await local.workspace.write({
+        threads: {
+          put: [
+            {
+              id: 'thread-1',
+              projectId: 'p1',
+              title: 'Updated locally',
+              createdAt: 10,
+              updatedAt: 200,
+              worktreeId: null,
+              placement: 'local',
+            },
+            {
+              id: 'thread-2',
+              projectId: 'p1',
+              title: 'Stale local',
+              createdAt: 10,
+              updatedAt: 150,
+              worktreeId: null,
+              placement: 'local',
+            },
+          ],
+          delete: [],
+        },
+      });
+
+      await local.threadLog.write('thread-1', {
+        events: [
+          {type: 'text', text: 'turn 1'} as never,
+          {type: 'text', text: 'turn 2 local'} as never,
+        ],
+        history: [],
+      });
+
+      await local.threadLog.write('thread-2', {
+        events: [{type: 'text', text: 'a'} as never],
+        history: [],
+      });
+
+      const uploaded = await exportStorageSnapshot(local, undefined, localDir);
+      assert.ok(uploaded.blobs?.['threads/thread-1/attachments/note.txt']);
+      assert.ok(uploaded.blobs?.['themes/warm.json']);
+
+      const counts = await importStorageSnapshot(
+        cloud,
+        uploaded,
+        'merge',
+        undefined,
+        cloudDir,
+      );
+
+      assert.equal(counts.blobs, 2);
+
+      // thread-1 updated to newer local title & 2 events; thread-2 kept newer cloud title & 2 events.
+      const mergedThreads = (await cloud.workspace.load('threads')) as {
+        id: string;
+        title: string;
+      }[];
+
+      assert.equal(
+        mergedThreads.find(t => t.id === 'thread-1')?.title,
+        'Updated locally',
+      );
+
+      assert.equal(
+        mergedThreads.find(t => t.id === 'thread-2')?.title,
+        'Cloud newer',
+      );
+
+      assert.equal((await cloud.threadLog.read('thread-1')).events.length, 2);
+      assert.equal((await cloud.threadLog.read('thread-2')).events.length, 2);
+
+      // Sign back out: export from cloud + cloudDir and replace into backDir.
+      const downloaded = await exportStorageSnapshot(
+        cloud,
+        undefined,
+        cloudDir,
+      );
+
+      const back = memoryStorage();
+      await importStorageSnapshot(
+        back,
+        downloaded,
+        'replace',
+        undefined,
+        backDir,
+      );
+
+      assert.equal(
+        await readFile(
+          join(backDir, 'threads', 'thread-1', 'attachments', 'note.txt'),
+          'utf8',
+        ),
+        'hello from local',
+      );
+
+      assert.equal(
+        await readFile(join(backDir, 'themes', 'warm.json'), 'utf8'),
+        '{"bg":"#fff"}',
+      );
+    } finally {
+      await rm(localDir, {recursive: true, force: true});
+      await rm(cloudDir, {recursive: true, force: true});
+      await rm(backDir, {recursive: true, force: true});
+    }
+  });
 });

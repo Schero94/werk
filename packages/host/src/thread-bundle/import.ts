@@ -106,11 +106,11 @@ export interface ImportDeps {
  * one. Placeholders become this project's folders, a turn that was running comes in interrupted, and their turns'
  * usage is kept out of ours (`inheritedTurns`).
  */
-export function importThreadBundle(
+export async function importThreadBundle(
   deps: ImportDeps,
   bundle: ReadBundle,
   projectId: string,
-): ThreadMeta {
+): Promise<ThreadMeta> {
   const {store, settings} = deps;
   const {manifest, runtime, files} = bundle;
   if (!store.project(projectId)) throw new Error('Project not found.');

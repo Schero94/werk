@@ -25,7 +25,7 @@ export interface ThreadStarterHost {
   /** Starts the thread the user approved, without opening it, making its worktree first when it asks for a new one. */
   start(proposal: Proposal): string | Promise<string>;
   /** How a thread this one started is doing, or all of them when `threadId` is absent, as text for the agent. */
-  check(threadId?: string): string;
+  check(threadId?: string): string | Promise<string>;
   /** The user's recent threads, in one project when named, as text for the agent. */
   list?(project?: string): string;
   /** The message a call would send to an existing thread; throws, saying why, when it can't. */
@@ -243,7 +243,8 @@ export function threadAppTool(
           );
         }
 
-        if (!approved) return ok(host.check(input.thread), 'Checked threads');
+        if (!approved)
+          return ok(await host.check(input.thread), 'Checked threads');
 
         return ok(
           await host.start(approved.proposal),

@@ -2,7 +2,12 @@ import {readdir, readFile, realpath} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import type {SkillInfo, SkillScope, SkillsView} from '@n8n-loop/protocol';
+import type {
+  Sandbox,
+  SkillInfo,
+  SkillScope,
+  SkillsView,
+} from '@n8n-loop/protocol';
 
 /** The folder, inside a project folder or the home folder, holding one folder per skill. */
 const SKILL_FOLDER = path.join('.agents', 'skills');
@@ -12,6 +17,8 @@ export interface SkillRoot {
   scope: SkillScope;
   /** `dir` as the user would recognize it. */
   label: string;
+  /** When set, the root lives inside this sandbox rather than on the host filesystem. */
+  sandbox?: Pick<Sandbox, 'readDir' | 'readFile'>;
 }
 
 /** What the app's own skills folder is called where the user sees it. */
@@ -28,6 +35,7 @@ export function skillRoots(
   home = os.homedir(),
   appDir?: string,
   learnedDir?: string,
+  sandbox?: Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>,
 ): SkillRoot[] {
   const tilde = (p: string) =>
     p === home || p.startsWith(home + path.sep)
@@ -50,6 +58,21 @@ export function skillRoots(
         ]
       : []),
   ];
+
+  if (sandbox) {
+    const multi = sandbox.mounts.length > 1;
+
+    for (const m of sandbox.mounts) {
+      const dir = path.posix.join(m.path, '.agents', 'skills');
+      const label = multi
+        ? path.posix.join(m.name, '.agents', 'skills')
+        : '.agents/skills';
+
+      roots.push({dir, scope: 'project', label, sandbox});
+    }
+
+    return roots;
+  }
 
   for (const project of projectDirs) {
     const dir = path.join(project, SKILL_FOLDER);
@@ -82,21 +105,32 @@ export async function listSkills(
     let entries: string[];
 
     try {
-      entries = (await readdir(root.dir))
-        .filter(e => !e.startsWith('.'))
-        .sort();
+      entries = root.sandbox
+        ? (await root.sandbox.readDir(root.dir))
+            .map(e => e.name)
+            .filter(e => !e.startsWith('.'))
+            .sort()
+        : (await readdir(root.dir)).filter(e => !e.startsWith('.')).sort();
     } catch {
       continue;
     }
 
     for (const entry of entries) {
-      const file = path.join(root.dir, entry, 'SKILL.md');
+      const file = root.sandbox
+        ? path.posix.join(root.dir, entry, 'SKILL.md')
+        : path.join(root.dir, entry, 'SKILL.md');
+
       let text: string;
       let real: string;
 
       try {
-        text = await readFile(file, 'utf8');
-        real = await realpath(file);
+        if (root.sandbox) {
+          text = await root.sandbox.readFile(file);
+          real = file;
+        } else {
+          text = await readFile(file, 'utf8');
+          real = await realpath(file);
+        }
       } catch {
         continue;
       }

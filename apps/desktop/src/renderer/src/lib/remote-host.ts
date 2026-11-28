@@ -27,21 +27,28 @@ export interface RemoteHostOptions {
   onUnauthorized: () => void;
   /** The host no longer serves this version of the app; it has to be updated (or the page reloaded) first. */
   onOutdated?: (message: string) => void;
+  /** The event stream reconnected after a drop, so callers can resync any active state. */
+  onReconnect?: () => void;
 }
 
 /** Longest wait between attempts to reopen the event stream. */
 const MAX_RETRY_MS = 15_000;
 
+/** If the event stream sends zero bytes for this long (server pings every 25s), assume a half-open socket and reconnect. */
+const SSE_STALL_MS = 60_000;
+
 /**
  * The host API over HTTP to a cloud host: each call is a `POST /api/call`, and pushes arrive on one server-sent event
  * stream that reopens itself when it drops. Missed thread events are fetched by the transcript with
- * `threadEventsSince` once it sees a gap; the workspace comes as changes, and on reconnect only those missed are fetched.
+ * `threadEventsSince` once it sees a gap or on reconnect; the workspace comes as changes, and on reconnect only those
+ * missed are fetched.
  */
 export function remoteHost({
   base,
   token,
   onUnauthorized,
   onOutdated,
+  onReconnect,
 }: RemoteHostOptions): N8nLoopApi {
   const auth = {
     authorization: `Bearer ${token}`,
@@ -75,7 +82,12 @@ export function remoteHost({
       body: JSON.stringify({name, args: encodeWire(sent)}),
     });
 
-    if (res.status === 401) onUnauthorized();
+    if (res.status === 401) {
+      onUnauthorized();
+
+      return new Promise(() => {});
+    }
+
     if (res.status === 426) throw outdated();
     if (!res.ok) throw new Error(`The host answered ${res.status}.`);
     const body = (await res.json()) as {
@@ -92,18 +104,39 @@ export function remoteHost({
   // One stream for every push, opened on load and reopened with backoff.
   const listen = async () => {
     let retry = 500;
-    let first = true;
+    let wasConnected = false;
 
     for (;;) {
+      const ac = new AbortController();
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+
       try {
-        const res = await fetch(`${base}/api/events`, {headers: auth});
+        const res = await fetch(`${base}/api/events`, {
+          headers: auth,
+          signal: ac.signal,
+        });
+
         if (res.status === 401) return onUnauthorized();
         if (res.status === 426) return void outdated();
         if (!res.ok || !res.body) throw new Error(`events: ${res.status}`);
         retry = 500;
-        if (!first)
-          void workspace.get().then(ws => emit('workspaceChanged', ws));
-        first = false;
+
+        if (wasConnected) {
+          void workspace
+            .get()
+            .then(ws => emit('workspaceChanged', ws))
+            .catch(() => {});
+
+          void call('getSettings', [])
+            .then(s => emit('settingsChanged', s))
+            .catch(() => {});
+
+          emit('mcpChanged', undefined);
+          emit('botsChanged', undefined);
+          onReconnect?.();
+        }
+
+        wasConnected = true;
 
         const reader = res.body
           .pipeThrough(new TextDecoderStream())
@@ -112,7 +145,20 @@ export function remoteHost({
         let buffer = '';
 
         for (;;) {
-          const {value, done} = await reader.read();
+          const read = reader.read();
+          const stall = new Promise<never>((_, reject) => {
+            stallTimer = setTimeout(() => {
+              ac.abort();
+              reject(new Error('SSE stream stalled'));
+            }, SSE_STALL_MS);
+          });
+
+          const {value, done} = await Promise.race([read, stall]).finally(
+            () => {
+              clearTimeout(stallTimer);
+            },
+          );
+
           if (done) break;
           buffer += value;
           let end: number;
@@ -139,12 +185,15 @@ export function remoteHost({
             else if (name === 'workspaceChanged')
               void workspace
                 .received(value as WorkspaceUpdate)
-                .then(ws => emit(name, ws));
+                .then(ws => emit(name, ws))
+                .catch(() => {});
             else emit(name, value);
           }
         }
       } catch (err) {
         console.warn('Lost the connection to the host; retrying.', err);
+      } finally {
+        clearTimeout(stallTimer);
       }
 
       await new Promise(resolve => setTimeout(resolve, retry));

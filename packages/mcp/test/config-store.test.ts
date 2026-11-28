@@ -5,6 +5,8 @@ import path from 'node:path';
 import {test} from 'node:test';
 
 import {
+  DocumentMcpConfig,
+  ExternalOAuthCallback,
   FileMcpConfig,
   McpService,
   type McpDocument,
@@ -112,4 +114,86 @@ test('the account’s half is left as it was when this computer’s file can’t
   assert.equal(account.text, before);
   assert.deepEqual(Object.keys(split.read().servers), ['linear']);
   assert.match(split.read().error ?? '', /JSON/);
+});
+
+test('cloud-only MCP stores only remote URL servers, hides process.env secrets, and filters local catalog entries', async () => {
+  const account = doc();
+  const prevEnv = process.env.TEST_CLOUD_MCP_SECRET;
+  process.env.TEST_CLOUD_MCP_SECRET = 'leaked-from-server';
+
+  try {
+    const service = new McpService({
+      config: new DocumentMcpConfig(account, 'account'),
+      allowLocal: false,
+      oauthCallback: new ExternalOAuthCallback(
+        'https://loop.example.com/oauth/mcp/callback',
+      ),
+    });
+
+    await assert.rejects(
+      service.handle({
+        type: 'mcp.save',
+        name: 'local',
+        config: {command: 'echo', args: ['hi']},
+      }),
+      /remote URL server/,
+    );
+
+    await service.handle({
+      type: 'mcp.save',
+      name: 'remote',
+      config: {
+        url: 'https://mcp.example.com/mcp',
+        headers: {Authorization: 'Bearer ${TEST_CLOUD_MCP_SECRET}'},
+      },
+    });
+
+    assert.deepEqual(saved(account.text), ['remote']);
+    assert.deepEqual(
+      service.missingSecrets({
+        url: 'https://mcp.example.com/mcp',
+        headers: {Authorization: 'Bearer ${TEST_CLOUD_MCP_SECRET}'},
+      }),
+      ['TEST_CLOUD_MCP_SECRET'],
+    );
+
+    const catalog = service.catalog();
+    assert.ok(catalog.entries.length > 0);
+    assert.ok(
+      catalog.entries.every(e => Boolean(e.config.url)),
+      'cloud catalog must only include remote URL servers',
+    );
+
+    await service.close();
+  } finally {
+    if (prevEnv === undefined) delete process.env.TEST_CLOUD_MCP_SECRET;
+    else process.env.TEST_CLOUD_MCP_SECRET = prevEnv;
+  }
+});
+
+test('ExternalOAuthCallback resolves matching state and rejects unknown or error callbacks', async () => {
+  const cb = new ExternalOAuthCallback(
+    'https://loop.example.com/oauth/mcp/callback',
+  );
+
+  assert.equal(await cb.url(), 'https://loop.example.com/oauth/mcp/callback');
+
+  const pending = cb.wait('state-1', 5_000);
+  assert.equal(cb.receive(new URLSearchParams('state=wrong&code=x')), null);
+
+  const ok = cb.receive(new URLSearchParams('state=state-1&code=abc123'));
+  assert.equal(ok?.status, 200);
+  assert.match(ok?.html ?? '', /Signed in/);
+  assert.equal(await pending, 'abc123');
+
+  const denied = assert.rejects(cb.wait('state-2', 5_000), /access_denied/);
+  const errRes = cb.receive(
+    new URLSearchParams('state=state-2&error=access_denied'),
+  );
+
+  assert.equal(errRes?.status, 200);
+  assert.match(errRes?.html ?? '', /didn't finish/);
+  await denied;
+
+  cb.close();
 });

@@ -42,7 +42,7 @@ test("diffs count each file's changed lines, for a project folder inside a repos
   rmSync(join(app, 'gone.txt'));
   for (const rel of many) writeFileSync(join(app, rel), 'new\nmore\n');
 
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(base, 'data')),
     loadCatalog: false,
   });

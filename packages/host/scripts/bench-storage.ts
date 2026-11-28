@@ -25,9 +25,12 @@ if (!dir || (mode !== 'files' && mode !== 'database')) {
 const STEPS = 40;
 const results: Record<string, string> = {};
 
-const time = <T>(label: string, run: () => T): T => {
+const time = async <T>(
+  label: string,
+  run: () => Promise<T> | T,
+): Promise<T> => {
   const started = performance.now();
-  const value = run();
+  const value = await run();
   results[label] = `${(performance.now() - started).toFixed(1)} ms`;
 
   return value;
@@ -42,28 +45,35 @@ const {storage} = opened;
 (globalThis as {gc?: () => void}).gc?.();
 results['rss after open'] = `${Math.round(process.memoryUsage().rss / 1e6)} MB`;
 
-const threads = time('list threads', () =>
+const threads = (await time('list threads', () =>
   storage.workspace.load('threads'),
-) as {
+)) as {
   id: string;
 }[];
 
-time('list projects', () => storage.workspace.load('projects'));
+await time('list projects', () => storage.workspace.load('projects'));
 results.threads = String(threads.length);
 
-const sizes = threads
-  .map(t => ({id: t.id, size: storage.threadLog.size(t.id)}))
-  .sort((a, b) => b.size - a.size);
+const sizes = (
+  await Promise.all(
+    threads.map(async t => ({
+      id: t.id,
+      size: await storage.threadLog.size(t.id),
+    })),
+  )
+).sort((a, b) => b.size - a.size);
 
 const largest = sizes[0]!;
 results['largest thread'] = `${(largest.size / 1e6).toFixed(1)} MB`;
 
-const data = time('open largest thread', () =>
+const data = await time('open largest thread', () =>
   storage.threadLog.read(largest.id),
 );
 
 results['largest events'] = String(data.events.length);
-time('open largest thread again', () => storage.threadLog.read(largest.id));
+await time('open largest thread again', () =>
+  storage.threadLog.read(largest.id),
+);
 
 // A long turn on the largest thread: one journal line per step, then the whole thread saved and the journal cleared.
 const sample = data.events.slice(-STEPS * 5);
@@ -77,7 +87,7 @@ for (let step = 0; step < STEPS; step++) {
   };
 
   const t = performance.now();
-  storage.threadLog.appendJournal(largest.id, entry);
+  await storage.threadLog.appendJournal(largest.id, entry);
   stepTimes.push(performance.now() - t);
 }
 
@@ -85,26 +95,28 @@ stepTimes.sort((a, b) => a - b);
 results['step save median'] = `${stepTimes[STEPS >> 1]!.toFixed(2)} ms`;
 results['step save worst'] = `${stepTimes.at(-1)!.toFixed(2)} ms`;
 
-time('end of turn save', () => {
-  storage.threadLog.write(largest.id, {
+await time('end of turn save', async () => {
+  await storage.threadLog.write(largest.id, {
     history: [...data.history, ...history],
     events: [...data.events, ...sample],
   });
 
-  storage.threadLog.clearJournal(largest.id);
+  await storage.threadLog.clearJournal(largest.id);
 });
 
 // Put it back, so runs compare like with like.
-time('save unchanged thread', () => storage.threadLog.write(largest.id, data));
+await time('save unchanged thread', () =>
+  storage.threadLog.write(largest.id, data),
+);
 
-const selection = storage.workspace.load('selection');
-time('turn start (selection saved)', () =>
+const selection = await storage.workspace.load('selection');
+await time('turn start (selection saved)', () =>
   storage.workspace.write({selection: {put: selection, delete: []}}),
 );
 
-time('read settings', () => storage.documents.read('settings.json'));
-time('read usage this month', () => {
-  const stream = storage.logs.streams('usage/').at(-1);
+await time('read settings', () => storage.documents.read('settings.json'));
+await time('read usage this month', async () => {
+  const stream = (await storage.logs.streams('usage/')).at(-1);
 
   return stream ? storage.logs.read(stream) : [];
 });

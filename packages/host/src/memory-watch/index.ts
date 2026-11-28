@@ -129,11 +129,27 @@ export class MemoryWatch {
   private queue: Promise<unknown> = Promise.resolve();
   private stopped = false;
 
-  constructor(private readonly deps: MemoryWatchDeps) {
+  private constructor(
+    private readonly deps: MemoryWatchDeps,
+    ledger: Ledger,
+    evidence: Evidence,
+    words: MomentWordStats,
+  ) {
+    this.ledger = ledger;
+    this.evidence = evidence;
+    this.words = words;
+  }
+
+  static async open(deps: MemoryWatchDeps): Promise<MemoryWatch> {
     const where = deps.storage ?? deps.dataDir;
-    this.ledger = new Ledger(where, () => this.now());
-    this.evidence = new Evidence(where, () => this.now());
-    this.words = new MomentWordStats(where);
+    const now = () => deps.now?.() ?? Date.now();
+    const [ledger, evidence, words] = await Promise.all([
+      Ledger.open(where, now),
+      Evidence.open(where, now),
+      MomentWordStats.open(where),
+    ]);
+
+    return new MemoryWatch(deps, ledger, evidence, words);
   }
 
   /** Words so common in threads' messages and commands that recall doesn't take them as a reason on their own. */
@@ -161,7 +177,7 @@ export class MemoryWatch {
   }
 
   /** The audit log, oldest first. */
-  decisions(): WatchDecision[] {
+  decisions(): Promise<WatchDecision[]> {
     return this.ledger.decisions();
   }
 
@@ -170,11 +186,15 @@ export class MemoryWatch {
     return this.ledger.usage();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
-    this.words.flush();
     for (const t of this.threads.values()) clearTimeout(t.timer);
     this.threads.clear();
+    await Promise.all([
+      this.words.flush(),
+      this.ledger.flush(),
+      this.evidence.flush(),
+    ]);
   }
 
   /** Waits for everything submitted so far; for tests and shutdown. */

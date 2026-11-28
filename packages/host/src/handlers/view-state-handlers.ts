@@ -12,8 +12,6 @@ export function viewStateHandlers(
 
   return {
     getViewState: () => state.all(),
-    setViewState(key, value) {
-      state.set(key, value);
-    },
+    setViewState: (key, value) => state.set(key, value),
   };
 }

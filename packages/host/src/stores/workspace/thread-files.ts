@@ -75,14 +75,16 @@ export class ThreadFiles {
   }
 
   /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
-  interrupted(id: string): boolean {
-    const journal = this.log.journal(id);
+  async interrupted(id: string): Promise<boolean> {
+    const journal = await this.log.journal(id);
 
-    return journal.length > 0 && !this.log.writtenElsewhere(id, journal);
+    return (
+      journal.length > 0 && !(await this.log.writtenElsewhere(id, journal))
+    );
   }
 
   /** A running turn's steps so far. */
-  journal(id: string): JournalEntry[] {
+  async journal(id: string): Promise<JournalEntry[]> {
     return this.log.journal(id);
   }
 
@@ -90,17 +92,21 @@ export class ThreadFiles {
    * The thread as last saved. When a turn was running as the app quit or crashed, its journal is replayed so the steps it
    * finished are kept, the turn is marked interrupted, and the result is saved in place of the journal.
    */
-  load(
+  async load(
     id: string,
-    save: (data: ThreadData) => void = data => this.write(id, data),
-  ): ThreadData {
-    const saved = this.log.read(id);
-    const journal = this.log.journal(id);
+    save: (data: ThreadData) => Promise<void> | void = data =>
+      this.write(id, data),
+  ): Promise<ThreadData> {
+    const [saved, journal] = await Promise.all([
+      this.log.read(id),
+      this.log.journal(id),
+    ]);
+
     // Another running copy of the app is writing this turn right now; show what's saved without closing it.
-    if (this.log.writtenElsewhere(id, journal)) return saved;
+    if (await this.log.writtenElsewhere(id, journal)) return saved;
     const {recovered, ...data} = recoverThread(saved, journal);
-    if (recovered) save(data);
-    if (journal.length) this.clearJournal(id);
+    if (recovered) await save(data);
+    if (journal.length) await this.clearJournal(id);
 
     return data;
   }
@@ -109,68 +115,96 @@ export class ThreadFiles {
    * Like `load`, but skips reading and unpacking `history` when there's no journal to recover and the log supports
    * reading events alone. Opening a thread to read it only needs events; history loads on demand when a turn starts.
    */
-  loadEvents(
+  async loadEvents(
     id: string,
-    save: (data: ThreadData) => void = data => this.write(id, data),
-  ): {events: CoreEvent[]; history: History | null} {
-    const journal = this.log.journal(id);
+    save: (data: ThreadData) => void | Promise<void> = data =>
+      this.write(id, data),
+  ): Promise<{events: CoreEvent[]; history: History | null}> {
+    const journal = await this.log.journal(id);
 
-    if (journal.length === 0 || this.log.writtenElsewhere(id, journal)) {
+    if (
+      journal.length === 0 ||
+      (await this.log.writtenElsewhere(id, journal))
+    ) {
       if (this.log.readEvents)
-        return {events: this.log.readEvents(id), history: null};
-      const saved = this.log.read(id);
+        return {events: await this.log.readEvents(id), history: null};
+      const saved = await this.log.read(id);
 
       return {events: saved.events, history: saved.history};
     }
 
-    const data = this.load(id, save);
+    const data = await this.load(id, save);
 
     return {events: data.events, history: data.history};
   }
 
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
-  peekEvents(id: string): CoreEvent[] {
-    const journal = this.log.journal(id);
+  async peekEvents(id: string): Promise<CoreEvent[]> {
+    const journal = await this.log.journal(id);
     if (journal.length === 0 && this.log.readEvents)
       return this.log.readEvents(id);
 
-    return recoverThread(this.log.read(id), journal).events;
+    return recoverThread(await this.log.read(id), journal).events;
   }
 
   /** The thread's history as saved, read only; a running turn's journal isn't replayed. */
-  peekHistory(id: string): History {
+  async peekHistory(id: string): Promise<History> {
     return this.log.readHistory
       ? this.log.readHistory(id)
-      : this.log.read(id).history;
+      : (await this.log.read(id)).history;
   }
 
   /** The version of the saved thread, to tell whether another copy of the app saved it. */
-  version(id: string): number {
+  async version(id: string): Promise<number> {
     return this.log.version(id);
   }
 
   /** The saved thread's size in bytes, 0 if there's none: roughly how much memory it takes loaded. */
-  size(id: string): number {
+  async size(id: string): Promise<number> {
     return this.log.size(id);
   }
 
   /** The version of the saved thread and its journal together: what peekEvents reads. */
-  eventsVersion(id: string): string {
+  async eventsVersion(id: string): Promise<string> {
     return this.log.eventsVersion(id);
   }
 
   /** Saves the whole thread, atomically. */
-  write(id: string, data: ThreadData): void {
-    this.log.write(id, data);
+  async write(id: string, data: ThreadData): Promise<void> {
+    await this.log.write(id, data);
   }
 
   /** Saves a running turn's progress, kept before it returns. */
-  appendJournal(id: string, entry: JournalEntry): void {
-    this.log.appendJournal(id, entry);
+  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
+    await this.log.appendJournal(id, entry);
   }
 
-  clearJournal(id: string): void {
-    this.log.clearJournal(id);
+  /**
+   * Acquires or renews an expiring write lease on thread `id` for this host. Returns `true` when this host holds the
+   * lease (or when the backend doesn't use leases); `false` when another host holds an unexpired lease.
+   */
+  async acquireLease(
+    id: string,
+    owner: string,
+    ttlMs: number,
+  ): Promise<boolean> {
+    if (!this.log.acquireLease) return true;
+
+    return this.log.acquireLease(id, owner, ttlMs);
+  }
+
+  /** Releases this host's write lease on thread `id`. */
+  async releaseLease(id: string, owner: string): Promise<void> {
+    await this.log.releaseLease?.(id, owner);
+  }
+
+  /** Current unexpired lease holder for `id`, or `null`. */
+  async leaseOwner(id: string): Promise<string | null> {
+    return (await this.log.leaseOwner?.(id)) ?? null;
+  }
+
+  async clearJournal(id: string): Promise<void> {
+    await this.log.clearJournal(id);
   }
 
   /** Copies what a fork keeps of its source: attachments and subagents, and an import's files when it was one. */
@@ -189,9 +223,9 @@ export class ThreadFiles {
   }
 
   /** Removes everything kept for the thread. */
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     this.turnHistory(id).remove();
-    this.log.remove(id);
+    await this.log.remove(id);
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
     this.dropAgentSaves(this.agentsDir(id));
     rmSync(this.agentsDir(id), {recursive: true, force: true});
@@ -199,7 +233,7 @@ export class ThreadFiles {
   }
 
   /** Removes what a failed import left behind. */
-  removeImport(id: string): void {
+  async removeImport(id: string): Promise<void> {
     const dirs = this.dirs(id);
 
     for (const dir of [
@@ -209,21 +243,25 @@ export class ThreadFiles {
       dirs.imported,
     ])
       rmSync(dir, {recursive: true, force: true});
-    this.log.remove(id);
+    await this.log.remove(id);
   }
 
   /**
    * Everything stored for a thread, as it stands on disk, for exporting it: the saved file and a running turn's journal
    * as they are (nothing is recovered), and its folders.
    */
-  sources(
+  async sources(
     id: string,
-  ): ThreadDirs & {saved: ThreadData; journal: JournalEntry[]} {
+  ): Promise<ThreadDirs & {saved: ThreadData; journal: JournalEntry[]}> {
     this.flushAgentSaves(this.agentsDir(id));
+    const [saved, journal] = await Promise.all([
+      this.log.read(id),
+      this.log.journal(id),
+    ]);
 
     return {
-      saved: this.log.read(id),
-      journal: this.log.journal(id),
+      saved,
+      journal,
       ...this.dirs(id),
     };
   }

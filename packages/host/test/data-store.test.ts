@@ -18,9 +18,9 @@ const specs = [
   {kind: 'local', scope: 'host'},
 ] as const;
 
-test('a commit saves only the records whose content changed, each at its next revision', () => {
+test('a commit saves only the records whose content changed, each at its next revision', async () => {
   const backend = new MemoryBackend();
-  const store = new DataStore(backend, specs);
+  const store = await DataStore.open(backend, specs);
   const items = store.records<Item>('items');
   items.push({id: 'a', name: 'A'}, {id: 'b', name: 'B'});
 
@@ -41,9 +41,10 @@ test('a commit saves only the records whose content changed, each at its next re
   items[1]!.name = 'B2';
   assert.deepEqual(store.commit(), [{kind: 'items', id: 'b', rev: 2}]);
   assert.deepEqual(store.commit(), [], 'nothing changed, nothing saved');
+  await store.flush();
   assert.equal(backend.writes, 2);
 
-  const reopened = new DataStore(backend, specs);
+  const reopened = await DataStore.open(backend, specs);
   assert.deepEqual(
     reopened.records<Item>('items').map(i => [i.id, i.name, i.rev]),
     [
@@ -53,9 +54,9 @@ test('a commit saves only the records whose content changed, each at its next re
   );
 });
 
-test('order is saved when it changes, and deletions are logged', () => {
+test('order is saved when it changes, and deletions are logged', async () => {
   const backend = new MemoryBackend();
-  const store = new DataStore(backend, specs);
+  const store = await DataStore.open(backend, specs);
   store.records<Item>('items').push({id: 'a', name: 'A'}, {id: 'b', name: 'B'});
   store.commit();
 
@@ -66,8 +67,12 @@ test('order is saved when it changes, and deletions are logged', () => {
     'a move changes no record, only the order',
   );
 
+  await store.flush();
+
   assert.deepEqual(
-    new DataStore(backend, specs).records<Item>('items').map(i => i.id),
+    (await DataStore.open(backend, specs))
+      .records<Item>('items')
+      .map(i => i.id),
     ['b', 'a'],
   );
 
@@ -80,14 +85,18 @@ test('order is saved when it changes, and deletions are logged', () => {
     {kind: 'items', id: 'a', rev: 0, deleted: true},
   ]);
 
+  await store.flush();
+
   assert.deepEqual(
-    new DataStore(backend, specs).records<Item>('items').map(i => i.id),
+    (await DataStore.open(backend, specs))
+      .records<Item>('items')
+      .map(i => i.id),
     ['b'],
   );
 });
 
-test('a write that names an old revision is refused', () => {
-  const store = new DataStore(new MemoryBackend(), specs);
+test('a write that names an old revision is refused', async () => {
+  const store = await DataStore.open(new MemoryBackend(), specs);
   store.records<Item>('items').push({id: 'a', name: 'A'});
   store.commit();
   store.expectRev('items', 'a', 1);
@@ -95,9 +104,9 @@ test('a write that names an old revision is refused', () => {
   assert.throws(() => store.expectRev('items', 'gone', 1), /is gone/);
 });
 
-test('readers follow changes from a cursor, and start over when it is from another run or too old', () => {
+test('readers follow changes from a cursor, and start over when it is from another run or too old', async () => {
   const backend = new MemoryBackend();
-  const store = new DataStore(backend, specs);
+  const store = await DataStore.open(backend, specs);
   const start = store.cursor;
   const seen: string[] = [];
   store.onChange(changes => seen.push(...changes.map(c => c.id)));
@@ -112,7 +121,7 @@ test('readers follow changes from a cursor, and start over when it is from anoth
   assert.deepEqual(seen, ['a', 'a']);
   assert.deepEqual(store.changesSince(since.cursor).changes, []);
 
-  const other = new DataStore(backend, specs);
+  const other = await DataStore.open(backend, specs);
   assert.equal(other.changesSince(since.cursor).reset, true);
   assert.equal(store.changesSince(null).reset, true);
 

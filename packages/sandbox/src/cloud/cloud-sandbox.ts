@@ -14,7 +14,14 @@ import type {
   RunResult,
   Sandbox,
 } from '../types.ts';
-import {type CloudProvider, shq} from './provider.ts';
+import {
+  type BoxPty,
+  type BoxPtyOptions,
+  type CloudProgress,
+  type CloudProvider,
+  SandboxError,
+  shq,
+} from './provider.ts';
 
 const posix = path.posix;
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -66,6 +73,18 @@ export interface MachineFile {
   data: string;
 }
 
+/** A cloud worktree that should exist on the machine when it starts or is replaced. */
+export interface CloudWorktree {
+  /** The repository folder name in the workspace (matches `CloudRepo.name`). */
+  repoName: string;
+  /** Absolute path on the machine where the worktree should live. */
+  path: string;
+  /** Branch checked out in the worktree. */
+  branch: string;
+  /** Base branch to cut from if `branch` isn't on the remote yet. */
+  baseBranch?: string | null;
+}
+
 export interface CloudSandboxOptions {
   provider: CloudProvider;
   repos: readonly CloudRepo[];
@@ -74,6 +93,8 @@ export interface CloudSandboxOptions {
    * as a project machine's main checkout does.
    */
   branch?: string;
+  /** Cloud worktrees to ensure exist on the machine after cloning (e.g. when a box is replaced). */
+  worktrees?: () => readonly CloudWorktree[];
   /** Read each time the machine starts and written into it, after the clones. */
   files?: () => Promise<MachineFile[]>;
   /** The box this thread already has, to reuse. */
@@ -81,10 +102,12 @@ export interface CloudSandboxOptions {
   /** Called with a new box's id so the host can save it with the thread. */
   onBox?: (id: string) => void;
   /** For cloning and pushing private repositories. Sent with each git call; never written into the repository. */
-  gitToken?: string;
+  gitToken?: string | (() => string | undefined);
   labels?: Record<string, string>;
-  /** "Starting cloud sandbox…" and the like, while the box is made or woken. */
-  onProgress?: (message: string) => void;
+  /** Machine size tier (`small` | `medium` | `large`) used when creating a new box. */
+  size?: 'small' | 'medium' | 'large';
+  /** Structured progress while the box is created, woken, connected, cloned or prepared; null when finished or cleared. */
+  onProgress?: (progress: CloudProgress | null) => void;
   maxOutputBytes?: number;
 }
 
@@ -93,11 +116,12 @@ export interface CloudSandboxOptions {
  * work on the thread's files. Nothing touches this computer's disk. The box is made, or woken, on first use.
  */
 export class CloudSandbox implements Sandbox {
-  readonly mounts: readonly Mount[];
+  mounts: readonly Mount[];
   readonly description =
     'cloud sandbox: a separate Linux machine; commands cannot reach this computer, network allowed';
-  readonly platform: Platform = {os: 'linux', release: '', shell: '/bin/sh'};
+  readonly platform: Platform = {os: 'linux', release: '', shell: 'zsh'};
   readonly git: BoxGit;
+  readonly longRunning: boolean;
 
   private boxId: string | undefined;
   private origins: string[] = [];
@@ -115,6 +139,7 @@ export class CloudSandbox implements Sandbox {
       throw new Error('A cloud sandbox needs at least one repository');
     this.parent = view?.parent;
     this.boxId = opts.boxId;
+    this.longRunning = opts.provider.longRunning === true;
     this.maxOutputBytes = opts.maxOutputBytes ?? DEFAULT_MAX_OUTPUT;
     this.mounts =
       view?.mounts ??
@@ -129,7 +154,6 @@ export class CloudSandbox implements Sandbox {
       return;
     }
 
-    const box = () => this.ready();
     const provider = opts.provider;
 
     const gitRaw = async (
@@ -137,11 +161,12 @@ export class CloudSandbox implements Sandbox {
       args: readonly string[],
       env: Record<string, string> = {},
     ) => {
-      const id = await box();
-      const res = await provider.exec(id, gitCommand(args), {
-        cwd,
-        env: {...this.gitEnv(), ...env},
-      });
+      const res = await this.withBox(id =>
+        provider.exec(id, gitCommand(args), {
+          cwd,
+          env: {...this.gitEnv(), ...env},
+        }),
+      );
 
       if (res.exitCode !== 0)
         throw new Error(
@@ -155,31 +180,36 @@ export class CloudSandbox implements Sandbox {
       git: async (cwd, args, env) => (await gitRaw(cwd, args, env)).trim(),
       gitRaw,
       exists: async abs =>
-        (await provider.stat(await box(), abs)) !== undefined,
+        (await this.withBox(id => provider.stat(id, abs))) !== undefined,
       realpath: async abs => {
-        const res = await provider.exec(await box(), `realpath -q ${shq(abs)}`);
+        const res = await this.withBox(id =>
+          provider.exec(id, `realpath -q ${shq(abs)}`),
+        );
 
         return res.exitCode === 0 ? res.stdout.trim() || abs : abs;
       },
       mkdir: async abs => {
-        await provider.exec(await box(), `mkdir -p ${shq(abs)}`);
+        await this.withBox(id => provider.exec(id, `mkdir -p ${shq(abs)}`));
       },
-      readFile: async abs => provider.readFile(await box(), abs),
-      size: async abs => (await provider.stat(await box(), abs))?.size,
+      readFile: async abs => this.withBox(id => provider.readFile(id, abs)),
+      size: async abs =>
+        (await this.withBox(id => provider.stat(id, abs)))?.size,
       tempPath: () => `/tmp/rokura-${randomUUID()}`,
       writeFile: async (abs, data) =>
-        provider.writeFile(await box(), abs, data),
+        this.withBox(id => provider.writeFile(id, abs, data)),
       copyFile: async (from, to) => {
-        const res = await provider.exec(
-          await box(),
-          `mkdir -p ${shq(posix.dirname(to))} && cp -n ${shq(from)} ${shq(to)}`,
+        const res = await this.withBox(id =>
+          provider.exec(
+            id,
+            `mkdir -p ${shq(posix.dirname(to))} && cp -n ${shq(from)} ${shq(to)}`,
+          ),
         );
 
         if (res.exitCode !== 0)
           throw new Error(`Couldn't copy ${from}: ${res.stderr.trim()}`);
       },
       remove: async abs => {
-        await provider.exec(await box(), `rm -rf ${shq(abs)}`);
+        await this.withBox(id => provider.exec(id, `rm -rf ${shq(abs)}`));
       },
     };
   }
@@ -207,15 +237,65 @@ export class CloudSandbox implements Sandbox {
     return new CloudSandbox(this.opts, {parent: this.parent ?? this, mounts});
   }
 
+  /** Points this sandbox at other folders on the same machine, for a thread moving to another worktree mid-turn. */
+  retarget(mounts: readonly Mount[]): void {
+    if (mounts.length === 0)
+      throw new Error('A cloud sandbox needs at least one folder.');
+    this.mounts = mounts;
+  }
+
   /** Makes or wakes the box and clones what's missing; every call waits for it, so callers needn't. */
   ready(): Promise<string> {
     if (this.parent) return this.parent.ready();
-    this.starting ??= this.prepare().catch(err => {
-      this.starting = undefined;
-      throw err;
-    });
+    this.starting ??= this.prepare()
+      .then(id => {
+        this.opts.onProgress?.(null);
+
+        return id;
+      })
+      .catch(err => {
+        this.starting = undefined;
+        this.opts.onProgress?.(null);
+        throw err;
+      });
 
     return this.starting;
+  }
+
+  /** Clears the cached ready promise so the next call re-checks/wakes the box. */
+  invalidate(): void {
+    if (this.parent) {
+      this.parent.invalidate();
+
+      return;
+    }
+
+    this.starting = undefined;
+  }
+
+  /** Runs a provider call against the ready box, waking/replacing the box and retrying once if it auto-stopped. */
+  private async withBox<T>(fn: (id: string) => Promise<T>): Promise<T> {
+    if (this.parent) return this.parent.withBox(fn);
+    const id = await this.ready();
+
+    try {
+      return await fn(id);
+    } catch (err) {
+      if (!isBoxStoppedError(err, this.opts.provider)) throw err;
+      this.invalidate();
+      const nextId = await this.ready();
+
+      return fn(nextId);
+    }
+  }
+
+  /** An interactive shell on the machine, for a terminal tab; wakes the machine first. */
+  async openPty(opts: BoxPtyOptions): Promise<BoxPty> {
+    const {provider} = this.opts;
+    const open = provider.openPty;
+    if (!open) throw new Error(`${provider.name} machines have no terminal.`);
+
+    return this.withBox(id => open(id, opts));
   }
 
   /** Stops the box; the next call wakes it. */
@@ -254,18 +334,18 @@ export class CloudSandbox implements Sandbox {
   async readFile(workspacePath: string): Promise<string> {
     const abs = this.resolve(workspacePath);
 
-    return this.opts.provider.readFile(await this.ready(), abs);
+    return this.withBox(id => this.opts.provider.readFile(id, abs));
   }
 
   async readBytes(workspacePath: string): Promise<Uint8Array> {
     const abs = this.resolve(workspacePath);
 
-    return this.opts.provider.readBytes(await this.ready(), abs);
+    return this.withBox(id => this.opts.provider.readBytes(id, abs));
   }
 
   async writeFile(workspacePath: string, data: string): Promise<void> {
     const abs = this.resolve(workspacePath);
-    await this.opts.provider.writeFile(await this.ready(), abs, data);
+    await this.withBox(id => this.opts.provider.writeFile(id, abs, data));
   }
 
   async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
@@ -273,13 +353,35 @@ export class CloudSandbox implements Sandbox {
       opts.cwd === undefined ? this.mounts[0]!.path : this.resolve(opts.cwd);
 
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const id = await this.ready();
-    const res = await this.opts.provider.exec(id, command, {cwd, timeoutMs});
+    let streamed = false;
+    let output = new CappedBuffer(this.maxOutputBytes);
 
-    const text = res.stdout + res.stderr;
-    const output = new CappedBuffer(this.maxOutputBytes);
-    output.append(text);
-    if (text) opts.onChunk?.(text);
+    const res = await this.withBox(id => {
+      streamed = false;
+      output = new CappedBuffer(this.maxOutputBytes);
+
+      const onChunk = (chunk: string) => {
+        streamed = true;
+        output.append(chunk);
+        opts.onChunk?.(chunk);
+      };
+
+      return this.opts.provider.exec(id, command, {
+        cwd,
+        timeoutMs,
+        shell: 'zsh',
+        onChunk: opts.onChunk ? onChunk : undefined,
+        signal: opts.signal,
+        maxOutputBytes: this.maxOutputBytes,
+      });
+    });
+
+    if (!streamed) {
+      const text = res.stdout + res.stderr;
+      output.append(text);
+      if (text) opts.onChunk?.(text);
+    }
+
     const timedOut = res.timedOut === true;
 
     return {
@@ -295,11 +397,12 @@ export class CloudSandbox implements Sandbox {
     args: readonly string[],
     opts: RunOptions,
   ): Promise<RunResult> {
-    const id = await this.ready();
-    const res = await this.opts.provider.exec(
-      id,
-      `command -v ${shq(file)} >/dev/null || exit 127; ${[file, ...args].map(shq).join(' ')}`,
-      {cwd: opts.cwd, timeoutMs: opts.timeoutMs},
+    const res = await this.withBox(id =>
+      this.opts.provider.exec(
+        id,
+        `command -v ${shq(file)} >/dev/null || exit 127; ${[file, ...args].map(shq).join(' ')}`,
+        {cwd: opts.cwd, timeoutMs: opts.timeoutMs},
+      ),
     );
 
     if (res.exitCode === 127 && !res.stdout)
@@ -311,26 +414,35 @@ export class CloudSandbox implements Sandbox {
   }
 
   async readDir(abs: string): Promise<DirEntry[]> {
-    return this.opts.provider.list(await this.ready(), abs);
+    return this.withBox(id => this.opts.provider.list(id, abs));
   }
 
   async stat(abs: string): Promise<FileStat | undefined> {
-    return this.opts.provider.stat(await this.ready(), abs);
+    return this.withBox(id => this.opts.provider.stat(id, abs));
   }
 
   async readAbsolute(abs: string): Promise<string> {
-    return this.opts.provider.readFile(await this.ready(), abs);
+    return this.withBox(id => this.opts.provider.readFile(id, abs));
+  }
+
+  async readAbsoluteBytes(abs: string): Promise<Uint8Array> {
+    return this.withBox(id => this.opts.provider.readBytes(id, abs));
   }
 
   private async prepare(): Promise<string> {
     const {provider, onProgress, onBox} = this.opts;
     let id = this.boxId;
 
+    const emit = (p: CloudProgress) => onProgress?.(p);
+
     if (id) {
-      onProgress?.('Waking cloud sandbox…');
+      emit({
+        stage: 'waking',
+        message: 'Waking cloud sandbox…',
+      });
 
       try {
-        await provider.start(id);
+        await provider.start(id, {onProgress: emit});
       } catch (err) {
         console.warn(
           `Cloud sandbox ${id} can't be started (${(err as Error).message}); making a new one.`,
@@ -341,8 +453,17 @@ export class CloudSandbox implements Sandbox {
     }
 
     if (!id) {
-      onProgress?.('Starting cloud sandbox…');
-      id = await provider.create({labels: this.opts.labels ?? {}});
+      emit({
+        stage: 'creating',
+        message: 'Starting cloud sandbox…',
+      });
+
+      id = await provider.create({
+        labels: this.opts.labels ?? {},
+        ...(this.opts.size && {size: this.opts.size}),
+        onProgress: emit,
+      });
+
       this.boxId = id;
       onBox?.(id);
     }
@@ -350,19 +471,143 @@ export class CloudSandbox implements Sandbox {
     const origins = await Promise.all(this.opts.repos.map(r => r.origin()));
     this.origins = origins.map(o => o.url);
 
+    const totalRepos = this.opts.repos.length;
+
     for (const [i, repo] of this.opts.repos.entries()) {
       const dir = this.mounts[i]!.path;
       if (await provider.stat(id, posix.join(dir, '.git'))) continue;
-      onProgress?.(`Cloning ${repo.name}…`);
+      emit({
+        stage: 'cloning',
+        message: `Cloning ${repo.name}…`,
+        detail:
+          totalRepos > 1 ? `Repository ${i + 1} of ${totalRepos}` : undefined,
+        step: i + 1,
+        totalSteps: totalRepos,
+      });
+
       await this.clone(id, repo.name, origins[i]!, dir);
+    }
+
+    const worktrees = this.opts.worktrees?.() ?? [];
+    const totalWorktrees = worktrees.length;
+
+    for (const [i, wt] of worktrees.entries()) {
+      if (await provider.stat(id, posix.join(wt.path, '.git'))) continue;
+      const root = this.checkouts.find(c => c.name === wt.repoName)?.path;
+      if (!root) continue;
+      emit({
+        stage: 'worktrees',
+        message: `Restoring worktree ${wt.branch}…`,
+        detail:
+          totalWorktrees > 1
+            ? `Worktree ${i + 1} of ${totalWorktrees}`
+            : undefined,
+        step: i + 1,
+        totalSteps: totalWorktrees,
+      });
+
+      await this.restoreWorktree(id, root, wt);
     }
 
     // Secrets and the like come fresh from this computer on every start, so they're never kept in the machine's image.
     const files = (await this.opts.files?.()) ?? [];
-    if (files.length) onProgress?.('Copying secret files…');
+
+    if (files.length) {
+      emit({
+        stage: 'secrets',
+        message: 'Copying secret files…',
+        detail: files.length === 1 ? '1 file' : `${files.length} files`,
+      });
+    }
+
     for (const f of files) await provider.writeFile(id, f.abs, f.data);
 
     return id;
+  }
+
+  private async restoreWorktree(
+    id: string,
+    root: string,
+    wt: CloudWorktree,
+  ): Promise<void> {
+    const {provider} = this.opts;
+    const run = (args: string[], cwd = root) =>
+      provider.exec(id, gitCommand(args), {
+        cwd,
+        env: this.gitEnv(),
+        timeoutMs: 300_000,
+      });
+
+    await provider.exec(id, `mkdir -p ${shq(posix.dirname(wt.path))}`);
+    await run(['worktree', 'prune']).catch(() => undefined);
+    await run(['fetch', 'origin', wt.branch]).catch(() => undefined);
+
+    const hasLocal =
+      (
+        await run([
+          'show-ref',
+          '--verify',
+          '--quiet',
+          `refs/heads/${wt.branch}`,
+        ])
+      ).exitCode === 0;
+
+    const hasRemote =
+      (
+        await run([
+          'show-ref',
+          '--verify',
+          '--quiet',
+          `refs/remotes/origin/${wt.branch}`,
+        ])
+      ).exitCode === 0;
+
+    let res: Awaited<ReturnType<typeof run>>;
+
+    if (hasLocal) {
+      res = await run(['worktree', 'add', wt.path, wt.branch]);
+    } else if (hasRemote) {
+      res = await run([
+        'worktree',
+        'add',
+        '-b',
+        wt.branch,
+        wt.path,
+        `origin/${wt.branch}`,
+      ]);
+    } else {
+      const base = wt.baseBranch
+        ? (
+            await run([
+              'show-ref',
+              '--verify',
+              '--quiet',
+              `refs/remotes/origin/${wt.baseBranch}`,
+            ])
+          ).exitCode === 0
+          ? `origin/${wt.baseBranch}`
+          : wt.baseBranch
+        : 'HEAD';
+
+      res = await run(['worktree', 'add', '-b', wt.branch, wt.path, base]);
+    }
+
+    if (res.exitCode !== 0) {
+      // Fallback: if the branch is already checked out in the main checkout, attach detached at HEAD
+      // so the worktree folder still exists rather than failing every file/git call with ENOENT.
+      const fallback = await run([
+        'worktree',
+        'add',
+        '--detach',
+        wt.path,
+        'HEAD',
+      ]);
+
+      if (fallback.exitCode !== 0)
+        throw new Error(
+          `Couldn't restore worktree ${wt.branch} in the cloud sandbox: ${(res.stderr || res.stdout).trim()}`,
+        );
+    }
   }
 
   private async clone(
@@ -411,7 +656,11 @@ export class CloudSandbox implements Sandbox {
 
   /** Auth for the clone's host, given as git config through the environment so it's never saved in the repo. */
   private gitEnv(): Record<string, string> {
-    const token = this.opts.gitToken;
+    const token =
+      typeof this.opts.gitToken === 'function'
+        ? this.opts.gitToken()
+        : this.opts.gitToken;
+
     if (!token) return {GIT_TERMINAL_PROMPT: '0'};
     const origins = [
       ...new Set(
@@ -497,4 +746,51 @@ function isRootPath(p: string): boolean {
   const norm = posix.normalize(p);
 
   return norm === '.' || norm === './' || norm === '';
+}
+
+function isBoxStoppedError(err: unknown, provider?: CloudProvider): boolean {
+  if (!err || typeof err !== 'object') return false;
+
+  const code = (err as {code?: unknown}).code;
+  if (code === 'ENOENT') return false;
+
+  if (provider?.isBoxStoppedError?.(err)) return true;
+
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'ECONNRESET' ||
+    code === 'EHOSTUNREACH'
+  )
+    return true;
+
+  const cause = (err as {cause?: unknown}).cause;
+
+  if (cause && typeof cause === 'object') {
+    const causeCode = (cause as {code?: unknown}).code;
+    if (
+      causeCode === 'ECONNREFUSED' ||
+      causeCode === 'ECONNRESET' ||
+      causeCode === 'EHOSTUNREACH'
+    )
+      return true;
+  }
+
+  if (err instanceof SandboxError) {
+    if (err.unauthorized || err.status === 404) return false;
+    if (err.status === 502 || err.status === 503 || err.status === 504)
+      return true;
+    if (
+      err.status === 400 &&
+      /stop|not[_ ]running|inactive|archived|dead|unavailable|gone|failed to resolve container ip|is the sandbox started/i.test(
+        err.message,
+      )
+    )
+      return true;
+  }
+
+  const msg = err instanceof Error ? err.message : String(err);
+
+  return /not[_ ]running|sandbox is stopped|box .* stopped|failed to resolve container ip|is the sandbox started|ECONNREFUSED|ECONNRESET|socket hang up|fetch failed|\((502|503|504)\)|Couldn't reach the machine's shell|The machine refused the shell/i.test(
+    msg,
+  );
 }

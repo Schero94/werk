@@ -15,7 +15,7 @@ const git = (cwd: string, ...args: string[]) =>
   }).trim();
 
 /** A checkout with a bare `origin` remote (so push/pull have somewhere to go), one project, one thread. */
-function setup() {
+async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'rokura-branch-log-'));
   const origin = join(dir, 'origin.git');
   const app = join(dir, 'app');
@@ -30,7 +30,7 @@ function setup() {
   git(app, 'remote', 'add', 'origin', origin);
   git(app, 'push', '-u', 'origin', 'main');
 
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(dir, 'data')),
     loadCatalog: false,
   });
@@ -48,7 +48,7 @@ function setup() {
 }
 
 test('getBranchLog reports null upstream counts and no ahead/behind when clean on main', async () => {
-  const {host, id} = setup();
+  const {host, id} = await setup();
   const log = await host.handlers.getBranchLog(id, undefined);
 
   assert.equal(log?.branch, 'main');
@@ -62,7 +62,7 @@ test('getBranchLog reports null upstream counts and no ahead/behind when clean o
 });
 
 test('getBranchLog with a base override compares against it instead of the default branch', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   git(app, 'checkout', '-qb', 'feature');
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\n');
   git(app, 'add', '.');
@@ -82,7 +82,7 @@ test('getBranchLog with a base override compares against it instead of the defau
 });
 
 test('getBranchLog counts the lines changed since the base: committed, uncommitted and untracked', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   assert.deepEqual((await host.handlers.getBranchLog(id, undefined))?.lines, {
     additions: 0,
     deletions: 0,
@@ -102,7 +102,7 @@ test('getBranchLog counts the lines changed since the base: committed, uncommitt
 });
 
 test('getBranchLog lists the files committed on the branch, and getFileDiff shows each one since the base', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'gone.txt'), 'bye\n');
   git(app, 'add', '.');
   git(app, 'commit', '-qm', 'more on main');
@@ -147,7 +147,7 @@ test('getBranchLog lists the files committed on the branch, and getFileDiff show
 });
 
 test('getBranchLog reports upstream ahead/behind separately from the compare base', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\n');
   git(app, 'add', '.');
   git(app, 'commit', '-qm', 'local work');
@@ -177,7 +177,7 @@ function pushFromElsewhere(
 }
 
 test('pullChanges fast-forwards from the upstream', async () => {
-  const {host, dir, origin, app, id} = setup();
+  const {host, dir, origin, app, id} = await setup();
   pushFromElsewhere(dir, origin, 'b.txt', 'b\n');
   // The checkout's remote-tracking ref only updates on fetch; `pull` below does that itself.
   git(app, 'fetch', '-q', 'origin');
@@ -195,7 +195,7 @@ test('pullChanges fast-forwards from the upstream', async () => {
 });
 
 test('pullChanges does nothing for a branch with no upstream', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   git(app, 'checkout', '-qb', 'no-upstream');
 
   // Should not throw even though there's nothing to pull from.
@@ -206,7 +206,7 @@ test('pullChanges does nothing for a branch with no upstream', async () => {
 });
 
 test('pullChanges puts unpushed commits on top of the remote ones when both moved', async () => {
-  const {host, dir, origin, app, id} = setup();
+  const {host, dir, origin, app, id} = await setup();
   pushFromElsewhere(dir, origin, 'b.txt', 'b\n');
   writeFileSync(join(app, 'c.txt'), 'c\n');
   git(app, 'add', '.');
@@ -226,7 +226,7 @@ test('pullChanges puts unpushed commits on top of the remote ones when both move
 });
 
 test('pullChanges leaves the checkout as it was when unpushed commits conflict with the remote', async () => {
-  const {host, dir, origin, app, id} = setup();
+  const {host, dir, origin, app, id} = await setup();
   pushFromElsewhere(dir, origin, 'a.txt', 'theirs\n');
   writeFileSync(join(app, 'a.txt'), 'ours\n');
   git(app, 'commit', '-qam', 'local work');
@@ -246,7 +246,7 @@ test('pullChanges leaves the checkout as it was when unpushed commits conflict w
 
 for (const key of ['pull.rebase', 'branch.main.rebase'])
   test(`pullChanges merges instead when the user set ${key}=false`, async () => {
-    const {host, dir, origin, app, id} = setup();
+    const {host, dir, origin, app, id} = await setup();
     git(app, 'config', key, 'false');
     pushFromElsewhere(dir, origin, 'b.txt', 'b\n');
     writeFileSync(join(app, 'c.txt'), 'c\n');
@@ -267,7 +267,7 @@ for (const key of ['pull.rebase', 'branch.main.rebase'])
   });
 
 test('pullChanges leaves the checkout as it was when a merge the user asked for conflicts', async () => {
-  const {host, dir, origin, app, id} = setup();
+  const {host, dir, origin, app, id} = await setup();
   git(app, 'config', 'pull.rebase', 'false');
   pushFromElsewhere(dir, origin, 'a.txt', 'theirs\n');
   writeFileSync(join(app, 'a.txt'), 'ours\n');
@@ -287,7 +287,7 @@ test('pullChanges leaves the checkout as it was when a merge the user asked for 
 });
 
 test('pullChanges refuses while a merge of the user is in progress, so their resolution is kept', async () => {
-  const {host, dir, origin, app, id} = setup();
+  const {host, dir, origin, app, id} = await setup();
   git(app, 'checkout', '-qb', 'side');
   writeFileSync(join(app, 'a.txt'), 'side\n');
   git(app, 'commit', '-qam', 'side');
@@ -310,7 +310,7 @@ test('pullChanges refuses while a merge of the user is in progress, so their res
 });
 
 test('pushChanges publishes only the shown branch of a project over two repositories', async () => {
-  const {host, dir, origin, app} = setup();
+  const {host, dir, origin, app} = await setup();
   const libOrigin = join(dir, 'lib.git');
   const lib = join(dir, 'lib');
   mkdirSync(lib);
@@ -349,7 +349,7 @@ test('pushChanges publishes only the shown branch of a project over two reposito
 });
 
 test('pushChanges publishes a new branch even when it has no commits of its own', async () => {
-  const {host, origin, app, id} = setup();
+  const {host, origin, app, id} = await setup();
   git(app, 'checkout', '-qb', 'feature');
 
   await host.handlers.pushChanges(id, []);
@@ -365,7 +365,7 @@ test('pushChanges publishes a new branch even when it has no commits of its own'
 });
 
 test("a worktree's place stages, commits and pushes on the worktree's branch, and leaves the main checkout alone", async () => {
-  const {host, origin, app, id} = setup();
+  const {host, origin, app, id} = await setup();
   const {store} = host.context;
   const projectId = store.thread(id)!.projectId;
   const worktreeId = (
@@ -396,7 +396,7 @@ test("a worktree's place stages, commits and pushes on the worktree's branch, an
 });
 
 test('pushChanges publishes a branch cut from origin/main under its own name, never to main', async () => {
-  const {host, origin, app, id} = setup();
+  const {host, origin, app, id} = await setup();
   const {store} = host.context;
   const projectId = store.thread(id)!.projectId;
   const worktreeId = (

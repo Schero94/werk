@@ -68,6 +68,7 @@ export function workspaceView(
         ? store.draftPlacement
         : 'local',
     placements: where,
+    local: !ctx.env.cloudOnly,
     gitJobs: ctx.gitQueue.list(),
   };
 }
@@ -84,17 +85,22 @@ export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
 }
 
 /** The open session; `withEvents: false` leaves out the thread's events (see `SessionInfo.eventsOmitted`). */
-export function sessionView(
+export async function sessionView(
   ctx: Pick<
     AppContext,
     'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog' | 'usage'
   >,
   withEvents = true,
-): SessionInfo {
+): Promise<SessionInfo> {
   const {settings, store} = ctx;
   const projectId = store.activeProjectId;
   const threadId = store.activeThreadId;
   const own = threadId ? store.thread(threadId) : undefined;
+  const [spend, events] = await Promise.all([
+    threadId ? ctx.usage.spend(threadId) : Promise.resolve(null),
+    threadId && withEvents ? ctx.threads.events(threadId) : Promise.resolve([]),
+  ]);
+
   const info: SessionInfo = {
     projectId,
     threadId,
@@ -111,11 +117,11 @@ export function sessionView(
     threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
     threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
-    spend: threadId ? ctx.usage.spend(threadId) : null,
+    spend,
     sandbox: null,
     error: null,
     errorSource: null,
-    events: threadId && withEvents ? ctx.threads.events(threadId) : [],
+    events,
     ...(withEvents ? {} : {eventsOmitted: true}),
     queued: threadId ? ctx.queue.list(threadId) : [],
   };

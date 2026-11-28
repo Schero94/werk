@@ -1,0 +1,46 @@
+import {Component, type ErrorInfo, type ReactNode} from 'react';
+
+import {Button} from '@/components/ui/button';
+
+interface State {
+  error: Error | null;
+}
+
+/**
+ * Catches uncaught render or lazy-load errors so the window never collapses to an empty dark canvas.
+ */
+export class AppErrorBoundary extends Component<{children: ReactNode}, State> {
+  override state: State = {error: null};
+
+  static getDerivedStateFromError(error: Error): State {
+    return {error};
+  }
+
+  override componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('Unhandled render error:', error, info.componentStack);
+  }
+
+  override render(): ReactNode {
+    if (!this.state.error) return this.props.children;
+
+    return (
+      <main className="flex h-full items-center justify-center p-6">
+        <div className="flex w-full max-w-md flex-col gap-3">
+          <h1 className="type-title text-ink">Something went wrong</h1>
+          <p className="type-small text-muted-ink">
+            The view crashed while rendering. Reload to pick up where you left
+            off.
+          </p>
+          {this.state.error.message && (
+            <p className="type-mono rounded-md bg-surface px-3 py-2 text-xs text-muted-ink break-words">
+              {this.state.error.message}
+            </p>
+          )}
+          <div>
+            <Button onClick={() => location.reload()}>Reload</Button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+}

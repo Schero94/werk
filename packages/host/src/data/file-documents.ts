@@ -13,7 +13,7 @@ import type {DocumentStorage, DocumentStore, EntryLog} from './storage';
 export class FileDocuments implements DocumentStore {
   constructor(readonly dataDir: string) {}
 
-  read(name: string): string | undefined {
+  async read(name: string): Promise<string | undefined> {
     try {
       return readFileSync(this.path(name), 'utf8');
     } catch {
@@ -21,17 +21,17 @@ export class FileDocuments implements DocumentStore {
     }
   }
 
-  write(name: string, text: string): void {
+  async write(name: string, text: string): Promise<void> {
     const path = this.path(name);
     mkdirSync(dirname(path), {recursive: true, mode: 0o700});
     writeFileAtomic(path, text);
   }
 
-  version(name: string): number {
+  async version(name: string): Promise<number> {
     return fileVersion(this.path(name));
   }
 
-  setAside(name: string, reason: string): void {
+  async setAside(name: string, reason: string): Promise<void> {
     const path = this.path(name);
     const aside = `${path}.corrupt-${Date.now()}`;
     console.error(
@@ -48,11 +48,11 @@ export class FileDocuments implements DocumentStore {
   }
 }
 
-/** Logs as JSON Lines files, each append flushed to disk before it returns. */
+/** Logs as JSON Lines files, each append flushed to disk before it resolves. */
 export class FileEntryLog implements EntryLog {
   constructor(readonly dataDir: string) {}
 
-  append(stream: string, entries: readonly unknown[]): void {
+  async append(stream: string, entries: readonly unknown[]): Promise<void> {
     if (entries.length === 0) return;
     const path = join(this.dataDir, stream);
     mkdirSync(dirname(path), {recursive: true, mode: 0o700});
@@ -62,17 +62,17 @@ export class FileEntryLog implements EntryLog {
     );
   }
 
-  replace(stream: string, entries: readonly unknown[]): void {
+  async replace(stream: string, entries: readonly unknown[]): Promise<void> {
     const path = join(this.dataDir, stream);
     mkdirSync(dirname(path), {recursive: true, mode: 0o700});
     writeFileAtomic(path, entries.map(e => `${JSON.stringify(e)}\n`).join(''));
   }
 
-  read<T>(stream: string): T[] {
+  async read<T>(stream: string): Promise<T[]> {
     return readLines<T>(join(this.dataDir, stream));
   }
 
-  streams(prefix: string): string[] {
+  async streams(prefix: string): Promise<string[]> {
     const dir = prefix.includes('/')
       ? prefix.slice(0, prefix.lastIndexOf('/'))
       : '';

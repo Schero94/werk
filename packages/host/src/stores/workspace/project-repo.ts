@@ -93,6 +93,10 @@ export class ProjectRepo {
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
       ...(input.memoryOff && {memoryOff: true}),
       ...(input.worktreeCopy && copySetting(input.worktreeCopy)),
+      ...(input.defaultPlacement && {
+        defaultPlacement: input.defaultPlacement,
+      }),
+      ...(input.machineSize && {machineSize: input.machineSize}),
       createdAt: Date.now(),
     };
 
@@ -123,6 +127,13 @@ export class ProjectRepo {
       delete project.worktreeCopy;
       Object.assign(project, copySetting(input.worktreeCopy));
     }
+
+    if (input.defaultPlacement)
+      project.defaultPlacement = input.defaultPlacement;
+    else if (input.defaultPlacement === null) delete project.defaultPlacement;
+
+    if (input.machineSize) project.machineSize = input.machineSize;
+    else if (input.machineSize === null) delete project.machineSize;
 
     this.file.save();
 

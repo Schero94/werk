@@ -1,47 +1,97 @@
 import type {Server} from 'node:http';
 
-import {type AppHandlers, createHost, type Host} from '@n8n-loop/host';
+import {
+  type BlobStore,
+  createHost,
+  ExternalOAuthCallback,
+  GcsBlobStore,
+  type Host,
+  previewHandler,
+  ServerSql,
+  stagedDir,
+  threadAttachmentsDir,
+} from '@n8n-loop/host';
 import type {CloudProvider} from '@n8n-loop/sandbox';
 
+import {accountGate} from './account-gate';
+import {AccountHosts} from './account-hosts';
+import {AccountDirectory} from './accounts';
+import {deviceGate} from './device-gate';
 import {DeviceStore} from './devices';
 import {type ServerConfig, serverEnv} from './env';
-import {createHttpServer} from './http';
-
-/**
- * Calls only a desktop app serves (terminals, tabs, its dev-data switch). The dispatcher already refuses them for
- * remote clients; these answer anything that slips past the same way.
- */
-const noAppHandlers = new Proxy({} as AppHandlers, {
-  get: (_, name) => () => {
-    throw new Error(
-      `${String(name)} only works in the desktop app on the computer running the host.`,
-    );
-  },
-});
+import {createHttpServer, MCP_OAUTH_CALLBACK_PATH} from './http';
+import {noAppHandlers} from './no-app';
+import {SignIn} from './sign-in';
 
 export interface CloudServer {
-  host: Host;
-  devices: DeviceStore;
   http: Server;
+  /** One person's server: its host and paired devices. Absent when accounts sign in. */
+  host?: Host;
+  devices?: DeviceStore;
+  /** Accounts' server: who signs in, and each account's host. */
+  accounts?: {directory: AccountDirectory; hosts: AccountHosts; signIn: SignIn};
   close(): Promise<void>;
 }
 
-/** A cloud host: `createHost` on a cloud-only env, served over HTTP to paired devices. Not listening yet. */
-export function createCloudServer(
-  config: Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'>,
-  options: {cloudProvider?: CloudProvider; loadCatalog?: boolean} = {},
-): CloudServer {
-  const host = createHost({
-    env: serverEnv(config, options.cloudProvider),
+type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
+  Partial<
+    Pick<
+      ServerConfig,
+      | 'databaseUrl'
+      | 'publicUrl'
+      | 'google'
+      | 'allowedDomains'
+      | 'allowedEmails'
+      | 'gcsBucket'
+      | 'hostIdleMs'
+      | 'sandbox'
+    >
+  >;
+
+/**
+ * A cloud host served over HTTP. With a database it's an accounts' server: people sign in and each account gets a host
+ * on Postgres. Without, it's one person's: devices pair with a code and the host keeps files. Not listening yet.
+ */
+export async function createCloudServer(
+  config: Config,
+  options: {
+    cloudProvider?: CloudProvider;
+    loadCatalog?: boolean;
+    blobs?: BlobStore;
+  } = {},
+): Promise<CloudServer> {
+  if (config.databaseUrl) return accountsServer(config, options);
+
+  const publicUrl = (config.publicUrl ?? 'http://localhost:4317').replace(
+    /\/$/,
+    '',
+  );
+
+  const mcpOAuth = new ExternalOAuthCallback(
+    `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+  );
+
+  const host = await createHost({
+    env: serverEnv(config, options.cloudProvider, mcpOAuth),
     loadCatalog: options.loadCatalog,
   });
 
+  const preview = previewHandler(
+    id => threadAttachmentsDir(config.dataDir, id),
+    undefined,
+    undefined,
+    () => stagedDir(config.dataDir),
+  );
+
   const devices = new DeviceStore(config.dataDir);
   const http = createHttpServer({
-    dispatcher: host.dispatcher(() => noAppHandlers),
-    events: host.events,
-    devices,
+    gate: deviceGate(devices, {
+      dispatcher: host.dispatcher(() => noAppHandlers),
+      events: host.events,
+      preview,
+    }),
     webDir: config.webDir,
+    mcpOAuth,
   });
 
   return {
@@ -49,9 +99,69 @@ export function createCloudServer(
     devices,
     http,
     async close() {
+      mcpOAuth.close();
       http.closeAllConnections();
       await new Promise<void>(resolve => http.close(() => resolve()));
       await host.dispose();
+    },
+  };
+}
+
+async function accountsServer(
+  config: Config,
+  options: {
+    cloudProvider?: CloudProvider;
+    loadCatalog?: boolean;
+    blobs?: BlobStore;
+  },
+): Promise<CloudServer> {
+  const publicUrl = (config.publicUrl ?? 'http://localhost:4317').replace(
+    /\/$/,
+    '',
+  );
+
+  const mcpOAuth = new ExternalOAuthCallback(
+    `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+  );
+
+  const blobs =
+    options.blobs ??
+    (config.gcsBucket
+      ? new GcsBlobStore({bucket: config.gcsBucket})
+      : undefined);
+
+  const directorySql = new ServerSql(config.databaseUrl!, 'directory');
+  const directory = await AccountDirectory.open(directorySql);
+  const hosts = new AccountHosts(
+    {...config, databaseUrl: config.databaseUrl},
+    {...options, mcpOAuthCallback: mcpOAuth, blobs},
+  );
+
+  const signIn = new SignIn({
+    publicUrl,
+    google: config.google,
+    allowedDomains: config.allowedDomains,
+    allowedEmails: config.allowedEmails,
+  });
+
+  const http = createHttpServer({
+    gate: accountGate(directory, hosts, signIn),
+    webDir: config.webDir,
+    mcpOAuth,
+    healthCheck: async () => {
+      await directorySql.query('select 1');
+    },
+  });
+
+  return {
+    http,
+    accounts: {directory, hosts, signIn},
+    async close() {
+      mcpOAuth.close();
+      http.closeAllConnections();
+      await new Promise<void>(resolve => http.close(() => resolve()));
+      await hosts.close();
+      await directorySql.close();
     },
   };
 }

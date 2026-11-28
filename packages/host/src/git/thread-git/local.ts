@@ -71,9 +71,9 @@ export interface LocalThread {
   /** The project folders the thread works in. */
   folders: Folder[];
   /** The thread's events so far, to tell its edits from other threads'. */
-  events: () => readonly CoreEvent[];
+  events: () => readonly CoreEvent[] | Promise<readonly CoreEvent[]>;
   /** The other threads working in the same checkout. */
-  others: () => OtherThread[];
+  others: () => OtherThread[] | Promise<OtherThread[]>;
   /** Serializes git work that writes to a repository. */
   locks: Pick<GitLocks, 'repo'>;
 }
@@ -98,7 +98,7 @@ export class LocalThreadGit implements ThreadGit {
     const theirs = await othersOnly(
       this.folders,
       state.uncommittedPaths,
-      this.thread.events(),
+      await this.thread.events(),
       this.thread.others,
     );
 
@@ -376,8 +376,8 @@ export class LocalThreadGit implements ThreadGit {
 
   async diffs(paths: string[]): Promise<(FileDiff | {error: string})[]> {
     const head = await atHead(this.folders, paths);
-    let others: OtherThread[] | undefined;
-    const lazyOthers = () => (others ??= this.thread.others());
+    let others: Promise<OtherThread[]> | undefined;
+    const lazyOthers = () => (others ??= Promise.resolve(this.thread.others()));
 
     // A few at a time: a file other threads edited too runs git on its own to count its lines.
     return mapLimit(paths, DIFF_CONCURRENCY, async path => {
@@ -462,19 +462,19 @@ export class LocalThreadGit implements ThreadGit {
   }
 
   /** The thread's files that other threads working in the same checkout changed too. */
-  private sharedDetail(paths: string[]) {
-    return sharedFiles(
-      this.folders,
-      paths,
+  private async sharedDetail(paths: string[]) {
+    const [events, others] = await Promise.all([
       this.thread.events(),
       this.thread.others(),
-    );
+    ]);
+
+    return sharedFiles(this.folders, paths, events, others);
   }
 
   /** A file's diff against HEAD; when other threads changed it too, only this thread's part, if it can be told apart. */
   private async fileDiff(
     path: string,
-    others: () => OtherThread[],
+    others: () => OtherThread[] | Promise<OtherThread[]>,
     head: AtHead,
   ): Promise<FileDiff> {
     const file = locateFile(this.folders, path);
@@ -487,12 +487,17 @@ export class LocalThreadGit implements ThreadGit {
     const original = head.texts.get(file.absolute) ?? '';
 
     if (modified !== '') {
+      const [events, otherList] = await Promise.all([
+        this.thread.events(),
+        others(),
+      ]);
+
       const own = ownFileText(
         this.folders,
         file.absolute,
         original,
-        this.thread.events(),
-        others(),
+        events,
+        otherList,
       );
 
       if (own !== null && own !== modified) {

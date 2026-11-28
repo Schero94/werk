@@ -16,6 +16,7 @@ import {browserTools} from '../browser';
 import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
+import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -54,6 +55,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         // A reviewer may read skills but not write learned ones.
         ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
+        store.placement(threadId) === 'cloud' ? sessionSandbox : undefined,
       ),
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
@@ -138,7 +140,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       botHandoffTools({
         self: () => ctx.bots.ofThread(threadId),
         bots: () => ctx.bots.all(),
-        events: id => ctx.threads.peekEvents(id),
+        events: id => ctx.threads.cachedEvents(id),
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
@@ -146,7 +148,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       botSettingsTools({
         self: () => ctx.bots.ofThread(threadId),
         bots: () => ctx.bots.all(),
-        events: id => ctx.threads.peekEvents(id),
+        events: id => ctx.threads.cachedEvents(id),
         save: (id, input) => ctx.bots.save(id, input),
         apps: () => usableApps(ctx),
         knownModel: id => !!settings.model(id),
@@ -165,6 +167,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         threadDir: store.attachmentsDir(threadId),
         sandbox,
         designDir: project.dirs[0],
+        projectKey: project.id,
         choices: ctx.themeChoices,
         inspect: env.desktop?.inspectPage,
       }),
@@ -175,17 +178,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               threadDir: store.attachmentsDir(threadId),
             }),
           ]
-        : []),
+        : store.thread(threadId)?.placement === 'cloud'
+          ? [
+              browserTools({
+                browser: sandboxBrowser(sandbox, threadId),
+                threadDir: store.attachmentsDir(threadId),
+              }),
+            ]
+          : []),
       appTools({
         mcp: mcpAppTool({service: ctx.mcp, onChanged}),
         settings: {host: ctx.settingsHost, threadId},
-        // Cloud threads move between worktrees from the workspace bar only, for now.
-        ...(store.thread(threadId)?.placement !== 'cloud' && {
-          worktree: threadWorktreeHost(ctx, threadId),
-        }),
+        worktree: threadWorktreeHost(ctx, threadId),
         // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
-        // bot's conversation stays in its own place. Cloud threads can still list and create repo projects (moves are
-        // rejected in plan()).
+        // bot's conversation stays in its own place.
         ...(!ctx.bots.ofThread(threadId) && {
           project: threadProjectHost(ctx, threadId),
         }),

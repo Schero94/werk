@@ -59,12 +59,12 @@ function classifier(
   return {fn, calls};
 }
 
-function fresh(
+async function fresh(
   opts: {classify?: ClassifyFn; savesFreely?: boolean; now?: () => number} = {},
 ) {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-learning-'));
   const memory = new JsonMemoryStore(testEnv(dir));
-  const watch = new MemoryWatch({
+  const watch = await MemoryWatch.open({
     dataDir: dir,
     memory,
     mode: () => 'on',
@@ -129,7 +129,7 @@ test('ready: what is known is kept on first sight; a guess, or where code lives,
 test('a habit the user shows becomes memory once a second conversation shows it, marked inferred', async () => {
   const text = 'Prefers working previews over diagrams';
   const c = classifier({[text]: 'preference'});
-  const {memory, watch} = fresh({classify: c.fn});
+  const {memory, watch} = await fresh({classify: c.fn});
 
   const [first] = await watch.submit([habit(text, 't1')]);
   assert.equal(first!.action, 'noted');
@@ -155,7 +155,7 @@ test('a habit the user shows becomes memory once a second conversation shows it,
 
 test('something the user wants built is the project’s work for now, not a preference that follows them everywhere', async () => {
   const text = 'Wants approvals reachable from the browser view';
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     classify: classifier({[text]: 'task-detail'}).fn,
   });
 
@@ -173,7 +173,7 @@ test('something the user wants built is the project’s work for now, not a pref
 });
 
 test('what a thread taught memory can be listed by the thread, and undone', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   await watch.submit([cand('Tests run with pnpm -F core test')]);
   await watch.submit([
     cand('Releases are cut from the release branch', {threadId: 't2'}),
@@ -257,7 +257,7 @@ test('code an entry names is found by how it is written, and looked up in the pr
 
 test('with ask-first on, a habit shown twice waits in the inbox, and approving it keeps what was seen', async () => {
   const text = 'Prefers working previews over diagrams';
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     classify: classifier({[text]: 'preference'}).fn,
     savesFreely: false,
   });
@@ -273,7 +273,7 @@ test('with ask-first on, a habit shown twice waits in the inbox, and approving i
 test('a rewording in another conversation is the same signal when the classifier says so', async () => {
   const a = 'Prefers simple single-screen flows';
   const b = 'Wants easy interfaces over multi-step wizards';
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     classify: classifier({[a]: 'preference', [b]: 'preference'}, {[b]: a}).fn,
   });
 
@@ -288,7 +288,7 @@ test('a rewording in another conversation is the same signal when the classifier
 test('where code lives waits for a second conversation; a gotcha does not', async () => {
   const where = 'Preview components live under the previews folder';
   const gotcha = 'Building the DMG must run outside the sandbox';
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     classify: classifier({[where]: 'structure', [gotcha]: 'gotcha'}).fn,
   });
 
@@ -308,7 +308,7 @@ test('where code lives waits for a second conversation; a gotcha does not', asyn
 });
 
 test('the budget takes the best known first, and never holds back what the user said', async () => {
-  const {watch} = fresh({savesFreely: false});
+  const {watch} = await fresh({savesFreely: false});
   const filler = ['Alpha uses vite', 'Beta uses oxlint', 'Gamma uses zod'];
   const said = 'Always leave changes uncommitted for review';
   const out = await watch.submit([
@@ -328,7 +328,7 @@ test('the budget takes the best known first, and never holds back what the user 
 test('a verdict that something is not worth keeping is remembered, not asked for again', async () => {
   const text = 'The suite took twelve seconds on this run';
   const c = classifier({[text]: 'measurement'});
-  const {watch} = fresh({classify: c.fn});
+  const {watch} = await fresh({classify: c.fn});
   const [first] = await watch.submit([cand(text)]);
   const [second] = await watch.submit([cand(text, {threadId: 't2'})]);
   assert.equal(first!.guard, 'durable');
@@ -339,7 +339,7 @@ test('a verdict that something is not worth keeping is remembered, not asked for
 
 test('the classifier’s cues are kept on the entry, for recall', async () => {
   const text = 'Only commit staged changes';
-  const {memory, watch} = fresh({
+  const {memory, watch} = await fresh({
     classify: classifier({}, {}, {[text]: ['commit', 'git', 'stage']}).fn,
   });
 
@@ -350,7 +350,7 @@ test('the classifier’s cues are kept on the entry, for recall', async () => {
 
 test('an entry the user removes by hand is not learned again', async () => {
   const text = 'Tests run with pnpm -F core test';
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   await watch.submit([cand(text)]);
   const [entry] = await memory.find({scopes: [repo]});
   await memory.apply(repo, {kind: 'remove', entryId: entry!.id}, 'user');
@@ -432,7 +432,7 @@ function turn(
 }
 
 test('what becomes of the turn an entry was recalled in counts for or against it', async () => {
-  const {memory, watch} = fresh();
+  const {memory, watch} = await fresh();
   await watch.submit([cand('Tests run with pnpm -F core test')]);
   const [entry] = await memory.find({scopes: [repo]});
   const id = entry!.id;
@@ -469,7 +469,7 @@ test('what becomes of the turn an entry was recalled in counts for or against it
 
 test('a thread’s share of the budget is a day’s, so a long thread keeps learning', async () => {
   let now = Date.UTC(2026, 10, 13, 12);
-  const {watch} = fresh({now: () => now, savesFreely: false});
+  const {watch} = await fresh({now: () => now, savesFreely: false});
   const texts = ['Alpha uses vite', 'Beta uses oxlint', 'Gamma uses zod'];
   await watch.submit(texts.map(t => cand(`${t} everywhere`)));
   const [held] = await watch.submit([cand('Delta uses electron shell')]);
@@ -528,7 +528,7 @@ test('memory an earlier data folder left behind is taken in once, following a re
     }),
   );
 
-  const {dir, memory, watch} = fresh({savesFreely: false});
+  const {dir, memory, watch} = await fresh({savesFreely: false});
   // Already here: the same preference, and a fact saved under the repository's old remote.
   await memory.apply(
     user,

@@ -156,7 +156,7 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
  * starts with `server` on and `cloud` off); the user's choice always wins. Adding an id here is all it takes to ship something
  * unfinished without showing it.
  */
-export const FeatureFlagId = z.enum(['cloud', 'server']);
+export const FeatureFlagId = z.enum(['cloud', 'server', 'account']);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
 export const FEATURE_FLAGS: Record<
@@ -173,7 +173,20 @@ export const FEATURE_FLAGS: Record<
     description:
       'Run threads, settings and storage in a process of their own, with the data in a database inside the data folder, as the cloud will. Turning it on copies the files in and leaves them; turning it off copies everything back. Takes effect the next time the app starts.',
   },
+  account: {
+    label: 'Cloud account',
+    description:
+      'Sign in to a cloud account to sync threads and settings across devices and run new threads in cloud sandboxes by default.',
+  },
 };
+
+/** How big a cloud sandbox machine is. */
+export const CloudMachineSize = z.enum(['small', 'medium', 'large']);
+export type CloudMachineSize = z.infer<typeof CloudMachineSize>;
+
+/** Where new threads run by default: on this computer, or in a cloud sandbox. */
+export const ThreadPlacementDefault = z.enum(['local', 'cloud']);
+export type ThreadPlacementDefault = z.infer<typeof ThreadPlacementDefault>;
 
 /** Which feature flags are on, as the host resolves them; every flag is listed. */
 export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
@@ -239,6 +252,10 @@ export const SettingsView = z.object({
     apiUrl: z.string().nullable(),
     /** A token for cloning and pushing private repositories from a Daytona sandbox. */
     hasGitToken: z.boolean(),
+    /** Account-wide default for where new threads run when signed in (or Cloud is enabled). */
+    defaultPlacement: ThreadPlacementDefault,
+    /** Account-wide default cloud sandbox machine size. */
+    machineSize: CloudMachineSize,
   }),
 });
 export type SettingsView = z.infer<typeof SettingsView>;

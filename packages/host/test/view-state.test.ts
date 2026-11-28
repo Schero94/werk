@@ -13,7 +13,7 @@ const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'rokura-view-')));
 
 test('view state set by one window reaches the others and outlives the host', async () => {
   const dataDir = folder();
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const a = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,
@@ -57,7 +57,7 @@ test('view state set by one window reaches the others and outlives the host', as
     {drafts},
   );
 
-  const again = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const again = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const c = connectInMemory(
     again.dispatcher(() => ({}) as never),
     again.events,
@@ -70,7 +70,7 @@ test('view state set by one window reaches the others and outlives the host', as
 
 test('view state lives behind Storage and refuses names and sizes that are not view state', async () => {
   const storage = memoryStorage();
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(folder()),
     loadCatalog: false,
     storage,
@@ -82,16 +82,20 @@ test('view state lives behind Storage and refuses names and sizes that are not v
   );
 
   await client.invoke('setViewState', 'placeViews', {'p1:local': 't1'});
-  assert.match(storage.documents.read(VIEW_STATE_DOC) ?? '', /p1:local/);
+  assert.match(
+    (await storage.documents.read(VIEW_STATE_DOC)) ?? '',
+    /p1:local/,
+  );
+
   await assert.rejects(client.invoke('setViewState', '../settings', 1));
 
   const state = new ViewState(new MemoryDocuments(), () => {});
-  assert.throws(
+  await assert.rejects(
     () => state.set('drafts', 'x'.repeat(MAX_VIEW_VALUE)),
     /too big/,
   );
 
-  assert.deepEqual(state.all(), {});
+  assert.deepEqual(await state.all(), {});
 
   client.close();
   await host.dispose(1000);

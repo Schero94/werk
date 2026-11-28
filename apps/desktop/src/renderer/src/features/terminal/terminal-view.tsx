@@ -1,3 +1,4 @@
+import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
 import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
 import {WebglAddon} from '@xterm/addon-webgl';
@@ -6,14 +7,15 @@ import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
 import {useEffect, useRef} from 'react';
 
-import {host as rokura, local} from '@/lib/host';
+import {host as rokura, terminals} from '@/lib/host';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {terminalLook} from './xterm-style';
 
 /**
- * One shell's screen. The shell runs in the main process and outlives this view: on mount it replays what the shell
+ * One shell's screen. The shell runs in the desktop app's main process, or on a cloud machine through the host, and
+ * outlives this view: on mount it replays what the shell
  * printed so far, then follows its output. Hidden tabs stay mounted so their scrollback and selection survive.
  */
 export function TerminalView({id, active}: {id: string; active: boolean}) {
@@ -22,8 +24,11 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
 
   useEffect(() => {
     const el = host.current;
-    // Terminals run on the host's machine; there are no terminal tabs to show without one.
-    const api = local();
+    // The host's shells are on cloud machines; the rest are this computer's, which only the desktop app has.
+    const api = terminals(
+      id.startsWith(HOST_TERMINAL_PREFIX) ? 'cloud' : 'local',
+    );
+
     if (!el || !api) return;
     const t = new Terminal({
       ...terminalLook(),
@@ -122,7 +127,11 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     // ⌘K (Ctrl+Shift+K elsewhere) clears the screen and scrollback, as in iTerm and Terminal. It's the terminal's own
     // action, so the shell sees nothing and keeps its prompt; Ctrl+L still goes to the shell as usual.
     t.attachCustomKeyEventHandler(e => {
-      const mac = rokura.platform === 'darwin';
+      const mac =
+        rokura.platform === 'darwin' ||
+        (rokura.platform === 'web' &&
+          /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
+
       const clear =
         e.key.toLowerCase() === 'k' &&
         !e.altKey &&

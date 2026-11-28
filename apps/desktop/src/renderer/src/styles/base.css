@@ -92,6 +92,15 @@ h3 {
   background-color: color-mix(in oklab, var(--color-accent-3) 48%, transparent);
 }
 
+/* Web in-page find matches (features/find/web-find-bar.tsx). */
+::highlight(loop-find) {
+  background-color: color-mix(in oklab, var(--color-accent-3) 26%, transparent);
+}
+
+::highlight(loop-find-active) {
+  background-color: color-mix(in oklab, var(--color-accent-3) 62%, transparent);
+}
+
 :focus-visible {
   outline: 3px solid var(--color-focus-ring);
   outline-offset: 2px;

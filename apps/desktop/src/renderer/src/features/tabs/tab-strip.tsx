@@ -232,15 +232,20 @@ function WithTabMenu({
   children: ReactElement;
 }) {
   const local = localApi();
-  if (!menu || !local) return children;
+  if (!menu) return children;
+  if (!local && menu.kind !== 'file') return children;
 
   const browser =
-    menu.kind === 'page' || (!menu.unsavedNew && canOpenInBrowser(menu.path));
+    local &&
+    (menu.kind === 'page' || (!menu.unsavedNew && canOpenInBrowser(menu.path)));
 
   const copyPath = async () => {
     try {
-      const fullPath =
-        menu.kind === 'file'
+      const fullPath = !local
+        ? menu.kind === 'file'
+          ? menu.path
+          : null
+        : menu.kind === 'file'
           ? await local.filePath(menu.path)
           : await local.pagePath(menu.threadId, menu.callId, menu.file);
 
@@ -258,6 +263,8 @@ function WithTabMenu({
   };
 
   const open = async (action: 'browser' | 'reveal') => {
+    if (!local) return;
+
     try {
       if (menu.kind === 'file') await local.openFile(menu.path, action);
       else await local.openPage(menu.threadId, menu.callId, menu.file, action);
@@ -272,7 +279,7 @@ function WithTabMenu({
       <ContextMenuContent>
         <ContextMenuItem onClick={() => void copyPath()}>
           <CopyIcon />
-          Copy full path
+          {local ? 'Copy full path' : 'Copy path'}
         </ContextMenuItem>
         {browser && (
           <ContextMenuItem onClick={() => void open('browser')}>
@@ -280,10 +287,12 @@ function WithTabMenu({
             Open in browser
           </ContextMenuItem>
         )}
-        <ContextMenuItem onClick={() => void open('reveal')}>
-          <FolderIcon />
-          {revealLabel(host.platform)}
-        </ContextMenuItem>
+        {local && (
+          <ContextMenuItem onClick={() => void open('reveal')}>
+            <FolderIcon />
+            {revealLabel(host.platform)}
+          </ContextMenuItem>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

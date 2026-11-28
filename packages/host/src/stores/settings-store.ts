@@ -121,8 +121,14 @@ interface StoredSettings {
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
   theme?: string;
-  /** Daytona's API URL. Versions up to 3 also kept its API key and git token here. */
-  daytona?: {apiKey?: string; apiUrl?: string; gitToken?: string};
+  /** Daytona's API URL and cloud defaults. Versions up to 3 also kept its API key and git token here. */
+  daytona?: {
+    apiKey?: string;
+    apiUrl?: string;
+    gitToken?: string;
+    defaultPlacement?: 'local' | 'cloud';
+    machineSize?: 'small' | 'medium' | 'large';
+  };
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
   mcpSecrets?: Record<string, string>;
   mcpAuth?: Record<string, string>;
@@ -170,8 +176,10 @@ export class SettingsStore {
   private version = 0;
   private authVersion = 0;
 
+  private pendingWrite: Promise<void> = Promise.resolve();
+
   /** `docs` keeps settings.json and auth.json; files in the data folder when absent. */
-  constructor(
+  private constructor(
     env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
     docs?: DocumentStore,
   ) {
@@ -179,29 +187,44 @@ export class SettingsStore {
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
     this.data = {...DEFAULTS, credentials: [], models: []};
-    this.loadAuth();
-    if (this.docs.version(SETTINGS) !== 0) this.load();
+  }
+
+  static async open(
+    env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
+    docs?: DocumentStore,
+  ): Promise<SettingsStore> {
+    const store = new SettingsStore(env, docs);
+    await store.loadAuth();
+    if ((await store.docs.version(SETTINGS)) !== 0) await store.load();
+    await store.flush();
+
+    return store;
   }
 
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
-  refresh(): boolean {
+  async refresh(): Promise<boolean> {
+    await this.pendingWrite;
     let changed = false;
 
-    if (this.docs.version(AUTH) !== this.authVersion) {
-      this.loadAuth();
+    if ((await this.docs.version(AUTH)) !== this.authVersion) {
+      await this.loadAuth();
       changed = true;
     }
 
-    if (this.docs.version(SETTINGS) !== this.version)
-      changed = this.load() || changed;
+    if ((await this.docs.version(SETTINGS)) !== this.version)
+      changed = (await this.load()) || changed;
 
     return changed;
   }
 
-  private loadAuth(): void {
-    this.authVersion = this.docs.version(AUTH);
+  async flush(): Promise<void> {
+    await this.pendingWrite;
+  }
 
-    const text = this.docs.read(AUTH);
+  private async loadAuth(): Promise<void> {
+    this.authVersion = await this.docs.version(AUTH);
+
+    const text = await this.docs.read(AUTH);
 
     if (text === undefined) {
       this.auth = {};
@@ -212,15 +235,15 @@ export class SettingsStore {
     try {
       this.auth = JSON.parse(text) ?? {};
     } catch (err) {
-      this.docs.setAside(AUTH, (err as Error).message);
+      await this.docs.setAside(AUTH, (err as Error).message);
       this.authVersion = 0;
       this.auth = {};
     }
   }
 
-  private load(): boolean {
-    this.version = this.docs.version(SETTINGS);
-    const text = this.docs.read(SETTINGS);
+  private async load(): Promise<boolean> {
+    this.version = await this.docs.version(SETTINGS);
+    const text = await this.docs.read(SETTINGS);
     if (text === undefined) return false;
 
     try {
@@ -233,7 +256,7 @@ export class SettingsStore {
       };
     } catch (err) {
       // What's already loaded stays; the unreadable file is kept for rescue rather than overwritten by the next save.
-      this.docs.setAside(SETTINGS, (err as Error).message);
+      await this.docs.setAside(SETTINGS, (err as Error).message);
       this.version = 0;
 
       return false;
@@ -257,8 +280,6 @@ export class SettingsStore {
 
   /** The saved rules that still parse; a hand-edited file can't smuggle in a malformed one. */
   get rules(): PermissionRule[] {
-    this.refresh();
-
     return (this.data.rules ?? []).flatMap(r => {
       const parsed = PermissionRule.safeParse(r);
 
@@ -268,7 +289,6 @@ export class SettingsStore {
 
   /** Saves rules, skipping ones already saved. A new rule replaces one with the same match and the other decision. */
   addRules(rules: readonly PermissionRule[]): void {
-    this.refresh();
     let saved = this.rules;
 
     for (const rule of rules) {
@@ -286,7 +306,6 @@ export class SettingsStore {
   }
 
   removeRule(rule: PermissionRule): void {
-    this.refresh();
     this.data.rules = this.rules.filter(r => !sameRule(r, rule));
     this.save();
   }
@@ -431,6 +450,21 @@ export class SettingsStore {
     };
   }
 
+  /** The GitHub token cloud machines clone and push with, decrypted; saved apart from the Daytona key. */
+  get gitToken(): string | undefined {
+    return this.decrypt(this.auth.daytona?.gitToken) || undefined;
+  }
+
+  /** Account-wide default for where new threads run (`cloud` or `local`). */
+  get defaultPlacement(): 'local' | 'cloud' {
+    return this.data.daytona?.defaultPlacement ?? 'cloud';
+  }
+
+  /** Account-wide default cloud sandbox machine size (`medium` when unset). */
+  get machineSize(): 'small' | 'medium' | 'large' {
+    return this.data.daytona?.machineSize ?? 'medium';
+  }
+
   /** The model the user picked for observational memory, if it's still enabled. */
   get observerModel(): ModelConfig | undefined {
     return this.model(this.data.observerModelId);
@@ -535,7 +569,9 @@ export class SettingsStore {
     if (
       u.daytonaApiKey !== undefined ||
       u.daytonaApiUrl !== undefined ||
-      u.gitToken !== undefined
+      u.gitToken !== undefined ||
+      u.defaultPlacement !== undefined ||
+      u.machineSize !== undefined
     ) {
       const d = {...this.data.daytona};
       const secrets = {...this.auth.daytona};
@@ -552,6 +588,10 @@ export class SettingsStore {
         if (u.daytonaApiUrl?.trim()) d.apiUrl = u.daytonaApiUrl.trim();
         else delete d.apiUrl;
       }
+
+      if (u.defaultPlacement !== undefined)
+        d.defaultPlacement = u.defaultPlacement;
+      if (u.machineSize !== undefined) d.machineSize = u.machineSize;
 
       this.data.daytona = d;
       this.auth.daytona = secrets;
@@ -1023,6 +1063,8 @@ export class SettingsStore {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
         hasGitToken: Boolean(this.decrypt(this.auth.daytona?.gitToken)),
+        defaultPlacement: this.defaultPlacement,
+        machineSize: this.machineSize,
       },
     };
   }
@@ -1246,10 +1288,18 @@ export class SettingsStore {
 
   private save(): void {
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
-    this.docs.write(AUTH, JSON.stringify(this.auth, null, 2));
-    this.authVersion = this.docs.version(AUTH);
-    this.docs.write(SETTINGS, JSON.stringify(this.data, null, 2));
-    this.version = this.docs.version(SETTINGS);
+    const authJson = JSON.stringify(this.auth, null, 2);
+    const dataJson = JSON.stringify(this.data, null, 2);
+    const next = this.pendingWrite.then(async () => {
+      await this.docs.write(AUTH, authJson);
+      this.authVersion = await this.docs.version(AUTH);
+      await this.docs.write(SETTINGS, dataJson);
+      this.version = await this.docs.version(SETTINGS);
+    });
+
+    this.pendingWrite = next.catch(err => {
+      console.error('SettingsStore write failed:', err);
+    });
   }
 
   private encrypt(value: string): string | undefined {

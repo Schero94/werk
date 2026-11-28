@@ -48,6 +48,52 @@ export function isHostServer(config: unknown): boolean {
 }
 
 /**
+ * Only remote (URL) servers, kept in a single document such as the account's storage. Used by cloud-only hosts that
+ * have no local machine to run stdio commands on and must not share a global file on the server.
+ */
+export class DocumentMcpConfig implements McpConfigStore {
+  constructor(
+    private readonly document: McpDocument,
+    readonly location = 'account',
+  ) {}
+
+  read(): McpFile {
+    const file = parseMcpFile(this.location, this.document.read());
+    const servers: McpFile['servers'] = {};
+    for (const [name, config] of Object.entries(file.servers))
+      if (!isHostServer(config)) servers[name] = config;
+
+    return {
+      file: this.location,
+      servers,
+      ...(file.error && {error: file.error}),
+    };
+  }
+
+  update(change: (servers: Record<string, unknown>) => void): void {
+    const servers = this.readServers();
+    change(servers);
+
+    for (const [name, config] of Object.entries(servers)) {
+      if (isHostServer(config))
+        throw new Error(
+          `MCP server "${name}" runs a local command, which isn't supported on a cloud host. Use a remote URL server instead.`,
+        );
+    }
+
+    this.document.write(`${JSON.stringify({mcpServers: servers}, null, 2)}\n`);
+  }
+
+  private readServers(): Record<string, unknown> {
+    const text = this.document.read();
+    if (text === undefined) return {};
+    const data = JSON.parse(text) as {mcpServers?: Record<string, unknown>};
+
+    return {...data.mcpServers};
+  }
+}
+
+/**
  * Remote servers follow the account; servers that run a command on this computer stay in its own file. Reads join the
  * two (this computer's server wins a name both have); a change saves each server where it belongs, so a server that
  * turns from a command into a URL moves to the account and back.

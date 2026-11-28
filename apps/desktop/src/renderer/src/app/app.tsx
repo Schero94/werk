@@ -11,7 +11,7 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
 
-import {PaperclipIcon, SpinnerIcon} from '@/components/icons';
+import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
 import {
@@ -75,6 +75,7 @@ import {
 } from '@/features/comments';
 import {
   BtwCard,
+  CloudProgressBar,
   Composer,
   ComposerControls,
   ComposerDock,
@@ -95,6 +96,7 @@ import {
   windowAt,
 } from '@/features/context-meter';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
+import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
 import {type HubView, isBotsPage} from '@/features/hub';
 import {useMcpIcons} from '@/features/mcp';
@@ -148,7 +150,7 @@ import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
-import {host, local as localApi, NEW_THREAD_EVENT} from '@/lib/host';
+import {host, local as localApi, NEW_THREAD_EVENT, terminals} from '@/lib/host';
 import {
   newThreadKey,
   type Place,
@@ -183,9 +185,9 @@ import {
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
+import {useCheckoutGit} from './use-checkout-git';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
-import {useLocalGit} from './use-local-git';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
 import {usePlace} from './use-place';
 import {useScrollFade} from './use-scroll-fade';
@@ -529,17 +531,22 @@ export function App() {
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
   const cloudHere = cloudThread || placement === 'cloud';
 
-  // The path and quick-open switcher name the local checkout's branch for a git project; also read when a worktree
-  // is open (when the project has local worktrees) so ⌘P knows the main checkout's branch name.
+  // Terminals for this checkout: on the cloud machine from any app, on this computer only in the desktop app.
+  const shells = terminals(placement);
+
+  // The path and quick-open switcher name the main checkout's branch, on this computer or the cloud machine;
+  // also read when a worktree is open (when the project has local worktrees) so ⌘P knows the main checkout's branch name.
+  // Before Cloud has a machine the host answers with the branch it will check out, without starting one.
   const hasLocalWorktrees =
     currentProject?.worktrees.some(w => (w.placement ?? 'local') === 'local') ??
     false;
 
-  const localGit = useLocalGit(
+  const checkoutGit = useCheckoutGit(
     currentProject?.id ?? null,
+    placement,
     !!currentProject &&
-      placement === 'local' &&
-      (placeWorktreeId === null || hasLocalWorktrees),
+      (placeWorktreeId === null ||
+        (placement === 'local' && hasLocalWorktrees)),
     `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
   );
 
@@ -580,7 +587,6 @@ export function App() {
     artifacts,
     items: transcript.items,
     running: transcript.running,
-    local,
     activeTabId,
     setActiveTabId,
   });
@@ -846,9 +852,8 @@ export function App() {
     },
   );
 
-  // Cmd+P opens a file by name, only where the project's files are.
-  const canQuickOpen =
-    Boolean(explorerKey) && !cloudThread && placement !== 'cloud';
+  // Cmd+P opens a file by name, whenever a project is open.
+  const canQuickOpen = Boolean(explorerKey);
 
   // Read by the shortcuts once they're set up below; assigned each render with what's on screen then.
   const keys = useRef<{
@@ -883,17 +888,17 @@ export function App() {
     });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
-  useFindShortcut(
-    JSON.stringify([
-      session?.threadId ?? null,
-      activeTabId,
-      showSettings,
-      rail?.page ?? 'settings',
-      showUsage,
-      showChanges,
-      editor ? [editor.projectId, editor.tab] : null,
-    ]),
-  );
+  const findView = JSON.stringify([
+    session?.threadId ?? null,
+    activeTabId,
+    showSettings,
+    rail?.page ?? 'settings',
+    showUsage,
+    showChanges,
+    editor ? [editor.projectId, editor.tab] : null,
+  ]);
+
+  useFindShortcut(findView);
 
   const cloudProgress = useCloudProgress(session?.threadId ?? null);
 
@@ -1258,9 +1263,9 @@ export function App() {
     : placeWorktree
       ? {kind: 'worktree' as const, label: placeWorktree.name}
       : placement === 'cloud'
-        ? {kind: 'cloud' as const, label: 'Cloud'}
-        : localGit?.git && localGit.branch
-          ? {kind: 'branch' as const, label: localGit.branch}
+        ? {kind: 'cloud' as const, label: checkoutGit?.branch ?? 'Cloud'}
+        : checkoutGit?.git && checkoutGit.branch
+          ? {kind: 'branch' as const, label: checkoutGit.branch}
           : null;
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
@@ -1301,7 +1306,7 @@ export function App() {
   keys.current = {
     // Ctrl+` flips between the conversation and a terminal.
     toggleTerminal: () => {
-      if (!showingThreadArea || !local) return;
+      if (!showingThreadArea || !shells) return;
       if (showingTool) selectTab(null);
       else tabs.showTerminal();
     },
@@ -1351,13 +1356,13 @@ export function App() {
 
   /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
   const runInTerminal = async (command: string) => {
-    if (!place || !local || !explorerKey) return;
+    if (!place || !shells || !explorerKey) return;
 
     try {
-      const tab = await local.openTerminalTab(place, explorerKey);
+      const tab = await shells.openTerminalTab(place, explorerKey);
       selectTab(tab.id);
       // The shell starts once its tab is drawn; what's written before then is typed when it does.
-      await local.terminalWrite(tab.terminalId, `${command}\r`);
+      await shells.terminalWrite(tab.terminalId, `${command}\r`);
     } catch (err) {
       console.error(err);
     }
@@ -1380,7 +1385,7 @@ export function App() {
    * From the sidebar: goes to a checkout (as it was left) and opens the artefacts page there.
    */
   const openArtifactsAt = async (target: Place) => {
-    if (!local) return;
+    if (!local && target.placement !== 'cloud') return;
     dispatch({type: 'to-thread'});
 
     try {
@@ -1491,12 +1496,7 @@ export function App() {
             <BtwCard btw={btw} onDismiss={dismissBtw} />
             {/* First, so the commands stack above the queue and changes like the other tabs. */}
             <JobBar items={transcript.items} />
-            {cloudProgress && (
-              <div className="flex items-center gap-2 px-3 py-1.5 type-small text-muted-ink">
-                <SpinnerIcon size={12} />
-                {cloudProgress}
-              </div>
-            )}
+            <CloudProgressBar progress={cloudProgress} />
             <GitQueueBar
               jobs={where.gitJobs}
               threads={where.gitThreads}
@@ -1590,9 +1590,7 @@ export function App() {
                 placement,
               })
             }
-            onOpenTerminal={
-              local && placement === 'local' ? tabs.showTerminal : undefined
-            }
+            onOpenTerminal={shells ? tabs.showTerminal : undefined}
             // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
             // now. A fork's copied turns are its source's spend, not this thread's.
             cost={threadCost(session.spend)}
@@ -1647,24 +1645,23 @@ export function App() {
         toThread();
         void host.newThread(id);
       },
-      files:
-        explorerKey && !cloudThread && placement !== 'cloud'
-          ? {
-              open: path => {
-                toThread();
-                setActiveTabId(openProjectFile(path));
-              },
-              show: dir => {
-                toThread();
-                showFiles(dir);
-              },
-              create: () => {
-                toThread();
-                showFiles();
-                setAskNewFile(true);
-              },
-            }
-          : undefined,
+      files: explorerKey
+        ? {
+            open: path => {
+              toThread();
+              setActiveTabId(openProjectFile(path));
+            },
+            show: dir => {
+              toThread();
+              showFiles(dir);
+            },
+            create: () => {
+              toThread();
+              showFiles();
+              setAskNewFile(true);
+            },
+          }
+        : undefined,
       openChanges:
         session.threadId && changes.length > 0
           ? () => {
@@ -1674,7 +1671,7 @@ export function App() {
           : undefined,
       openBots,
       toggleTerminal:
-        project && local ? () => keys.current.toggleTerminal() : undefined,
+        project && shells ? () => keys.current.toggleTerminal() : undefined,
       newThread:
         project && !botProjectIds.has(project.id)
           ? () => {
@@ -2121,6 +2118,7 @@ export function App() {
               onNewBot={() => openHub({page: 'bot', id: null})}
               onMemory={openMemory}
               onSettings={() => openSettings()}
+              onAccountSettings={() => openSettings('cloud')}
             />
             {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
           avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
@@ -2199,9 +2197,7 @@ export function App() {
                   dispatch({type: 'uncover', kind: 'hub'});
                 }}
                 onOpenConflicts={openConflicts}
-                onOpenTerminal={
-                  local ? target => void openArtifactsAt(target) : undefined
-                }
+                onOpenTerminal={target => void openArtifactsAt(target)}
                 changesView={
                   // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
                   showingChanges && reviewMode === 'guide' && reviewState.guide
@@ -2279,7 +2275,7 @@ export function App() {
                     onSelect={selectTab}
                     onNewArtifact={() => openPage({kind: 'new-artifact'})}
                     onRename={(id, title) =>
-                      void local
+                      void shells
                         ?.renameTab(place, id, title)
                         .catch((err: unknown) => console.error(err))
                     }
@@ -2441,7 +2437,7 @@ export function App() {
                         !showingTool && 'hidden',
                       )}
                       onRestart={id =>
-                        void local
+                        void shells
                           ?.restartTab(place, id)
                           .catch((err: unknown) => console.error(err))
                       }
@@ -2528,11 +2524,7 @@ export function App() {
                                   setFilesAdded(n => n + 1);
                                   tabs.revealPath(path);
                                 }}
-                                onShowFolder={
-                                  cloudThread
-                                    ? undefined
-                                    : dir => showFiles(dir)
-                                }
+                                onShowFolder={dir => showFiles(dir)}
                               />
                             )}
                           </div>
@@ -2653,11 +2645,7 @@ export function App() {
                     )
                   }
                   panels={{
-                    files: cloudHere ? (
-                      <p className="px-4 py-2 type-small text-muted-ink">
-                        A cloud thread's files aren't on this machine.
-                      </p>
-                    ) : (
+                    files: (
                       // Keyed by thread, so each thread's tree starts at its own project.
                       <ProjectTree
                         key={explorerKey}
@@ -2751,7 +2739,7 @@ export function App() {
             project
               ? quickOpenPlaces(
                   project.worktrees,
-                  localGit?.git ? localGit.branch : null,
+                  checkoutGit?.git ? checkoutGit.branch : null,
                 )
               : []
           }
@@ -2770,6 +2758,7 @@ export function App() {
             setActiveTabId(openProjectFile(path));
           }}
         />
+        {!local && <WebFindBar view={findView} />}
         <ExportDialog />
         <ImportDialog
           projects={workspace.projects}

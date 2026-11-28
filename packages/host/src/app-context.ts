@@ -8,6 +8,7 @@ import {
   snapshotCatalog,
 } from '@n8n-loop/core';
 import {
+  DocumentMcpConfig,
   FileMcpConfig,
   globalMcpFile,
   type McpConfigStore,
@@ -19,6 +20,7 @@ import {
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
+  Placement,
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
@@ -50,7 +52,7 @@ import {CheckoutWatch, FileWatch} from './file-watch';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
-import {readThemes} from './handlers/theme-handlers';
+import {readThemes, themesDir} from './handlers/theme-handlers';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
 import type {Dreamer} from './memory/dreaming';
@@ -66,6 +68,7 @@ import {sandboxMounts, type StoredWorktree} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
+import {HostTerminals} from './terminals/host-terminals';
 import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {ThreadAttention} from './threads/thread-attention';
@@ -90,6 +93,8 @@ import {WorkspaceFeed} from './workspace-feed';
 export interface Place {
   projectId: string;
   worktreeId: string | null;
+  /** This computer's checkout (absent or `local`) or the project's cloud machine. */
+  placement?: Placement;
 }
 
 /**
@@ -129,23 +134,25 @@ export class AppContext {
   /** Each thread's files, saved to a git ref after its turns, and each turn's changes. */
   readonly snapshots: ThreadSnapshots;
   /** Long-term memory: facts every thread of every project can use, kept by the host. */
-  readonly memory: MemoryStore;
+  readonly memory!: MemoryStore;
   /** Tidies long-term memory once a day, as proposals the user approves. */
-  readonly dreamer: Dreamer;
+  readonly dreamer!: Dreamer;
   /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
-  readonly learnedSkills: SkillStores;
+  readonly learnedSkills!: SkillStores;
   /** Records how each use of a skill went, for the daily pass. */
-  readonly skillWatch: SkillWatch;
+  readonly skillWatch!: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
-  readonly memoryWatch: MemoryWatch;
+  readonly memoryWatch!: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
-  readonly memoryCalls: MemoryCallLog;
+  readonly memoryCalls!: MemoryCallLog;
   /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
   readonly usage: UsageLedger;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
+  /** Terminal tabs on projects' cloud machines, and their shells; every client sees the same ones. */
+  readonly terminals: HostTerminals;
   /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
-  readonly bots: Bots;
+  readonly bots!: Bots;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
@@ -162,10 +169,7 @@ export class AppContext {
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
-  readonly workspaceFeed: WorkspaceFeed = new WorkspaceFeed(
-    () => this.workspace(),
-    update => this.events.push('workspaceChanged', update),
-  );
+  readonly workspaceFeed: WorkspaceFeed;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -181,11 +185,13 @@ export class AppContext {
       (threadId ? this.store.thread(threadId)?.policy : undefined) ??
       this.settings.policy,
     catalog: () => this.catalog,
-    themes: () => readThemes().map(({id, name}) => ({id, name})),
+    themes: () =>
+      readThemes(themesDir(this.env)).map(({id, name}) => ({id, name})),
     handle: req => applySettings(this, req),
   };
 
-  constructor(
+  /** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
+  private constructor(
     readonly settings: SettingsStore,
     readonly store: WorkspaceStore,
     /** Where the host runs: its data folder, secrets, and the desktop when there is one. */
@@ -193,7 +199,8 @@ export class AppContext {
     /** Pushes to every connected client: the window, and later remote ones. */
     readonly events: HostEvents,
     /** Where everything the host saves is kept, apart from blobs. */
-    readonly storage: Storage = fileStorage(env.dataDir),
+    readonly storage: Storage,
+    mcpStore: McpConfigStore,
   ) {
     const push = events.push.bind(events);
     // First, so every model call from here on is recorded.
@@ -209,15 +216,15 @@ export class AppContext {
     );
 
     const runs = {
-      events: (threadId: string) => this.threads.peekEvents(threadId),
+      events: (threadId: string) => this.threads.cachedEvents(threadId),
       bots: () => this.bots.all(),
     };
 
     this.botNotices = new BotNotices({
       ...runs,
       watching: threadId => this.attention.isWatching(threadId),
-      waitingOnOthers: bot =>
-        (this.bots.view().requests?.[bot.id] ?? []).some(isOpenRequest),
+      waitingOnOthers: async bot =>
+        ((await this.bots.view()).requests?.[bot.id] ?? []).some(isOpenRequest),
       ...(env.desktop?.notify && {
         notify: note => env.desktop?.notify?.(note),
       }),
@@ -233,24 +240,37 @@ export class AppContext {
 
         return !!t && !!this.bots.ofProject(t.projectId);
       },
-      events: id => this.threads.peekEvents(id),
+      events: id => this.threads.cachedEvents(id),
     });
+
+    this.workspaceFeed = new WorkspaceFeed(
+      () => this.workspace(),
+      update => this.events.push('workspaceChanged', update),
+      store.epoch,
+    );
 
     this.triggers.add(this.loopEvents);
     store.onArchived = ids => this.loopEvents.archived(ids);
 
-    this.cloud = new CloudThreads(settings, store, env, (threadId, message) =>
-      push('cloudProgress', {threadId, message}),
+    this.cloud = new CloudThreads(settings, store, env, event =>
+      push('cloudProgress', event),
     );
 
+    this.terminals = new HostTerminals({
+      onData: (id, data, end) => push('terminalData', {id, data, end}),
+      onExit: (id, exitCode) => push('terminalExit', {id, exitCode}),
+      onTabs: tabs => push('tabsChanged', tabs),
+    });
+
     this.mcp = new McpService({
-      ...(storage.accountMcp && {config: splitMcpConfig(storage)}),
+      config: mcpStore,
       secrets: settings.mcpSecrets,
       auth: settings.mcpAuth,
-      openUrl: url => {
-        if (env.desktop) void env.desktop.openExternal(url);
-        else console.log(`Open this link to sign in: ${url}`);
-      },
+      oauthCallback: env.mcpOAuthCallback,
+      allowLocal: !env.cloudOnly,
+      openUrl: env.desktop
+        ? url => void env.desktop?.openExternal(url)
+        : undefined,
       autoStart: true,
       findIcons: true,
       registry: new McpRegistry(),
@@ -263,26 +283,6 @@ export class AppContext {
     );
 
     this.checkoutWatch = new CheckoutWatch(() => push('checkoutChanged', null));
-
-    ({
-      memory: this.memory,
-      memoryCalls: this.memoryCalls,
-      learnedSkills: this.learnedSkills,
-      skillWatch: this.skillWatch,
-      dreamer: this.dreamer,
-      memoryWatch: this.memoryWatch,
-    } = composeMemory({
-      env,
-      storage,
-      settings,
-      store,
-      events,
-      memoryModel: (projectId, threadId) =>
-        this.runtime(projectId, threadId).memoryModel,
-      skillDirs: projectId => this.mcpProject(projectId)?.dirs ?? [],
-      learnedFor: projectId => this.learnedFor(projectId),
-    }));
-
     this.snapshots = new ThreadSnapshots(store, settings, threadId =>
       this.threadRepos(threadId),
     );
@@ -355,8 +355,8 @@ export class AppContext {
         // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
         if (!meta?.reviewOf) this.attention.markUnread(threadId);
         // A bot that finished work another bot handed it sends the answer back.
-        this.bots.onTurnFinished(threadId);
-        this.botNotices.onTurnFinished(threadId);
+        void this.bots.onTurnFinished(threadId);
+        void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
       },
       onAttention: threadId => {
@@ -387,7 +387,7 @@ export class AppContext {
           const wasActive = store.activeThreadId === threadId;
           this.threads.discard(threadId);
           this.queue.clear(threadId);
-          store.deleteThread(threadId);
+          void store.deleteThread(threadId);
           // Back to a blank thread in the same place, cloud included.
           if (wasActive)
             this.activate(
@@ -416,7 +416,7 @@ export class AppContext {
           placement: w ? (w.placement ?? 'local') : t.placement,
         };
       },
-      cancel: threadId => void this.threads.session(threadId).cancel(),
+      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
       onChanged: () => this.broadcastWorkspace(),
       onFinished: outcome => {
         push('gitJobFinished', outcome);
@@ -431,12 +431,17 @@ export class AppContext {
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
       held: threadId => this.gitQueue.holds(threadId),
-      start: (threadId, message) => this.startTurn(threadId, message),
+      start: (threadId, message) => {
+        void this.startTurn(threadId, message).catch(err =>
+          console.error('Session error:', err),
+        );
+      },
       steer: (threadId, {text, attachments, intent}) =>
-        this.threads.session(threadId).steer(text, attachments, intent),
+        this.threads.liveSession(threadId)?.steer(text, attachments, intent) ??
+        false,
       unsteer: (threadId, index) =>
-        this.threads.session(threadId).unsteer(index),
-      cancel: threadId => this.threads.session(threadId).cancel(),
+        this.threads.liveSession(threadId)?.unsteer(index) ?? false,
+      cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
       onChanged: (threadId, queued) => {
         push('queueChanged', {threadId, queued});
         // A request waiting in a bot's queue shows in the asking bot's list.
@@ -451,11 +456,44 @@ export class AppContext {
         }
       },
     });
+  }
 
-    this.bots = composeBots(this);
-    moveOldAutomations(this);
-    this.bots.start();
-    this.triggers.start();
+  /** Opens an `AppContext`, loading its async stores (memory, bots, MCP config) before returning. */
+  static async open(
+    settings: SettingsStore,
+    store: WorkspaceStore,
+    env: HostEnv,
+    events: HostEvents,
+    storage: Storage = fileStorage(env.dataDir),
+  ): Promise<AppContext> {
+    const mcpStore = await openMcpConfig(storage, Boolean(env.cloudOnly));
+    const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
+
+    const mem = await composeMemory({
+      env,
+      storage,
+      settings,
+      store,
+      events,
+      memoryModel: (projectId, threadId) =>
+        ctx.runtime(projectId, threadId).memoryModel,
+      skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+      learnedFor: projectId => ctx.learnedFor(projectId),
+    });
+
+    (ctx as {memory: MemoryStore}).memory = mem.memory;
+    (ctx as {memoryCalls: MemoryCallLog}).memoryCalls = mem.memoryCalls;
+    (ctx as {learnedSkills: SkillStores}).learnedSkills = mem.learnedSkills;
+    (ctx as {skillWatch: SkillWatch}).skillWatch = mem.skillWatch;
+    (ctx as {dreamer: Dreamer}).dreamer = mem.dreamer;
+    (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
+
+    (ctx as {bots: Bots}).bots = await composeBots(ctx);
+    moveOldAutomations(ctx);
+    ctx.bots.start();
+    ctx.triggers.start();
+
+    return ctx;
   }
 
   /** The ids of a project's threads working in a place: a worktree, or a machine's main checkout. */
@@ -480,11 +518,11 @@ export class AppContext {
   }
 
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
-  startTurn(
+  async startTurn(
     threadId: string,
     {text, attachments, intent}: OutgoingMessage,
-  ): void {
-    const session = this.threads.session(threadId);
+  ): Promise<void> {
+    const session = await this.threads.session(threadId);
     if (session.running) throw new Error('The agent is still working.');
 
     // Picking an archived thread back up brings it back.
@@ -528,6 +566,7 @@ export class AppContext {
       this.cloud,
       writable,
       botRules,
+      Boolean(this.bots.ofProject(projectId)),
     );
 
     return {
@@ -579,9 +618,9 @@ export class AppContext {
   }
 
   /** Picks up what another running copy of the app saved, e.g. a stable build beside the dev server. */
-  syncFromDisk(): void {
-    this.store.refresh();
-    if (this.settings.refresh()) this.threads.invalidateAll();
+  async syncFromDisk(): Promise<void> {
+    await this.store.refreshAsync();
+    if (await this.settings.refresh()) this.threads.invalidateAll();
   }
 
   /**
@@ -620,7 +659,7 @@ export class AppContext {
   }
 
   /** The open session; `withEvents: false` leaves out the thread's events (see `SessionInfo.eventsOmitted`). */
-  sessionInfo(withEvents = true): SessionInfo {
+  sessionInfo(withEvents = true): Promise<SessionInfo> {
     return sessionView(this, withEvents);
   }
 
@@ -643,7 +682,10 @@ export class AppContext {
    * project's options): the thread's whole event log needn't go to the window again and be replayed there.
    */
   broadcastSession(withEvents = true): void {
-    this.events.push('sessionChanged', this.sessionInfo(withEvents));
+    void this.sessionInfo(withEvents).then(
+      info => this.events.push('sessionChanged', info),
+      err => console.error("Couldn't build session view:", err),
+    );
   }
 
   broadcastSettings(): void {
@@ -689,7 +731,7 @@ export class AppContext {
     if (!this.cloud.enabled) {
       for (const t of store.threads.filter(x => x.placement === 'cloud')) {
         if (this.threads.running(t.id))
-          void this.threads.session(t.id).cancel();
+          void this.threads.liveSession(t.id)?.cancel();
         this.threads.stopJobs(t.id);
       }
 
@@ -697,9 +739,30 @@ export class AppContext {
       const open = store.thread(store.activeThreadId);
 
       if (open && this.cloudHidden(open)) {
-        store.setActive(open.projectId, null, null, 'local');
+        store.setActive(
+          open.projectId,
+          null,
+          null,
+          this.env.cloudOnly ? 'cloud' : 'local',
+        );
+
         moved = true;
       }
+    }
+
+    if (this.env.cloudOnly) {
+      if (!store.activeThreadId && store.draftPlacement !== 'cloud') {
+        store.setActive(
+          store.activeProjectId,
+          null,
+          store.draftWorktreeId,
+          'cloud',
+        );
+
+        return true;
+      }
+
+      return moved;
     }
 
     if (store.activeThreadId || this.placements().includes('cloud'))
@@ -768,15 +831,32 @@ export class AppContext {
   }
 }
 
-/** Remote servers in the account's documents, the ones that run a command in this computer's `mcp.json`. */
-function splitMcpConfig(storage: Storage): McpConfigStore {
+/**
+ * Where MCP server configs live:
+ * - Cloud-only host: account documents only (never touches a shared `mcp.json` on the server; rejects stdio commands).
+ * - Local host with account storage: remote servers in account documents, stdio commands in this computer's `mcp.json`.
+ * - Local host with file storage only: this computer's `mcp.json`.
+ */
+async function openMcpConfig(
+  storage: Storage,
+  cloudOnly: boolean,
+): Promise<McpConfigStore> {
   const name = 'mcp/servers.json';
-
-  return new SplitMcpConfig(
-    {
-      read: () => storage.documents.read(name),
-      write: text => storage.documents.write(name, text),
+  let cached = await storage.documents.read(name);
+  let pendingWrite = Promise.resolve();
+  const account = {
+    read: () => cached,
+    write: (text: string) => {
+      cached = text;
+      pendingWrite = pendingWrite
+        .then(() => storage.documents.write(name, text))
+        .catch(err => console.error(`Couldn't save ${name}:`, err));
     },
-    new FileMcpConfig(globalMcpFile()),
-  );
+  };
+
+  if (cloudOnly) return new DocumentMcpConfig(account, 'account');
+  if (storage.accountMcp)
+    return new SplitMcpConfig(account, new FileMcpConfig(globalMcpFile()));
+
+  return new FileMcpConfig(globalMcpFile());
 }

@@ -57,7 +57,7 @@ import {
   SidebarTop,
 } from '@/features/sidebar';
 import {useLatest} from '@/lib/hooks';
-import {local} from '@/lib/host';
+import {local, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {
   dismissNotice,
@@ -926,7 +926,10 @@ function VersionsPanel({
                     )}
                   >
                     <Thumb
-                      src={previewThumbUrl(threadId, x.callId, p)}
+                      src={previewSrc(previewThumbUrl(threadId, x.callId, p))}
+                      pageSrc={previewSrc(
+                        previewUrl(threadId, x.callId, p.file),
+                      )}
                       label={p.label}
                       width={p.width}
                       className={cn(
@@ -1236,24 +1239,45 @@ function PageArtifactView({
   }, [active]);
 
   const api = local();
-  // Saving writes the page shown as one HTML file; it opens a native dialog, so only on the user's own machine.
-  const save =
-    api && threadId
-      ? async () => {
-          try {
+  // Saving writes the page shown as one HTML file; on desktop it opens a native dialog, on web it downloads directly.
+  const save = threadId
+    ? async () => {
+        const suggested = several ? `${v.title} - ${page.label}` : v.title;
+
+        try {
+          if (api) {
             const path = await api.savePage(
               threadId,
               v.callId,
               page.file,
-              several ? `${v.title} - ${page.label}` : v.title,
+              suggested,
             );
 
             if (path) notify('Saved page');
-          } catch (err) {
-            notify(`Couldn't save the page: ${ipcErrorMessage(err)}`, 'error');
+          } else {
+            const res = await fetch(
+              previewSrc(previewUrl(threadId, v.callId, page.file)),
+            );
+
+            if (!res.ok)
+              throw new Error(`the page didn't load (${res.status})`);
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = /\.html?$/i.test(suggested)
+              ? suggested
+              : `${suggested}.html`;
+
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            notify('Saved page');
           }
+        } catch (err) {
+          notify(`Couldn't save the page: ${ipcErrorMessage(err)}`, 'error');
         }
-      : undefined;
+      }
+    : undefined;
 
   // Once the page has focus its keys stay in its frame; it passes Escape, Cmd+S, zoom keys/pinch and right-clicks on.
   const back = useRef(onBack);
@@ -1321,7 +1345,7 @@ function PageArtifactView({
   if (!threadId) return null;
 
   const frame = (p: PreviewPage) => ({
-    src: previewUrl(threadId, v.callId, p.file),
+    src: previewSrc(previewUrl(threadId, v.callId, p.file)),
     page: p,
     kit: v.kind !== 'code-guide' && v.inline,
   });

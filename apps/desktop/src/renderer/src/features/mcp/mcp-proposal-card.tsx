@@ -513,7 +513,16 @@ function PendingSignIn({
       });
     });
 
-  const signIn = () => act(() => run({type: 'mcp.signIn', ...ref}));
+  const signIn = () => {
+    if (server?.state === 'authorizing' && server.authorizationUrl) {
+      window.open(server.authorizationUrl, '_blank', 'noopener,noreferrer');
+
+      return;
+    }
+
+    return act(() => run({type: 'mcp.signIn', ...ref}));
+  };
+
   const retry = () => act(() => run({type: 'mcp.restart', ...ref}));
   const saveAndConnect = () =>
     act(async () => {

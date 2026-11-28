@@ -1,4 +1,5 @@
 import type {
+  Placement,
   Project,
   ThreadSummary,
   Workspace,
@@ -36,6 +37,13 @@ export const placesSignature = (
       .filter(t => t.status !== 'running')
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
   ].join('|');
+
+/**
+ * The machine holding a project's own checkout, whose git decides whether the project has places and names its
+ * threads: this computer, or on a cloud-only server (no computer of its own) the project's cloud machine.
+ */
+export const homePlacement = (workspace: Workspace): Placement =>
+  workspace.local === false ? 'cloud' : 'local';
 
 /** A project with no git (and no worktrees) is one row: it has no branches or places to list under it. */
 export const isPlainProject = (

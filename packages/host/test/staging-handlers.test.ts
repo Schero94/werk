@@ -22,7 +22,7 @@ const sh = (cwd: string, ...args: string[]) =>
   }).trim();
 
 /** A project over a repository holding a.txt and b.txt, with one thread. */
-function setup() {
+async function setup() {
   const base = mkdtempSync(join(tmpdir(), 'rokura-staging-'));
   const app = join(base, 'app');
   mkdirSync(app);
@@ -34,7 +34,7 @@ function setup() {
   sh(app, 'add', '.');
   sh(app, 'commit', '-qm', 'init');
 
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(base, 'data')),
     loadCatalog: false,
   });
@@ -52,7 +52,7 @@ function setup() {
 }
 
 test('stagePaths stages a changed file and a new one, and a deletion', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\nthree\n');
   writeFileSync(join(app, 'new.txt'), 'n\n');
   sh(app, 'rm', '-q', '--cached', 'b.txt');
@@ -74,7 +74,7 @@ test('stagePaths stages a changed file and a new one, and a deletion', async () 
 });
 
 test('a partly staged file is listed as partial, and unstagePaths takes it out of the index only', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\nthree\n');
   await host.handlers.stagePaths(id, ['a.txt']);
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\nthree\nfour\n');
@@ -93,7 +93,7 @@ test('a partly staged file is listed as partial, and unstagePaths takes it out o
 });
 
 test('getFileDiff with a stage shows what is staged and what is not, as git diff --cached and git diff do', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\nthree\n');
   await host.handlers.stagePaths(id, ['a.txt']);
   writeFileSync(join(app, 'a.txt'), 'one\ntwo\nthree\nfour\n');
@@ -150,7 +150,7 @@ test('getFileDiff with a stage shows what is staged and what is not, as git diff
 });
 
 test('commitStaged commits exactly what is staged and leaves the rest', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'changed\n');
   writeFileSync(join(app, 'b.txt'), 'changed\n');
   await host.handlers.stagePaths(id, ['a.txt']);
@@ -166,7 +166,7 @@ test('commitStaged commits exactly what is staged and leaves the rest', async ()
 });
 
 test('commitStaged fails when nothing is staged, and stagePaths ignores paths outside the project', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'changed\n');
 
   await assert.rejects(
@@ -181,7 +181,7 @@ test('commitStaged fails when nothing is staged, and stagePaths ignores paths ou
 });
 
 test('getUnstagedChanges shows a file added with intent-to-add as new', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'intent.txt'), 'i\n');
   sh(app, 'add', '-N', 'intent.txt');
 
@@ -196,7 +196,7 @@ test('getUnstagedChanges shows a file added with intent-to-add as new', async ()
 });
 
 test('getUnstagedChanges lists edited, deleted and untracked files but not staged or gitignored ones', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, '.gitignore'), 'ignored.txt\n');
   writeFileSync(join(app, 'ignored.txt'), 'i\n');
   writeFileSync(join(app, 'a.txt'), 'changed\n');
@@ -238,7 +238,7 @@ test('getUnstagedChanges lists edited, deleted and untracked files but not stage
 });
 
 test('before a thread starts, its checkout can be listed, staged, diffed, committed and discarded', async () => {
-  const {host, app, projectId} = setup();
+  const {host, app, projectId} = await setup();
   const at = {projectId, worktreeId: null};
   writeFileSync(join(app, 'a.txt'), 'changed\n');
   writeFileSync(join(app, 'b.txt'), 'changed\n');
@@ -281,7 +281,7 @@ test('before a thread starts, its checkout can be listed, staged, diffed, commit
 });
 
 test('discarding what is not staged keeps the staged version, and deletes a file git does not know', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, 'a.txt'), 'staged\n');
   await host.handlers.stagePaths(id, ['a.txt']);
   writeFileSync(join(app, 'a.txt'), 'staged\nthen more\n');
@@ -297,7 +297,7 @@ test('discarding what is not staged keeps the staged version, and deletes a file
 });
 
 test('staging and unstaging take names literally: [id].tsx leaves i.tsx alone', async () => {
-  const {host, app, id} = setup();
+  const {host, app, id} = await setup();
   writeFileSync(join(app, '[id].tsx'), 'x\n');
   writeFileSync(join(app, 'i.tsx'), 'y\n');
 
@@ -312,7 +312,7 @@ test('staging and unstaging take names literally: [id].tsx leaves i.tsx alone', 
 });
 
 /** A project over the `app` folder of a larger repository holding app/a.txt and outside.txt, committed unless `fresh`. */
-function subfolder(fresh = false) {
+async function subfolder(fresh = false) {
   const base = mkdtempSync(join(tmpdir(), 'rokura-staging-'));
   const repo = join(base, 'repo');
   const app = join(repo, 'app');
@@ -328,7 +328,7 @@ function subfolder(fresh = false) {
     sh(repo, 'commit', '-qm', 'init');
   }
 
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(base, 'data')),
     loadCatalog: false,
   });
@@ -346,7 +346,7 @@ function subfolder(fresh = false) {
 }
 
 test('a project in a subfolder commits only what is staged inside it, and leaves the rest staged', async () => {
-  const {host, repo, app, thread} = subfolder();
+  const {host, repo, app, thread} = await subfolder();
 
   writeFileSync(join(repo, 'outside.txt'), 'changed\n');
   sh(repo, 'add', 'outside.txt');
@@ -366,7 +366,7 @@ test('a project in a subfolder commits only what is staged inside it, and leaves
 });
 
 test('a subfolder commit is refused while a merge is pending, so the merge keeps its changes outside the folder', async () => {
-  const {host, repo, app, thread} = subfolder();
+  const {host, repo, app, thread} = await subfolder();
   sh(repo, 'checkout', '-qb', 'side');
   writeFileSync(join(repo, 'outside.txt'), 'side\n');
   writeFileSync(join(app, 'a.txt'), 'side\n');
@@ -387,7 +387,7 @@ test('a subfolder commit is refused while a merge is pending, so the merge keeps
 });
 
 test('a subfolder commit keeps what a pre-commit hook staged, and the index agrees with it', async () => {
-  const {host, repo, app, thread} = subfolder();
+  const {host, repo, app, thread} = await subfolder();
   sh(repo, 'config', 'core.hooksPath', '.git/hooks');
   mkdirSync(join(repo, '.git', 'hooks'), {recursive: true});
   writeFileSync(
@@ -410,7 +410,7 @@ test('a subfolder commit keeps what a pre-commit hook staged, and the index agre
 });
 
 test('the first subfolder commit works with a file outside staged and edited again', async () => {
-  const {host, repo, thread} = subfolder(true);
+  const {host, repo, thread} = await subfolder(true);
   sh(repo, 'add', 'outside.txt');
   writeFileSync(join(repo, 'outside.txt'), 'edited again\n');
   await host.handlers.stagePaths(thread.id, ['a.txt']);

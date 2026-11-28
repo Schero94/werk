@@ -15,7 +15,7 @@ import {
   GlobeIcon,
   SquareTerminalIcon,
 } from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 
@@ -114,29 +114,51 @@ export function IconButton({
   );
 }
 
-/** A page as it first renders, captured once; a quiet placeholder while it's made or if it can't be. */
+/**
+ * A page as it first renders, captured once; when no thumbnail image is available (e.g. a remote host without an
+ * offscreen renderer) and `pageSrc` is given, falls back to a scaled, non-interactive sandboxed frame of the page.
+ */
 export function Thumb({
   src,
+  pageSrc,
   label,
   width,
   className,
 }: {
   src: string;
+  pageSrc?: string;
   label: string;
   width?: number;
   className?: string;
 }) {
   const [state, setState] = useState<'loading' | 'ok' | 'failed'>('loading');
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxWidth, setBoxWidth] = useState(0);
+  const pageWidth = width ?? DESKTOP_WIDTH;
+  const fallbackFrame = state === 'failed' && Boolean(pageSrc);
+
+  useEffect(() => {
+    if (!fallbackFrame) return;
+    const el = boxRef.current;
+    if (!el) return;
+    const update = () => setBoxWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+
+    return () => ro.disconnect();
+  }, [fallbackFrame]);
 
   return (
     <div
+      ref={boxRef}
       className={cn(
         'relative overflow-hidden rounded-[8px] border border-hairline-soft bg-surface',
         className,
       )}
-      style={{aspectRatio: `${width ?? DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}`}}
+      style={{aspectRatio: `${pageWidth} / ${DESKTOP_HEIGHT}`}}
     >
-      {state !== 'ok' && (
+      {state !== 'ok' && !fallbackFrame && (
         <div
           className={cn(
             'absolute inset-0 flex items-center justify-center bg-surface-soft p-2 text-center type-caption text-muted-soft',
@@ -146,17 +168,34 @@ export function Thumb({
           {state === 'failed' ? label : null}
         </div>
       )}
-      <img
-        src={src}
-        alt={label}
-        draggable={false}
-        onLoad={() => setState('ok')}
-        onError={() => setState('failed')}
-        className={cn(
-          'block size-full object-cover object-top-left',
-          state !== 'ok' && 'opacity-0',
-        )}
-      />
+      {fallbackFrame && pageSrc && boxWidth > 0 ? (
+        <iframe
+          src={pageSrc}
+          title={label}
+          sandbox="allow-scripts"
+          loading="lazy"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="pointer-events-none block origin-top-left border-0 bg-surface"
+          style={{
+            width: pageWidth,
+            height: DESKTOP_HEIGHT,
+            transform: `scale(${boxWidth / pageWidth})`,
+          }}
+        />
+      ) : (
+        <img
+          src={src}
+          alt={label}
+          draggable={false}
+          onLoad={() => setState('ok')}
+          onError={() => setState('failed')}
+          className={cn(
+            'block size-full object-cover object-top-left',
+            state !== 'ok' && 'opacity-0',
+          )}
+        />
+      )}
     </div>
   );
 }

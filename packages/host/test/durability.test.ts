@@ -79,7 +79,7 @@ const finish = (unified: string) => ({
 
 test('a turn that dies mid-step keeps its finished steps and is marked interrupted', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: work}],
@@ -119,7 +119,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
   ]);
 
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(env),
+    settings: await SettingsStore.open(env),
     store,
     runtime: () =>
       ({
@@ -135,21 +135,24 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
     onTurnWithdrawn: () => {},
   });
 
-  const turn = registry
-    .session(thread.id)
-    .handle({type: 'session.message', text: 'read a.txt, then hang'});
+  const turn = (await registry.session(thread.id)).handle({
+    type: 'session.message',
+    text: 'read a.txt, then hang',
+  });
 
   await hanging;
+  await store.file.flush();
+  await new Promise(r => setTimeout(r, 50));
 
   // The app "crashes" here: nothing was saved at the end of the turn. A fresh start reads what's on disk.
-  const restarted = new WorkspaceStore(null, dir);
+  const restarted = await WorkspaceStore.open(null, dir);
   assert.equal(
     restarted.thread(thread.id)?.interrupted,
     true,
     'the sidebar can flag the thread before it is opened',
   );
 
-  const after = restarted.loadThread(thread.id);
+  const after = await restarted.loadThread(thread.id);
 
   const roles = after.history.map(m => m.role);
   assert.deepEqual(roles, ['user', 'assistant', 'tool']);
@@ -182,7 +185,10 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
     false,
   );
 
-  assert.deepEqual(new WorkspaceStore(null, dir).loadThread(thread.id), after);
+  assert.deepEqual(
+    await (await WorkspaceStore.open(null, dir)).loadThread(thread.id),
+    after,
+  );
 
   registry.shutdown();
   await turn;
@@ -191,7 +197,7 @@ test('a turn that dies mid-step keeps its finished steps and is marked interrupt
 test('a thread stays waiting while its card is open, whatever else the turn emits', async () => {
   const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
   const {askUserTools} = await import('@n8n-loop/core');
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const project =
     store.projects[0] ??
     store.createProject({name: 'p', sources: [{kind: 'folder', path: work}]});
@@ -216,7 +222,7 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
   });
 
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(env),
+    settings: await SettingsStore.open(env),
     store,
     runtime: () =>
       ({
@@ -234,7 +240,7 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
     onTurnWithdrawn: () => {},
   });
 
-  const session = registry.session(thread.id);
+  const session = await registry.session(thread.id);
   const turn = session.handle({type: 'session.message', text: 'ask me'});
   const requestId = await request;
   assert.equal(registry.status(thread.id), 'waiting');
@@ -268,13 +274,13 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
 
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const project = store.projects[0]!;
   const thread = store.createThread(project.id, 'approval');
   const ev = (seq: number, e: object) =>
     ({sessionId: thread.id, seq, ...e}) as CoreEvent;
 
-  store.appendJournal(thread.id, {
+  await store.appendJournal(thread.id, {
     checkpoint: {
       at: 0,
       messages: [{role: 'user', content: 'write it'}],
@@ -283,7 +289,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     events: [ev(0, {type: 'turn.started', text: 'write it'})],
   });
 
-  store.appendJournal(thread.id, {
+  await store.appendJournal(thread.id, {
     checkpoint: {
       at: 1,
       messages: [
@@ -323,7 +329,9 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
     {flag: 'a'},
   );
 
-  const data = new WorkspaceStore(null, dir).loadThread(thread.id);
+  const data = await (
+    await WorkspaceStore.open(null, dir)
+  ).loadThread(thread.id);
 
   assert.equal(data.history.length, 3);
   assert.match(
@@ -339,7 +347,7 @@ test('a call still waiting for approval is recorded as not run, and a torn last 
 
 test('a leftover journal of a turn that was saved whole changes nothing', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'stale');
   const events = [
     {type: 'turn.started', sessionId: thread.id, seq: 0, text: 'hi'},
@@ -360,21 +368,24 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
     },
   ];
 
-  store.saveThread(thread.id, {history, events});
-  store.appendJournal(thread.id, {
+  await store.saveThread(thread.id, {history, events});
+  await store.appendJournal(thread.id, {
     checkpoint: {at: 0, messages: [history[0]!], pending: []},
     events: [events[0]!],
   });
 
-  assert.deepEqual(new WorkspaceStore(null, dir).loadThread(thread.id), {
-    history,
-    events,
-  });
+  assert.deepEqual(
+    await (await WorkspaceStore.open(null, dir)).loadThread(thread.id),
+    {
+      history,
+      events,
+    },
+  );
 });
 
 test('a turn another running copy of the app is writing is left alone', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'elsewhere');
   const file = path.join(dir, 'threads', `${thread.id}.journal.jsonl`);
   const entry = {
@@ -384,7 +395,7 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
   writeFileSync(file, `${JSON.stringify(entry)}\n`);
 
-  const data = store.loadThread(thread.id);
+  const data = await store.loadThread(thread.id);
 
   assert.equal(data.events.length, 0);
   assert.ok(existsSync(file));
@@ -392,14 +403,18 @@ test('a turn another running copy of the app is writing is left alone', async ()
 
 test("a thread file that can't be read is moved aside rather than overwritten", async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'corrupt');
   writeFileSync(
     path.join(dir, 'threads', `${thread.id}.json`),
     '{"history":[{"role":"us',
   );
 
-  assert.deepEqual(store.loadThread(thread.id), {history: [], events: []});
+  assert.deepEqual(await store.loadThread(thread.id), {
+    history: [],
+    events: [],
+  });
+
   const aside = readdirSync(path.join(dir, 'threads')).filter(f =>
     f.startsWith(`${thread.id}.corrupt-`),
   );
@@ -418,7 +433,7 @@ test("a thread file that can't be read is moved aside rather than overwritten", 
 
 test('subagent records are kept per thread under safe names', async () => {
   const {WorkspaceStore} = await load();
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const thread = store.createThread(store.projects[0]!.id, 'agents');
   const agents = store.agentStore(thread.id);
   const record = {
@@ -444,5 +459,6 @@ test('subagent records are kept per thread under safe names', async () => {
   );
 
   store.deleteThread(thread.id);
+  await new Promise(r => setTimeout(r, 50));
   assert.equal(store.agentStore(thread.id).load('toolu_01'), undefined);
 });

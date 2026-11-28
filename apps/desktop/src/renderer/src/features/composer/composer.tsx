@@ -10,7 +10,9 @@ import {BOT_GUTTER, COLUMN_GUTTER} from '@/components/bot-row';
 import {ArrowUpIcon, PaperclipIcon, StopIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import type {MentionScope} from '@/features/mentions';
-import {host} from '@/lib/host';
+import {host, previewSrc} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
@@ -63,6 +65,8 @@ export function PendingChip({
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio';
 
   const [url, setUrl] = useState<string | null>();
+  const removeRef = useRef(onRemove);
+  removeRef.current = onRemove;
   useEffect(() => {
     if (!served) return;
     let live = true;
@@ -73,7 +77,15 @@ export function PendingChip({
           .then(data => host.stagePendingFile(file.name, new Uint8Array(data)))
     )
       .then(staged => live && setUrl(staged))
-      .catch(() => {});
+      .catch(err => {
+        if (!live) return;
+        notify(
+          `Couldn't attach ${file.name || 'file'}: ${ipcErrorMessage(err)}`,
+          'error',
+        );
+
+        removeRef.current();
+      });
 
     return () => {
       live = false;
@@ -83,7 +95,7 @@ export function PendingChip({
   const loadText = useCallback(() => file.text(), [file]);
   const view: AttachmentView | undefined =
     served && url
-      ? {kind, src: url}
+      ? {kind, src: previewSrc(url)}
       : kind === 'text'
         ? {kind, load: loadText}
         : undefined;

@@ -19,6 +19,7 @@ import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
+import {terminalHandlers} from './handlers/terminal-handlers';
 import {themeHandlers} from './handlers/theme-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
@@ -54,6 +55,7 @@ function hostHandlers(ctx: AppContext) {
     ...portsHandlers(ctx),
     ...agentSessionsHandlers(ctx),
     ...commitMessageHandlers(ctx),
+    ...terminalHandlers(ctx),
   };
 }
 
@@ -94,24 +96,30 @@ const DISPOSE_SNAPSHOT_MS = 5000;
  * Builds a host on `env`: stores, live threads, and handlers for every portable call of the host API. It needs nothing
  * from Electron, so the desktop app, a test or a later headless server can run it.
  */
-export function createHost({
+export async function createHost({
   env,
   events = new HostEvents(),
   loadCatalog: fetchCatalog = true,
   storage,
-}: HostOptions): Host {
+}: HostOptions): Promise<Host> {
   const kept: Storage = {...fileStorage(env.dataDir), ...storage};
-  const settings = new SettingsStore(env, kept.documents);
-  const store = new WorkspaceStore(
+  const settings = await SettingsStore.open(env, kept.documents);
+  const records = await WorkspaceRecords.open(
+    kept.workspace,
+    hostId(env.dataDir),
+  );
+
+  const store = await WorkspaceStore.open(
     settings.takeLegacyWorkspace(),
     env.dataDir,
     {
-      records: new WorkspaceRecords(kept.workspace, hostId(env.dataDir)),
+      records,
       threadLog: kept.threadLog,
+      defaultPlacement: env.cloudOnly ? 'cloud' : 'local',
     },
   );
 
-  const context = new AppContext(settings, store, env, events, kept);
+  const context = await AppContext.open(settings, store, env, events, kept);
   context.catalogFetchEnabled = fetchCatalog;
   // Cloud may have been turned off since the app last ran with a thread open there.
   context.cloudChanged();
@@ -139,7 +147,8 @@ export function createHost({
       context.bots.stop();
       context.fileWatch.stop();
       context.checkoutWatch.stop();
-      context.threads.shutdown();
+      await context.threads.shutdown();
+      context.terminals.shutdown();
       // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([
         Promise.all([context.snapshots.flush(busy), context.cloud.stopAll()]),
@@ -149,7 +158,14 @@ export function createHost({
       await context.mcp.close();
       // Whatever waits on a timer to save writes now, before storage closes: a database can't take it afterwards.
       context.dreamer.stop();
-      context.memoryWatch.stop();
+      await context.memoryWatch.stop();
+      await Promise.all([
+        settings.flush(),
+        store.flush(),
+        context.bots.flush(),
+        context.memoryCalls.flush(),
+      ]);
+
       await kept.close();
     },
   };

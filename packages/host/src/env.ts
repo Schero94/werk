@@ -1,3 +1,6 @@
+import {readFile} from 'node:fs/promises';
+import {extname} from 'node:path';
+
 import type {FeatureFlagId} from '@n8n-loop/protocol';
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
 
@@ -98,10 +101,58 @@ export interface ImageCodec {
   dataUrl(file: string, edge?: number): Promise<string | null>;
 }
 
-/** No resizing or sniffing: images are kept as they are, and files without a known image type aren't previewed. */
+const PASSTHROUGH_IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
+
+function sniffImageType(bytes: Buffer, file: string): string | null {
+  const byExt = PASSTHROUGH_IMAGE_TYPES[extname(file).toLowerCase()];
+  if (byExt) return byExt;
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  )
+    return 'image/png';
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  )
+    return 'image/jpeg';
+  if (
+    bytes.length >= 6 &&
+    bytes.subarray(0, 6).toString('ascii').startsWith('GIF8')
+  )
+    return 'image/gif';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return 'image/webp';
+
+  return null;
+}
+
+/** No resizing: images are kept as they are, and previews return a data URL by extension or magic bytes. */
 export const passthroughImages: ImageCodec = {
   downscale: async (bytes, mediaType) => ({bytes, mediaType}),
-  dataUrl: async () => null,
+  dataUrl: async file => {
+    const bytes = await readFile(file).catch(() => null);
+    if (!bytes || bytes.length === 0) return null;
+    const type = sniffImageType(bytes, file);
+
+    return type ? `data:${type};base64,${bytes.toString('base64')}` : null;
+  },
 };
 
 /** What a host needs from where it runs, so nothing below the edge depends on Electron. */
@@ -126,6 +177,8 @@ export interface HostEnv {
    * offer threads.
    */
   cloudOnly?: boolean;
+  /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
+  mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.

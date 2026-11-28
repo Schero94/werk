@@ -9,15 +9,15 @@ export class MemoryDocuments implements DocumentStore {
   readonly docs = new Map<string, {text: string; version: number}>();
   private next = 1;
 
-  read(name: string): string | undefined {
+  async read(name: string): Promise<string | undefined> {
     return this.docs.get(name)?.text;
   }
 
-  write(name: string, text: string): void {
+  async write(name: string, text: string): Promise<void> {
     this.docs.set(name, {text, version: this.next++});
   }
 
-  version(name: string): number {
+  async version(name: string): Promise<number> {
     return this.docs.get(name)?.version ?? 0;
   }
 
@@ -25,7 +25,7 @@ export class MemoryDocuments implements DocumentStore {
     return [...this.docs.keys()].filter(n => !n.includes('.corrupt-')).sort();
   }
 
-  setAside(name: string, reason: string): void {
+  async setAside(name: string, reason: string): Promise<void> {
     const doc = this.docs.get(name);
     if (!doc) return;
     console.error(`${name} couldn't be read (${reason}); set it aside.`);
@@ -38,25 +38,25 @@ export class MemoryDocuments implements DocumentStore {
 export class MemoryEntryLog implements EntryLog {
   readonly logs = new Map<string, string[]>();
 
-  append(stream: string, entries: readonly unknown[]): void {
+  async append(stream: string, entries: readonly unknown[]): Promise<void> {
     if (entries.length === 0) return;
     const lines = this.logs.get(stream) ?? [];
     for (const e of entries) lines.push(JSON.stringify(e));
     this.logs.set(stream, lines);
   }
 
-  replace(stream: string, entries: readonly unknown[]): void {
+  async replace(stream: string, entries: readonly unknown[]): Promise<void> {
     this.logs.set(
       stream,
       entries.map(e => JSON.stringify(e)),
     );
   }
 
-  read<T>(stream: string): T[] {
+  async read<T>(stream: string): Promise<T[]> {
     return (this.logs.get(stream) ?? []).map(l => JSON.parse(l) as T);
   }
 
-  streams(prefix: string): string[] {
+  async streams(prefix: string): Promise<string[]> {
     return [...this.logs.keys()].filter(s => s.startsWith(prefix)).sort();
   }
 }
@@ -70,7 +70,7 @@ export class MemoryThreadLog implements ThreadLog {
   >();
   private next = 1;
 
-  read(id: string): ThreadData {
+  async read(id: string): Promise<ThreadData> {
     const saved = this.threads.get(id);
 
     return saved
@@ -78,49 +78,79 @@ export class MemoryThreadLog implements ThreadLog {
       : {history: [], events: []};
   }
 
-  write(id: string, data: ThreadData): void {
+  async write(id: string, data: ThreadData): Promise<void> {
     this.threads.set(id, {data: JSON.stringify(data), version: this.next++});
   }
 
-  journal(id: string): JournalEntry[] {
+  async journal(id: string): Promise<JournalEntry[]> {
     return (this.journals.get(id)?.lines ?? []).map(
       l => JSON.parse(l) as JournalEntry,
     );
   }
 
-  appendJournal(id: string, entry: JournalEntry): void {
+  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
     const lines = this.journals.get(id)?.lines ?? [];
     lines.push(JSON.stringify(entry));
     this.journals.set(id, {lines, version: this.next++});
   }
 
-  clearJournal(id: string): void {
+  async clearJournal(id: string): Promise<void> {
     this.journals.set(id, {lines: [], version: this.next++});
   }
 
-  writtenElsewhere(): boolean {
-    return false;
+  private readonly leases = new Map<
+    string,
+    {owner: string; expiresAt: number}
+  >();
+
+  async acquireLease(
+    id: string,
+    owner: string,
+    ttlMs: number,
+    now = Date.now(),
+  ): Promise<boolean> {
+    const existing = this.leases.get(id);
+    if (existing && existing.owner !== owner && existing.expiresAt > now)
+      return false;
+    this.leases.set(id, {owner, expiresAt: now + ttlMs});
+
+    return true;
   }
 
-  version(id: string): number {
+  async releaseLease(id: string, owner: string): Promise<void> {
+    if (this.leases.get(id)?.owner === owner) this.leases.delete(id);
+  }
+
+  async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
+    const existing = this.leases.get(id);
+    if (!existing || existing.expiresAt <= now) return null;
+
+    return existing.owner;
+  }
+
+  async writtenElsewhere(id: string): Promise<boolean> {
+    return (await this.leaseOwner(id)) !== null;
+  }
+
+  async version(id: string): Promise<number> {
     return this.threads.get(id)?.version ?? 0;
   }
 
-  eventsVersion(id: string): string {
-    return `${this.version(id)}:${this.journals.get(id)?.version ?? 0}`;
+  async eventsVersion(id: string): Promise<string> {
+    return `${await this.version(id)}:${this.journals.get(id)?.version ?? 0}`;
   }
 
-  size(id: string): number {
+  async size(id: string): Promise<number> {
     return this.threads.get(id)?.data.length ?? 0;
   }
 
-  ids(): string[] {
+  async ids(): Promise<string[]> {
     return [
       ...new Set([...this.threads.keys(), ...this.journals.keys()]),
     ].sort();
   }
 
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     this.threads.delete(id);
     this.journals.delete(id);
   }

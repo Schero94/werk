@@ -74,7 +74,7 @@ function windowSide(port: MessagePort) {
 // The local server serves a window over a MessagePort: structured clone, no JSON, the same contract as Electron IPC.
 test('a window served over a port runs a turn, with bytes intact and streamed events batched', async () => {
   const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-port-')));
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const work = join(dataDir, 'project');
   mkdirSync(work);
   host.context.runtime = fakeRuntime(work);

@@ -1,31 +1,36 @@
-import type {ToolTab} from '@n8n-loop/protocol/host-api/types';
+import type {Placement, ToolTab} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useState} from 'react';
 
-import {local as localApi} from '@/lib/host';
+import {terminals} from '@/lib/host';
 
-/** The tabs of a checkout, kept up to date as they open, close, rename or end anywhere in the app. */
+/**
+ * The tabs of a checkout, kept up to date as they open, close, rename or end anywhere in the app. A project's Local and
+ * its cloud machine are separate checkouts with separate tabs, even with the same worktree id (null).
+ */
 export function usePlaceTabs(
   projectId: string | null,
   worktreeId: string | null,
+  placement: Placement = 'local',
 ): ToolTab[] {
   const [tabs, setTabs] = useState<ToolTab[]>([]);
 
   useEffect(() => {
     setTabs([]);
-    const local = localApi();
-    // Tabs (terminals) live on the host's machine, so a remote host has none.
-    if (!projectId || !local) return;
+    const api = terminals(placement);
+    // Where no terminal can open (this computer, from the web app) there are no tabs.
+    if (!projectId || !api) return;
     let live = true;
     // A push is newer than whatever the first fetch returns, so once one arrives the fetch is ignored.
     let pushed = false;
-    const off = local.onTabsChanged(p => {
+    const off = api.onTabsChanged(p => {
       if (p.projectId !== projectId || p.worktreeId !== worktreeId) return;
+      if ((p.placement ?? 'local') !== placement) return;
       pushed = true;
       setTabs(p.tabs);
     });
 
-    local
-      .getTabs({projectId, worktreeId})
+    api
+      .getTabs({projectId, worktreeId, placement})
       .then(list => live && !pushed && setTabs(list))
       .catch(() => undefined);
 
@@ -33,7 +38,7 @@ export function usePlaceTabs(
       live = false;
       off();
     };
-  }, [projectId, worktreeId]);
+  }, [projectId, worktreeId, placement]);
 
   return tabs;
 }

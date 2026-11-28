@@ -92,6 +92,7 @@ import type {
   ThreadImportPreview,
 } from './thread-bundle.ts';
 import type {
+  AccountStatus,
   AgentStaging,
   AgentTranscript,
   AppSettings,
@@ -100,9 +101,11 @@ import type {
   BranchPr,
   BtwEvent,
   CatalogProviderSummary,
+  CloudProgressEvent,
   ConflictState,
   DevDataState,
   FileDiff,
+  GhTokenSyncResult,
   GitJobOutcome,
   GitState,
   LocalBranch,
@@ -929,6 +932,20 @@ export const invokes = {
   readAgentSessionTranscript: returns<AgentSessionTranscript>()(
     z.tuple([z.string().min(1).max(4096), AgentSessionAgent]),
   ),
+  /** Desktop cloud account status: signed in/out, configured server URL, and account details. */
+  accountStatus: returns<AccountStatus>()(none),
+  /** Starts desktop sign-in via the system browser + loopback PKCE, uploads local data on first sign-in, and reloads. */
+  accountSignIn: returns<AccountStatus>()(
+    z.tuple([z.string().url().max(2048).optional()]),
+  ),
+  /** Signs out of the cloud account, copies account data down to local Postgres, and reloads. */
+  accountSignOut: returns<AccountStatus>()(none),
+  /** Saves the cloud account server URL used when signing in. */
+  accountSetServerUrl: returns<AccountStatus>()(
+    z.tuple([z.string().url().max(2048)]),
+  ),
+  /** Reads `gh auth token` on this computer and saves it into settings if it changed. */
+  syncGhToken: returns<GhTokenSyncResult>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -968,8 +985,8 @@ export interface Pushes {
   terminalExit: {id: string; exitCode: number};
   /** A checkout's tabs changed: one opened, closed, renamed, restarted or ended. */
   tabsChanged: PlaceTabs;
-  /** A cloud thread's machine is getting ready ("Starting…", "Cloning…"); the thread's next event means it's done. */
-  cloudProgress: {threadId: string; message: string};
+  /** A cloud thread's machine is getting ready ("Starting…", "Cloning…"); cleared when empty or on the thread's next event. */
+  cloudProgress: CloudProgressEvent;
   /** The window entered or left full screen; macOS hides the traffic lights there. */
   fullscreenChanged: boolean;
   /**
@@ -1006,6 +1023,8 @@ export interface Pushes {
   updateChanged: UpdateState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
+  /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
+  accountChanged: AccountStatus;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

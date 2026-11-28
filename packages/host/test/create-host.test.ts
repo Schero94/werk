@@ -12,7 +12,7 @@ test('createHost serves the portable contract through the memory transport, with
   const project = join(dataDir, 'project');
   mkdirSync(project);
 
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,

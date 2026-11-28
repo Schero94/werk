@@ -14,7 +14,7 @@ import {
 import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
 import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
 
-import {CloudOffError, type CloudThreads} from './cloud/cloud';
+import {CloudSetupError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
@@ -22,8 +22,7 @@ import type {ThreadMeta} from './stores/workspace/types';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
 export class ProjectError extends Error {}
-/** Cloud sandboxes aren't set up: fixed in Settings → Cloud. */
-export class CloudSetupError extends Error {}
+export {CloudSetupError};
 
 export type Runtime = ReturnType<typeof resolveRuntime>;
 
@@ -40,20 +39,27 @@ export function resolveRuntime(
   writable: readonly string[] = [],
   /** Additional permission rules for this project (e.g. a bot's own rules) whose allowed folders open in the sandbox. */
   extraRules: readonly PermissionRule[] = [],
+  /** A bot's own conversation runs in its scratch folder on the host rather than a project cloud machine. */
+  isBot = false,
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
-  const placement = store.placement(threadId);
+  // A cloud-only host has nowhere else to run, so a draft left at the store's default 'local' is still a cloud thread.
+  // Bots' own places are scratch folders without git repos, so they run locally in their bot folder.
+  const placement = isBot
+    ? 'local'
+    : cloud?.only
+      ? 'cloud'
+      : store.placement(threadId);
+
   let sandbox: Sandbox;
 
   if (placement === 'cloud') {
     if (!cloud) throw new Error('This host has no cloud sandboxes.');
-    // Turned off and a missing key are settings problems, not the project's: thrown so the page offers Settings.
-    if (!cloud.enabled) throw new CloudSetupError(new CloudOffError().message);
-    if (!cloud.available)
-      throw new CloudSetupError(
-        'Cloud sandboxes need a Daytona API key. Add one in Settings → Cloud.',
-      );
+    // Turned off, or a missing Daytona key or GitHub token, are settings problems, not the project's: thrown so the
+    // page offers Settings.
+    const problem = cloud.setupProblem();
+    if (problem) throw new CloudSetupError(problem);
 
     try {
       sandbox = cloud.sandbox(projectId, threadId);

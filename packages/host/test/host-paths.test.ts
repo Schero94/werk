@@ -39,7 +39,7 @@ test('portable calls send and return no host paths beyond the declared project b
   mkdirSync(work);
   writeFileSync(join(work, 'notes.md'), '# notes\n');
 
-  const host = createHost({env: testEnv(dataDir), loadCatalog: false});
+  const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   host.context.runtime = () =>
     ({
       model: {

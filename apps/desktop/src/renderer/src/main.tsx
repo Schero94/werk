@@ -9,6 +9,7 @@ import {applyTheme} from '@/lib/theme';
 import {loadViewState} from '@/lib/view-state';
 
 import {App} from './app/app';
+import {AppErrorBoundary} from './app/app-error-boundary';
 
 import './styles/index.css';
 
@@ -48,9 +49,11 @@ root.replaceChildren();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <TooltipProvider>
-      <App />
-      <Toaster />
-    </TooltipProvider>
+    <AppErrorBoundary>
+      <TooltipProvider>
+        <App />
+        <Toaster />
+      </TooltipProvider>
+    </AppErrorBoundary>
   </StrictMode>,
 );

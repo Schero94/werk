@@ -66,6 +66,8 @@ export function importHandlers(
 ): Pick<Handlers, 'scanImports' | 'runImport'> {
   return {
     scanImports() {
+      if (ctx.env.cloudOnly)
+        return {apps: [], connections: [], projects: [], skills: []};
       const found = scan(ctx);
 
       const item = (
@@ -91,6 +93,10 @@ export function importHandlers(
     // Scans again rather than trusting the client with configs and paths: it only says which items it wants. What is
     // already here is never imported again, whatever the client asks for.
     async runImport(selection) {
+      if (ctx.env.cloudOnly)
+        throw new Error(
+          'Importing from local apps is not available on a cloud host.',
+        );
       const found = scan(ctx);
       const result: ImportResult = {
         connections: 0,

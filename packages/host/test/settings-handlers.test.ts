@@ -22,7 +22,7 @@ async function setup(credential = true, custom = false) {
     await import('../src/handlers/settings-handlers.ts');
 
   rmSync(join(dir, 'settings.json'), {force: true});
-  const settings = new SettingsStore(env);
+  const settings = await SettingsStore.open(env);
   const credentialId = credential
     ? settings.addCredential(
         {
@@ -58,6 +58,8 @@ async function setup(credential = true, custom = false) {
         ],
     catalog,
   );
+
+  await settings.flush();
 
   const invalidateAll = mock.fn();
   const broadcastSettings = mock.fn();

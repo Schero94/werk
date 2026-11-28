@@ -3,6 +3,8 @@ import type {
   PortableApi,
   N8nLoopApi,
 } from '@n8n-loop/protocol/host-api/ipc';
+import {previewHttpUrl} from '@n8n-loop/protocol/host-api/preview';
+import type {Placement} from '@n8n-loop/protocol/host-api/types';
 
 /** Puts a host in place of the desktop preload's, e.g. the web client's connection to a remote host. */
 export function installHost(api: N8nLoopApi): void {
@@ -50,5 +52,42 @@ export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
 /** Fired on every `host.openThread` call, before it reaches the host; `detail` is the thread's id. */
 export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
 
+/** Fired when a remote host's event stream reconnects after a drop, so missed events can be caught up. */
+export const HOST_RECONNECTED_EVENT = 'n8n-loop:host-reconnected';
+
 export const local = (): LocalApi | undefined =>
   window.n8nLoop.capabilities?.local ? window.n8nLoop : undefined;
+
+/**
+ * Turns a `rokura-preview://` URL into one this browser can load. The Electron app registers `rokura-preview:`
+ * directly; the web client loads the same files through the cloud server's `/_preview/` route.
+ */
+export const previewSrc = (url: string): string =>
+  local() ? url : previewHttpUrl(url);
+
+/** The calls for terminal tabs and their shells. */
+export type TerminalApi = Pick<
+  PortableApi,
+  | 'getTabs'
+  | 'openTerminalTab'
+  | 'restartTab'
+  | 'renameTab'
+  | 'closeTab'
+  | 'adoptTabs'
+  | 'terminalSnapshot'
+  | 'terminalWrite'
+  | 'terminalResize'
+  | 'terminalClear'
+  | 'onTerminalData'
+  | 'onTerminalExit'
+  | 'onTabsChanged'
+>;
+
+/**
+ * Terminals where a checkout is: any host opens them on a project's cloud machine; only a host on the user's own
+ * computer (the desktop app) opens them there. Undefined where there can be none, so the terminal is hidden.
+ */
+export const terminals = (placement?: Placement): TerminalApi | undefined =>
+  placement === 'cloud' || window.n8nLoop.capabilities?.local
+    ? window.n8nLoop
+    : undefined;

@@ -26,36 +26,50 @@ const LIVE_JOURNAL_MS = 30 * 60_000;
  */
 export interface ThreadLog {
   /** The thread as last saved; empty when it has nothing saved. */
-  read(id: string): ThreadData;
+  read(id: string): Promise<ThreadData>;
   /** Only the saved events, without reading or unpacking history. */
-  readEvents?(id: string): CoreEvent[];
+  readEvents?(id: string): Promise<CoreEvent[]>;
   /** Only the saved history, without reading events. */
-  readHistory?(id: string): History;
+  readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */
-  write(id: string, data: ThreadData): void;
+  write(id: string, data: ThreadData): Promise<void>;
   /** A running turn's steps so far, in order. */
-  journal(id: string): JournalEntry[];
-  /** Saves a running turn's step; it's kept before this returns. */
-  appendJournal(id: string, entry: JournalEntry): void;
-  clearJournal(id: string): void;
+  journal(id: string): Promise<JournalEntry[]>;
+  /** Saves a running turn's step; it's kept before this resolves. */
+  appendJournal(id: string, entry: JournalEntry): Promise<void>;
+  clearJournal(id: string): Promise<void>;
   /** Whether another running copy of the app is writing this turn's journal right now. */
-  writtenElsewhere(id: string, journal: JournalEntry[]): boolean;
+  writtenElsewhere(id: string, journal: JournalEntry[]): Promise<boolean>;
   /** Changes whenever the saved thread does, to tell whether another copy of the app saved it. */
-  version(id: string): number;
+  version(id: string): Promise<number>;
   /** Changes whenever the saved thread or its journal does. */
-  eventsVersion(id: string): string;
+  eventsVersion(id: string): Promise<string>;
   /** Roughly how many bytes the saved thread takes; 0 when it has none. */
-  size(id: string): number;
-  remove(id: string): void;
+  size(id: string): Promise<number>;
+  remove(id: string): Promise<void>;
   /** Every thread with a saved conversation or journal, for copying everything out. */
-  ids?(): string[];
+  ids?(): Promise<string[]>;
+  /**
+   * Acquires or renews an expiring write lease for `owner` on thread `id`. Returns `true` when `owner` holds the lease
+   * until `now + ttlMs`, or `false` when another host holds an unexpired lease.
+   */
+  acquireLease?(
+    id: string,
+    owner: string,
+    ttlMs: number,
+    now?: number,
+  ): Promise<boolean>;
+  /** Releases `owner`'s lease on thread `id` (no-op if another host owns it). */
+  releaseLease?(id: string, owner: string): Promise<void>;
+  /** Current unexpired lease holder for `id`, or `null` when nobody holds an active lease. */
+  leaseOwner?(id: string, now?: number): Promise<string | null>;
 }
 
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */
 export class FileThreadLog implements ThreadLog {
   constructor(readonly dir: string) {}
 
-  read(id: string): ThreadData {
+  async read(id: string): Promise<ThreadData> {
     const path = this.threadFile(id);
     let text: string;
 
@@ -85,7 +99,7 @@ export class FileThreadLog implements ThreadLog {
     }
   }
 
-  write(id: string, data: ThreadData): void {
+  async write(id: string, data: ThreadData): Promise<void> {
     mkdirSync(this.dir, {recursive: true});
     writeFileAtomic(
       this.threadFile(id),
@@ -96,13 +110,13 @@ export class FileThreadLog implements ThreadLog {
     );
   }
 
-  journal(id: string): JournalEntry[] {
+  async journal(id: string): Promise<JournalEntry[]> {
     if (!existsSync(this.journalFile(id))) return [];
 
     return readLines<JournalEntry>(this.journalFile(id));
   }
 
-  appendJournal(id: string, entry: JournalEntry): void {
+  async appendJournal(id: string, entry: JournalEntry): Promise<void> {
     mkdirSync(this.dir, {recursive: true});
     appendLineDurable(
       this.journalFile(id),
@@ -110,11 +124,14 @@ export class FileThreadLog implements ThreadLog {
     );
   }
 
-  clearJournal(id: string): void {
+  async clearJournal(id: string): Promise<void> {
     rmSync(this.journalFile(id), {force: true});
   }
 
-  writtenElsewhere(id: string, journal: JournalEntry[]): boolean {
+  async writtenElsewhere(
+    id: string,
+    journal: JournalEntry[],
+  ): Promise<boolean> {
     const writer = journal.at(-1)?.pid;
     // A recent write is required too, as a process id may have been reused by now.
     const recent =
@@ -128,15 +145,15 @@ export class FileThreadLog implements ThreadLog {
     );
   }
 
-  version(id: string): number {
+  async version(id: string): Promise<number> {
     return fileVersion(this.threadFile(id));
   }
 
-  eventsVersion(id: string): string {
+  async eventsVersion(id: string): Promise<string> {
     return `${fileVersion(this.threadFile(id))}:${fileVersion(this.journalFile(id))}`;
   }
 
-  size(id: string): number {
+  async size(id: string): Promise<number> {
     try {
       return statSync(this.threadFile(id)).size;
     } catch {
@@ -144,7 +161,7 @@ export class FileThreadLog implements ThreadLog {
     }
   }
 
-  ids(): string[] {
+  async ids(): Promise<string[]> {
     let names: string[];
 
     try {
@@ -163,7 +180,7 @@ export class FileThreadLog implements ThreadLog {
     return [...new Set(ids)].sort();
   }
 
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     rmSync(this.threadFile(id), {force: true});
     rmSync(this.journalFile(id), {force: true});
   }

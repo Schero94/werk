@@ -23,7 +23,7 @@ after(() => {
   for (const dir of tempDirs) rmSync(dir, {recursive: true, force: true});
 });
 
-function setup() {
+async function setup() {
   const home = mkdtempSync(join(tmpdir(), 'rokura-bot-policy-'));
   tempDirs.push(home);
   const dataDir = join(home, 'data');
@@ -32,8 +32,8 @@ function setup() {
   mkdirSync(repoDir, {recursive: true});
 
   const env = testEnv(dataDir);
-  const store = new WorkspaceStore(null, dataDir);
-  const settings = new SettingsStore(env);
+  const store = await WorkspaceStore.open(null, dataDir);
+  const settings = await SettingsStore.open(env);
   const credentialId = settings.addCredential(
     {
       name: 'Anthropic',
@@ -92,7 +92,7 @@ function setup() {
     broadcastWorkspace,
   } as unknown as AppContext;
 
-  const bots = composeBots(ctx);
+  const bots = await composeBots(ctx);
   (ctx as {bots: typeof bots}).bots = bots;
 
   const baseInput: BotInput = {
@@ -120,8 +120,8 @@ function setup() {
   };
 }
 
-test('composer policy change syncs back to bot.policy and survives subsequent syncPlace', () => {
-  const s = setup();
+test('composer policy change syncs back to bot.policy and survives subsequent syncPlace', async () => {
+  const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
 
   assert.equal(bot.policy, 'ask');
@@ -167,8 +167,8 @@ test('composer policy change syncs back to bot.policy and survives subsequent sy
   assert.equal(s.store.thread(bot.threadId)?.title, 'Mira Updated');
 });
 
-test('updating bot.policy in Bot Settings applies immediately to the live bot session', () => {
-  const s = setup();
+test('updating bot.policy in Bot Settings applies immediately to the live bot session', async () => {
+  const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
   s.applyPolicy.mock.resetCalls();
   s.invalidate.mock.resetCalls();
@@ -185,8 +185,8 @@ test('updating bot.policy in Bot Settings applies immediately to the live bot se
   assert.deepEqual(s.broadcastSession.mock.calls[0]?.arguments, [false]);
 });
 
-test('bot policy changes from Bot Settings propagate to active spawned child threads only', () => {
-  const s = setup();
+test('bot policy changes from Bot Settings propagate to active spawned child threads only', async () => {
+  const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
   const otherBot = s.bots.save(null, {...s.baseInput, name: 'Other'});
 
@@ -266,8 +266,8 @@ test('bot policy changes from Bot Settings propagate to active spawned child thr
   );
 });
 
-test('bot policy changes from the composer propagate to active spawned child threads only', () => {
-  const s = setup();
+test('bot policy changes from the composer propagate to active spawned child threads only', async () => {
+  const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
 
   const activeChild = s.store.createThread(
@@ -321,7 +321,7 @@ test('bot policy changes from the composer propagate to active spawned child thr
 });
 
 test('per-app botGate read and ask controls stay intact when bot policy is synced to yolo', async () => {
-  const s = setup();
+  const s = await setup();
   const bot = s.bots.save(null, s.baseInput);
 
   applySettings(s.ctx, {

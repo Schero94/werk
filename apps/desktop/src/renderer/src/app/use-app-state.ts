@@ -8,9 +8,10 @@ import type {
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
+import {homePlacement} from '@/features/sidebar/project-places';
 import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
 import {type ChimeKind, playChime} from '@/lib/chime';
-import {host, OPEN_THREAD_EVENT} from '@/lib/host';
+import {host, HOST_RECONNECTED_EVENT, OPEN_THREAD_EVENT} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {shareStructure} from './share-structure';
@@ -330,7 +331,7 @@ export function useAppState(callbacks: Callbacks) {
         activeProjectId: t.projectId,
         activeThreadId: id,
         activeWorktreeId: t.worktreeId ?? null,
-        activePlacement: t.placement ?? 'local',
+        activePlacement: t.placement ?? homePlacement(ws),
       };
 
       opening.current = {thread: id, placeOf};
@@ -351,6 +352,17 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     window.addEventListener(OPEN_THREAD_EVENT, onOpen);
+
+    // After a remote event stream drops and reconnects, catch up the open thread so a turn that finished while
+    // disconnected never stays stuck streaming.
+    const onReconnected = () => {
+      const id = openThread.current;
+      if (!id || catchingUp) return;
+      catchingUp = [];
+      catchUp(id);
+    };
+
+    window.addEventListener(HOST_RECONNECTED_EVENT, onReconnected);
 
     const offQueue = host.onQueueChanged(({threadId, queued}) => {
       if (threadId === openThread.current) setQueued(queued);
@@ -434,6 +446,7 @@ export function useAppState(callbacks: Callbacks) {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
+      window.removeEventListener(HOST_RECONNECTED_EVENT, onReconnected);
       offEvent();
       offSession();
       offQueue();

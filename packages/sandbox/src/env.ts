@@ -6,3 +6,37 @@ export function commandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     Object.entries(env).filter(([name]) => !MODEL_KEY.test(name)),
   );
 }
+
+/** What a shell needs from the process it starts in: where programs are, who and where it is, its language. */
+const MACHINE_ENV = new Set([
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'LANGUAGE',
+  'TZ',
+  'TMPDIR',
+]);
+
+/**
+ * The environment for commands and shells on a machine that serves other people too (the cloud server's stand-in
+ * machines): only the names above and the locale, plus `extra`. Everything else the server was started with (its
+ * database URL, secret key, sign-in secrets) stays out, rather than being stripped by name after the fact.
+ */
+export function machineEnv(
+  env: NodeJS.ProcessEnv,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const out: Record<string, string> = {};
+
+  for (const [name, value] of Object.entries(env))
+    if (
+      value !== undefined &&
+      (MACHINE_ENV.has(name) || name.startsWith('LC_'))
+    )
+      out[name] = value;
+
+  return {...out, ...extra};
+}

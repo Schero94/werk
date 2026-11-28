@@ -48,7 +48,7 @@ test(
     writeFileSync(join(work, '.env.local'), 'LIVE_TEST_KEY=abc\n');
     const base = git(work, 'rev-parse', '--abbrev-ref', 'HEAD');
 
-    const host = createHost({
+    const host = await createHost({
       env: {...testEnv(join(dir, 'data')), featureFlags: {cloud: true}},
       loadCatalog: false,
     });

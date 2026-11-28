@@ -17,7 +17,9 @@ import {
   DESKTOP_WIDTH,
   fileView,
   KIT_HOST,
+  PREVIEW_HTTP_PATH,
   PREVIEW_SCHEME,
+  splitPreviewTicket,
   THUMB_PATH,
 } from '@n8n-loop/protocol/host-api/preview';
 
@@ -148,22 +150,59 @@ const REPORTER = `(() => {
   }
 })();`;
 
-// Pages may load what's in their own preview, and nothing from the network.
-const CSP = `default-src ${PREVIEW_SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
+// Pages may load what's in their own preview, and nothing from the network. When served over HTTP instead of the
+// custom scheme, `httpOrigin` restricts loads to `/_preview/` on the serving origin so a sandboxed page can't reach
+// `/api/` or anywhere else on the network.
+const cspFor = (httpOrigin?: string) =>
+  httpOrigin
+    ? `default-src ${httpOrigin}${PREVIEW_HTTP_PATH} data: blob: 'unsafe-inline' 'unsafe-eval'`
+    : `default-src ${PREVIEW_SCHEME}: data: blob: 'unsafe-inline' 'unsafe-eval'`;
+
+/**
+ * Adds a `<base>` tag if there isn't one, or rewrites root-relative asset paths (`src="/..."`, `href="/..."`,
+ * `url(/...)`)? No: built prototypes may use root-relative paths like `/assets/app.js` that work under
+ * `rokura-preview://<host>/`, whereas under `/_preview/<host>/` they would resolve against `/` instead of
+ * `/_preview/<host>/`. Adding `<base href="/_preview/<host>/">` doesn't help leading-`/` paths, so we rewrite
+ * leading-`/` `src`/`href` attributes too when serving over HTTP.
+ */
+const rewriteForHttp = (
+  html: string,
+  httpOrigin?: string,
+  previewRoot?: string,
+  mount = PREVIEW_HTTP_PATH,
+): string => {
+  if (!httpOrigin) return html;
+  let out = html.replaceAll(`${PREVIEW_SCHEME}://`, `${httpOrigin}${mount}`);
+
+  if (previewRoot)
+    out = out.replace(
+      /\b(src|href)=(["'])\/(?!\/|_preview\/)/gi,
+      `$1=$2${previewRoot}`,
+    );
+
+  return out;
+};
 
 const ATTACHMENT_HOST = new RegExp(
   `^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\.${ATTACHMENT_KEY}$`,
 );
 
 /** An HTML file the user sent or is sending, sandboxed like a preview. */
-const pageResponse = (html: string): Response =>
-  new Response(injectScript(html, REPORTER), {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': CSP,
-      'cache-control': 'no-store',
+const pageResponse = (
+  html: string,
+  httpOrigin?: string,
+  mount?: string,
+): Response =>
+  new Response(
+    injectScript(rewriteForHttp(html, httpOrigin, undefined, mount), REPORTER),
+    {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': cspFor(httpOrigin),
+        'cache-control': 'no-store',
+      },
     },
-  });
+  );
 
 /**
  * A PDF, video, audio or SVG file, from disk or memory. Byte ranges are honoured, so video and audio can seek. PDFs
@@ -239,6 +278,8 @@ async function serveAttachment(
   req: Request,
   dir: string,
   url: URL,
+  httpOrigin?: string,
+  mount?: string,
 ): Promise<Response> {
   let id: string;
 
@@ -258,7 +299,7 @@ async function serveAttachment(
   if (!body)
     return new Response('This attachment is no longer there.', {status: 404});
 
-  return pageResponse(body.toString('utf8'));
+  return pageResponse(body.toString('utf8'), httpOrigin, mount);
 }
 
 /**
@@ -336,6 +377,8 @@ function serveStaged(
   req: Request,
   url: URL,
   dir: string | undefined,
+  httpOrigin?: string,
+  mount?: string,
 ): Promise<Response> | Response {
   const key = url.pathname.slice(1);
   const gone = () =>
@@ -355,7 +398,7 @@ function serveStaged(
   if ('html' in meta) {
     if (!existsSync(body)) return gone();
 
-    return pageResponse(readFileSync(body, 'utf8'));
+    return pageResponse(readFileSync(body, 'utf8'), httpOrigin, mount);
   }
 
   return fileResponse(
@@ -380,10 +423,11 @@ async function serveKit(url: URL, kitDir?: string): Promise<Response> {
 }
 
 /**
- * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests. A plain fetch handler, so
- * the desktop app serves it through Electron's protocol and a headless host could serve it over HTTP. `kitDir` is
- * where an installed app ships the design kit's files (canvas-assets.ts); `stageDir` is the host's `PreviewStage`
- * folder, read on every request since the dev build can switch data folders.
+ * Serves the files of saved previews, each from its own host, as `rokura-preview://` requests, or over HTTP when
+ * mounted at `/_preview/<host>/<path>`. A plain fetch handler, so the desktop app serves it through Electron's
+ * protocol and a headless host serves it over HTTP. `kitDir` is where an installed app ships the design kit's files
+ * (canvas-assets.ts); `stageDir` is the host's `PreviewStage` folder, read on every request since the dev build can
+ * switch data folders.
  */
 export function previewHandler(
   threadDir: (threadId: string) => string,
@@ -392,12 +436,43 @@ export function previewHandler(
   stageDir?: () => string | undefined,
 ): (req: Request) => Promise<Response> {
   return async req => {
-    const url = new URL(req.url);
+    const raw = new URL(req.url);
+    let url = raw;
+    let httpOrigin: string | undefined;
+    // Where this request was mounted: `/_preview/`, or `/_preview/~<ticket>/` when the server handed the page a ticket.
+    let mount = PREVIEW_HTTP_PATH;
+
+    if (raw.protocol === 'http:' || raw.protocol === 'https:') {
+      if (!raw.pathname.startsWith(PREVIEW_HTTP_PATH))
+        return new Response(null, {status: 404});
+      let rest = raw.pathname.slice(PREVIEW_HTTP_PATH.length);
+      const ticket = splitPreviewTicket(rest);
+
+      if (ticket) {
+        mount = `${PREVIEW_HTTP_PATH}~${ticket.ticket}/`;
+        rest = ticket.rest;
+      }
+
+      const slash = rest.indexOf('/');
+      const hostname = (slash < 0 ? rest : rest.slice(0, slash)).toLowerCase();
+      if (!hostname) return new Response(null, {status: 404});
+      const pathname = slash < 0 ? '/' : rest.slice(slash);
+      url = new URL(`${PREVIEW_SCHEME}://${hostname}${pathname}${raw.search}`);
+      httpOrigin = raw.origin;
+    }
+
     if (url.hostname === KIT_HOST) return serveKit(url, kitDir);
     if (url.hostname === PENDING_HOST)
-      return serveStaged(req, url, stageDir?.());
+      return serveStaged(req, url, stageDir?.(), httpOrigin, mount);
     const attached = ATTACHMENT_HOST.exec(url.hostname);
-    if (attached) return serveAttachment(req, threadDir(attached[1]!), url);
+    if (attached)
+      return serveAttachment(
+        req,
+        threadDir(attached[1]!),
+        url,
+        httpOrigin,
+        mount,
+      );
     const host = HOST.exec(url.hostname);
     if (!host) return new Response(null, {status: 404});
     const root = join(threadDir(host[1]!), 'previews', host[2]!);
@@ -449,16 +524,23 @@ export function previewHandler(
 
     const headers = {
       'content-type': type,
-      'content-security-policy': CSP,
+      'content-security-policy': cspFor(httpOrigin),
       // Pages have opaque origins in their sandbox, and module scripts load with CORS.
       'access-control-allow-origin': '*',
       'cache-control': 'no-store',
     };
 
-    if (type.startsWith('text/html'))
-      return new Response(injectScript(body.toString('utf8'), REPORTER), {
-        headers,
-      });
+    if (type.startsWith('text/html')) {
+      const previewRoot = httpOrigin ? `${mount}${url.hostname}/` : undefined;
+
+      return new Response(
+        injectScript(
+          rewriteForHttp(body.toString('utf8'), httpOrigin, previewRoot, mount),
+          REPORTER,
+        ),
+        {headers},
+      );
+    }
 
     return new Response(new Uint8Array(body), {headers});
   };

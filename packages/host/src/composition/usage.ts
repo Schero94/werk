@@ -96,14 +96,18 @@ export function botOwner(
  * What threads' logs and dreaming's state recorded of model calls from before the ledger, as ledger lines: a line per
  * thread, day and model, priced at the rates of the thread's model now (memory's, at its own model's).
  */
-export function legacyRecords(
+export async function legacyRecords(
   settings: SettingsStore,
   store: WorkspaceStore,
   catalog: Catalog,
-  events: (threadId: string) => Parameters<typeof threadUsage>[1],
+  events: (
+    threadId: string,
+  ) =>
+    | Parameters<typeof threadUsage>[1]
+    | Promise<Parameters<typeof threadUsage>[1]>,
   dreamer?: Pick<Dreamer, 'legacyUsage'>,
-): UsageRecord[] {
-  store.refresh();
+): Promise<UsageRecord[]> {
+  await store.refreshAsync();
   const records: UsageRecord[] = [];
 
   const byId = (id: string | undefined): PricedModel => {
@@ -131,7 +135,7 @@ export function legacyRecords(
     let logged;
 
     try {
-      logged = threadUsage(meta, events(meta.id));
+      logged = threadUsage(meta, await events(meta.id));
     } catch (err) {
       console.warn(
         `Couldn't read thread ${meta.id}'s usage: ${(err as Error).message}`,
@@ -161,7 +165,7 @@ export function legacyRecords(
     }
   }
 
-  for (const d of dreamer?.legacyUsage() ?? []) {
+  for (const d of (await dreamer?.legacyUsage()) ?? []) {
     const [y, m, day] = d.day.split('-').map(Number);
     records.push(
       importedRecord(

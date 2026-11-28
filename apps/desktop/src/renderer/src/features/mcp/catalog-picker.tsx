@@ -15,15 +15,21 @@ export function CatalogPicker({
   onPick,
   onCustom,
   disabled,
+  allowCommand = true,
 }: {
   onPick: (entry: McpCatalogEntry) => void;
   /** Leaves the list to set a server up by hand. */
   onCustom: () => void;
   disabled?: boolean;
+  /** Whether command-based (local desktop) MCP servers can be added. */
+  allowCommand?: boolean;
 }) {
   const [query, setQuery] = useState('');
   const catalog = useMcpCatalog({query: query.trim()});
-  const entries = catalog?.entries ?? [];
+  const entries = (catalog?.entries ?? []).filter(
+    e => allowCommand || !e.config.command,
+  );
+
   const curated = entries.filter(e => e.source === 'curated');
   const registry = entries.filter(e => e.source === 'registry');
 

@@ -5,7 +5,10 @@ import type {WorkspaceRecords} from './workspace-records';
  * each running copy of the app keeps its own across another copy's saves (see WorkspaceRecords.refresh).
  */
 export class SelectionState {
-  constructor(private readonly file: WorkspaceRecords) {}
+  constructor(
+    private readonly file: WorkspaceRecords,
+    private readonly defaultPlacement: 'local' | 'cloud' = 'local',
+  ) {}
 
   get projectId(): string | null {
     return this.file.data.activeProjectId;
@@ -22,7 +25,7 @@ export class SelectionState {
 
   /** Where a blank thread will run. */
   get draftPlacement(): 'local' | 'cloud' {
-    return this.file.data.draftPlacement ?? 'local';
+    return this.file.data.draftPlacement ?? this.defaultPlacement;
   }
 
   /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
@@ -30,7 +33,7 @@ export class SelectionState {
     projectId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
-    placement: 'local' | 'cloud' = 'local',
+    placement: 'local' | 'cloud' = this.defaultPlacement,
   ): void {
     this.file.refresh();
     const {data} = this.file;

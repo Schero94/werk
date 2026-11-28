@@ -46,7 +46,7 @@ const input: BotInput = {
   ],
 };
 
-function makeBots(
+async function makeBots(
   opts: {
     events?: (id: string) => readonly CoreEvent[];
     queued?: (id: string) => readonly OutgoingMessage[];
@@ -54,7 +54,7 @@ function makeBots(
 ) {
   const posted: {threadId: string; message: OutgoingMessage}[] = [];
   let n = 0;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => {
       n++;
@@ -65,7 +65,9 @@ function makeBots(
     removePlace: () => {},
     busy: () => false,
     send: () => assert.fail('triggers post, never send'),
-    post: (threadId, message) => posted.push({threadId, message}),
+    post: (threadId, message) => {
+      posted.push({threadId, message});
+    },
     events: opts.events ?? (() => []),
     ...(opts.queued && {queued: opts.queued}),
     thread: () => undefined,
@@ -140,10 +142,10 @@ test("a subject's actions list each event, then its narrowed forms right under i
   );
 });
 
-test('a matching event posts the prompt and what happened into the bot, and counts the fire', () => {
-  const {bots, posted} = makeBots();
+test('a matching event posts the prompt and what happened into the bot, and counts the fire', async () => {
+  const {bots, posted} = await makeBots();
   const bot = bots.save(null, input);
-  bots.onTrigger(failed);
+  await bots.onTrigger(failed);
 
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.threadId, bot.threadId);
@@ -161,14 +163,17 @@ test('a matching event posts the prompt and what happened into the bot, and coun
   assert.equal(saved.fired, 1);
   assert.equal(saved.lastFiredAt, 1000);
 
-  bots.onTrigger({...failed, fields: {...failed.fields, status: 'completed'}});
+  await bots.onTrigger({
+    ...failed,
+    fields: {...failed.fields, status: 'completed'},
+  });
   assert.equal(posted.length, 1, "a done thread doesn't match");
 });
 
-test("a saved trigger keeps its id and count; a switched-off one doesn't fire", () => {
-  const {bots, posted} = makeBots();
+test("a saved trigger keeps its id and count; a switched-off one doesn't fire", async () => {
+  const {bots, posted} = await makeBots();
   const bot = bots.save(null, input);
-  bots.onTrigger(failed);
+  await bots.onTrigger(failed);
   const id = bot.triggers![0]!.id;
   const again = bots.save(bot.id, {
     ...input,
@@ -177,11 +182,11 @@ test("a saved trigger keeps its id and count; a switched-off one doesn't fire", 
 
   assert.equal(again.triggers![0]!.id, id);
   assert.equal(again.triggers![0]!.fired, 1);
-  bots.onTrigger(failed);
+  await bots.onTrigger(failed);
   assert.equal(posted.length, 1);
 });
 
-test("a bot isn't triggered by its own conversation, or by a thread it handed work to", () => {
+test("a bot isn't triggered by its own conversation, or by a thread it handed work to", async () => {
   const started = (fromId: string): CoreEvent =>
     ({
       type: 'turn.started',
@@ -191,24 +196,24 @@ test("a bot isn't triggered by its own conversation, or by a thread it handed wo
     }) as CoreEvent;
 
   let botId = '';
-  const {bots, posted} = makeBots({
+  const {bots, posted} = await makeBots({
     events: id => (id === 'th1' ? [started(botId)] : []),
   });
 
   const bot = bots.save(null, input);
   botId = bot.id;
-  bots.onTrigger({...failed, threadId: bot.threadId});
-  bots.onTrigger(failed);
+  await bots.onTrigger({...failed, threadId: bot.threadId});
+  await bots.onTrigger(failed);
   assert.equal(posted.length, 0);
 });
 
-test('a burst stops queueing once enough of its triggers wait', () => {
+test('a burst stops queueing once enough of its triggers wait', async () => {
   const queue: OutgoingMessage[] = [];
-  const {bots, posted} = makeBots({queued: () => queue});
+  const {bots, posted} = await makeBots({queued: () => queue});
   bots.save(null, input);
 
   for (let i = 0; i < 8; i++) {
-    bots.onTrigger(failed);
+    await bots.onTrigger(failed);
     queue.push(posted.at(-1)!.message);
   }
 
@@ -339,17 +344,19 @@ test("the Loop source reports a thread's first turn as it starting, and archivin
   assert.deepEqual(got[1]!.fields, {project: 'web'});
 });
 
-test('a gathering trigger holds events and sends them as one message when its window closes', () => {
+test('a gathering trigger holds events and sends them as one message when its window closes', async () => {
   let now = 5000;
   const posted: OutgoingMessage[] = [];
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
     send: () => assert.fail('triggers post, never send'),
-    post: (_, message) => posted.push(message),
+    post: (_, message) => {
+      posted.push(message);
+    },
     events: () => [],
     thread: () => undefined,
     changed: () => {},
@@ -361,8 +368,8 @@ test('a gathering trigger holds events and sends them as one message when its wi
     triggers: [{...input.triggers![0]!, gather: 15}],
   });
 
-  bots.onTrigger({...failed, at: 5000});
-  bots.onTrigger({...failed, at: 6000, summary: '"Fix nav" failed'});
+  await bots.onTrigger({...failed, at: 5000});
+  await bots.onTrigger({...failed, at: 6000, summary: '"Fix nav" failed'});
   bots.tick();
   assert.equal(posted.length, 0, 'nothing before the window closes');
 

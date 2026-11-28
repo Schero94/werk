@@ -84,11 +84,10 @@ export class JsonMemoryStore implements MemoryStore {
   ) {
     this.docs = storage?.documents ?? new FileDocuments(env.dataDir);
     this.logs = storage?.logs ?? new FileEntryLog(env.dataDir);
-    if (this.docs.version(MEMORY) !== 0) this.load();
   }
 
   async find(query: MemoryQuery): Promise<MemoryEntry[]> {
-    this.refresh();
+    await this.refresh();
     const keys = new Set(query.scopes.map(memoryScopeKey));
     const text = query.text ?? '';
     const now = Date.now();
@@ -123,7 +122,7 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async scopes(): Promise<{scope: MemoryScope; count: number}[]> {
-    this.refresh();
+    await this.refresh();
     const now = Date.now();
     const counts = new Map<string, {scope: MemoryScope; count: number}>();
 
@@ -139,7 +138,7 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   async reads(): Promise<Record<string, {count: number; lastAt: number}>> {
-    return parseOr(this.docs.read(READS), {});
+    return parseOr(await this.docs.read(READS), {});
   }
 
   async noteReads(entryIds: readonly string[]): Promise<void> {
@@ -152,18 +151,18 @@ export class JsonMemoryStore implements MemoryStore {
       reads[id] = {count: r.count + 1, lastAt: now};
     }
 
-    this.docs.write(READS, JSON.stringify(reads));
+    await this.docs.write(READS, JSON.stringify(reads));
   }
 
   async get(entryId: string): Promise<MemoryEntry | undefined> {
-    this.refresh();
+    await this.refresh();
 
     return this.data.entries.find(e => e.id === entryId);
   }
 
   async propose(input: MemoryProposalInput): Promise<MemoryProposal> {
     const parsed = MemoryProposalInput.parse(input);
-    this.refresh();
+    await this.refresh();
     this.check(parsed.scope, parsed.change);
     const proposal: MemoryProposal = {
       ...parsed,
@@ -173,14 +172,14 @@ export class JsonMemoryStore implements MemoryStore {
     };
 
     this.data.proposals.push(proposal);
-    this.save();
+    await this.save();
 
     return proposal;
   }
 
   async proposals(scopes?: MemoryScope[]): Promise<MemoryProposal[]> {
-    this.refresh();
-    if (this.expire()) this.save();
+    await this.refresh();
+    if (this.expire()) await this.save();
     const keys = scopes && new Set(scopes.map(memoryScopeKey));
 
     return this.data.proposals.filter(
@@ -194,10 +193,10 @@ export class JsonMemoryStore implements MemoryStore {
     actor: MemoryActor,
     revised?: MemoryChange,
   ): Promise<MemoryEntry | null> {
-    this.refresh();
+    await this.refresh();
     const proposal = this.pending(proposalId);
     const change = revised ?? proposal.change;
-    const entry = this.write(
+    const entry = await this.write(
       proposal.scope,
       change,
       proposal.source,
@@ -209,17 +208,17 @@ export class JsonMemoryStore implements MemoryStore {
     proposal.status = 'approved';
     proposal.decidedAt = Date.now();
     if (revised) proposal.change = revised;
-    this.save();
+    await this.save();
 
     return entry;
   }
 
   async reject(proposalId: string): Promise<void> {
-    this.refresh();
+    await this.refresh();
     const proposal = this.pending(proposalId);
     proposal.status = 'rejected';
     proposal.decidedAt = Date.now();
-    this.save();
+    await this.save();
   }
 
   async apply(
@@ -229,8 +228,8 @@ export class JsonMemoryStore implements MemoryStore {
     reason?: string,
     source?: string,
   ): Promise<MemoryEntry | null> {
-    this.refresh();
-    const entry = this.write(
+    await this.refresh();
+    const entry = await this.write(
       scope,
       change,
       source ?? actor,
@@ -239,23 +238,22 @@ export class JsonMemoryStore implements MemoryStore {
       reason,
     );
 
-    this.save();
+    await this.save();
 
     return entry;
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
-    return this.logs
-      .read<MemoryRevision>(HISTORY)
-      .filter(r => r.entryId === entryId);
+    return (await this.logs.read<MemoryRevision>(HISTORY)).filter(
+      r => r.entryId === entryId,
+    );
   }
 
   async changes(query: MemoryChangesQuery = {}): Promise<MemoryRevision[]> {
     const keys = query.scopes && new Set(query.scopes.map(memoryScopeKey));
     const since = query.since ?? 0;
 
-    return this.logs
-      .read<MemoryRevision>(HISTORY)
+    return (await this.logs.read<MemoryRevision>(HISTORY))
       .filter(r => r.at >= since)
       .filter(r => !query.actor || r.actor === query.actor)
       .filter(r => {
@@ -272,7 +270,7 @@ export class JsonMemoryStore implements MemoryStore {
     version: number,
     actor: MemoryActor,
   ): Promise<MemoryEntry | null> {
-    this.refresh();
+    await this.refresh();
     const revision = (await this.history(entryId)).find(
       r => r.version === version,
     );
@@ -283,7 +281,7 @@ export class JsonMemoryStore implements MemoryStore {
     if (!revision.before) {
       const current = this.data.entries.find(e => e.id === entryId);
       if (!current) return null;
-      this.write(
+      await this.write(
         current.scope,
         {kind: 'remove', entryId},
         current.source,
@@ -292,7 +290,7 @@ export class JsonMemoryStore implements MemoryStore {
         'Undone.',
       );
 
-      this.save();
+      await this.save();
 
       return null;
     }
@@ -305,7 +303,7 @@ export class JsonMemoryStore implements MemoryStore {
     version: number,
     actor: MemoryActor,
   ): Promise<MemoryEntry | null> {
-    this.refresh();
+    await this.refresh();
     const revisions = await this.history(entryId);
     const target = revisions.find(r => r.version === version)?.after;
     if (!target)
@@ -319,13 +317,13 @@ export class JsonMemoryStore implements MemoryStore {
       updatedAt: Date.now(),
     };
 
-    this.record(before, entry, actor, `Reverted to version ${version}.`);
+    await this.record(before, entry, actor, `Reverted to version ${version}.`);
     this.data.entries = [
       ...this.data.entries.filter(e => e.id !== entryId),
       entry,
     ];
 
-    this.save();
+    await this.save();
 
     return entry;
   }
@@ -335,8 +333,11 @@ export class JsonMemoryStore implements MemoryStore {
    * each recorded in the history. Entries whose id is already here, or that look like they hold a secret, are left
    * out. Returns the ones taken in.
    */
-  adopt(entries: readonly MemoryEntry[], reason: string): MemoryEntry[] {
-    this.refresh();
+  async adopt(
+    entries: readonly MemoryEntry[],
+    reason: string,
+  ): Promise<MemoryEntry[]> {
+    await this.refresh();
     const ids = new Set(this.data.entries.map(e => e.id));
     const taken: MemoryEntry[] = [];
 
@@ -350,12 +351,12 @@ export class JsonMemoryStore implements MemoryStore {
       }
 
       ids.add(entry.id);
-      this.record(null, entry, 'user', reason);
+      await this.record(null, entry, 'user', reason);
       this.data.entries.push(entry);
       taken.push(entry);
     }
 
-    if (taken.length) this.save();
+    if (taken.length) await this.save();
 
     return taken;
   }
@@ -364,27 +365,38 @@ export class JsonMemoryStore implements MemoryStore {
    * Moves every entry of one scope to another, e.g. when a repository's remote changed and its memory would
    * otherwise be left where no project reads it. Returns how many moved.
    */
-  rescope(from: MemoryScope, to: MemoryScope, reason: string): number {
-    this.refresh();
+  async rescope(
+    from: MemoryScope,
+    to: MemoryScope,
+    reason: string,
+  ): Promise<number> {
+    await this.refresh();
     const key = memoryScopeKey(from);
     if (key === memoryScopeKey(to)) return 0;
     const now = Date.now();
     let moved = 0;
 
-    this.data.entries = this.data.entries.map(e => {
-      if (memoryScopeKey(e.scope) !== key) return e;
-      const after = {...e, scope: to, updatedAt: now, version: e.version + 1};
-      this.record(e, after, 'user', reason);
-      moved++;
+    const next: MemoryEntry[] = [];
 
-      return after;
-    });
+    for (const e of this.data.entries) {
+      if (memoryScopeKey(e.scope) !== key) {
+        next.push(e);
+        continue;
+      }
+
+      const after = {...e, scope: to, updatedAt: now, version: e.version + 1};
+      await this.record(e, after, 'user', reason);
+      moved++;
+      next.push(after);
+    }
+
+    this.data.entries = next;
 
     for (const p of this.data.proposals)
       if (p.status === 'pending' && memoryScopeKey(p.scope) === key)
         p.scope = to;
 
-    if (moved) this.save();
+    if (moved) await this.save();
 
     return moved;
   }
@@ -407,14 +419,14 @@ export class JsonMemoryStore implements MemoryStore {
   }
 
   /** Makes a change in memory and records it in the history; the caller saves. */
-  private write(
+  private async write(
     scope: MemoryScope,
     change: MemoryChange,
     source: string,
     origin: MemoryOrigin,
     actor: MemoryActor,
     reason?: string,
-  ): MemoryEntry | null {
+  ): Promise<MemoryEntry | null> {
     this.check(scope, change);
     const now = Date.now();
 
@@ -432,7 +444,7 @@ export class JsonMemoryStore implements MemoryStore {
         version: 1,
       };
 
-      this.record(null, entry, actor, reason);
+      await this.record(null, entry, actor, reason);
       this.data.entries.push(entry);
 
       return entry;
@@ -441,7 +453,7 @@ export class JsonMemoryStore implements MemoryStore {
     const before = this.entryIn(scope, change.entryId);
 
     if (change.kind === 'remove') {
-      this.record(before, null, actor, reason);
+      await this.record(before, null, actor, reason);
       this.data.entries = this.data.entries.filter(e => e.id !== before.id);
 
       return null;
@@ -456,7 +468,7 @@ export class JsonMemoryStore implements MemoryStore {
       version: before.version + 1,
     };
 
-    this.record(before, after, actor, reason);
+    await this.record(before, after, actor, reason);
     this.data.entries = this.data.entries.map(e =>
       e.id === after.id ? after : e,
     );
@@ -464,12 +476,12 @@ export class JsonMemoryStore implements MemoryStore {
     return after;
   }
 
-  private record(
+  private async record(
     before: MemoryEntry | null,
     after: MemoryEntry | null,
     actor: MemoryActor,
     reason?: string,
-  ): void {
+  ): Promise<void> {
     const entry = after ?? before;
     if (!entry) return;
     const revision: MemoryRevision = {
@@ -483,7 +495,7 @@ export class JsonMemoryStore implements MemoryStore {
       at: Date.now(),
     };
 
-    this.logs.append(HISTORY, [revision]);
+    await this.logs.append(HISTORY, [revision]);
   }
 
   private scan(
@@ -515,16 +527,16 @@ export class JsonMemoryStore implements MemoryStore {
     return proposal;
   }
 
-  private refresh(): void {
-    if (this.docs.version(MEMORY) !== this.version) this.load();
+  private async refresh(): Promise<void> {
+    if ((await this.docs.version(MEMORY)) !== this.version) await this.load();
   }
 
-  private load(): void {
-    this.version = this.docs.version(MEMORY);
+  private async load(): Promise<void> {
+    this.version = await this.docs.version(MEMORY);
 
     this.data = {
       ...empty(),
-      ...parseOr<Partial<StoredMemory>>(this.docs.read(MEMORY), {}),
+      ...parseOr<Partial<StoredMemory>>(await this.docs.read(MEMORY), {}),
     };
 
     if (this.data.version < VERSION) {
@@ -537,7 +549,7 @@ export class JsonMemoryStore implements MemoryStore {
         }
 
       this.data.version = VERSION;
-      this.save();
+      await this.save();
     }
   }
 
@@ -555,7 +567,7 @@ export class JsonMemoryStore implements MemoryStore {
     return changed;
   }
 
-  private save(): void {
+  private async save(): Promise<void> {
     this.expire();
     const pending = this.data.proposals.filter(p => p.status === 'pending');
     const decided = this.data.proposals
@@ -564,8 +576,8 @@ export class JsonMemoryStore implements MemoryStore {
       .slice(0, KEEP_DECIDED);
 
     this.data.proposals = [...pending, ...decided];
-    this.docs.write(MEMORY, JSON.stringify(this.data, null, 2));
-    this.version = this.docs.version(MEMORY);
+    await this.docs.write(MEMORY, JSON.stringify(this.data, null, 2));
+    this.version = await this.docs.version(MEMORY);
 
     for (const listener of this.listeners) {
       try {

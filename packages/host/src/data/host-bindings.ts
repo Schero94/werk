@@ -105,8 +105,8 @@ export class BindingBackend implements DataBackend {
     private readonly hostKinds: readonly string[] = ['selection'],
   ) {}
 
-  load(kind: string): unknown[] {
-    const rows = this.inner.load(kind);
+  async load(kind: string): Promise<unknown[]> {
+    const rows = await this.inner.load(kind);
 
     if (this.hostKinds.includes(kind)) {
       const prefix = `${this.hostId}:`;
@@ -119,7 +119,7 @@ export class BindingBackend implements DataBackend {
     if (kind !== this.projectsKind) return rows;
 
     const bindings = new Map(
-      (this.inner.load(BINDINGS) as HostBinding[])
+      ((await this.inner.load(BINDINGS)) as HostBinding[])
         .filter(b => b.hostId === this.hostId)
         .map(b => [b.projectId, b]),
     );
@@ -129,7 +129,7 @@ export class BindingBackend implements DataBackend {
     );
   }
 
-  write(given: Batch): void {
+  async write(given: Batch): Promise<void> {
     const batch: Record<string, CollectionWrite> = {...given};
     for (const kind of this.hostKinds)
       if (batch[kind]) batch[kind] = this.ownRows(batch[kind]);
@@ -144,7 +144,7 @@ export class BindingBackend implements DataBackend {
       delete: projects.delete.map(id => `${this.hostId}:${id}`),
     };
 
-    this.inner.write({
+    await this.inner.write({
       ...batch,
       [this.projectsKind]: {...projects, put: split.map(s => s.project)},
       [BINDINGS]: bindings,
@@ -155,13 +155,31 @@ export class BindingBackend implements DataBackend {
     return this.inner.flush();
   }
 
+  collectionVersion(kind: string): Promise<number> {
+    return this.inner.collectionVersion
+      ? this.inner.collectionVersion(kind)
+      : Promise.resolve(0);
+  }
+
+  nextEpoch(): Promise<string> {
+    return this.inner.nextEpoch
+      ? this.inner.nextEpoch()
+      : Promise.resolve(String(Date.now()));
+  }
+
   /** A host kind's write with its ids made this host's own. */
   private ownRows(write: CollectionWrite): CollectionWrite {
     const own = (id: string) => `${this.hostId}:${id}`;
+    const expectedRev = write.expectedRev
+      ? Object.fromEntries(
+          Object.entries(write.expectedRev).map(([id, rev]) => [own(id), rev]),
+        )
+      : undefined;
 
     return {
       put: (write.put as {id: string}[]).map(r => ({...r, id: own(r.id)})),
       delete: write.delete.map(own),
+      ...(expectedRev && {expectedRev}),
       ...(write.order && {order: write.order.map(own)}),
     };
   }

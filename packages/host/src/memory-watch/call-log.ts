@@ -15,23 +15,38 @@ const CALLS = 'memory/calls.jsonl';
 
 export class MemoryCallLog {
   private readonly logs: EntryLog;
-  private lines: number;
+  private lines = 0;
+  private pendingWrite: Promise<void> = Promise.resolve();
 
-  constructor(
+  private constructor(
     /** The data folder, or the storage to keep the log in. */
     where: string | DocumentStorage,
   ) {
     this.logs = documentStorage(where).logs;
-    this.lines = this.compact();
+  }
+
+  static async open(where: string | DocumentStorage): Promise<MemoryCallLog> {
+    const log = new MemoryCallLog(where);
+    log.lines = await log.compact();
+
+    return log;
   }
 
   record(call: MemoryCall): void {
-    try {
-      this.logs.append(CALLS, [call]);
-      if (++this.lines > KEEP_CALLS * 2) this.lines = this.compact();
-    } catch (error) {
-      console.warn('[memory] could not record a model call:', error);
-    }
+    const next = this.pendingWrite.then(async () => {
+      try {
+        await this.logs.append(CALLS, [call]);
+        if (++this.lines > KEEP_CALLS * 2) this.lines = await this.compact();
+      } catch (error) {
+        console.warn('[memory] could not record a model call:', error);
+      }
+    });
+
+    this.pendingWrite = next;
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
   }
 
   /** The model, recording its calls here, after any recorder it already had. */
@@ -47,15 +62,17 @@ export class MemoryCallLog {
     };
   }
 
-  calls(): MemoryCall[] {
+  async calls(): Promise<MemoryCall[]> {
+    await this.pendingWrite;
+
     return this.logs.read<MemoryCall>(CALLS);
   }
 
-  private compact(): number {
-    const lines = this.logs.read<MemoryCall>(CALLS);
+  private async compact(): Promise<number> {
+    const lines = await this.logs.read<MemoryCall>(CALLS);
     if (lines.length <= KEEP_CALLS * 2) return lines.length;
     const kept = lines.slice(-KEEP_CALLS);
-    this.logs.replace(CALLS, kept);
+    await this.logs.replace(CALLS, kept);
 
     return kept.length;
   }

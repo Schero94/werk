@@ -88,7 +88,7 @@ const started = performance.now();
 mkdirSync(dataDir, {recursive: true});
 const opened = await openStorage(dataDir, !values.files);
 const {storage} = opened;
-const records = new WorkspaceRecords(storage.workspace, hostId(dataDir));
+const records = await WorkspaceRecords.open(storage.workspace, hostId(dataDir));
 const ws = records.data;
 
 const git = (cwd: string, ...args: string[]) =>
@@ -234,7 +234,7 @@ const startFor = (n: number, bytes: number) =>
   (bytes / 1e6) * 2.5 * 3_600_000 -
   r.int(60_000, 3_600_000);
 
-const add = (
+const add = async (
   title: string,
   bytes: number,
   threadTraps: TrapName[],
@@ -260,9 +260,9 @@ const add = (
     r,
   );
 
-  storage.threadLog.write(id, built.data);
+  await storage.threadLog.write(id, built.data);
   if (built.journal)
-    storage.threadLog.appendJournal(id, built.journal as never);
+    await storage.threadLog.appendJournal(id, built.journal as never);
   const meta: ThreadMeta = {
     id,
     projectId: place.project.id,
@@ -280,7 +280,7 @@ const add = (
   ws.threads.push(meta);
   report.push({
     title,
-    mb: +(storage.threadLog.size(id) / 1e6).toFixed(1),
+    mb: +((await storage.threadLog.size(id)) / 1e6).toFixed(1),
     turns: built.turns,
     events: built.data.events.length + (built.journal?.events.length ?? 0),
     traps: planned,
@@ -302,7 +302,7 @@ const placeFor = (n: number): Place => {
 };
 
 for (let i = 0; i < small; i++)
-  add(
+  await add(
     `${words(r, 1)} ${words(r, r.int(1, 4))}`.replace(/^./, c =>
       c.toUpperCase(),
     ),
@@ -314,7 +314,7 @@ for (let i = 0; i < small; i++)
 
 for (let i = heavy - 1; i >= 0; i--) {
   const interrupted = values.interrupted && i === 0;
-  add(
+  await add(
     `Heavy ${i + 1}: ${sentence(r).slice(0, 40)}`,
     sizes[i]!,
     trapsFor(i),
@@ -325,6 +325,7 @@ for (let i = heavy - 1; i >= 0; i--) {
 }
 
 records.save();
+await records.flush();
 await storage.close();
 
 const totalMb = report.reduce((s, t) => s + t.mb, 0);

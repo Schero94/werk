@@ -44,7 +44,7 @@ import {
 } from '@/components/ui/dialog';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 
 const STEPS = [
   {
@@ -80,10 +80,12 @@ export function CloudSetup({
   connected: boolean;
   onOpenSettings: () => void;
 }) {
-  const secrets = useSecretFiles(project.id, null);
+  const isLocal = Boolean(local());
+  const secrets = useSecretFiles(project.id, null, isLocal);
   const {picked} = secrets;
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const steps = isLocal ? STEPS : STEPS.slice(0, 2);
 
   const start = async () => {
     setStarting(true);
@@ -114,7 +116,7 @@ export function CloudSetup({
             <SettingsGroupTitle>What happens</SettingsGroupTitle>
           </SettingsGroupHead>
           <SettingsCard>
-            {STEPS.map(({title, detail, icon: Icon}) => (
+            {steps.map(({title, detail, icon: Icon}) => (
               <ItemRow key={title}>
                 <ItemMain>
                   <ItemIcon>
@@ -132,12 +134,14 @@ export function CloudSetup({
           </SettingsCard>
         </SettingsGroup>
 
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>Secret files</SettingsGroupTitle>
-          </SettingsGroupHead>
-          <SecretFileRows {...secrets} />
-        </SettingsGroup>
+        {isLocal && (
+          <SettingsGroup>
+            <SettingsGroupHead>
+              <SettingsGroupTitle>Secret files</SettingsGroupTitle>
+            </SettingsGroupHead>
+            <SecretFileRows {...secrets} />
+          </SettingsGroup>
+        )}
 
         {error && <p className="type-small text-danger">{error}</p>}
 
@@ -163,11 +167,19 @@ export function CloudSetup({
  * The secret files found in the project's folder, and which are picked. `chosen` is the saved choice; null picks the
  * likely ones: git-ignored files aren't in the clone, so the machine needs them, and live keys are left to the user.
  */
-function useSecretFiles(projectId: string, chosen: string[] | null) {
-  const [files, setFiles] = useState<SecretFileChoice[] | null>(null);
+function useSecretFiles(
+  projectId: string,
+  chosen: string[] | null,
+  enabled = true,
+) {
+  const [files, setFiles] = useState<SecretFileChoice[] | null>(
+    enabled ? null : [],
+  );
+
   const [picked, setPicked] = useState<Set<string>>(new Set(chosen ?? []));
 
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
 
     host

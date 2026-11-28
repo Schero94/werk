@@ -91,9 +91,9 @@ test('an old workspace file is migrated: folders become sources, threads lose th
   assert.ok(!('branch' in migrated.threads[0]!));
 });
 
-test('the store creates, reloads and deletes threads with normalized places', () => {
+test('the store creates, reloads and deletes threads with normalized places', async () => {
   const {dataDir, folder} = fresh();
-  const store = new WorkspaceStore(folder, dataDir);
+  const store = await WorkspaceStore.open(folder, dataDir);
   const projectId = store.projects[0]!.id;
   const local = store.createThread(projectId, 'local');
   const cloud = store.createThread(
@@ -108,11 +108,12 @@ test('the store creates, reloads and deletes threads with normalized places', ()
   assert.equal(local.placement, 'local');
   assert.equal(store.placement(cloud.id), 'cloud');
 
+  await store.flush();
   const disk = onDisk(dataDir);
   assert.ok(!('placement' in disk.threads[0]!));
   assert.equal(disk.threads[1]!.placement, 'cloud');
 
-  const again = new WorkspaceStore(null, dataDir);
+  const again = await WorkspaceStore.open(null, dataDir);
   assert.equal(again.thread(local.id)!.placement, 'local');
   assert.equal(again.thread(cloud.id)!.placement, 'cloud');
 
@@ -122,9 +123,9 @@ test('the store creates, reloads and deletes threads with normalized places', ()
   assert.equal(store.thread(cloud.id), undefined);
 });
 
-test('removing a worktree moves its threads to Local and lets go of a blank thread there', () => {
+test('removing a worktree moves its threads to Local and lets go of a blank thread there', async () => {
   const {dataDir, folder} = fresh();
-  const store = new WorkspaceStore(folder, dataDir);
+  const store = await WorkspaceStore.open(folder, dataDir);
   const projectId = store.projects[0]!.id;
   store.addWorktree(projectId, {id: 'w', repos: []} as never);
   const t = store.createThread(projectId, 'in w', undefined, 'w');
@@ -136,21 +137,23 @@ test('removing a worktree moves its threads to Local and lets go of a blank thre
   assert.equal(store.draftWorktreeId, null);
 });
 
-test('a save from another copy of the app is picked up, keeping what this copy has open', () => {
+test('a save from another copy of the app is picked up, keeping what this copy has open', async () => {
   const {dataDir, folder} = fresh();
-  const mine = new WorkspaceStore(folder, dataDir);
+  const mine = await WorkspaceStore.open(folder, dataDir);
   const projectId = mine.projects[0]!.id;
   const open = mine.createThread(projectId, 'open here');
   mine.setActive(projectId, open.id);
+  await mine.flush();
 
-  const other = new WorkspaceStore(null, dataDir);
+  const other = await WorkspaceStore.open(null, dataDir);
   other.setActive(projectId, null);
   const made = other.createThread(projectId, 'made there');
+  await other.flush();
 
   // File versions are by mtime; make sure this copy sees a change.
   const file = path.join(dataDir, 'workspace.json');
   writeFileSync(file, readFileSync(file));
-  mine.refresh();
+  await mine.refresh();
   assert.ok(mine.thread(made.id));
   assert.equal(mine.activeThreadId, open.id);
 });

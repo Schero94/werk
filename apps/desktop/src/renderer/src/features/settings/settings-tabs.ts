@@ -8,12 +8,14 @@ import {
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
 import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
+import {useAccountStatus} from '@/lib/account';
+import {local} from '@/lib/host';
 
 import {shownTabs} from './shown-tabs';
 
 /**
  * Each tab of Settings; `keywords` are the words someone might type in the palette (Cmd+K) to find it. A tab with a
- * `flag` only shows while that feature flag is on.
+ * `flag` or `flags` only shows while a matching feature flag is on.
  */
 export const SETTINGS_TABS = [
   {
@@ -50,12 +52,13 @@ export const SETTINGS_TABS = [
   },
   {
     id: 'cloud',
-    label: 'Cloud',
+    label: 'Account & Cloud',
     icon: CloudIcon,
     blurb:
-      'Run threads in cloud sandboxes, each with its own copy of the code.',
-    keywords: 'sandbox remote api key git token',
-    flag: 'cloud' satisfies FeatureFlagId,
+      'Sign in for cloud sandboxes and sync, or keep everything running locally.',
+    keywords:
+      'account sign in google cloud sandbox remote api key git token sync',
+    flags: ['cloud', 'account'] satisfies readonly FeatureFlagId[],
   },
   {
     id: 'updates',
@@ -63,6 +66,7 @@ export const SETTINGS_TABS = [
     icon: DownloadIcon,
     blurb: 'New versions download in the background and install on restart.',
     keywords: 'version upgrade release install restart',
+    localOnly: true,
   },
   {
     id: 'flags',
@@ -75,9 +79,15 @@ export const SETTINGS_TABS = [
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number]['id'];
 
-/** The tabs to offer now: those behind a feature flag that's off are left out. */
+/** The tabs to offer now: those behind a feature flag that's off, or desktop-only on web, are left out. */
 export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
   const flags = useFeatureFlags();
+  const account = useAccountStatus();
+  const signedIn = Boolean(account?.signedIn);
 
-  return shownTabs(SETTINGS_TABS, flags.enabled);
+  return shownTabs(
+    SETTINGS_TABS,
+    id => flags.enabled(id) || (id === 'account' && signedIn),
+    Boolean(local()),
+  );
 }

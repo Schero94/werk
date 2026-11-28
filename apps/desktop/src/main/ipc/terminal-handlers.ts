@@ -1,33 +1,22 @@
-import type {Handlers, Place} from '@n8n-loop/host';
+import type {Place, TerminalHandlers} from '@n8n-loop/host';
+import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
 
 import type {Tabs} from '../tabs';
 import type {Terminals} from '../terminals';
 
-type TabHandlers = Pick<
-  Handlers,
-  | 'getTabs'
-  | 'openTerminalTab'
-  | 'restartTab'
-  | 'renameTab'
-  | 'closeTab'
-  | 'adoptTabs'
-  | 'terminalSnapshot'
-  | 'terminalWrite'
-  | 'terminalResize'
-  | 'terminalClear'
->;
-
 /**
- * The tabs beside threads, and the shells of their terminal tabs: only on the computer running the host. `folders`
- * asks the host for a checkout's folders (`AppContext.placeFolders`); the only thing these need from it, and asked
- * for rather than read, so the host can run in another process.
+ * The tabs beside threads, and the shells of their terminal tabs. This computer's are main's own; a cloud machine's are
+ * the host's, so with the host in main those calls go to it (`cloud`). With the host in the server process the window
+ * sends those straight to the server and they never reach here. `folders` asks the host for a checkout's folders
+ * (`AppContext.placeFolders`), asked for rather than read so the host can run in another process.
  */
 export function terminalHandlers(
   folders: (place: Place) => Promise<{name: string; path: string}[]>,
   tabs: Tabs,
   terminals: Terminals,
-): TabHandlers {
-  return {
+  cloud: () => TerminalHandlers | undefined,
+): TerminalHandlers {
+  const local: TerminalHandlers = {
     getTabs(place) {
       return tabs.list(place);
     },
@@ -72,4 +61,18 @@ export function terminalHandlers(
       terminals.clear(id);
     },
   };
+
+  const routed = {} as Record<string, (...args: unknown[]) => unknown>;
+
+  for (const [name, handler] of Object.entries(local))
+    routed[name] = (...args: unknown[]) => {
+      if (!hostTerminalCall(name, args))
+        return (handler as (...a: unknown[]) => unknown)(...args);
+      const host = cloud()?.[name as keyof TerminalHandlers];
+      if (!host) throw new Error('Cloud terminals need the host running.');
+
+      return (host as (...a: unknown[]) => unknown)(...args);
+    };
+
+  return routed as unknown as TerminalHandlers;
 }

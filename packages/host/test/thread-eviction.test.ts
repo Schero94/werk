@@ -22,18 +22,23 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
   const {ThreadRegistry, KEEP_LOADED} =
     await import('../src/threads/thread-registry.ts');
 
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: dir}],
   });
 
-  const ids = Array.from({length: KEEP_LOADED + 2}, (_, i) => {
-    const t = store.createThread(project.id, `t${i}`);
-    store.saveThread(t.id, {history: [], events: [message(`hello ${i}`, 0)]});
+  const ids: string[] = [];
 
-    return t.id;
-  });
+  for (let i = 0; i < KEEP_LOADED + 2; i++) {
+    const t = store.createThread(project.id, `t${i}`);
+    await store.saveThread(t.id, {
+      history: [],
+      events: [message(`hello ${i}`, 0)],
+    });
+
+    ids.push(t.id);
+  }
 
   const loads: string[] = [];
   const loadThreadEvents = store.loadThreadEvents.bind(store);
@@ -45,7 +50,7 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
   };
 
   const registry = new ThreadRegistry({
-    settings: new SettingsStore(env),
+    settings: await SettingsStore.open(env),
     store,
     runtime: () => {
       throw new Error('unused');
@@ -58,12 +63,12 @@ test('only the most recently used threads stay loaded, and dropped ones reload a
     onTurnWithdrawn: () => {},
   });
 
-  for (const id of ids) registry.events(id);
+  for (const id of ids) await registry.events(id);
   assert.equal(loads.length, ids.length);
 
   // The latest thread is still loaded; the first was dropped and comes back from disk with its events.
-  registry.events(ids.at(-1)!);
+  await registry.events(ids.at(-1)!);
   assert.equal(loads.length, ids.length);
-  assert.deepEqual(registry.events(ids[0]!), [message('hello 0', 0)]);
+  assert.deepEqual(await registry.events(ids[0]!), [message('hello 0', 0)]);
   assert.equal(loads.length, ids.length + 1);
 });

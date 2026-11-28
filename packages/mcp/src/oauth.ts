@@ -219,12 +219,96 @@ export const isSignedIn = (store: AuthStore, key: string) => {
   }
 };
 
+/** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
+export interface OAuthCallback {
+  /** The redirect URI registered with the OAuth server. */
+  url(): Promise<string>;
+  /** Resolves with the authorization code for the sign-in started with `state`. */
+  wait(state: string, timeoutMs: number): Promise<string>;
+  /** Cancels any pending sign-ins and releases resources. */
+  close(): void;
+}
+
+/**
+ * An OAuth callback served by an existing HTTP server (such as the cloud host) at a fixed public URL.
+ * One instance can be shared across every account host on the server: each sign-in has a random `state`.
+ */
+export class ExternalOAuthCallback implements OAuthCallback {
+  private readonly waiting = new Map<
+    string,
+    {resolve: (code: string) => void; reject: (err: Error) => void}
+  >();
+
+  constructor(private readonly redirectUrl: string) {}
+
+  async url(): Promise<string> {
+    return this.redirectUrl;
+  }
+
+  wait(state: string, timeoutMs: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(state);
+        reject(new Error('Sign-in timed out. Try again.'));
+      }, timeoutMs);
+
+      this.waiting.set(state, {
+        resolve: code => {
+          clearTimeout(timer);
+          resolve(code);
+        },
+        reject: err => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+    });
+  }
+
+  /**
+   * Finishes a pending sign-in from the query parameters of the callback request. Returns `{status, html}` for the
+   * browser tab, or `null` when `state` isn't one we're waiting on.
+   */
+  receive(params: URLSearchParams): {status: number; html: string} | null {
+    const state = params.get('state') ?? '';
+    const pending = this.waiting.get(state);
+    if (!pending) return null;
+    this.waiting.delete(state);
+
+    const code = params.get('code');
+    const error = params.get('error_description') ?? params.get('error');
+
+    if (code) pending.resolve(code);
+    else
+      pending.reject(
+        new Error(
+          error ? `Sign-in failed: ${error}` : 'Sign-in was cancelled.',
+        ),
+      );
+
+    return {
+      status: 200,
+      html: page(
+        code
+          ? 'Signed in. You can close this tab and go back to n8n Loop.'
+          : "Sign-in didn't finish.",
+      ),
+    };
+  }
+
+  close(): void {
+    for (const w of this.waiting.values())
+      w.reject(new Error('Sign-in cancelled.'));
+    this.waiting.clear();
+  }
+}
+
 /** Prefer one port so registrations stay valid across sign-ins; any free one works too. */
 const PREFERRED_PORT = 33418;
 const CALLBACK_PATH = '/oauth/callback';
 
 /** A local web page the browser returns to after sign-in, carrying the authorization code. */
-export class OAuthCallbackServer {
+export class OAuthCallbackServer implements OAuthCallback {
   private server?: Server;
   private starting?: Promise<string>;
   private readonly waiting = new Map<

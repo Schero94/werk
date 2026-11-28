@@ -19,6 +19,7 @@ interface Disposable {
 /** What find uses of a Monaco code editor. */
 export interface FindableEditor {
   hasTextFocus(): boolean;
+  getDomNode?(): HTMLElement | null;
   getSelection(): {
     isEmpty(): boolean;
     startLineNumber: number;
@@ -81,6 +82,22 @@ export function focusedEditor(): FindableEditor | null {
   for (const editor of editors) if (editor.hasTextFocus()) return editor;
 
   return null;
+}
+
+/** The single visible code editor on screen when none has text focus (e.g. a file tab opened via Quick Open). */
+export function visibleEditor(): FindableEditor | null {
+  let found: FindableEditor | null = null;
+
+  for (const editor of editors) {
+    const node = editor.getDomNode?.();
+    if (!node || !node.isConnected) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    if (found) return null;
+    found = editor;
+  }
+
+  return found;
 }
 
 /** The editor's selected text, when it's a short single line worth searching for. */

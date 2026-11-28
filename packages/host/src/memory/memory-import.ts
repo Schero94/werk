@@ -111,7 +111,7 @@ export async function importLegacyMemory(opts: {
     () => ({}),
   );
 
-  const done = marker.read();
+  const done = await marker.read();
   const stored = readJson(join(legacyDir, 'memory', 'memory.json')) as
     | {entries?: unknown}
     | undefined;
@@ -141,7 +141,7 @@ export async function importLegacyMemory(opts: {
   let moved = 0;
 
   for (const [from, to] of renamed)
-    moved += memory.rescope(
+    moved += await memory.rescope(
       {kind: 'repo', remote: from},
       {kind: 'repo', remote: to},
       `The repository moved from ${from} to ${to}.`,
@@ -180,7 +180,7 @@ export async function importLegacyMemory(opts: {
     fresh.push(entry);
   }
 
-  const taken = memory.adopt(
+  const taken = await memory.adopt(
     fresh,
     `Brought over from an earlier data folder (${legacyDir}).`,
   );
@@ -196,7 +196,7 @@ export async function importLegacyMemory(opts: {
   opts.watch.importRejections(rejections);
 
   const result = {entries: taken.length, moved, rejections: rejections.length};
-  marker.write({...done, [legacyDir]: {at: Date.now(), ...result}});
+  await marker.write({...done, [legacyDir]: {at: Date.now(), ...result}});
 
   return result;
 }

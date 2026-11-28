@@ -37,6 +37,7 @@ import {MoreFewer} from './more-fewer';
 import {requestNewWorktree} from './new-worktree-request';
 import {worktreeFinished} from './place-format';
 import {
+  homePlacement,
   isPlainProject,
   placesSignature,
   sidebarThreads,
@@ -111,6 +112,11 @@ function threadFinishedState(
   );
 }
 
+/** What Cloud threads go by in Home: the branch the project's cloud machine had checked out when last read. */
+function cloudBranchOf(project: Project): string | null {
+  return cachedWorktreeStatus(project.id, 'cloud')?.branch ?? null;
+}
+
 /** How many threads a list shows before "Show N more". */
 const LIMIT = 12;
 /** Recent threads on Home show fifteen at a time. */
@@ -150,11 +156,12 @@ export function ProjectColumn({
     [workspace, project.id],
   );
 
+  const home = homePlacement(workspace);
   const local = useWorktreeStatus(
     project.id,
     true,
     placesSignature(project, own),
-    'local',
+    home,
   );
 
   const plain = isPlainProject(local[0], project);
@@ -167,12 +174,16 @@ export function ProjectColumn({
   );
 
   useArchiveOrder(order);
-  // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read).
-  const localBranch = local[0]?.git
-    ? (local[0].branch ?? 'Local')
-    : project.worktrees.length || project.cloud
-      ? 'Local'
-      : null;
+  // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read), and Cloud's
+  // by its machine's, when that is the project's own checkout.
+  const localBranch =
+    home === 'local' && local[0]?.git
+      ? (local[0].branch ?? 'Local')
+      : project.worktrees.length || project.cloud
+        ? 'Local'
+        : null;
+
+  const cloudBranch = home === 'cloud' ? (local[0]?.branch ?? null) : null;
 
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? own : own.slice(0, LIMIT);
@@ -193,8 +204,8 @@ export function ProjectColumn({
       : (workspace.activeWorktreeId ?? undefined);
 
     const placement = open
-      ? (open.placement ?? 'local')
-      : (workspace.activePlacement ?? 'local');
+      ? (open.placement ?? home)
+      : (workspace.activePlacement ?? home);
 
     void host.newThread(project.id, worktreeId, placement);
   };
@@ -311,7 +322,7 @@ export function ProjectColumn({
             project={project}
             workspace={workspace}
             open
-            local={local}
+            home={local}
             onOpenThread={onOpenThread}
             onOpenConflicts={onOpenConflicts}
             onOpenCloudSettings={onOpenCloudSettings}
@@ -343,6 +354,7 @@ export function ProjectColumn({
                 active={t.id === workspace.activeThreadId}
                 project={project}
                 localBranch={localBranch}
+                cloudBranch={cloudBranch}
                 nested
                 onOpen={onOpenThread}
               />
@@ -521,6 +533,7 @@ export function HomeColumn({
                   showProject
                   localBranch={project ? localBranchOf(project) : null}
                   finished={threadFinishedState(t, project)}
+                  cloudBranch={project ? cloudBranchOf(project) : null}
                   onOpen={onOpenThread}
                 />
               );
@@ -557,14 +570,14 @@ export function HiddenPlaces({
     [workspace, project.id],
   );
 
-  const local = useWorktreeStatus(
+  const home = useWorktreeStatus(
     project.id,
     true,
     placesSignature(project, own),
-    'local',
+    homePlacement(workspace),
   );
 
-  if (isPlainProject(local[0], project)) return null;
+  if (isPlainProject(home[0], project)) return null;
 
   return (
     <div hidden>
@@ -572,7 +585,7 @@ export function HiddenPlaces({
         project={project}
         workspace={workspace}
         open
-        local={local}
+        home={home}
       />
     </div>
   );

@@ -1,10 +1,19 @@
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, resolve} from 'node:path';
+import {dirname, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {type HostEnv, KeyCipher, passthroughImages} from '@n8n-loop/host';
-import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
+import {
+  type HostEnv,
+  KeyCipher,
+  type OAuthCallback,
+  passthroughImages,
+} from '@n8n-loop/host';
+import {
+  type CloudProvider,
+  localSandboxes,
+  type SandboxFactory,
+} from '@n8n-loop/sandbox';
 
 /** How the server is started, read from the environment by `readConfig`. */
 export interface ServerConfig {
@@ -16,6 +25,30 @@ export interface ServerConfig {
   port: number;
   /** Serves the web client from here when set. */
   webDir?: string;
+  /**
+   * Postgres for accounts and their data. When set, people sign in (Google, or the local stand-in) and each account
+   * gets a host of its own; when absent, the server is one person's, with devices paired by code and data in files.
+   */
+  databaseUrl?: string;
+  /** This server as a browser reaches it; sign-in sends people back here. */
+  publicUrl: string;
+  /** Google sign-in; without it, a local stand-in asks for any name and email (for trying things out only). */
+  google?: {clientId: string; clientSecret: string};
+  /**
+   * Optional email/domain allowlist for sign-in (comma-separated in `N8N_LOOP_ALLOWED_DOMAINS` /
+   * `N8N_LOOP_ALLOWED_EMAILS`). When either is set, only matching emails may sign in.
+   */
+  allowedDomains?: string[];
+  allowedEmails?: string[];
+  /** Optional GCS bucket name (`N8N_LOOP_GCS_BUCKET`) for stateless container blob storage. */
+  gcsBucket?: string;
+  /** How long an inactive account host stays warm in memory before being evicted (ms, default 30 min; 0 disables). */
+  hostIdleMs?: number;
+  /**
+   * Where threads run: Daytona from each account's settings (default), or `local`, folders inside this server's data
+   * folder standing in for cloud machines, for trying things out without a Daytona account.
+   */
+  sandbox: 'daytona' | 'local';
 }
 
 /** The default data folder: `~/.n8n-loop-server`, or the one from when the app was called Rokura if only that exists. */
@@ -41,37 +74,91 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     );
 
   const webDir = get('WEB_DIR');
+  // Cloud Run sets PORT directly; accept it as a fallback after N8N_LOOP_PORT.
+  const port = Number(get('PORT') ?? env.PORT ?? 4317);
+  const clientId = env.GOOGLE_CLIENT_ID || get('GOOGLE_CLIENT_ID');
+  const clientSecret = env.GOOGLE_CLIENT_SECRET || get('GOOGLE_CLIENT_SECRET');
+
+  if (clientId && !clientSecret)
+    throw new Error('Set GOOGLE_CLIENT_SECRET along with GOOGLE_CLIENT_ID.');
+
+  const parseList = (raw?: string): string[] | undefined => {
+    if (!raw) return undefined;
+    const items = raw
+      .split(',')
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+
+    return items.length ? items : undefined;
+  };
+
+  const idleRaw = get('HOST_IDLE_MS');
+  const hostIdleMs =
+    idleRaw !== undefined && Number.isFinite(Number(idleRaw))
+      ? Math.max(0, Number(idleRaw))
+      : undefined;
 
   return {
     dataDir: resolve(get('DATA_DIR') ?? defaultDataDir()),
     secretKey,
     // Tailscale or the LAN only for now: bind to localhost unless told otherwise.
     host: get('HOST') ?? '127.0.0.1',
-    port: Number(get('PORT') ?? 4317),
+    port,
     webDir: webDir ? resolve(webDir) : undefined,
+    databaseUrl: get('DATABASE_URL'),
+    publicUrl: (get('PUBLIC_URL') ?? `http://localhost:${port}`).replace(
+      /\/$/,
+      '',
+    ),
+    google: clientId && clientSecret ? {clientId, clientSecret} : undefined,
+    allowedDomains: parseList(get('ALLOWED_DOMAINS')),
+    allowedEmails: parseList(get('ALLOWED_EMAILS')),
+    gcsBucket: get('GCS_BUCKET'),
+    hostIdleMs,
+    sandbox: get('SANDBOX') === 'local' ? 'local' : 'daytona',
   };
 }
 
-/** A cloud host has nowhere safe to run commands itself: every thread gets a cloud sandbox instead. */
-const noLocalSandboxes: SandboxFactory = () => {
-  throw new Error(
-    'This host runs threads only in cloud sandboxes; set one up in settings.',
-  );
-};
+/**
+ * A cloud host runs project threads in cloud sandboxes, not on the server. Bots' own scratch folders under
+ * `<dataDir>/bots/` are the only local sandboxes allowed here.
+ */
+function botOnlySandboxes(dataDir: string): SandboxFactory {
+  const botsRoot = resolve(dataDir, 'bots') + sep;
+  const local = localSandboxes('auto');
+
+  return req => {
+    const allowed =
+      req.mounts.length > 0 &&
+      req.mounts.every(m => resolve(m.path).startsWith(botsRoot));
+
+    if (!allowed) {
+      throw new Error(
+        'This host runs threads only in cloud sandboxes; set one up in settings.',
+      );
+    }
+
+    return local(req);
+  };
+}
 
 /** The host's view of this server: no desktop, secrets under the given key, and cloud-only threads. */
 export function serverEnv(
   config: Pick<ServerConfig, 'dataDir' | 'secretKey'>,
   cloudProvider?: CloudProvider,
+  mcpOAuthCallback?: OAuthCallback,
 ): HostEnv {
   return {
     dataDir: config.dataDir,
     homeDir: config.dataDir,
     cipher: new KeyCipher(config.secretKey),
     images: passthroughImages,
-    sandboxes: noLocalSandboxes,
+    sandboxes: botOnlySandboxes(config.dataDir),
     cloudProvider,
     cloudOnly: true,
+    mcpOAuthCallback,
+    // Everything here runs in the cloud, so its settings (Daytona key, GitHub token) are always shown.
+    featureFlags: {cloud: true},
     // The server runs from the repo, so the app's skills are read where they're kept.
     appSkillsDir: resolve(
       dirname(fileURLToPath(import.meta.url)),

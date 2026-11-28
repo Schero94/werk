@@ -1,18 +1,27 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import type {AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
+import {threadAttachmentsDir} from '@n8n-loop/host';
+import {
+  kitUrl,
+  previewHttpUrl,
+  previewKey,
+  previewUrl,
+} from '@n8n-loop/protocol/host-api/preview';
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
 } from '@n8n-loop/protocol/host-api/wire';
 import {localBoxes} from '@n8n-loop/sandbox';
 
+import {PreviewTickets} from '../src/http';
 import {type CloudServer, createCloudServer} from '../src/server';
+import {SignIn} from '../src/sign-in';
 
 let dir: string;
 let server: CloudServer;
@@ -20,7 +29,7 @@ let base: string;
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'rokura-server-'));
-  server = createCloudServer(
+  server = await createCloudServer(
     {
       dataDir: join(dir, 'data'),
       secretKey: randomBytes(32).toString('base64'),
@@ -59,7 +68,7 @@ const post = (
   });
 
 async function pair(name = 'Laptop'): Promise<{token: string; id: string}> {
-  const {code} = server.devices.newPairingCode();
+  const {code} = server.devices!.newPairingCode();
   const res = await post('/api/pair', {code, name});
   assert.equal(res.status, 200);
   const body = (await res.json()) as {token: string; device: {id: string}};
@@ -80,7 +89,7 @@ test('only paired devices get in, and a pairing code works once', async () => {
     401,
   );
 
-  const {code} = server.devices.newPairingCode();
+  const {code} = server.devices!.newPairingCode();
   assert.equal((await post('/api/pair', {code, name: 'A'})).status, 200);
   assert.equal((await post('/api/pair', {code, name: 'B'})).status, 403);
   assert.equal(
@@ -95,7 +104,8 @@ test('serves portable calls and refuses desktop-only ones', async () => {
   const ws = await call(token, 'getWorkspace');
   assert.equal(ws.ok, true);
   const view = ws.value as {placements: string[]; activePlacement: string};
-  assert.deepEqual(view.placements, ['cloud']);
+  // Nothing runs until Daytona and a GitHub token are both set.
+  assert.deepEqual(view.placements, []);
   assert.equal(view.activePlacement, 'cloud');
 
   const terminal = await call(token, 'pickFolders');
@@ -116,17 +126,28 @@ test('projects are repositories, never folders on the server', async () => {
   assert.equal(folder.ok, false);
   assert.match(folder.error!, /git repositories/);
 
-  const repo = await call(token, 'createProject', [
-    {name: 'Repo', sources: [{kind: 'repo', url: 'https://github.com/o/r'}]},
-  ]);
+  const input = {
+    name: 'Repo',
+    sources: [{kind: 'repo', url: 'https://github.com/o/r'}],
+  };
+
+  await call(token, 'updateSettings', [{gitToken: null}]);
+  const tokenless = await call(token, 'createProject', [input]);
+  assert.equal(tokenless.ok, false);
+  assert.match(tokenless.error!, /need a GitHub token.*Settings → Cloud/);
+
+  await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
+  const repo = await call(token, 'createProject', [input]);
 
   assert.equal(repo.ok, true, repo.error);
   const ws = (await call(token, 'getWorkspace')).value as {
     projects: {name: string}[];
+    placements: string[];
     activePlacement: string;
   };
 
   assert.ok(ws.projects.some(p => p.name === 'Repo'));
+  assert.deepEqual(ws.placements, ['cloud']);
   assert.equal(ws.activePlacement, 'cloud');
 });
 
@@ -145,6 +166,8 @@ test('cloud keys saved through updateSettings are kept, and only reported as set
     hasApiKey: true,
     apiUrl: null,
     hasGitToken: true,
+    defaultPlacement: 'cloud',
+    machineSize: 'medium',
   });
 
   assert.doesNotMatch(JSON.stringify(saved.value), /dtn_test|ghp_test/);
@@ -170,6 +193,7 @@ test('pushes stream to paired devices', async () => {
   const decoder = new TextDecoder();
 
   // Any change to the workspace pushes the new view.
+  await call(token, 'updateSettings', [{gitToken: 'ghp_test'}]);
   await call(token, 'createProject', [
     {name: 'Pushed', sources: [{kind: 'repo', url: 'https://github.com/o/p'}]},
   ]);
@@ -247,4 +271,232 @@ test('a revoked device is shut out', async () => {
     (await post('/api/call', {name: 'getWorkspace', args: []}, token)).status,
     401,
   );
+});
+
+test('serves saved previews, staged files and canvas kit over /_preview/ with cookie auth', async () => {
+  const threadId = '11111111-2222-3333-4444-555555555555';
+  const callId = 'toolu_preview1';
+  const previewDir = join(
+    threadAttachmentsDir(join(dir, 'data'), threadId),
+    'previews',
+    previewKey(callId),
+  );
+
+  mkdirSync(previewDir, {recursive: true});
+  writeFileSync(
+    join(previewDir, 'index.html'),
+    `<!doctype html><link rel="stylesheet" href="/app.css"><script src="${kitUrl('mermaid.js')}"></script><h1>Hi</h1>`,
+  );
+
+  writeFileSync(join(previewDir, 'app.css'), 'h1 { color: red; }');
+
+  const pagePath = previewHttpUrl(previewUrl(threadId, callId, 'index.html'));
+  const cssPath = previewHttpUrl(previewUrl(threadId, callId, 'app.css'));
+  const kitPath = previewHttpUrl(kitUrl('mermaid.js'));
+
+  // Without auth, previews are refused while shared kit assets are still served.
+  assert.equal((await fetch(base + pagePath)).status, 401);
+  const kitRes = await fetch(base + kitPath);
+  assert.equal(kitRes.status, 200);
+  assert.match(kitRes.headers.get('content-type') ?? '', /javascript/);
+
+  // Pairing sets the HttpOnly preview cookie scoped to /_preview.
+  const {code} = server.devices!.newPairingCode();
+  const paired = await post('/api/pair', {code, name: 'Previewer'});
+  const setCookie = paired.headers.get('set-cookie') ?? '';
+  assert.match(setCookie, /rokura_preview=/);
+  assert.match(setCookie, /Path=\/_preview/);
+  assert.match(setCookie, /HttpOnly/);
+  const cookie = setCookie.split(';')[0]!;
+
+  // With the cookie, the HTML loads with kit and root-relative URLs rewritten and CSP locked to /_preview/.
+  const pageRes = await fetch(base + pagePath, {headers: {cookie}});
+  assert.equal(pageRes.status, 200);
+  assert.match(
+    pageRes.headers.get('content-security-policy') ?? '',
+    new RegExp(
+      `^default-src ${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/_preview/ data: blob:`,
+    ),
+  );
+
+  const html = await pageRes.text();
+  assert.ok(html.includes(`${base}${kitPath}`));
+  assert.ok(html.includes(`href="${cssPath}"`));
+  assert.ok(html.includes('window.__rokuraReport'));
+
+  const cssRes = await fetch(base + cssPath, {headers: {cookie}});
+  assert.equal(cssRes.status, 200);
+  assert.equal(await cssRes.text(), 'h1 { color: red; }');
+
+  // A frame gets no cookie for what it loads, so its page is sent to the same address under a ticket.
+  const framed = await fetch(base + pagePath, {
+    headers: {cookie, 'sec-fetch-dest': 'iframe'},
+    redirect: 'manual',
+  });
+
+  assert.equal(framed.status, 302);
+  const ticketed = framed.headers.get('location') ?? '';
+  assert.match(ticketed, /^\/_preview\/~[\w-]+\//);
+  const mount = ticketed.slice(
+    0,
+    ticketed.indexOf('/', '/_preview/~'.length) + 1,
+  );
+
+  // The ticketed page loads with no cookie, and its own URLs carry the ticket.
+  const ticketPage = await fetch(base + ticketed);
+  assert.equal(ticketPage.status, 200);
+  const ticketHtml = await ticketPage.text();
+  const ticketCss = cssPath.replace('/_preview/', mount);
+  assert.ok(ticketHtml.includes(`href="${ticketCss}"`));
+  assert.equal((await fetch(base + ticketCss)).status, 200);
+  assert.equal(
+    (await fetch(base + kitPath.replace('/_preview/', mount))).status,
+    200,
+  );
+
+  // A ticket opens its own page's host only.
+  const otherPage = previewHttpUrl(
+    previewUrl('99999999-2222-3333-4444-555555555555', callId, 'index.html'),
+  );
+
+  assert.equal(
+    (await fetch(base + otherPage.replace('/_preview/', mount))).status,
+    401,
+  );
+
+  // A made-up ticket opens nothing.
+  assert.equal(
+    (await fetch(base + cssPath.replace('/_preview/', '/_preview/~nope/')))
+      .status,
+    401,
+  );
+});
+
+test('cloud server blocks stdio MCP servers and serves /oauth/mcp/callback', async () => {
+  const {token} = await pair('McpTester');
+
+  // Stdio command MCP servers are refused on cloud hosts.
+  const stdio = await call(token, 'mcp', [
+    {
+      type: 'mcp.save',
+      name: 'bad-local',
+      config: {command: 'echo', args: ['hi']},
+    },
+  ]);
+
+  assert.equal(stdio.ok, false);
+  assert.match(stdio.error ?? '', /remote URL server/);
+
+  // Unknown state on /oauth/mcp/callback returns 404.
+  const cbRes = await fetch(
+    `${base}/oauth/mcp/callback?state=unknown&code=123`,
+  );
+
+  assert.equal(cbRes.status, 404);
+});
+
+test('web client serves SPA fallback with no-cache, immutable assets, and 404 for missing /assets/*', async () => {
+  const webDir = join(dir, 'web');
+  mkdirSync(join(webDir, 'assets'), {recursive: true});
+  writeFileSync(
+    join(webDir, 'web.html'),
+    '<!doctype html><div id="root"></div>',
+  );
+
+  writeFileSync(join(webDir, 'assets', 'chunk-abc.js'), 'export default 1;');
+
+  const webServer = await createCloudServer(
+    {
+      dataDir: join(dir, 'web-data'),
+      secretKey: randomBytes(32).toString('base64'),
+      webDir,
+    },
+    {cloudProvider: localBoxes(join(dir, 'web-boxes')), loadCatalog: false},
+  );
+
+  await new Promise<void>(resolve =>
+    webServer.http.listen(0, '127.0.0.1', resolve),
+  );
+
+  const webBase = `http://127.0.0.1:${(webServer.http.address() as AddressInfo).port}`;
+
+  try {
+    const root = await fetch(`${webBase}/`);
+    assert.equal(root.status, 200);
+    assert.equal(root.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(root.headers.get('cache-control'), 'no-cache');
+
+    const spaRoute = await fetch(`${webBase}/threads/some-id`);
+    assert.equal(spaRoute.status, 200);
+    assert.equal(
+      spaRoute.headers.get('content-type'),
+      'text/html; charset=utf-8',
+    );
+
+    assert.equal(spaRoute.headers.get('cache-control'), 'no-cache');
+
+    const existingAsset = await fetch(`${webBase}/assets/chunk-abc.js`);
+    assert.equal(existingAsset.status, 200);
+    assert.equal(
+      existingAsset.headers.get('content-type'),
+      'text/javascript; charset=utf-8',
+    );
+
+    assert.equal(
+      existingAsset.headers.get('cache-control'),
+      'public, max-age=31536000, immutable',
+    );
+
+    const missingAsset = await fetch(`${webBase}/assets/retired-chunk.js`);
+    assert.equal(missingAsset.status, 404);
+
+    // Malformed percent-encoding in static path returns 400 rather than 500.
+    const malformedPath = await fetch(`${webBase}/%E0%A4%A`);
+    assert.equal(malformedPath.status, 400);
+  } finally {
+    await webServer.close();
+  }
+});
+
+test('malformed cookie does not 500, PreviewTickets expire, and SignIn caps pending entries', async () => {
+  // Malformed percent-encoding in preview cookie yields 401 instead of 500.
+  const badCookie = await fetch(`${base}/_preview/test/index.html`, {
+    headers: {cookie: 'rokura_preview=%E0%A4%A'},
+  });
+
+  assert.equal(badCookie.status, 401);
+
+  // PreviewTickets expire after TTL.
+  let now = 1_000;
+  const tickets = new PreviewTickets(() => now, 5_000);
+  const ticket = tickets.issue('tok-1', 'host-a');
+  assert.equal(tickets.token(ticket, 'host-a'), 'tok-1');
+  now += 5_000;
+  assert.equal(tickets.token(ticket, 'host-a'), undefined);
+
+  // SignIn caps pending attempts so memory stays bounded.
+  const signIn = new SignIn({publicUrl: 'http://localhost:4317'}, () => now);
+  const challenge = 'a'.repeat(43);
+  const states: string[] = [];
+
+  for (let i = 0; i < 505; i++) {
+    const started = signIn.start({
+      redirect: '/',
+      challenge,
+      device: `dev-${i}`,
+    });
+
+    assert.ok('page' in started);
+    const match = /name="state" value="([^"]+)"/.exec(started.page);
+    assert.ok(match);
+    states.push(match[1]!);
+  }
+
+  // Oldest evicted, newest still valid.
+  assert.throws(
+    () => signIn.local(states[0]!, 'a@example.com', 'A'),
+    /expired/,
+  );
+
+  assert.match(signIn.local(states.at(-1)!, 'a@example.com', 'A'), /code=/);
 });

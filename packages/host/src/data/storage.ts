@@ -8,13 +8,13 @@ import type {DataBackend} from './backend';
  */
 export interface DocumentStore {
   /** The document's text; undefined when there's none. */
-  read(name: string): string | undefined;
-  /** Replaces the document; it's kept before this returns. */
-  write(name: string, text: string): void;
+  read(name: string): Promise<string | undefined>;
+  /** Replaces the document; it's kept before this resolves. */
+  write(name: string, text: string): Promise<void>;
   /** Changes whenever the document does; 0 when there's none. */
-  version(name: string): number;
+  version(name: string): Promise<number>;
   /** Keeps a document that couldn't be read under another name, so the next write can't lose what it held. */
-  setAside(name: string, reason: string): void;
+  setAside(name: string, reason: string): Promise<void>;
 }
 
 /**
@@ -22,14 +22,14 @@ export interface DocumentStore {
  * (`usage/2026-11.jsonl`).
  */
 export interface EntryLog {
-  /** Adds entries in one write; they're kept before this returns. */
-  append(stream: string, entries: readonly unknown[]): void;
-  /** Replaces the stream's entries, e.g. to keep only the newest; it's kept before this returns. */
-  replace(stream: string, entries: readonly unknown[]): void;
+  /** Adds entries in one write; they're kept before this resolves. */
+  append(stream: string, entries: readonly unknown[]): Promise<void>;
+  /** Replaces the stream's entries, e.g. to keep only the newest; it's kept before this resolves. */
+  replace(stream: string, entries: readonly unknown[]): Promise<void>;
   /** The stream's entries in the order they were added; `[]` when there are none. */
-  read<T>(stream: string): T[];
+  read<T>(stream: string): Promise<T[]>;
   /** The streams whose names start with `prefix`, sorted. */
-  streams(prefix: string): string[];
+  streams(prefix: string): Promise<string[]>;
 }
 
 /**

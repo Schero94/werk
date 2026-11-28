@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars (gitignored) and fill in any overrides before applying.
+project_id     = "loop-515720"
+project_number = "804240560056"
+region         = "europe-west1"
+
+# Phase 1: leave deploy_server = false to create Artifact Registry, Cloud SQL, GCS, and Secret Manager shells.
+# Phase 2: push the first image, add OAuth secret versions in Secret Manager, then set deploy_server = true.
+deploy_server   = false
+container_image = "europe-west1-docker.pkg.dev/loop-515720/n8n-loop/server:latest"
+
+# Defaults to https://n8n-loop-804240560056.europe-west1.run.app when left empty.
+public_url      = ""
+allowed_domains = "n8n.io"
+allowed_emails  = ""
+
+min_instances       = 1
+max_instances       = 1
+db_tier             = "db-f1-micro"
+deletion_protection = true
+
+# Optional monthly budget alert:
+billing_account_id = "01E964-A13A71-1D0D0B"
+monthly_budget_usd = 100

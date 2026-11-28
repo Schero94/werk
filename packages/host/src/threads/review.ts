@@ -254,7 +254,9 @@ export async function conversation(
   max = 12_000,
 ) {
   try {
-    const text = eventsTranscript(ctx.store.loadThread(threadId).events);
+    const text = eventsTranscript(
+      (await ctx.store.loadThread(threadId)).events,
+    );
 
     return text.length > max ? `[…]\n${text.slice(-max)}` : text;
   } catch {

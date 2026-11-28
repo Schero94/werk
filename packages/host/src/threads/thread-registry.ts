@@ -37,6 +37,11 @@ import {attachmentReader, saveAttachment} from './attachments';
 import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
+/** How long a running turn's write lease stays valid before another host can take over after a crash. */
+const LEASE_TTL_MS = 60_000;
+/** How often a running turn renews its write lease. */
+const LEASE_RENEW_MS = 20_000;
+
 interface LiveThread {
   session: Session | null;
   /** The session's sandbox, shared with its subagents and pages; retargeted in place when the thread moves mid-turn. */
@@ -57,6 +62,12 @@ interface LiveThread {
   bytes: number;
   /** Where the history stops being on disk, after a checkpoint couldn't be written; the next one covers from here. */
   unsavedFrom?: number;
+  /** Serialized writes (journal appends and end-of-turn saves) for this thread so they never reorder. */
+  writeQueue: Promise<void>;
+  /** Set while a write is in flight so eviction waits for it to land. */
+  writing: boolean;
+  /** Periodic lease-renewal timer while a turn is running. */
+  leaseTimer?: ReturnType<typeof setInterval>;
 }
 
 export interface ThreadRegistryDeps {
@@ -147,20 +158,20 @@ export class ThreadRegistry {
     return this.live.get(id)?.session?.running ?? false;
   }
 
-  events(id: string): CoreEvent[] {
-    return this.get(id).events;
+  async events(id: string): Promise<CoreEvent[]> {
+    return (await this.get(id)).events;
   }
 
   /**
    * The events after `seq`, for a client catching up. Held events are as streamed; saved ones had runs of deltas merged,
    * so a seq inside a merged run can't be resumed from, and the whole log is given instead.
    */
-  eventsSince(
+  async eventsSince(
     id: string,
     seq: number,
-  ): {resumed: boolean; events: CoreEvent[]} {
+  ): Promise<{resumed: boolean; events: CoreEvent[]}> {
     const t = this.live.get(id);
-    const events = t ? t.events : this.deps.store.peekEvents(id);
+    const events = t ? t.events : await this.deps.store.peekEvents(id);
     const at = events.findIndex(e => e.seq === seq);
     if (seq >= 0 && at < 0) return {resumed: false, events: [...events]};
 
@@ -172,21 +183,22 @@ export class ThreadRegistry {
    * new as what's held here, and may be newer: another copy of the app may have saved the thread or be running a turn
    * in it, which an open thread here wouldn't know until it reloads.
    */
-  peekEvents(id: string): readonly CoreEvent[] {
+  async peekEvents(id: string): Promise<readonly CoreEvent[]> {
     const t = this.live.get(id);
     if (t?.session?.running) return t.events;
     // Held and still the file's version: the copy here is the same (or ahead), so the file isn't read and parsed again.
-    if (t && t.version === this.deps.store.threadVersion(id)) return t.events;
+    if (t && t.version === (await this.deps.store.threadVersion(id)))
+      return t.events;
 
     return this.deps.store.peekEvents(id);
   }
 
   /** A thread's history without opening it, held here when it's current (as peekEvents), else read from its file. */
-  peekHistory(id: string): Readonly<History> {
+  async peekHistory(id: string): Promise<Readonly<History>> {
     const t = this.live.get(id);
     if (t?.session?.running) return t.session.history;
 
-    if (t && t.version === this.deps.store.threadVersion(id)) {
+    if (t && t.version === (await this.deps.store.threadVersion(id))) {
       if (t.session) return t.session.history;
       if (t.history !== null) return t.history;
     }
@@ -198,26 +210,26 @@ export class ThreadRegistry {
    * A thread's file edits, as peekEvents would give them. They're kept per version of the thread's files, so checking
    * which files threads share doesn't read every thread in the project again each time.
    */
-  peekEdits(id: string): PathEdits[] {
+  async peekEdits(id: string): Promise<PathEdits[]> {
     const running = this.runningEvents(id);
     // A running turn only adds events, and its edits change only when a call finishes, so where the last one finished
     // tells whether they can have changed. Not the count of events: every streamed token changes that.
     const key = running
       ? `running:${running.findLastIndex(e => e.type === 'tool.finished')}`
-      : this.deps.store.eventsVersion(id);
+      : await this.deps.store.eventsVersion(id);
 
     const hit = this.edits.get(id);
     if (hit?.key === key) return hit.edits;
-    const edits = editsIn(running ?? this.peekEvents(id));
+    const edits = editsIn(running ?? (await this.peekEvents(id)));
     this.edits.set(id, {key, edits});
 
     return edits;
   }
 
   /** Changes whenever `peekEvents(id)` can return different events, including during a running turn. */
-  eventsVersion(id: string): string {
+  async eventsVersion(id: string): Promise<string> {
     const running = this.runningEvents(id);
-    const persisted = this.deps.store.eventsVersion(id);
+    const persisted = await this.deps.store.eventsVersion(id);
 
     return running ? `${persisted}:running:${running.length}` : persisted;
   }
@@ -230,18 +242,30 @@ export class ThreadRegistry {
   }
 
   /** The thread's conversation as it stands, including a running turn that hasn't been saved yet. */
-  data(id: string): ThreadData {
-    const t = this.get(id);
+  async data(id: string): Promise<ThreadData> {
+    const t = await this.get(id);
 
     return {
-      history: t.session ? [...t.session.history] : this.ensureHistory(id, t),
+      history: t.session
+        ? [...t.session.history]
+        : await this.ensureHistory(id, t),
       events: t.events,
     };
   }
 
+  /** The thread's session if already loaded in memory; null otherwise. */
+  liveSession(threadId: string): Session | null {
+    return this.live.get(threadId)?.session ?? null;
+  }
+
+  /** The thread's cached events if loaded in memory; empty otherwise (for synchronous callbacks). */
+  cachedEvents(threadId: string): readonly CoreEvent[] {
+    return this.live.get(threadId)?.events ?? [];
+  }
+
   /** The thread's session, created with current settings if it has none. */
-  session(threadId: string): Session {
-    const t = this.get(threadId);
+  async session(threadId: string): Promise<Session> {
+    const t = await this.get(threadId);
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
@@ -314,7 +338,7 @@ export class ThreadRegistry {
                 ),
               ),
       },
-      history: [...this.ensureHistory(threadId, t)],
+      history: [...(await this.ensureHistory(threadId, t))],
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>
@@ -367,7 +391,7 @@ export class ThreadRegistry {
   async context(
     threadId: string,
   ): Promise<Omit<ThreadContext, 'pricing' | 'memoryPricing'>> {
-    const t = this.get(threadId);
+    const t = await this.get(threadId);
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
     const extra = await this.deps.extraTools(
@@ -380,7 +404,7 @@ export class ThreadRegistry {
     const preamble = requestPreamble(extra);
     const messages = t.session
       ? t.session.history
-      : this.ensureHistory(threadId, t);
+      : await this.ensureHistory(threadId, t);
 
     const usage: ThreadContext['usage'] = [];
     const memory: ThreadContext['memory'] = [];
@@ -479,14 +503,21 @@ export class ThreadRegistry {
    * Saves running turns as interrupted rather than cancelled, so they can be continued next time; stops their commands.
    * Later events and checkpoints are ignored, so stopping doesn't record the turn as cancelled.
    */
-  shutdown(): void {
+  async shutdown(): Promise<void> {
     const running = [...this.live].filter(([, t]) => t.session?.running);
     for (const [id] of running) this.journal(id);
     this.quitting = true;
     for (const [, t] of running) t.session?.cancel();
+    for (const [id, t] of this.live) this.stopLease(id, t);
     // They can't outlive the app; the next launch marks them as ended when it closed.
     for (const jobs of this.jobs.values()) jobs.stopAll();
     this.deps.store.flushAgentSaves();
+    await Promise.all([...this.live.values()].map(t => t.writeQueue));
+  }
+
+  /** Waits for all queued journal and thread saves to finish. */
+  async flush(): Promise<void> {
+    await Promise.all([...this.live.values()].map(t => t.writeQueue));
   }
 
   private jobsOf(threadId: string): Jobs {
@@ -535,24 +566,39 @@ export class ThreadRegistry {
     return changed;
   }
 
-  /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
-  private get(id: string): LiveThread {
-    let t = this.live.get(id);
-    if (
-      t &&
-      !t.session?.running &&
-      t.version !== this.deps.store.threadVersion(id)
-    )
-      t = undefined;
+  /** Concurrent loads of the same thread share one read so two callers never race on recovery. */
+  private readonly loading = new Map<string, Promise<LiveThread>>();
 
-    if (t) {
-      // Map order is recency order: move it to the end.
-      this.live.delete(id);
-      this.live.set(id, t);
-    } else {
-      const version = this.deps.store.threadVersion(id);
-      const data = this.deps.store.loadThreadEvents(id);
-      t = {
+  /** The thread, reloaded if it is idle and another running copy of the app has saved it since. */
+  private async get(id: string): Promise<LiveThread> {
+    const existing = this.live.get(id);
+
+    if (existing) {
+      if (
+        existing.session?.running ||
+        existing.writing ||
+        existing.version === (await this.deps.store.threadVersion(id))
+      ) {
+        // Map order is recency order: move it to the end.
+        this.live.delete(id);
+        this.live.set(id, existing);
+
+        return existing;
+      }
+    }
+
+    const inflight = this.loading.get(id);
+    if (inflight) return inflight;
+
+    const load = (async (): Promise<LiveThread> => {
+      const version = await this.deps.store.threadVersion(id);
+      const data = await this.deps.store.loadThreadEvents(id);
+      const [latestVersion, bytes] = await Promise.all([
+        this.deps.store.threadVersion(id),
+        this.deps.store.threadSize(id),
+      ]);
+
+      const t: LiveThread = {
         session: null,
         history: data.history,
         events: data.events,
@@ -560,18 +606,26 @@ export class ThreadRegistry {
         asking: new Set(),
         stale: false,
         // Loading may have recovered an interrupted turn and saved it, changing the file.
-        version: Math.max(version, this.deps.store.threadVersion(id)),
+        version: Math.max(version, latestVersion),
         saved: data.events.length,
-        bytes: this.deps.store.threadSize(id),
+        bytes,
+        writeQueue: Promise.resolve(),
+        writing: false,
       };
 
       this.live.set(id, t);
       if (this.endLostJobs(id, t.events)) this.persist(id);
       void this.backfillContextBreakdown(id, t);
       this.evict(id);
-    }
 
-    return t;
+      return t;
+    })().finally(() => {
+      this.loading.delete(id);
+    });
+
+    this.loading.set(id, load);
+
+    return load;
   }
 
   /**
@@ -592,6 +646,7 @@ export class ThreadRegistry {
         t.session?.running ||
         t.session?.memorySettled ||
         t.stale ||
+        t.writing ||
         this.jobs.get(id)?.running().length ||
         t.saved < t.events.length ||
         t.unsavedFrom !== undefined;
@@ -606,7 +661,8 @@ export class ThreadRegistry {
 
   private onSessionEvent(threadId: string, event: CoreEvent): void {
     if (this.quitting) return;
-    const t = this.live.get(threadId) ?? this.get(threadId);
+    const t = this.live.get(threadId);
+    if (!t) return;
     t.events.push(event);
     this.deps.onEvent(event);
     this.deps.onThreadEvent?.(threadId, event);
@@ -640,11 +696,15 @@ export class ThreadRegistry {
           ? 'waiting'
           : 'running';
 
-    if (event.type === 'turn.started')
+    if (event.type === 'turn.started') {
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
         interrupted: false,
       });
+
+      this.startLease(threadId, t);
+    }
+
     // Waiting for an answer can take a while; record now that the call hasn't run, in case the app stops meanwhile.
     if (event.type === 'approval.request') this.journal(threadId);
 
@@ -658,6 +718,7 @@ export class ThreadRegistry {
       }
 
       this.persist(threadId);
+      this.stopLease(threadId, t);
       if (t.stale) this.retire(t);
       // A cancelled turn was stopped by the user, so there's nothing new to tell them about.
       if (event.status !== 'cancelled') this.deps.onTurnFinished(threadId);
@@ -675,8 +736,8 @@ export class ThreadRegistry {
   }
 
   /** Loads `t.history` from storage the first time a viewed thread actually needs its model history. */
-  private ensureHistory(id: string, t: LiveThread): History {
-    if (t.history === null) t.history = this.deps.store.peekHistory(id);
+  private async ensureHistory(id: string, t: LiveThread): Promise<History> {
+    if (t.history === null) t.history = await this.deps.store.peekHistory(id);
 
     return t.history;
   }
@@ -686,15 +747,36 @@ export class ThreadRegistry {
     const t = this.live.get(threadId);
     if (!t) return;
     if (t.session) t.history = [...t.session.history];
-    this.deps.store.saveThread(threadId, {
-      history: this.ensureHistory(threadId, t),
-      events: t.events,
-    });
+    const eventsSnapshot = [...t.events];
+    const historySnapshot = t.history !== null ? [...t.history] : null;
 
-    this.deps.store.clearJournal(threadId);
-    t.version = this.deps.store.threadVersion(threadId);
-    t.saved = t.events.length;
-    t.unsavedFrom = undefined;
+    const targetSaved = t.events.length;
+    t.writing = true;
+    const next = t.writeQueue
+      .then(async () => {
+        const history = historySnapshot ?? [
+          ...(await this.ensureHistory(threadId, t)),
+        ];
+
+        await this.deps.store.saveThread(threadId, {
+          history,
+          events: eventsSnapshot,
+        });
+
+        await this.deps.store.clearJournal(threadId);
+        t.version = await this.deps.store.threadVersion(threadId);
+        t.bytes = await this.deps.store.threadSize(threadId);
+        t.saved = Math.max(t.saved, targetSaved);
+        t.unsavedFrom = undefined;
+      })
+      .catch(err => {
+        console.error(`Couldn't save thread ${threadId}:`, err);
+      })
+      .finally(() => {
+        if (t.writeQueue === next) t.writing = false;
+      });
+
+    t.writeQueue = next;
   }
 
   /** Adds the turn's progress since the last save to its journal: how the conversation moved on, and the new events. */
@@ -715,20 +797,63 @@ export class ThreadRegistry {
       };
     }
 
-    try {
-      this.deps.store.appendJournal(threadId, {
-        ...(checkpoint ? {checkpoint} : {}),
-        events,
+    const targetSaved = t.events.length;
+    // Optimistically advance `saved` so the next checkpoint doesn't duplicate these events while the write is in flight.
+    const prevSaved = t.saved;
+    t.saved = targetSaved;
+    const entry = {
+      ...(checkpoint ? {checkpoint} : {}),
+      events,
+    };
+
+    t.writing = true;
+    const next = t.writeQueue
+      .then(async () => {
+        await this.deps.store.appendJournal(threadId, entry);
+        if (checkpoint) t.unsavedFrom = undefined;
+      })
+      .catch(err => {
+        // The turn goes on; the next checkpoint tries again, and the thread is saved whole when the turn ends.
+        t.saved = Math.min(t.saved, prevSaved);
+        if (checkpoint)
+          t.unsavedFrom = Math.min(
+            t.unsavedFrom ?? checkpoint.at,
+            checkpoint.at,
+          );
+        console.error(`Couldn't save thread ${threadId}'s progress:`, err);
+      })
+      .finally(() => {
+        if (t.writeQueue === next) t.writing = false;
       });
 
-      t.saved = t.events.length;
-      if (checkpoint) t.unsavedFrom = undefined;
-    } catch (err) {
-      // The turn goes on; the next checkpoint tries again, and the thread is saved whole when the turn ends.
-      if (checkpoint)
-        t.unsavedFrom = Math.min(t.unsavedFrom ?? checkpoint.at, checkpoint.at);
-      console.error(`Couldn't save thread ${threadId}'s progress:`, err);
+    t.writeQueue = next;
+  }
+
+  private startLease(threadId: string, t: LiveThread): void {
+    if (t.leaseTimer) clearInterval(t.leaseTimer);
+    void this.deps.store
+      .acquireThreadLease(threadId, LEASE_TTL_MS)
+      .catch(() => undefined);
+
+    t.leaseTimer = setInterval(() => {
+      void this.deps.store
+        .acquireThreadLease(threadId, LEASE_TTL_MS)
+        .catch(() => undefined);
+    }, LEASE_RENEW_MS);
+
+    t.leaseTimer.unref?.();
+  }
+
+  private stopLease(threadId: string, t: LiveThread): void {
+    if (t.leaseTimer) {
+      clearInterval(t.leaseTimer);
+      t.leaseTimer = undefined;
     }
+
+    const release = () =>
+      this.deps.store.releaseThreadLease(threadId).catch(() => undefined);
+
+    t.writeQueue = t.writeQueue.then(release, release);
   }
 
   private invalidateLive(t: LiveThread): void {
@@ -772,7 +897,7 @@ export class ThreadRegistry {
     if (last?.type !== 'context.updated' || last.breakdown) return;
     if (!this.deps.store.thread(threadId)) return;
     last.breakdown = estimateContextBreakdown(
-      this.ensureHistory(threadId, t),
+      await this.ensureHistory(threadId, t),
       last.contextTokens,
     );
 

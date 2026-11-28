@@ -117,8 +117,9 @@ export function strengthOf(
 export class Evidence {
   private readonly doc: JsonDoc<State>;
   private state: State;
+  private pendingWrite: Promise<void> = Promise.resolve();
 
-  constructor(
+  private constructor(
     /** The data folder, or the storage to keep the evidence in. */
     where: string | DocumentStorage,
     private readonly now: () => number,
@@ -138,7 +139,21 @@ export class Evidence {
       },
     );
 
-    this.state = this.doc.read();
+    this.state = {version: 1, signals: [], entries: {}};
+  }
+
+  static async open(
+    where: string | DocumentStorage,
+    now: () => number,
+  ): Promise<Evidence> {
+    const ev = new Evidence(where, now);
+    ev.state = await ev.doc.read();
+
+    return ev;
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
   }
 
   private save(): void {
@@ -154,7 +169,12 @@ export class Evidence {
       .sort((a, b) => a.lastAt - b.lastAt)
       .slice(-WATCH_LIMITS.keepSignals);
 
-    this.doc.write(this.state);
+    const snapshot = structuredClone(this.state);
+    this.pendingWrite = this.pendingWrite
+      .then(() => this.doc.write(snapshot))
+      .catch(error => {
+        console.warn('[memory-watch] evidence not saved:', error);
+      });
   }
 
   /** Signals a candidate could be another sighting of: the same kind of memory, for the same project or system. */

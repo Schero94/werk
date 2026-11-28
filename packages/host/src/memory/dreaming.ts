@@ -138,17 +138,17 @@ export class Dreamer {
     clearTimeout(this.first);
   }
 
-  private read(): DreamState {
+  private async read(): Promise<DreamState> {
     return this.doc.read();
   }
 
   /** Dreaming's model calls from before the usage ledger, per day and model, to import there. */
-  legacyUsage(): LegacyDreamUsage[] {
-    return this.read().usage ?? [];
+  async legacyUsage(): Promise<LegacyDreamUsage[]> {
+    return (await this.read()).usage ?? [];
   }
 
   private async tick(now = Date.now()): Promise<void> {
-    const state = this.read();
+    const state = await this.read();
     if (state.lastRun && now - state.lastRun < EVERY_MS) return;
     await this.runOnce(now);
   }
@@ -174,7 +174,7 @@ export class Dreamer {
   ): Promise<DreamReport> {
     const none = {proposed: 0, applied: 0, checked: 0};
     if (this.running) return none;
-    const state = this.read();
+    const state = await this.read();
     if (
       state.lease &&
       state.lease.owner !== this.owner &&
@@ -186,7 +186,7 @@ export class Dreamer {
     if (!model) return none;
 
     this.running = true;
-    this.doc.write({
+    await this.doc.write({
       ...state,
       lease: {owner: this.owner, until: now + LEASE_MS},
     });
@@ -254,8 +254,8 @@ export class Dreamer {
     } finally {
       this.running = false;
       // Its model calls are in the usage ledger, each recorded as it ends, whether or not the run gets this far.
-      const usage = this.read().usage;
-      this.doc.write({
+      const usage = (await this.read()).usage;
+      await this.doc.write({
         // A tidy-up of a few scopes doesn't stand in for the daily run over all of them.
         ...(only
           ? state.lastRun !== undefined && {lastRun: state.lastRun}

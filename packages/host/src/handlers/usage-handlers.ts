@@ -8,8 +8,8 @@ export function usageHandlers(
   ctx: Pick<AppContext, 'usage'>,
 ): Pick<Handlers, 'getUsage'> {
   return {
-    getUsage(): UsageReport {
-      return {entries: ctx.usage.report()};
+    async getUsage(): Promise<UsageReport> {
+      return {entries: await ctx.usage.report()};
     },
   };
 }

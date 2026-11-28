@@ -207,6 +207,11 @@ export const invokeChannels = {
   searchAgentSessions: 'sessions:search',
   revealAgentSessionFile: 'sessions:reveal',
   readAgentSessionTranscript: 'sessions:transcript',
+  accountStatus: 'account:status',
+  accountSignIn: 'account:sign-in',
+  accountSignOut: 'account:sign-out',
+  accountSetServerUrl: 'account:set-server-url',
+  syncGhToken: 'account:sync-gh-token',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -242,4 +247,5 @@ export const pushChannels = {
   findResult: 'find:result',
   findEditor: 'find:editor',
   updateChanged: 'update:changed',
+  accountChanged: 'account:changed',
 } as const;

@@ -1,0 +1,104 @@
+import {existsSync} from 'node:fs';
+import {mkdir, readdir, readFile, writeFile} from 'node:fs/promises';
+import {dirname, join, posix} from 'node:path';
+
+import type {BlobStore} from './blob-store';
+
+/**
+ * Keeps a local folder mirrored with a `BlobStore` for accounts running on stateless containers (Cloud Run).
+ *
+ * - On account open (`hydrate`), downloads any blobs under `threads/` and `themes/` into the container's scratch
+ *   `dataDir` so all existing sync/async file readers (attachments, previews, code guides, themes) work unchanged.
+ * - `syncDir` uploads a directory tree (e.g. after saving a preview or attachment, or before evicting an idle host).
+ * - `syncFile` uploads a single file on write.
+ */
+/** Default account subdirectories mirrored to a `BlobStore` on stateless containers. */
+export const DEFAULT_BLOB_PREFIXES = [
+  'threads',
+  'themes',
+  'skills',
+  'bots',
+] as const;
+
+export async function hydrateDataDirFromBlobs(
+  blobs: BlobStore,
+  dataDir: string,
+  prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES.map(p => `${p}/`),
+): Promise<number> {
+  let count = 0;
+
+  for (const prefix of prefixes) {
+    const keys = await blobs.list(prefix);
+    const BATCH = 16;
+
+    for (let i = 0; i < keys.length; i += BATCH) {
+      await Promise.all(
+        keys.slice(i, i + BATCH).map(async key => {
+          const full = join(dataDir, key);
+          if (existsSync(full)) return;
+          const bytes = await blobs.get(key);
+          if (!bytes) return;
+          await mkdir(dirname(full), {recursive: true});
+          await writeFile(full, bytes);
+          count++;
+        }),
+      );
+    }
+  }
+
+  return count;
+}
+
+/**
+ * Walks local directories under `dataDir` for `prefixes` (default: `threads/`, `themes/`) and uploads every file to
+ * `blobs`. Called on graceful account eviction and server shutdown so stateless containers never lose thread
+ * attachments, saved previews, or code guides.
+ */
+export async function flushDataDirToBlobs(
+  blobs: BlobStore,
+  dataDir: string,
+  prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+): Promise<number> {
+  const files: {key: string; full: string}[] = [];
+
+  const walk = async (dir: string, relBase: string): Promise<void> => {
+    let entries;
+
+    try {
+      entries = await readdir(dir, {withFileTypes: true});
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+
+    for (const entry of entries) {
+      const rel = relBase ? posix.join(relBase, entry.name) : entry.name;
+      const full = join(dir, entry.name);
+
+      if (entry.isDirectory()) {
+        await walk(full, rel);
+      } else if (entry.isFile()) {
+        files.push({key: rel, full});
+      }
+    }
+  };
+
+  for (const prefix of prefixes) {
+    const clean = prefix.replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    await walk(join(dataDir, clean), clean);
+  }
+
+  const BATCH = 16;
+
+  for (let i = 0; i < files.length; i += BATCH) {
+    await Promise.all(
+      files.slice(i, i + BATCH).map(async ({key, full}) => {
+        const bytes = await readFile(full);
+        await blobs.put(key, bytes);
+      }),
+    );
+  }
+
+  return files.length;
+}

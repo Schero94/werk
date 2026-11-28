@@ -39,6 +39,89 @@ function ghPr(root: string, branch: string): Promise<BranchPr | null> {
   );
 }
 
+/**
+ * The newest pull request opened from `branch` in a `owner/repo` on GitHub, looked up via the REST API with the
+ * account's GitHub token (used for cloud threads where `gh` isn't signed in on the host).
+ */
+export function branchPrFromGitHub(
+  slug: string,
+  branch: string,
+  token: string,
+): Promise<BranchPr | null> {
+  const key = `gh:${slug}\0${branch}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
+
+  const pr = fetchGitHubPr(slug, branch, token).then(result => {
+    if (result.failed) cache.delete(key);
+
+    return result.pr;
+  });
+
+  cache.set(key, {at: Date.now(), pr});
+
+  return pr;
+}
+
+async function fetchGitHubPr(
+  slug: string,
+  branch: string,
+  token: string,
+): Promise<{pr: BranchPr | null; failed: boolean}> {
+  const [owner, repo] = slug.split('/');
+  if (!owner || !repo) return {pr: null, failed: false};
+  const url =
+    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
+    `?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=1&sort=updated&direction=desc`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'n8n-loop',
+      },
+      signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+    });
+
+    if (!res.ok) return {pr: null, failed: true};
+    const list = (await res.json()) as {
+      number?: unknown;
+      title?: unknown;
+      html_url?: unknown;
+      state?: unknown;
+      draft?: unknown;
+      merged_at?: unknown;
+    }[];
+
+    const first = Array.isArray(list) ? list[0] : undefined;
+    if (
+      !first ||
+      typeof first.number !== 'number' ||
+      typeof first.title !== 'string' ||
+      typeof first.html_url !== 'string' ||
+      !first.html_url.startsWith('https://')
+    )
+      return {pr: null, failed: false};
+
+    let state: BranchPr['state'] = first.draft ? 'draft' : 'open';
+    if (first.merged_at) state = 'merged';
+    else if (first.state === 'closed') state = 'closed';
+
+    return {
+      pr: {
+        number: first.number,
+        title: first.title,
+        url: first.html_url,
+        state,
+      },
+      failed: false,
+    };
+  } catch {
+    return {pr: null, failed: true};
+  }
+}
+
 export function parsePr(json: string): BranchPr | null {
   try {
     const raw = JSON.parse(json) as {

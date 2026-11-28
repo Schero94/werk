@@ -29,7 +29,7 @@ import {
   FileEditor,
 } from '@/features/changes/lazy-viewers';
 import {LineStat} from '@/features/changes/source-control';
-import {host, local as localApi} from '@/lib/host';
+import {host, local as localApi, previewSrc} from '@/lib/host';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
 import {ArtifactIcon, IconButton} from './parts';
@@ -397,7 +397,7 @@ export function FileView({
       <div className="size-full px-10 pt-1 pb-4">
         <iframe
           title={file.relative}
-          src={file.url}
+          src={previewSrc(file.url)}
           // No allow-same-origin: the page gets an opaque origin, so it can't touch the app.
           sandbox="allow-scripts allow-forms"
           className="block size-full rounded-[10px] border-0 bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
@@ -410,7 +410,7 @@ export function FileView({
       <div className="size-full px-10 pt-1 pb-4">
         <iframe
           title={file.relative}
-          src={file.url}
+          src={previewSrc(file.url)}
           className="block size-full rounded-[10px] border-0 bg-surface shadow-(--shadow-md) ring-1 ring-hairline-soft"
         />
       </div>
@@ -419,7 +419,7 @@ export function FileView({
     body = (
       <div className="flex size-full items-center justify-center p-6">
         <video
-          src={file.url}
+          src={previewSrc(file.url)}
           controls
           className="max-h-full max-w-full rounded-[8px] bg-black shadow-(--shadow-md)"
         >
@@ -431,7 +431,7 @@ export function FileView({
   } else if (file.type === 'audio') {
     body = (
       <div className="flex size-full items-center justify-center p-6">
-        <audio src={file.url} controls className="w-full max-w-xl">
+        <audio src={previewSrc(file.url)} controls className="w-full max-w-xl">
           <track kind="captions" />
         </audio>
       </div>

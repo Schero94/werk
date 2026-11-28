@@ -2,16 +2,26 @@ import {readConfig} from './env';
 import {createCloudServer} from './server';
 
 const config = readConfig();
-const server = createCloudServer(config);
+const server = await createCloudServer(config);
 
 server.http.listen(config.port, config.host, () => {
   console.log(`n8n Loop cloud host on http://${config.host}:${config.port}`);
   console.log(`Data in ${config.dataDir}`);
 
+  if (server.accounts) {
+    console.log(
+      server.accounts.signIn.provider === 'google'
+        ? `Sign in with Google at ${config.publicUrl}`
+        : `Sign in at ${config.publicUrl} with any email (local test sign-in; set GOOGLE_CLIENT_ID for Google)`,
+    );
+
+    return;
+  }
+
   // Pairing needs a code from somewhere a device can't reach on its own: the server's log.
-  const {code, expiresAt} = server.devices.newPairingCode();
+  const {code, expiresAt} = server.devices!.newPairingCode();
   const minutes = Math.round((expiresAt - Date.now()) / 60_000);
-  const paired = server.devices.list().length;
+  const paired = server.devices!.list().length;
   console.log(
     `Pairing code: ${code} (works once, for ${minutes} minutes; ${paired} device${paired === 1 ? '' : 's'} paired)`,
   );

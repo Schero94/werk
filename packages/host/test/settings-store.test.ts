@@ -67,7 +67,7 @@ test('version 3 secrets move to auth.json, and ones this host cannot read are dr
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const pub = store.toPublic(catalog);
   assert.deepEqual(
     pub.credentials.map(c => [c.id, c.hasKey, c.status]),
@@ -95,7 +95,7 @@ test('version 3 secrets move to auth.json, and ones this host cannot read are dr
   assert.equal(statSync(authFile).mode & 0o777, 0o600);
 
   // Another copy of the app reads them back.
-  const again = new SettingsStore(env);
+  const again = await SettingsStore.open(env);
   assert.equal(again.daytona?.apiKey, 'dk');
   assert.equal(again.mcpSecrets.get('TOKEN'), 't');
 });
@@ -117,7 +117,7 @@ test('version 1 settings become credentials and models', async () => {
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const pub = store.toPublic(catalog);
   assert.equal(pub.policy, 'auto');
   assert.deepEqual(pub.credentials.map(c => c.name).sort(), [
@@ -162,7 +162,7 @@ test('version 2 provider keys and per-model keys become credentials', async () =
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   assert.equal(store.connection('anthropic/a')!.keys.model, 'ak');
   assert.equal(store.connection('openai/b')!.keys.model, 'own');
   assert.equal(store.credentials.length, 2);
@@ -181,7 +181,7 @@ test('credentials connect models, and removing one leaves them disconnected', as
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
 
   store.addModels(
     [{kind: 'catalog', providerId: 'anthropic', modelId: 'claude-sonnet-5-5'}],
@@ -301,7 +301,7 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const anthropic = store.addCredential(
     {name: '', providerId: 'anthropic', apiKey: 'secret'},
     providers,
@@ -379,6 +379,7 @@ test("a saved key can't be redirected, substituted or sent in the clear", async 
   for (const secret of ['secret', 'p2', 'enc:'])
     assert.ok(!pub.includes(secret));
   // Keys are kept out of settings, in auth.json.
+  await store.flush();
   assert.ok(!readFileSync(file, 'utf8').includes(enc('secret')));
   assert.ok(readFileSync(authFile, 'utf8').includes(enc('secret')));
 });
@@ -396,7 +397,7 @@ test('small and subagent models are picked from enabled ones and reset when remo
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   store.addModels(
     [
       {kind: 'catalog', providerId: 'openai', modelId: 'gpt-5.5'},
@@ -442,7 +443,7 @@ test('custom models can be edited in place; catalog ones cannot', async () => {
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const credentialId = store.addCredential(
     {name: '', providerId: 'anthropic', apiKey: 'secret'},
     providers,
@@ -512,7 +513,7 @@ test('a custom model keeps the price it was given, which can be changed or clear
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const credentialId = store.addCredential(
     {name: '', providerId: 'anthropic', apiKey: 'secret'},
     providers,
@@ -540,7 +541,8 @@ test('a custom model keeps the price it was given, which can be changed or clear
   assert.equal(summary(unpriced!).price, null);
 
   // It's saved with the model, so a fresh store reads it back.
-  assert.deepEqual(new SettingsStore(env).model(priced!)?.price, {
+  await store.flush();
+  assert.deepEqual((await SettingsStore.open(env)).model(priced!)?.price, {
     input: 3,
     output: 15,
   });
@@ -587,8 +589,9 @@ test('an unreadable settings or auth file is set aside, not overwritten by the n
   writeFileSync(ownFile, '{"policy": "ask", "credentials": [');
   writeFileSync(ownAuth, '{"half": ');
 
-  const store = new SettingsStore(testEnv(own));
+  const store = await SettingsStore.open(testEnv(own));
   store.update({policy: 'ask'});
+  await store.flush();
 
   const aside = (name: string) =>
     readdirSync(own).filter(f => f.startsWith(`${name}.corrupt-`));
@@ -603,7 +606,7 @@ test('an unreadable settings or auth file is set aside, not overwritten by the n
   assert.equal(JSON.parse(readFileSync(ownFile, 'utf8')).policy, 'ask');
 
   // A later refresh finds nothing new to set aside.
-  store.refresh();
+  await store.refresh();
   assert.equal(aside('settings.json').length, 1);
   rmSync(own, {recursive: true, force: true});
 });
@@ -616,8 +619,9 @@ test('saves replace both files whole and keep them private', async () => {
   // An older file made with a looser mode is locked down by the save too.
   writeFileSync(ownAuth, '{}', {mode: 0o644});
 
-  const store = new SettingsStore(testEnv(own));
+  const store = await SettingsStore.open(testEnv(own));
   store.update({policy: 'ask'});
+  await store.flush();
 
   assert.equal(statSync(ownFile).mode & 0o777, 0o600);
   assert.equal(statSync(ownAuth).mode & 0o777, 0o600);
@@ -643,7 +647,7 @@ test('Vertex AI credentials support ADC (project + location) and Express Mode (A
     }),
   );
 
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const adcId = store.addCredential(
     {
       name: 'GCP Training',
@@ -698,15 +702,16 @@ test('Vertex AI credentials support ADC (project + location) and Express Mode (A
 test('sandbox defaults to true and persists when toggled', async () => {
   const {SettingsStore, catalog} = await load();
   const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-sandbox-setting-'));
-  const store = new SettingsStore(testEnv(isolated));
+  const store = await SettingsStore.open(testEnv(isolated));
 
   assert.equal(store.sandbox, true);
   assert.equal(store.toPublic(catalog).sandbox, true);
 
   store.update({sandbox: false});
+  await store.flush();
   assert.equal(store.sandbox, false);
   assert.equal(store.toPublic(catalog).sandbox, false);
 
-  const reloaded = new SettingsStore(testEnv(isolated));
+  const reloaded = await SettingsStore.open(testEnv(isolated));
   assert.equal(reloaded.sandbox, false);
 });

@@ -62,20 +62,42 @@ const KEPT_CHANGES = 2000;
 export class DataStore {
   /** The records as they were last saved, by kind and id, as JSON without their meta. */
   private saved = new Map<string, Map<string, string>>();
+  /** The last saved rev per record, used for optimistic concurrency (`expectedRev`) against multi-host backends. */
+  private savedRevs = new Map<string, Map<string, number>>();
+  /** Last observed backend collection version per kind, for `ensureFresh()`. */
+  private versions = new Map<string, number>();
   private orders = new Map<string, string>();
   private log: Change[] = [];
   private seq = 0;
-  readonly epoch = randomUUID();
+  readonly epoch: string;
   private listeners = new Set<(changes: readonly Change[]) => void>();
   private rows = new Map<string, Row[]>();
+  /** Serialises backend writes so commits reach Postgres/files in the exact order they happened in memory. */
+  private pendingWrite: Promise<void> = Promise.resolve();
+  private loaded = false;
 
-  constructor(
+  private constructor(
     readonly backend: DataBackend,
     readonly specs: readonly CollectionSpec[],
     /** The account new account records belong to. */
     readonly accountId: string = LOCAL_ACCOUNT,
+    epoch: string = randomUUID(),
   ) {
-    for (const spec of specs) this.reload(spec.kind);
+    this.epoch = epoch;
+  }
+
+  /** Opens a DataStore by loading every collection from `backend`. */
+  static async open(
+    backend: DataBackend,
+    specs: readonly CollectionSpec[],
+    accountId: string = LOCAL_ACCOUNT,
+  ): Promise<DataStore> {
+    const epoch = backend.nextEpoch ? await backend.nextEpoch() : randomUUID();
+    const store = new DataStore(backend, specs, accountId, epoch);
+    await Promise.all(specs.map(spec => store.reload(spec.kind)));
+    store.loaded = true;
+
+    return store;
   }
 
   /** The kind's records, in order; change them in place and `commit`. */
@@ -100,15 +122,24 @@ export class DataStore {
   }
 
   /** Reads the kind again from the backend, as when another copy of the app saved; logs what differs. */
-  reload(kind: string): Change[] {
-    const rows = this.backend.load(kind) as Row[];
+  async reload(kind: string): Promise<Change[]> {
+    await this.pendingWrite;
+    const [rows, version] = await Promise.all([
+      this.backend.load(kind) as Promise<Row[]>,
+      this.backend.collectionVersion
+        ? this.backend.collectionVersion(kind)
+        : Promise.resolve(0),
+    ]);
+
     const before = this.saved.get(kind) ?? new Map<string, string>();
     const after = new Map<string, string>();
+    const revs = new Map<string, number>();
     const changes: Change[] = [];
 
     for (const row of rows) {
       const body = content(row);
       after.set(row.id, body);
+      revs.set(row.id, row.rev ?? 0);
       if (before.get(row.id) !== body)
         changes.push({kind, id: row.id, rev: row.rev ?? 0});
     }
@@ -117,35 +148,119 @@ export class DataStore {
       if (!after.has(id)) changes.push({kind, id, rev: 0, deleted: true});
     this.rows.set(kind, rows);
     this.saved.set(kind, after);
+    this.savedRevs.set(kind, revs);
+    this.versions.set(kind, version);
     this.orders.set(kind, rows.map(r => r.id).join('\n'));
-    if (this.rows.size === this.specs.length) this.publish(changes);
+    if (this.loaded) this.publish(changes);
+
+    return changes;
+  }
+
+  /**
+   * Reloads any collection whose backend version moved ahead since this store last read or wrote it. Cheap when
+   * nothing changed: one version check per collection, no row reads.
+   */
+  async ensureFresh(kinds?: readonly string[]): Promise<Change[]> {
+    if (!this.backend.collectionVersion) return [];
+    await this.pendingWrite;
+    const targets = kinds ?? this.specs.map(s => s.kind);
+    const changes: Change[] = [];
+
+    await Promise.all(
+      targets.map(async kind => {
+        const current = await this.backend.collectionVersion!(kind);
+        if (current === (this.versions.get(kind) ?? 0)) return;
+        changes.push(...(await this.reload(kind)));
+      }),
+    );
 
     return changes;
   }
 
   /**
    * Saves every record that changed since the last commit, in one batch. Returns the changes, which listeners and
-   * `changesSince` also get.
+   * `changesSince` also get. Backend persistence runs asynchronously on a serialised queue; call `flush()` when you
+   * need to wait for durability.
    */
   commit(): Change[] {
-    const batch: Record<string, CollectionWrite> = {};
-    const changes: Change[] = [];
-    const now = Date.now();
+    const built = this.buildBatch(false);
+    if (!built) return [];
+    const {batch, changes, kinds} = built;
+    const next = this.pendingWrite.then(() => this.persistBatch(batch, kinds));
 
-    for (const spec of this.specs) {
-      const write = this.diff(spec, now, changes);
-      if (write) batch[spec.kind] = write;
-    }
+    this.pendingWrite = next.catch(err => {
+      console.error('DataStore write failed:', err);
+    });
 
-    if (changes.length === 0 && Object.keys(batch).length === 0) return [];
-    this.backend.write(batch as Batch);
     this.publish(changes);
 
     return changes;
   }
 
-  flush(): Promise<void> {
-    return this.backend.flush();
+  /**
+   * Like `commit()`, but checks each modified/deleted record's expected revision in the backend and rejects with
+   * `RevConflict` if another host wrote a newer revision first (reloading the affected collections so memory stays
+   * consistent with storage).
+   */
+  async commitStrict(): Promise<Change[]> {
+    const built = this.buildBatch(true);
+    if (!built) return [];
+    const {batch, changes, kinds} = built;
+    const run = this.pendingWrite.then(() => this.persistBatch(batch, kinds));
+    // Keep the write queue healthy even if this strict write fails with RevConflict.
+    this.pendingWrite = run.catch(() => undefined);
+
+    try {
+      await run;
+    } catch (err) {
+      if (err instanceof RevConflict) {
+        await Promise.all(kinds.map(k => this.reload(k)));
+      }
+
+      throw err;
+    }
+
+    this.publish(changes);
+
+    return changes;
+  }
+
+  private buildBatch(
+    strict: boolean,
+  ): {batch: Batch; changes: Change[]; kinds: string[]} | undefined {
+    const batch: Record<string, CollectionWrite> = {};
+    const changes: Change[] = [];
+    const now = Date.now();
+
+    for (const spec of this.specs) {
+      const write = this.diff(spec, now, changes, strict);
+      if (write) batch[spec.kind] = write;
+    }
+
+    const kinds = Object.keys(batch);
+    if (changes.length === 0 && kinds.length === 0) return undefined;
+
+    return {batch, changes, kinds};
+  }
+
+  private async persistBatch(
+    batch: Batch,
+    kinds: readonly string[],
+  ): Promise<void> {
+    await this.backend.write(batch);
+
+    if (this.backend.collectionVersion) {
+      await Promise.all(
+        kinds.map(async kind => {
+          this.versions.set(kind, await this.backend.collectionVersion!(kind));
+        }),
+      );
+    }
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
+    await this.backend.flush();
   }
 
   get cursor(): ChangeCursor {
@@ -175,39 +290,57 @@ export class DataStore {
     spec: CollectionSpec,
     now: number,
     changes: Change[],
+    strict: boolean,
   ): CollectionWrite | undefined {
     const rows = this.records<Row>(spec.kind);
     const saved = this.saved.get(spec.kind)!;
+    const savedRev = this.savedRevs.get(spec.kind) ?? new Map<string, number>();
     const next = new Map<string, string>();
+    const nextRevs = new Map<string, number>();
     const put: Row[] = [];
+    const expectedRev: Record<string, number> = {};
 
     for (const row of rows) {
       if (spec.scope === 'account' && !row.accountId)
         row.accountId = this.accountId;
       const body = content(row);
       next.set(row.id, body);
-      if (saved.get(row.id) === body) continue;
+
+      if (saved.get(row.id) === body) {
+        nextRevs.set(row.id, savedRev.get(row.id) ?? row.rev ?? 0);
+        continue;
+      }
+
+      if (strict && saved.has(row.id))
+        expectedRev[row.id] = savedRev.get(row.id) ?? 0;
       row.rev = (row.rev ?? 0) + 1;
       row.savedAt = now;
+      nextRevs.set(row.id, row.rev);
       put.push(row);
       changes.push({kind: spec.kind, id: row.id, rev: row.rev});
     }
 
     const deleted = [...saved.keys()].filter(id => !next.has(id));
-    for (const id of deleted)
+
+    for (const id of deleted) {
+      if (strict) expectedRev[id] = savedRev.get(id) ?? 0;
       changes.push({kind: spec.kind, id, rev: 0, deleted: true});
+    }
+
     const order = rows.map(r => r.id).join('\n');
     const reordered = spec.ordered && order !== this.orders.get(spec.kind);
     // Added and removed records already say the order changed.
     if (reordered && put.length === 0 && deleted.length === 0)
       changes.push({kind: spec.kind, id: ORDER_ID, rev: 0, reordered: true});
     this.saved.set(spec.kind, next);
+    this.savedRevs.set(spec.kind, nextRevs);
     this.orders.set(spec.kind, order);
     if (put.length === 0 && deleted.length === 0 && !reordered) return;
 
     return {
       put: put.map(r => structuredClone(r)),
       delete: deleted,
+      ...(strict && Object.keys(expectedRev).length > 0 && {expectedRev}),
       ...(reordered && {order: rows.map(r => r.id)}),
     };
   }

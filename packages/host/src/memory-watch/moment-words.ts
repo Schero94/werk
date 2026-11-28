@@ -51,8 +51,10 @@ export class MomentWordStats {
   /** Words seen in each open thread so far, by kind, so a thread counts once per word. */
   private readonly open = new Map<string, Record<MomentKind, Set<string>>>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private pendingWrite: Promise<void> = Promise.resolve();
+  private dirty = false;
 
-  constructor(
+  private constructor(
     /** The data folder, or the storage to keep the counts in. */
     where: string | DocumentStorage,
   ) {
@@ -63,7 +65,14 @@ export class MomentWordStats {
       {parse: raw => State.parse(raw)},
     );
 
-    this.state = this.doc.read();
+    this.state = empty();
+  }
+
+  static async open(where: string | DocumentStorage): Promise<MomentWordStats> {
+    const stats = new MomentWordStats(where);
+    stats.state = await stats.doc.read();
+
+    return stats;
   }
 
   /** Counts the words of a thread's event: the user's own messages, and the commands the agent ran. */
@@ -120,14 +129,17 @@ export class MomentWordStats {
   }
 
   private later(): void {
+    this.dirty = true;
     if (this.timer) return;
-    this.timer = setTimeout(() => this.flush(), SAVE_AFTER_MS);
+    this.timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS);
     this.timer.unref?.();
   }
 
-  flush(): void {
+  async flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
+    if (!this.dirty) return this.pendingWrite;
+    this.dirty = false;
 
     for (const kind of ['turn', 'step'] as const) {
       const k = this.state[kind];
@@ -138,11 +150,14 @@ export class MomentWordStats {
         );
     }
 
-    try {
-      this.doc.write(this.state);
-    } catch (error) {
-      console.warn('[memory-watch] moment words not saved:', error);
-    }
+    const snapshot = structuredClone(this.state);
+    this.pendingWrite = this.pendingWrite
+      .then(() => this.doc.write(snapshot))
+      .catch(error => {
+        console.warn('[memory-watch] moment words not saved:', error);
+      });
+
+    await this.pendingWrite;
   }
 
   get filled(): boolean {
@@ -152,8 +167,9 @@ export class MomentWordStats {
   /** Earlier threads have been read in; the counts aren't started again. */
   markFilled(): void {
     this.state.filled = true;
+    this.dirty = true;
     this.open.clear();
-    this.flush();
+    void this.flush();
   }
 
   /** Counts a whole thread at once, from its saved events; for filling the counts from threads seen before. */

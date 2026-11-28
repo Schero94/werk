@@ -84,9 +84,10 @@ export class Ledger implements LedgerView {
   private readonly store: DocumentStorage;
   private readonly doc: JsonDoc<State>;
   private state: State;
-  private auditLines: number;
+  private auditLines = 0;
+  private pendingWrite: Promise<void> = Promise.resolve();
 
-  constructor(
+  private constructor(
     /** The data folder, or the storage to keep the watch's state in. */
     where: string | DocumentStorage,
     private readonly now: () => number,
@@ -100,13 +101,27 @@ export class Ledger implements LedgerView {
         parse: raw => State.parse(raw),
         onError: error => {
           console.warn('[memory-watch] state unreadable, set aside:', error);
-          this.store.documents.setAside(WATCH, String(error));
+          void this.store.documents.setAside(WATCH, String(error));
         },
       },
     );
 
-    this.state = this.doc.read();
-    this.auditLines = this.compactAudit();
+    this.state = empty(this.today());
+  }
+
+  static async open(
+    where: string | DocumentStorage,
+    now: () => number,
+  ): Promise<Ledger> {
+    const ledger = new Ledger(where, now);
+    ledger.state = await ledger.doc.read();
+    ledger.auditLines = await ledger.compactAudit();
+
+    return ledger;
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
   }
 
   private today(): string {
@@ -123,15 +138,20 @@ export class Ledger implements LedgerView {
       -WATCH_LIMITS.keepTombstones,
     );
 
-    this.doc.write(this.state);
+    const snapshot = structuredClone(this.state);
+    this.pendingWrite = this.pendingWrite
+      .then(() => this.doc.write(snapshot))
+      .catch(error => {
+        console.warn('[memory-watch] state not saved:', error);
+      });
   }
 
   /** Keeps the audit log to its last `keepDecisions` lines; returns how many it holds. */
-  private compactAudit(): number {
-    const lines = this.store.logs.read<WatchDecision>(AUDIT);
+  private async compactAudit(): Promise<number> {
+    const lines = await this.store.logs.read<WatchDecision>(AUDIT);
     if (lines.length <= WATCH_LIMITS.keepDecisions * 2) return lines.length;
     const kept = lines.slice(-WATCH_LIMITS.keepDecisions);
-    this.store.logs.replace(AUDIT, kept);
+    await this.store.logs.replace(AUDIT, kept);
 
     return kept.length;
   }
@@ -212,9 +232,15 @@ export class Ledger implements LedgerView {
   // Writes
 
   audit(decision: WatchDecision): void {
-    this.store.logs.append(AUDIT, [decision]);
-    if (++this.auditLines > WATCH_LIMITS.keepDecisions * 2)
-      this.auditLines = this.compactAudit();
+    this.pendingWrite = this.pendingWrite
+      .then(async () => {
+        await this.store.logs.append(AUDIT, [decision]);
+        if (++this.auditLines > WATCH_LIMITS.keepDecisions * 2)
+          this.auditLines = await this.compactAudit();
+      })
+      .catch(error => {
+        console.warn('[memory-watch] audit not saved:', error);
+      });
   }
 
   /**
@@ -296,7 +322,9 @@ export class Ledger implements LedgerView {
     this.save();
   }
 
-  decisions(): WatchDecision[] {
+  async decisions(): Promise<WatchDecision[]> {
+    await this.pendingWrite;
+
     return this.store.logs.read<WatchDecision>(AUDIT);
   }
 

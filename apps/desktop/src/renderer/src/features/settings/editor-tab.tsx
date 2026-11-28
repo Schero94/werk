@@ -1,4 +1,5 @@
 import {
+  LogOutIcon,
   MonitorIcon,
   MoonIcon,
   PartyPopperIcon,
@@ -6,7 +7,7 @@ import {
   SunIcon,
   TypeIcon,
 } from 'lucide-react';
-import {useSyncExternalStore} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 
 import {
   SettingsCard,
@@ -15,6 +16,7 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
+import {Button} from '@/components/ui/button';
 import {local} from '@/lib/host';
 import {
   BUILT_IN_THEME,
@@ -227,6 +229,89 @@ function ThemePicker() {
   );
 }
 
+const TOKEN_KEY = 'rokura.deviceToken';
+
+interface WebAccount {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** Signed-in account info and Sign out button when running in the web client. */
+function WebAccountSection() {
+  const [account, setAccount] = useState<WebAccount | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    const token = localStorage.getItem(TOKEN_KEY);
+
+    if (!token) {
+      setLoaded(true);
+
+      return;
+    }
+
+    let live = true;
+    void fetch('/api/me', {headers: {authorization: `Bearer ${token}`}})
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: {account?: WebAccount} | null) => {
+        if (!live) return;
+        setAccount(data?.account ?? null);
+        setLoaded(true);
+      })
+      .catch(() => {
+        if (live) setLoaded(true);
+      });
+
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!loaded || !account) return null;
+
+  const signOut = async () => {
+    setSigningOut(true);
+    const token = localStorage.getItem(TOKEN_KEY);
+
+    try {
+      if (token) {
+        await fetch('/api/sign-out', {
+          method: 'POST',
+          headers: {authorization: `Bearer ${token}`},
+        });
+      }
+    } finally {
+      localStorage.removeItem(TOKEN_KEY);
+      location.reload();
+    }
+  };
+
+  return (
+    <SettingsSection title="Account" hint="Your signed-in cloud account.">
+      <SettingsCard>
+        <SettingsRow
+          title={account.name || account.email}
+          description={
+            account.name ? account.email : 'Signed in on this browser.'
+          }
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={signingOut}
+            onClick={() => void signOut()}
+          >
+            <LogOutIcon size={13} />
+            Sign out
+          </Button>
+        </SettingsRow>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
+
 export function EditorTab({blurb}: {blurb: string}) {
   const theme = useSyncExternalStore(subscribeTheme, getThemePreference);
   const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
@@ -239,6 +324,8 @@ export function EditorTab({blurb}: {blurb: string}) {
   return (
     <>
       <SettingsHeader title="Editor" description={blurb} />
+
+      {!local() && <WebAccountSection />}
 
       <SettingsSection
         title="Appearance"

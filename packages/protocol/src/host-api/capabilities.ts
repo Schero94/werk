@@ -28,16 +28,6 @@ const LOCAL_ONLY_INVOKES = [
   'pagePath',
   'openPage',
   'savePage',
-  'getTabs',
-  'openTerminalTab',
-  'restartTab',
-  'renameTab',
-  'closeTab',
-  'adoptTabs',
-  'terminalSnapshot',
-  'terminalWrite',
-  'terminalResize',
-  'terminalClear',
   'browserTabs',
   'browserOpen',
   'browserClose',
@@ -69,12 +59,18 @@ const LOCAL_ONLY_INVOKES = [
   'unwatchFiles',
   'watchCheckout',
   'unwatchCheckout',
+  'accountStatus',
+  'accountSignIn',
+  'accountSignOut',
+  'accountSetServerUrl',
+  'syncGhToken',
 ] as const satisfies readonly InvokeName[];
 
+/**
+ * Terminal tabs aren't here: every host serves them for the places whose shells it can reach (a project's cloud
+ * machine). Tabs on the user's own computer are the desktop app's, which answers those calls itself.
+ */
 const LOCAL_ONLY_PUSHES = [
-  'terminalData',
-  'terminalExit',
-  'tabsChanged',
   'fullscreenChanged',
   'frameEscape',
   'closeKey',
@@ -88,6 +84,7 @@ const LOCAL_ONLY_PUSHES = [
   'filesChanged',
   'checkoutChanged',
   'themesChanged',
+  'accountChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];
@@ -101,6 +98,42 @@ export interface HostCapabilities {
 
 const localInvokes: ReadonlySet<string> = new Set(LOCAL_ONLY_INVOKES);
 const localPushes: ReadonlySet<string> = new Set(LOCAL_ONLY_PUSHES);
+
+/** Shells the host runs (on cloud machines) have ids starting with this; the desktop app's own don't. */
+export const HOST_TERMINAL_PREFIX = 'cloud:';
+
+const PLACE_CALLS: ReadonlySet<string> = new Set([
+  'getTabs',
+  'openTerminalTab',
+  'restartTab',
+  'renameTab',
+  'closeTab',
+  'adoptTabs',
+]);
+
+const SHELL_CALLS: ReadonlySet<string> = new Set([
+  'terminalSnapshot',
+  'terminalWrite',
+  'terminalResize',
+  'terminalClear',
+]);
+
+/**
+ * For the desktop app, which answers terminal calls for this computer itself: whether a terminal call is about a
+ * cloud machine's tabs or shells, which the host serves instead. Other calls: false.
+ */
+export function hostTerminalCall(
+  name: string,
+  args: readonly unknown[],
+): boolean {
+  const [first] = args;
+  if (PLACE_CALLS.has(name))
+    return (first as {placement?: string} | undefined)?.placement === 'cloud';
+  if (SHELL_CALLS.has(name))
+    return typeof first === 'string' && first.startsWith(HOST_TERMINAL_PREFIX);
+
+  return false;
+}
 
 export const invokeCapability = (name: InvokeName): Capability =>
   localInvokes.has(name) ? 'local-only' : 'portable';

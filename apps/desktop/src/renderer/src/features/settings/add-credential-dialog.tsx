@@ -25,7 +25,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
@@ -314,8 +314,9 @@ export function AddCredentialDialog({
                     className="max-w-64 leading-relaxed"
                   >
                     <span>
-                      Encrypted with your OS keychain; never leaves this
-                      computer.
+                      {local()
+                        ? 'Encrypted with your OS keychain; never leaves this computer.'
+                        : 'Saved encrypted in your account.'}
                     </span>
                   </TooltipContent>
                 </Tooltip>

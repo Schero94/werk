@@ -281,7 +281,7 @@ export async function othersOnly(
   folders: Folder[],
   paths: string[],
   events: readonly CoreEvent[],
-  others: () => OtherThread[],
+  others: () => OtherThread[] | Promise<OtherThread[]>,
 ): Promise<Set<string>> {
   const mine = threadEdits(folders, events);
   const files = paths.flatMap(path => {
@@ -306,7 +306,7 @@ export async function othersOnly(
 
   if (candidates.length === 0) return new Set();
   const touched = new Set(
-    others().flatMap(t => [...resolveEdits(folders, t.edits).keys()]),
+    (await others()).flatMap(t => [...resolveEdits(folders, t.edits).keys()]),
   );
 
   return new Set(

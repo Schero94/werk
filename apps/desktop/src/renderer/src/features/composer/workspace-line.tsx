@@ -67,21 +67,23 @@ export function WorkspaceLine({
   const cloud = placement === 'cloud';
 
   const loadStatus = useCallback(() => {
-    if (cloud) return Promise.resolve();
+    if (worktreeId) return Promise.resolve();
 
     return host
-      .getWorktreeStatus(project.id)
+      .getWorktreeStatus(project.id, placement)
       .then(s => setStatus(s))
       .catch(() => setStatus(null));
-  }, [project.id, cloud]);
+  }, [project.id, worktreeId, placement]);
 
-  // Local's branch can change outside the app, so it's read again when the window comes back into focus.
+  // The main checkout's branch, on this computer or the cloud machine, can change outside the app (a terminal, another
+  // thread), so it's read again when the window comes back into focus. Before Cloud has a machine, the host answers
+  // with the branch it will check out.
   useEffect(() => {
-    if (cloud) return;
+    if (worktreeId) return;
     let live = true;
     const load = () =>
       host
-        .getWorktreeStatus(project.id)
+        .getWorktreeStatus(project.id, placement)
         .then(s => live && setStatus(s))
         .catch(() => live && setStatus(null));
 
@@ -92,7 +94,7 @@ export function WorkspaceLine({
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, cloud]);
+  }, [project.id, worktreeId, placement]);
 
   const currentBranch = status?.git ? status.branch : null;
   const localDirty = status?.git ? status.current.dirty : 0;
@@ -101,13 +103,11 @@ export function WorkspaceLine({
     ? project.worktrees.find(w => w.id === worktreeId)
     : undefined;
 
-  const branch = cloud
-    ? null
-    : worktree
-      ? [...new Set(worktree.repos.map(r => r.branch))].join(', ')
-      : worktreeId
-        ? null
-        : currentBranch;
+  const branch = worktree
+    ? [...new Set(worktree.repos.map(r => r.branch))].join(', ')
+    : worktreeId
+      ? null
+      : currentBranch;
 
   // The branch a worktree was made from, which it's measured and merged against.
   const base = worktree
@@ -202,24 +202,23 @@ export function WorkspaceLine({
 
   const where = worktree
     ? `${worktree.name}, on ${branch}${base ? `, made from ${base}` : ''}`
-    : `Local, on ${branch}`;
+    : `${cloud ? 'Cloud' : 'Local'}, on ${branch}`;
 
   const branchContent = (
     <>
       {/* A worktree's icon, as on its row in the sidebar. */}
       {worktree ? <GitForkIcon size={11} /> : <GitBranchIcon size={11} />}
       {branch}
-      {worktree ? (
-        base && (
-          <span className="inline-flex items-center gap-[5px] dark:opacity-70">
-            (from
-            <GitBranchIcon size={11} />
-            {base})
-          </span>
-        )
-      ) : (
-        <span className="dark:opacity-70">(Local)</span>
-      )}
+      {worktree
+        ? base && (
+            <span className="inline-flex items-center gap-[5px] dark:opacity-70">
+              (from
+              <GitBranchIcon size={11} />
+              {base})
+            </span>
+          )
+        : // The machine says itself beside the branch on Cloud.
+          !cloud && <span className="dark:opacity-70">(Local)</span>}
     </>
   );
 

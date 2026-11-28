@@ -26,8 +26,8 @@ async function samsThread() {
   const home = mkdtempSync(path.join(tmpdir(), 'rokura-sam-'));
   const repo = path.join(home, 'code', 'shop');
   mkdirSync(repo, {recursive: true});
-  const store = new WorkspaceStore(null, path.join(home, 'data'));
-  const settings = new SettingsStore(testEnv(path.join(home, 'data')));
+  const store = await WorkspaceStore.open(null, path.join(home, 'data'));
+  const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
   const project = store.createProject({
     name: 'shop',
     sources: [{kind: 'folder', path: repo}],
@@ -36,7 +36,7 @@ async function samsThread() {
   const thread = store.createThread(project.id, 'tests fail');
   const file = `${repo}/src/pay.ts`;
   const key = 'sk-ant-api03-' + 'a'.repeat(90);
-  store.saveThread(thread.id, {
+  await store.saveThread(thread.id, {
     history: [
       {role: 'user', content: `why does ${file} fail? mail sam@example.com`},
       {role: 'assistant', content: `ANTHROPIC_API_KEY=${key} is set`},
@@ -100,7 +100,7 @@ async function myApp() {
   const home = mkdtempSync(path.join(tmpdir(), 'rokura-me-'));
   const repo = path.join(home, 'work', 'shop');
   mkdirSync(repo, {recursive: true});
-  const store = new WorkspaceStore(null, path.join(home, 'data'));
+  const store = await WorkspaceStore.open(null, path.join(home, 'data'));
   const project = store.createProject({
     name: 'shop',
     sources: [{kind: 'folder', path: repo}],
@@ -152,7 +152,7 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
   const {readThreadBundle, importThreadBundle} =
     await import('../src/thread-bundle/import.ts');
 
-  const meta = importThreadBundle(
+  const meta = await importThreadBundle(
     {store: me.store, settings: me.settings, homeDir: me.home},
     readThreadBundle(bytes),
     me.project.id,
@@ -166,7 +166,7 @@ test('an import is a new thread of mine, on my folders, with their turns kept ou
   assert.equal(meta.placement, 'local');
   assert.equal(meta.worktreeId, null);
 
-  const data = me.store.loadThread(meta.id);
+  const data = await me.store.loadThread(meta.id);
   assert.ok(data.events.every(e => e.sessionId === meta.id));
   const first = data.events.find(e => e.type === 'turn.started');
   assert.equal(
@@ -222,7 +222,7 @@ test('a damaged, foreign or newer file is refused with a reason, and nothing is 
   bundle.files.set('thread.json', enc.encode('{"oops":1}'));
   const me = await myApp();
   const before = me.store.threads.length;
-  assert.throws(
+  await assert.rejects(
     () =>
       importThreadBundle(
         {store: me.store, settings: me.settings, homeDir: me.home},
@@ -255,7 +255,7 @@ test('a long thread exports what one JSON.stringify of the cleaned thread gives,
     ],
   }));
 
-  sam.store.saveThread(sam.thread.id, {
+  await sam.store.saveThread(sam.thread.id, {
     history: history as never,
     events: [ev({type: 'turn.started', text: 'go', at: 1})],
   });
@@ -302,7 +302,7 @@ test('a long thread exports what one JSON.stringify of the cleaned thread gives,
 
   assert.equal(
     text('thread.json'),
-    whole(sam.store.threadSources(sam.thread.id).saved, 'thread.json'),
+    whole((await sam.store.threadSources(sam.thread.id)).saved, 'thread.json'),
   );
 
   // The Context page's messages are the saved conversation, so they're pointed to rather than written again.
@@ -439,7 +439,7 @@ test('re-exporting an import keeps where it came from first', async () => {
     await import('../src/thread-bundle/import.ts');
 
   const {SettingsStore} = await import('../src/stores/settings-store.ts');
-  const meta = importThreadBundle(
+  const meta = await importThreadBundle(
     {store: me.store, settings: me.settings, homeDir: me.home},
     readThreadBundle(bytes),
     me.project.id,
@@ -450,7 +450,7 @@ test('re-exporting an import keeps where it came from first', async () => {
     home: me.home,
     repo: me.repo,
     store: me.store,
-    settings: new SettingsStore(testEnv(path.join(me.home, 'data'))),
+    settings: await SettingsStore.open(testEnv(path.join(me.home, 'data'))),
     thread: meta,
   });
 

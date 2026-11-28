@@ -25,7 +25,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host} from '@/lib/host';
+import {host, local} from '@/lib/host';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
@@ -194,7 +194,9 @@ export function ProviderPage({
               }
               description={
                 c.hasKey
-                  ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                  ? local()
+                    ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                    : 'Saved encrypted in your account.'
                   : 'No key saved yet.'
               }
               action={c.hasKey ? 'Replace' : 'Add key'}

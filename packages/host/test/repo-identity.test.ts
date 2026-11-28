@@ -63,7 +63,7 @@ test("a project's folders record which repository they are, and worktree paths m
 
   run('remote', 'add', 'origin', 'git@github.com:acme/api.git');
 
-  const store = new WorkspaceStore(null, data);
+  const store = await WorkspaceStore.open(null, data);
   const project = store.createProject({
     name: 'api',
     sources: [{kind: 'folder', path: repo}],
@@ -86,12 +86,13 @@ test("a project's folders record which repository they are, and worktree paths m
   ];
 
   store.moveProject(project.id, 0); // any change saves
+  await store.flush();
   const saved = readFileSync(path.join(data, 'workspace.json'), 'utf8');
   assert.match(saved, /"\$data\/worktrees\//);
   assert.ok(!saved.includes(wtPath));
 
   // …and read back as a real path.
-  const again = new WorkspaceStore(null, data);
+  const again = await WorkspaceStore.open(null, data);
   assert.equal(
     again.project(project.id)?.worktrees?.[0]?.repos[0]?.path,
     wtPath,

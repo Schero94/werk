@@ -285,7 +285,7 @@ export function fileHandlers(
     AppContext,
     'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage'
   > &
-    Partial<Pick<AppContext, 'userEdits'>>,
+    Partial<Pick<AppContext, 'userEdits' | 'bots'>>,
 ): Pick<
   Handlers,
   | 'findFile'
@@ -417,29 +417,44 @@ export function fileHandlers(
   }
 
   /**
-   * The file in the open cloud thread's box, or null; undefined when the open thread isn't a cloud one. A file that
+   * The file in the open cloud place's box, or null; undefined when the open place isn't a cloud one. A file that
    * isn't there yet is found only with `missingToo`, for creating it; its `info` is then undefined.
    */
   async function findInCloud(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     const threadId = store.activeThreadId;
-    if (!projectId || store.placement(threadId) !== 'cloud') return undefined;
+    if (
+      !projectId ||
+      (!ctx.env.cloudOnly && store.placement(threadId) !== 'cloud')
+    )
+      return undefined;
+    if (ctx.bots?.ofProject(projectId)) return undefined;
     const box = ctx.cloud.sandbox(projectId, threadId);
 
-    let abs: string;
+    const resolveMount = (p: string): string | null => {
+      if (posix.isAbsolute(p)) return posix.normalize(p);
+      const norm = posix.normalize(p).replace(/^\/+/, '');
+      const cut = norm.indexOf('/');
+      const head = cut === -1 ? norm : norm.slice(0, cut);
+      const rest = cut === -1 ? '' : norm.slice(cut + 1);
+      const byName = box.mounts.find(m => m.name === head);
+      if (byName) return rest ? posix.resolve(byName.path, rest) : byName.path;
 
-    try {
-      abs = posix.isAbsolute(path) ? path : box.resolve(path);
-    } catch {
-      return null;
-    }
+      try {
+        return box.resolve(p);
+      } catch {
+        return null;
+      }
+    };
+
+    const abs = resolveMount(path);
+    if (!abs) return null;
 
     const mount = box.mounts.find(
       m => abs === m.path || abs.startsWith(`${m.path}/`),
     );
 
-    if (!mount || !threadId || store.thread(threadId)?.placement !== 'cloud')
-      return null;
+    if (!mount) return null;
     const info = await box.stat(abs).catch(() => undefined);
     if (!info && !missingToo) return null;
 
@@ -451,10 +466,99 @@ export function fileHandlers(
     };
   }
 
+  /** The active cloud box, or undefined when the active place is local or absent. */
+  function cloudBox() {
+    const projectId = store.activeProjectId;
+    const threadId = store.activeThreadId;
+    if (!projectId || !store.project(projectId)) return undefined;
+    if (ctx.bots?.ofProject(projectId)) return undefined;
+    if (!ctx.env.cloudOnly && store.placement(threadId) !== 'cloud')
+      return undefined;
+
+    return ctx.cloud.sandbox(projectId, threadId);
+  }
+
+  /** A folder of the active cloud box, given as "folder-name" or "folder-name/rest". */
+  function cloudFolder(
+    box: ReturnType<AppContext['cloud']['sandbox']>,
+    path: string,
+  ) {
+    const norm = posix.normalize(path).replace(/^\/+|\/+$/g, '');
+    const cut = norm.indexOf('/');
+    const head = cut === -1 ? norm : norm.slice(0, cut);
+    const rest = cut === -1 ? '' : norm.slice(cut + 1);
+    const mount = box.mounts.find(m => m.name === head);
+    if (!mount) throw new Error(`${path} isn't in this project.`);
+    const abs = rest ? posix.resolve(mount.path, rest) : mount.path;
+    if (abs !== mount.path && !abs.startsWith(`${mount.path}/`))
+      throw new Error(`${path} isn't in this project.`);
+
+    return abs;
+  }
+
+  /** Runs a plain-text search inside a cloud box folder (ripgrep when installed, else grep). */
+  async function searchCloudCode(
+    box: ReturnType<AppContext['cloud']['sandbox']>,
+    cwd: string,
+    query: string,
+  ): Promise<CodeMatch[]> {
+    const sq = `'${query.replaceAll("'", "'\\''")}'`;
+    const cmd =
+      `if command -v rg >/dev/null 2>&1; then ` +
+      `rg --line-number --no-heading --with-filename --color=never --fixed-strings --smart-case --max-columns=300 --max-count=20 --hidden -g '!.git' -- ${sq} . | head -n ${MAX_MATCHES}; ` +
+      `else grep -rnI -F --exclude-dir=.git --exclude-dir=node_modules -- ${sq} . | head -n ${MAX_MATCHES}; fi`;
+
+    const res = await box.exec(cmd, {cwd, timeoutMs: 15_000});
+    const matches: CodeMatch[] = [];
+
+    for (const line of res.output.split('\n')) {
+      if (matches.length >= MAX_MATCHES) break;
+      const m = /^(.*?):(\d+):(.*)$/.exec(line);
+      if (!m) continue;
+      matches.push({
+        path: m[1]!.replace(/^\.\//, ''),
+        line: Number(m[2]),
+        text: m[3]!.trim(),
+      });
+    }
+
+    return matches;
+  }
+
+  /** Lists project files inside a cloud box folder (ripgrep when installed, else git ls-files / find). */
+  async function listCloudFiles(
+    box: ReturnType<AppContext['cloud']['sandbox']>,
+    cwd: string,
+  ): Promise<string[]> {
+    const cmd =
+      `if command -v rg >/dev/null 2>&1; then ` +
+      `rg --files --hidden --color=never -g '!.git' . ; ` +
+      `elif git rev-parse --is-inside-work-tree >/dev/null 2>&1; then ` +
+      `git ls-files -co --exclude-standard ; ` +
+      `else find . -maxdepth 8 -not -path '*/.git/*' -not -path '*/node_modules/*' -type f ; fi | head -n ${MAX_FILES_LISTED}`;
+
+    const res = await box.exec(cmd, {cwd, timeoutMs: 15_000});
+
+    return res.output
+      .split('\n')
+      .map(l => l.trim().replace(/^\.\//, ''))
+      .filter(Boolean);
+  }
+
   return {
     async findFile(path) {
       const cloud = await findInCloud(path);
-      if (cloud !== undefined) return cloud?.where ?? null;
+
+      if (cloud !== undefined) {
+        if (!cloud) return null;
+        const isDir = await cloud.box
+          .readDir(cloud.abs)
+          .then(() => true)
+          .catch(() => false);
+
+        return {...cloud.where, ...(isDir && {dir: true})};
+      }
+
       const file = find(path);
       if (!file) return null;
 
@@ -476,20 +580,43 @@ export function fileHandlers(
 
       if (cloud) {
         const {where, info, box, abs} = cloud;
-        if (IMAGE_TYPES[extname(abs).toLowerCase()])
+        const ext = extname(abs).toLowerCase();
+        const image = IMAGE_TYPES[ext];
+        const view = fileView(abs);
+
+        if (
+          view?.kind === 'pdf' ||
+          view?.kind === 'video' ||
+          view?.kind === 'audio'
+        ) {
+          if ((info?.size ?? 0) > MAX_IMAGE_BYTES)
+            return {
+              ...where,
+              type: 'unsupported',
+              reason: 'This file is too big to show here.',
+            };
+          const bytes = await box.readAbsoluteBytes(abs);
+          const url = ctx.previewStage.file(abs, bytes);
+          if (url) return {...where, type: view.kind, url};
+        }
+
+        if (image) {
+          if ((info?.size ?? 0) > MAX_IMAGE_BYTES)
+            return {
+              ...where,
+              type: 'unsupported',
+              reason: 'This image is too big to show here.',
+            };
+          const bytes = await box.readAbsoluteBytes(abs);
+
           return {
             ...where,
-            type: 'unsupported',
-            reason: "Images in a cloud sandbox can't be shown yet.",
+            type: 'image',
+            url: `data:${image};base64,${Buffer.from(bytes).toString('base64')}`,
           };
-        const kind = fileView(abs)?.kind;
-        if (kind === 'pdf' || kind === 'video' || kind === 'audio')
-          return {
-            ...where,
-            type: 'unsupported',
-            reason: `${kind === 'pdf' ? 'PDFs' : 'Video and audio files'} in a cloud sandbox can't be shown yet.`,
-          };
-        if (info!.size > MAX_TEXT_BYTES)
+        }
+
+        if ((info?.size ?? 0) > MAX_TEXT_BYTES)
           return {
             ...where,
             type: 'unsupported',
@@ -509,6 +636,8 @@ export function fileHandlers(
             type: 'unsupported',
             reason: "This file isn't text.",
           };
+        if (ext === '.html' || ext === '.htm')
+          return {...where, type: 'html', url: ctx.previewStage.page(text)};
 
         return {...where, type: 'text', text};
       }
@@ -644,10 +773,21 @@ export function fileHandlers(
     async listDir(path, options?: ListDirOptions): Promise<DirEntry[]> {
       const projectId = store.activeProjectId;
       if (!projectId || !store.project(projectId)) return [];
-      if (store.placement(store.activeThreadId) === 'cloud')
-        throw new Error(
-          "Browsing files in a cloud thread isn't supported yet.",
-        );
+      const cloud = cloudBox();
+
+      if (cloud) {
+        if (!path) return cloud.mounts.map(m => ({name: m.name, dir: true}));
+        const abs = cloudFolder(cloud, path);
+        const entries = await cloud.readDir(abs);
+
+        return entries
+          .filter(e => e.name !== '.git' && e.name !== '.DS_Store')
+          .map(e => ({name: e.name, dir: e.dir}))
+          .sort((a, b) =>
+            a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1,
+          );
+      }
+
       const mounts = store.mounts(projectId, store.activeThreadId);
       if (!path) return mounts.map(m => ({name: m.name, dir: true}));
 
@@ -695,6 +835,21 @@ export function fileHandlers(
 
     async searchCode(path, query, options): Promise<CodeMatch[]> {
       const out: CodeMatch[] = [];
+      const cloud = cloudBox();
+
+      if (cloud) {
+        const dirs = path
+          ? [{name: path, abs: cloudFolder(cloud, path)}]
+          : cloud.mounts.map(m => ({name: m.name, abs: m.path}));
+
+        for (const {name, abs} of dirs) {
+          if (out.length >= MAX_MATCHES) break;
+          for (const m of await searchCloudCode(cloud, abs, query))
+            out.push({...m, path: `${name}/${m.path}`});
+        }
+
+        return out.slice(0, MAX_MATCHES);
+      }
 
       for (const {name, abs} of searchDirs(path)) {
         if (!abs || out.length >= MAX_MATCHES) continue;
@@ -724,6 +879,25 @@ export function fileHandlers(
 
     async searchFiles(path, query): Promise<string[]> {
       const scored: {path: string; s: number}[] = [];
+      const cloud = cloudBox();
+
+      if (cloud) {
+        const dirs = path
+          ? [{name: path, abs: cloudFolder(cloud, path)}]
+          : cloud.mounts.map(m => ({name: m.name, abs: m.path}));
+
+        for (const {name, abs} of dirs) {
+          for (const f of await listCloudFiles(cloud, abs)) {
+            const s = pathScore(query, f);
+            if (s >= 0) scored.push({path: `${name}/${f}`, s});
+          }
+        }
+
+        return scored
+          .sort((a, b) => b.s - a.s)
+          .slice(0, MAX_FILE_MATCHES)
+          .map(x => x.path);
+      }
 
       for (const {name, abs} of searchDirs(path)) {
         if (!abs) continue;

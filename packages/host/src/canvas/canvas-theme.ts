@@ -519,16 +519,20 @@ export async function resolveTheme({
   choice,
   choices,
   projectDir,
+  projectKey,
 }: {
   choice?: ThemeChoice;
   choices?: ThemeChoices;
   projectDir?: string;
+  /** Stable key for saving/recalling the project's chosen theme when `projectDir` is absent (e.g. cloud-only repo). */
+  projectKey?: string;
 }): Promise<ResolvedTheme> {
-  if (choice !== undefined && projectDir && choices)
-    await choices.set(projectDir, choice).catch(() => {});
+  const keyForChoice = projectDir ?? projectKey;
+  if (choice !== undefined && keyForChoice && choices)
+    await choices.set(keyForChoice, choice).catch(() => {});
   const named =
     choice ??
-    (projectDir && choices ? await choices.get(projectDir) : undefined);
+    (keyForChoice && choices ? await choices.get(keyForChoice) : undefined);
 
   if (typeof named === 'object')
     return {

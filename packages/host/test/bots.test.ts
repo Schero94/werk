@@ -43,10 +43,10 @@ const input: BotInput = {
   ],
 };
 
-function makeBots(now: {t: number}) {
+async function makeBots(now: {t: number}) {
   const sent: {threadId: string; message: OutgoingMessage}[] = [];
   let places = 0;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => {
       places++;
@@ -56,8 +56,12 @@ function makeBots(now: {t: number}) {
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => false,
-    send: (threadId, message) => sent.push({threadId, message}),
-    post: (threadId, message) => sent.push({threadId, message}),
+    send: (threadId, message) => {
+      sent.push({threadId, message});
+    },
+    post: (threadId, message) => {
+      sent.push({threadId, message});
+    },
     events: () => [],
     thread: () => undefined,
     changed: () => {},
@@ -67,9 +71,9 @@ function makeBots(now: {t: number}) {
   return {bots, sent};
 }
 
-test('a saved bot gets a place, and its routine runs into its conversation once due', () => {
+test('a saved bot gets a place, and its routine runs into its conversation once due', async () => {
   const now = {t: NINE};
-  const {bots, sent} = makeBots(now);
+  const {bots, sent} = await makeBots(now);
   const bot = bots.save(null, input);
 
   assert.equal(bot.threadId, 't1');
@@ -90,18 +94,22 @@ test('a saved bot gets a place, and its routine runs into its conversation once 
   assert.equal(sent.length, 1, 'claimed: not sent twice');
 });
 
-test('a busy bot keeps its due routine for a later tick; a switched-off routine never runs', () => {
+test('a busy bot keeps its due routine for a later tick; a switched-off routine never runs', async () => {
   const now = {t: NINE};
   const sent: string[] = [];
   let busy = true;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p1', threadId: 't1'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => busy,
-    send: threadId => sent.push(threadId),
-    post: threadId => sent.push(threadId),
+    send: threadId => {
+      sent.push(threadId);
+    },
+    post: threadId => {
+      sent.push(threadId);
+    },
     events: () => [],
     thread: () => undefined,
     changed: () => {},
@@ -127,7 +135,7 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   now.t += 5 * 60_000;
   bots.tick();
   assert.equal(sent.length, 1, 'runs once free, and only the one switched on');
-  assert.equal(bots.view().bots[0]!.routines[1]!.nextRunAt, null);
+  assert.equal((await bots.view()).bots[0]!.routines[1]!.nextRunAt, null);
   assert.equal(bot.routines[1]!.enabled, false);
 });
 
@@ -239,8 +247,8 @@ test('a read-only automation becomes a bot that only reads its apps', () => {
   assert.equal(bot.routines[0]!.prompt, 'Triage new Sentry issues.');
 });
 
-test('standing answers from its cards go to the bot, newest first, without duplicates', () => {
-  const {bots} = makeBots({t: NINE});
+test('standing answers from its cards go to the bot, newest first, without duplicates', async () => {
+  const {bots} = await makeBots({t: NINE});
   const bot = bots.save(null, input);
   const send = {kind: 'mcp', server: 'gmail', tool: 'send'} as const;
   const draft = {kind: 'mcp', server: 'gmail', tool: 'draft'} as const;
@@ -352,7 +360,7 @@ test("a bot's activity lists what it did with the app behind catalog calls, and 
 test("a working bot says what it's doing until its turn ends, and a newer turn replaces an older status", async () => {
   let changes = 0;
   const pending: ((text: string | null) => void)[] = [];
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't'}),
     syncPlace: () => {},
@@ -388,28 +396,31 @@ test("a working bot says what it's doing until its turn ends, and a newer turn r
   assert.equal(pending.length, 0);
 
   bots.onThreadEvent(bot.threadId, started);
-  assert.equal(bots.view().status, undefined);
+  assert.equal((await bots.view()).status, undefined);
   pending[0]!("Checking Friday's work");
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(bots.view().status, {[bot.id]: "Checking Friday's work"});
+  assert.deepEqual((await bots.view()).status, {
+    [bot.id]: "Checking Friday's work",
+  });
+
   assert.ok(changes > 0);
 
   bots.onThreadEvent(bot.threadId, finished);
-  assert.equal(bots.view().status, undefined);
+  assert.equal((await bots.view()).status, undefined);
 
   // Words written after the turn ended are dropped.
   bots.onThreadEvent(bot.threadId, started);
   bots.onThreadEvent(bot.threadId, finished);
   pending[1]!('Too late');
   await new Promise(r => setImmediate(r));
-  assert.equal(bots.view().status, undefined);
+  assert.equal((await bots.view()).status, undefined);
 });
 
-test("a bot's row shows its last answer's first line, else the last message it got, and follows new turns", () => {
+test("a bot's row shows its last answer's first line, else the last message it got, and follows new turns", async () => {
   const e = (x: object) => ({sessionId: 's', seq: 0, ...x}) as CoreEvent;
   const events: CoreEvent[] = [];
   let reads = 0;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't'}),
     syncPlace: () => {},
@@ -423,12 +434,16 @@ test("a bot's row shows its last answer's first line, else the last message it g
   });
 
   const bot = bots.save(null, input);
-  assert.equal(bots.view().last, undefined, 'an empty conversation has none');
+  assert.equal(
+    (await bots.view()).last,
+    undefined,
+    'an empty conversation has none',
+  );
 
   const started = e({type: 'turn.started', text: '[From Scout] flights?'});
   events.push(started);
   bots.onThreadEvent(bot.threadId, started);
-  assert.deepEqual(bots.view().last, {[bot.id]: 'flights?'});
+  assert.deepEqual((await bots.view()).last, {[bot.id]: 'flights?'});
 
   const finished = e({
     type: 'turn.finished',
@@ -442,16 +457,16 @@ test("a bot's row shows its last answer's first line, else the last message it g
   );
 
   bots.onThreadEvent(bot.threadId, finished);
-  assert.deepEqual(bots.view().last, {[bot.id]: 'Qatar on Monday'});
+  assert.deepEqual((await bots.view()).last, {[bot.id]: 'Qatar on Monday'});
 
   const before = reads;
-  bots.view();
+  await bots.view();
   assert.equal(reads, before, 'kept until the next turn');
 });
 
-test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', () => {
+test('a new bot records the model its conversation started on; an edit without one keeps it, a pick replaces it', async () => {
   const synced: StoredBot[] = [];
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 't', model: 'quick'}),
     syncPlace: bot => synced.push(bot),
@@ -471,17 +486,19 @@ test('a new bot records the model its conversation started on; an edit without o
   assert.equal(synced.at(-1)?.model, 'big', 'the conversation follows');
 });
 
-test('a thread a bot started, or sent work to, posts its answer into the bot conversation when its turn ends; other turns post nothing', () => {
+test('a thread a bot started, or sent work to, posts its answer into the bot conversation when its turn ends; other turns post nothing', async () => {
   const posted: {threadId: string; message: OutgoingMessage}[] = [];
   let botId = '';
-  const bots: Bots = new Bots({
+  const bots: Bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => ({projectId: 'p', threadId: 'bot-thread'}),
     syncPlace: () => {},
     removePlace: () => {},
     busy: () => true,
     send: () => assert.fail('a busy bot gets it queued, not sent'),
-    post: (threadId, message) => posted.push({threadId, message}),
+    post: (threadId, message) => {
+      posted.push({threadId, message});
+    },
     events: (id): CoreEvent[] =>
       [
         {
@@ -503,10 +520,10 @@ test('a thread a bot started, or sent work to, posts its answer into the bot con
   });
 
   botId = bots.save(null, input).id;
-  bots.onTurnFinished('other');
+  await bots.onTurnFinished('other');
   assert.equal(posted.length, 0);
 
-  bots.onTurnFinished('task');
+  await bots.onTurnFinished('task');
   assert.equal(posted.length, 1);
   assert.equal(posted[0]!.threadId, 'bot-thread');
   assert.equal(
@@ -515,15 +532,15 @@ test('a thread a bot started, or sent work to, posts its answer into the bot con
   );
 
   // A thread of the user's the bot sent a message to answers it the same way, though the bot didn't start it.
-  bots.onTurnFinished('existing');
+  await bots.onTurnFinished('existing');
   assert.equal(posted.length, 2);
   assert.match(posted[1]!.message.text, /^\[Message from Release notes\]/);
 });
 
-test("the view lists each bot's open requests with their state, and its status line while the other bot works", () => {
+test("the view lists each bot's open requests with their state, and its status line while the other bot works", async () => {
   const threads = new Map<string, CoreEvent[]>();
   let places = 0;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => {
       places++;
@@ -543,7 +560,7 @@ test("the view lists each bot's open requests with their state, and its status l
 
   const mira = bots.save(null, input);
   const scout = bots.save(null, {...input, name: 'Scout', routines: []});
-  assert.equal(bots.view().requests, undefined, 'none asked yet');
+  assert.equal((await bots.view()).requests, undefined, 'none asked yet');
 
   threads.set(scout.threadId, [
     {
@@ -565,7 +582,7 @@ test("the view lists each bot's open requests with their state, and its status l
     },
   ] as unknown as CoreEvent[]);
 
-  assert.deepEqual(bots.view().requests, {
+  assert.deepEqual((await bots.view()).requests, {
     [mira.id]: [
       {
         id: `${scout.id}:4`,
@@ -584,15 +601,15 @@ test("the view lists each bot's open requests with their state, and its status l
     status: 'completed',
   } as unknown as CoreEvent);
 
-  assert.equal(bots.view().requests, undefined, 'answered: gone');
+  assert.equal((await bots.view()).requests, undefined, 'answered: gone');
 });
 
-test('the view reads each bot once on cold start and reuses cached requests while eventsVersion matches', () => {
+test('the view reads each bot once on cold start and reuses cached requests while eventsVersion matches', async () => {
   const threads = new Map<string, CoreEvent[]>();
   const versions = new Map<string, number>();
   const reads = new Map<string, number>();
   let places = 0;
-  const bots = new Bots({
+  const bots = await Bots.open({
     documents: new MemoryDocuments(),
     makePlace: () => {
       places++;
@@ -635,7 +652,7 @@ test('the view reads each bot once on cold start and reuses cached requests whil
   ] as unknown as CoreEvent[]);
 
   // Cold view: each bot's thread is read at most once (not N-1 times).
-  const first = bots.view();
+  const first = await bots.view();
   assert.equal(first.requests?.[mira.id]?.length, 1);
   assert.equal(reads.get(mira.threadId), 1);
   assert.equal(reads.get(scout.threadId), 1);
@@ -643,7 +660,7 @@ test('the view reads each bot once on cold start and reuses cached requests whil
 
   // Warm view with unchanged versions: zero thread reads.
   reads.clear();
-  const second = bots.view();
+  const second = await bots.view();
   assert.deepEqual(second.requests, first.requests);
   assert.equal(reads.size, 0);
 
@@ -654,7 +671,7 @@ test('the view reads each bot once on cold start and reuses cached requests whil
   } as unknown as CoreEvent);
 
   versions.set(scout.threadId, 1);
-  const third = bots.view();
+  const third = await bots.view();
   assert.equal(third.requests, undefined);
   assert.equal(reads.get(scout.threadId), 1);
   assert.equal(reads.get(mira.threadId), undefined);

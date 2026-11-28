@@ -14,3 +14,11 @@ apps/server/.data/
 .DS_Store
 # Local memory benchmark output (pnpm bench:memory)
 apps/desktop/bench/results/
+# Terraform local state, cache, and variable files
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.lock.hcl
+

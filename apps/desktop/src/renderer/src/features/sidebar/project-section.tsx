@@ -29,6 +29,7 @@ import {type Place, returnToPlace} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
 import {
+  homePlacement,
   isPlainProject,
   placesSignature,
   sidebarThreads,
@@ -91,7 +92,7 @@ export function ProjectSection({
     project.id,
     status => !folded || isPlainProject(status, project),
     placesSignature(project, own),
-    'local',
+    homePlacement(workspace),
   );
 
   const plain = isPlainProject(local[0], project);
@@ -206,7 +207,7 @@ export function ProjectSection({
           project={project}
           workspace={workspace}
           open={open}
-          local={local}
+          home={local}
           onOpenThread={onOpenThread}
           onOpenConflicts={onOpenConflicts}
           onOpenCloudSettings={onOpenCloudSettings}

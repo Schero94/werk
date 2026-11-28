@@ -1,5 +1,7 @@
 import type {
   AgentStaging,
+  BranchLog,
+  BranchPr,
   FileDiff,
   GitState,
   SharedFile,
@@ -19,8 +21,12 @@ import {asError, DIFF_CONCURRENCY, type ThreadGit} from './thread-git';
 export class CloudThreadGit implements ThreadGit {
   private readonly git: CloudGit;
 
-  constructor(box: CloudSandbox, lock?: CloudLock) {
-    this.git = new CloudGit(box, lock);
+  constructor(
+    box: CloudSandbox,
+    lock?: CloudLock,
+    gitToken?: () => string | undefined,
+  ) {
+    this.git = new CloudGit(box, lock, gitToken);
   }
 
   state(paths: string[]): Promise<GitState> {
@@ -47,16 +53,16 @@ export class CloudThreadGit implements ThreadGit {
     throw new Error("Pulling isn't available for cloud threads yet.");
   }
 
-  async discard(): Promise<string[]> {
-    throw new Error("Discarding changes isn't available in the cloud yet.");
+  discard(paths: string[]): Promise<string[]> {
+    return this.git.discard(paths);
   }
 
-  async branchLog(): Promise<null> {
-    return null;
+  branchLog(): Promise<BranchLog | null> {
+    return this.git.branchLog();
   }
 
-  async branchPr(): Promise<null> {
-    return null;
+  branchPr(): Promise<BranchPr | null> {
+    return this.git.branchPr();
   }
 
   async staged(): Promise<StagedChange[]> {

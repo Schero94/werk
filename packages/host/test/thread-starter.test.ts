@@ -16,7 +16,7 @@ import {threadStarterHost} from '../src/threads/thread-starter.ts';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
 
-function setup(
+async function setup(
   opts: {
     failStart?: boolean;
     asBot?: boolean;
@@ -29,7 +29,7 @@ function setup(
   } = {},
 ) {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-starter-'));
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
   // App's folder is a git checkout on main, with one commit.
   const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'a-')));
   git(repo, 'init', '-q', '-b', 'main');
@@ -151,7 +151,7 @@ function setup(
     },
     threads: {
       status: () => 'idle',
-      peekEvents: (id: string) => events.get(id) ?? [],
+      peekEvents: async (id: string) => events.get(id) ?? [],
       discard: () => {},
     },
   } as unknown as AppContext;
@@ -171,7 +171,7 @@ function setup(
 }
 
 test('a new thread runs where this one does by default, and can go to any project; checkouts go by their default branch', async () => {
-  const {host, app, docs} = setup();
+  const {host, app, docs} = await setup();
   const plan = await host.plan({
     title: 'Write notes',
     prompt: 'Draft the notes.',
@@ -194,7 +194,7 @@ test('a new thread runs where this one does by default, and can go to any projec
 });
 
 test('starting a thread makes it with the planned id, links it to its parent and sends the prompt', async () => {
-  const {host, store, parent, started} = setup();
+  const {host, store, parent, started} = await setup();
   const plan = await host.plan({
     title: 'Write notes',
     prompt: 'Draft the notes.',
@@ -219,7 +219,7 @@ test('starting a thread makes it with the planned id, links it to its parent and
 });
 
 test('a place that is not offered is refused', async () => {
-  const {host} = setup();
+  const {host} = await setup();
   const plan = await host.plan({title: 't', prompt: 'p'});
   await assert.rejects(
     async () => host.start({domain: 'thread', ...plan, worktreeId: 'gone'}),
@@ -228,7 +228,7 @@ test('a place that is not offered is refused', async () => {
 });
 
 test('with a branch, the thread starts in a new worktree cut from the branch this thread is on', async () => {
-  const {host, store, app, repo, started} = setup();
+  const {host, store, app, repo, started} = await setup();
   git(repo, 'switch', '-q', '-c', 'spike');
 
   const plan = await host.plan({
@@ -253,7 +253,7 @@ test('with a branch, the thread starts in a new worktree cut from the branch thi
 });
 
 test('with a branch, from picks the base; a taken or unknown branch is refused when planned', async () => {
-  const {host, repo} = setup();
+  const {host, repo} = await setup();
   git(repo, 'branch', 'taken');
 
   const plan = await host.plan({
@@ -277,7 +277,7 @@ test('with a branch, from picks the base; a taken or unknown branch is refused w
 });
 
 test('a new worktree goes again when its thread cannot start', async () => {
-  const {host, store, app, repo} = setup({failStart: true});
+  const {host, store, app, repo} = await setup({failStart: true});
   const plan = await host.plan({title: 't', prompt: 'p', branch: 'fix/c'});
   await assert.rejects(
     async () => host.start({domain: 'thread', ...plan}),
@@ -290,8 +290,8 @@ test('a new worktree goes again when its thread cannot start', async () => {
 });
 
 test('check reports only the threads this one started, with what they last wrote', async () => {
-  const {host, store, app, events} = setup();
-  assert.equal(host.check(), "This thread hasn't started any threads.");
+  const {host, store, app, events} = await setup();
+  assert.equal(await host.check(), "This thread hasn't started any threads.");
 
   const plan = await host.plan({title: 'Write notes', prompt: 'Draft.'});
   await host.start({domain: 'thread', ...plan});
@@ -302,21 +302,24 @@ test('check reports only the threads this one started, with what they last wrote
   ] as unknown as CoreEvent[]);
 
   assert.equal(
-    host.check(),
+    await host.check(),
     `- Write notes (id ${plan.threadId}): finished. Last wrote: Notes are in NOTES.md.`,
   );
 
   assert.match(
-    host.check(plan.threadId),
+    await host.check(plan.threadId),
     /What it last wrote:\nNotes are in NOTES\.md\./,
   );
 
   const other = store.createThread(app.id, 'Unrelated');
-  assert.throws(() => host.check(other.id), /didn't start a thread/);
+  await assert.rejects(
+    async () => host.check(other.id),
+    /didn't start a thread/,
+  );
 });
 
 test('a regular thread can list and message other user threads (without reporting back), and cannot message bots or private bot threads', async () => {
-  const {host, store, app, parent, queued, scout} = setup();
+  const {host, store, app, parent, queued, scout} = await setup();
   const notes = store.createThread(app.id, 'Release notes', 'model-1');
   const secret = store.createThread(
     app.id,
@@ -369,7 +372,7 @@ test('a regular thread can list and message other user threads (without reportin
 });
 
 test("a message to a busy thread tells the sender it waits in that thread's queue", async () => {
-  const {host, store, app} = setup({busy: true});
+  const {host, store, app} = await setup({busy: true});
   const notes = store.createThread(app.id, 'Release notes', 'model-1');
 
   const text = await host.message!(notes.id, 'Add the June fixes.');
@@ -378,7 +381,7 @@ test("a message to a busy thread tells the sender it waits in that thread's queu
 });
 
 test("no thread starts in a bot's place: a bot names one of the user's projects", async () => {
-  const {host, app} = setup({asBot: true});
+  const {host, app} = await setup({asBot: true});
   await assert.rejects(
     async () => host.plan({title: 't', prompt: 'p'}),
     /Name the project to start it in\. Projects: App, Docs\./,
@@ -398,7 +401,7 @@ test("no thread starts in a bot's place: a bot names one of the user's projects"
 });
 
 test("a bot lists the user's threads and sends one work, whose answer comes back to it; never a bot's conversation", async () => {
-  const {host, store, app, queued, scout} = setup({asBot: true});
+  const {host, store, app, queued, scout} = await setup({asBot: true});
   const notes = store.createThread(app.id, 'Release notes', 'model-1');
 
   const listed = host.list!();
@@ -429,7 +432,7 @@ test("a bot lists the user's threads and sends one work, whose answer comes back
 });
 
 test("a bot's own thread is kept to it; one the user asked for is theirs", async () => {
-  const {host, store, app} = setup({asBot: true});
+  const {host, store, app} = await setup({asBot: true});
   const own = await host.plan({title: 'Scratch', prompt: 'p', project: 'app'});
   await host.start({domain: 'thread', ...own, private: true});
   assert.equal(store.thread(own.threadId)!.privateTo, 'bot-mira');
@@ -457,14 +460,14 @@ test("a bot's own thread is kept to it; one the user asked for is theirs", async
 });
 
 test('only a bot keeps a thread to itself', async () => {
-  const {host, store} = setup();
+  const {host, store} = await setup();
   const plan = await host.plan({title: 't', prompt: 'p'});
   await host.start({domain: 'thread', ...plan, private: true});
   assert.equal(store.thread(plan.threadId)!.privateTo, undefined);
 });
 
 test("a bot's thread that appears in a project inherits the project's permissions, not the bot's", async () => {
-  const {host, store} = setup({
+  const {host, store} = await setup({
     asBot: true,
     appPolicy: 'yolo',
     appNetwork: 'full',
@@ -496,7 +499,7 @@ test("a bot's thread that appears in a project inherits the project's permission
 });
 
 test('a non-bot thread still passes its own permissions to threads it starts', async () => {
-  const {host, store} = setup({
+  const {host, store} = await setup({
     appPolicy: 'yolo',
     appNetwork: 'full',
     parentPolicy: 'ask',

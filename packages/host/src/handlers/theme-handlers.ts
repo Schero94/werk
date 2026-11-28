@@ -146,7 +146,10 @@ const STARTER_THEMES: Record<string, string> = {
   catppuccin: CATPPUCCIN_MOCHA_CSS,
 };
 
-export const themesDir = () => join(loopHome(), 'themes');
+export const themesDir = (
+  env?: Pick<AppContext['env'], 'cloudOnly' | 'dataDir'>,
+) =>
+  env?.cloudOnly ? join(env.dataDir, 'themes') : join(loopHome(), 'themes');
 
 const readable = (id: string) => {
   const words = id.replace(/[-_]+/g, ' ').trim();
@@ -236,13 +239,13 @@ export function themeHandlers(
 
   return {
     async themes() {
-      const dir = themesDir();
+      const dir = themesDir(ctx.env);
       watchThemes(dir);
 
       return readThemes(dir);
     },
     async openThemes() {
-      const dir = themesDir();
+      const dir = themesDir(ctx.env);
 
       if (!existsSync(dir)) {
         for (const [name, css] of Object.entries(STARTER_THEMES)) {

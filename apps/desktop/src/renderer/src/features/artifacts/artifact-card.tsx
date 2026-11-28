@@ -9,6 +9,8 @@ import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useRef, useState} from 'react';
 
+import {previewSrc} from '@/lib/host';
+
 import {CodeGuideCard} from './code-guide-card';
 import {useArtifacts} from './context';
 import {
@@ -59,10 +61,12 @@ function InlinePage({
         key={mode}
         ref={frame}
         title={v.title}
-        src={pageFrameUrl(previewUrl(threadId, v.callId, page.file), {
-          mode,
-          inline: true,
-        })}
+        src={previewSrc(
+          pageFrameUrl(previewUrl(threadId, v.callId, page.file), {
+            mode,
+            inline: true,
+          }),
+        )}
         // No allow-same-origin: the page gets an opaque origin, so it can't touch the app or other artifacts.
         sandbox="allow-scripts allow-forms"
         loading="lazy"
@@ -130,14 +134,13 @@ export function ArtifactCard({callId}: {callId: string}) {
         <span className="flex-1" />
         <span className="flex shrink-0 gap-1">
           {v.pages.map(page => (
-            <img
+            <Thumb
               key={page.file}
-              src={previewThumbUrl(threadId, v.callId, page)}
-              alt=""
-              className="h-5 rounded-[3px] border border-hairline-soft bg-surface-soft"
-              style={{
-                aspectRatio: `${page.width ?? DESKTOP_WIDTH} / ${DESKTOP_HEIGHT}`,
-              }}
+              src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
+              pageSrc={previewSrc(previewUrl(threadId, v.callId, page.file))}
+              label={page.label}
+              width={page.width}
+              className="h-5 rounded-[3px]"
             />
           ))}
         </span>
@@ -182,7 +185,8 @@ export function ArtifactCard({callId}: {callId: string}) {
               className="block cursor-zoom-in rounded-[8px] transition-shadow hover:shadow-(--shadow-md)"
             >
               <Thumb
-                src={previewThumbUrl(threadId, v.callId, page)}
+                src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
+                pageSrc={previewSrc(previewUrl(threadId, v.callId, page.file))}
                 label={page.label}
                 width={page.width}
               />

@@ -38,7 +38,7 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-place-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: boxes,
@@ -46,6 +46,8 @@ test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, movin
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers: h, context: ctx} = host;
   await h.createProject({name: 'App', sources: [{kind: 'folder', path: work}]});

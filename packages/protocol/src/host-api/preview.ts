@@ -7,6 +7,33 @@ export const SHOW_PREVIEW = 'show_preview';
  */
 export const PREVIEW_SCHEME = 'rokura-preview';
 
+/** Path prefix the HTTP server mounts `previewHandler` at for browsers that don't have `PREVIEW_SCHEME`. */
+export const PREVIEW_HTTP_PATH = '/_preview/';
+
+/**
+ * Rewrites a `rokura-preview://<host>/<path>` URL to the HTTP server's `/_preview/<host>/<path>` path when the app
+ * runs in a normal browser. Leaves other URLs (like `data:`) alone.
+ */
+export const previewHttpUrl = (url: string, base = ''): string => {
+  const prefix = `${PREVIEW_SCHEME}://`;
+  if (!url.startsWith(prefix)) return url;
+
+  return `${base}${PREVIEW_HTTP_PATH}${url.slice(prefix.length)}`;
+};
+
+/**
+ * A page shown in a browser runs in a sandbox with an opaque origin, so the files it loads go without cookies. The
+ * server hands each page a ticket for its own preview host instead, as the path segment after `/_preview/`:
+ * `/_preview/~<ticket>/<host>/<path>`. Splits it from the rest of the path; undefined when there is none.
+ */
+export function splitPreviewTicket(
+  rest: string,
+): {ticket: string; rest: string} | undefined {
+  const match = /^~([A-Za-z0-9_-]{16,64})\/(.*)$/s.exec(rest);
+
+  return match ? {ticket: match[1]!, rest: match[2]!} : undefined;
+}
+
 /** Most versions one preview shows side by side. */
 export const MAX_PREVIEW_PAGES = 6;
 

@@ -25,8 +25,7 @@ const EXTENSIONS: Record<string, string> = {
 
 /**
  * Right-clicking `children` (an image the user is viewing) opens a menu to copy the image to the clipboard or save it
- * as a file, and while it's shown Cmd+C and Cmd+S (Ctrl elsewhere) do the same. Save is there only when the host is on
- * the user's own machine, since it opens a native dialog.
+ * as a file, and while it's shown Cmd+C and Cmd+S (Ctrl elsewhere) do the same.
  */
 export function ImageMenu({
   name,
@@ -48,13 +47,11 @@ export function ImageMenu({
           Copy image
           <Shortcut keys="C" />
         </ContextMenuItem>
-        {save && (
-          <ContextMenuItem onClick={() => void save()}>
-            <DownloadIcon />
-            Save image as…
-            <Shortcut keys="S" />
-          </ContextMenuItem>
-        )}
+        <ContextMenuItem onClick={() => void save()}>
+          <DownloadIcon />
+          Save image as…
+          <Shortcut keys="S" />
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -85,22 +82,27 @@ function useImageActions(name: string, src: string) {
   };
 
   const save = async () => {
-    if (!api) return;
-
     try {
       const blob = await imageBlob(src);
-      const path = await api.saveImage(
-        fileName(name, blob.type),
-        new Uint8Array(await blob.arrayBuffer()),
-      );
+      const suggested = fileName(name, blob.type);
 
-      if (path) notify('Saved image');
+      if (api) {
+        const path = await api.saveImage(
+          suggested,
+          new Uint8Array(await blob.arrayBuffer()),
+        );
+
+        if (path) notify('Saved image');
+      } else {
+        downloadBlob(blob, suggested);
+        notify('Saved image');
+      }
     } catch (err) {
       notify(`Couldn't save the image: ${ipcErrorMessage(err)}`, 'error');
     }
   };
 
-  const keys = useLatest({copy, save, canSave: Boolean(api)});
+  const keys = useLatest({copy, save});
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
@@ -112,7 +114,7 @@ function useImageActions(name: string, src: string) {
         e.preventDefault();
         e.stopPropagation();
         void keys.current.copy();
-      } else if (e.code === 'KeyS' && keys.current.canSave) {
+      } else if (e.code === 'KeyS') {
         e.preventDefault();
         e.stopPropagation();
         void keys.current.save();
@@ -125,7 +127,7 @@ function useImageActions(name: string, src: string) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [keys]);
 
-  return {copy, save: api ? save : undefined};
+  return {copy, save};
 }
 
 /** The image's bytes, from a data URL or the host's preview scheme (both allowed by the page's connect-src). */
@@ -163,6 +165,15 @@ function dataUrl(blob: Blob): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
     reader.readAsDataURL(blob);
   });
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** The name to suggest when saving: the attachment's, with the extension of what the bytes really are. */

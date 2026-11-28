@@ -76,7 +76,7 @@ export interface BotNoticeDeps extends RunSource {
   /** Whether the user is looking at the conversation: it's open, nothing covers it, and the window is focused. */
   watching(threadId: string): boolean;
   /** Requests the bot handed others, still open, so a turn that ends on one isn't the routine's end. */
-  waitingOnOthers(bot: StoredBot): boolean;
+  waitingOnOthers(bot: StoredBot): boolean | Promise<boolean>;
   notify?: DesktopShell['notify'];
 }
 
@@ -106,7 +106,7 @@ export class BotNotices {
   }
 
   /** A turn ended: when it ended a routine's run and the user wasn't looking, say how it went. */
-  onTurnFinished(threadId: string): void {
+  async onTurnFinished(threadId: string): Promise<void> {
     if (!this.deps.notify) return;
     const bot = this.botOf(threadId);
     if (!bot || this.deps.watching(threadId)) return;
@@ -119,7 +119,7 @@ export class BotNotices {
     if (started?.type !== 'turn.started') return;
     if (!startedByRoutine(threadId, started.intent, this.deps)) return;
     // It handed work to another bot and will carry on with the answer: the run isn't over yet.
-    if (this.deps.waitingOnOthers(bot)) return;
+    if (await this.deps.waitingOnOthers(bot)) return;
     const skipped = skippedIn(turn);
     const answer = answerSummary(runDigest(events).answer, 160);
 

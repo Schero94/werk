@@ -43,7 +43,8 @@ export function placeMachine(
     };
   }
 
-  if (!p.cloud) throw new Error("This project's Cloud isn't set up yet.");
+  if (!p.cloud && !ctx.env.cloudOnly)
+    throw new Error("This project's Cloud isn't set up yet.");
   const c = ctx.cloud.git(p.id);
 
   return {

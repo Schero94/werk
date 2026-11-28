@@ -48,7 +48,7 @@ import {StartedThreadsCard} from '@/features/threads/started-card';
 import {ViewCard} from '@/features/views/view-card';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
-import {host, local} from '@/lib/host';
+import {host, local, previewSrc} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -2449,7 +2449,9 @@ function useAttachmentPreview(threadId: string, attachment: Attachment) {
   const key = `${threadId}/${attachment.id}`;
   const kind = fileView(attachment.id)?.kind;
   // An SVG is its own thumbnail, served with scripts blocked (and an <img> runs none anyway).
-  const svg = kind === 'svg' ? attachmentUrl(threadId, attachment.id) : null;
+  const svg =
+    kind === 'svg' ? previewSrc(attachmentUrl(threadId, attachment.id)) : null;
+
   const isImage = attachment.mediaType.startsWith('image/') && !svg;
   const [preview, setPreview] = useState<string | null | undefined>(
     () => svg ?? previewCache.get(key),
@@ -2562,7 +2564,7 @@ function SentAttachment({
 
   const view: AttachmentView | undefined =
     kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio'
-      ? {kind, src: attachmentUrl(threadId, attachment.id)}
+      ? {kind, src: previewSrc(attachmentUrl(threadId, attachment.id))}
       : kind === 'text'
         ? {kind, load: loadText}
         : undefined;

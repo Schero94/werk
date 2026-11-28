@@ -2,12 +2,14 @@ import {z} from 'zod';
 
 import {
   ApprovalPolicy,
+  CloudMachineSize,
   FeatureFlagId,
   MAX_ATTACHMENTS,
   MessageIntent,
   MessageWhileRunning,
   NetworkAccess,
   SubagentAccess,
+  ThreadPlacementDefault,
 } from '../index.ts';
 import {MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS} from './types.ts';
 
@@ -78,6 +80,10 @@ export const SettingsUpdate = z.strictObject({
   daytonaApiKey: text(4096).nullable().optional(),
   daytonaApiUrl: text(2048).nullable().optional(),
   gitToken: text(4096).nullable().optional(),
+  /** Account-wide default for where new threads run when signed in. */
+  defaultPlacement: ThreadPlacementDefault.optional(),
+  /** Account-wide default cloud sandbox machine size. */
+  machineSize: CloudMachineSize.optional(),
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 
@@ -170,6 +176,10 @@ export const ProjectInput = z.strictObject({
     })
     .nullable()
     .optional(),
+  /** Per-project override for where new threads run; null follows the account default. */
+  defaultPlacement: ThreadPlacementDefault.nullable().optional(),
+  /** Per-project override for cloud machine size; null follows the account default. */
+  machineSize: CloudMachineSize.nullable().optional(),
 });
 export type ProjectInput = z.infer<typeof ProjectInput>;
 

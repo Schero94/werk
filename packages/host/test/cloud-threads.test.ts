@@ -33,7 +33,7 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {origin, work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: boxes,
@@ -41,6 +41,8 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
   await handlers.createProject({
@@ -120,10 +122,12 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
 test('without a cloud sandbox set up, new threads stay on this computer', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {work} = checkout(dir);
-  const host = createHost({
+  const host = await createHost({
     env: {...testEnv(join(dir, 'data')), featureFlags: {cloud: true}},
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   await host.handlers.createProject({
     name: 'App',
@@ -134,22 +138,84 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
   assert.deepEqual(host.context.workspace().placements, ['local']);
   assert.throws(
     () => host.handlers.newThread(projectId, null, 'cloud'),
-    /Set one up in Settings/,
+    /need a Daytona API key\. Add one in Settings/,
   );
 
   host.dispose();
 });
 
+test('without a GitHub token, nothing touches a cloud machine: no placement, thread, setup, sandbox or project', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
+  const {work} = checkout(dir);
+  const boxes = localBoxes(join(dir, 'boxes'));
+  const host = await createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: boxes,
+      featureFlags: {cloud: true},
+    },
+    loadCatalog: false,
+  });
+
+  const {handlers, context: ctx} = host;
+  await handlers.createProject({
+    name: 'App',
+    sources: [{kind: 'folder', path: work}],
+  });
+
+  const projectId = ctx.store.activeProjectId!;
+  const noToken = /need a GitHub token.*Settings → Cloud/;
+
+  assert.deepEqual(ctx.workspace().placements, ['local']);
+  assert.match(ctx.cloud.setupProblem()!, noToken);
+  assert.throws(() => handlers.newThread(projectId, null, 'cloud'), noToken);
+  assert.throws(() => handlers.setupCloud(projectId, []), noToken);
+  assert.throws(() => ctx.cloud.machine(projectId), noToken);
+  assert.throws(() => ctx.cloud.sandbox(projectId, 't-1'), noToken);
+  assert.equal(boxes.boxes.size, 0);
+
+  // The token alone makes it available; taking it away again closes it.
+  ctx.settings.update({gitToken: 'ghp_test'});
+  assert.deepEqual(ctx.workspace().placements, ['local', 'cloud']);
+  ctx.settings.update({gitToken: null});
+  assert.deepEqual(ctx.workspace().placements, ['local']);
+  host.dispose();
+
+  // A host that runs everything in the cloud won't even make the project.
+  const cloudOnly = await createHost({
+    env: {
+      ...testEnv(join(dir, 'data-cloud')),
+      cloudProvider: localBoxes(join(dir, 'boxes-cloud')),
+      cloudOnly: true,
+    },
+    loadCatalog: false,
+  });
+
+  await assert.rejects(
+    async () =>
+      cloudOnly.handlers.createProject({
+        name: 'Remote',
+        sources: [{kind: 'repo', url: 'https://example.com/acme/app.git'}],
+      }),
+    noToken,
+  );
+
+  assert.equal(cloudOnly.context.store.projects.length, 0);
+  cloudOnly.dispose();
+});
+
 test('with the cloud flag off, cloud stays hidden even with a sandbox set up, until the flag is turned on', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {work} = checkout(dir);
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: localBoxes(join(dir, 'boxes')),
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   await host.handlers.createProject({
     name: 'App',
@@ -179,7 +245,7 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: boxes,
@@ -187,6 +253,8 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   const {handlers, context: ctx} = host;
   await handlers.createProject({
@@ -221,16 +289,19 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
   const ids = ctx.workspace().threads.map(t => t.id);
   assert.ok(ids.includes(local));
   assert.ok(!ids.includes(cloud));
-  assert.throws(() => handlers.openThread(cloud), /Cloud is turned off/);
+  await assert.rejects(
+    async () => handlers.openThread(cloud),
+    /Cloud is turned off/,
+  );
   // Archiving the local thread doesn't open the hidden one next.
   ctx.activate(projectId, local);
-  handlers.archiveThreads([local], true);
+  await handlers.archiveThreads([local], true);
   assert.notEqual(ctx.store.activeThreadId, cloud);
 
   // Its data was kept: it's back with the flag.
   handlers.updateSettings({featureFlags: {cloud: true}});
   assert.ok(ctx.workspace().threads.some(t => t.id === cloud));
-  handlers.openThread(cloud);
+  await handlers.openThread(cloud);
   assert.equal(ctx.store.activeThreadId, cloud);
 
   await host.dispose();
@@ -240,7 +311,7 @@ test('quitting stops the cloud machines', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: boxes,
@@ -248,6 +319,8 @@ test('quitting stops the cloud machines', async () => {
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   await host.handlers.createProject({
     name: 'App',
@@ -265,7 +338,7 @@ test('quitting stops the cloud machines', async () => {
 test('a repository known only by URL is a project for cloud threads', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-'));
   const {origin} = checkout(dir);
-  const host = createHost({
+  const host = await createHost({
     env: {
       ...testEnv(join(dir, 'data')),
       cloudProvider: localBoxes(join(dir, 'boxes')),
@@ -273,6 +346,8 @@ test('a repository known only by URL is a project for cloud threads', async () =
     },
     loadCatalog: false,
   });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
 
   const ctx = host.context;
   await host.handlers.createProject({

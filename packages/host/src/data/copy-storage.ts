@@ -23,8 +23,8 @@ export const LOG_PREFIXES = ['memory/', 'usage/'] as const;
 
 /** Storage that can list what it holds, which a database can and a folder of files only by knowing the names. */
 interface Listing {
-  documents: {names?(): string[]};
-  threadLog: {ids?(): string[]};
+  documents: {names?(): Promise<string[]>};
+  threadLog: {ids?(): Promise<string[]>};
 }
 
 export interface CopyCount {
@@ -40,7 +40,10 @@ export interface CopyCount {
  * and each thread's conversation and journal. Blobs aren't part of Storage and stay where they are. Used to turn the
  * database on (files → database) and off again (database → files); `from` is only read.
  */
-export function copyStorage(from: Storage, to: Storage): CopyCount {
+export async function copyStorage(
+  from: Storage,
+  to: Storage,
+): Promise<CopyCount> {
   const count: CopyCount = {
     records: 0,
     documents: 0,
@@ -50,8 +53,8 @@ export function copyStorage(from: Storage, to: Storage): CopyCount {
   };
 
   for (const {kind} of WORKSPACE_COLLECTIONS) {
-    const rows = from.workspace.load(kind) as {id: string}[];
-    to.workspace.write({
+    const rows = (await from.workspace.load(kind)) as {id: string}[];
+    await to.workspace.write({
       [kind]: {put: rows, delete: [], order: rows.map(r => r.id)},
     });
 
@@ -62,39 +65,45 @@ export function copyStorage(from: Storage, to: Storage): CopyCount {
 
   const names = new Set<string>([
     ...DOCUMENT_NAMES,
-    ...(listing.documents.names?.() ?? []),
+    ...((await listing.documents.names?.()) ?? []),
   ]);
 
   for (const name of names) {
-    const text = from.documents.read(name);
+    const text = await from.documents.read(name);
     if (text === undefined) continue;
-    to.documents.write(name, text);
+    await to.documents.write(name, text);
     count.documents++;
   }
 
-  const streams = new Set(LOG_PREFIXES.flatMap(p => from.logs.streams(p)));
+  const streamLists = await Promise.all(
+    LOG_PREFIXES.map(p => from.logs.streams(p)),
+  );
+
+  const streams = new Set(streamLists.flat());
 
   for (const stream of streams) {
-    const entries = from.logs.read(stream);
-    to.logs.replace(stream, entries);
+    const entries = await from.logs.read(stream);
+    await to.logs.replace(stream, entries);
     count.logEntries += entries.length;
   }
 
   const threads = new Set([
-    ...(from.workspace.load('threads') as {id: string}[]).map(t => t.id),
-    ...(listing.threadLog.ids?.() ?? []),
+    ...((await from.workspace.load('threads')) as {id: string}[]).map(
+      t => t.id,
+    ),
+    ...((await listing.threadLog.ids?.()) ?? []),
   ]);
 
   for (const id of threads) {
-    const journal = from.threadLog.journal(id);
+    const journal = await from.threadLog.journal(id);
 
-    if (from.threadLog.version(id) !== 0) {
-      to.threadLog.write(id, from.threadLog.read(id));
+    if ((await from.threadLog.version(id)) !== 0) {
+      await to.threadLog.write(id, await from.threadLog.read(id));
       count.threads++;
     }
 
-    to.threadLog.clearJournal(id);
-    for (const entry of journal) to.threadLog.appendJournal(id, entry);
+    await to.threadLog.clearJournal(id);
+    for (const entry of journal) await to.threadLog.appendJournal(id, entry);
     count.journalEntries += journal.length;
   }
 

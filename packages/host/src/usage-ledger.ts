@@ -41,6 +41,8 @@ export class UsageLedger {
   private readonly docs: DocumentStore;
   private readonly logs: EntryLog;
   private loaded = false;
+  private loading: Promise<void> | null = null;
+  private pendingWrite: Promise<void> = Promise.resolve();
   private readonly entries = new Map<string, UsageEntry>();
   private readonly spends = new Map<string, ThreadSpend>();
   private readonly listeners = new Set<(spend: ThreadSpend) => void>();
@@ -48,7 +50,7 @@ export class UsageLedger {
   constructor(
     dataDir: string,
     /** Calls from before the ledger, to import on first use; see `importLegacy`. */
-    private readonly legacy?: () => UsageRecord[],
+    private readonly legacy?: () => UsageRecord[] | Promise<UsageRecord[]>,
     /**
      * Which bot a call is for, as things stand now: asked once per recorded call, and once per load for lines written
      * before calls were stamped with their bot.
@@ -70,29 +72,43 @@ export class UsageLedger {
 
   /** Adds a call to the ledger. Never throws: a call that can't be recorded is logged and left out. */
   record(record: UsageRecord): void {
-    try {
-      // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
-      this.load();
-      const r = this.withBot(normalized(record), this.bots?.());
-      this.logs.append(this.streamFor(r.at), [r]);
-      this.add(r);
-      if (r.threadId) this.emit(r.threadId);
-    } catch (err) {
-      console.warn(`Couldn't record a model call: ${(err as Error).message}`);
-    }
+    const r = this.withBot(normalized(record), this.bots?.());
+    this.add(r);
+    if (r.threadId) this.emit(r.threadId);
+
+    const next = this.pendingWrite.then(async () => {
+      try {
+        // Loaded first, so the import of threads' logs from before the ledger can't also count this call.
+        await this.load();
+        await this.logs.append(this.streamFor(r.at), [r]);
+      } catch (err) {
+        console.warn(`Couldn't record a model call: ${(err as Error).message}`);
+      }
+    });
+
+    this.pendingWrite = next;
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
   }
 
   /** Every call so far, summed by day, thread, feature and model. */
-  report(): UsageEntry[] {
-    this.load();
+  async report(): Promise<UsageEntry[]> {
+    await this.load();
 
     return [...this.entries.values()];
   }
 
   /** What a thread's own calls cost so far; null when it made none. */
-  spend(threadId: string): ThreadSpend | null {
-    this.load();
+  async spend(threadId: string): Promise<ThreadSpend | null> {
+    await this.load();
 
+    return this.spends.get(threadId) ?? null;
+  }
+
+  /** Cached thread spend for synchronous views; null until loaded. */
+  peekSpend(threadId: string): ThreadSpend | null {
     return this.spends.get(threadId) ?? null;
   }
 
@@ -105,14 +121,25 @@ export class UsageLedger {
     return `usage/${dayKey(at).slice(0, 7)}.jsonl`;
   }
 
-  private load(): void {
+  async load(): Promise<void> {
     if (this.loaded) return;
-    this.importLegacy();
+
+    if (!this.loading) {
+      this.loading = this.doLoad().finally(() => {
+        this.loading = null;
+      });
+    }
+
+    await this.loading;
+  }
+
+  private async doLoad(): Promise<void> {
+    await this.importLegacy();
     const botOf = this.bots?.();
 
-    for (const stream of this.logs.streams('usage/')) {
+    for (const stream of await this.logs.streams('usage/')) {
       if (!/^usage\/\d{4}-\d{2}\.jsonl$/.test(stream)) continue;
-      for (const r of this.logs.read<UsageRecord>(stream))
+      for (const r of await this.logs.read<UsageRecord>(stream))
         if (r && r.v === 1) this.add(this.withBot(r, botOf));
     }
 
@@ -123,15 +150,15 @@ export class UsageLedger {
    * Once, the calls threads' logs and dreaming's state knew of from before the ledger: summed per day, priced at the
    * rates their thread's model has now, and marked approximate. Calls made since are recorded as they end.
    */
-  private importLegacy(): void {
-    const done = importMarker(this.docs.read(IMPORTED));
+  private async importLegacy(): Promise<void> {
+    const done = importMarker(await this.docs.read(IMPORTED));
     if (done?.version !== undefined && done.version >= IMPORT_VERSION) return;
 
     if (done?.version === undefined && this.legacy) {
       let records: UsageRecord[] = [];
 
       try {
-        records = this.legacy();
+        records = await this.legacy();
       } catch (err) {
         console.warn(
           `Couldn't import usage from before the ledger: ${(err as Error).message}`,
@@ -149,10 +176,10 @@ export class UsageLedger {
       }
 
       for (const [stream, entries] of byStream)
-        this.logs.append(stream, entries);
+        await this.logs.append(stream, entries);
     }
 
-    this.docs.write(
+    await this.docs.write(
       IMPORTED,
       JSON.stringify({version: IMPORT_VERSION, at: Date.now()}),
     );

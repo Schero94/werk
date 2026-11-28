@@ -13,7 +13,68 @@ export interface BoxExecOptions {
   /** Absolute directory inside the box. */
   cwd?: string;
   env?: Record<string, string>;
+  /** 0 means no time limit (used by background jobs). */
   timeoutMs?: number;
+  /** Shell binary to run the command under (`sh` by default). */
+  shell?: string;
+  /** Streamed output chunks as the command prints them. */
+  onChunk?: (chunk: string) => void;
+  /** Ends the running command early when aborted. */
+  signal?: AbortSignal;
+  /** Maximum bytes of stdout kept in the returned result (streaming defaults to 256 KiB tail). */
+  maxOutputBytes?: number;
+}
+
+/** An interactive shell to open on a box, at its terminal's size. */
+export interface BoxPtyOptions {
+  /** Absolute directory inside the box the shell starts in. */
+  cwd: string;
+  cols: number;
+  rows: number;
+  /** The whole environment beyond the box's own login defaults; nothing of the host's is passed on unasked. */
+  env?: Record<string, string>;
+  onData(data: string): void;
+  /** Once, when the shell ends by itself or its connection is lost for good. */
+  onExit(exitCode: number): void;
+}
+
+/** A shell running on a box. Its calls don't throw: a shell that's gone ignores them. */
+export interface BoxPty {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  /** Ends the shell; `onExit` isn't called for it. */
+  kill(): void;
+}
+
+/**
+ * A structured step reported while a cloud sandbox is being created, woken, cloned, or prepared.
+ * Provider-agnostic so any `CloudProvider` (Daytona, Modal, E2B, managed, …) drives the same progress UI.
+ */
+export type CloudProgressStage =
+  | 'waking'
+  | 'creating'
+  | 'connecting'
+  | 'configuring'
+  | 'cloning'
+  | 'worktrees'
+  | 'secrets';
+
+export interface CloudProgress {
+  /** Which phase of sandbox startup is currently running. */
+  stage: CloudProgressStage;
+  /** Short, user-facing description of the current activity (e.g. "Waking cloud sandbox…"). */
+  message: string;
+  /** Optional secondary detail (e.g. current repo name, retry/poll status). */
+  detail?: string;
+  /** 1-based step index when the total number of steps is known. */
+  step?: number;
+  /** Total steps in the current startup sequence when known. */
+  totalSteps?: number;
+}
+
+/** Optional progress callback passed into provider lifecycle methods (`create`, `start`). */
+export interface BoxLifecycleOptions {
+  onProgress?: (progress: CloudProgress) => void;
 }
 
 /**
@@ -23,15 +84,28 @@ export interface BoxExecOptions {
 export interface CloudProvider {
   /** Shown nowhere user-facing; for logs. */
   readonly name: string;
-  /** Makes a running box and returns its id. */
-  create(opts: {labels: Record<string, string>}): Promise<string>;
-  /** Starts the box if it was stopped and waits until it runs. Rejects when it no longer exists. */
-  start(id: string): Promise<void>;
+  /** `exec` supports `timeoutMs: 0`, streaming `onChunk`, and `signal` cancellation for background jobs. */
+  readonly longRunning?: boolean;
+  /** Makes a running, reachable box and returns its id. */
+  create(
+    opts: {
+      labels: Record<string, string>;
+      size?: 'small' | 'medium' | 'large';
+    } & BoxLifecycleOptions,
+  ): Promise<string>;
+  /** Starts the box if it was stopped and waits until it is reachable. Rejects when it no longer exists. */
+  start(id: string, opts?: BoxLifecycleOptions): Promise<void>;
   stop(id: string): Promise<void>;
   /** Deletes the box; nothing when it's already gone. */
   delete(id: string): Promise<void>;
   /** The folder in every box that workspaces go under. */
   readonly workdir: string;
+  /**
+   * Whether an error from a provider call means the box is stopped, asleep, unreachable or mid-start
+   * and should be woken/restarted and retried by `CloudSandbox`.
+   * Each provider can classify its own error codes/messages; `CloudSandbox` also checks generic network/5xx errors.
+   */
+  isBoxStoppedError?(err: unknown): boolean;
   /** Runs a shell command (`sh -c`), ending it after `timeoutMs`. A non-zero exit is a result, not an error. */
   exec(
     id: string,
@@ -48,6 +122,8 @@ export interface CloudProvider {
   stat(id: string, abs: string): Promise<FileStat | undefined>;
   /** A URL that reaches `port` on the box, for previews; absent when the provider can't forward ports. */
   previewUrl?(id: string, port: number): Promise<string>;
+  /** Opens a shell on a running box, for a terminal; absent when the provider has none. */
+  openPty?(id: string, opts: BoxPtyOptions): Promise<BoxPty>;
 }
 
 /** Quotes a value for a POSIX shell. */

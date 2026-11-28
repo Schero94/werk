@@ -1,4 +1,5 @@
 export {BtwCard} from './btw-card';
+export {CloudProgressBar} from './cloud-progress-bar';
 export {Composer, ComposerDock, PendingChip} from './composer';
 export {ComposerInput, type ComposerInputHandle} from './composer-input';
 export {type Segment, segmentsToText, textToSegments} from './segments';

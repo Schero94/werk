@@ -8,9 +8,9 @@ import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {threadProjectHost} from '../src/worktrees/thread-project.ts';
 
-function setup() {
+async function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'loop-project-'));
-  const store = new WorkspaceStore(null, dir);
+  const store = await WorkspaceStore.open(null, dir);
 
   const folder = (name: string) => {
     const p = realpathSync(mkdtempSync(path.join(tmpdir(), `${name}-`)));
@@ -67,8 +67,8 @@ function setup() {
   return {store, ctx, data, rokura, thread, dataDir, rokuraDir, fixDir, calls};
 }
 
-test("a path in another project names it; the thread's own and unknown ones don't", () => {
-  const {ctx, thread, dataDir, rokuraDir} = setup();
+test("a path in another project names it; the thread's own and unknown ones don't", async () => {
+  const {ctx, thread, dataDir, rokuraDir} = await setup();
   const host = threadProjectHost(ctx, thread.id);
 
   assert.deepEqual(host.placeOf(path.join(rokuraDir, 'src/new-file.ts')), {
@@ -83,8 +83,8 @@ test("a path in another project names it; the thread's own and unknown ones don'
   assert.equal(host.placeOf('/definitely/not/a/project/x'), undefined);
 });
 
-test('the deepest folder wins: a worktree inside its repository is that worktree', () => {
-  const {store, ctx, rokura, fixDir, rokuraDir} = setup();
+test('the deepest folder wins: a worktree inside its repository is that worktree', async () => {
+  const {store, ctx, rokura, fixDir, rokuraDir} = await setup();
   const t = store.createThread(rokura.id, 'Fix login', 'model-1');
   const host = threadProjectHost(ctx, t.id);
 
@@ -99,8 +99,8 @@ test('the deepest folder wins: a worktree inside its repository is that worktree
   assert.equal(host.placeOf(path.join(rokuraDir, 'a.ts')), undefined);
 });
 
-test('plan names both projects and refuses the one the thread is in', () => {
-  const {ctx, thread, rokuraDir} = setup();
+test('plan names both projects and refuses the one the thread is in', async () => {
+  const {ctx, thread, rokuraDir} = await setup();
   const host = threadProjectHost(ctx, thread.id);
 
   assert.deepEqual(
@@ -126,7 +126,7 @@ test('plan names both projects and refuses the one the thread is in', () => {
 });
 
 test('moving points the thread, its sandbox and the open view at the new project', async () => {
-  const {store, ctx, thread, rokura, rokuraDir, calls} = setup();
+  const {store, ctx, thread, rokura, rokuraDir, calls} = await setup();
   const host = threadProjectHost(ctx, thread.id);
 
   const text = await host.apply({
@@ -149,7 +149,7 @@ test('moving points the thread, its sandbox and the open view at the new project
 });
 
 test("a thread that isn't open moves without opening it", async () => {
-  const {store, ctx, data, thread, calls} = setup();
+  const {store, ctx, data, thread, calls} = await setup();
   const other = store.createThread(data.id, 'Other', 'model-1');
   store.setActive(data.id, other.id);
   const host = threadProjectHost(ctx, thread.id);
@@ -164,7 +164,7 @@ test("a thread that isn't open moves without opening it", async () => {
 });
 
 test('a failed sandbox move leaves the thread where it was', async () => {
-  const {store, ctx, data, thread} = setup();
+  const {store, ctx, data, thread} = await setup();
 
   (ctx.threads as {retarget: unknown}).retarget = () => {
     throw new Error('bad folder');
@@ -183,8 +183,8 @@ test('a failed sandbox move leaves the thread where it was', async () => {
   assert.equal(store.thread(thread.id)?.projectId, data.id);
 });
 
-test('create plans a new local project, validates paths, and defaults the name', () => {
-  const {ctx, thread, rokuraDir} = setup();
+test('create plans a new local project, validates paths, and defaults the name', async () => {
+  const {ctx, thread, rokuraDir} = await setup();
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'new-proj-')));
   const host = threadProjectHost(ctx, thread.id);
 
@@ -231,7 +231,7 @@ test('create plans a new local project, validates paths, and defaults the name',
 });
 
 test('create registers a project without moving, or with moving when requested', async () => {
-  const {store, ctx, data, thread, calls} = setup();
+  const {store, ctx, data, thread, calls} = await setup();
   const dirA = realpathSync(mkdtempSync(path.join(tmpdir(), 'alpha-')));
   const dirB = realpathSync(mkdtempSync(path.join(tmpdir(), 'beta-')));
   const host = threadProjectHost(ctx, thread.id);
@@ -261,7 +261,7 @@ test('create registers a project without moving, or with moving when requested',
 });
 
 test('create respects cloud-only mode and supports git repos', async () => {
-  const {store, ctx, thread} = setup();
+  const {store, ctx, thread} = await setup();
   (ctx as {env?: {cloudOnly?: boolean}}).env = {cloudOnly: true};
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cloud-deny-')));
   const host = threadProjectHost(ctx, thread.id);

@@ -74,13 +74,15 @@ export interface BotsDeps {
   /** Whether the conversation has a turn running or waiting on the user. */
   busy(threadId: string): boolean;
   /** Starts a turn in the conversation. Throws, saying why, when it can't. */
-  send(threadId: string, message: OutgoingMessage): void;
+  send(threadId: string, message: OutgoingMessage): void | Promise<void>;
   /** Sends the message as the conversation's next turn: at once when it's idle, after the current turn when not. */
-  post(threadId: string, message: OutgoingMessage): void;
+  post(threadId: string, message: OutgoingMessage): void | Promise<void>;
   /** The conversation's history. */
-  events(threadId: string): readonly CoreEvent[];
+  events(
+    threadId: string,
+  ): readonly CoreEvent[] | Promise<readonly CoreEvent[]>;
   /** Changes whenever `events(threadId)` changes, so the view can reuse scanned requests without rereading threads. */
-  eventsVersion?(threadId: string): string;
+  eventsVersion?(threadId: string): string | Promise<string>;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
   /** A thread's title, and the thread that started it, if one did. */
@@ -103,6 +105,8 @@ export interface BotsDeps {
  */
 export class Bots {
   private readonly doc: JsonDoc<Partial<BotsFile>>;
+  private cache: BotsFile = {bots: []};
+  private pendingWrite: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
   private first: NodeJS.Timeout | undefined;
   private ticking = false;
@@ -120,22 +124,25 @@ export class Bots {
     {version: string; name: string; items: readonly TargetRequest[]}
   >();
 
-  constructor(private readonly deps: BotsDeps) {
+  private constructor(private readonly deps: BotsDeps) {
     this.doc = new JsonDoc<Partial<BotsFile>>(
       deps.documents,
       'bots.json',
       {},
-      {onError: err => deps.documents.setAside('bots.json', String(err))},
+      {onError: err => void deps.documents.setAside('bots.json', String(err))},
     );
   }
 
-  private now(): number {
-    return this.deps.now?.() ?? Date.now();
+  static async open(deps: BotsDeps): Promise<Bots> {
+    const bots = new Bots(deps);
+    await bots.reload();
+
+    return bots;
   }
 
-  private read(): BotsFile {
-    const data = this.doc.read();
-    const file = {bots: Array.isArray(data.bots) ? data.bots : []};
+  async reload(): Promise<void> {
+    const data = await this.doc.read();
+    const file: BotsFile = {bots: Array.isArray(data.bots) ? data.bots : []};
 
     // Bots made before faces get one at random, once, kept so it doesn't change on the next read.
     if (file.bots.some(b => !b.face)) {
@@ -143,16 +150,32 @@ export class Bots {
         bot.face ??= randomBotFace(file.bots.map(b => b.face));
       }
 
-      this.doc.write(file, 2);
+      await this.doc.write(file, 2);
     }
 
-    return file;
+    this.cache = file;
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingWrite;
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  private read(): BotsFile {
+    return structuredClone(this.cache);
   }
 
   private update<T>(change: (data: BotsFile) => T): T {
     const data = this.read();
     const result = change(data);
-    this.doc.write(data, 2);
+    this.cache = data;
+    const snapshot = structuredClone(data);
+    this.pendingWrite = this.pendingWrite
+      .then(() => this.doc.write(snapshot, 2))
+      .catch(err => console.warn('[bots] save failed:', err));
 
     return result;
   }
@@ -171,7 +194,7 @@ export class Bots {
     this.first = undefined;
   }
 
-  view(): BotsView {
+  async view(): Promise<BotsView> {
     const bots = this.read().bots.toSorted((a, b) => a.createdAt - b.createdAt);
     const lastEntries: Array<readonly [string, string]> = [];
     const byAsker = new Map<string, BotRequest[]>();
@@ -187,16 +210,25 @@ export class Bots {
       list.push(request);
     };
 
-    for (const b of bots) {
-      let loaded: readonly CoreEvent[] | undefined;
-      const getEvents = () => (loaded ??= this.deps.events(b.threadId));
+    const perBot = await Promise.all(
+      bots.map(async b => {
+        let loaded: Promise<readonly CoreEvent[]> | undefined;
+        const getEvents = () =>
+          (loaded ??= Promise.resolve(this.deps.events(b.threadId)));
 
-      const line = this.lastLine(b.threadId, getEvents);
+        const line = await this.lastLine(b.threadId, getEvents);
+        const items =
+          bots.length > 1 ? await this.targetRequests(b, getEvents) : [];
+
+        return {bot: b, line, items};
+      }),
+    );
+
+    for (const {bot: b, line, items} of perBot) {
       if (line) lastEntries.push([b.id, line]);
 
       if (bots.length <= 1) continue;
 
-      const items = this.targetRequests(b, getEvents);
       const status = this.status.get(b.id);
 
       for (const item of items) {
@@ -222,6 +254,7 @@ export class Bots {
 
     const last = Object.fromEntries(lastEntries);
     const now = this.now();
+
     const requests = Object.fromEntries(
       bots.flatMap(b => {
         const list = currentRequests(byAsker.get(b.id) ?? [], now);
@@ -239,11 +272,11 @@ export class Bots {
   }
 
   /** Incoming bot requests scanned from one bot's events, cached while its events version and name match. */
-  private targetRequests(
+  private async targetRequests(
     bot: StoredBot,
-    getEvents: () => readonly CoreEvent[],
-  ): readonly TargetRequest[] {
-    const version = this.deps.eventsVersion?.(bot.threadId);
+    getEvents: () => Promise<readonly CoreEvent[]>,
+  ): Promise<readonly TargetRequest[]> {
+    const version = await this.deps.eventsVersion?.(bot.threadId);
 
     if (version !== undefined) {
       const kept = this.incomingRequests.get(bot.threadId);
@@ -251,7 +284,7 @@ export class Bots {
         return kept.items;
     }
 
-    const items = scanTargetRequests(bot, getEvents());
+    const items = scanTargetRequests(bot, await getEvents());
     if (version !== undefined)
       this.incomingRequests.set(bot.threadId, {version, name: bot.name, items});
 
@@ -259,13 +292,14 @@ export class Bots {
   }
 
   /** The conversation's latest line: the first of its last answer, else the last message it got. */
-  private lastLine(
+  private async lastLine(
     threadId: string,
-    getEvents: () => readonly CoreEvent[] = () => this.deps.events(threadId),
-  ): string | null {
+    getEvents: () => Promise<readonly CoreEvent[]> = () =>
+      Promise.resolve(this.deps.events(threadId)),
+  ): Promise<string | null> {
     const kept = this.lastLines.get(threadId);
     if (kept !== undefined) return kept;
-    const events = getEvents();
+    const events = await getEvents();
     const asked = events.findLast(
       e => e.type === 'turn.started' || e.type === 'turn.steered',
     );
@@ -393,12 +427,12 @@ export class Bots {
    * A turn ended in some conversation: if it was a bot doing work another bot handed it, or a thread doing work a bot
    * handed it, the answer goes back to the bot that asked.
    */
-  onTurnFinished(threadId: string): void {
+  async onTurnFinished(threadId: string): Promise<void> {
     const bots = this.read().bots;
     const me = bots.find(b => b.threadId === threadId);
     const reply = me
-      ? handoffReply(me, this.deps.events(threadId), bots)
-      : this.taskAnswer(threadId, bots);
+      ? handoffReply(me, await this.deps.events(threadId), bots)
+      : await this.taskAnswer(threadId, bots);
 
     if (!reply) return;
 
@@ -413,10 +447,10 @@ export class Bots {
   }
 
   /** The answer of a thread a bot started, or sent a message to, for that bot. */
-  private taskAnswer(threadId: string, bots: readonly StoredBot[]) {
+  private async taskAnswer(threadId: string, bots: readonly StoredBot[]) {
     const task = this.deps.thread(threadId);
     if (!task) return null;
-    const events = this.deps.events(threadId);
+    const events = await this.deps.events(threadId);
     const asker = taskAsker(events);
     const bot = asker && bots.find(b => b.id === asker);
     if (!bot) return null;
@@ -627,14 +661,18 @@ export class Bots {
    * event instead, and `tick` sends what it gathered as one message when its window closes. A bot is never triggered by
    * its own conversation, nor by a thread it handed work to (that answer comes back to it anyway).
    */
-  onTrigger(event: TriggerEvent): void {
+  async onTrigger(event: TriggerEvent): Promise<void> {
+    return this.handleTrigger(event);
+  }
+
+  private async handleTrigger(event: TriggerEvent): Promise<void> {
     const bots = this.read().bots;
     // Who handed the thread its work, read once and only when some trigger matches.
     let asker: {id: string | undefined} | undefined;
-    const askerOf = () =>
+    const askerOf = async () =>
       (asker ??= {
         id: event.threadId
-          ? taskAsker(this.deps.events(event.threadId))
+          ? taskAsker(await this.deps.events(event.threadId))
           : undefined,
       }).id;
 
@@ -647,7 +685,8 @@ export class Bots {
       );
 
       if (!matched.length) continue;
-      if (event.threadId === bot.threadId || askerOf() === bot.id) continue;
+      if (event.threadId === bot.threadId || (await askerOf()) === bot.id)
+        continue;
 
       for (const trigger of matched) {
         const ids = {botId: bot.id, triggerId: trigger.id};

@@ -28,17 +28,24 @@ export async function refreshWorktreeBranches(
   ctx: AppContext,
   projectId: string,
   g: Git = localRepos,
+  placement: 'local' | 'cloud' = 'local',
 ): Promise<boolean> {
   // A project with a worktree operation under way has checkouts mid-change, so nothing reads them as settled.
-  const moving = () => ctx.gitLocks.busy(GitLocks.project(projectId, 'local'));
+  const moving = () =>
+    ctx.gitLocks.busy(GitLocks.project(projectId, placement));
+
   if (moving()) return false;
   const {store} = ctx;
   const project = store.project(projectId);
-  if (!project?.worktrees?.length) return false;
+  const worktrees = (project?.worktrees ?? []).filter(
+    w => (w.placement ?? 'local') === placement,
+  );
+
+  if (!worktrees.length) return false;
   // All at once: reading a branch is quick, but one worktree after another adds up across dozens.
   const actual = new Map<string, (string | null)[]>(
     await Promise.all(
-      project.worktrees.map(
+      worktrees.map(
         async w =>
           [
             w.id,
@@ -59,7 +66,7 @@ export async function refreshWorktreeBranches(
 
   let changed = false;
 
-  for (const w of project.worktrees) {
+  for (const w of worktrees) {
     const now = actual.get(w.id) ?? [];
     const repos = w.repos.map((r, i) => {
       const branch = now[i];

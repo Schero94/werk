@@ -158,7 +158,8 @@ The extra cost is small because nothing cloud-specific is built yet: about 3 day
   - The local server uses a `remoteStorage` backend that reads and writes through the cloud API, never the cloud's database directly.
   - It keeps its in-memory copies current from the account's change feed (server-sent events), so a request makes no round trip unless something changed.
   - It runs the threads set to run on this computer, and holds their leases.
-- **What only exists on the laptop:** the built-in browser, the local terminal, MCP servers that run as a command, and subscription logins through a vendor CLI. Sandbox threads don't get them; the thread's tool list says so, and the run-on-this-computer choice is how to get them.
+- **What only exists on the laptop:** the built-in browser, MCP servers that run as a command, and subscription logins through a vendor CLI. Sandbox threads don't get them; the thread's tool list says so, and the run-on-this-computer choice is how to get them.
+- **Terminal on every machine** (about 5 days): a terminal tab opens a shell where the thread's code is, this computer or the project's cloud machine, from any device. See [cloud-terminal.md](cloud-terminal.md).
 - **Bots signed in:** routines for bots whose threads run in sandboxes are scheduled by the cloud host. Routines for threads on a laptop are scheduled by the laptop that holds the lease, and are skipped (and shown as skipped) while it's offline.
 - **Messages to laptop threads.** A message sent from the phone or web to a thread that runs on a laptop is queued in the account. The laptop picks it up when it's online. Until then, the thread shows "runs on <laptop>, offline".
 - **Checked with `verify-loop`:** signed out, and signed in with both a sandbox thread and a thread on this computer.

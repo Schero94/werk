@@ -23,6 +23,7 @@ const ws = (threads: string[], extra: Partial<Workspace> = {}): Workspace =>
     activeWorktreeId: null,
     activePlacement: 'local',
     placements: ['local'],
+    local: true,
     gitJobs: [],
     ...extra,
   }) as Workspace;

@@ -134,16 +134,16 @@ export function memoryHandlers(
         tidied: tidied.applied,
       };
     },
-    memoryThreadNotes: threadId => {
+    memoryThreadNotes: async threadId => {
       // Saved after each observation, so the file is current enough for a view.
       if (!ctx.store.threads.some(t => t.id === threadId)) return null;
       // Held when the thread is open; otherwise read from the file once per version of it.
-      const version = ctx.store.threadVersion(threadId);
+      const version = await ctx.store.threadVersion(threadId);
       const hit = notes.get(threadId);
       if (hit?.version === version && !ctx.threads.running(threadId))
         return hit.text;
       const text =
-        latestObservation(ctx.threads.peekHistory(threadId))?.observation
+        latestObservation(await ctx.threads.peekHistory(threadId))?.observation
           .observations ?? null;
 
       if (notes.size >= 50) notes.delete(notes.keys().next().value!);

@@ -72,7 +72,7 @@ export async function buildThreadExport(
   const projects = [...new Set([...mounts, ...sourceFolders])];
   // A long thread is tens of megabytes of JSON to clean and write, all in the main process, so it's done in slices.
   const pace = new Pace();
-  const src = store.threadSources(threadId);
+  const src = await store.threadSources(threadId);
   const scrub = new Scrubber(
     {home: deps.homeDir, projects, thread: src.attachments},
     [...deps.settings.secretValues()],

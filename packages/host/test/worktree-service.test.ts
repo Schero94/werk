@@ -39,7 +39,7 @@ async function setup() {
   git(work, 'remote', 'add', 'origin', origin);
   git(work, 'push', '-q', '-u', 'origin', 'main');
 
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(dir, 'data')),
     loadCatalog: false,
   });

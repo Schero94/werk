@@ -23,8 +23,8 @@ async function miasApp() {
   const home = mkdtempSync(path.join(tmpdir(), 'rokura-mia-'));
   const repo = path.join(home, 'repo');
   mkdirSync(repo, {recursive: true});
-  const store = new WorkspaceStore(null, path.join(home, 'data'));
-  const settings = new SettingsStore(testEnv(path.join(home, 'data')));
+  const store = await WorkspaceStore.open(null, path.join(home, 'data'));
+  const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
   const credentialId = settings.addCredential(
     {
       name: 'Anthropic',
@@ -202,7 +202,7 @@ test('a fork keeps the source thread’s own settings', async () => {
     network: 'off',
   });
 
-  const fork = app.store.forkThread(thread.id, 0, () => ({
+  const fork = await app.store.forkThread(thread.id, 0, () => ({
     history: [],
     events: [],
   }));

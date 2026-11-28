@@ -3,12 +3,14 @@ import type {
   ApprovalPolicy,
   Attachment,
   CallCost,
+  CloudMachineSize,
   CoreEvent,
   MessageIntent,
   ModelReasoning,
   NetworkAccess,
   SettingsView,
   StepUsage,
+  ThreadPlacementDefault,
   TurnStatus,
   UsageFeature,
 } from '../index.ts';
@@ -203,6 +205,27 @@ export interface ProjectCloud {
   secretFiles: string[];
 }
 
+/** A stage in a cloud sandbox's startup or wake lifecycle. */
+export type CloudProgressStage =
+  | 'waking'
+  | 'creating'
+  | 'connecting'
+  | 'configuring'
+  | 'cloning'
+  | 'worktrees'
+  | 'secrets';
+
+/** Structured progress pushed while a cloud sandbox is starting, waking, connecting or cloning. */
+export interface CloudProgressEvent {
+  threadId: string;
+  /** Empty string when cleared / finished. */
+  message: string;
+  stage?: CloudProgressStage;
+  detail?: string;
+  step?: number;
+  totalSteps?: number;
+}
+
 /** A local file a cloud machine could take its secrets from. */
 export interface SecretFileChoice {
   /** Relative to the project's first folder, or starting with `~/`. */
@@ -233,6 +256,10 @@ export interface Project {
    * checkout, added to or replacing the account-wide setting. Absent uses the account-wide setting as it is.
    */
   worktreeCopy?: WorktreeCopy;
+  /** Per-project override for where new threads run; absent follows the account default. */
+  defaultPlacement?: ThreadPlacementDefault;
+  /** Per-project override for cloud machine size; absent follows the account default. */
+  machineSize?: CloudMachineSize;
   /** Its Cloud place; null until set up. */
   cloud: ProjectCloud | null;
 }
@@ -293,6 +320,11 @@ export interface Workspace {
   activePlacement: Placement;
   /** Where new threads can run on this host right now: cloud needs a cloud sandbox set up in settings. */
   placements: Placement[];
+  /**
+   * Whether this host has a computer of its own that threads can work on. False on a cloud-only server: there each
+   * project's main checkout is on its cloud machine, so that is what lists its branches and names its threads.
+   */
+  local: boolean;
   /** Git changes waiting for their places' threads to finish, in the order they run. */
   gitJobs: GitJob[];
 }
@@ -805,6 +837,8 @@ export interface TerminalTab {
 export interface PlaceTabs {
   projectId: string;
   worktreeId: string | null;
+  /** Whose tabs: this computer's (absent or `local`) or the project's cloud machine's. */
+  placement?: Placement;
   tabs: ToolTab[];
 }
 
@@ -823,3 +857,26 @@ export type BtwEvent =
   | {threadId: string; id: string; type: 'delta'; text: string}
   | {threadId: string; id: string; type: 'done'}
   | {threadId: string; id: string; type: 'error'; message: string};
+
+/** Desktop cloud account state: signed out (all local) or signed in to an account server. */
+export interface AccountStatus {
+  /** Whether the desktop is currently signed in to a cloud account. */
+  signedIn: boolean;
+  /** The configured account server URL (e.g. `http://localhost:4317`). */
+  serverUrl: string;
+  /** Signed-in user details, when signed in. */
+  account?: {
+    id: string;
+    email: string;
+    name: string;
+  };
+  /** Sign-in or sync activity currently in progress, if any. */
+  busy?: 'signing-in' | 'uploading' | 'signing-out';
+  /** Last error from sign-in or sync, if any. */
+  error?: string;
+}
+
+/** Result of syncing local `gh auth token` into settings. */
+export interface GhTokenSyncResult {
+  status: 'synced' | 'unchanged' | 'missing';
+}

@@ -485,14 +485,18 @@ function NewArtifact({
       fn(...args);
     };
 
+  const hasShell = Boolean(local || place.placement === 'cloud');
+  const folders =
+    project?.sources
+      .filter(a => a.kind === 'folder' || place.placement === 'cloud')
+      .map(a => a.name) ?? [];
+
   return (
     <NewArtifactPage
       openTabs={openTabs}
       onOpenTab={leaving((id: string) => showTab(id))}
       onNewThread={nav.newThread && leaving(nav.newThread)}
-      folders={
-        project?.sources.filter(a => a.kind === 'folder').map(a => a.name) ?? []
-      }
+      folders={folders}
       artifacts={[...artifacts.byGroup.values()].map(a => {
         const v = versionAt(a, null);
 
@@ -504,7 +508,7 @@ function NewArtifact({
         };
       })}
       onNewTerminal={
-        local
+        hasShell
           ? leaving((i?: number) => void tabs.openTerminalTab(i))
           : undefined
       }
@@ -520,15 +524,11 @@ function NewArtifact({
           : undefined
       }
       // Files open on a new thread's page too, and go with the thread when it starts.
-      onOpenExplorer={
-        place.placement !== 'cloud'
-          ? leaving(() => {
-              // A tab that says to pick a file opens in front; the file picked takes its place.
-              showTab(fileTabs.openPicker());
-              nav.showFiles();
-            })
-          : undefined
-      }
+      onOpenExplorer={leaving(() => {
+        // A tab that says to pick a file opens in front; the file picked takes its place.
+        showTab(fileTabs.openPicker());
+        nav.showFiles();
+      })}
       onOpenArtifact={leaving((group: string) => {
         // An open tab comes to the front as it was; otherwise it opens on the newest version.
         const open = artifactTabs.tabs.find(t => t.group === group);

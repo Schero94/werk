@@ -72,6 +72,7 @@ export const ThreadItem = memo(
     a.showProject === b.showProject &&
     a.localBranch === b.localBranch &&
     a.finished === b.finished &&
+    a.cloudBranch === b.cloudBranch &&
     a.nested === b.nested,
 );
 
@@ -82,6 +83,7 @@ function ThreadItemInner({
   showProject = false,
   localBranch = null,
   finished = null,
+  cloudBranch = null,
   nested = false,
   onOpen,
 }: {
@@ -94,6 +96,8 @@ function ThreadItemInner({
   localBranch?: string | null;
   /** Whether this thread's branch or worktree has been merged or deleted (Home only). */
   finished?: 'merged' | 'deleted' | null;
+  /** The branch the project's cloud machine has checked out, which names Cloud threads; null when unknown. */
+  cloudBranch?: string | null;
   /** Listed inside a project column: shows status on the second line instead of repeating the place. */
   nested?: boolean;
   onOpen?: () => void;
@@ -106,7 +110,9 @@ function ThreadItemInner({
     void host.openThread(thread.id);
   };
 
-  const place = nested ? null : threadPlace(thread, project, localBranch);
+  const place = nested
+    ? null
+    : threadPlace(thread, project, localBranch, cloudBranch);
 
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its

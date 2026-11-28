@@ -27,6 +27,7 @@ export function registerPreviewScheme(): void {
 export function handlePreviews(
   threadDir: (threadId: string) => string,
   stageDir: () => string | undefined,
+  remote?: () => {serverUrl: string; token: string} | null,
 ): void {
   // An installed app has the design kit's files beside it (electron-builder's extraResources); a dev build reads
   // them from the packages instead.
@@ -34,8 +35,31 @@ export function handlePreviews(
     ? join(process.resourcesPath, 'kit')
     : undefined;
 
-  protocol.handle(
-    PREVIEW_SCHEME,
-    previewHandler(threadDir, pageThumbnail, kitDir, stageDir),
+  const localHandler = previewHandler(
+    threadDir,
+    pageThumbnail,
+    kitDir,
+    stageDir,
   );
+
+  protocol.handle(PREVIEW_SCHEME, async req => {
+    const conn = remote?.();
+
+    if (conn) {
+      const url = new URL(req.url);
+      const target = `${conn.serverUrl}/_preview/${url.host}${url.pathname}${url.search}`;
+      const res = await fetch(target, {
+        headers: {authorization: `Bearer ${conn.token}`},
+        redirect: 'follow',
+      });
+
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
+    }
+
+    return localHandler(req);
+  });
 }

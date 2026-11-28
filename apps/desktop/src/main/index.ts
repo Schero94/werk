@@ -18,6 +18,7 @@ import {
   openStorage,
   type Place,
   stagedDir,
+  type TerminalHandlers,
   subscribeBatched,
   threadAttachmentsDir,
 } from '@n8n-loop/host';
@@ -29,6 +30,7 @@ import {
   MOVING_DATA_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
+import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
 import {DataInUseError, DevData} from './dev-data';
 import {
@@ -38,12 +40,14 @@ import {
   hostBasics,
 } from './electron-env';
 import {AppFind} from './find';
+import {accountHandlers} from './ipc/account-handlers';
 import {browserHandlers} from './ipc/browser-handlers';
 import {devDataHandlers} from './ipc/dev-data-handlers';
 import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
+import {RemoteAccountBridge} from './remote-account-bridge';
 import {serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {finishAfterLoopProbe, mark} from './startup-trace';
@@ -174,9 +178,20 @@ const updater = new Updater(
   },
 );
 
+// Optional cloud account manager; inert when signed out (the default for all existing users).
+const account = new AccountManager(
+  () => app.getPath('userData'),
+  status => events.push('accountChanged', status),
+);
+
+/** Active bridge to the remote cloud server when the user is signed in; undefined when signed out (local mode). */
+let remoteAccount: RemoteAccountBridge | undefined;
+
 let terminals: Terminals | undefined;
 let tabs: Tabs | undefined;
-let appHandlers: AppHandlers | undefined;
+/** What main serves: what only the desktop can, and this computer's terminal tabs (the host has the cloud's). */
+type MainHandlers = AppHandlers & TerminalHandlers;
+let appHandlers: MainHandlers | undefined;
 
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
 const server = useServer
@@ -196,7 +211,7 @@ const server = useServer
 
 // Every call main serves itself is on the preload's list of calls it sends to main, and the other way round.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const mainCallsMatch: Same<keyof AppHandlers, MainCall> = true;
+const mainCallsMatch: Same<keyof MainHandlers, MainCall> = true;
 void mainCallsMatch;
 
 /** A checkout's folder, as terminal tabs open in it. */
@@ -223,18 +238,80 @@ function bootApp(folders: (place: Place) => Promise<Folder[]>): void {
   tabs = placeTabs;
 
   appHandlers = {
-    ...terminalHandlers(folders, placeTabs, shells),
+    ...terminalHandlers(folders, placeTabs, shells, () => host?.handlers),
     ...browserHandlers(browser),
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
+    ...accountHandlers(account, {
+      beforeExportLocal: async () => {
+        // Flush and stop the local host before opening local storage directly to export a consistent snapshot.
+        if (server)
+          await server.stop(QUIT_SNAPSHOT_MS, QUIT_SNAPSHOT_MS + 1000);
+        else {
+          await host?.dispose(QUIT_SNAPSHOT_MS);
+          host = undefined;
+        }
+      },
+      rollbackLocal: async () => {
+        // If sign-in upload failed after stopping the local host, bring it back so the user stays local.
+        if (server) await bootServer();
+        else await boot();
+      },
+      onSignedIn: async session => {
+        connectRemoteAccount(session);
+        setTimeout(() => window.browserWindow?.webContents.reload(), 50);
+      },
+      onSignedOut: async () => {
+        remoteAccount?.stop();
+        remoteAccount = undefined;
+
+        if (server) await bootServer();
+        else {
+          await filesBack();
+          await boot();
+        }
+
+        setTimeout(() => window.browserWindow?.webContents.reload(), 50);
+      },
+    }),
   };
 }
 
+/** Connects the desktop window to the signed-in user's remote cloud account server. */
+function connectRemoteAccount(session: StoredAccountSession): void {
+  remoteAccount?.stop();
+  const bridge = new RemoteAccountBridge(
+    session.serverUrl,
+    session.token,
+    () => {
+      void account
+        .signOut({
+          onSignedOut: async () => {
+            remoteAccount?.stop();
+            remoteAccount = undefined;
+
+            if (server) await bootServer();
+            else {
+              await filesBack();
+              await boot();
+            }
+
+            window.browserWindow?.webContents.reload();
+          },
+        })
+        .catch(() => {});
+    },
+  );
+
+  remoteAccount = bridge;
+  bootApp(async () => []);
+}
+
 /** Builds the host in main on the current userData folder, with the desktop's own parts. */
-function boot(): Host {
+async function boot(): Promise<Host> {
   // Built on every boot: the dev build can switch the data folder between boots.
-  const built = createHost({
+  const built = await createHost({
     env: {
       ...electronEnv(window, browser.control, threadId =>
         host?.context.notificationClicked(threadId),
@@ -278,6 +355,8 @@ const QUIT_SNAPSHOT_MS = 5000;
 
 async function shutdown(): Promise<void> {
   terminals?.shutdown();
+  remoteAccount?.stop();
+  remoteAccount = undefined;
 
   if (quitting) {
     find.dispose();
@@ -304,7 +383,7 @@ async function restart(): Promise<void> {
   if (server) await bootServer();
   else {
     await filesBack();
-    boot();
+    await boot();
   }
 
   // After the reply has gone back, so the renderer's call resolves before the page goes away.
@@ -341,28 +420,41 @@ app.whenReady().then(async () => {
   if (!(await holdDataFolder())) return;
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
+
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
   // the same tick, before any IPC call from the page can arrive.
-  window.onFocusChange = focused =>
-    server
-      ? server.push('windowFocus', focused)
-      : host?.context.windowFocus(focused);
+  window.onFocusChange = focused => {
+    if (remoteAccount) return;
+    if (server) server.push('windowFocus', focused);
+    else host?.context.windowFocus(focused);
+  };
 
   if (server) {
     // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
     ipcMain.on(HOST_PORT_REQUEST, e => {
-      if (window.isTrustedSender(e)) void server.connect(e.sender);
+      if (!window.isTrustedSender(e)) return;
+      if (remoteAccount) remoteAccount.connect(e.sender);
+      else void server.connect(e.sender);
     });
 
-    // Started before the window, so it reads its files while Chromium loads the page.
-    void bootServer();
+    const signedIn = account.current;
+
+    if (signedIn) {
+      connectRemoteAccount(signedIn);
+      // Best-effort sync of local `gh auth token` at launch when signed in.
+      void account.syncGhToken().catch(() => {});
+    } else {
+      // Started before the window, so it reads its files while Chromium loads the page.
+      void bootServer();
+    }
+
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
     await filesBack();
-    boot();
+    await boot();
   }
 
   mark('host-built');
@@ -370,6 +462,10 @@ app.whenReady().then(async () => {
   handlePreviews(
     threadId => threadAttachmentsDir(app.getPath('userData'), threadId),
     () => stagedDir(app.getPath('userData')),
+    () =>
+      remoteAccount
+        ? {serverUrl: remoteAccount.serverUrl, token: remoteAccount.token}
+        : null,
   );
 
   window.onClosed = () => host?.context.fileWatch.stop();

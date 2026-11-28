@@ -10,7 +10,7 @@ import {MemoryCallLog} from '../src/memory-watch/call-log.ts';
 
 test('every memory model call is recorded, finished or failed, and survives a restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'memory-calls-'));
-  const log = new MemoryCallLog(dir);
+  const log = await MemoryCallLog.open(dir);
   const seen: MemoryCall[] = [];
   const model = log.tracking({
     id: 'anthropic/claude-haiku-4-5',
@@ -28,7 +28,8 @@ test('every memory model call is recorded, finished or failed, and survives a re
     }),
   );
 
-  const calls = new MemoryCallLog(dir).calls();
+  await log.flush();
+  const calls = await (await MemoryCallLog.open(dir)).calls();
   assert.deepEqual(
     calls.map(c => [
       c.kind,

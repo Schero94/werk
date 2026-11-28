@@ -33,7 +33,7 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
     'init',
   );
 
-  const store = new WorkspaceStore(null, dataDir);
+  const store = await WorkspaceStore.open(null, dataDir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
@@ -53,7 +53,7 @@ test('a worktree thread is snapshotted, owned by this host, and its snapshot dro
   const {localThreadRepos} = await import('../src/git/thread-repos.ts');
   const snapshots = new ThreadSnapshots(
     store,
-    new SettingsStore(testEnv(dataDir)),
+    await SettingsStore.open(testEnv(dataDir)),
     id => localThreadRepos(store, id),
     () => {},
   );
@@ -84,7 +84,7 @@ test('a Local thread records each turn, and its history rebuilds it in a fresh c
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
   const base = git(repo, 'rev-parse', 'HEAD');
 
-  const store = new WorkspaceStore(null, dataDir);
+  const store = await WorkspaceStore.open(null, dataDir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
@@ -93,7 +93,7 @@ test('a Local thread records each turn, and its history rebuilds it in a fresh c
   const thread = store.createThread(project.id, 'hi');
   const snapshots = new ThreadSnapshots(
     store,
-    new SettingsStore(testEnv(dataDir)),
+    await SettingsStore.open(testEnv(dataDir)),
     id => localThreadRepos(store, id),
     () => {},
   );
@@ -152,14 +152,14 @@ test('turn history over its cap squashes the oldest turns into one patch', async
   git(repo, 'add', '.');
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'i');
 
-  const store = new WorkspaceStore(null, dataDir);
+  const store = await WorkspaceStore.open(null, dataDir);
   const project = store.createProject({
     name: 'p',
     sources: [{kind: 'folder', path: repo}],
   });
 
   const thread = store.createThread(project.id, 'hi');
-  const settings = new SettingsStore(testEnv(dataDir));
+  const settings = await SettingsStore.open(testEnv(dataDir));
   const snapshots = new ThreadSnapshots(
     store,
     settings,

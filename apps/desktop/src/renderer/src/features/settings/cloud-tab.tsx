@@ -1,18 +1,58 @@
+import type {
+  CloudMachineSize,
+  ThreadPlacementDefault,
+} from '@n8n-loop/protocol';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import {LogOutIcon, RefreshCwIcon} from 'lucide-react';
 import {useState} from 'react';
 
+import {GoogleMark} from '@/components/google-mark';
 import {
   SettingsCard,
   SettingsHeader,
   SettingsRow,
   SettingsSection,
 } from '@/components/settings-group';
+import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {setAccountStatus, useAccountStatus} from '@/lib/account';
+import {local} from '@/lib/host';
 
 import type {Save} from './agent-tab';
 
-/** Where cloud threads run: the Daytona account that makes their sandboxes, and a token for private repositories. */
+const PLACEMENT_OPTIONS: {value: ThreadPlacementDefault; label: string}[] = [
+  {value: 'cloud', label: 'Cloud sandbox'},
+  {value: 'local', label: 'This computer'},
+];
+
+const SIZE_OPTIONS: {
+  value: CloudMachineSize;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: 'small',
+    label: 'Small',
+    description: '1 vCPU · 1 GB RAM · 3 GB disk',
+  },
+  {
+    value: 'medium',
+    label: 'Medium',
+    description: '2 vCPU · 4 GB RAM · 8 GB disk',
+  },
+  {
+    value: 'large',
+    label: 'Large',
+    description: '4 vCPU · 8 GB RAM · 10 GB disk',
+  },
+];
+
+/**
+ * Desktop account + cloud settings: when running on desktop and signed out, shows only the optional Google sign-in
+ * card (keeping cloud sandbox controls out of the way until signed in, unless the `cloud` flag is explicitly turned on
+ * for local/self-hosted Daytona). Once signed in — or on web — shows account info and cloud sandbox defaults.
+ */
 export function CloudTab({
   settings,
   blurb,
@@ -23,46 +63,323 @@ export function CloudTab({
   onSave: Save;
 }) {
   const {daytona} = settings;
+  const placement = daytona.defaultPlacement ?? 'cloud';
+  const size = daytona.machineSize ?? 'medium';
+  const isDesktop = Boolean(local());
+  const accountStatus = useAccountStatus();
+  const signedIn = Boolean(accountStatus?.signedIn);
+  const showDesktopAccount =
+    isDesktop && (Boolean(settings.featureFlags.account) || signedIn);
+
+  const showCloudControls =
+    !isDesktop || signedIn || Boolean(settings.featureFlags.cloud);
+
+  let description = blurb;
+
+  if (showDesktopAccount) {
+    description = signedIn
+      ? 'Signed in. Your threads sync with your cloud account and can run in cloud sandboxes.'
+      : 'Running locally on this computer. Sign in only if you want cloud sandboxes, sync, or phone access.';
+  }
 
   return (
     <>
-      <SettingsHeader title="Cloud" description={blurb} />
+      <SettingsHeader title="Account & Cloud" description={description} />
 
-      <SettingsSection
-        title="Daytona"
-        hint="Each cloud thread gets its own Daytona sandbox. Keys are stored encrypted on the host and never shown again."
-      >
-        <SettingsCard>
-          <SecretRow
-            title="API key"
-            description="From the Daytona dashboard, under API Keys."
-            isSet={daytona.hasApiKey}
-            onSave={value => onSave({daytonaApiKey: value})}
-          />
-          <TextRow
-            title="API URL"
-            description="Leave empty for Daytona's own cloud."
-            value={daytona.apiUrl ?? ''}
-            placeholder="https://app.daytona.io/api"
-            onSave={value => onSave({daytonaApiUrl: value || null})}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      {showDesktopAccount && <DesktopAccountSection />}
 
-      <SettingsSection
-        title="Git"
-        hint="Sandboxes clone and push over HTTPS. Public repositories need no token."
-      >
-        <SettingsCard>
-          <SecretRow
-            title="Git token"
-            description="A GitHub token with access to your private repositories."
-            isSet={daytona.hasGitToken}
-            onSave={value => onSave({gitToken: value})}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      {showCloudControls && (
+        <>
+          <SettingsSection
+            title="Cloud sandboxes"
+            hint="Used for new threads and projects unless a project sets its own override."
+          >
+            <SettingsCard>
+              <SettingsRow
+                title="New threads run in"
+                description="Where new threads start by default. Projects without a git remote always run locally."
+              >
+                <SettingsSelect
+                  aria-label="New threads run in"
+                  value={placement}
+                  label={
+                    PLACEMENT_OPTIONS.find(o => o.value === placement)?.label
+                  }
+                  options={PLACEMENT_OPTIONS}
+                  onValueChange={value => {
+                    if (value === 'local' || value === 'cloud') {
+                      void onSave({defaultPlacement: value});
+                    }
+                  }}
+                />
+              </SettingsRow>
+              <SettingsRow
+                title="Machine size"
+                description={
+                  SIZE_OPTIONS.find(o => o.value === size)?.description ??
+                  'Resources for new cloud sandboxes.'
+                }
+              >
+                <SettingsSelect
+                  aria-label="Machine size"
+                  value={size}
+                  label={SIZE_OPTIONS.find(o => o.value === size)?.label}
+                  options={SIZE_OPTIONS}
+                  onValueChange={value => {
+                    if (
+                      value === 'small' ||
+                      value === 'medium' ||
+                      value === 'large'
+                    ) {
+                      void onSave({machineSize: value});
+                    }
+                  }}
+                />
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Daytona"
+            hint="Each cloud thread gets its own Daytona sandbox. Keys are stored encrypted on the host and never shown again."
+          >
+            <SettingsCard>
+              <SecretRow
+                title="API key"
+                description="From the Daytona dashboard, under API Keys."
+                isSet={daytona.hasApiKey}
+                onSave={value => onSave({daytonaApiKey: value})}
+              />
+              <TextRow
+                title="API URL"
+                description="Leave empty for Daytona's own cloud."
+                value={daytona.apiUrl ?? ''}
+                placeholder="https://app.daytona.io/api"
+                onSave={value => onSave({daytonaApiUrl: value || null})}
+              />
+            </SettingsCard>
+          </SettingsSection>
+
+          <SettingsSection
+            title="Git"
+            hint="Sandboxes clone and push over HTTPS with this token. Cloud threads don't start until both it and the Daytona key are set."
+          >
+            <SettingsCard>
+              <SecretRow
+                title="GitHub token"
+                description="Required. Paste what gh auth token prints, or make one with access to your repositories."
+                isSet={daytona.hasGitToken}
+                onSave={value => onSave({gitToken: value})}
+              />
+            </SettingsCard>
+          </SettingsSection>
+        </>
+      )}
     </>
+  );
+}
+
+/**
+ * Desktop account card: when signed out, a single Google sign-in row (with a collapsible custom server URL for
+ * self-hosted / dev servers); when signed in, account details, sign-out, and `gh` CLI token sync.
+ */
+function DesktopAccountSection() {
+  const status = useAccountStatus();
+  const [serverDraft, setServerDraft] = useState<string | null>(null);
+  const [showServer, setShowServer] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [ghMsg, setGhMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!status) return null;
+
+  const effectiveServer = serverDraft ?? status.serverUrl;
+  const signedIn = status.signedIn;
+  const working = busy || Boolean(status.busy);
+  const shownError = error || status.error;
+
+  const signIn = async () => {
+    const api = local();
+    if (!api) return;
+    setBusy(true);
+    setError(null);
+
+    try {
+      const next = await api.accountSignIn(effectiveServer.trim() || undefined);
+      setAccountStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    const api = local();
+    if (!api) return;
+    setBusy(true);
+    setError(null);
+
+    try {
+      const next = await api.accountSignOut();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const syncGh = async () => {
+    const api = local();
+    if (!api) return;
+    setGhMsg(null);
+    setError(null);
+
+    try {
+      const res = await api.syncGhToken();
+
+      if (res.status === 'synced') setGhMsg('GitHub token synced from gh CLI.');
+      else if (res.status === 'unchanged')
+        setGhMsg('GitHub token is already up to date.');
+      else
+        setGhMsg(
+          'No GitHub CLI login found. Run `gh auth login` in your terminal.',
+        );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  if (signedIn) {
+    return (
+      <SettingsSection
+        title="Account"
+        hint="Your threads, bots, and keys sync with this account."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title={status.account?.name || status.account?.email || 'Signed in'}
+            description={
+              status.busy === 'signing-out'
+                ? 'Copying your account data to this computer…'
+                : `${status.account?.email ? `${status.account.email} · ` : ''}${status.serverUrl}`
+            }
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={working}
+              onClick={() => void signOut()}
+            >
+              <LogOutIcon size={13} />
+              {status.busy === 'signing-out' ? 'Signing out…' : 'Sign out'}
+            </Button>
+          </SettingsRow>
+          <SettingsRow
+            title="GitHub CLI token"
+            description={
+              ghMsg ??
+              'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.'
+            }
+          >
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={working}
+              onClick={() => void syncGh()}
+            >
+              <RefreshCwIcon size={13} />
+              Sync now
+            </Button>
+          </SettingsRow>
+          {shownError && (
+            <div className="py-2 text-xs text-error-ink">{shownError}</div>
+          )}
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
+
+  let signInDescription =
+    'Creates or connects your n8n Loop account, uploads your local threads and settings, and unlocks cloud sandboxes. Signing out copies everything back to this computer.';
+
+  let signInLabel = 'Continue with Google';
+
+  if (status.busy === 'signing-in') {
+    signInDescription = 'Finish signing in in your browser…';
+    signInLabel = 'Waiting for browser…';
+  } else if (status.busy === 'uploading') {
+    signInDescription = 'Uploading your local threads and settings…';
+    signInLabel = 'Uploading…';
+  }
+
+  return (
+    <SettingsSection
+      title="Cloud account"
+      hint="Everything works locally without an account."
+    >
+      <SettingsCard>
+        <SettingsRow
+          title="Sign in with Google"
+          description={signInDescription}
+        >
+          <Button
+            size="sm"
+            disabled={working || !effectiveServer.trim()}
+            onClick={() => void signIn()}
+          >
+            <GoogleMark />
+            {signInLabel}
+          </Button>
+        </SettingsRow>
+        {showServer ? (
+          <SettingsRow
+            title="Server"
+            description="The n8n Loop cloud server to sign in to."
+          >
+            <Input
+              aria-label="Account server URL"
+              className="h-8 w-72"
+              value={effectiveServer}
+              disabled={working}
+              placeholder="https://loop-34-49-224-49.sslip.io"
+              onChange={e => setServerDraft(e.target.value)}
+              onBlur={() => {
+                const api = local();
+                const trimmed = effectiveServer.trim();
+
+                if (api && trimmed && trimmed !== status.serverUrl) {
+                  void api
+                    .accountSetServerUrl(trimmed)
+                    .then(next => {
+                      setAccountStatus(next);
+                      setServerDraft(null);
+                    })
+                    .catch(() => {});
+                }
+              }}
+            />
+          </SettingsRow>
+        ) : (
+          <div className="flex items-center justify-between py-2.5 type-caption text-muted-ink">
+            <span>
+              Server: <code className="text-ink">{status.serverUrl}</code>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowServer(true)}
+              className="cursor-pointer text-muted-ink underline-offset-2 hover:text-ink hover:underline"
+            >
+              Change server
+            </button>
+          </div>
+        )}
+        {shownError && (
+          <div className="py-2 text-xs text-error-ink">{shownError}</div>
+        )}
+      </SettingsCard>
+    </SettingsSection>
   );
 }
 

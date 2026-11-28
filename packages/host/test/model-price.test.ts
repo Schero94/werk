@@ -69,9 +69,9 @@ test("a hand-edited price that doesn't parse counts as none", () => {
     );
 });
 
-function storeWithNeon(price?: {input: number; output: number}) {
+async function storeWithNeon(price?: {input: number; output: number}) {
   const env = testEnv(mkdtempSync(path.join(tmpdir(), 'rokura-price-')));
-  const store = new SettingsStore(env);
+  const store = await SettingsStore.open(env);
   const credentialId = store.addCredential(
     {
       name: 'Neon',
@@ -101,8 +101,8 @@ function storeWithNeon(price?: {input: number; output: number}) {
   return {env, store, id: id!};
 }
 
-test("the context page and memory calls see a custom model's price", () => {
-  const {store, id} = storeWithNeon({input: 2, output: 8});
+test("the context page and memory calls see a custom model's price", async () => {
+  const {store, id} = await storeWithNeon({input: 2, output: 8});
   const ctx = {
     settings: store,
     catalog,
@@ -133,7 +133,7 @@ test("the context page and memory calls see a custom model's price", () => {
 
 test('calls on a custom model land in the ledger at its price then, and a price set mid-thread applies from the next call', async t => {
   t.after(() => setUsageMeter(undefined));
-  const {env, store, id} = storeWithNeon();
+  const {env, store, id} = await storeWithNeon();
   const ledger = new UsageLedger(env.dataDir);
   setUsageMeter(ledger.meter(livePrice(() => catalog, store)));
 
@@ -173,13 +173,13 @@ test('calls on a custom model land in the ledger at its price then, and a price 
   };
 
   await call();
-  assert.equal(ledger.spend('t1')!.unpriced, 1);
-  assert.equal(ledger.spend('t1')!.cost, 0);
+  assert.equal((await ledger.spend('t1'))!.unpriced, 1);
+  assert.equal((await ledger.spend('t1'))!.cost, 0);
 
   store.updateModel(id, {price: {input: 2, output: 8}});
   await call();
 
-  const spend = ledger.spend('t1')!;
+  const spend = (await ledger.spend('t1'))!;
   assert.equal(spend.calls, 2);
   // The first call stays unpriced: the ledger keeps what each call cost when it ran.
   assert.equal(spend.unpriced, 1);
@@ -187,8 +187,8 @@ test('calls on a custom model land in the ledger at its price then, and a price 
   assert.equal(spend.cost, 2 + 0.8);
 });
 
-test('livePrice reads the refreshed catalog after launch rather than the initial snapshot', () => {
-  const {store} = storeWithNeon();
+test('livePrice reads the refreshed catalog after launch rather than the initial snapshot', async () => {
+  const {store} = await storeWithNeon();
   let current: typeof catalog = {};
   const priceOf = livePrice(() => current, store);
 

@@ -1,3 +1,4 @@
+import {hostTerminalCall} from '@n8n-loop/protocol/host-api/capabilities';
 import type {N8nLoopApi} from '@n8n-loop/protocol/host-api/ipc';
 import {
   invokeChannels,
@@ -90,10 +91,15 @@ function callServer(name: string, args: unknown[]): Promise<unknown> {
 }
 
 for (const [name, channel] of Object.entries(invokeChannels)) {
-  api[name] =
-    server && !mainCalls.has(name)
+  api[name] = !server
+    ? (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
+    : !mainCalls.has(name)
       ? (...args: unknown[]) => callServer(name, args)
-      : (...args: unknown[]) => ipcRenderer.invoke(channel, ...args);
+      : // This computer's terminals are main's; a cloud machine's are the server's.
+        (...args: unknown[]) =>
+          hostTerminalCall(name, args)
+            ? callServer(name, args)
+            : ipcRenderer.invoke(channel, ...args);
 }
 
 const workspace = workspaceClient(cursor =>

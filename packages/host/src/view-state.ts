@@ -17,7 +17,9 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
  */
 export class ViewState {
   private readonly doc: JsonDoc<Record<string, unknown>>;
-  private values: Record<string, unknown> | undefined;
+  private values: Record<string, unknown> = {};
+  private loaded = false;
+  private pendingWrite: Promise<void> = Promise.resolve();
 
   constructor(
     documents: DocumentStore,
@@ -28,27 +30,39 @@ export class ViewState {
     });
   }
 
-  all(): Record<string, unknown> {
-    this.values ??= this.doc.read();
+  async load(): Promise<void> {
+    if (this.loaded) return;
+    this.values = await this.doc.read();
+    this.loaded = true;
+  }
+
+  async all(): Promise<Record<string, unknown>> {
+    await this.load();
 
     return {...this.values};
   }
 
-  set(key: string, value: unknown): void {
+  async set(key: string, value: unknown): Promise<void> {
+    await this.load();
     const text =
       value === null || value === undefined ? undefined : JSON.stringify(value);
 
     if (text !== undefined && text.length > MAX_VIEW_VALUE)
       throw new Error(`View state "${key}" is too big to keep.`);
 
-    const values = {...this.all()};
+    const values = {...this.values};
     const before = values[key];
     if (text === undefined) delete values[key];
     else values[key] = JSON.parse(text) as unknown;
     if (JSON.stringify(before) === text) return;
 
-    this.doc.write(values);
     this.values = values;
+    const next = this.pendingWrite.then(() => this.doc.write(values));
+    this.pendingWrite = next.catch(err => {
+      console.error('ViewState write failed:', err);
+    });
+
+    await next;
     this.onChange(key, text === undefined ? null : values[key]);
   }
 }

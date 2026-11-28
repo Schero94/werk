@@ -29,4 +29,9 @@ export class HostEvents {
 
     return () => this.listeners.delete(listener);
   }
+
+  /** Number of active push subscribers (e.g. open SSE streams or renderer windows). */
+  get listenerCount(): number {
+    return this.listeners.size;
+  }
 }

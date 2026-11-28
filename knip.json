@@ -3,9 +3,15 @@
   "ignore": ["**/components/ui/**", ".agents/**"],
   "ignoreBinaries": ["ditto", "pkill", "plutil", "rg"],
   "workspaces": {
+    ".": {
+      "entry": ["scripts/*.mjs"]
+    },
     "apps/desktop": {
       "entry": ["scripts/*.{cjs,mjs}"],
       "ignoreDependencies": ["elkjs", "mermaid"]
+    },
+    "apps/server": {
+      "entry": ["scripts/*.mjs"]
     },
     "apps/web": {
       "ignoreDependencies": ["@fontsource-variable/inter"]

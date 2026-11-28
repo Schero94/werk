@@ -66,9 +66,10 @@ export function worktreeMenu({
   onRemove: (force: boolean) => void;
   openConflicts?: () => void;
 }): ReactNode {
+  const isLocal = Boolean(localApi());
   const usable = !busy && !worktree.problem;
   // Bringing a Cloud worktree's work here: no push to origin, Cloud is left as it is.
-  const move = placement === 'cloud' && (
+  const move = placement === 'cloud' && isLocal && (
     <DropdownMenuItem
       disabled={!usable}
       onClick={() =>
@@ -257,10 +258,12 @@ export function cloudMenuItems({
         <GlobeIcon size={13} />
         Open preview…
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={onEditSecrets}>
-        <KeyRoundIcon size={13} />
-        Secret files…
-      </DropdownMenuItem>
+      {Boolean(localApi()) && (
+        <DropdownMenuItem onClick={onEditSecrets}>
+          <KeyRoundIcon size={13} />
+          Secret files…
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem
         disabled={!onOpenCloudSettings}
         onClick={() => onOpenCloudSettings?.()}

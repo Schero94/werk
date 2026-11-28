@@ -1,4 +1,4 @@
-import type {LocalApi} from '@n8n-loop/protocol/host-api/ipc';
+import type {Placement} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {
@@ -15,6 +15,7 @@ import {agentAsk, browsingNow} from '@/features/browser/agent-ask';
 import {isBrowserTabId, useBrowserTabs} from '@/features/browser/browser-tabs';
 import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
+import {terminals} from '@/lib/host';
 import {useKeptByKey} from '@/lib/kept-tabs';
 
 const isString = (v: unknown): v is string => typeof v === 'string';
@@ -41,13 +42,17 @@ interface Options {
   threadId: string | null;
   /** What the file tree, file tabs and terminals are kept by: the thread, or the project on a new thread's page. */
   explorerKey: string | null;
-  place: {projectId: string; worktreeId: string | null} | null;
+  /** The checkout its terminals open in: this computer's, or the project's cloud machine. */
+  place: {
+    projectId: string;
+    worktreeId: string | null;
+    placement?: Placement;
+  } | null;
   projectId: string | null;
   worktreeId: string | null;
   artifacts: Artifacts;
   items: Item[];
   running: boolean;
-  local: LocalApi | undefined;
   /** The tab in front, or null for the thread's page. */
   activeTabId: string | null;
   setActiveTabId(id: string | null): void;
@@ -66,7 +71,6 @@ export function useThreadTabs({
   artifacts,
   items,
   running,
-  local,
   activeTabId,
   setActiveTabId,
 }: Options) {
@@ -79,7 +83,10 @@ export function useThreadTabs({
   // The tool tab last in front, which Ctrl+` returns to.
   const lastToolTab = useRef<string | null>(null);
   // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
-  const placeTabs = usePlaceTabs(projectId, worktreeId);
+  const placement = place?.placement ?? 'local';
+  const placeTabs = usePlaceTabs(projectId, worktreeId, placement);
+  // Undefined where no terminal can open: this computer, seen from the web app.
+  const shells = terminals(placement);
   const toolTabs = useMemo(
     () => placeTabs.filter(t => t.owner === explorerKey),
     [placeTabs, explorerKey],
@@ -229,12 +236,12 @@ export function useThreadTabs({
   };
 
   const openTerminalTab = async (folderIndex?: number) => {
-    if (!place || !local) return;
+    if (!place || !shells) return;
 
     try {
       if (!explorerKey) return;
       selectTab(
-        (await local.openTerminalTab(place, explorerKey, folderIndex)).id,
+        (await shells.openTerminalTab(place, explorerKey, folderIndex)).id,
       );
     } catch (err) {
       console.error(err);
@@ -260,8 +267,8 @@ export function useThreadTabs({
     else if (isArtifactTabId(id)) artifactTabs.close(id);
     else if (isFileTabId(id)) fileTabs.close(id);
     else if (isCommandTabId(id)) commandTabs.close(id);
-    else if (place && local)
-      void local
+    else if (place && shells)
+      void shells
         .closeTab(place, id)
         .catch((err: unknown) => console.error(err));
   };
@@ -282,8 +289,8 @@ export function useThreadTabs({
       ]);
     });
 
-    if (place && local)
-      void local
+    if (place && shells)
+      void shells
         .adoptTabs(place, from, to)
         .catch((err: unknown) => console.error(err));
   };

@@ -136,7 +136,7 @@ export function SourceControl({
   comments: ReviewComment[];
   viewed: Set<string>;
   git: GitActions;
-  /** A cloud thread's files can't be staged, committed or discarded yet. */
+  /** A cloud thread's files can't be staged or committed from here yet (discard works). */
   cloud: boolean;
   /** The project's worktrees, so the branch picker can go to the one that holds a branch. */
   worktrees: {id: string; name: string}[];
@@ -254,7 +254,7 @@ export function SourceControl({
     return counts;
   }, [comments]);
 
-  const canDiscard = !cloud && git.busy === null;
+  const canDiscard = git.busy === null;
   const canCommit =
     !cloud && git.busy === null && staged.length > 0 && !!message.trim();
 
@@ -445,23 +445,21 @@ export function SourceControl({
               <TooltipContent>Stage</TooltipContent>
             </Tooltip>
           )}
-          {!cloud && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
-                    aria-label={`Discard changes in ${path}`}
-                    disabled={!canDiscard}
-                    onClick={() => void discard([path])}
-                    className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                  />
-                }
-              >
-                <Undo2Icon size={13} />
-              </TooltipTrigger>
-              <TooltipContent>Discard changes</TooltipContent>
-            </Tooltip>
-          )}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <SidebarAction
+                  aria-label={`Discard changes in ${path}`}
+                  disabled={!canDiscard}
+                  onClick={() => void discard([path])}
+                  className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
+                />
+              }
+            >
+              <Undo2Icon size={13} />
+            </TooltipTrigger>
+            <TooltipContent>Discard changes</TooltipContent>
+          </Tooltip>
           {stats && !binary && <LineStat {...stats} />}
         </ContextMenuTrigger>
         <ContextMenuContent>

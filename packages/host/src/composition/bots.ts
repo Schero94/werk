@@ -32,17 +32,19 @@ function placeSources(own: string, folders: readonly string[] = []) {
 }
 
 /** Bots, each in a place of its own with one conversation. Started by the caller. */
-export function composeBots(ctx: AppContext): Bots {
+export function composeBots(ctx: AppContext): Promise<Bots> {
   const {store, settings, env} = ctx;
 
-  return new Bots({
+  return Bots.open({
     documents: ctx.storage.documents,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
       mkdirSync(folder, {recursive: true});
+      // On cloud-only hosts a bot never mounts arbitrary server folders, only its own scratch folder.
+      const folders = env.cloudOnly ? [] : input.folders;
       const project = store.createProject({
         name,
-        sources: placeSources(folder, input.folders),
+        sources: placeSources(folder, folders),
         ...(input.icon && {icon: input.icon}),
       });
 
@@ -89,11 +91,13 @@ export function composeBots(ctx: AppContext): Bots {
         store.updateProject(bot.projectId, {
           name: bot.name,
           // The folders it works in, then its own; a folder it already had keeps its id.
-          sources: placeSources(own, bot.folders).map(s => {
-            const id = byPath.get(s.path);
+          sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(
+            s => {
+              const id = byPath.get(s.path);
 
-            return id ? {...s, id} : s;
-          }),
+              return id ? {...s, id} : s;
+            },
+          ),
           ...(bot.icon && {icon: bot.icon}),
         });
       }
@@ -132,7 +136,7 @@ export function composeBots(ctx: AppContext): Bots {
     },
     removePlace: (bot: StoredBot) => {
       if (ctx.threads.status(bot.threadId) === 'running')
-        ctx.threads.session(bot.threadId).cancel();
+        ctx.threads.liveSession(bot.threadId)?.cancel();
 
       if (store.project(bot.projectId)) {
         for (const threadId of store.deleteProject(bot.projectId))

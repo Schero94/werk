@@ -50,11 +50,11 @@ export interface MemoryParts {
 }
 
 /** Makes memory's parts and starts them: the daily pass, the first count of everyday words, legacy memory taken in. */
-export function composeMemory(deps: MemoryDeps): MemoryParts {
+export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
   const {env, settings, store} = deps;
   const push = deps.events.push.bind(deps.events);
 
-  const memoryCalls = new MemoryCallLog(deps.storage);
+  const memoryCalls = await MemoryCallLog.open(deps.storage);
   const memory = new JsonMemoryStore(
     env,
     () => settings.secretValues(),
@@ -75,7 +75,7 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
 
   memory.watch(() => push('memoryChanged', null));
 
-  const memoryWatch = new MemoryWatch({
+  const memoryWatch = await MemoryWatch.open({
     dataDir: env.dataDir,
     storage: deps.storage,
     memory,
@@ -163,7 +163,7 @@ export function composeMemory(deps: MemoryDeps): MemoryParts {
     },
     transcript: async threadId => {
       try {
-        return eventsTranscript(store.loadThread(threadId).events);
+        return eventsTranscript((await store.loadThread(threadId)).events);
       } catch {
         return undefined;
       }
@@ -191,20 +191,20 @@ function countWords(store: WorkspaceStore, memoryWatch: MemoryWatch): void {
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, WORD_COUNT_THREADS);
 
-  const next = (i: number) => {
+  const next = async (i: number) => {
     const meta = recent[i];
     if (!meta) return memoryWatch.countedWords();
 
     try {
-      memoryWatch.countThread(meta.id, store.peekEvents(meta.id));
+      memoryWatch.countThread(meta.id, await store.peekEvents(meta.id));
     } catch {
       // A thread that can't be read is skipped.
     }
 
-    setTimeout(() => next(i + 1), 50).unref?.();
+    setTimeout(() => void next(i + 1), 50).unref?.();
   };
 
-  setTimeout(() => next(0), 10_000).unref?.();
+  setTimeout(() => void next(0), 10_000).unref?.();
 }
 
 /** Memory an earlier copy of the app's data left behind, taken in once. */

@@ -250,7 +250,7 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
   const before = process.env.N8N_LOOP_HOME;
   process.env.N8N_LOOP_HOME = loopHome;
 
-  const host = createHost({
+  const host = await createHost({
     env: {...testEnv(join(home, 'data')), homeDir: home},
     loadCatalog: false,
   });

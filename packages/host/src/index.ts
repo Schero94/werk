@@ -30,6 +30,8 @@ export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
 export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
+export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
+export {ExternalOAuthCallback, type OAuthCallback} from '@n8n-loop/mcp';
 export {
   type BrowserControl,
   type BrowserPage,
@@ -89,6 +91,12 @@ export {
   snapshotThread,
 } from './git/snapshot.ts';
 export {copyStorage, type CopyCount} from './data/copy-storage.ts';
+export {
+  exportStorageSnapshot,
+  importStorageSnapshot,
+  type SnapshotImportCount,
+  type StorageSnapshot,
+} from './data/snapshot.ts';
 export {fileStorage} from './data/file-storage.ts';
 export {
   DATABASE_DIR,
@@ -99,3 +107,20 @@ export {
   openStorage,
 } from './data/pg/open-storage.ts';
 export type {Storage} from './data/storage.ts';
+export {BindingBackend} from './data/host-bindings.ts';
+export {migrate} from './data/pg/migrations.ts';
+export {type PgStorage, pgStorage} from './data/pg/pg-storage.ts';
+export {ServerSql} from './data/pg/server-sql.ts';
+export {type Sql, type SqlValue} from './data/pg/sql.ts';
+export {
+  type BlobStore,
+  FileBlobStore,
+  MemoryBlobStore,
+  normalizeBlobKey,
+  PrefixedBlobStore,
+} from './data/blob-store.ts';
+export {GcsBlobStore, type GcsBlobStoreOptions} from './data/gcs-blob-store.ts';
+export {
+  flushDataDirToBlobs,
+  hydrateDataDirFromBlobs,
+} from './data/blob-sync.ts';

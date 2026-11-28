@@ -277,7 +277,7 @@ test('cloud source is read through the sandbox, never the host filesystem', asyn
 
 test('a remote client can retrieve saved guides and cannot name arbitrary paths', async t => {
   const {base, sandbox} = await setup(t);
-  const host = createHost({
+  const host = await createHost({
     env: testEnv(join(base, 'data')),
     loadCatalog: false,
   });
@@ -331,7 +331,7 @@ test('a remote client can retrieve saved guides and cannot name arbitrary paths'
     /Thread not found/,
   );
 
-  const fork = host.context.store.forkThread(meta.id, 1, () => ({
+  const fork = await host.context.store.forkThread(meta.id, 1, () => ({
     events: [],
     history: [],
   }));

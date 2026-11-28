@@ -8,7 +8,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import {CloudOffError} from '../cloud/cloud';
+import {CloudOffError, CloudSetupError} from '../cloud/cloud';
 import {
   type Carried,
   fetchCheckout,
@@ -81,6 +81,7 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
 
   return {
     async cloudSecretCandidates(projectId) {
+      if (ctx.env.cloudOnly) return [];
       const folder = folderOf(project(projectId));
       if (!folder) return [];
       const found: string[] = [];
@@ -132,8 +133,8 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
     setupCloud(projectId, secretFiles) {
       const p = project(projectId);
       if (!ctx.cloud.enabled) throw new CloudOffError();
-      if (!ctx.cloud.available)
-        throw new Error('Connect Daytona in Settings → Cloud first.');
+      const problem = ctx.cloud.setupProblem();
+      if (problem) throw new CloudSetupError(problem);
       if (!folderOf(p) && !p.sources.some(s => s.kind === 'repo'))
         throw new Error('Cloud needs a git repository with a remote.');
       store.updateCloud(projectId, {state: 'setting-up', secretFiles});
@@ -153,6 +154,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
     },
 
     setCloudSecretFiles(projectId, secretFiles) {
+      if (ctx.env.cloudOnly)
+        throw new Error(
+          'Secret files are only copied from a desktop computer.',
+        );
       if (!project(projectId).cloud)
         throw new Error("This project's Cloud isn't set up yet.");
       store.updateCloud(projectId, {secretFiles});
@@ -181,6 +186,8 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
     },
 
     async sendWorktreeToCloud(projectId, worktreeId) {
+      if (ctx.env.cloudOnly)
+        throw new Error('This host only runs in the cloud.');
       const p = project(projectId);
       if (p.cloud?.state !== 'ready')
         throw new Error("Set up this project's Cloud first.");
@@ -274,6 +281,8 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
     },
 
     async openCloudWorktreeLocally(projectId, worktreeId) {
+      if (ctx.env.cloudOnly)
+        throw new Error('Opening a worktree locally needs the desktop app.');
       const p = project(projectId);
       const w = p.worktrees?.find(x => x.id === worktreeId);
       if (!w || w.placement !== 'cloud')
