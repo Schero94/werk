@@ -1,4 +1,5 @@
 export {BranchPicker} from './branch-picker';
+export type {PlaceAction} from './place-actions';
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
 export {Sidebar} from './sidebar';
 export {

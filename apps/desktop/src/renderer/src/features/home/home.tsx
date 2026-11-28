@@ -39,6 +39,7 @@ import {
   PageHeader,
   PageTitle,
 } from '@/components/page';
+import {PlaceMenu} from '@/components/place-menu';
 import {
   SettingsCard,
   SettingsGroup,
@@ -50,15 +51,10 @@ import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {menuMetaClass} from '@/components/ui/menu-styles';
 import {McpLogo} from '@/features/mcp';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
@@ -490,13 +486,6 @@ export function PixelDither() {
 }
 
 /**
- * The chosen place is marked by a selected row rather than a check, so no room is kept for one on the right and every
- * row, "New worktree…" included, lines up on the same edges.
- */
-const placeItemClass =
-  'pr-2 data-checked:bg-selected data-checked:text-ink [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden';
-
-/**
  * "on <place>" under the greeting: where the new thread starts, Local by its branch or a worktree by its name, as a
  * menu to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
  * there is nothing to choose.
@@ -556,9 +545,6 @@ function PlacePicker({
     ? worktrees.find(w => w.id === worktreeId)
     : undefined;
 
-  const branchOf = (w: (typeof worktrees)[number]) =>
-    [...new Set(w.repos.map(r => r.branch))].join(', ');
-
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
   const mainLabel = branch ?? localName;
   const name = current ? current.name : mainLabel;
@@ -573,67 +559,20 @@ function PlacePicker({
       )}
     >
       <span className="shrink-0 opacity-70">on</span>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:text-ink"
-          title={`${name}. Choose where the thread starts`}
-        >
-          <Icon size={12} className="shrink-0" />
-          <span className="truncate">{name}</span>
-          <ChevronDownIcon size={12} className="shrink-0" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="center"
-          sideOffset={6}
-          className="w-72 max-w-none text-left"
-        >
-          <DropdownMenuRadioGroup
-            value={worktreeId ?? ''}
-            onValueChange={v => {
-              const next = (v as string) || null;
-              if (next !== worktreeId) onPlace(next);
-            }}
-          >
-            <DropdownMenuGroup>
-              <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
-              <DropdownMenuRadioItem value="" className={placeItemClass}>
-                <GitBranchIcon />
-                <span className="min-w-0 truncate">{mainLabel}</span>
-              </DropdownMenuRadioItem>
-              {worktrees.map(w => {
-                const b = branchOf(w);
-
-                return (
-                  <DropdownMenuRadioItem
-                    key={w.id}
-                    value={w.id}
-                    className={placeItemClass}
-                    disabled={!!w.problem}
-                    title={w.problem ?? w.name}
-                  >
-                    <GitForkIcon />
-                    <span className="min-w-0 truncate">{w.name}</span>
-                    {b && b !== w.name && (
-                      <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
-                        {b}
-                      </span>
-                    )}
-                  </DropdownMenuRadioItem>
-                );
-              })}
-            </DropdownMenuGroup>
-          </DropdownMenuRadioGroup>
-          {onNewWorktree && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onNewWorktree}>
-                <PlusIcon size={13} />
-                New worktree…
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <PlaceMenu
+        project={project}
+        worktreeId={worktreeId}
+        placement={placement}
+        mainLabel={mainLabel}
+        onPlace={onPlace}
+        onNewWorktree={onNewWorktree}
+        title={`${name}. Choose where the thread starts`}
+        triggerClassName="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:text-ink"
+      >
+        <Icon size={12} className="shrink-0" />
+        <span className="truncate">{name}</span>
+        <ChevronDownIcon size={12} className="shrink-0" />
+      </PlaceMenu>
     </p>
   );
 }

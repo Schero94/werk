@@ -1568,6 +1568,24 @@ export function App() {
             // Only a blank thread can still change where it runs.
             placements={session.threadId ? undefined : workspace.placements}
             onPlacement={p => void host.newThread(project.id, undefined, p)}
+            onPlace={
+              session.threadId
+                ? undefined
+                : id =>
+                    void host.newThread(project.id, id ?? undefined, placement)
+            }
+            onNewWorktree={
+              canNewWorktree(project.id)
+                ? () => requestNewWorktree(project.id)
+                : undefined
+            }
+            onGoToWorktree={id =>
+              void returnToPlace(workspace.threads, {
+                projectId: project.id,
+                worktreeId: id,
+                placement,
+              })
+            }
             onOpenTerminal={
               local && placement === 'local' ? tabs.showTerminal : undefined
             }

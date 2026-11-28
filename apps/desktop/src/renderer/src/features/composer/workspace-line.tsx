@@ -1,13 +1,27 @@
-import type {Placement, Project} from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon, GitForkIcon, LaptopIcon} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import type {
+  Placement,
+  Project,
+  WorktreeStatus,
+} from '@n8n-loop/protocol/host-api/types';
+import {
+  ArrowDownToLineIcon,
+  ChevronDownIcon,
+  CloudIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  LaptopIcon,
+} from 'lucide-react';
+import {useCallback, useEffect, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
+import {PlaceMenu} from '@/components/place-menu';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SourceIcon, sourceDetail} from '@/features/projects';
+import {BranchPicker, type PlaceAction} from '@/features/sidebar';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /**
  * The quiet line under the composer: the folders the thread works in and the branch, on the left, and the thread's
@@ -19,6 +33,9 @@ export function WorkspaceLine({
   placement = 'local',
   placements,
   onPlacement,
+  onPlace,
+  onNewWorktree,
+  onGoToWorktree,
   onOpenTerminal,
   cost,
   onShowCost,
@@ -33,34 +50,53 @@ export function WorkspaceLine({
   /** Where the thread could run instead; given only while it can still change, i.e. before it starts. */
   placements?: Placement[];
   onPlacement?: (placement: Placement) => void;
+  /** Switches where a new thread starts (a worktree id, or null for the main checkout); omitted once the thread has started. */
+  onPlace?: (worktreeId: string | null) => void;
+  /** Opens the new worktree dialog from the place or branch picker; absent when the project can't make one now. */
+  onNewWorktree?: () => void;
+  /** Goes to a worktree by id when picking a branch already held by one in the active-thread branch picker. */
+  onGoToWorktree?: (worktreeId: string) => void;
   onOpenTerminal?: () => void;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
 }) {
-  const [currentBranch, setCurrentBranch] = useState<string | null>(null);
+  const [status, setStatus] = useState<WorktreeStatus | null>(null);
+  const [busy, setBusy] = useState(false);
   const cloud = placement === 'cloud';
+
+  const loadStatus = useCallback(() => {
+    if (cloud) return Promise.resolve();
+
+    return host
+      .getWorktreeStatus(project.id)
+      .then(s => setStatus(s))
+      .catch(() => setStatus(null));
+  }, [project.id, cloud]);
 
   // Local's branch can change outside the app, so it's read again when the window comes back into focus.
   useEffect(() => {
-    if (worktreeId || cloud) return;
+    if (cloud) return;
     let live = true;
     const load = () =>
       host
         .getWorktreeStatus(project.id)
-        .then(s => live && setCurrentBranch(s.git ? s.branch : null))
-        .catch(() => live && setCurrentBranch(null));
+        .then(s => live && setStatus(s))
+        .catch(() => live && setStatus(null));
 
-    load();
+    void load();
     window.addEventListener('focus', load);
 
     return () => {
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, worktreeId, cloud]);
+  }, [project.id, cloud]);
 
+  const currentBranch = status?.git ? status.branch : null;
+  const localDirty = status?.git ? status.current.dirty : 0;
+  const worktrees = project.worktrees.filter(w => w.placement === placement);
   const worktree = worktreeId
     ? project.worktrees.find(w => w.id === worktreeId)
     : undefined;
@@ -83,14 +119,113 @@ export function WorkspaceLine({
     : null;
 
   const canSwitch = !!onPlacement && (placements?.length ?? 0) > 1;
+  const canPickPlace = !!onPlace && (worktrees.length > 0 || !!onNewWorktree);
+  const canPickBranch = !canPickPlace && !cloud && !worktree && !!currentBranch;
+  const localName = placement === 'cloud' ? 'Cloud' : 'Local';
+  const mainLabel = currentBranch ?? localName;
+
+  const askAgentHere = async (text: string) => {
+    await host.newThread(project.id, undefined, placement);
+    await host.sendMessage({text, attachments: []});
+  };
+
+  const switchBranch = async (target: string, create?: boolean) => {
+    setBusy(true);
+    let problem: string | null = null;
+
+    try {
+      await host.checkoutLocal(
+        project.id,
+        target,
+        placement,
+        undefined,
+        create,
+      );
+    } catch (err) {
+      problem = ipcErrorMessage(err);
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+
+    if (problem === null) return;
+    await askAgentHere(
+      [
+        `Switching ${localName} to \`${target}\` (\`git checkout ${create ? '-b ' : ''}${target}\`) failed:`,
+        '```',
+        problem,
+        '```',
+        `Work out why, then lay out the ways to get ${localName} onto \`${target}\` (e.g. stash the changes, commit them, or bring them along and resolve the clash) and ask which I want before doing anything that could lose work. Then do it.`,
+      ].join('\n'),
+    );
+  };
+
+  const pullBranch = async (target: string) => {
+    setBusy(true);
+    let problem: string | null = null;
+
+    try {
+      const result = await host.pullCurrent(project.id, placement);
+      const warnings = result.warnings ?? [];
+      if (warnings.length && !result.conflicts?.length)
+        problem = warnings.join('\n\n');
+    } catch (err) {
+      problem = ipcErrorMessage(err);
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+
+    if (problem === null) return;
+    await askAgentHere(
+      [
+        `Pulling \`${target}\` in ${localName} (\`git pull --rebase --autostash\`) failed:`,
+        '```',
+        problem,
+        '```',
+        'Work out why and get the branch up to date with its remote. If it needs a merge or rebase, or anything that could drop local or remote commits, explain the options and ask before doing it.',
+      ].join('\n'),
+    );
+  };
+
+  const branchActions: PlaceAction[] = currentBranch
+    ? [
+        {
+          key: 'pull',
+          label: `Pull ${currentBranch}`,
+          icon: ArrowDownToLineIcon,
+          blocked: busy ? 'Another git change is running' : undefined,
+          act: () => void pullBranch(currentBranch),
+        },
+      ]
+    : [];
 
   const where = worktree
     ? `${worktree.name}, on ${branch}${base ? `, made from ${base}` : ''}`
     : `Local, on ${branch}`;
 
+  const branchContent = (
+    <>
+      {/* A worktree's icon, as on its row in the sidebar. */}
+      {worktree ? <GitForkIcon size={11} /> : <GitBranchIcon size={11} />}
+      {branch}
+      {worktree ? (
+        base && (
+          <span className="inline-flex items-center gap-[5px] dark:opacity-70">
+            (from
+            <GitBranchIcon size={11} />
+            {base})
+          </span>
+        )
+      ) : (
+        <span className="dark:opacity-70">(Local)</span>
+      )}
+    </>
+  );
+
   return (
     <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft">
-      <p className="flex min-w-0 flex-1 flex-wrap gap-3">
+      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
         {project.sources.map(a => (
           <span
             key={a.id}
@@ -101,27 +236,67 @@ export function WorkspaceLine({
             {sourceNames?.get(a.id) ?? a.name}
           </span>
         ))}
-        {branch && (
-          <span
-            className="inline-flex items-center gap-[5px]"
-            title={worktree ? `Worktree ${where}` : where}
-          >
-            {/* A worktree's icon, as on its row in the sidebar. */}
-            {worktree ? <GitForkIcon size={11} /> : <GitBranchIcon size={11} />}
-            {branch}
-            {worktree ? (
-              base && (
-                <span className="inline-flex items-center gap-[5px] dark:opacity-70">
-                  (from
-                  <GitBranchIcon size={11} />
-                  {base})
-                </span>
-              )
-            ) : (
-              <span className="dark:opacity-70">(Local)</span>
-            )}
-          </span>
-        )}
+        {branch &&
+          (canPickPlace ? (
+            <PlaceMenu
+              project={project}
+              worktreeId={worktreeId}
+              placement={placement}
+              mainLabel={mainLabel}
+              onPlace={onPlace}
+              onNewWorktree={onNewWorktree}
+              align="start"
+              side="top"
+              title={`${worktree ? worktree.name : mainLabel}. Choose where the thread starts`}
+              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
+            >
+              {branchContent}
+              <ChevronDownIcon size={11} className="shrink-0" />
+            </PlaceMenu>
+          ) : canPickBranch ? (
+            <BranchPicker
+              projectId={project.id}
+              placement={placement}
+              current={currentBranch}
+              dirty={localDirty}
+              disabled={busy}
+              side="top"
+              triggerTitle="Switch branch"
+              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
+              trigger={
+                <>
+                  {branchContent}
+                  <ChevronDownIcon size={11} className="shrink-0" />
+                </>
+              }
+              onSwitch={(target, create) => void switchBranch(target, create)}
+              onWorktree={target =>
+                void host.createWorktree(project.id, {
+                  existing: target,
+                  placement,
+                })
+              }
+              onGoTo={name => {
+                const w = worktrees.find(x => x.name === name);
+                if (!w) return;
+                if (onGoToWorktree) onGoToWorktree(w.id);
+                else void host.newThread(project.id, w.id, placement);
+              }}
+              onAgent={text => void askAgentHere(text)}
+              onNewWorktree={() => {
+                if (onNewWorktree) onNewWorktree();
+                else void host.createWorktree(project.id, {placement});
+              }}
+              actions={branchActions}
+            />
+          ) : (
+            <span
+              className="inline-flex items-center gap-[5px]"
+              title={worktree ? `Worktree ${where}` : where}
+            >
+              {branchContent}
+            </span>
+          ))}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
       {cost !== undefined && (

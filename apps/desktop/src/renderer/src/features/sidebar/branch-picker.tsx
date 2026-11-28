@@ -32,6 +32,10 @@ const WAITING =
  */
 export function BranchPicker({
   icon,
+  trigger,
+  triggerClassName,
+  triggerTitle,
+  side,
   projectId,
   placement,
   repo,
@@ -48,6 +52,11 @@ export function BranchPicker({
 }: {
   /** Drawn as the place row's own icon, made a button, rather than as a line under its name. */
   icon?: ReactNode;
+  /** Custom trigger label; when given, replaces the default branch-line trigger. */
+  trigger?: ReactNode;
+  triggerClassName?: string;
+  triggerTitle?: string;
+  side?: 'top' | 'bottom';
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
   placement: Placement;
@@ -250,6 +259,13 @@ export function BranchPicker({
         >
           {icon}
         </PopoverTrigger>
+      ) : trigger ? (
+        <PopoverTrigger
+          title={triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')}
+          className={triggerClassName}
+        >
+          {trigger}
+        </PopoverTrigger>
       ) : (
         <PopoverTrigger
           title={repo ? `${repo}'s branches` : 'Branches'}
@@ -271,6 +287,7 @@ export function BranchPicker({
       )}
       <PopoverContent
         align="start"
+        side={side}
         sideOffset={4}
         className={commandPanelClass}
       >
