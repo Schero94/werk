@@ -40,6 +40,7 @@ mock.module('electron', {
     app: {
       getVersion: () => '0.1.35',
       isPackaged: true,
+      exit: () => {},
     },
     BrowserWindow: {
       getAllWindows: () => [],
@@ -168,6 +169,33 @@ test('keeps the previously staged update installable if a newer download fails',
     next: '0.1.36',
     percent: 100,
   });
+});
+
+test('installs the staged update even if beforeInstall rejects', async () => {
+  const {Updater} = await load();
+  const states: UpdateState[] = [];
+  const updater = new Updater(
+    s => states.push(s),
+    async () => {
+      throw new Error('dispose failed');
+    },
+  );
+
+  updater.start();
+
+  fakeUpdater.onCheck = () => {
+    fakeUpdater.emit('update-available', {version: '0.1.40'});
+  };
+
+  fakeUpdater.onDownload = () => {
+    fakeUpdater.emit('update-downloaded', {version: '0.1.40'});
+  };
+
+  await updater.handlers().updateCheck();
+  await updater.handlers().updateInstall();
+
+  assert.equal(fakeUpdater.quitCalls, 1);
+  assert.equal(states.at(-1)?.status, 'installing');
 
   if (originalFeed === undefined) delete process.env.LOOP_UPDATE_FEED;
   else process.env.LOOP_UPDATE_FEED = originalFeed;

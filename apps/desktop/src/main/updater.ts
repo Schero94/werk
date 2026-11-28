@@ -184,6 +184,9 @@ export class Updater {
         ]);
 
         autoUpdater.quitAndInstall();
+        // Squirrel's ShipIt is already staged and waiting for this process to exit; if Electron's quit is blocked,
+        // exit anyway so the install completes instead of hanging on "Installing…".
+        setTimeout(() => app.exit(0), INSTALL_SHUTDOWN_MS).unref();
       },
     };
   }

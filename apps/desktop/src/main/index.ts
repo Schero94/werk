@@ -173,8 +173,9 @@ const updater = new Updater(
   state => events.push('updateChanged', state),
   async () => {
     quitting = true;
-    await shutdown();
+    // Always let `autoUpdater.quitAndInstall()` exit even if `shutdown()` hits the install timeout.
     quitReady = true;
+    await shutdown();
   },
 );
 
@@ -353,14 +354,23 @@ function bootServer(): Promise<void> {
 /** Longest the app waits on quit for the last snapshots. */
 const QUIT_SNAPSHOT_MS = 5000;
 
+/** Runs a shutdown step without letting an error in one skip the rest (especially `server.stop`). */
+function safeDispose(step: () => void): void {
+  try {
+    step();
+  } catch {
+    // Best-effort during shutdown; never block server teardown or app quit.
+  }
+}
+
 async function shutdown(): Promise<void> {
-  terminals?.shutdown();
-  remoteAccount?.stop();
+  safeDispose(() => terminals?.shutdown());
+  safeDispose(() => remoteAccount?.stop());
   remoteAccount = undefined;
 
   if (quitting) {
-    find.dispose();
-    browser.dispose();
+    safeDispose(() => find.dispose());
+    safeDispose(() => browser.dispose());
   }
 
   if (server) await server.stop(QUIT_SNAPSHOT_MS, QUIT_SNAPSHOT_MS + 1000);
