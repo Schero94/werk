@@ -2125,13 +2125,10 @@ export function App() {
               onMemory={openMemory}
               onSettings={() => openSettings()}
             />
-            {/* Stays mounted so it can slide; inert keeps the hidden sidebar out of tab order. The shell animates its
-          width while the sidebar keeps its own, so content slides out instead of reflowing. */}
+            {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
+          avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
             <div
-              className={cn(
-                'relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] transition-[width] duration-(--duration-sidebar) ease-(--ease-sidebar) group-data-[sidebar=hidden]/app:w-0 group-data-[sidebar=hidden]/app:shadow-none',
-                sidebarWidth.resizing && 'transition-none',
-              )}
+              className="relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] group-data-[sidebar=hidden]/app:hidden"
               inert={!columnShown}
             >
               <SidebarResizeHandle
@@ -2263,7 +2260,7 @@ export function App() {
           sidebar hidden the page is the whole card, so its left corners round too. */}
             <div
               data-chrome="main"
-              className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] transition-[border-radius] duration-(--duration-sidebar) ease-(--ease-sidebar) [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
+              className="relative mr-2 mb-2 flex min-w-0 flex-1 overflow-hidden rounded-r-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_-4px_-4px_0)] [background:var(--color-surface)] group-data-[sidebar=hidden]/app:rounded-l-(--radius-frame) group-data-[sidebar=hidden]/app:[clip-path:none]"
               {...(canAttach ? drop.handlers : {})}
             >
               {canAttach && drop.dragging && (
