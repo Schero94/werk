@@ -233,12 +233,14 @@ test('files written after the database took over win, and the old database is se
     (await said(dataDir, on.storage, older.threadId)).text,
     /re: older app/,
   );
+
   const reopened = await openStorage(dataDir, true);
   const host = createHost({
     env: testEnv(dataDir),
     loadCatalog: false,
     storage: reopened.storage,
   });
+
   const has = host.context.store.threads.some(t => t.id === inDb.threadId);
   await host.dispose(1000);
   assert.equal(has, false, 'only what the files had');
@@ -256,23 +258,27 @@ test('an old in-use mark counts files changed after its time as newer', async ()
   const dataDir = realpathSync(
     mkdtempSync(join(tmpdir(), 'rokura-pg-oldmark-')),
   );
+
   mkdirSync(join(dataDir, DATABASE_DIR));
   writeFileSync(join(dataDir, 'workspace.json'), '{}');
   writeFileSync(
     join(dataDir, DATABASE_DIR, 'in-use'),
     '2026-11-22T20:53:23.086Z\n',
   );
+
   utimesSync(
     join(dataDir, 'workspace.json'),
     new Date('2026-11-22T20:00:00Z'),
     new Date('2026-11-22T20:00:00Z'),
   );
+
   assert.equal(dataState(dataDir), 'database');
   utimesSync(
     join(dataDir, 'workspace.json'),
     new Date('2026-11-22T21:08:00Z'),
     new Date('2026-11-22T21:08:00Z'),
   );
+
   assert.equal(dataState(dataDir), 'files-newer');
 });
 

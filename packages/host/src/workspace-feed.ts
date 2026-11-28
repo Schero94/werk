@@ -72,6 +72,7 @@ export class WorkspaceFeed {
       cursor: this.cursor,
       ...diff,
     };
+
     this.kept.push(delta);
     if (this.kept.length > KEPT) this.kept.splice(0, this.kept.length - KEPT);
     this.last = next;

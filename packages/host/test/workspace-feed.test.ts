@@ -53,6 +53,7 @@ test('a window that fell behind gets the changes it missed, or the whole workspa
     () => view(titles),
     () => {},
   );
+
   const mirror = new WorkspaceMirror();
   mirror.receive(feed.since(null));
   assert.deepEqual(feed.since(mirror.cursor), [], 'up to date');
@@ -84,6 +85,7 @@ test("the feed doesn't miss a change made in place to an object the view shares"
     () => shared,
     u => pushed.push(u),
   );
+
   feed.changed();
   (shared.threads[0] as {title: string}).title = 'changed in place';
   feed.changed();
@@ -127,6 +129,7 @@ test('a window over the wire keeps its copy from the pushes as a real host chang
     kinds.every(k => k === 'delta'),
     'after the first, only changes',
   );
+
   assert.deepEqual(gaps, []);
   assert.equal(mirror.workspace!.projects[0]!.name, 'Renamed');
   assert.deepEqual(mirror.workspace, await client.invoke('getWorkspace'));

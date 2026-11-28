@@ -65,6 +65,7 @@ export function eventsTranscript(events: readonly CoreEvent[]): string {
         lines.push(
           `[turn ${turn}] Assistant (quick reply): ${event.text.trim()}`,
         );
+
         break;
       case 'assistant.delta':
         assistant = (assistant + event.text).slice(-1500);

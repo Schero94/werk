@@ -372,6 +372,7 @@ test('a gathering trigger holds events and sends them as one message when its wi
     ...input,
     triggers: [{...input.triggers![0]!, id, gather: 15}],
   });
+
   assert.equal(bots.all()[0]!.triggers![0]!.gathered?.events.length, 2);
 
   now = 5000 + 15 * 60_000;
@@ -381,6 +382,7 @@ test('a gathering trigger holds events and sends them as one message when its wi
     posted[0]!.text,
     /What happened, 2 times:\n1\. "Fix login" failed/,
   );
+
   assert.match(posted[0]!.text, /2\. "Fix nav" failed/);
   assert.equal(posted[0]!.intent?.kind, 'trigger');
   assert.match(

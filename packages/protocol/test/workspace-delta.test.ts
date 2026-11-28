@@ -44,6 +44,7 @@ test('a diff carries only what changed, and applying it gives the next workspace
     ['t4', 't1', 't3'],
     'new first: order sent',
   );
+
   assert.equal(diff.projects, undefined);
   assert.deepEqual(diff.set, {activeThreadId: 't4'});
 
@@ -115,10 +116,12 @@ test('a client fetches the way from its copy once for every stale push', async (
     base: {epoch: 'e', seq: 1},
     cursor: {epoch: 'e', seq: 2},
   };
+
   const [one, two] = await Promise.all([
     client.received(gap),
     client.received(gap),
   ]);
+
   assert.equal(asked.length, 1);
   assert.deepEqual(one, two);
 

@@ -92,6 +92,7 @@ test("a bot's context names its triggers' projects and says which gather", () =>
     text,
     /- When a thread starts · demo \(gathered for 15 minutes\): Log it\./,
   );
+
   assert.doesNotMatch(text, /p1/);
 });
 
