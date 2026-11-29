@@ -721,6 +721,13 @@ export class ThreadRegistry {
         this.lastStatus.set(threadId, event.status);
       }
 
+      if (
+        event.status !== 'interrupted' &&
+        this.deps.store.thread(threadId)?.interrupted
+      ) {
+        this.deps.store.updateThread(threadId, {interrupted: false});
+      }
+
       this.persist(threadId);
       this.stopLease(threadId, t);
       if (t.stale) this.retire(t);
@@ -835,9 +842,15 @@ export class ThreadRegistry {
 
   private startLease(threadId: string, t: LiveThread): void {
     if (t.leaseTimer) clearInterval(t.leaseTimer);
-    void this.deps.store
-      .acquireThreadLease(threadId, LEASE_TTL_MS)
-      .catch(() => undefined);
+
+    // Queue initial acquisition ahead of any journal writes so a journal row can't land before its lease exists.
+    const acquire = async () => {
+      await this.deps.store
+        .acquireThreadLease(threadId, LEASE_TTL_MS)
+        .catch(() => undefined);
+    };
+
+    t.writeQueue = t.writeQueue.then(acquire, acquire);
 
     t.leaseTimer = setInterval(() => {
       void this.deps.store

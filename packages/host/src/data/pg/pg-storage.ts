@@ -602,6 +602,7 @@ export class PgThreadLog implements ThreadLog {
     );
 
     let version = 0;
+    let journal = 0;
     this.dropText(id);
 
     try {
@@ -614,6 +615,15 @@ export class PgThreadLog implements ThreadLog {
           compacted,
           size,
         );
+
+        // Saving the whole thread folds in any running turn's journal; clear it atomically so a crash or RPC hiccup
+        // between save and clearJournal can never leave an orphan journal behind.
+        const cleared = await tx.query<{idx: number}>(
+          'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
+          [this.accountId, id],
+        );
+
+        if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
       });
     } catch (err) {
       // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
@@ -626,7 +636,15 @@ export class PgThreadLog implements ThreadLog {
       events: events.map(e => e.hash),
     });
 
-    await this.setMeta(id, {...(await this.meta(id)), version, size});
+    this.emptyJournals.add(id);
+    const prevMeta = await this.meta(id);
+    await this.setMeta(id, {
+      ...prevMeta,
+      version,
+      ...(journal > 0 && {journal}),
+      size,
+    });
+
     this.keepText(id, {
       version,
       messages: joinRows(messages),

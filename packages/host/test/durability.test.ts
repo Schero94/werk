@@ -374,13 +374,132 @@ test('a leftover journal of a turn that was saved whole changes nothing', async 
     events: [events[0]!],
   });
 
-  assert.deepEqual(
-    await (await WorkspaceStore.open(null, dir)).loadThread(thread.id),
-    {
-      history,
-      events,
-    },
+  const reopened = await WorkspaceStore.open(null, dir);
+  assert.equal(
+    reopened.thread(thread.id)?.interrupted ?? false,
+    false,
+    'a stale journal does not flag the thread as interrupted on boot',
   );
+
+  assert.equal(
+    existsSync(path.join(dir, 'threads', `${thread.id}.journal.jsonl`)),
+    false,
+    'the stale journal is cleared during boot check',
+  );
+
+  assert.deepEqual(await reopened.loadThread(thread.id), {
+    history,
+    events,
+  });
+});
+
+test('boot self-heals a stale interrupted flag on a finished turn while keeping genuine ones', async () => {
+  const {WorkspaceStore} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const project = store.projects[0]!;
+  const finished = store.createThread(project.id, 'finished');
+  const genuine = store.createThread(project.id, 'genuine');
+
+  await store.saveThread(finished.id, {
+    history: [{role: 'user', content: 'hi'}],
+    events: [
+      {type: 'turn.started', sessionId: finished.id, seq: 0, text: 'hi'},
+      {
+        type: 'turn.finished',
+        sessionId: finished.id,
+        seq: 1,
+        status: 'completed',
+        usage: {inputTokens: 1, outputTokens: 1},
+      },
+    ] as CoreEvent[],
+  });
+
+  await store.saveThread(genuine.id, {
+    history: [{role: 'user', content: 'cut off'}],
+    events: [
+      {type: 'turn.started', sessionId: genuine.id, seq: 0, text: 'cut off'},
+      {
+        type: 'turn.finished',
+        sessionId: genuine.id,
+        seq: 1,
+        status: 'interrupted',
+        usage: {inputTokens: 1, outputTokens: 0},
+      },
+    ] as CoreEvent[],
+  });
+
+  store.updateThread(finished.id, {interrupted: true});
+  store.updateThread(genuine.id, {interrupted: true});
+  await store.flush();
+
+  const reopened = await WorkspaceStore.open(null, dir);
+  assert.equal(
+    reopened.thread(finished.id)?.interrupted,
+    false,
+    'a cleanly finished thread clears a stale interrupted flag on boot',
+  );
+
+  assert.equal(
+    reopened.thread(genuine.id)?.interrupted,
+    true,
+    'a thread whose last turn was interrupted keeps its flag until opened',
+  );
+});
+
+test('finishing a turn cleanly clears an interrupted flag set mid-turn', async () => {
+  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
+  const store = await WorkspaceStore.open(null, dir);
+  const project = store.projects[0]!;
+  const thread = store.createThread(project.id, 'mid-turn-flag');
+
+  const model = fakeModel([
+    [
+      {type: 'text-start', id: 't'},
+      {type: 'text-delta', id: 't', delta: 'done'},
+      {type: 'text-end', id: 't'},
+      finish('stop'),
+    ],
+    [finish('stop')],
+    [finish('stop')],
+  ]);
+
+  const registry = new ThreadRegistry({
+    settings: await SettingsStore.open(env),
+    store,
+    runtime: () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never,
+    extraTools: async () => ({tools: {}}),
+    onEvent: e => {
+      // Simulate another host falsely flagging interrupted while the turn is in progress.
+      if (e.type === 'turn.started')
+        store.updateThread(thread.id, {interrupted: true});
+    },
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+
+  await (
+    await registry.session(thread.id)
+  ).handle({
+    type: 'session.message',
+    text: 'say done',
+  });
+
+  await registry.flush();
+
+  assert.equal(
+    store.thread(thread.id)?.interrupted,
+    false,
+    'turn.finished heals an interrupted flag set mid-turn',
+  );
+
+  await registry.shutdown();
 });
 
 test('a turn another running copy of the app is writing is left alone', async () => {

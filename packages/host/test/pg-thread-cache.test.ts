@@ -105,6 +105,12 @@ test('versions follow writes, journal steps and removal', async () => {
 
   await log.write('t', {history: [], events: events(4)});
   assert.ok((await log.version('t')) > v);
+  assert.deepEqual(
+    await new PgThreadLog(db.sql).journal('t'),
+    [],
+    'writing a thread atomically clears its journal',
+  );
+
   await log.clearJournal('t');
 
   // What's held agrees with what a fresh start reads.

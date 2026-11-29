@@ -19,6 +19,21 @@ export interface JournalEntry {
   pid?: number;
 }
 
+/** Whether a journal's events are already folded into a saved, finished turn (e.g. the app stopped before removing it). */
+export function isStaleJournal(
+  savedEvents: readonly CoreEvent[],
+  journal: readonly JournalEntry[],
+): boolean {
+  if (journal.length === 0) return false;
+  const lastStart = savedEvents.findLastIndex(e => e.type === 'turn.started');
+  const lastFinish = savedEvents.findLastIndex(e => e.type === 'turn.finished');
+  if (lastFinish < 0 || lastStart > lastFinish) return false;
+  const lastSaved = savedEvents.at(-1)?.seq ?? -1;
+  const journalSeqs = journal.flatMap(e => e.events.map(x => x.seq));
+
+  return journalSeqs.every(s => s <= lastSaved);
+}
+
 /**
  * The thread as its last saved step left it: its saved file with the journal of the turn that was running replayed on
  * top. Calls cut off mid-run are answered so the model knows (a call still waiting for approval never ran; any other may
@@ -29,13 +44,8 @@ export function recoverThread(
   journal: readonly JournalEntry[],
 ): ThreadData & {recovered: boolean} {
   const lastSaved = saved.events.at(-1)?.seq ?? -1;
-  const journalSeqs = journal.flatMap(e => e.events.map(x => x.seq));
-  // The turn finished and was saved, but the app stopped before the journal was removed: the file has it all.
-  const stale =
-    saved.events.at(-1)?.type === 'turn.finished' &&
-    journalSeqs.every(s => s <= lastSaved);
 
-  if (journal.length === 0 || stale) {
+  if (journal.length === 0 || isStaleJournal(saved.events, journal)) {
     return {
       history: saved.history,
       events: closeInterruptedTurn(saved.events),

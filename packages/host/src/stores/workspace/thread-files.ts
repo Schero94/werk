@@ -5,7 +5,11 @@ import {gunzipSync, gzipSync} from 'node:zlib';
 import type {AgentRecord, AgentStore} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
-import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
+import {
+  isStaleJournal,
+  type JournalEntry,
+  recoverThread,
+} from '../../threads/thread-recovery';
 import {TurnHistory} from '../../threads/turn-history';
 import {writeFileAtomic} from '../durable-file';
 import {FileThreadLog, type ThreadLog} from './thread-log';
@@ -78,10 +82,37 @@ export class ThreadFiles {
   /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
   async interrupted(id: string): Promise<boolean> {
     const journal = await this.log.journal(id);
+    if (journal.length === 0 || (await this.log.writtenElsewhere(id, journal)))
+      return false;
 
-    return (
-      journal.length > 0 && !(await this.log.writtenElsewhere(id, journal))
+    const savedEvents = this.log.readEvents
+      ? await this.log.readEvents(id)
+      : (await this.log.read(id)).events;
+
+    if (isStaleJournal(savedEvents, journal)) {
+      await this.clearJournal(id);
+
+      return false;
+    }
+
+    return true;
+  }
+
+  /** Whether the thread's last saved turn was cut off (unclosed or finished with status `interrupted`). */
+  async lastTurnInterrupted(id: string): Promise<boolean> {
+    const savedEvents = this.log.readEvents
+      ? await this.log.readEvents(id)
+      : (await this.log.read(id)).events;
+
+    const lastStart = savedEvents.findLastIndex(e => e.type === 'turn.started');
+    const lastFinish = savedEvents.findLastIndex(
+      e => e.type === 'turn.finished',
     );
+
+    if (lastStart > lastFinish) return true;
+    const finish = lastFinish >= 0 ? savedEvents[lastFinish] : undefined;
+
+    return finish?.type === 'turn.finished' && finish.status === 'interrupted';
   }
 
   /** A running turn's steps so far. */

@@ -102,14 +102,24 @@ export class WorkspaceStore {
 
     // A turn that finishes folds its journal into the thread's file and removes it; one still there was cut off.
     const interruptedIds = new Set<string>();
+    const clearInterruptedIds = new Set<string>();
 
     await Promise.all(
       store.threads.map(async t => {
-        if (await files.interrupted(t.id)) interruptedIds.add(t.id);
+        if (await files.interrupted(t.id)) {
+          interruptedIds.add(t.id);
+        } else if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
+          // A flag left behind by a stale journal or multi-host race; clear it when the saved turn finished cleanly.
+          clearInterruptedIds.add(t.id);
+        }
       }),
     );
 
     store.threadIndex.markInterrupted(id => interruptedIds.has(id));
+    if (clearInterruptedIds.size > 0)
+      store.threadIndex.updateMany([...clearInterruptedIds], {
+        interrupted: false,
+      });
 
     return store;
   }
