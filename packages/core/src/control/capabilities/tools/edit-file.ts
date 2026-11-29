@@ -2,6 +2,11 @@ import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
 import {clip, toolFromDef, fail, ok} from './define-tool.ts';
+import {
+  formatMatchLines,
+  matchLineNumbers,
+  nearestLineHint,
+} from './edit-diagnostics.ts';
 
 export const editFile = toolFromDef({
   description:
@@ -33,14 +38,20 @@ export const editFile = toolFromDef({
 
     const text = await sandbox.readFile(p);
     const count = text.split(old_string).length - 1;
-    if (count === 0)
+
+    if (count === 0) {
+      const hint = nearestLineHint(text, old_string);
+
       return fail(
-        `old_string not found in ${p}. Read the file again and match it exactly.`,
+        `old_string not found in ${p}.${hint ? ` ${hint}` : ''} Read the file again and match it exactly.`,
       );
+    }
 
     if (count > 1 && !replace_all) {
+      const where = formatMatchLines(matchLineNumbers(text, old_string));
+
       return fail(
-        `old_string matches ${count} times in ${p}. Include more context or set replace_all.`,
+        `old_string matches ${count} times in ${p}${where ? ` (${where})` : ''}. Include more context or set replace_all.`,
       );
     }
 

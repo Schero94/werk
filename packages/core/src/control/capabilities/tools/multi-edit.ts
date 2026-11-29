@@ -2,6 +2,11 @@ import {z} from 'zod';
 
 import {decideWrite} from '../../policy/approval-policy.ts';
 import {clip, toolFromDef, fail, ok} from './define-tool.ts';
+import {
+  formatMatchLines,
+  matchLineNumbers,
+  nearestLineHint,
+} from './edit-diagnostics.ts';
 
 const Edit = z.object({
   old_string: z.string().min(1),
@@ -35,16 +40,22 @@ export function applyEdits(
     const count = current.split(edit.old_string).length - 1;
 
     if (count === 0) {
+      const hint = nearestLineHint(current, edit.old_string);
+
       return {
         ok: false,
-        error: `${label}: old_string not found. Nothing was changed. Read the file again; later edits match the text left by earlier ones.`,
+        error: `${label}: old_string not found.${hint ? ` ${hint}` : ''} Nothing was changed. Read the file again; later edits match the text left by earlier ones.`,
       };
     }
 
     if (count > 1 && !edit.replace_all) {
+      const where = formatMatchLines(
+        matchLineNumbers(current, edit.old_string),
+      );
+
       return {
         ok: false,
-        error: `${label}: old_string matches ${count} times. Nothing was changed. Include more context or set replace_all.`,
+        error: `${label}: old_string matches ${count} times${where ? ` (${where})` : ''}. Nothing was changed. Include more context or set replace_all.`,
       };
     }
 

@@ -1040,26 +1040,28 @@ export class Session {
       : announcedContext(this.messages.slice(0, index));
 
     // Asked either way, so sources can mark where the turn starts. The whole context says all there is to say, except
-    // for sources that speak to the message itself (what memory holds about it).
-    const {notes, told, recalled} = await this.collectNotes(
-      'turn',
-      undefined,
-      text === undefined ? {} : {text},
-      !before,
-    );
-
-    const sections = await buildContext(
-      {
-        sandbox: this.opts.sandbox,
-        policy: this.opts.policy,
-        sections: this.extra.sections,
-        namespaces: this.opts.loadTools
-          ? (this.extra.deferred ?? [])
-          : undefined,
-        jobs: this.jobs?.running(),
-      },
-      {snapshots: !before},
-    );
+    // for sources that speak to the message itself (what memory holds about it). Run in parallel with context building
+    // so turn-start I/O (including the shared git status scan on turn 1) overlaps.
+    const [{notes, told, recalled}, sections] = await Promise.all([
+      this.collectNotes(
+        'turn',
+        undefined,
+        text === undefined ? {} : {text},
+        !before,
+      ),
+      buildContext(
+        {
+          sandbox: this.opts.sandbox,
+          policy: this.opts.policy,
+          sections: this.extra.sections,
+          namespaces: this.opts.loadTools
+            ? (this.extra.deferred ?? [])
+            : undefined,
+          jobs: this.jobs?.running(),
+        },
+        {snapshots: !before},
+      ),
+    ]);
 
     const block = before
       ? renderReminder(before, sections, notes)

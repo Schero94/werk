@@ -1,0 +1,485 @@
+import assert from 'node:assert/strict';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
+import {simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
+
+import {skillsForSession} from '../../src/control/capabilities/skills/skill-tools.ts';
+import {
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {
+  spillLargeOutput,
+  TOOL_OUTPUT_DIR,
+} from '../../src/execution/tool-output.ts';
+import {Session} from '../../src/index.ts';
+
+const usage = {
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
+};
+
+function multiToolStep(calls: {id: string; toolName: string; input: object}[]) {
+  const chunks: LanguageModelV4StreamPart[] = [
+    ...calls.map(
+      c =>
+        ({
+          type: 'tool-call',
+          toolCallId: c.id,
+          toolName: c.toolName,
+          input: JSON.stringify(c.input),
+        }) as const,
+    ),
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+    },
+  ];
+
+  return {stream: simulateReadableStream({chunks})};
+}
+
+function textStep(text: string) {
+  const chunks: LanguageModelV4StreamPart[] = [
+    {type: 'text-start', id: 't'},
+    {type: 'text-delta', id: 't', delta: text},
+    {type: 'text-end', id: 't'},
+    {type: 'finish', usage, finishReason: {unified: 'stop', raw: 'end_turn'}},
+  ];
+
+  return {stream: simulateReadableStream({chunks})};
+}
+
+/** Creates a barrier that only resolves once `count` callers have entered concurrently (or rejects on timeout). */
+function concurrencyBarrier(count: number, timeoutMs = 1500) {
+  let active = 0;
+  let maxActive = 0;
+  let waiting = 0;
+  const waiters: (() => void)[] = [];
+
+  return {
+    get maxActive() {
+      return maxActive;
+    },
+    async enter() {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      waiting++;
+
+      if (waiting >= count) {
+        for (const w of waiters.splice(0)) w();
+      } else {
+        await new Promise<void>(resolve => {
+          const t = setTimeout(resolve, timeoutMs);
+          waiters.push(() => {
+            clearTimeout(t);
+            resolve();
+          });
+        });
+      }
+
+      active--;
+    },
+  };
+}
+
+test('predicate ToolPolicy.concurrent runs matching calls in parallel and non-matching calls serially', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pred-conc-'));
+  const parallelBarrier = concurrencyBarrier(2, 500);
+  const serialLog: string[] = [];
+
+  const customTool = toolFromDef({
+    description: 'Predicate concurrency test tool',
+    schema: z.object({mode: z.enum(['read', 'write']), id: z.string()}),
+    concurrent: input => input.mode === 'read',
+    async run({mode, id}) {
+      if (mode === 'read') {
+        await parallelBarrier.enter();
+
+        return ok(`read:${id}`, `read ${id}`);
+      }
+
+      serialLog.push(`start:${id}`);
+      await new Promise(r => setTimeout(r, 30));
+      serialLog.push(`end:${id}`);
+
+      return ok(`write:${id}`, `write ${id}`);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {id: 'r1', toolName: 'custom_op', input: {mode: 'read', id: '1'}},
+        {id: 'r2', toolName: 'custom_op', input: {mode: 'read', id: '2'}},
+        {id: 'w1', toolName: 'custom_op', input: {mode: 'write', id: '1'}},
+        {id: 'w2', toolName: 'custom_op', input: {mode: 'write', id: '2'}},
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    tools: {custom_op: customTool},
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'run'});
+
+  assert.equal(
+    parallelBarrier.maxActive,
+    2,
+    'predicate-true calls should run concurrently',
+  );
+
+  assert.deepEqual(
+    serialLog,
+    ['start:1', 'end:1', 'start:2', 'end:2'],
+    'predicate-false calls should run serially',
+  );
+});
+
+test('predicate ToolPolicy.concurrent falls back to serial if predicate throws', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pred-throw-'));
+  const order: string[] = [];
+
+  const throwingTool = toolFromDef({
+    description: 'Throwing predicate tool',
+    schema: z.object({id: z.string()}),
+    concurrent: () => {
+      throw new Error('boom');
+    },
+    async run({id}) {
+      order.push(`start:${id}`);
+      await new Promise(r => setTimeout(r, 25));
+      order.push(`end:${id}`);
+
+      return ok(id, id);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {id: 'c1', toolName: 'throw_op', input: {id: '1'}},
+        {id: 'c2', toolName: 'throw_op', input: {id: '2'}},
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    tools: {throw_op: throwingTool},
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'run'});
+
+  assert.deepEqual(order, ['start:1', 'end:1', 'start:2', 'end:2']);
+});
+
+test('call_tool runs read-only deferred MCP tools concurrently under auto, and serially under read-only', async () => {
+  for (const policy of ['auto', 'read-only'] as ApprovalPolicy[]) {
+    const dir = mkdtempSync(path.join(tmpdir(), `rokura-mcp-conc-${policy}-`));
+    const barrier = concurrencyBarrier(2, 200);
+    const serialOrder: string[] = [];
+
+    const readTool = toolFromDef({
+      description: 'Read an issue',
+      readOnly: true,
+      schema: z.object({id: z.string()}),
+      async run({id}) {
+        serialOrder.push(`start:${id}`);
+
+        if (policy === 'auto') {
+          await barrier.enter();
+        } else {
+          await new Promise(r => setTimeout(r, 25));
+        }
+
+        serialOrder.push(`end:${id}`);
+
+        return ok(`issue:${id}`, `issue ${id}`);
+      },
+    });
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        multiToolStep([
+          {
+            id: 'c1',
+            toolName: 'call_tool',
+            input: {
+              namespace: 'tracker',
+              tool: 'get_issue',
+              arguments: {id: '1'},
+            },
+          },
+          {
+            id: 'c2',
+            toolName: 'call_tool',
+            input: {
+              namespace: 'tracker',
+              tool: 'get_issue',
+              arguments: {id: '2'},
+            },
+          },
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const session: Session = new Session({
+      model,
+      policy,
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      loadTools: async () => ({
+        tools: {},
+        deferred: [
+          {
+            name: 'tracker',
+            description: 'Issue tracker',
+            tools: {get_issue: readTool},
+          },
+        ],
+      }),
+      onEvent: e => {
+        if (e.type === 'approval.request') {
+          void session.handle({
+            type: 'approval.respond',
+            requestId: e.requestId,
+            decision: 'approve',
+          });
+        }
+      },
+    });
+
+    await session.handle({type: 'session.message', text: 'fetch issues'});
+
+    if (policy === 'auto') {
+      assert.equal(
+        barrier.maxActive,
+        2,
+        'read-only deferred tools should run in parallel under auto',
+      );
+    } else {
+      assert.deepEqual(
+        serialOrder,
+        ['start:1', 'end:1', 'start:2', 'end:2'],
+        'read-only deferred tools must run serially under read-only so approval cards do not race',
+      );
+    }
+  }
+});
+
+test('call_tool falls back to serial when namespace is still loading or unresolved', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-loading-'));
+  const order: string[] = [];
+  let finishLoading!: () => void;
+  const loadingPromise = new Promise<void>(r => {
+    finishLoading = r;
+  });
+
+  const readTool = toolFromDef({
+    description: 'Read item',
+    readOnly: true,
+    schema: z.object({id: z.string()}),
+    async run({id}) {
+      order.push(`start:${id}`);
+      await new Promise(r => setTimeout(r, 25));
+      order.push(`end:${id}`);
+
+      return ok(id, id);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {
+          id: 'c1',
+          toolName: 'call_tool',
+          input: {namespace: 'slow', tool: 'read', arguments: {id: '1'}},
+        },
+        {
+          id: 'c2',
+          toolName: 'call_tool',
+          input: {namespace: 'slow', tool: 'read', arguments: {id: '2'}},
+        },
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const nsTools: Record<string, typeof readTool> = {};
+  const session = new Session({
+    model,
+    policy: 'auto',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+    loadTools: async () => ({
+      tools: {},
+      deferred: [
+        {
+          name: 'slow',
+          description: 'Slow namespace',
+          tools: nsTools,
+          ready: async () => {
+            await loadingPromise;
+            nsTools.read = readTool;
+          },
+        },
+      ],
+    }),
+  });
+
+  setTimeout(() => {
+    finishLoading();
+  }, 30);
+
+  await session.handle({type: 'session.message', text: 'call slow'});
+
+  assert.deepEqual(
+    order,
+    ['start:1', 'end:1', 'start:2', 'end:2'],
+    'unresolved/loading namespace calls must run serially',
+  );
+});
+
+test('read_file on spilled TOOL_OUTPUT_DIR files runs concurrently, while symlink escape stays blocked', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-spill-conc-'));
+  const outsideDir = mkdtempSync(path.join(tmpdir(), 'rokura-outside-'));
+  const secretFile = path.join(outsideDir, 'secret.txt');
+  writeFileSync(secretFile, 'top-secret\n');
+
+  // Create two real spilled files in TOOL_OUTPUT_DIR.
+  const spillA = await spillLargeOutput('A'.repeat(50_000), {
+    id: `conc-a-${Date.now()}`,
+  });
+
+  const spillB = await spillLargeOutput('B'.repeat(50_000), {
+    id: `conc-b-${Date.now()}`,
+  });
+
+  const matchA = /saved at ([^\s:]+)/.exec(spillA);
+  const matchB = /saved at ([^\s:]+)/.exec(spillB);
+  assert.ok(matchA && matchB);
+  const fileA = matchA[1]!;
+  const fileB = matchB[1]!;
+
+  // Create a symlink inside TOOL_OUTPUT_DIR pointing to a file outside the workspace.
+  mkdirSync(TOOL_OUTPUT_DIR, {recursive: true});
+  const symlinkPath = path.join(
+    TOOL_OUTPUT_DIR,
+    `escape-test-${Date.now()}.txt`,
+  );
+
+  symlinkSync(secretFile, symlinkPath);
+
+  try {
+    const events: CoreEvent[] = [];
+    const approvalRequests: CoreEvent[] = [];
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        multiToolStep([
+          {id: 'r1', toolName: 'read_file', input: {path: fileA, limit: 1}},
+          {id: 'r2', toolName: 'read_file', input: {path: fileB, limit: 1}},
+        ]),
+        multiToolStep([
+          {
+            id: 'r3',
+            toolName: 'read_file',
+            input: {path: symlinkPath, limit: 1},
+          },
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const session: Session = new Session({
+      model,
+      policy: 'ask',
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      onEvent: e => {
+        events.push(e);
+
+        if (e.type === 'approval.request') {
+          approvalRequests.push(e);
+          void session.handle({
+            type: 'approval.respond',
+            requestId: e.requestId,
+            decision: 'reject',
+          });
+        }
+      },
+    });
+
+    await session.handle({type: 'session.message', text: 'read spills'});
+
+    // Verify r1 and r2 overlapped (both tool.started before both tool.finished) and asked no approvals.
+    const r1Start = events.findIndex(
+      e => e.type === 'tool.started' && e.callId === 'r1',
+    );
+
+    const r2Start = events.findIndex(
+      e => e.type === 'tool.started' && e.callId === 'r2',
+    );
+
+    const r1End = events.findIndex(
+      e => e.type === 'tool.finished' && e.callId === 'r1',
+    );
+
+    assert.ok(r1Start !== -1 && r2Start !== -1 && r1End !== -1);
+    assert.ok(
+      r2Start < r1End,
+      'both spilled read_file calls should start before the first finishes (concurrent)',
+    );
+
+    // Symlink escape MUST have triggered an approval request (and been rejected).
+    assert.equal(
+      approvalRequests.length,
+      1,
+      'symlink inside TOOL_OUTPUT_DIR pointing outside must still require approval',
+    );
+
+    const r3Finished = events.find(
+      e => e.type === 'tool.finished' && e.callId === 'r3',
+    );
+
+    assert.ok(r3Finished && r3Finished.type === 'tool.finished');
+    assert.equal(r3Finished.ok, false);
+  } finally {
+    rmSync(symlinkPath, {force: true});
+    rmSync(fileA, {force: true});
+    rmSync(fileB, {force: true});
+  }
+});
+
+test('load_skill is marked concurrent', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-skill-conc-'));
+  const provider = await skillsForSession([dir]);
+
+  assert.equal(provider.tools?.load_skill?.policy.concurrent, true);
+});

@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {realpathSync} from 'node:fs';
 import {mkdir, realpath, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +12,15 @@ export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'rokura-tool-output');
 /** Outputs up to this size go to the model whole. */
 export const INLINE_CHARS = 40_000;
 /** How much of a larger output the model gets, with the path of the rest. */
-const PREVIEW_CHARS = 20_000;
+export const PREVIEW_CHARS = 36_000;
+
+const TOOL_OUTPUT_REAL_DIR = (() => {
+  try {
+    return path.join(realpathSync(os.tmpdir()), 'rokura-tool-output');
+  } catch {
+    return path.resolve(TOOL_OUTPUT_DIR);
+  }
+})();
 
 export interface SpillOptions {
   /** Names the file; a random id by default. */
@@ -75,6 +84,21 @@ export async function spillLargeOutput(
     '',
     `[The output is ${text.length} characters (${lines} lines); the start is above. ${where}]`,
   ].join('\n');
+}
+
+/**
+ * Fast lexical check for whether `p` is under `TOOL_OUTPUT_DIR`, without filesystem I/O. Used for concurrency
+ * scheduling; `isToolOutput` still verifies the real path before allowing access so symlink traversal stays blocked.
+ */
+export function isLexicalToolOutput(p: string): boolean {
+  if (!path.isAbsolute(p)) return false;
+  const normalized = path.resolve(p);
+  const dir = path.resolve(TOOL_OUTPUT_DIR);
+
+  return (
+    normalized.startsWith(dir + path.sep) ||
+    normalized.startsWith(TOOL_OUTPUT_REAL_DIR + path.sep)
+  );
 }
 
 /** Whether `p` is a file `spillLargeOutput` saved, which read_file may read though it's outside the workspace. */

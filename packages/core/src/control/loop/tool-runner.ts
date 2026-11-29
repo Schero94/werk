@@ -118,10 +118,30 @@ export class ToolRunner {
 
   private concurrent(call: PendingCall): boolean {
     const def = this.tool(call.toolName);
-    if (!def?.policy.concurrent || call.error) return false;
-    // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
+    const rule = def?.policy.concurrent;
+    if (!def || !rule || call.error) return false;
     const parsed = def.spec.parse(call.input);
 
+    if (typeof rule === 'function') {
+      if (!parsed.ok) return false;
+
+      try {
+        if (
+          !rule(parsed.input, {
+            policy: this.host.approvals.policy,
+            ...(this.host.approvals.parentPolicy && {
+              parentPolicy: this.host.approvals.parentPolicy,
+            }),
+            workspace: this.host.opts.sandbox,
+          })
+        )
+          return false;
+      } catch {
+        return false;
+      }
+    }
+
+    // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
     return (
       !parsed.ok || !this.host.approvals.outsidePaths(def, parsed.input).length
     );

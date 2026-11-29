@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -8,9 +8,34 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
 import {
+  INLINE_CHARS,
   isToolOutput,
+  PREVIEW_CHARS,
   spillLargeOutput,
 } from '../../src/execution/tool-output.ts';
+
+test('PREVIEW_CHARS is 36_000 and large spills preserve ~36k chars in both start and ends modes', async () => {
+  assert.equal(PREVIEW_CHARS, 36_000);
+
+  const big = 'x'.repeat(INLINE_CHARS + 20_000);
+  const startSpill = await spillLargeOutput(big, {
+    id: 'preview-start-test',
+    preview: 'start',
+  });
+
+  const endsSpill = await spillLargeOutput(big, {
+    id: 'preview-ends-test',
+    preview: 'ends',
+  });
+
+  assert.ok(startSpill.length > 35_000 && startSpill.length < 37_500);
+  assert.ok(endsSpill.length > 35_000 && endsSpill.length < 37_500);
+
+  for (const text of [startSpill, endsSpill]) {
+    const match = /saved at ([^\s:]+)/.exec(text);
+    if (match) rmSync(match[1]!, {force: true});
+  }
+});
 
 test("a command's long output is saved whole, beyond what the sandbox keeps, and the model sees its start and end", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));

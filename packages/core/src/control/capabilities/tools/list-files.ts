@@ -3,9 +3,13 @@ import path from 'node:path';
 import {z} from 'zod';
 
 import type {Sandbox} from '../../../execution/sandbox.ts';
+import {spillLargeOutput} from '../../../execution/tool-output.ts';
 import {toolFromDef, ok} from './define-tool.ts';
 
-const MAX_LIST_ENTRIES = 500;
+const DEFAULT_LIST_LIMIT = 500;
+const MAX_LIST_LIMIT = 2000;
+/** Safety cap for the non-rg filesystem walk fallback so huge trees don't OOM, while keeping sorting complete for normal repos. */
+const MAX_WALK_ENTRIES = 50_000;
 const IGNORED_DIRS = new Set([
   '.git',
   'node_modules',
@@ -17,7 +21,7 @@ const IGNORED_DIRS = new Set([
 
 export const listFiles = toolFromDef({
   description:
-    "List files in the workspace, respecting .gitignore. Optionally filter with a glob like '**/*.ts'.",
+    "List files in the workspace, respecting .gitignore. Optionally filter with a glob like '**/*.ts', and paginate with offset/limit.",
   concurrent: true,
   schema: z.object({
     path: z
@@ -25,9 +29,27 @@ export const listFiles = toolFromDef({
       .optional()
       .describe('Directory in the workspace (default: the workspace root)'),
     glob: z.string().optional(),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe('Number of entries to skip (0-based, default: 0)'),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_LIST_LIMIT)
+      .optional()
+      .describe(
+        `Maximum number of entries to return (default: ${DEFAULT_LIST_LIMIT})`,
+      ),
   }),
   paths: ({path: dir}) => (dir ? [dir] : []),
-  async run({path: dir = '.', glob}, {sandbox, signal}) {
+  async run(
+    {path: dir = '.', glob, offset = 0, limit = DEFAULT_LIST_LIMIT},
+    {sandbox, signal, callId},
+  ) {
     const locations = sandbox.locate(dir);
     const files: string[] = [];
 
@@ -40,16 +62,32 @@ export const listFiles = toolFromDef({
       );
     }
 
-    const shown = files.slice(0, MAX_LIST_ENTRIES);
-    const more =
-      files.length > shown.length
-        ? `\n\n[${files.length - shown.length} more files not shown]`
-        : '';
+    const total = files.length;
+    if (total === 0) return ok('(no files)', `Listed 0 files in ${dir}`);
 
-    return ok(
-      shown.join('\n') + more || '(no files)',
-      `Listed ${files.length} files in ${dir}`,
-    );
+    const shown = files.slice(offset, offset + limit);
+
+    if (shown.length === 0) {
+      return ok(
+        `(no files at offset ${offset}; ${total} total files)`,
+        `Listed 0 of ${total} files in ${dir}`,
+      );
+    }
+
+    const end = offset + shown.length;
+    const remaining = total - end;
+    const footer =
+      remaining > 0
+        ? `\n\n[Showing ${offset + 1}-${end} of ${total} files (${remaining} more). Pass offset=${end} to continue, or filter with path/glob.]`
+        : offset > 0
+          ? `\n\n[Showing ${offset + 1}-${end} of ${total} files.]`
+          : '';
+
+    const output = await spillLargeOutput(shown.join('\n') + footer, {
+      id: callId,
+    });
+
+    return ok(output, `Listed ${total} files in ${dir}`);
   },
 });
 
@@ -97,7 +135,7 @@ async function walk(
 
   const visit = async (dir: string) => {
     for (const entry of await sandbox.readDir(dir)) {
-      if (out.length > MAX_LIST_ENTRIES * 4) return;
+      if (out.length >= MAX_WALK_ENTRIES) return;
       const abs = path.join(dir, entry.name);
 
       if (entry.dir) {

@@ -6,13 +6,13 @@ import type {ModelMessage} from 'ai';
 import {describeJobs, type Job} from '../../execution/jobs.ts';
 import type {WorkspaceView} from '../../execution/sandbox.ts';
 import {type CatalogEntry, catalogContext} from './catalog.ts';
+import {formatGitStatusSnapshot, scanGitStatus} from './git-status.ts';
 import type {PromptSection} from './system-prompt.ts';
 
 const INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', '.cursorrules'];
 const MAX_INSTRUCTIONS_CHARS = 20_000;
 /** Changed files listed per folder in the git status snapshot. */
 const MAX_STATUS_LINES = 40;
-const GIT_TIMEOUT_MS = 3_000;
 
 const TITLES = {
   environment: 'Environment',
@@ -284,36 +284,17 @@ async function listTopLevel(
 }
 
 /**
- * The folder's branch and changed files, or undefined when it isn't in a git repository. Without optional locks, so it
- * never touches the index while the user's own git commands run.
+ * The folder's branch and changed files, or undefined when it isn't in a git repository. Shares an in-flight git
+ * status scan with `workspace-watch` on turn 1, collapsing untracked directories in JS to match normal output.
  */
 async function gitStatus(
   sandbox: WorkspaceView,
   root: string,
 ): Promise<string | undefined> {
-  const r = await sandbox
-    .run(
-      'git',
-      ['--no-optional-locks', 'status', '--porcelain=v1', '--branch'],
-      {
-        cwd: root,
-        timeoutMs: GIT_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
-      },
-    )
-    .catch(() => undefined);
+  const scan = await scanGitStatus(sandbox, root);
+  if (!scan) return undefined;
 
-  if (!r || r.exitCode !== 0) return undefined;
-  const stdout = r.stdout;
-  const [branch = '', ...changes] = stdout.split('\n').filter(Boolean);
-  const head = branch.replace(/^## /, 'Branch: ');
-  if (changes.length === 0) return `${head}\nNo uncommitted changes.`;
-  const shown = changes.slice(0, MAX_STATUS_LINES);
-  const more = changes.length - shown.length;
-
-  return [head, ...shown, ...(more > 0 ? [`… and ${more} more`] : [])].join(
-    '\n',
-  );
+  return formatGitStatusSnapshot(scan, MAX_STATUS_LINES);
 }
 
 async function readInstructions(

@@ -68,14 +68,31 @@ export interface Gate {
   revise?: (revised: PendingAction) => PendingAction;
 }
 
+/** Context available when deciding whether a tool call may run in parallel with other calls from the same reply. */
+export interface ToolConcurrencyContext {
+  policy: ApprovalPolicy;
+  parentPolicy?: ApprovalPolicy;
+  workspace: WorkspaceView;
+}
+
+/** Whether a tool call can run concurrently with other concurrent calls from the same model reply. */
+export type ToolConcurrency<TInput = unknown> =
+  | boolean
+  | ((input: TInput, ctx: ToolConcurrencyContext) => boolean);
+
 export interface ToolDef<S extends z.ZodType> {
   description: string;
   schema: S;
   /**
-   * Calls can run at the same time as other such calls from the same model reply. Only for tools that never ask for
-   * approval and don't change anything another call could be reading.
+   * Calls can run at the same time as other such calls from the same model reply. Only for tools (or specific inputs)
+   * that never ask for approval and don't change anything another call could be reading.
    */
-  concurrent?: boolean;
+  concurrent?: ToolConcurrency<z.infer<S>>;
+  /**
+   * The tool only reads, by its source's own account (an MCP server's read-only hint). Subagents get such tools and no
+   * others from a connected service.
+   */
+  readOnly?: boolean;
   /** Returns the action to approve, or null if the call never needs approval. */
   approval?: (input: z.infer<S>, ctx: PolicyContext) => Promise<Gate | null>;
   run: (input: z.infer<S>, ctx: RunContext) => Promise<ToolResult>;
@@ -96,7 +113,7 @@ export interface ToolDisplay {
 /** The control plane's half of a tool: whether and how a call may run, and how it's shown. */
 interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
-  concurrent?: boolean;
+  concurrent?: ToolConcurrency<unknown>;
   /**
    * The tool only reads, by its source's own account (an MCP server's read-only hint). Subagents get such tools and no
    * others from a connected service.
@@ -151,7 +168,10 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
       ...(def.files ? {files: def.files as ToolSpec['files']} : {}),
     },
     policy: {
-      ...(def.concurrent ? {concurrent: true} : {}),
+      ...(def.concurrent
+        ? {concurrent: def.concurrent as ToolPolicy['concurrent']}
+        : {}),
+      ...(def.readOnly ? {readOnly: true} : {}),
       ...(def.approval
         ? {approval: def.approval as ToolPolicy['approval']}
         : {}),

@@ -23,24 +23,67 @@ export const search = toolFromDef({
       .optional()
       .describe("Only search files matching this glob, e.g. '*.ts'"),
     ignore_case: z.boolean().optional(),
+    literal: z
+      .boolean()
+      .optional()
+      .describe(
+        'Treat pattern as a literal string rather than a regular expression',
+      ),
+    files_only: z
+      .boolean()
+      .optional()
+      .describe('Return only matching file paths, not matching lines'),
+    context: z
+      .number()
+      .int()
+      .min(0)
+      .max(20)
+      .optional()
+      .describe('Lines of context to show before and after each match'),
+    max_results: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        'Stop after this many matching lines (or files when files_only is true)',
+      ),
   }),
   paths: ({path: p}) => (p ? [p] : []),
   async run(
-    {pattern, path: p = '.', glob, ignore_case},
+    {
+      pattern,
+      path: p = '.',
+      glob,
+      ignore_case,
+      literal,
+      files_only,
+      context,
+      max_results,
+    },
     {sandbox, signal, callId},
   ) {
     const args = [
-      '-n',
       '--no-heading',
-      '--with-filename',
       '--color=never',
       '--max-columns=300',
+      '--max-columns-preview',
       '-g',
       '!.git',
       '--hidden',
     ];
 
+    if (files_only) {
+      args.push('-l');
+    } else {
+      args.push('-n', '--with-filename');
+      if (context !== undefined && context > 0)
+        args.push('-C', String(context));
+      if (max_results !== undefined) args.push('-m', String(max_results));
+    }
+
     if (ignore_case) args.push('-i');
+    if (literal) args.push('-F');
     if (glob) args.push('-g', glob);
     const multi = sandbox.mounts.length > 1;
     let stdout = '';
@@ -81,17 +124,86 @@ export const search = toolFromDef({
 
       stdout +=
         multi && name
-          ? r.stdout.replace(/^(?:\.\/)?(?=.)/gm, `${name}/`)
+          ? r.stdout.replace(/^(?!--$)(?:\.\/)?(?=.)/gm, `${name}/`)
           : r.stdout;
     }
 
-    if (!stdout) return ok('(no matches)', `No matches for /${pattern}/`);
-    const count = stdout.split('\n').filter(Boolean).length;
+    const label = literal ? `"${pattern}"` : `/${pattern}/`;
+    if (!stdout) return ok('(no matches)', `No matches for ${label}`);
+
+    const {text, count, truncated} = limitResults(
+      stdout,
+      max_results,
+      Boolean(files_only),
+      Boolean(context && context > 0 && !files_only),
+    );
+
+    const footer = truncated
+      ? `\n\n[Truncated at ${max_results} ${files_only ? 'files' : 'matches'}. Narrow with path or glob, or raise max_results.]`
+      : '';
+
+    const summary = files_only
+      ? `Found ${count} matching file${count === 1 ? '' : 's'} for ${label}`
+      : `Found ${count} match${count === 1 ? '' : 'es'} for ${label}`;
 
     // Many matches are saved whole rather than cut off, so the model can narrow them down without searching again.
-    return ok(
-      await spillLargeOutput(stdout, {id: callId}),
-      `Found ${count} matches for /${pattern}/`,
-    );
+    return ok(await spillLargeOutput(text + footer, {id: callId}), summary);
   },
 });
+
+const MATCH_LINE = /^.+?:\d+:/;
+
+function limitResults(
+  stdout: string,
+  maxResults: number | undefined,
+  filesOnly: boolean,
+  hasContext: boolean,
+): {text: string; count: number; truncated: boolean} {
+  const lines = stdout.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+
+  if (filesOnly || !hasContext) {
+    const nonEmpty = lines.filter(Boolean);
+
+    if (maxResults !== undefined && nonEmpty.length > maxResults) {
+      return {
+        text: nonEmpty.slice(0, maxResults).join('\n'),
+        count: maxResults,
+        truncated: true,
+      };
+    }
+
+    return {
+      text: nonEmpty.join('\n'),
+      count: nonEmpty.length,
+      truncated: false,
+    };
+  }
+
+  let matches = 0;
+  const kept: string[] = [];
+  let truncated = false;
+
+  for (const line of lines) {
+    const isMatch = MATCH_LINE.test(line);
+
+    if (isMatch) {
+      if (maxResults !== undefined && matches >= maxResults) {
+        truncated = true;
+        break;
+      }
+
+      matches++;
+    } else if (maxResults !== undefined && matches >= maxResults) {
+      // Stop once the group after the final kept match ends.
+      if (line === '--') {
+        truncated = true;
+        break;
+      }
+    }
+
+    kept.push(line);
+  }
+
+  return {text: kept.join('\n'), count: matches, truncated};
+}

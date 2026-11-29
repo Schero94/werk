@@ -8,7 +8,10 @@ import type {
 } from '@n8n-loop/protocol';
 
 import type {Sandbox} from '../../execution/sandbox.ts';
-import {isToolOutput} from '../../execution/tool-output.ts';
+import {
+  isLexicalToolOutput,
+  isToolOutput,
+} from '../../execution/tool-output.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import type {
   Gate,
@@ -149,6 +152,16 @@ export class ApprovalFlow {
 
   constructor(private readonly host: ApprovalHost) {}
 
+  /** The active approval policy for this session, used for scheduling decisions. */
+  get policy(): ApprovalPolicy {
+    return this.host.opts.policy;
+  }
+
+  /** The parent session's approval policy when running as a subagent. */
+  get parentPolicy(): ApprovalPolicy | undefined {
+    return this.host.opts.parentPolicy;
+  }
+
   /** The client answered `requestId`. */
   respond(requestId: string, decision: ApprovalDecision): void {
     this.waiting.get(requestId)?.(decision);
@@ -275,8 +288,21 @@ export class ApprovalFlow {
     return {approved: gate.action};
   }
 
-  /** The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs. */
+  /**
+   * The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs.
+   * Lexically exempts `TOOL_OUTPUT_DIR` so spilled reads can run concurrently; `allowOutside` still verifies the
+   * real path via `isToolOutput` to block symlink traversal.
+   */
   outsidePaths(def: Tool, input: unknown): {path: string; directory: string}[] {
+    return this.rawOutsidePaths(def, input).filter(
+      ({path}) => !isLexicalToolOutput(path),
+    );
+  }
+
+  private rawOutsidePaths(
+    def: Tool,
+    input: unknown,
+  ): {path: string; directory: string}[] {
     const {sandbox} = this.host.opts;
     if (!sandbox.outsideFolder || !def.policy.paths) return [];
 
@@ -298,7 +324,7 @@ export class ApprovalFlow {
   ): Promise<Refusal | null> {
     const {opts} = this.host;
 
-    for (const {path, directory} of this.outsidePaths(def, input)) {
+    for (const {path, directory} of this.rawOutsidePaths(def, input)) {
       // Saved tool outputs are read where they are, without asking.
       if (await isToolOutput(path)) continue;
       const action: PendingAction = {kind: 'external', path, directory};

@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {CatalogEntry} from '../../../intelligence/context/catalog.ts';
 import {rankBM25} from '../../../shared/bm25.ts';
 import {errorMessage} from '../../../shared/errors.ts';
+import {decideMcp} from '../../policy/approval-policy.ts';
 import {
   clip,
   toolFromDef,
@@ -278,6 +279,27 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         .optional()
         .describe("The tool's input, matching its input schema"),
     }),
+    concurrent(input, ctx) {
+      if (stillLoading(input)) return false;
+      const target = resolve(input);
+      if (!target.ok || !target.parsed.ok) return false;
+      const {concurrent, readOnly} = target.tool.policy;
+
+      if (typeof concurrent === 'function') {
+        try {
+          if (concurrent(target.parsed.input, ctx)) return true;
+        } catch {
+          return false;
+        }
+      } else if (concurrent) {
+        return true;
+      }
+
+      return (
+        Boolean(readOnly) &&
+        decideMcp(ctx.policy, true, ctx.parentPolicy) === 'allow'
+      );
+    },
     display(input): ToolDisplay | undefined {
       const target = resolve(input);
       if (!target.ok) return undefined;
