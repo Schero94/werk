@@ -18,6 +18,7 @@ import {
 } from '@/features/feature-flags';
 import {
   formatAccountError,
+  isCloudActive,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
@@ -88,7 +89,9 @@ export function FeatureFlagsTab({blurb}: {blurb: string}) {
                 title={FEATURE_FLAGS[id].label}
                 description={
                   isCloud && switchingToLocal
-                    ? 'Copying your latest threads to this computer and returning to local mode…'
+                    ? isCloudActive(account)
+                      ? 'Copying your latest threads to this computer and returning to local mode…'
+                      : 'Disconnecting your cloud account…'
                     : FEATURE_FLAGS[id].description
                 }
               >

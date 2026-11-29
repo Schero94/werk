@@ -32,6 +32,7 @@ import {
   accountInitial,
   formatAccountError,
   formatSyncBytes,
+  isCloudActive,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
@@ -86,18 +87,27 @@ export function CloudTab({
   const isDesktop = Boolean(local());
   const accountStatus = useAccountStatus();
   const signedIn = Boolean(accountStatus?.signedIn);
+  const cloudActive = isCloudActive(accountStatus);
+  const pendingInitialSync = signedIn && !cloudActive;
   const showDesktopAccount =
     isDesktop && (Boolean(settings.featureFlags.cloud) || signedIn);
 
   const showCloudControls =
-    !isDesktop || signedIn || Boolean(settings.featureFlags.cloud);
+    !isDesktop || cloudActive || Boolean(settings.featureFlags.cloud);
 
   let description = blurb;
 
   if (showDesktopAccount) {
-    description = signedIn
-      ? 'Signed in. Your threads sync with your cloud account and can run in cloud sandboxes.'
-      : 'Running locally on this computer. Sign in only if you want cloud sandboxes, sync, or phone access.';
+    if (cloudActive) {
+      description =
+        'Signed in. Your threads sync with your cloud account and can run in cloud sandboxes.';
+    } else if (pendingInitialSync) {
+      description =
+        'Signed in, still running locally. Complete initial sync below to switch to your cloud account.';
+    } else {
+      description =
+        'Running locally on this computer. Sign in only if you want cloud sandboxes, sync, or phone access.';
+    }
   }
 
   return (
@@ -366,7 +376,7 @@ function DesktopAccountSection() {
 
   if (signedIn) {
     const signingOut = status.busy === 'signing-out';
-    const pendingInitialSync = Boolean(status.pendingInitialSync);
+    const pendingInitialSync = !isCloudActive(status);
     const backgroundSyncing = !signingOut && Boolean(status.syncProgress);
     const displayName =
       status.account?.name || status.account?.email || 'Signed in';
@@ -528,15 +538,17 @@ function DesktopAccountSection() {
               <SettingsRow
                 title="GitHub CLI token"
                 description={
-                  ghMsg ??
-                  'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.'
+                  pendingInitialSync
+                    ? 'Available after initial sync switches this device to your cloud account.'
+                    : (ghMsg ??
+                      'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.')
                 }
               >
                 <Button
                   size="sm"
                   variant="outline"
                   className="h-8 px-3"
-                  disabled={working}
+                  disabled={working || pendingInitialSync}
                   onClick={() => void syncGh()}
                 >
                   <RefreshCwIcon size={13} />

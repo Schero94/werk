@@ -141,8 +141,10 @@ async function startFakeServer(
 function seedSignedInSession(
   dir: string,
   serverUrl: string,
-  opts: {autoSync?: boolean} = {},
+  opts: {autoSync?: boolean; synced?: boolean | 'omit'} = {},
 ) {
+  const synced = opts.synced === 'omit' ? undefined : (opts.synced ?? true);
+
   writeFileSync(
     join(dir, 'account-session.json'),
     JSON.stringify({
@@ -155,6 +157,7 @@ function seedSignedInSession(
         name: 'Test User',
         accountId: 'acc-1',
         sessionId: 'sess-1',
+        ...(synced !== undefined && {synced}),
       },
     }),
   );
@@ -584,6 +587,7 @@ test('signIn with autoSync false keeps local host active until initial upload co
     });
 
     assert.equal(signedIn.signedIn, true);
+    assert.equal(signedIn.cloudActive, false);
     assert.equal(signedIn.pendingInitialSync, true);
     assert.equal(manager.usesRemoteHost, false);
     assert.equal(signedIn.account?.email, 'new@example.com');
@@ -609,6 +613,7 @@ test('signIn with autoSync false keeps local host active until initial upload co
     assert.equal(onSignedInCalls, 1);
     assert.equal(rollbackCalls, 0);
     assert.equal(manager.usesRemoteHost, true);
+    assert.equal(manager.status().cloudActive, true);
     assert.equal(manager.status().pendingInitialSync, undefined);
 
     // Part 2: autoSync true -> signIn starts upload, user clicks Skip sync -> rolls back to local host.
@@ -641,6 +646,7 @@ test('signIn with autoSync false keeps local host active until initial upload co
 
     const afterSkip = await signInPromise;
     assert.equal(afterSkip.signedIn, true);
+    assert.equal(afterSkip.cloudActive, false);
     assert.equal(afterSkip.pendingInitialSync, true);
     assert.equal(manager.usesRemoteHost, false);
     assert.equal(afterSkip.busy, undefined);
@@ -788,10 +794,77 @@ test('signIn without completed initial sync never calls updateSettings via syncG
     assert.equal(status.pendingInitialSync, true);
     assert.equal(apiCalls.length, 0);
 
-    // Background syncGhToken() must also no-op while pendingInitialSync is true.
+    // Background and forced syncGhToken() must both no-op while pendingInitialSync is true.
     const bgSync = await manager.syncGhToken();
     assert.equal(bgSync.status, 'missing');
+    const forcedSync = await manager.syncGhToken(true);
+    assert.equal(forcedSync.status, 'missing');
     assert.equal(apiCalls.length, 0);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('legacy session without synced flag stays on local host until initial cutover completes', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+
+  seedSignedInSession(dir, 'http://127.0.0.1:4317', {synced: 'omit'});
+  const manager = new AccountManager(
+    () => dir,
+    () => {},
+  );
+
+  assert.equal(manager.usesRemoteHost, false);
+  assert.equal(manager.status().signedIn, true);
+  assert.equal(manager.status().cloudActive, false);
+  assert.equal(manager.status().pendingInitialSync, true);
+});
+
+test('manual initial upload rolls back local host and stays unsynced if onSignedIn throws', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+
+  const srv = await startFakeServer((req, res) => {
+    res.writeHead(200, {'content-type': 'application/json'});
+
+    if (req.url === '/api/sync/manifest') {
+      res.end(JSON.stringify({version: 1, threads: {}, blobs: {}}));
+    } else {
+      res.end(JSON.stringify({ok: true}));
+    }
+  });
+
+  try {
+    seedSignedInSession(dir, srv.url, {synced: false});
+    const manager = new AccountManager(
+      () => dir,
+      () => {},
+    );
+
+    let beforeExportCalls = 0;
+    let rollbackCalls = 0;
+
+    manager.startSyncUpload({
+      beforeExportLocal: async () => {
+        beforeExportCalls += 1;
+      },
+      rollbackLocal: async () => {
+        rollbackCalls += 1;
+      },
+      onSignedIn: async () => {
+        throw new Error('Remote connect failed');
+      },
+    });
+
+    await waitFor(() => manager.status().syncProgress === undefined);
+    assert.equal(beforeExportCalls, 1);
+    assert.equal(rollbackCalls, 1);
+    assert.equal(manager.usesRemoteHost, false);
+    assert.equal(manager.status().signedIn, true);
+    assert.equal(manager.status().cloudActive, false);
+    assert.equal(manager.status().pendingInitialSync, true);
+    assert.equal(manager.status().error, 'Remote connect failed');
   } finally {
     await srv.close();
   }

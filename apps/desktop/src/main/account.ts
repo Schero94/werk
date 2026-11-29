@@ -73,6 +73,14 @@ const SMALL_BLOB_BATCH_CONCURRENCY = 2;
 const LARGE_BLOB_CONCURRENCY = 4;
 
 /**
+ * Single source of truth for whether a stored account session has completed initial sync and may use the remote
+ * cloud host. Legacy sessions without an explicit `synced: true` stay on the local host until synced.
+ */
+function isSessionSynced(session: StoredAccountSession | null): boolean {
+  return session?.synced === true;
+}
+
+/**
  * Manages the optional cloud account on desktop: stores the session token in OS keychain (`safeStorage`), drives
  * loopback PKCE sign-in in the system browser, uploads local storage on sign-in, copies account storage down to local
  * PGlite on sign-out, and keeps the user's `gh auth token` synced to the account.
@@ -113,16 +121,18 @@ export class AccountManager {
 
   /** Whether the desktop should connect to the remote cloud host (only after initial sync completes). */
   get usesRemoteHost(): boolean {
-    return Boolean(this.session && this.session.synced !== false);
+    return isSessionSynced(this.session);
   }
 
   status(): AccountStatus {
+    const cloudActive = this.usesRemoteHost;
+
     return {
       signedIn: Boolean(this.session),
+      cloudActive,
       serverUrl: this.serverUrl,
       autoSync: this.autoSync,
-      ...(this.session &&
-        this.session.synced === false && {pendingInitialSync: true}),
+      ...(this.session && !cloudActive && {pendingInitialSync: true}),
       ...(this.session && {
         account: {
           id: this.session.accountId,
@@ -174,7 +184,7 @@ export class AccountManager {
 
   /** Resumes any unfinished background upload from an earlier fast sign-in (safe to call on startup). */
   resumeBackgroundSyncIfNeeded(): void {
-    if (!this.session) return;
+    if (!this.session || !this.usesRemoteHost) return;
     const pending = this.readPendingSync();
     if (!pending) return;
 
@@ -363,7 +373,6 @@ export class AccountManager {
         synced: false,
       };
 
-      let stoppedLocal = false;
       let hasPendingBackground = false;
 
       if (this.autoSync) {
@@ -375,72 +384,49 @@ export class AccountManager {
         this.authSyncAbort = controller;
 
         try {
-          await hooks.beforeExportLocal();
-          stoppedLocal = true;
-          hasPendingBackground = await this.uploadLocalToAccount(
+          const result = await this.runInitialCutover(
             nextSession,
             controller.signal,
+            hooks,
+            {
+              persistSession: () => {
+                this.session = nextSession;
+                this.busy = undefined;
+                this.syncProgress = undefined;
+                this.error = undefined;
+                this.save();
+              },
+              revertOnSwitchFailure: () => {
+                this.session = null;
+                this.save();
+              },
+            },
           );
 
-          if (controller.signal.aborted) {
-            this.clearPendingSync();
-            hasPendingBackground = false;
-            await hooks.rollbackLocal?.().catch(() => {});
-            stoppedLocal = false;
-          } else {
-            nextSession.synced = true;
-          }
-        } catch (uploadErr) {
-          if (controller.signal.aborted) {
-            this.clearPendingSync();
-            hasPendingBackground = false;
+          hasPendingBackground = result.hasPendingBackground;
 
-            if (stoppedLocal) {
-              await hooks.rollbackLocal?.().catch(() => {});
-              stoppedLocal = false;
-            }
-          } else {
-            if (stoppedLocal) {
-              await hooks.rollbackLocal?.().catch(() => {});
-            }
-
-            throw uploadErr;
+          if (!result.switched) {
+            this.session = nextSession;
+            this.busy = undefined;
+            this.syncProgress = undefined;
+            this.error = undefined;
+            this.save();
           }
         } finally {
           if (this.authSyncAbort === controller) this.authSyncAbort = null;
         }
       } else {
         this.clearPendingSync();
-      }
-
-      this.session = nextSession;
-      this.busy = undefined;
-      this.syncProgress = undefined;
-      this.error = undefined;
-      this.save();
-
-      if (nextSession.synced) {
-        try {
-          await hooks.onSignedIn(nextSession);
-        } catch (err) {
-          this.session = null;
-          this.save();
-
-          if (stoppedLocal) {
-            await hooks.rollbackLocal?.().catch(() => {});
-          }
-
-          throw err;
-        }
-
-        // Best-effort sync of local `gh auth token` into the account after initial sync completes so cloud sandboxes
-        // can clone immediately without pre-creating empty cloud settings/auth before the first upload.
-        await this.syncGhToken().catch(() => {});
+        this.session = nextSession;
+        this.busy = undefined;
+        this.syncProgress = undefined;
+        this.error = undefined;
+        this.save();
       }
 
       this.emit();
 
-      if (hasPendingBackground && nextSession.synced) {
+      if (hasPendingBackground && this.usesRemoteHost) {
         void this.runBackgroundSync(nextSession);
       }
 
@@ -547,8 +533,8 @@ export class AccountManager {
   async syncGhToken(force = false): Promise<GhTokenSyncResult> {
     const active = this.session;
     if (!active) return {status: 'missing'};
-    // Avoid pre-creating cloud settings.json/auth.json via background token sync before initial upload finishes.
-    if (!force && active.synced === false) return {status: 'missing'};
+    // Avoid pre-creating cloud settings.json/auth.json via token sync before initial upload completes.
+    if (!isSessionSynced(active)) return {status: 'missing'};
 
     const token = await readGhToken();
 
@@ -830,10 +816,93 @@ export class AccountManager {
   }
 
   /**
+   * Unified cutover gate for transitioning the desktop from local storage to the remote cloud host.
+   * Used by both `signIn()` (when `autoSync` is enabled) and `runManualUpload()` (when `!isSessionSynced(session)`).
+   *
+   * Guarantees:
+   * 1. Local host is paused (`beforeExportLocal`) before reading local storage.
+   * 2. Local data is uploaded via `uploadLocalToAccount`.
+   * 3. `session.synced` only flips to `true` (and `onSignedIn` only runs) if upload completes without abort.
+   * 4. On abort or failure, `session.synced` stays `false`, pending sync is cleared on abort, and `rollbackLocal`
+   *    restarts the local host so the user is never stranded.
+   * 5. Best-effort `syncGhToken()` runs only after the cutover succeeds.
+   */
+  private async runInitialCutover(
+    session: StoredAccountSession,
+    signal: AbortSignal,
+    hooks?: AccountSyncHooks,
+    opts?: {
+      persistSession: () => void;
+      revertOnSwitchFailure: () => void;
+    },
+  ): Promise<{switched: boolean; hasPendingBackground: boolean}> {
+    let stoppedLocal = false;
+    let switched = false;
+
+    try {
+      if (signal.aborted) {
+        this.clearPendingSync();
+
+        return {switched: false, hasPendingBackground: false};
+      }
+
+      await hooks?.beforeExportLocal?.();
+      stoppedLocal = true;
+
+      if (signal.aborted) {
+        this.clearPendingSync();
+
+        return {switched: false, hasPendingBackground: false};
+      }
+
+      const hasPendingBackground = await this.uploadLocalToAccount(
+        session,
+        signal,
+      );
+
+      if (signal.aborted) {
+        this.clearPendingSync();
+
+        return {switched: false, hasPendingBackground: false};
+      }
+
+      session.synced = true;
+      opts?.persistSession();
+
+      try {
+        await hooks?.onSignedIn?.(session);
+        switched = true;
+      } catch (switchErr) {
+        session.synced = false;
+        opts?.revertOnSwitchFailure();
+        throw switchErr;
+      }
+
+      // Best-effort sync of local `gh auth token` into the account after initial sync completes so cloud sandboxes
+      // can clone immediately without pre-creating empty cloud settings/auth before the first upload.
+      await this.syncGhToken().catch(() => {});
+
+      return {switched: true, hasPendingBackground};
+    } catch (err) {
+      if (signal.aborted) {
+        this.clearPendingSync();
+
+        return {switched: false, hasPendingBackground: false};
+      }
+
+      throw err;
+    } finally {
+      if (stoppedLocal && !switched) {
+        await hooks?.rollbackLocal?.().catch(() => {});
+      }
+    }
+  }
+
+  /**
    * Runs a manual upload of local data into the cloud account.
-   * When the session has not yet completed initial sync (`session.synced === false`), pauses the local host before
-   * reading local storage and transitions the desktop to the cloud host once the initial sync finishes; cancelling or
-   * failing rolls back to the local host cleanly.
+   * When the session has not yet completed initial sync (`!isSessionSynced(session)`), delegates to
+   * `runInitialCutover` so pausing local storage, switching to the cloud host, and rolling back on cancel/failure
+   * go through the exact same gate as `signIn()`.
    */
   private runManualUpload(
     session: StoredAccountSession,
@@ -858,41 +927,30 @@ export class AccountManager {
 
     let task: Promise<void> | null = null;
     task = (async () => {
-      const needsLocalSwitch = session.synced === false;
-      let stoppedLocal = false;
-      let switchedToRemote = false;
+      const needsInitialCutover = !isSessionSynced(session);
       let hasPending = false;
 
       try {
         if (prev) await prev.catch(() => {});
         if (controller.signal.aborted) return;
 
-        if (needsLocalSwitch) {
-          await hooks?.beforeExportLocal?.();
-          stoppedLocal = true;
-          if (controller.signal.aborted) return;
-        }
+        if (needsInitialCutover) {
+          const result = await this.runInitialCutover(
+            session,
+            controller.signal,
+            hooks,
+            {
+              persistSession: () => this.save(),
+              revertOnSwitchFailure: () => this.save(),
+            },
+          );
 
-        hasPending = await this.uploadLocalToAccount(
-          session,
-          controller.signal,
-        );
-
-        if (!controller.signal.aborted && needsLocalSwitch) {
-          session.synced = true;
-          this.save();
-
-          try {
-            await hooks?.onSignedIn?.(session);
-            switchedToRemote = true;
-          } catch (switchErr) {
-            session.synced = false;
-            this.save();
-            throw switchErr;
-          }
-
-          // Best-effort sync of local `gh auth token` now that initial sync has uploaded local settings/auth.
-          await this.syncGhToken().catch(() => {});
+          hasPending = result.hasPendingBackground;
+        } else {
+          hasPending = await this.uploadLocalToAccount(
+            session,
+            controller.signal,
+          );
         }
 
         if (!controller.signal.aborted && !hasPending) {
@@ -908,15 +966,11 @@ export class AccountManager {
           this.setSyncProgress(undefined);
         }
       } finally {
-        if (stoppedLocal && !switchedToRemote) {
-          await hooks?.rollbackLocal?.().catch(() => {});
-        }
-
         if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
         if (this.bgSyncPromise === task) this.bgSyncPromise = null;
       }
 
-      if (hasPending && !controller.signal.aborted) {
+      if (hasPending && !controller.signal.aborted && this.usesRemoteHost) {
         await this.runBackgroundSync(session);
       }
     })();
@@ -928,8 +982,8 @@ export class AccountManager {
 
   /**
    * Runs a manual download of cloud account data into local storage.
-   * When the desktop is still running on the local host (`session.synced === false`), pauses the local host around the
-   * write so local PGlite has no concurrent writer, then restarts it.
+   * When the desktop is still running on the local host (`!isSessionSynced(session)`), pauses the local host around
+   * the write so local PGlite has no concurrent writer, then restarts it.
    */
   private runManualDownload(
     session: StoredAccountSession,
@@ -954,7 +1008,7 @@ export class AccountManager {
 
     let task: Promise<void> | null = null;
     task = (async () => {
-      const pauseLocal = session.synced === false;
+      const pauseLocal = !isSessionSynced(session);
       let stoppedLocal = false;
 
       try {

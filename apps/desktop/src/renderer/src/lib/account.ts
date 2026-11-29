@@ -57,6 +57,16 @@ export function setAccountStatus(next: AccountStatus): void {
   apply(next);
 }
 
+/**
+ * Single renderer-side gate for whether the desktop is actively running on the remote cloud host
+ * (signed in AND initial sync completed). False when signed out or still on local host awaiting initial sync.
+ */
+export function isCloudActive(
+  accountStatus: AccountStatus | null | undefined,
+): boolean {
+  return Boolean(accountStatus?.cloudActive);
+}
+
 /** Single-letter initial for the avatar chip when signed in. */
 export function accountInitial(
   account: AccountStatus['account'] | undefined,

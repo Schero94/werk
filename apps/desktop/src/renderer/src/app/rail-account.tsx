@@ -19,6 +19,7 @@ import {useFeatureFlag} from '@/features/feature-flags';
 import {
   accountInitial,
   formatAccountError,
+  isCloudActive,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
@@ -47,6 +48,7 @@ export function RailAccountButton({
   if (!cloudMode && !status.signedIn) return null;
 
   const signedIn = status.signedIn;
+  const pendingInitialSync = signedIn && !isCloudActive(status);
   const working = busy || Boolean(status.busy);
   const shownError =
     (localError?.signedIn === signedIn ? localError.message : null) ||
@@ -144,7 +146,11 @@ export function RailAccountButton({
           }
         />
         <TooltipContent side="right" sideOffset={8}>
-          {signedIn ? displayName : 'Sign in'}
+          {signedIn
+            ? pendingInitialSync
+              ? `${displayName} · Local (sync pending)`
+              : displayName
+            : 'Sign in'}
         </TooltipContent>
       </Tooltip>
 
@@ -207,12 +213,18 @@ export function RailAccountButton({
                   <div className="truncate type-small font-medium text-ink">
                     {displayName}
                   </div>
-                  {status.account?.email &&
+                  {pendingInitialSync ? (
+                    <div className="truncate type-caption text-muted-soft">
+                      Local mode · Initial sync pending
+                    </div>
+                  ) : (
+                    status.account?.email &&
                     status.account.email !== displayName && (
                       <div className="truncate type-caption text-muted-soft">
                         {status.account.email}
                       </div>
-                    )}
+                    )
+                  )}
                 </div>
               </div>
               {status.syncProgress && (

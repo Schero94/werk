@@ -878,6 +878,11 @@ export interface AccountSyncProgress {
 export interface AccountStatus {
   /** Whether the desktop is currently signed in to a cloud account. */
   signedIn: boolean;
+  /**
+   * True when the desktop is actively connected to the remote cloud host (signed in and initial sync completed).
+   * False when signed out or when signed in with `pendingInitialSync` (still running on the local host).
+   */
+  cloudActive: boolean;
   /** The configured account server URL (e.g. `http://localhost:4317`). */
   serverUrl: string;
   /** Signed-in user details, when signed in. */
