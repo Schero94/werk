@@ -262,7 +262,15 @@ test('daytona installs zsh on box create, launches pty with SHELL=zsh, and retri
 
   const id = await provider.create({labels: {}});
   assert.equal(id, 'b2');
-  assert.equal(createBody?.snapshot, 'daytona-large');
+  assert.equal(createBody?.snapshot, 'daytona-medium');
+  assert.equal(createBody?.autoStopInterval, 15);
+  assert.equal(createBody?.autoArchiveInterval, 24 * 60);
+  assert.equal(createBody?.autoDeleteInterval, 5 * 24 * 60);
+  assert.ok(
+    executed.some(c => c.includes('PNPM_STORE_DIR')),
+    'create configures shared package-manager caches outside worktrees',
+  );
+
   assert.ok(
     executed.some(
       c =>

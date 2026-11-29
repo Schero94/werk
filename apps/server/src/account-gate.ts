@@ -1,5 +1,7 @@
 import {
   isSafeSyncBlobKey,
+  serializeStorageRpcError,
+  STORAGE_RPC_PATH,
   SYNC_MAX_BLOB_BATCH_BYTES,
   SYNC_MAX_BLOB_BYTES,
   SYNC_MAX_THREAD_BATCH_BYTES,
@@ -8,6 +10,7 @@ import {
   type SyncMeta,
   type SyncThreadBatch,
 } from '@n8n-loop/host';
+import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
@@ -85,7 +88,7 @@ export function accountGate(
 
       return {dispatcher, events: host.events, preview};
     },
-    capabilities: () => ({signIn: signIn.provider}),
+    capabilities: () => ({signIn: signIn.provider, storageRpc: true}),
     async routes(req, res, path) {
       const method = req.method ?? 'GET';
       const url = new URL(req.url ?? '/', 'http://host');
@@ -396,6 +399,36 @@ export function accountGate(
         );
 
         send(res, 200, result, req);
+
+        return true;
+      }
+
+      if (method === 'POST' && path === STORAGE_RPC_PATH) {
+        const found = await session(bearer(req));
+        const body = (await readJson(
+          req,
+          25 * 1024 * 1024,
+          64 * 1024 * 1024,
+        )) as {
+          op?: unknown;
+          args?: unknown;
+        };
+
+        if (typeof body?.op !== 'string' || !Array.isArray(body.args)) {
+          throw new HttpError(400, 'Expected {op, args}.');
+        }
+
+        try {
+          const value = await hosts.storageRpc(
+            found.accountId,
+            body.op,
+            decodeWire(body.args) as unknown[],
+          );
+
+          send(res, 200, {ok: true, value: encodeWire(value ?? null)}, req);
+        } catch (err) {
+          send(res, 200, serializeStorageRpcError(err), req);
+        }
 
         return true;
       }

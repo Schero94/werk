@@ -8,6 +8,7 @@ import {
   importSyncMeta,
   importSyncThreadBatch,
   openStorage,
+  optimizeStorage as optimizeLocalStorage,
   plainCipher,
   readSyncBlob,
   SYNC_BLOB_BATCH_BYTES,
@@ -23,6 +24,7 @@ import type {
   AccountStatus,
   AccountSyncProgress,
   GhTokenSyncResult,
+  StorageOptimizeResult,
 } from '@n8n-loop/protocol/host-api/types';
 
 import {
@@ -281,6 +283,15 @@ export class AccountManager {
     }
 
     return this.status();
+  }
+
+  /** Optimizes local synced blob storage (legacy preview CAS migration, gzipping logs/patches, GC). */
+  async optimizeStorage(): Promise<StorageOptimizeResult> {
+    if (this.busy || this.syncProgress) {
+      throw new Error('Wait for sync to finish before optimizing storage.');
+    }
+
+    return optimizeLocalStorage(this.dataDir());
   }
 
   /**
@@ -601,6 +612,27 @@ export class AccountManager {
     if (signal?.aborted) return false;
 
     const dir = this.dataDir();
+
+    this.setSyncProgress({
+      direction: 'upload',
+      stage: 'preparing',
+      label: 'Optimizing local storage…',
+      done: 0,
+      total: 0,
+      bytesDone: 0,
+      bytesTotal: 0,
+    });
+
+    try {
+      await optimizeLocalStorage(dir, {signal});
+    } catch (err) {
+      if (!signal?.aborted) {
+        console.warn('Local storage optimization before sync failed:', err);
+      }
+    }
+
+    if (signal?.aborted) return false;
+
     const opened = await openStorage(dir, serverFlag(dir));
 
     try {

@@ -1,10 +1,12 @@
 import type {
   BranchStatus,
   GitJob,
+  Placement,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
   CloudIcon,
+  CloudUploadIcon,
   FileDiffIcon,
   FolderXIcon,
   GitBranchIcon,
@@ -58,6 +60,7 @@ export interface PlaceFold {
  */
 export function PlaceHeader({
   kind,
+  placement,
   name,
   title,
   tooltip,
@@ -85,6 +88,8 @@ export function PlaceHeader({
   fold,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
+  /** Where this place runs ('local' or 'cloud'). Defaults from `kind`. */
+  placement?: Placement;
   name: string;
   /** Shown in place of the name, with a branch icon: Local's branch when all its repositories share one. */
   title?: ReactNode;
@@ -168,6 +173,9 @@ export function PlaceHeader({
       ? `Show threads in ${name}`
       : `Fold ${name}`
     : `New thread in ${name}`;
+
+  const effectivePlacement: Placement =
+    placement ?? (kind === 'cloud' ? 'cloud' : 'local');
 
   const Icon = title
     ? GitBranchIcon
@@ -435,6 +443,9 @@ export function PlaceHeader({
                   {threads.length}
                 </SidebarMeta>
               )}
+              {!removing && !finished && effectivePlacement === 'cloud' && (
+                <CloudUnpushedMark status={status} />
+              )}
               {!removing && (
                 <ConflictBadge
                   status={status}
@@ -624,5 +635,44 @@ function Badges({
         </SidebarMeta>
       )}
     </span>
+  );
+}
+
+/** Warns when a cloud checkout has unpushed commits or uncommitted files that could be lost if the cloud machine expires. */
+function CloudUnpushedMark({status}: {status?: BranchStatus}): ReactNode {
+  if (!status || status.missing) return null;
+  const unpushed = status.unpushed ?? 0;
+  const dirty = status.dirty ?? 0;
+  if (unpushed === 0 && dirty === 0) return null;
+
+  const parts: string[] = [];
+  if (unpushed > 0)
+    parts.push(`${unpushed} unpushed ${unpushed === 1 ? 'commit' : 'commits'}`);
+  if (dirty > 0)
+    parts.push(`${dirty} uncommitted ${dirty === 1 ? 'change' : 'changes'}`);
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            aria-label={`Unpushed cloud work: ${parts.join(', ')}`}
+            className="flex shrink-0 items-center gap-0.5 text-attention-ink"
+          />
+        }
+      >
+        <CloudUploadIcon size={12} />
+      </TooltipTrigger>
+      <TooltipContent
+        side="right"
+        className="max-w-56 flex-col items-start gap-0.5 py-1.5"
+      >
+        <span className="font-medium text-ink">Unpushed cloud work</span>
+        <span className="text-[11px] leading-3.5 text-muted-ink">
+          {parts.join(' and ')} on this cloud machine. Push to origin so work
+          isn&apos;t lost if the machine is deleted after inactivity.
+        </span>
+      </TooltipContent>
+    </Tooltip>
   );
 }

@@ -8,6 +8,7 @@ import {
   buildSyncManifest,
   createHost,
   type Dispatcher,
+  dispatchStorageRpc,
   ensureBlobHydrated,
   exportStorageSnapshot,
   exportSyncMeta,
@@ -513,6 +514,34 @@ export class AccountHosts {
     }
 
     return {written: entries.length, bytes: totalBytes};
+  }
+
+  /**
+   * Executes a `Storage` RPC operation directly against the account's Cloud SQL tables (`sharedWriter: true`)
+   * without applying the server's `BindingBackend`, so remote desktop hosts can apply their own `hostId` bindings
+   * while sharing Cloud SQL as the single source of truth.
+   */
+  async storageRpc(
+    accountId: string,
+    op: string,
+    args: unknown[],
+  ): Promise<unknown> {
+    validateAccountId(accountId);
+    await this.prepare();
+
+    const sql = this.pool.forAccount(
+      accountId,
+      this.dataSchema === 'public' ? undefined : this.dataSchema,
+    );
+
+    const blobs = this.options.blobs
+      ? new PrefixedBlobStore(this.options.blobs, `accounts/${accountId}`)
+      : undefined;
+
+    const raw = pgStorage(sql, {accountId, sharedWriter: true});
+    const target: Storage = blobs ? {...raw, blobs} : raw;
+
+    return dispatchStorageRpc(target, op, args);
   }
 
   async close(): Promise<void> {

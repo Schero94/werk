@@ -15,13 +15,14 @@ import type {
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {branchPr} from '../git/branch-pr';
+import {branchPr, branchPrFromGitHub} from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
 import * as conflicts from '../git/conflicts';
 import {type Git, splitRemoteRef} from '../git/git';
 import {GitLocks} from '../git/git-locks';
 import type {GitPlace} from '../git/git-queue';
 import {byRefs} from '../git/ref-cache';
+import {canonicalRemote} from '../git/repo-identity';
 import {mapLimit} from '../map-limit';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
@@ -72,7 +73,40 @@ const worktreeResult = (
   ...parts,
 });
 
+/** Minimum free disk space (KiB) required on a cloud machine before creating a new worktree (512 MiB). */
+const MIN_CLOUD_FREE_KIB = 512 * 1024;
+
 const result = worktreeResult;
+
+/** Classifies cloud git authentication failures into an actionable message. */
+function classifyCloudGitError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err);
+
+  if (
+    /authentication failed|could not read username|invalid username or password|returned error: (401|403)|repository not found/i.test(
+      msg,
+    )
+  ) {
+    return new Error(
+      `GitHub authentication failed on the cloud machine. Re-sync your GitHub token in Settings → Cloud (or check org SSO access) and try again.\n\n${msg}`,
+    );
+  }
+
+  return err instanceof Error ? err : new Error(msg);
+}
+
+/** Resolves a GitHub `owner/repo` slug from a project's sources, when present. */
+function projectGitHubSlug(p: StoredProject): string | null {
+  for (const s of p.sources) {
+    const remote = s.repo?.remote ?? (s.kind === 'repo' ? s.url : undefined);
+    if (!remote) continue;
+    const canonical = canonicalRemote(remote);
+    if (canonical.startsWith('github.com/'))
+      return canonical.slice('github.com/'.length);
+  }
+
+  return null;
+}
 
 /** A main checkout (`worktreeId` null, on the given placement) or one of a project's worktrees. */
 interface Place {
@@ -719,6 +753,31 @@ export function worktreeService(ctx: AppContext) {
     if (error) throw new Error(error);
   };
 
+  const checkCloudDiskSpace = async (projectId: string) => {
+    try {
+      const box = ctx.cloud.machine(projectId);
+      const out = await box.exec('df -Pk . | tail -n 1', {timeoutMs: 10_000});
+      if (out.exitCode !== 0) return;
+      const parts = out.output.trim().split(/\s+/);
+      const availKiB = Number.parseInt(parts[3] ?? '', 10);
+
+      if (!Number.isNaN(availKiB) && availKiB < MIN_CLOUD_FREE_KIB) {
+        const freeMb = Math.max(0, Math.round(availKiB / 1024));
+        throw new Error(
+          `The cloud machine only has ${freeMb} MiB of free disk space left. Remove an unused cloud worktree or increase the machine size in Settings → Cloud before creating another worktree.`,
+        );
+      }
+    } catch (err) {
+      // Re-throw our own low-disk error; ignore best-effort df failures (e.g. non-POSIX test boxes).
+      if (
+        err instanceof Error &&
+        err.message.includes('free disk space left')
+      ) {
+        throw err;
+      }
+    }
+  };
+
   const create: Handlers['createWorktree'] = (projectId, input) => {
     const placement =
       input.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
@@ -727,26 +786,33 @@ export function worktreeService(ctx: AppContext) {
       projectId,
       placement,
       async () => {
+        if (placement === 'cloud') await checkCloudDiskSpace(projectId);
         const m = machineFor(projectId, placement);
         const roots = await requireRoots(m);
         const id = randomUUID();
         const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
-        const repos = input.existing
-          ? await wt.existingBranchWorktrees(
-              roots,
-              m.dirFor(id),
-              input.existing,
-              m.g,
-              m.copy,
-            )
-          : await wt.createWorktrees(
-              roots,
-              m.dirFor(id),
-              branch,
-              input.from,
-              m.g,
-              m.copy,
-            );
+        let repos: WorktreeRepo[];
+
+        try {
+          repos = input.existing
+            ? await wt.existingBranchWorktrees(
+                roots,
+                m.dirFor(id),
+                input.existing,
+                m.g,
+                m.copy,
+              )
+            : await wt.createWorktrees(
+                roots,
+                m.dirFor(id),
+                branch,
+                input.from,
+                m.g,
+                m.copy,
+              );
+        } catch (err) {
+          throw placement === 'cloud' ? classifyCloudGitError(err) : err;
+        }
 
         const on = repos[0]?.branch ?? branch;
         const name = input.name && input.name !== on ? input.name : undefined;
@@ -1105,9 +1171,23 @@ export function worktreeService(ctx: AppContext) {
     placement = 'local',
   ) => {
     const p = project(projectId);
-    if (placement === 'cloud') return {};
     const own = (p.worktrees ?? []).filter(w => placementOf(w) === placement);
     if (!own.length) return {};
+
+    if (placement === 'cloud') {
+      const token = ctx.cloud.gitToken;
+      const slug = projectGitHubSlug(p);
+      if (!token || !slug) return {};
+
+      const found = await mapLimit(own, STATUS_CONCURRENCY, async w => {
+        const repo = w.repos[0];
+        if (!repo?.branch || repo.branch === repo.baseBranch) return null;
+
+        return branchPrFromGitHub(slug, repo.branch, token).catch(() => null);
+      });
+
+      return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));
+    }
 
     const found = await mapLimit(own, STATUS_CONCURRENCY, async w => {
       const repo = w.repos[0];

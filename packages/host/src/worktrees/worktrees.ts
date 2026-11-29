@@ -797,6 +797,8 @@ export async function branchStatus(
     status.unfinished ||= one.unfinished;
     status.ahead += ahead;
     status.behind += one.behind;
+    if (one.unpushed > 0)
+      status.unpushed = (status.unpushed ?? 0) + one.unpushed;
     moved ||= one.moved;
     each.push({
       name: name(r.repoRoot),
@@ -819,6 +821,36 @@ interface CheckoutStatus {
   unfinished: boolean;
   ahead: number;
   behind: number;
+  unpushed: number;
+}
+
+/**
+ * Commits on HEAD that have not been pushed to its remote tracking branch (`@{u}` or `origin/<branch>`).
+ * Falls back to `ahead` when the branch has never been pushed yet.
+ */
+async function unpushedCount(
+  path: string,
+  branch: string | null,
+  ahead: number,
+  g: Git,
+): Promise<number> {
+  const fromUpstream = await g
+    .git(path, ['rev-list', '--count', '@{u}..HEAD'])
+    .then(out => Number.parseInt(out.trim(), 10))
+    .catch(() => Number.NaN);
+
+  if (!Number.isNaN(fromUpstream)) return fromUpstream;
+
+  if (branch) {
+    const fromOrigin = await g
+      .git(path, ['rev-list', '--count', `origin/${branch}..HEAD`])
+      .then(out => Number.parseInt(out.trim(), 10))
+      .catch(() => Number.NaN);
+
+    if (!Number.isNaN(fromOrigin)) return fromOrigin;
+  }
+
+  return ahead;
 }
 
 /**
@@ -835,19 +867,29 @@ async function checkoutStatus(
   g: Git,
 ): Promise<CheckoutStatus | null> {
   if (!(await g.exists(path))) return null;
+  const resolved = Promise.resolve(compare);
   const [files, unfinished, counts] = await Promise.all([
     g.changeCounts(path),
     g.integrationInProgress(path),
-    Promise.resolve(compare).then(c =>
+    resolved.then(c =>
       c ? g.aheadBehind(path, c.base, c.branch) : {ahead: 0, behind: 0},
     ),
   ]);
+
+  const c = await resolved;
+  const unpushed = await unpushedCount(
+    path,
+    c?.branch ?? null,
+    counts.ahead,
+    g,
+  );
 
   return {
     dirty: files.changed,
     conflicts: files.unmerged,
     unfinished: unfinished !== null,
     ...counts,
+    unpushed,
   };
 }
 
@@ -902,6 +944,8 @@ export async function currentStatus(
     if (!state) current.missing = true;
     current.ahead += state?.ahead ?? 0;
     current.behind += state?.behind ?? 0;
+    if (state && state.unpushed > 0)
+      current.unpushed = (current.unpushed ?? 0) + state.unpushed;
   }
 
   const repos =

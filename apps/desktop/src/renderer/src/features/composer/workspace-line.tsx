@@ -120,7 +120,7 @@ export function WorkspaceLine({
 
   const canSwitch = !!onPlacement && (placements?.length ?? 0) > 1;
   const canPickPlace = !!onPlace && (worktrees.length > 0 || !!onNewWorktree);
-  const canPickBranch = !canPickPlace && !cloud && !worktree && !!currentBranch;
+  const canPickBranch = !canPickPlace && !worktree && !!currentBranch;
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
   const mainLabel = currentBranch ?? localName;
 

@@ -18,6 +18,8 @@ export interface ServerStart {
   shellPathCache?: string;
   /** Whether the window is in front when the server starts. */
   focused: boolean;
+  /** When signed into a cloud account supporting `POST /api/storage`, use Cloud SQL as the single source of truth. */
+  remoteStorage?: {serverUrl: string; token: string};
 }
 
 /** Calls the server makes to main; each answers with a promise. */

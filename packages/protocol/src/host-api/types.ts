@@ -366,6 +366,8 @@ export interface BranchStatus {
   ahead: number;
   /** Commits its base has that the branch lacks. */
   behind: number;
+  /** Commits on this branch not yet pushed to its remote (`@{u}` or `origin/<branch>`). */
+  unpushed?: number;
   /** The worktree's folder is gone from disk. */
   missing: boolean;
   /** Pull request opened from the worktree's branch, when known. */

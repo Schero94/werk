@@ -118,6 +118,10 @@ export function ProjectThreads({
     'local',
   );
 
+  const hasCloudWorktrees = project.worktrees.some(
+    w => w.placement === 'cloud',
+  );
+
   // Cloud's state is read from the project's machine, so only once Cloud is set up; read by the row when it's home.
   const cloudRead = useWorktreeStatus(
     project.id,
@@ -127,6 +131,13 @@ export function ProjectThreads({
   );
 
   const [cloudStatus, reloadCloud] = cloudHome ? home : cloudRead;
+
+  const cloudPrs = useWorktreePrs(
+    project.id,
+    open && project.cloud?.state === 'ready' && hasCloudWorktrees,
+    signature,
+    'cloud',
+  );
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
@@ -326,7 +337,7 @@ export function ProjectThreads({
       shared={shared}
       placement={pl}
       status={pl === 'local' ? localStatus : cloudStatus}
-      prs={pl === 'local' ? localPrs : undefined}
+      prs={pl === 'local' ? localPrs : cloudPrs}
       folder={folder}
       cloudItems={cloudMenuItems({
         project,

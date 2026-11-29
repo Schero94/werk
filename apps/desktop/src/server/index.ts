@@ -8,10 +8,13 @@
  */
 import {
   adoptLoginShellPath,
+  BindingBackend,
   type BrowserControl,
   createHost,
+  createRemoteStorage,
   type DesktopShell,
   type Host,
+  hostId,
   type ImageCodec,
   openStorage,
   type PageInspector,
@@ -19,6 +22,7 @@ import {
   plainCipher,
   type PortClient,
   servePort,
+  type Storage,
 } from '@n8n-loop/host';
 import {
   isRpcMessage,
@@ -118,19 +122,35 @@ async function start(config: ServerStart): Promise<void> {
   if (config.shellPathCache)
     adoptLoginShellPath(process.env, config.shellPathCache);
 
-  // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
-  // first and left in place, so turning the flag off again finds them.
-  const opened = await openStorage(config.dataDir, true);
+  let storage: Storage;
 
-  if (opened.copied) {
-    const {direction, count, ms} = opened.copied;
-    console.error(
-      `[server] copied data ${direction} in ${Math.round(ms)} ms: ${JSON.stringify(count)}`,
-    );
+  if (config.remoteStorage) {
+    const raw = createRemoteStorage({
+      serverUrl: config.remoteStorage.serverUrl,
+      token: config.remoteStorage.token,
+    });
+
+    storage = {
+      ...raw,
+      workspace: new BindingBackend(raw.workspace, hostId(config.dataDir)),
+    };
+  } else {
+    // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
+    // first and left in place, so turning the flag off again finds them.
+    const opened = await openStorage(config.dataDir, true);
+
+    if (opened.copied) {
+      const {direction, count, ms} = opened.copied;
+      console.error(
+        `[server] copied data ${direction} in ${Math.round(ms)} ms: ${JSON.stringify(count)}`,
+      );
+    }
+
+    storage = opened.storage;
   }
 
   const built = await createHost({
-    storage: opened.storage,
+    storage,
     env: {
       dataDir: config.dataDir,
       homeDir: config.homeDir,

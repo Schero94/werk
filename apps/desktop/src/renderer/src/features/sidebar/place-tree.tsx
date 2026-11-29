@@ -424,6 +424,7 @@ export function PlaceTree({
             <PlaceHeader
               fold={fold}
               kind="worktree"
+              placement={pl}
               name={w.name}
               tooltip={[
                 `${w.name} · worktree`,

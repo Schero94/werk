@@ -17,10 +17,14 @@ export interface DaytonaOptions {
   apiKey: string;
   /** https://app.daytona.io/api by default. */
   apiUrl?: string;
-  /** Daytona snapshot to create boxes from; `daytona-large` (4 vCPU, 8 GiB RAM, 10 GiB disk) by default. */
+  /** Daytona snapshot to create boxes from; `daytona-medium` (2 vCPU, 4 GiB RAM, 8 GiB disk) by default. */
   snapshot?: string;
-  /** Minutes without activity before Daytona stops a box. */
+  /** Minutes without activity before Daytona stops a box (15 by default). */
   autoStopMinutes?: number;
+  /** Minutes stopped before Daytona archives a box (1 day by default). */
+  autoArchiveMinutes?: number;
+  /** Minutes archived before Daytona deletes a box (5 days by default). */
+  autoDeleteMinutes?: number;
   fetch?: typeof fetch;
   /** Opens the sockets terminals talk over; Node's WebSocket by default. */
   socket?: PtySocketFactory;
@@ -70,8 +74,14 @@ const SNAPSHOT_BY_SIZE = {
   large: 'daytona-large',
 } as const;
 
-const DEFAULT_SNAPSHOT = SNAPSHOT_BY_SIZE.large;
+const DEFAULT_SNAPSHOT = SNAPSHOT_BY_SIZE.medium;
 const WORKDIR = '/home/daytona/workspace';
+
+/** Shared package-manager caches outside worktrees so multiple worktrees share one store instead of exhausting disk. */
+const SHARED_CACHE_SETUP = [
+  'mkdir -p "$HOME/.cache/pnpm-store" "$HOME/.cache/npm" "$HOME/.cache/uv"',
+  'for rc in "$HOME/.zshenv" "$HOME/.profile"; do grep -q "PNPM_STORE_DIR" "$rc" 2>/dev/null || printf \'\\nexport PNPM_STORE_DIR="$HOME/.cache/pnpm-store"\\nexport npm_config_cache="$HOME/.cache/npm"\\nexport UV_CACHE_DIR="$HOME/.cache/uv"\\n\' >> "$rc"; done',
+].join(' && ');
 
 const ZSH_SETUP_SCRIPT = [
   'SUDO=""; if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then SUDO=sudo; fi',
@@ -505,6 +515,8 @@ export function daytona(opts: DaytonaOptions): CloudProvider {
           snapshot,
           labels: {...labels, app: 'rokura'},
           autoStopInterval: opts.autoStopMinutes ?? 15,
+          autoArchiveInterval: opts.autoArchiveMinutes ?? 24 * 60,
+          autoDeleteInterval: opts.autoDeleteMinutes ?? 5 * 24 * 60,
         }),
       });
 
@@ -529,7 +541,11 @@ export function daytona(opts: DaytonaOptions): CloudProvider {
         message: 'Preparing sandbox environment…',
       });
 
-      await execRaw(dto.id, `mkdir -p ${shq(WORKDIR)}`);
+      await execRaw(
+        dto.id,
+        `mkdir -p ${shq(WORKDIR)} && sh -c ${shq(SHARED_CACHE_SETUP)}`,
+      );
+
       await ensureZsh(dto.id);
 
       return dto.id;

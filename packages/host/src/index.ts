@@ -132,6 +132,13 @@ export {
   openStorage,
 } from './data/pg/open-storage.ts';
 export type {Storage} from './data/storage.ts';
+export {
+  createRemoteStorage,
+  dispatchStorageRpc,
+  type RemoteStorageOptions,
+  serializeStorageRpcError,
+  STORAGE_RPC_PATH,
+} from './data/remote-storage.ts';
 export {BindingBackend} from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
 export {
