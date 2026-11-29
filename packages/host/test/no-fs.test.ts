@@ -17,9 +17,15 @@ const ALLOWED: Record<string, string> = {
   'stores/workspace/thread-log.ts': 'file backend',
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
+  'data/blob-store.ts': 'blobs: file-backed blob store',
+  'data/blob-sync.ts': 'blobs: syncing local data folder blobs',
+  'data/snapshot.ts': 'blobs: exporting and importing data folder snapshots',
+  'data/sync.ts': 'blobs: syncing local data folder records and blobs',
 
   // Blobs: attachments, pages, skills' folders, turn snapshots
   'threads/attachments.ts': 'blobs',
+  'threads/archive-purge.ts':
+    'blobs: purging expired thread files and worktrees',
   'threads/turn-history.ts': 'blobs',
   'threads/review.ts': 'blobs',
   'stores/workspace/thread-files.ts': 'blobs',
@@ -31,9 +37,9 @@ const ALLOWED: Record<string, string> = {
   'canvas/canvas-theme.ts': 'blobs',
   'canvas/code-guide.ts': 'blobs',
   'canvas/page.ts': 'blobs',
+  'canvas/preview-cas.ts': 'blobs: content-addressed preview assets on disk',
   'canvas/preview-files.ts': 'blobs',
   'canvas/preview.ts': 'blobs',
-  'canvas/save-page.ts': 'blobs',
   'thread-bundle/export.ts': 'blobs: a thread written out for the user',
   'thread-bundle/import.ts': 'blobs: a thread the user brings in',
   'handlers/bundle-handlers.ts': 'blobs: a thread written out for the user',
@@ -50,6 +56,8 @@ const ALLOWED: Record<string, string> = {
     "the project's folders: a deleted thread's pages and snapshots",
   'sources.ts': "the project's folders",
   'locate-file.ts': "the project's folders",
+  'workspace/workspace-fs.ts':
+    "the project's folders: LocalWorkspaceFS reads and writes project files",
   'handlers/file-handlers.ts': "the project's folders",
   'file-watch.ts':
     "the project's folders: watched so the explorer shows changes",
@@ -62,6 +70,8 @@ const ALLOWED: Record<string, string> = {
 
   // This computer only
   'data-lock.ts': 'host: one app per data folder',
+  'env.ts': 'host: data directory setup',
+  'runtime.ts': 'host: local runtime environment and data folder',
   'host-id.ts': "host: this computer's id",
   'platform.ts': 'host',
   'browser.ts': 'host',

@@ -192,6 +192,15 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         }
       }
 
+      if (project?.cloud?.boxId) {
+        void ctx.cloud.destroyMachine(id, project.cloud.boxId).catch(err => {
+          console.warn(
+            `Couldn't destroy cloud machine for project ${id}:`,
+            err,
+          );
+        });
+      }
+
       for (const thread of threadsBefore) {
         if (thread.placement === 'cloud') {
           void ctx.cloud.destroy(thread.id, thread.cloudBoxId).catch(err => {

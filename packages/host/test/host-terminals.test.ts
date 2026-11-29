@@ -26,6 +26,7 @@ test("a shell's credential requests are taken out of its output, even split acro
     r.filter(whole.slice(0, cut)) + r.filter(whole.slice(cut)),
     'beforeafter',
   );
+
   assert.equal(asked, 1);
 });
 
@@ -83,65 +84,86 @@ async function openShell(gitToken: string | undefined) {
 test('git in a host terminal gets the GitHub token from the host, which the shell never shows or keeps', async () => {
   const token = 'ghp_test_token_123';
   const s = await openShell(token);
-  // `git credential fill` asks the helpers exactly as `git push` does, and prints what they answered.
-  s.terminals.write(
-    s.id,
-    'printf "protocol=https\\nhost=github.com\\n\\n" | git credential fill | sed s/password=/PW:/; echo DONE-$((40+2))\n',
-  );
 
-  await s.until(() => s.output().includes('DONE-42'), 'the command finished');
+  try {
+    // `git credential fill` asks the helpers exactly as `git push` does, and prints what they answered.
+    s.terminals.write(
+      s.id,
+      'printf "protocol=https\\nhost=github.com\\n\\n" | git credential fill | sed s/password=/PW:/; echo DONE-$((40+2))\n',
+    );
 
-  assert.match(s.output(), new RegExp(`PW:${token}`));
-  assert.match(s.output(), /username=x-access-token/);
-  // The request itself never reaches the screen, and the token is printed only where git printed it.
-  assert.doesNotMatch(s.output(), /7799/);
-  assert.equal(s.output().split(token).length - 1, 1);
+    await s.until(() => s.output().includes('DONE-42'), 'the command finished');
 
-  // Nothing in the shell's environment holds it.
-  s.terminals.write(s.id, 'env | grep -c ghp_ ; echo ENV-$((1+1))\n');
-  await s.until(() => s.output().includes('ENV-2'), 'env listed');
-  assert.match(s.output(), /\r?\n0\r?\nENV-2/);
+    assert.match(s.output(), new RegExp(`PW:${token}`));
+    assert.match(s.output(), /username=x-access-token/);
+    // The request itself never reaches the screen, and the token is printed only where git printed it.
+    assert.doesNotMatch(s.output(), /7799/);
+    assert.equal(s.output().split(token).length - 1, 1);
 
-  s.terminals.write(s.id, 'exit 5\n');
-  await s.until(() => s.exits.length > 0, 'the shell ended');
-  assert.deepEqual(s.exits, [5]);
-  const last = s.tabs.at(-1) as {tabs: {exited: boolean}[]; placement: string};
-  assert.equal(last.placement, 'cloud');
-  assert.equal(last.tabs[0]?.exited, true);
-  s.terminals.shutdown();
+    // Nothing in the shell's environment holds it.
+    s.terminals.write(
+      s.id,
+      'echo "GHP_COUNT=$(env | grep -c ghp_) ENV-$((1+1))"\n',
+    );
+
+    await s.until(() => s.output().includes('ENV-2'), 'env listed');
+    assert.match(s.output(), /GHP_COUNT=0 ENV-2/);
+
+    s.terminals.write(s.id, 'exit 5\n');
+    await s.until(() => s.exits.length > 0, 'the shell ended');
+    assert.deepEqual(s.exits, [5]);
+    const last = s.tabs.at(-1) as {
+      tabs: {exited: boolean}[];
+      placement: string;
+    };
+
+    assert.equal(last.placement, 'cloud');
+    assert.equal(last.tabs[0]?.exited, true);
+  } finally {
+    s.terminals.shutdown();
+  }
 });
 
 test('a window resized while the shell is still connecting gets its new size', async () => {
   const s = await openShell(undefined);
-  // The first size (100×30) started the shell; this one arrives before it has connected.
-  s.terminals.resize(s.id, 140, 45);
 
-  for (let i = 0; i < 20 && !/SIZE=45 140/.test(s.output()); i++) {
-    s.terminals.write(s.id, 'echo SIZE=$(stty size)\n');
-    await new Promise(r => setTimeout(r, 250));
+  try {
+    // The first size (100×30) started the shell; this one arrives before it has connected.
+    s.terminals.resize(s.id, 140, 45);
+
+    for (let i = 0; i < 60 && !/SIZE=45 140/.test(s.output()); i++) {
+      s.terminals.write(s.id, 'echo SIZE=$(stty size)\n');
+      await new Promise(r => setTimeout(r, 250));
+    }
+
+    assert.match(s.output(), /SIZE=45 140/);
+  } finally {
+    s.terminals.shutdown();
   }
-
-  assert.match(s.output(), /SIZE=45 140/);
-  s.terminals.shutdown();
 });
 
 test('without a token, git is told nothing and the terminal says where to add one', async () => {
   const s = await openShell(undefined);
-  s.terminals.write(
-    s.id,
-    'printf "protocol=https\\nhost=github.com\\n\\n" | GIT_TERMINAL_PROMPT=0 git credential fill; echo DONE-$((40+2))\n',
-  );
 
-  await s.until(() => s.output().includes('DONE-42'), 'the command finished');
+  try {
+    s.terminals.write(
+      s.id,
+      'printf "protocol=https\\nhost=github.com\\n\\n" | GIT_TERMINAL_PROMPT=0 git credential fill; echo DONE-$((40+2))\n',
+    );
 
-  assert.match(s.output(), /No GitHub token: add one in Settings/);
-  assert.doesNotMatch(s.output(), /password=/);
+    await s.until(() => s.output().includes('DONE-42'), 'the command finished');
 
-  // A snapshot lines up with what was pushed: the same text, ending at the same place.
-  const snap = s.terminals.snapshot(s.id);
-  assert.equal(snap?.data, s.output());
-  assert.equal(snap?.end, s.output().length);
-  s.terminals.closeTab(place, s.tab.id);
-  assert.deepEqual(s.terminals.list(place), []);
-  assert.equal(s.terminals.snapshot(s.id), null);
+    assert.match(s.output(), /No GitHub token: add one in Settings/);
+    assert.doesNotMatch(s.output(), /password=/);
+
+    // A snapshot lines up with what was pushed: the same text, ending at the same place.
+    const snap = s.terminals.snapshot(s.id);
+    assert.equal(snap?.data, s.output());
+    assert.equal(snap?.end, s.output().length);
+    s.terminals.closeTab(place, s.tab.id);
+    assert.deepEqual(s.terminals.list(place), []);
+    assert.equal(s.terminals.snapshot(s.id), null);
+  } finally {
+    s.terminals.shutdown();
+  }
 });

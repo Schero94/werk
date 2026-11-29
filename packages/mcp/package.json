@@ -14,12 +14,12 @@
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@n8n-loop/core": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
+    "ai": "^7.0.181",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@ai-sdk/provider": "^4.0.39",
     "@n8n-loop/config": "workspace:*",
-    "@n8n-loop/sandbox": "workspace:*",
-    "ai": "^7.0.181"
+    "@n8n-loop/sandbox": "workspace:*"
   }
 }

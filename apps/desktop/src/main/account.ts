@@ -1,20 +1,4 @@
-import {execFile} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import {
-  createServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from 'node:http';
-import {hostname} from 'node:os';
-import {dirname, join} from 'node:path';
-import {gzipSync} from 'node:zlib';
 
 import {
   buildSyncManifest,
@@ -34,46 +18,37 @@ import {
   type SyncMeta,
   writeSyncBlob,
 } from '@n8n-loop/host';
+import {callRemoteHost} from '@n8n-loop/protocol/host-api/http-transport';
 import type {
   AccountStatus,
   AccountSyncProgress,
   GhTokenSyncResult,
 } from '@n8n-loop/protocol/host-api/types';
-import {
-  API_VERSION_HEADER,
-  HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
-import {safeStorage, shell} from 'electron';
 
+import {
+  base64url,
+  gzipAsync,
+  readGhToken,
+  runLoopbackAuth,
+  runWithConcurrency,
+  sha256Hex,
+  withRetry,
+} from './account/oauth';
+import {
+  clearPendingSync as clearPendingSyncFile,
+  DEFAULT_SERVER_URL,
+  loadAccountState,
+  normalizeServerUrl,
+  type PendingBackgroundSync,
+  readPendingSync as readPendingSyncFile,
+  saveAccountState,
+  type StoredAccountSession,
+  writePendingSync as writePendingSyncFile,
+} from './account/session-store';
 import {serverFlag} from './server-flag';
 
-export interface StoredAccountSession {
-  serverUrl: string;
-  token: string;
-  email: string;
-  name?: string;
-  accountId: string;
-  sessionId: string;
-  /** SHA-256 hex of the last `gh auth token` uploaded, so we only push when it changes. */
-  ghTokenHash?: string;
-}
+export type {StoredAccountSession};
 
-interface StoredAccountFile {
-  serverUrl: string;
-  /** Whether to automatically sync local and cloud data on sign-in and sign-out. */
-  autoSync?: boolean;
-  /** Base64 safeStorage-encrypted JSON of `StoredAccountSession`, or plain JSON when safeStorage is unavailable. */
-  encrypted?: string;
-  plain?: StoredAccountSession;
-}
-
-const DEFAULT_SERVER_URL =
-  process.env.N8N_LOOP_ACCOUNT_SERVER ??
-  'https://n8n-loop-804240560056.europe-west1.run.app';
-
-const ACCOUNT_FILE = 'account-session.json';
-const PENDING_SYNC_FILE = 'pending-cloud-sync.json';
-const SIGN_IN_TIMEOUT_MS = 3 * 60 * 1000;
 /** Number of most recent threads synced before switching the app to signed-in mode (~5–10s). */
 const PRIORITY_THREAD_COUNT = 25;
 /** Concurrent thread batch uploads (`POST /api/sync/threads`) — matches the server's 3-slot semaphore. */
@@ -82,113 +57,6 @@ const THREAD_BATCH_CONCURRENCY = 3;
 const SMALL_BLOB_BATCH_CONCURRENCY = 2;
 /** Concurrent large-blob uploads (`PUT /api/sync/blob`). */
 const LARGE_BLOB_CONCURRENCY = 4;
-
-interface PendingBackgroundSync {
-  version: 1;
-  accountId: string;
-  serverUrl: string;
-  threadIds: string[];
-  blobKeys: string[];
-  totalThreads: number;
-  alreadySyncedThreads: number;
-  blobSizes: Record<string, number>;
-}
-
-function base64url(buf: Buffer): string {
-  return buf
-    .toString('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-}
-
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-/** Retries transient network/5xx errors with exponential backoff (up to 3 attempts). */
-async function withRetry<T>(
-  fn: () => Promise<T>,
-  attempts = 3,
-  signal?: AbortSignal,
-): Promise<T> {
-  let lastErr: unknown;
-
-  for (let i = 0; i < attempts; i++) {
-    if (signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
-
-    try {
-      return await fn();
-    } catch (err) {
-      lastErr = err;
-      if (signal?.aborted || i + 1 >= attempts) break;
-
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, 400 * 2 ** i);
-        signal?.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          {once: true},
-        );
-      });
-    }
-  }
-
-  throw lastErr;
-}
-
-/** Runs `worker` across `items` with at most `limit` concurrent promises. */
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-
-  const workers = Array.from(
-    {length: Math.min(limit, items.length)},
-    async () => {
-      while (cursor < items.length) {
-        const idx = cursor++;
-        await worker(items[idx]!);
-      }
-    },
-  );
-
-  await Promise.all(workers);
-}
-
-function readGhToken(): Promise<string | null> {
-  return new Promise(resolve => {
-    execFile('gh', ['auth', 'token'], {timeout: 5_000}, (err, stdout) => {
-      if (err) {
-        resolve(null);
-
-        return;
-      }
-
-      const token = stdout.trim();
-      resolve(token || null);
-    });
-  });
-}
-
-function normalizeServerUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) throw new Error('Enter a server URL.');
-  const parsed = new URL(trimmed);
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Server URL must start with http:// or https://.');
-  }
-
-  return parsed.origin + parsed.pathname.replace(/\/+$/, '');
-}
 
 /**
  * Manages the optional cloud account on desktop: stores the session token in OS keychain (`safeStorage`), drives
@@ -224,10 +92,6 @@ export class AccountManager {
     this.load();
   }
 
-  private filePath(): string {
-    return join(this.dataDir(), ACCOUNT_FILE);
-  }
-
   /** Current session if signed in; null when signed out. */
   get current(): StoredAccountSession | null {
     return this.session;
@@ -261,113 +125,30 @@ export class AccountManager {
   }
 
   private load(): void {
-    const file = this.filePath();
-    if (!existsSync(file)) return;
-
-    try {
-      const parsed = JSON.parse(
-        readFileSync(file, 'utf8'),
-      ) as StoredAccountFile;
-
-      if (parsed.serverUrl) this.serverUrl = parsed.serverUrl;
-      if (typeof parsed.autoSync === 'boolean') this.autoSync = parsed.autoSync;
-
-      if (parsed.encrypted && safeStorage.isEncryptionAvailable()) {
-        const json = safeStorage.decryptString(
-          Buffer.from(parsed.encrypted, 'base64'),
-        );
-
-        this.session = JSON.parse(json) as StoredAccountSession;
-      } else if (parsed.plain) {
-        this.session = parsed.plain;
-      }
-
-      if (this.session) {
-        this.serverUrl = this.session.serverUrl;
-      }
-    } catch {
-      this.session = null;
-    }
+    const state = loadAccountState(this.dataDir());
+    this.session = state.session;
+    this.serverUrl = state.serverUrl;
+    this.autoSync = state.autoSync;
   }
 
   private save(): void {
-    const file = this.filePath();
-    mkdirSync(dirname(file), {recursive: true});
-
-    if (!this.session) {
-      if (this.serverUrl === DEFAULT_SERVER_URL && !this.autoSync) {
-        rmSync(file, {force: true});
-      } else {
-        const body: StoredAccountFile = {
-          serverUrl: this.serverUrl,
-          ...(this.autoSync && {autoSync: true}),
-        };
-
-        writeFileSync(file, JSON.stringify(body, null, 2), {mode: 0o600});
-      }
-
-      return;
-    }
-
-    const body: StoredAccountFile = {
+    saveAccountState(this.dataDir(), {
+      session: this.session,
       serverUrl: this.serverUrl,
-      ...(this.autoSync && {autoSync: true}),
-    };
-
-    if (safeStorage.isEncryptionAvailable()) {
-      body.encrypted = safeStorage
-        .encryptString(JSON.stringify(this.session))
-        .toString('base64');
-    } else {
-      body.plain = this.session;
-    }
-
-    writeFileSync(file, JSON.stringify(body, null, 2), {mode: 0o600});
-  }
-
-  private pendingSyncPath(): string {
-    return join(this.dataDir(), PENDING_SYNC_FILE);
+      autoSync: this.autoSync,
+    });
   }
 
   private readPendingSync(): PendingBackgroundSync | null {
-    const file = this.pendingSyncPath();
-    if (!existsSync(file)) return null;
-
-    try {
-      const parsed = JSON.parse(
-        readFileSync(file, 'utf8'),
-      ) as PendingBackgroundSync;
-
-      if (
-        !parsed ||
-        parsed.version !== 1 ||
-        !parsed.accountId ||
-        !Array.isArray(parsed.threadIds) ||
-        !Array.isArray(parsed.blobKeys)
-      ) {
-        return null;
-      }
-
-      return parsed;
-    } catch {
-      return null;
-    }
+    return readPendingSyncFile(this.dataDir());
   }
 
   private writePendingSync(state: PendingBackgroundSync): void {
-    if (state.threadIds.length === 0 && state.blobKeys.length === 0) {
-      this.clearPendingSync();
-
-      return;
-    }
-
-    const file = this.pendingSyncPath();
-    mkdirSync(dirname(file), {recursive: true});
-    writeFileSync(file, JSON.stringify(state), {mode: 0o600});
+    writePendingSyncFile(this.dataDir(), state);
   }
 
   private clearPendingSync(): void {
-    rmSync(this.pendingSyncPath(), {force: true});
+    clearPendingSyncFile(this.dataDir());
   }
 
   /** Resumes any unfinished background upload from an earlier fast sign-in (safe to call on startup). */
@@ -723,22 +504,11 @@ export class AccountManager {
       return {status: 'unchanged'};
     }
 
-    const res = await fetch(`${active.serverUrl}/api/call`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${active.token}`,
-        [API_VERSION_HEADER]: String(HOST_API_VERSION),
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        name: 'updateSettings',
-        args: [{gitToken: token}],
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Couldn't upload GitHub token (${res.status}).`);
-    }
+    await callRemoteHost(
+      {base: active.serverUrl, token: active.token},
+      'updateSettings',
+      [{gitToken: token}],
+    );
 
     active.ghTokenHash = hash;
     this.save();
@@ -752,24 +522,13 @@ export class AccountManager {
     signal?: AbortSignal,
   ): Promise<void> {
     try {
-      const res = await fetch(`${session.serverUrl}/api/call`, {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${session.token}`,
-          [API_VERSION_HEADER]: String(HOST_API_VERSION),
-          'content-type': 'application/json',
-        },
-        body: JSON.stringify({name: 'getWorkspace', args: []}),
+      const ws = await callRemoteHost<{
+        threads?: {id: string; title?: string; busy?: boolean}[];
+      }>({base: session.serverUrl, token: session.token}, 'getWorkspace', [], {
         signal,
       });
 
-      if (!res.ok) return;
-
-      const ws = (await res.json()) as {
-        threads?: {id: string; title?: string; busy?: boolean}[];
-      };
-
-      const running = (ws.threads ?? []).filter(t => t.busy);
+      const running = (ws?.threads ?? []).filter(t => t.busy);
 
       if (running.length > 0) {
         throw new Error(
@@ -1486,7 +1245,7 @@ export class AccountManager {
                       'content-type': 'application/json',
                       'content-encoding': 'gzip',
                     },
-                    body: gzipSync(
+                    body: await gzipAsync(
                       Buffer.from(JSON.stringify(payload), 'utf8'),
                     ),
                     signal,
@@ -1801,9 +1560,10 @@ export class AccountManager {
     body: unknown,
     signal?: AbortSignal,
   ): Promise<unknown> {
-    const compressed = gzipSync(Buffer.from(JSON.stringify(body), 'utf8'), {
-      level: 6,
-    });
+    const compressed = await gzipAsync(
+      Buffer.from(JSON.stringify(body), 'utf8'),
+      {level: 6},
+    );
 
     const res = await fetch(`${session.serverUrl}${path}`, {
       method: 'POST',
@@ -1829,80 +1589,8 @@ export class AccountManager {
 
   /** Spins up a one-shot loopback HTTP server on 127.0.0.1, opens `/auth/start` in the system browser, and awaits `?code=`. */
   private runLoopbackAuth(base: string, challenge: string): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      let settled = false;
-
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.activeSignIn = undefined;
-        server.close();
-        fn();
-      };
-
-      const server = createServer(
-        (req: IncomingMessage, res: ServerResponse) => {
-          const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-
-          if (url.pathname !== '/callback') {
-            res.writeHead(404);
-            res.end();
-
-            return;
-          }
-
-          const code = url.searchParams.get('code');
-          const err = url.searchParams.get('error');
-
-          res.writeHead(200, {'content-type': 'text/html; charset=utf-8'});
-          res.end(
-            `<!doctype html><meta charset="utf-8"><title>n8n Loop</title>
-            <body style="font:15px/1.5 -apple-system,system-ui,sans-serif;padding:48px;color:#111;background:#fafafa">
-              <h2>${code ? 'Signed in to n8n Loop' : 'Sign-in cancelled'}</h2>
-              <p>${code ? 'You can close this tab and return to n8n Loop.' : (err ?? 'No code received.')}</p>
-            </body>`,
-          );
-
-          if (code) finish(() => resolve(code));
-          else
-            finish(() =>
-              reject(new Error(err || 'Sign-in did not return a code.')),
-            );
-        },
-      );
-
-      const timer = setTimeout(() => {
-        finish(() => reject(new Error('Sign-in timed out.')));
-      }, SIGN_IN_TIMEOUT_MS);
-
-      this.activeSignIn = {
-        cancel: () => finish(() => reject(new Error('Sign-in cancelled.'))),
-      };
-
-      server.on('error', err => finish(() => reject(err)));
-
-      server.listen(0, '127.0.0.1', () => {
-        const addr = server.address();
-
-        if (!addr || typeof addr === 'string') {
-          finish(() => reject(new Error("Couldn't open loopback callback.")));
-
-          return;
-        }
-
-        const redirect = `http://127.0.0.1:${addr.port}/callback`;
-        const device = `Desktop (${hostname()})`;
-        const startUrl = `${base}/auth/start?${new URLSearchParams({
-          redirect,
-          challenge,
-          device,
-        })}`;
-
-        void shell.openExternal(startUrl).catch(err => {
-          finish(() => reject(err));
-        });
-      });
+    return runLoopbackAuth(base, challenge, handle => {
+      this.activeSignIn = handle;
     });
   }
 }

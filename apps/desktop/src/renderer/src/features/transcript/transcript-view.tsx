@@ -1,17 +1,11 @@
-import type {
-  Attachment,
-  MemoryLearned,
-  RecalledEntry,
-} from '@n8n-loop/protocol';
+import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
-import {attachmentUrl, fileView} from '@n8n-loop/protocol/host-api/preview';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
 import {
   BotIcon,
   CalendarClockIcon,
   GaugeIcon,
-  HistoryIcon,
   SquareIcon,
   ZapIcon,
 } from 'lucide-react';
@@ -29,26 +23,18 @@ import {
 } from 'react';
 import type {ReactNode} from 'react';
 
-import {
-  AttachmentChip,
-  type AttachmentView,
-  ImageViewer,
-} from '@/components/attachment-chip';
 import {BOT_GUTTER, BOT_ROW, COLUMN_GUTTER} from '@/components/bot-row';
 import {CostTag} from '@/components/cost-tag';
-import {BrainIcon, ChevronRightIcon, ForkIcon} from '@/components/icons';
+import {ChevronRightIcon, ForkIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
 import {Mascot} from '@/components/mascot';
 import {Button} from '@/components/ui/button';
-import {Dialog} from '@/components/ui/dialog';
-import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {ViewCard} from '@/features/views/view-card';
 import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
-import {host, local, previewSrc} from '@/lib/host';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -85,11 +71,14 @@ import {jobIndex, JobIndexContext, sameJobIndex} from './job-refs';
 import {KeyErrorCard} from './key-error-card';
 import {type KeyFix, KeyFixContext} from './key-fix';
 import {LiveProposals, liveProposalIds} from './live-proposals';
+import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
+import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
+import {SentAttachment, SentImageChip} from './sent-attachments';
 import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
@@ -195,303 +184,6 @@ function WorkingWordsHint({onEdit}: {onEdit: () => void}) {
         Dismiss
       </Button>
     </span>
-  );
-}
-
-/** "12.3K" for a token count. */
-function kilo(n: number): string {
-  return n < 1000 ? String(n) : `${Math.round(n / 100) / 10}K`;
-}
-
-/** What a memory row says: the agent's context is being, or was, replaced by observations. */
-function memoryLabel(item: Extract<Item, {kind: 'memory'}>): {
-  text: string;
-  hint: string;
-} {
-  switch (item.phase) {
-    case 'observing':
-      return item.forced
-        ? {
-            text: 'Saving memory before continuing…',
-            hint: 'Context window is nearly full; the agent goes on once the summary is saved.',
-          }
-        : {text: 'Saving memory…', hint: 'Summarising in the background.'};
-
-    case 'failed': {
-      const retryNote = item.retrying
-        ? 'Will try again shortly.'
-        : 'Will try again on the next turn, or retry now.';
-
-      return {
-        text: 'Memory save failed',
-        hint: item.error ? `${item.error}. ${retryNote}` : retryNote,
-      };
-    }
-
-    case 'resumed':
-      return item.limit
-        ? {
-            text: 'Context refreshed (context full)',
-            hint: 'Context window filled up, so the agent continued from a summary. Full history is kept.',
-          }
-        : {
-            text: 'Context refreshed',
-            hint: 'Cache expired, so the agent continued from a summary. Full history is kept.',
-          };
-    default:
-      return item.reflected
-        ? {
-            text: 'Memory condensed',
-            hint: 'Memory grew too long, so it was rewritten shorter.',
-          }
-        : {
-            text: 'Memory saved',
-            hint: 'Used if you return after the cache expires.',
-          };
-  }
-}
-
-/**
- * A quiet row marking where observational memory changed, or is changing, the agent's context; click for why. Inline,
- * it takes the turn footer's text size and spacing instead of its own.
- */
-function MemoryDivider({
-  item,
-  inline,
-  onRetry,
-}: {
-  item: MemoryItem;
-  inline?: boolean;
-  onRetry?: () => void;
-}) {
-  const {text, hint} = memoryLabel(item);
-  const size =
-    item.tokensAfter === undefined
-      ? ''
-      : `${item.tokensBefore ? `${kilo(item.tokensBefore)} → ` : ''}${kilo(item.tokensAfter)}`;
-
-  const Icon = item.phase === 'resumed' ? HistoryIcon : BrainIcon;
-
-  return (
-    <div
-      className={cn(
-        'flex items-center gap-1.5 text-muted-soft transition-opacity duration-(--duration-fast) ease-(--ease-out)',
-        !inline && 'py-1 type-caption',
-        // Hidden until the turn is hovered, like the time; kept while observing, and after a failure.
-        item.phase !== 'observing' &&
-          item.phase !== 'failed' &&
-          'opacity-0 group-hover/turn:opacity-100',
-        item.phase === 'failed' && 'text-danger',
-      )}
-    >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <div
-              className={cn(
-                'flex items-center gap-1.5',
-                item.phase !== 'failed' && 'hover:text-muted-ink',
-              )}
-            />
-          }
-        >
-          <Icon size={12} className="shrink-0 opacity-70" />
-          <span
-            className={item.phase === 'observing' ? 'animate-pulse' : undefined}
-          >
-            {text}
-          </span>
-          {size && <span className="tabular-nums opacity-70">{size}</span>}
-        </TooltipTrigger>
-        <TooltipContent>{hint}</TooltipContent>
-      </Tooltip>
-      {item.phase === 'failed' && onRetry && (
-        <button
-          type="button"
-          onClick={onRetry}
-          className="cursor-pointer text-muted-ink underline decoration-hairline-strong underline-offset-2 transition-colors duration-(--duration-fast) ease-(--ease-out) hover:text-ink hover:decoration-ink"
-        >
-          Retry
-        </button>
-      )}
-    </div>
-  );
-}
-
-/**
- * What a turn's memory events add up to, for its footer: the times the agent continued from memory, the memory's size
- * after the last save, and whether a save is under way. Null when there's nothing worth a chip: saves alone only change
- * what the agent would resume from, which the context page already shows.
- */
-function memorySummary(memory: MemoryItem[]): {
-  resumes: MemoryItem[];
-  /** The memory's size after the save before each resume, by the resume's index. */
-  memoryAt: (number | undefined)[];
-  memoryNow?: number;
-  memoryFirst?: number;
-  saves: number;
-  observing: boolean;
-  /** The latest memory change, when it's a save under way or one that failed: shown even without resumes. */
-  pending?: MemoryItem;
-} | null {
-  const resumes: MemoryItem[] = [];
-  const memoryAt: (number | undefined)[] = [];
-  let memoryNow: number | undefined;
-  let memoryFirst: number | undefined;
-  let saves = 0;
-
-  for (const m of memory) {
-    if (m.phase === 'observed') {
-      saves++;
-      memoryFirst ??= m.tokensBefore ?? m.tokensAfter;
-      if (m.tokensAfter !== undefined) memoryNow = m.tokensAfter;
-    } else if (m.phase === 'resumed') {
-      resumes.push(m);
-      memoryAt.push(memoryNow);
-    }
-  }
-
-  const last = memory.at(-1);
-  const observing = last?.phase === 'observing';
-  const pending =
-    last?.phase === 'observing' || last?.phase === 'failed' ? last : undefined;
-
-  if (resumes.length === 0 && !pending) return null;
-
-  return {
-    resumes,
-    memoryAt,
-    memoryNow,
-    memoryFirst,
-    saves,
-    observing,
-    ...(pending && {pending}),
-  };
-}
-
-/**
- * One quiet trigger for a turn's context refreshes: either folded into the latest activity line while the turn runs
- * (`inline` = "refreshed context"), or in the turn footer on hover ("1 refresh" / "N refreshes"). Click opens the log.
- */
-function MemoryChip({
-  summary,
-  onRetry,
-  inActivity,
-}: {
-  summary: NonNullable<ReturnType<typeof memorySummary>>;
-  onRetry?: () => void;
-  /** Folded into the end of an activity summary line while the turn is running. */
-  inActivity?: boolean;
-}) {
-  const {resumes, memoryAt, memoryNow, memoryFirst, saves, observing, pending} =
-    summary;
-
-  // A save under way or failed is shown on its own, so it's seen.
-  if (resumes.length === 0 || pending?.phase === 'failed')
-    return pending ? (
-      <MemoryDivider item={pending} inline onRetry={onRetry} />
-    ) : null;
-
-  const allFull = resumes.every(r => r.limit);
-
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            // Inside an ActivityGroup <summary>, clicking the chip shouldn't also expand or collapse the group.
-            onClick={inActivity ? e => e.preventDefault() : undefined}
-            className={cn(
-              'inline-flex cursor-pointer items-center gap-1.5 text-muted-soft transition-[color,opacity] duration-(--duration-fast) ease-(--ease-out) hover:text-ink data-popup-open:text-ink data-popup-open:opacity-100',
-              inActivity
-                ? 'underline decoration-hairline-strong decoration-dotted underline-offset-3 hover:decoration-ink'
-                : cn(
-                    'type-caption',
-                    !observing && 'opacity-0 group-hover/turn:opacity-100',
-                  ),
-            )}
-          />
-        }
-      >
-        <span>
-          {inActivity
-            ? resumes.length === 1
-              ? 'refreshed context'
-              : `refreshed context ${resumes.length}×`
-            : resumes.length === 1
-              ? '1 refresh'
-              : `${resumes.length} refreshes`}
-        </span>
-        {observing && (
-          <>
-            <Dot />
-            <span className="animate-pulse">saving…</span>
-          </>
-        )}
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
-        <div className="flex flex-col gap-2">
-          <div className="type-small font-medium text-ink">
-            {resumes.length === 1
-              ? 'Continued from summary once this turn'
-              : `Context refreshed ${resumes.length} times this turn`}
-          </div>
-          <p className="type-caption text-muted-ink">
-            {allFull
-              ? 'Each time the context window filled up, the agent continued from a summary of earlier work.'
-              : 'The agent continued from a summary when the context window filled up or the cache expired.'}{' '}
-            The full history is kept.
-          </p>
-          <table className="w-full type-caption tabular-nums">
-            <thead>
-              <tr className="text-muted-soft">
-                <th className="py-1 text-left font-normal">#</th>
-                {!allFull && (
-                  <th className="py-1 text-left font-normal">Why</th>
-                )}
-                <th className="py-1 text-right font-normal">Context</th>
-                <th className="py-1 text-right font-normal">Summary</th>
-              </tr>
-            </thead>
-            <tbody className="text-muted-ink">
-              {resumes.map((r, i) => (
-                <tr key={r.id} className="border-t border-hairline-soft">
-                  <td className="py-1">{i + 1}</td>
-                  {!allFull && (
-                    <td className="py-1">
-                      {r.limit ? 'context full' : 'cache expired'}
-                    </td>
-                  )}
-                  <td className="py-1 text-right">
-                    {r.tokensAfter === undefined ? (
-                      '–'
-                    ) : (
-                      <>
-                        {r.tokensBefore !== undefined &&
-                          `${kilo(r.tokensBefore)} → `}
-                        <span className="text-ink">{kilo(r.tokensAfter)}</span>
-                      </>
-                    )}
-                  </td>
-                  <td className="py-1 text-right">
-                    {memoryAt[i] === undefined ? '–' : kilo(memoryAt[i])}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {saves > 0 &&
-            memoryFirst !== undefined &&
-            memoryNow !== undefined && (
-              <div className="type-caption text-muted-soft">
-                Summary grew {kilo(memoryFirst)} → {kilo(memoryNow)} over{' '}
-                {saves} {saves === 1 ? 'save' : 'saves'}.
-              </div>
-            )}
-        </div>
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -1130,8 +822,6 @@ interface Segment {
   /** Long-term memory entries brought up for the agent during the turn. */
   recalled?: RecalledEntry[];
 }
-
-type MemoryItem = Extract<Item, {kind: 'memory'}>;
 
 function segmentsOf(grouped: Grouped[]): Segment[] {
   const segments: Segment[] = [];
@@ -2442,159 +2132,3 @@ function ForkButton({onClick}: {onClick: () => void}) {
 }
 
 /** Thumbnails already loaded, by thread and attachment, so revisiting a thread shows them at once. */
-const previewCache = new Map<string, string | null>();
-
-/** An attachment's thumbnail: undefined while it loads, null when there is none. */
-function useAttachmentPreview(threadId: string, attachment: Attachment) {
-  const key = `${threadId}/${attachment.id}`;
-  const kind = fileView(attachment.id)?.kind;
-  // An SVG is its own thumbnail, served with scripts blocked (and an <img> runs none anyway).
-  const svg =
-    kind === 'svg' ? previewSrc(attachmentUrl(threadId, attachment.id)) : null;
-
-  const isImage = attachment.mediaType.startsWith('image/') && !svg;
-  const [preview, setPreview] = useState<string | null | undefined>(
-    () => svg ?? previewCache.get(key),
-  );
-
-  useEffect(() => {
-    if (!isImage) return;
-
-    if (previewCache.has(key)) {
-      setPreview(previewCache.get(key));
-
-      return;
-    }
-
-    let live = true;
-    host
-      .attachmentPreview(threadId, attachment.id)
-      .then(url => {
-        previewCache.set(key, url);
-        if (live) setPreview(url);
-      })
-      .catch(() => live && setPreview(null));
-
-    return () => {
-      live = false;
-    };
-  }, [key, isImage, threadId, attachment.id]);
-
-  return {kind, svg, isImage, preview: svg ?? preview};
-}
-
-/** `[Image n]` in a sent message, drawn as the composer's image chip: thumbnail and label; copies as `[Image n]`. */
-function SentImageChip({
-  threadId,
-  attachment,
-  n,
-}: {
-  threadId: string;
-  attachment: Attachment;
-  n: number;
-}) {
-  const {svg, preview} = useAttachmentPreview(threadId, attachment);
-  const [open, setOpen] = useState(false);
-  const full = useCallback(
-    () => host.attachmentImage(threadId, attachment.id),
-    [threadId, attachment.id],
-  );
-
-  return (
-    <span
-      data-image-text={`[Image ${n}]`}
-      title={attachment.name}
-      role="button"
-      tabIndex={0}
-      onClick={() => preview && setOpen(true)}
-      onKeyDown={e => {
-        if ((e.key === 'Enter' || e.key === ' ') && preview) {
-          e.preventDefault();
-          setOpen(true);
-        }
-      }}
-      className="mx-px inline cursor-zoom-in rounded-[6px] transition-colors duration-(--duration-fast) hover:bg-ink/10 box-decoration-clone bg-ink/[0.06] py-px pr-1.5 pl-[3px] align-baseline text-ink selection:bg-transparent data-selected:bg-(--color-selection)"
-    >
-      {preview ? (
-        <img
-          src={preview}
-          alt=""
-          className="mr-1 inline-block size-[15px] -translate-y-px rounded-[3px] bg-ink/10 object-cover align-middle ring-1 ring-hairline"
-        />
-      ) : (
-        <span className="mr-1 inline-block size-[15px] -translate-y-px rounded-[3px] bg-ink/10 align-middle ring-1 ring-hairline" />
-      )}
-      <span>Image {n}</span>
-      {preview && (
-        <Dialog open={open} onOpenChange={setOpen}>
-          {open && (
-            <ImageViewer
-              name={attachment.name}
-              preview={preview}
-              full={svg ?? full}
-            />
-          )}
-        </Dialog>
-      )}
-    </span>
-  );
-}
-
-function SentAttachment({
-  threadId,
-  attachment,
-}: {
-  threadId: string;
-  attachment: Attachment;
-}) {
-  const {kind, svg, isImage, preview} = useAttachmentPreview(
-    threadId,
-    attachment,
-  );
-
-  const full = useCallback(
-    () => host.attachmentImage(threadId, attachment.id),
-    [threadId, attachment.id],
-  );
-
-  const loadText = useCallback(
-    () => host.attachmentText(threadId, attachment.id),
-    [threadId, attachment.id],
-  );
-
-  const view: AttachmentView | undefined =
-    kind === 'page' || kind === 'pdf' || kind === 'video' || kind === 'audio'
-      ? {kind, src: previewSrc(attachmentUrl(threadId, attachment.id))}
-      : kind === 'text'
-        ? {kind, load: loadText}
-        : undefined;
-
-  const openExternal = useCallback(
-    () =>
-      void local()
-        ?.openAttachment(threadId, attachment.id)
-        .catch(() => {}),
-    [threadId, attachment.id],
-  );
-
-  // Hold a thumbnail-sized slot while the preview loads, rather than flashing the wider file-name chip.
-  if (isImage && preview === undefined) {
-    return (
-      <div className="size-12 shrink-0 rounded-lg border border-hairline bg-surface-soft" />
-    );
-  }
-
-  return (
-    <AttachmentChip
-      name={attachment.name}
-      preview={svg ?? preview ?? null}
-      full={svg ?? full}
-      view={view}
-      onOpenExternal={
-        attachment.mediaType.startsWith('image/') || !local()
-          ? undefined
-          : openExternal
-      }
-    />
-  );
-}

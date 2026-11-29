@@ -141,6 +141,9 @@ export class ThreadRegistry {
   private readonly lastStatus = new Map<string, TurnStatus>();
   private quitting = false;
   private readonly edits = new Map<string, {key: string; edits: PathEdits[]}>();
+  /** Host-scoped provider image limits learned during turns (never shared across tenants). */
+  private readonly learnedLimits: NonNullable<SessionOptions['learnedLimits']> =
+    new Map();
 
   constructor(private readonly deps: ThreadRegistryDeps) {}
 
@@ -312,6 +315,7 @@ export class ThreadRegistry {
         return {id: saved.id, mediaType: saved.mediaType};
       },
       modelInputs: inputs,
+      learnedLimits: this.learnedLimits,
       ...(contextWindow ? {contextWindow} : {}),
       // A bot's conversation keeps the policy it was given; other threads follow the app's.
       policy: meta.policy ?? this.deps.settings.policy,

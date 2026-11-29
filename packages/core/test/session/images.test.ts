@@ -340,7 +340,14 @@ function snapSession(
   {
     maxImages,
     modelId = `model-${Math.random()}`,
-  }: {maxImages?: number; modelId?: string} = {},
+    learnedLimits,
+  }: {
+    maxImages?: number;
+    modelId?: string;
+    learnedLimits?: NonNullable<
+      ConstructorParameters<typeof Session>[0]['learnedLimits']
+    >;
+  } = {},
 ) {
   const stored = new Map<string, Uint8Array>();
   const events: CoreEvent[] = [];
@@ -374,7 +381,7 @@ function snapSession(
     },
     modelInputs: {image: true, pdf: false},
     ...(maxImages !== undefined && {maxImages}),
-    // Limits a provider names are kept by model for the app's life: each test has a model of its own.
+    ...(learnedLimits !== undefined && {learnedLimits}),
     modelId,
     onEvent: e => events.push(e),
   });
@@ -425,12 +432,16 @@ test('a too-large refusal naming no limit is made again with half the images, ne
   assert.equal(finished(events)?.status, 'completed');
 });
 
-test('a limit the provider names is kept for the model, so later sessions fit it before asking', async () => {
+test('a limit the provider names is kept in a shared learnedLimits map without leaking to isolated sessions', async () => {
   const modelId = `heavy-${Math.random()}`;
+  const learnedLimits: NonNullable<
+    ConstructorParameters<typeof Session>[0]['learnedLimits']
+  > = new Map();
+
   // 0.014 KB less a tenth: 12 bytes, room for one 7-byte screenshot of two.
   const first = snapSession(
     call => (call === 2 ? imagesTooHeavy('0.014KB') : textStep('ok')),
-    {modelId},
+    {modelId, learnedLimits},
   );
 
   await first.session.handle({type: 'session.message', text: 'look'});
@@ -439,11 +450,17 @@ test('a limit the provider names is kept for the model, so later sessions fit it
   assert.equal(first.images(3), 1);
   assert.equal(finished(first.events)?.status, 'completed');
 
-  const second = snapSession(() => textStep('ok'), {modelId});
+  const second = snapSession(() => textStep('ok'), {modelId, learnedLimits});
   await second.session.handle({type: 'session.message', text: 'look'});
   // No refusal this time: the second screenshot's request already leaves the first out.
   assert.equal(second.prompts.length, 3);
   assert.equal(second.images(2), 1);
+
+  // Another tenant/session without the shared map does not inherit the learned limit.
+  const isolated = snapSession(() => textStep('ok'), {modelId});
+  await isolated.session.handle({type: 'session.message', text: 'look'});
+  assert.equal(isolated.prompts.length, 3);
+  assert.equal(isolated.images(2), 2);
 });
 
 test('a request still too large with fewer images ends the turn as context-full', async () => {

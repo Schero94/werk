@@ -209,18 +209,30 @@ export class SettingsStore {
     return store;
   }
 
+  /** Monotonic counter incremented on every local save so an in-flight `refresh()` never clobbers newer local edits. */
+  private mutationEpoch = 0;
+
   /** Picks up what another running copy of the app saved. Returns whether anything changed. */
   async refresh(): Promise<boolean> {
     await this.pendingWrite;
+    const epoch = this.mutationEpoch;
     let changed = false;
 
-    if ((await this.docs.version(AUTH)) !== this.authVersion) {
-      await this.loadAuth();
+    const authVersion = await this.docs.version(AUTH);
+    if (this.mutationEpoch !== epoch) return false;
+
+    if (authVersion !== this.authVersion) {
+      await this.loadAuth(epoch);
+      if (this.mutationEpoch !== epoch) return false;
       changed = true;
     }
 
-    if ((await this.docs.version(SETTINGS)) !== this.version)
-      changed = (await this.load()) || changed;
+    const settingsVersion = await this.docs.version(SETTINGS);
+    if (this.mutationEpoch !== epoch) return false;
+
+    if (settingsVersion !== this.version) {
+      changed = (await this.load(epoch)) || changed;
+    }
 
     return changed;
   }
@@ -229,10 +241,15 @@ export class SettingsStore {
     await this.pendingWrite;
   }
 
-  private async loadAuth(): Promise<void> {
-    this.authVersion = await this.docs.version(AUTH);
-
+  private async loadAuth(expectedEpoch?: number): Promise<void> {
+    const version = await this.docs.version(AUTH);
     const text = await this.docs.read(AUTH);
+
+    if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
+      return;
+    }
+
+    this.authVersion = version;
 
     if (text === undefined) {
       this.auth = {};
@@ -249,9 +266,15 @@ export class SettingsStore {
     }
   }
 
-  private async load(): Promise<boolean> {
-    this.version = await this.docs.version(SETTINGS);
+  private async load(expectedEpoch?: number): Promise<boolean> {
+    const version = await this.docs.version(SETTINGS);
     const text = await this.docs.read(SETTINGS);
+
+    if (expectedEpoch !== undefined && this.mutationEpoch !== expectedEpoch) {
+      return false;
+    }
+
+    this.version = version;
     if (text === undefined) return false;
 
     try {
@@ -392,7 +415,6 @@ export class SettingsStore {
   }
 
   setTheme(theme: string): void {
-    this.refresh();
     if (theme === 'n8n') delete this.data.theme;
     else this.data.theme = theme;
     this.save();
@@ -427,7 +449,6 @@ export class SettingsStore {
 
   /** Every secret value saved here, decrypted, so other stores can refuse to save a copy of one in plain text. */
   *secretValues(): Generator<string> {
-    this.refresh();
     const a = this.auth;
     const encrypted = [
       ...Object.values(a.credentials ?? {}),
@@ -542,7 +563,6 @@ export class SettingsStore {
   }
 
   update(u: SettingsUpdate): void {
-    this.refresh();
     if (u.policy !== undefined) this.data.policy = u.policy;
     if (u.sandbox !== undefined) this.data.sandbox = u.sandbox;
     if (u.network !== undefined) this.data.network = u.network;
@@ -627,7 +647,6 @@ export class SettingsStore {
     input: CredentialInput,
     providers: Pick<ProviderSummary, 'id' | 'name' | 'adapter' | 'baseURL'>[],
   ): string {
-    this.refresh();
     const provider = providers.find(p => p.id === input.providerId);
     if (!provider && input.providerId !== 'custom')
       throw new Error('Unknown provider.');
@@ -702,7 +721,6 @@ export class SettingsStore {
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
-    this.refresh();
     const credential = this.data.credentials.find(c => c.id === id);
     if (!credential) throw new Error('Credential not found.');
     if (u.name?.trim()) credential.name = u.name.trim();
@@ -766,7 +784,6 @@ export class SettingsStore {
 
   /** Deletes a credential; the models that used it stay enabled but have nothing to connect with. */
   removeCredential(id: string): void {
-    this.refresh();
     this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
@@ -784,7 +801,6 @@ export class SettingsStore {
 
   /** Enables models; ones already enabled are skipped. Returns the ids that were added. */
   addModels(inputs: AddModelInput[], catalog: Catalog): string[] {
-    this.refresh();
     const added: string[] = [];
 
     for (const input of inputs) {
@@ -842,7 +858,6 @@ export class SettingsStore {
   }
 
   updateModel(id: string, u: ModelUpdate): void {
-    this.refresh();
     const model = this.data.models.find(m => m.id === id);
     if (!model) throw new Error('Model not found.');
 
@@ -940,7 +955,6 @@ export class SettingsStore {
   }
 
   removeModel(id: string): void {
-    this.refresh();
     this.data.models = this.data.models.filter(m => m.id !== id);
     if (this.data.defaultModelId === id)
       this.data.defaultModelId = this.data.models[0]?.id ?? null;
@@ -961,7 +975,6 @@ export class SettingsStore {
         : undefined;
     },
     set: (name, value) => {
-      this.refresh();
       const secrets = {...this.auth.mcpSecrets};
       if (value) secrets[name] = this.encrypt(value)!;
       else delete secrets[name];
@@ -977,7 +990,6 @@ export class SettingsStore {
       return Object.hasOwn(saved, key) ? this.decrypt(saved[key]) : undefined;
     },
     set: (key, value) => {
-      this.refresh();
       const saved = {...this.auth.mcpAuth};
       if (value) saved[key] = this.encrypt(value)!;
       else delete saved[key];
@@ -1130,7 +1142,6 @@ export class SettingsStore {
     }
 
     this.checking.delete(id);
-    this.refresh();
     const credential = this.data.credentials.find(c => c.id === id);
     if (
       !credential ||
@@ -1296,6 +1307,7 @@ export class SettingsStore {
   }
 
   private save(): void {
+    this.mutationEpoch++;
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
     const authJson = JSON.stringify(this.auth, null, 2);
     const dataJson = JSON.stringify(this.data, null, 2);

@@ -103,7 +103,11 @@ test('a cloud thread works, commits and pushes in its box, never in the laptop c
   // Snapshots run against the box too.
   const repos = await ctx.threadRepos(threadId);
   assert.equal(repos.length, 1);
-  assert.equal(repos[0]!.host, box.git);
+  assert.equal(repos[0]!.dir, box.mounts[0]!.path);
+  assert.equal(
+    await repos[0]!.host.readFile(`${repos[0]!.dir}/README.md`),
+    'hello\n',
+  );
 
   // Deleting a thread keeps the project's machine; resetting Cloud removes it.
   handlers.deleteThread(threadId);

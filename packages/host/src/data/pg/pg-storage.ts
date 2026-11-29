@@ -266,6 +266,8 @@ export class PgDocuments implements DocumentStore {
      */
     private readonly mirror?: {names: readonly string[]; to: DocumentStore},
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
+    /** When true (e.g. multi-instance Cloud Run), bypasses the in-memory read cache so other instances' writes are visible. */
+    private readonly sharedWriter = false,
   ) {}
 
   async read(name: string): Promise<string | undefined> {
@@ -326,8 +328,10 @@ export class PgDocuments implements DocumentStore {
   private async get(
     name: string,
   ): Promise<{text: string; version: number} | null> {
-    const cached = this.cache.get(name);
-    if (cached !== undefined) return cached;
+    if (!this.sharedWriter) {
+      const cached = this.cache.get(name);
+      if (cached !== undefined) return cached;
+    }
 
     const rows = await this.sql.query<{body: string; version: string}>(
       'select body, version::text as version from documents where account_id = $1 and name = $2',
@@ -336,7 +340,7 @@ export class PgDocuments implements DocumentStore {
 
     const row = rows[0];
     const doc = row ? {text: row.body, version: Number(row.version)} : null;
-    this.cache.set(name, doc);
+    if (!this.sharedWriter) this.cache.set(name, doc);
 
     return doc;
   }
@@ -471,6 +475,8 @@ export class PgThreadLog implements ThreadLog {
     private readonly sql: Sql,
     private readonly budget = THREAD_TEXT_BUDGET,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
+    /** When true (e.g. multi-instance Cloud Run), re-validates thread metadata against Postgres so caches stay fresh. */
+    private readonly sharedWriter = false,
   ) {}
 
   async read(id: string): Promise<ThreadData> {
@@ -952,10 +958,45 @@ export class PgThreadLog implements ThreadLog {
   }
 
   private async meta(id: string): Promise<ThreadMeta> {
+    if (this.sharedWriter) {
+      const rows = await this.sql.query<{
+        version: string;
+        journal_version: string;
+        size: string;
+      }>(
+        `select version::text as version, journal_version::text as journal_version, size::text as size
+         from thread_logs where account_id = $1 and thread_id = $2`,
+        [this.accountId, id],
+      );
+
+      const row = rows[0];
+      const latest: ThreadMeta = row
+        ? {
+            version: Number(row.version),
+            journal: Number(row.journal_version),
+            size: Number(row.size),
+          }
+        : NO_META;
+
+      const cached = this.texts.get(id);
+
+      if (cached && cached.version !== latest.version) {
+        this.dropText(id);
+        this.kept.delete(id);
+      }
+
+      if (latest.journal !== 0) {
+        this.emptyJournals.delete(id);
+      }
+
+      return latest;
+    }
+
     return (await this.allMetas()).get(id) ?? NO_META;
   }
 
   private async setMeta(id: string, meta: ThreadMeta): Promise<void> {
+    if (this.sharedWriter) return;
     (await this.allMetas()).set(id, meta);
   }
 
@@ -1137,9 +1178,12 @@ export function pgStorage(
     mirror?: {names: readonly string[]; to: DocumentStore};
     /** Allow `VACUUM FULL` during compaction (true only for single-user local PGlite, never shared Cloud SQL). */
     canFullVacuum?: boolean;
+    /** True when multiple server instances share this Postgres database (disables single-writer cache assumptions). */
+    sharedWriter?: boolean;
   } = {},
 ): PgStorage {
   const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
+  const sharedWriter = options.sharedWriter ?? false;
   const records = new PgRecords(sql, accountId);
 
   return {
@@ -1147,9 +1191,9 @@ export function pgStorage(
     accountId,
     records,
     workspace: options.workspace?.(records) ?? records,
-    documents: new PgDocuments(sql, options.mirror, accountId),
+    documents: new PgDocuments(sql, options.mirror, accountId, sharedWriter),
     logs: new PgEntryLog(sql, accountId),
-    threadLog: new PgThreadLog(sql, undefined, accountId),
+    threadLog: new PgThreadLog(sql, undefined, accountId, sharedWriter),
     tombstones: kind => records.tombstones(kind),
     pruneTombstones: olderThanMs => records.pruneTombstones(olderThanMs),
     async compact(mode = 'standard') {

@@ -1,22 +1,16 @@
+import {HttpHostTransport} from '@n8n-loop/protocol/host-api/http-transport';
 import {RpcPeer} from '@n8n-loop/protocol/host-api/port-rpc';
-import {
-  API_VERSION_HEADER,
-  decodeWire,
-  encodeWire,
-  HOST_API_VERSION,
-} from '@n8n-loop/protocol/host-api/wire';
 import type {WebContents} from 'electron';
 import {MessageChannelMain} from 'electron';
 
 import {HOST_PORT_CHANNEL} from '../shared/main-calls';
 
 /**
- * Connects an Electron renderer window's `MessagePort` directly to a remote n8n Loop cloud server (`/api/call` +
- * `/api/events` SSE) when the desktop user is signed in to an account.
+ * Connects Electron desktop to a remote n8n Loop cloud server (`/api/call` + `/api/events` SSE) when the user is
+ * signed in to an account.
  *
- * From the renderer's perspective, this is identical to talking to the local `ServerProcess` over `MessagePort`:
- * every host call goes to the remote account server, and every SSE push is forwarded over the port, while desktop-only
- * calls (`MAIN_CALLS`, local terminals, native browser, account sign-out) stay in Electron main.
+ * Supports both `MessagePort` (utility-server mode) and direct push forwarding (in-process mode), delegating HTTP/SSE
+ * framing, 401/426 handling, stall detection, and reconnect backoff to the shared `HttpHostTransport`.
  */
 export class RemoteAccountBridge {
   private readonly peers = new Set<{
@@ -24,25 +18,39 @@ export class RemoteAccountBridge {
     close: () => void;
   }>();
 
-  private sseAbort: AbortController | undefined;
-  private retryTimer: NodeJS.Timeout | undefined;
+  private readonly transport: HttpHostTransport;
   private stopped = false;
 
   constructor(
     readonly serverUrl: string,
     readonly token: string,
-    private readonly onUnauthorized: () => void,
-    private readonly log: (line: string) => void = line =>
+    onUnauthorized: () => void,
+    private readonly onPush?: (name: string, payload: unknown) => void,
+    log: (line: string) => void = line =>
       console.error(`[account-bridge] ${line}`),
   ) {
-    this.startSse();
-  }
+    this.transport = new HttpHostTransport({
+      base: serverUrl,
+      token,
+      onUnauthorized,
+      onOutdated: message => log(`Client version rejected (426): ${message}`),
+      onDisconnect: err =>
+        log(
+          `SSE disconnected: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      onReconnect: () => {
+        void this.callRemote('getSettings', [])
+          .then(s => this.broadcast('settingsChanged', s))
+          .catch(() => {});
 
-  private authHeaders(): Record<string, string> {
-    return {
-      authorization: `Bearer ${this.token}`,
-      [API_VERSION_HEADER]: String(HOST_API_VERSION),
-    };
+        this.broadcast('mcpChanged', undefined);
+        this.broadcast('botsChanged', undefined);
+      },
+    });
+
+    this.transport.startEvents((name, payload) =>
+      this.broadcast(name, payload),
+    );
   }
 
   /** Gives a window its own `MessagePort` to the remote account server. */
@@ -75,47 +83,20 @@ export class RemoteAccountBridge {
   }
 
   /** Calls a host method on the remote account server. */
-  async callRemote(name: string, args: unknown[]): Promise<unknown> {
-    let end = args.length;
-    while (end > 0 && args[end - 1] === undefined) end--;
-
-    const res = await fetch(`${this.serverUrl}/api/call`, {
-      method: 'POST',
-      headers: {...this.authHeaders(), 'content-type': 'application/json'},
-      body: JSON.stringify({name, args: encodeWire(args.slice(0, end))}),
-    });
-
-    if (res.status === 401) {
-      this.onUnauthorized();
-      throw new Error('Account session expired. Please sign in again.');
-    }
-
-    const body = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      value?: unknown;
-      error?: string;
-    };
-
-    if (!res.ok) {
-      throw new Error(body.error || `Remote host error (${res.status}).`);
-    }
-
-    if (body.ok === false) {
-      throw new Error(body.error ?? 'The call failed.');
-    }
-
-    return decodeWire(body.value) ?? undefined;
+  callRemote(name: string, args: unknown[]): Promise<unknown> {
+    return this.transport.call(name, args);
   }
 
   stop(): void {
     this.stopped = true;
-    clearTimeout(this.retryTimer);
-    this.sseAbort?.abort();
+    this.transport.stop();
     for (const entry of this.peers) entry.close();
     this.peers.clear();
   }
 
   private broadcast(name: string, payload: unknown): void {
+    this.onPush?.(name, payload);
+
     for (const {peer} of this.peers) {
       try {
         peer.push(name, payload);
@@ -123,103 +104,5 @@ export class RemoteAccountBridge {
         // Peer closed.
       }
     }
-  }
-
-  private startSse(attempt = 0): void {
-    if (this.stopped) return;
-    const abort = new AbortController();
-    this.sseAbort = abort;
-
-    void (async () => {
-      try {
-        const res = await fetch(`${this.serverUrl}/api/events`, {
-          headers: this.authHeaders(),
-          signal: abort.signal,
-        });
-
-        if (res.status === 401) {
-          this.onUnauthorized();
-
-          return;
-        }
-
-        if (!res.ok || !res.body) {
-          throw new Error(`SSE status ${res.status}`);
-        }
-
-        attempt = 0;
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '';
-        let eventName = '';
-        let dataLines: string[] = [];
-
-        const flush = () => {
-          if (dataLines.length === 0) {
-            eventName = '';
-
-            return;
-          }
-
-          const raw = dataLines.join('\n');
-          const name = eventName || 'message';
-          eventName = '';
-          dataLines = [];
-
-          try {
-            const parsed = JSON.parse(raw) as {
-              name?: string;
-              payload?: unknown;
-            };
-
-            if (typeof parsed.name === 'string') {
-              const decoded = decodeWire(parsed.payload);
-
-              if (parsed.name === 'event' && Array.isArray(decoded)) {
-                for (const event of decoded) this.broadcast('event', event);
-              } else {
-                this.broadcast(parsed.name, decoded);
-              }
-            } else {
-              this.broadcast(name, decodeWire(parsed));
-            }
-          } catch {
-            // Ignore malformed keepalive / event frames.
-          }
-        };
-
-        while (!this.stopped) {
-          const {done, value} = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, {stream: true});
-
-          let idx = buf.indexOf('\n');
-
-          while (idx !== -1) {
-            const line = buf.slice(0, idx).replace(/\r$/, '');
-            buf = buf.slice(idx + 1);
-
-            if (line === '') {
-              flush();
-            } else if (line.startsWith('event:')) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith('data:')) {
-              dataLines.push(line.slice(5).trimStart());
-            }
-
-            idx = buf.indexOf('\n');
-          }
-        }
-      } catch (err) {
-        if (this.stopped || abort.signal.aborted) return;
-        this.log(
-          `SSE disconnected: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-
-      if (this.stopped) return;
-      const wait = Math.min(1000 * 2 ** Math.min(attempt, 4), 15_000);
-      this.retryTimer = setTimeout(() => this.startSse(attempt + 1), wait);
-    })();
   }
 }

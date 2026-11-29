@@ -31,6 +31,58 @@ export function isLegacyThreadBlobKey(key: string): boolean {
   return /^threads\/[^/]+\.(?:json|journal\.jsonl)$/.test(key);
 }
 
+/** Validates that a blob key is a safe relative POSIX path under one of `DEFAULT_BLOB_PREFIXES`. */
+export function isSafeBlobKey(key: string): boolean {
+  if (!key || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
+    return false;
+  }
+
+  const parts = key.split('/');
+  if (parts.some(p => p === '' || p === '.' || p === '..')) return false;
+  if (isLegacyThreadBlobKey(key)) return false;
+
+  return (DEFAULT_BLOB_PREFIXES as readonly string[]).includes(parts[0]!);
+}
+
+/** Walks `dataDir` under `prefixes` and returns `{key, full}` for every non-legacy file. */
+export async function walkBlobFiles(
+  dataDir: string,
+  prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
+): Promise<{key: string; full: string}[]> {
+  const files: {key: string; full: string}[] = [];
+
+  const walk = async (dir: string, relBase: string): Promise<void> => {
+    let entries;
+
+    try {
+      entries = await readdir(dir, {withFileTypes: true});
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+
+    for (const entry of entries) {
+      const rel = relBase ? posix.join(relBase, entry.name) : entry.name;
+      const full = join(dir, entry.name);
+
+      if (entry.isDirectory()) {
+        await walk(full, rel);
+      } else if (entry.isFile()) {
+        if (isLegacyThreadBlobKey(rel)) continue;
+        files.push({key: rel, full});
+      }
+    }
+  };
+
+  for (const prefix of prefixes) {
+    const clean = prefix.replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    await walk(join(dataDir, clean), clean);
+  }
+
+  return files;
+}
+
 /**
  * Small config-like prefixes safe to hydrate eagerly on account open.
  * `threads/` can grow to hundreds of megabytes of attachments/previews and is hydrated lazily on demand.
@@ -122,37 +174,7 @@ export async function flushDataDirToBlobs(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
 ): Promise<number> {
-  const files: {key: string; full: string}[] = [];
-
-  const walk = async (dir: string, relBase: string): Promise<void> => {
-    let entries;
-
-    try {
-      entries = await readdir(dir, {withFileTypes: true});
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw err;
-    }
-
-    for (const entry of entries) {
-      const rel = relBase ? posix.join(relBase, entry.name) : entry.name;
-      const full = join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        await walk(full, rel);
-      } else if (entry.isFile()) {
-        if (isLegacyThreadBlobKey(rel)) continue;
-        files.push({key: rel, full});
-      }
-    }
-  };
-
-  for (const prefix of prefixes) {
-    const clean = prefix.replace(/^\/+|\/+$/g, '');
-    if (!clean) continue;
-    await walk(join(dataDir, clean), clean);
-  }
-
+  const files = await walkBlobFiles(dataDir, prefixes);
   const BATCH = 16;
 
   for (let i = 0; i < files.length; i += BATCH) {

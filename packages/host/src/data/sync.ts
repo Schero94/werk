@@ -1,12 +1,17 @@
 import {createHash} from 'node:crypto';
-import {mkdir, readdir, readFile, stat, writeFile} from 'node:fs/promises';
-import {dirname, join, posix} from 'node:path';
+import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
+import {dirname, join} from 'node:path';
 
 import type {SecretCipher} from '../env';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
 import type {BlobStore} from './blob-store';
-import {DEFAULT_BLOB_PREFIXES, isLegacyThreadBlobKey} from './blob-sync';
+import {
+  DEFAULT_BLOB_PREFIXES,
+  isLegacyThreadBlobKey,
+  isSafeBlobKey,
+  walkBlobFiles,
+} from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
 import {mergeProjectRecord, preserveProjectPaths} from './host-bindings';
 import type {Storage} from './storage';
@@ -80,17 +85,7 @@ export interface SyncThreadBatchResult {
   skipped: number;
 }
 
-export function isSafeSyncBlobKey(key: string): boolean {
-  if (!key || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
-    return false;
-  }
-
-  const parts = key.split('/');
-  if (parts.some(p => p === '' || p === '.' || p === '..')) return false;
-  if (isLegacyThreadBlobKey(key)) return false;
-
-  return (DEFAULT_BLOB_PREFIXES as readonly string[]).includes(parts[0]!);
-}
+export const isSafeSyncBlobKey = isSafeBlobKey;
 
 const sha256Hex = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex');
@@ -161,37 +156,13 @@ export async function listDataDirBlobManifest(
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
 ): Promise<Record<string, {size: number; sha256: string}>> {
   const out: Record<string, {size: number; sha256: string}> = {};
+  const files = await walkBlobFiles(dataDir, prefixes);
 
-  const walk = async (dir: string, relBase: string): Promise<void> => {
-    let entries;
-
-    try {
-      entries = await readdir(dir, {withFileTypes: true});
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw err;
-    }
-
-    for (const entry of entries) {
-      const rel = relBase ? posix.join(relBase, entry.name) : entry.name;
-      const full = join(dir, entry.name);
-
-      if (entry.isDirectory()) {
-        await walk(full, rel);
-      } else if (entry.isFile()) {
-        if (isLegacyThreadBlobKey(rel)) continue;
-        const st = await stat(full);
-        if (st.size > SYNC_MAX_BLOB_BYTES) continue;
-        const bytes = await readFile(full);
-        out[rel] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
-      }
-    }
-  };
-
-  for (const prefix of prefixes) {
-    const clean = prefix.replace(/^\/+|\/+$/g, '');
-    if (!clean) continue;
-    await walk(join(dataDir, clean), clean);
+  for (const {key, full} of files) {
+    const st = await stat(full);
+    if (st.size > SYNC_MAX_BLOB_BYTES) continue;
+    const bytes = await readFile(full);
+    out[key] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
   }
 
   return out;
@@ -358,9 +329,10 @@ export async function exportSyncMeta(
     collections[kind] = await source.workspace.load(kind);
   }
 
-  const docNames = listing.documents.names
-    ? await listing.documents.names()
-    : [...DOCUMENT_NAMES];
+  const docNames = new Set<string>([
+    ...DOCUMENT_NAMES,
+    ...((await listing.documents.names?.()) ?? []),
+  ]);
 
   const documents: Record<string, string> = {};
 

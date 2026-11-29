@@ -215,6 +215,44 @@ function suite(
         await close();
       }
     });
+
+    it('sharedWriter sees another instance’s document and thread writes without stale cache hits', async () => {
+      const {sql, close} = await openSql();
+
+      try {
+        await migrate(sql);
+        const a = pgStorage(sql, {sharedWriter: true});
+        const b = pgStorage(sql, {sharedWriter: true});
+
+        await a.documents.write('settings.json', '{"v":1}');
+        assert.equal(await a.documents.read('settings.json'), '{"v":1}');
+        assert.equal(await b.documents.read('settings.json'), '{"v":1}');
+
+        // Instance B updates the document; Instance A must see it immediately.
+        await b.documents.write('settings.json', '{"v":2}');
+        assert.equal(await a.documents.read('settings.json'), '{"v":2}');
+
+        // Instance A caches a thread, then Instance B writes a newer turn.
+        await a.threadLog.write('t-shared', {
+          history: [{role: 'user', content: 'turn 1'}],
+          events: [],
+        });
+
+        assert.equal((await a.threadLog.read('t-shared'))?.history.length, 1);
+
+        await b.threadLog.write('t-shared', {
+          history: [
+            {role: 'user', content: 'turn 1'},
+            {role: 'assistant', content: 'turn 2'},
+          ],
+          events: [],
+        });
+
+        assert.equal((await a.threadLog.read('t-shared'))?.history.length, 2);
+      } finally {
+        await close();
+      }
+    });
   });
 }
 

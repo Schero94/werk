@@ -7,15 +7,11 @@ import {
   lockDataDir,
   tryLockDataDir,
   type AppHandlers,
-  createHost,
-  databaseInUse,
   type DataLock,
   dataState,
   Dispatcher,
   type Handlers,
-  type Host,
   HostEvents,
-  openStorage,
   type Place,
   stagedDir,
   type TerminalHandlers,
@@ -40,6 +36,7 @@ import {
   hostBasics,
 } from './electron-env';
 import {AppFind} from './find';
+import {HostRuntime} from './host-runtime';
 import {accountHandlers} from './ipc/account-handlers';
 import {browserHandlers} from './ipc/browser-handlers';
 import {devDataHandlers} from './ipc/dev-data-handlers';
@@ -47,7 +44,6 @@ import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
-import {RemoteAccountBridge} from './remote-account-bridge';
 import {serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {finishAfterLoopProbe, mark} from './startup-trace';
@@ -124,20 +120,6 @@ registerPreviewScheme();
  */
 const useServer = serverFlag(app.getPath('userData'));
 
-/**
- * With the host in main, data is always files: if the database was on last time, its data is copied back first. Only
- * then does main load PGlite, and only once.
- */
-async function filesBack(): Promise<void> {
-  const dir = app.getPath('userData');
-  if (!databaseInUse(dir)) return;
-  const opened = await openStorage(dir, false);
-  if (opened.copied)
-    console.error(
-      `Copied data ${opened.copied.direction} in ${Math.round(opened.copied.ms)} ms`,
-    );
-}
-
 /** The server's first start on a folder of files copies them all into its database, which can take seconds. */
 function movingData(): boolean {
   const dir = app.getPath('userData');
@@ -157,7 +139,6 @@ const browser = new AppBrowser(window);
 const find = new AppFind(window, browser);
 // The window is one subscriber to what the host pushes; a remote client would be another.
 const events = new HostEvents();
-let host: Host | undefined;
 
 subscribeBatched(
   events,
@@ -165,7 +146,7 @@ subscribeBatched(
     events: batch => window.pushEvents(batch),
     push: (name, payload) => window.push(name, payload),
   },
-  () => host?.context.store.activeThreadId,
+  () => runtime.activeThreadId(),
 );
 
 // Lives as long as the app; installing an update quits it the same way a normal quit does.
@@ -184,9 +165,6 @@ const account = new AccountManager(
   () => app.getPath('userData'),
   status => events.push('accountChanged', status),
 );
-
-/** Active bridge to the remote cloud server when the user is signed in; undefined when signed out (local mode). */
-let remoteAccount: RemoteAccountBridge | undefined;
 
 let terminals: Terminals | undefined;
 let tabs: Tabs | undefined;
@@ -210,22 +188,56 @@ const server = useServer
     )
   : undefined;
 
+/** Unified host lifecycle controller (`in-process`, `local-server`, or `remote-account`). */
+const runtime = new HostRuntime({
+  useServer,
+  server,
+  events,
+  getUserDataDir: () => app.getPath('userData'),
+  isPackaged: app.isPackaged,
+  leftBehind,
+  isWindowFocused: () => window.focused,
+  buildInProcessEnv: onNotificationClick =>
+    electronEnv(window, browser.control, onNotificationClick),
+  buildServerStartBasics: () => hostBasics(),
+  onRuntimeChanged: () => bootApp(),
+});
+
 // Every call main serves itself is on the preload's list of calls it sends to main, and the other way round.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const mainCallsMatch: Same<keyof MainHandlers, MainCall> = true;
 void mainCallsMatch;
 
-/** A checkout's folder, as terminal tabs open in it. */
-interface Folder {
-  name: string;
-  path: string;
+/** Reloads the renderer window after a brief delay so an in-flight IPC response can settle first. */
+function reloadWindow(delayMs = 50): void {
+  if (delayMs <= 0) window.browserWindow?.webContents.reload();
+  else setTimeout(() => window.browserWindow?.webContents.reload(), delayMs);
+}
+
+/** Switches back from remote account mode to the local host and reloads the window. */
+async function switchToLocalAndReload(delayMs = 50): Promise<void> {
+  await runtime.switchToLocal(() => tabs);
+  reloadWindow(delayMs);
+}
+
+/** Connects to a signed-in remote account session with automatic sign-out on 401. */
+function connectRemoteSession(session: StoredAccountSession): void {
+  runtime.connectRemote(session, () => {
+    void account
+      .signOut({
+        onSignedOut: () => switchToLocalAndReload(0),
+      })
+      .catch(() => {});
+  });
 }
 
 /**
  * Builds what only the desktop has: terminal tabs and their shells, the browser, find, the dev build's data-folder
- * switch and the updater. `folders` looks up a checkout's folders in the host, wherever it runs.
+ * switch and the updater. Safely disposes any previous local PTYs before creating fresh ones.
  */
-function bootApp(folders: (place: Place) => Promise<Folder[]>): void {
+function bootApp(): void {
+  safeDispose(() => terminals?.shutdown());
+
   const shells = new Terminals({
     onData: (id, data, end) => events.push('terminalData', {id, data, end}),
     onExit: (id, exitCode) => {
@@ -239,7 +251,12 @@ function bootApp(folders: (place: Place) => Promise<Folder[]>): void {
   tabs = placeTabs;
 
   appHandlers = {
-    ...terminalHandlers(folders, placeTabs, shells, () => host?.handlers),
+    ...terminalHandlers(
+      place => runtime.placeFolders(place),
+      placeTabs,
+      shells,
+      () => runtime.handlers() as TerminalHandlers | undefined,
+    ),
     ...browserHandlers(browser),
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),
@@ -247,108 +264,19 @@ function bootApp(folders: (place: Place) => Promise<Folder[]>): void {
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.
-        if (server)
-          await server.stop(QUIT_SNAPSHOT_MS, QUIT_SNAPSHOT_MS + 1000);
-        else {
-          await host?.dispose(QUIT_SNAPSHOT_MS);
-          host = undefined;
-        }
+        await runtime.stopLocal(QUIT_SNAPSHOT_MS);
       },
       rollbackLocal: async () => {
         // If sign-in upload failed after stopping the local host, bring it back so the user stays local.
-        if (server) await bootServer();
-        else await boot();
+        await runtime.bootLocal(() => tabs);
       },
       onSignedIn: async session => {
-        connectRemoteAccount(session);
-        setTimeout(() => window.browserWindow?.webContents.reload(), 50);
+        connectRemoteSession(session);
+        reloadWindow(50);
       },
-      onSignedOut: async () => {
-        remoteAccount?.stop();
-        remoteAccount = undefined;
-
-        if (server) await bootServer();
-        else {
-          await filesBack();
-          await boot();
-        }
-
-        setTimeout(() => window.browserWindow?.webContents.reload(), 50);
-      },
+      onSignedOut: () => switchToLocalAndReload(50),
     }),
   };
-}
-
-/** Connects the desktop window to the signed-in user's remote cloud account server. */
-function connectRemoteAccount(session: StoredAccountSession): void {
-  remoteAccount?.stop();
-  const bridge = new RemoteAccountBridge(
-    session.serverUrl,
-    session.token,
-    () => {
-      void account
-        .signOut({
-          onSignedOut: async () => {
-            remoteAccount?.stop();
-            remoteAccount = undefined;
-
-            if (server) await bootServer();
-            else {
-              await filesBack();
-              await boot();
-            }
-
-            window.browserWindow?.webContents.reload();
-          },
-        })
-        .catch(() => {});
-    },
-  );
-
-  remoteAccount = bridge;
-  bootApp(async () => []);
-}
-
-/** Builds the host in main on the current userData folder, with the desktop's own parts. */
-async function boot(): Promise<Host> {
-  // Built on every boot: the dev build can switch the data folder between boots.
-  const built = await createHost({
-    env: {
-      ...electronEnv(window, browser.control, threadId =>
-        host?.context.notificationClicked(threadId),
-      ),
-      ...(leftBehind && {legacyDataDirs: [leftBehind]}),
-    },
-    events,
-  });
-
-  bootApp(async place => built.context.placeFolders(place));
-  built.context.places = tabs;
-  // The window may have come to the front before this host existed; later changes arrive through onFocusChange.
-  built.context.windowFocus(window.focused);
-  host = built;
-  // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
-  setTimeout(() => {
-    if (host === built) void built.context.mcp.start().catch(() => {});
-  }, 1_000);
-
-  return built;
-}
-
-/** Starts the local server on the current userData folder, and the desktop's own parts beside it. */
-function bootServer(): Promise<void> {
-  const proc = server as ServerProcess;
-
-  bootApp(place => proc.call<Folder[]>('placeFolders', place));
-
-  return proc.start({
-    ...hostBasics(),
-    ...(leftBehind && {legacyDataDirs: [leftBehind]}),
-    ...(app.isPackaged && {
-      shellPathCache: join(app.getPath('userData'), 'shell-path.txt'),
-    }),
-    focused: window.focused,
-  });
 }
 
 /** Longest the app waits on quit for the last snapshots. */
@@ -366,16 +294,13 @@ function safeDispose(step: () => void): void {
 async function shutdown(): Promise<void> {
   await account.stopBackgroundSync().catch(() => {});
   safeDispose(() => terminals?.shutdown());
-  safeDispose(() => remoteAccount?.stop());
-  remoteAccount = undefined;
 
   if (quitting) {
     safeDispose(() => find.dispose());
     safeDispose(() => browser.dispose());
   }
 
-  if (server) await server.stop(QUIT_SNAPSHOT_MS, QUIT_SNAPSHOT_MS + 1000);
-  else await host?.dispose(QUIT_SNAPSHOT_MS);
+  await runtime.dispose(QUIT_SNAPSHOT_MS);
 }
 
 /** The data folder this copy of the app holds; no other copy may use it meanwhile. */
@@ -391,14 +316,10 @@ async function restart(): Promise<void> {
   dataLock = next;
   devData.apply();
 
-  if (server) await bootServer();
-  else {
-    await filesBack();
-    await boot();
-  }
+  await runtime.bootLocal(() => tabs);
 
   // After the reply has gone back, so the renderer's call resolves before the page goes away.
-  setTimeout(() => window.browserWindow?.webContents.reload(), 50);
+  reloadWindow(50);
 }
 
 /**
@@ -434,40 +355,33 @@ app.whenReady().then(async () => {
 
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
   // the same tick, before any IPC call from the page can arrive.
-  window.onFocusChange = focused => {
-    if (remoteAccount) return;
-    if (server) server.push('windowFocus', focused);
-    else host?.context.windowFocus(focused);
-  };
+  window.onFocusChange = focused => runtime.windowFocus(focused);
 
-  if (server) {
-    // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
-    ipcMain.on(HOST_PORT_REQUEST, e => {
-      if (!window.isTrustedSender(e)) return;
-      if (remoteAccount) remoteAccount.connect(e.sender);
-      else void server.connect(e.sender);
-    });
+  // The page asks for its port when its preload runs, on every load; only the app's own window may have one.
+  ipcMain.on(HOST_PORT_REQUEST, e => {
+    if (!window.isTrustedSender(e)) return;
+    runtime.connectPort(e.sender);
+  });
 
-    const signedIn = account.current;
+  const signedIn = account.current;
 
-    if (signedIn) {
-      connectRemoteAccount(signedIn);
-      // Best-effort sync of local `gh auth token` at launch when signed in.
-      void account.syncGhToken().catch(() => {});
-      // Resume any pending background upload from an earlier fast sign-in.
-      account.resumeBackgroundSyncIfNeeded();
-    } else {
-      // Started before the window, so it reads its files while Chromium loads the page.
-      void bootServer();
-    }
-
+  if (signedIn) {
+    connectRemoteSession(signedIn);
+    // Best-effort sync of local `gh auth token` at launch when signed in.
+    void account.syncGhToken().catch(() => {});
+    // Resume any pending background upload from an earlier fast sign-in.
+    account.resumeBackgroundSyncIfNeeded();
+    window.open();
+    mark('window-created');
+  } else if (server) {
+    // Started before the window, so it reads its files while Chromium loads the page.
+    void runtime.bootLocal(() => tabs);
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
-    await filesBack();
-    await boot();
+    await runtime.bootLocal(() => tabs);
   }
 
   mark('host-built');
@@ -475,16 +389,13 @@ app.whenReady().then(async () => {
   handlePreviews(
     threadId => threadAttachmentsDir(app.getPath('userData'), threadId),
     () => stagedDir(app.getPath('userData')),
-    () =>
-      remoteAccount
-        ? {serverUrl: remoteAccount.serverUrl, token: remoteAccount.token}
-        : null,
+    () => runtime.previewAuth(),
   );
 
-  window.onClosed = () => host?.context.fileWatch.stop();
+  window.onClosed = () => runtime.stopFileWatch();
   // Read on every call: the dev build rebuilds the host when it switches data folder.
   const dispatcher = new Dispatcher(
-    () => ({...host?.handlers, ...appHandlers}) as Handlers,
+    () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
   );
 
   // The find bar's page may only drive find; the window's may make every call.
@@ -515,13 +426,8 @@ let askingToQuit = false;
 const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 3000;
 
 /** Commands the agent left running in the background, wherever the host runs; 0 when it can't say. */
-async function runningJobs(): Promise<number> {
-  if (!server) return host?.context.threads.runningJobs() ?? 0;
-
-  return Promise.race([
-    server.call<number>('runningJobs').catch(() => 0),
-    new Promise<number>(resolve => setTimeout(() => resolve(0), 1000)),
-  ]);
+function runningJobs(): Promise<number> {
+  return runtime.runningJobs();
 }
 
 /** Asks before quitting stops commands the agent left running in the background; false when the user stays. */

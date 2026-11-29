@@ -104,12 +104,6 @@ import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
 
-/**
- * Image limits providers named when they refused a request, by model, for as long as the app runs: every thread on that
- * model fits its requests to them from then on, without a refusal of its own.
- */
-const learnedLimits = new Map<string, Partial<ImageLimits>>();
-
 /** Times one step is made again after the provider refused its images, each time with fewer. */
 const MAX_IMAGE_RETRIES = 2;
 
@@ -152,6 +146,8 @@ export class Session {
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
   private readonly historyTool = historyTool(() => this.messages);
+  /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
+  private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
   /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
   private readonly budget: ContextBudget;
@@ -177,6 +173,7 @@ export class Session {
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
+    this.learnedLimits = opts.learnedLimits ?? new Map();
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.tools = opts.tools ?? builtinTools;
     this.seq = firstSeq ?? 0;
@@ -1126,7 +1123,7 @@ export class Session {
       bytes: DEFAULT_IMAGE_BYTES,
     });
 
-    const learned = learnedLimits.get(this.modelKey) ?? {};
+    const learned = this.learnedLimits.get(this.modelKey) ?? {};
 
     return {
       images: Math.min(
@@ -1155,8 +1152,8 @@ export class Session {
     const sent = this.lastSent;
 
     if (said.images !== undefined || said.bytes !== undefined) {
-      const known = learnedLimits.get(this.modelKey) ?? {};
-      learnedLimits.set(this.modelKey, {
+      const known = this.learnedLimits.get(this.modelKey) ?? {};
+      this.learnedLimits.set(this.modelKey, {
         images: Math.min(known.images ?? Infinity, said.images ?? Infinity),
         bytes: Math.min(known.bytes ?? Infinity, said.bytes ?? Infinity),
       });

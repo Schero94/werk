@@ -95,6 +95,7 @@ const inspectPage: PageInspector = opts => ask('inspectPage', opts);
 
 const desktop: DesktopShell = {
   openPath: path => ask('openPath', path),
+  trashItem: path => ask('trashItem', path),
   showItemInFolder: path => tell('showItemInFolder', path),
   openExternal: url => ask('openExternal', url),
   pickFolders: defaultPath => ask('pickFolders', defaultPath),

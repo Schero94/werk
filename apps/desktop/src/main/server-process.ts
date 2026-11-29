@@ -215,6 +215,8 @@ export class ServerProcess {
     switch (name) {
       case 'openPath':
         return shell.openPath(a[0]);
+      case 'trashItem':
+        return shell.trashItem?.(a[0]);
       case 'openExternal':
         return shell.openExternal(a[0]);
       case 'pickFolders':

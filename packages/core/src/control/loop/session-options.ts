@@ -10,6 +10,7 @@ import type {Jobs} from '../../execution/jobs.ts';
 import type {Sandbox} from '../../execution/sandbox.ts';
 import type {
   AttachmentReader,
+  ImageLimits,
   ModelInputs,
 } from '../../intelligence/attachments.ts';
 import type {NoteSource} from '../../intelligence/context/notes.ts';
@@ -58,6 +59,11 @@ export interface SessionOptions {
    * default, and lowered to what the model's provider allows. Subagents get the same.
    */
   maxImages?: number;
+  /**
+   * Host-scoped cache of provider-reported image limits by model key, so threads within the same host/account share
+   * learned limits without leaking across tenants in multi-tenant processes.
+   */
+  learnedLimits?: Map<string, Partial<ImageLimits>>;
   id?: string;
   /** Conversation to resume, as previously read from `history`. */
   history?: ModelMessage[];
