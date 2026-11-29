@@ -18,6 +18,8 @@ export interface StoredAccountSession {
   sessionId: string;
   /** SHA-256 hex of the last `gh auth token` uploaded, so we only push when it changes. */
   ghTokenHash?: string;
+  /** Whether initial sync to the cloud account has completed; `false` keeps the local host active until synced. */
+  synced?: boolean;
 }
 
 interface StoredAccountFile {

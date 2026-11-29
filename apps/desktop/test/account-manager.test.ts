@@ -514,7 +514,7 @@ test('cancelSync during openStorage does not resurrect syncProgress', async () =
   }
 });
 
-test('signIn with autoSync false skips upload, and signIn with autoSync true supports skip sync', async () => {
+test('signIn with autoSync false keeps local host active until initial upload completes, and skip sync rolls back to local', async () => {
   const {AccountManager} = await loadAccount();
   const dir = makeTempDir();
   let holdManifest = false;
@@ -544,7 +544,12 @@ test('signIn with autoSync false skips upload, and signIn with autoSync true sup
     }
 
     res.writeHead(200, {'content-type': 'application/json'});
-    res.end(JSON.stringify({ok: true}));
+
+    if (req.url === '/api/sync/manifest') {
+      res.end(JSON.stringify({version: 1, threads: {}, blobs: {}}));
+    } else {
+      res.end(JSON.stringify({ok: true}));
+    }
   });
 
   syncCalls.onOpenExternal = startUrl => {
@@ -555,18 +560,23 @@ test('signIn with autoSync false skips upload, and signIn with autoSync true sup
   };
 
   try {
-    // Part 1: autoSync false -> signIn never opens local storage for upload.
+    // Part 1: autoSync false -> signIn stays on local host and never resets user state.
     const manager = new AccountManager(
       () => dir,
       () => {},
     );
 
     let beforeExportCalls = 0;
+    let rollbackCalls = 0;
     let onSignedInCalls = 0;
+    let onSignedOutCalls = 0;
 
     const signedIn = await manager.signIn(srv.url, {
       beforeExportLocal: async () => {
         beforeExportCalls += 1;
+      },
+      rollbackLocal: async () => {
+        rollbackCalls += 1;
       },
       onSignedIn: async () => {
         onSignedInCalls += 1;
@@ -574,18 +584,52 @@ test('signIn with autoSync false skips upload, and signIn with autoSync true sup
     });
 
     assert.equal(signedIn.signedIn, true);
+    assert.equal(signedIn.pendingInitialSync, true);
+    assert.equal(manager.usesRemoteHost, false);
     assert.equal(signedIn.account?.email, 'new@example.com');
-    assert.equal(beforeExportCalls, 1);
-    assert.equal(onSignedInCalls, 1);
+    assert.equal(beforeExportCalls, 0);
+    assert.equal(onSignedInCalls, 0);
     assert.equal(syncCalls.openCount, 0);
 
-    // Part 2: autoSync true -> signIn starts upload, user clicks Skip sync, signIn still completes cleanly.
-    await manager.signOut({onSignedOut: async () => {}});
+    // Triggering initial upload pauses local host, uploads, and switches to cloud once complete.
+    manager.startSyncUpload({
+      beforeExportLocal: async () => {
+        beforeExportCalls += 1;
+      },
+      rollbackLocal: async () => {
+        rollbackCalls += 1;
+      },
+      onSignedIn: async () => {
+        onSignedInCalls += 1;
+      },
+    });
+
+    await waitFor(() => manager.status().syncProgress === undefined);
+    assert.equal(beforeExportCalls, 1);
+    assert.equal(onSignedInCalls, 1);
+    assert.equal(rollbackCalls, 0);
+    assert.equal(manager.usesRemoteHost, true);
+    assert.equal(manager.status().pendingInitialSync, undefined);
+
+    // Part 2: autoSync true -> signIn starts upload, user clicks Skip sync -> rolls back to local host.
+    await manager.signOut({
+      onSignedOut: async () => {
+        onSignedOutCalls += 1;
+      },
+    });
+
+    assert.equal(onSignedOutCalls, 1);
+
     manager.setAutoSync(true);
     holdManifest = true;
 
     const signInPromise = manager.signIn(srv.url, {
-      beforeExportLocal: async () => {},
+      beforeExportLocal: async () => {
+        beforeExportCalls += 1;
+      },
+      rollbackLocal: async () => {
+        rollbackCalls += 1;
+      },
       onSignedIn: async () => {
         onSignedInCalls += 1;
       },
@@ -597,11 +641,23 @@ test('signIn with autoSync false skips upload, and signIn with autoSync true sup
 
     const afterSkip = await signInPromise;
     assert.equal(afterSkip.signedIn, true);
+    assert.equal(afterSkip.pendingInitialSync, true);
+    assert.equal(manager.usesRemoteHost, false);
     assert.equal(afterSkip.busy, undefined);
     assert.equal(afterSkip.syncProgress, undefined);
     assert.equal(afterSkip.error, undefined);
-    assert.equal(onSignedInCalls, 2);
-    assert.equal(syncCalls.closeCount, 1);
+    assert.equal(onSignedInCalls, 1);
+    assert.equal(rollbackCalls, 1);
+    assert.equal(syncCalls.closeCount, 2);
+
+    // Signing out while still on local host does not reboot/reload the local host.
+    await manager.signOut({
+      onSignedOut: async () => {
+        onSignedOutCalls += 1;
+      },
+    });
+
+    assert.equal(onSignedOutCalls, 1);
   } finally {
     await srv.close();
   }
@@ -626,7 +682,12 @@ test('signIn rolls back local host if onSignedIn throws', async () => {
     }
 
     res.writeHead(200, {'content-type': 'application/json'});
-    res.end(JSON.stringify({ok: true}));
+
+    if (req.url === '/api/sync/manifest') {
+      res.end(JSON.stringify({version: 1, threads: {}, blobs: {}}));
+    } else {
+      res.end(JSON.stringify({ok: true}));
+    }
   });
 
   syncCalls.onOpenExternal = startUrl => {
@@ -641,6 +702,8 @@ test('signIn rolls back local host if onSignedIn throws', async () => {
       () => dir,
       () => {},
     );
+
+    manager.setAutoSync(true);
 
     let rolledBack = 0;
 

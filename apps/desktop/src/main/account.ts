@@ -49,6 +49,16 @@ import {serverFlag} from './server-flag';
 
 export type {StoredAccountSession};
 
+/** Optional host-lifecycle hooks used when initial sync transitions the desktop between local and cloud hosts. */
+export interface AccountSyncHooks {
+  /** Pause/close the local host before reading or writing local storage so there is no concurrent writer. */
+  beforeExportLocal?: () => Promise<void>;
+  /** Restart the local host if sync is cancelled, fails, or stays on local storage. */
+  rollbackLocal?: () => Promise<void>;
+  /** Switch the app to the cloud host once initial sync completes. */
+  onSignedIn?: (session: StoredAccountSession) => Promise<void>;
+}
+
 /** Number of most recent threads synced before switching the app to signed-in mode (~5–10s). */
 const PRIORITY_THREAD_COUNT = 25;
 /** Concurrent thread batch uploads (`POST /api/sync/threads`) — matches the server's 3-slot semaphore. */
@@ -97,11 +107,18 @@ export class AccountManager {
     return this.session;
   }
 
+  /** Whether the desktop should connect to the remote cloud host (only after initial sync completes). */
+  get usesRemoteHost(): boolean {
+    return Boolean(this.session && this.session.synced !== false);
+  }
+
   status(): AccountStatus {
     return {
       signedIn: Boolean(this.session),
       serverUrl: this.serverUrl,
       autoSync: this.autoSync,
+      ...(this.session &&
+        this.session.synced === false && {pendingInitialSync: true}),
       ...(this.session && {
         account: {
           id: this.session.accountId,
@@ -205,7 +222,7 @@ export class AccountManager {
   }
 
   /** Starts an explicit background upload of local data into the signed-in cloud account. */
-  startSyncUpload(): AccountStatus {
+  startSyncUpload(hooks?: AccountSyncHooks): AccountStatus {
     const active = this.session;
 
     if (!active) {
@@ -217,13 +234,13 @@ export class AccountManager {
     }
 
     this.error = undefined;
-    void this.runManualUpload(active);
+    void this.runManualUpload(active, hooks);
 
     return this.status();
   }
 
   /** Starts an explicit background download of cloud account data into local storage. */
-  startSyncDownload(): AccountStatus {
+  startSyncDownload(hooks?: AccountSyncHooks): AccountStatus {
     const active = this.session;
 
     if (!active) {
@@ -237,7 +254,7 @@ export class AccountManager {
     }
 
     this.error = undefined;
-    void this.runManualDownload(active);
+    void this.runManualDownload(active, hooks);
 
     return this.status();
   }
@@ -325,6 +342,7 @@ export class AccountManager {
         ...(payload.account.name && {name: payload.account.name}),
         accountId: payload.account.id,
         sessionId: payload.session.id,
+        synced: false,
       };
 
       let stoppedLocal = false;
@@ -345,10 +363,24 @@ export class AccountManager {
             nextSession,
             controller.signal,
           );
+
+          if (controller.signal.aborted) {
+            this.clearPendingSync();
+            hasPendingBackground = false;
+            await hooks.rollbackLocal?.().catch(() => {});
+            stoppedLocal = false;
+          } else {
+            nextSession.synced = true;
+          }
         } catch (uploadErr) {
           if (controller.signal.aborted) {
             this.clearPendingSync();
             hasPendingBackground = false;
+
+            if (stoppedLocal) {
+              await hooks.rollbackLocal?.().catch(() => {});
+              stoppedLocal = false;
+            }
           } else {
             if (stoppedLocal) {
               await hooks.rollbackLocal?.().catch(() => {});
@@ -361,8 +393,6 @@ export class AccountManager {
         }
       } else {
         this.clearPendingSync();
-        await hooks.beforeExportLocal();
-        stoppedLocal = true;
       }
 
       this.session = nextSession;
@@ -374,22 +404,24 @@ export class AccountManager {
       // Best-effort sync of local `gh auth token` into the account so cloud sandboxes can clone immediately.
       await this.syncGhToken().catch(() => {});
 
-      try {
-        await hooks.onSignedIn(nextSession);
-      } catch (err) {
-        this.session = null;
-        this.save();
+      if (nextSession.synced) {
+        try {
+          await hooks.onSignedIn(nextSession);
+        } catch (err) {
+          this.session = null;
+          this.save();
 
-        if (stoppedLocal) {
-          await hooks.rollbackLocal?.().catch(() => {});
+          if (stoppedLocal) {
+            await hooks.rollbackLocal?.().catch(() => {});
+          }
+
+          throw err;
         }
-
-        throw err;
       }
 
       this.emit();
 
-      if (hasPendingBackground) {
+      if (hasPendingBackground && nextSession.synced) {
         void this.runBackgroundSync(nextSession);
       }
 
@@ -421,6 +453,8 @@ export class AccountManager {
       return this.status();
     }
 
+    const wasRemote = this.usesRemoteHost;
+
     // Stop any background upload before copying down cloud state so local PGlite has no concurrent reader.
     await this.stopBackgroundSync();
     this.clearPendingSync();
@@ -429,7 +463,7 @@ export class AccountManager {
     this.error = undefined;
     this.emit();
 
-    if (this.autoSync) {
+    if (wasRemote && this.autoSync) {
       const controller = new AbortController();
       this.authSyncAbort = controller;
 
@@ -478,7 +512,10 @@ export class AccountManager {
     this.error = undefined;
     this.save();
 
-    await hooks.onSignedOut();
+    if (wasRemote) {
+      await hooks.onSignedOut();
+    }
+
     this.emit();
 
     return this.status();
@@ -750,8 +787,16 @@ export class AccountManager {
     }
   }
 
-  /** Runs a manual background upload of all local data into the cloud account. */
-  private runManualUpload(session: StoredAccountSession): Promise<void> {
+  /**
+   * Runs a manual upload of local data into the cloud account.
+   * When the session has not yet completed initial sync (`session.synced === false`), pauses the local host before
+   * reading local storage and transitions the desktop to the cloud host once the initial sync finishes; cancelling or
+   * failing rolls back to the local host cleanly.
+   */
+  private runManualUpload(
+    session: StoredAccountSession,
+    hooks?: AccountSyncHooks,
+  ): Promise<void> {
     if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
     this.clearBgSyncRetry();
 
@@ -771,16 +816,39 @@ export class AccountManager {
 
     let task: Promise<void> | null = null;
     task = (async () => {
+      const needsLocalSwitch = session.synced === false;
+      let stoppedLocal = false;
+      let switchedToRemote = false;
       let hasPending = false;
 
       try {
         if (prev) await prev.catch(() => {});
         if (controller.signal.aborted) return;
 
+        if (needsLocalSwitch) {
+          await hooks?.beforeExportLocal?.();
+          stoppedLocal = true;
+          if (controller.signal.aborted) return;
+        }
+
         hasPending = await this.uploadLocalToAccount(
           session,
           controller.signal,
         );
+
+        if (!controller.signal.aborted && needsLocalSwitch) {
+          session.synced = true;
+          this.save();
+
+          try {
+            await hooks?.onSignedIn?.(session);
+            switchedToRemote = true;
+          } catch (switchErr) {
+            session.synced = false;
+            this.save();
+            throw switchErr;
+          }
+        }
 
         if (!controller.signal.aborted && !hasPending) {
           this.setSyncProgress(undefined);
@@ -795,6 +863,10 @@ export class AccountManager {
           this.setSyncProgress(undefined);
         }
       } finally {
+        if (stoppedLocal && !switchedToRemote) {
+          await hooks?.rollbackLocal?.().catch(() => {});
+        }
+
         if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
         if (this.bgSyncPromise === task) this.bgSyncPromise = null;
       }
@@ -809,8 +881,15 @@ export class AccountManager {
     return task;
   }
 
-  /** Runs a manual background download of cloud account data into local storage. */
-  private runManualDownload(session: StoredAccountSession): Promise<void> {
+  /**
+   * Runs a manual download of cloud account data into local storage.
+   * When the desktop is still running on the local host (`session.synced === false`), pauses the local host around the
+   * write so local PGlite has no concurrent writer, then restarts it.
+   */
+  private runManualDownload(
+    session: StoredAccountSession,
+    hooks?: AccountSyncHooks,
+  ): Promise<void> {
     if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
     this.clearBgSyncRetry();
 
@@ -830,9 +909,18 @@ export class AccountManager {
 
     let task: Promise<void> | null = null;
     task = (async () => {
+      const pauseLocal = session.synced === false;
+      let stoppedLocal = false;
+
       try {
         if (prev) await prev.catch(() => {});
         if (controller.signal.aborted) return;
+
+        if (pauseLocal) {
+          await hooks?.beforeExportLocal?.();
+          stoppedLocal = true;
+          if (controller.signal.aborted) return;
+        }
 
         await this.copyAccountToLocal(session, controller.signal);
 
@@ -849,6 +937,10 @@ export class AccountManager {
           this.setSyncProgress(undefined);
         }
       } finally {
+        if (stoppedLocal) {
+          await hooks?.rollbackLocal?.().catch(() => {});
+        }
+
         if (this.bgSyncAbort === controller) this.bgSyncAbort = null;
         if (this.bgSyncPromise === task) this.bgSyncPromise = null;
       }

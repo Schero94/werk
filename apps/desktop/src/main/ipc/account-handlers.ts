@@ -54,11 +54,18 @@ export function accountHandlers(
     },
 
     accountSyncUpload() {
-      return account.startSyncUpload();
+      return account.startSyncUpload({
+        beforeExportLocal: hooks.beforeExportLocal,
+        rollbackLocal: hooks.rollbackLocal,
+        onSignedIn: hooks.onSignedIn,
+      });
     },
 
     accountSyncDownload() {
-      return account.startSyncDownload();
+      return account.startSyncDownload({
+        beforeExportLocal: hooks.beforeExportLocal,
+        rollbackLocal: hooks.rollbackLocal,
+      });
     },
 
     accountCancelSync() {

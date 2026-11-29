@@ -365,7 +365,7 @@ app.whenReady().then(async () => {
 
   const signedIn = account.current;
 
-  if (signedIn) {
+  if (signedIn && account.usesRemoteHost) {
     connectRemoteSession(signedIn);
     // Best-effort sync of local `gh auth token` at launch when signed in.
     void account.syncGhToken().catch(() => {});
@@ -376,12 +376,14 @@ app.whenReady().then(async () => {
   } else if (server) {
     // Started before the window, so it reads its files while Chromium loads the page.
     void runtime.bootLocal(() => tabs);
+    if (signedIn) void account.syncGhToken().catch(() => {});
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
     await runtime.bootLocal(() => tabs);
+    if (signedIn) void account.syncGhToken().catch(() => {});
   }
 
   mark('host-built');

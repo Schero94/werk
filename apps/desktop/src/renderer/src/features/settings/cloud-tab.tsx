@@ -305,6 +305,7 @@ function DesktopAccountSection() {
 
   if (signedIn) {
     const signingOut = status.busy === 'signing-out';
+    const pendingInitialSync = Boolean(status.pendingInitialSync);
     const backgroundSyncing = !signingOut && Boolean(status.syncProgress);
     const displayName =
       status.account?.name || status.account?.email || 'Signed in';
@@ -315,6 +316,10 @@ function DesktopAccountSection() {
       subline = status.syncProgress
         ? 'Copying your threads, bots, and settings back to this computer…'
         : 'Disconnecting your cloud account…';
+    } else if (pendingInitialSync) {
+      subline = status.account?.email
+        ? `${status.account.email} · Using local data until initial sync completes`
+        : 'Using local data until initial sync completes';
     } else if (status.account?.email && status.account.email !== displayName) {
       subline = status.account.email;
     }
@@ -372,8 +377,12 @@ function DesktopAccountSection() {
           {!signingOut && (
             <>
               <SettingsRow
-                title="Sync data"
-                description="Copy threads, bots, and settings between this computer and the cloud in the background."
+                title={pendingInitialSync ? 'Initial sync' : 'Sync data'}
+                description={
+                  pendingInitialSync
+                    ? 'Your local threads, bots, and settings stay active until you upload them to your cloud account.'
+                    : 'Copy threads, bots, and settings between this computer and the cloud in the background.'
+                }
               >
                 {backgroundSyncing ? (
                   <Button
@@ -388,13 +397,15 @@ function DesktopAccountSection() {
                   <div className="flex items-center gap-2">
                     <Button
                       size="sm"
-                      variant="outline"
+                      variant={pendingInitialSync ? 'default' : 'outline'}
                       className="h-8 px-3"
                       disabled={working}
                       onClick={() => void syncUpload()}
                     >
                       <UploadIcon size={13} />
-                      Upload
+                      {pendingInitialSync
+                        ? 'Upload & switch to cloud'
+                        : 'Upload'}
                     </Button>
                     <Button
                       size="sm"
