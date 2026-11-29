@@ -5,20 +5,21 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {local as localApi} from '@/lib/host';
 
 export interface AgentSessionsApi {
-  sessions: AgentSession[];
+  checkoutSessions: AgentSession[];
+  allSessions: AgentSession[];
   loading: boolean;
   /** Null once the host has answered at least once. */
   error: string | null;
   reload: () => Promise<void>;
 }
 
-/** Past Claude Code and Codex sessions for `place`, scoped to its checkout or every session on the machine. */
+/** Past Claude Code and Codex sessions for `place`: both the checkout's sessions and every session on the machine. */
 export function useAgentSessions(
   place: Place | null,
-  scope: 'checkout' | 'all',
   active: boolean,
 ): AgentSessionsApi {
-  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [checkoutSessions, setCheckoutSessions] = useState<AgentSession[]>([]);
+  const [allSessions, setAllSessions] = useState<AgentSession[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const placeRef = useRef(place);
@@ -34,10 +35,15 @@ export function useAgentSessions(
     setLoading(true);
 
     try {
-      const next = await api.listAgentSessions(p, scope);
-      // A later scan (another checkout or scope) has the say.
+      const [checkout, all] = await Promise.all([
+        api.listAgentSessions(p, 'checkout'),
+        api.listAgentSessions(p, 'all'),
+      ]);
+
+      // A later scan (another checkout) has the say.
       if (id !== latest.current) return;
-      setSessions(next);
+      setCheckoutSessions(checkout);
+      setAllSessions(all);
       setError(null);
     } catch (err) {
       if (id === latest.current)
@@ -45,16 +51,16 @@ export function useAgentSessions(
     } finally {
       if (id === latest.current) setLoading(false);
     }
-  }, [scope]);
+  }, []);
 
   // Another checkout's sessions aren't shown, or resumed, while this one's load.
   useEffect(() => {
-    setSessions([]);
+    setCheckoutSessions([]);
   }, [place]);
 
   useEffect(() => {
     if (active) void reload();
-  }, [place, active, scope, reload]);
+  }, [place, active, reload]);
 
-  return {sessions, loading, error, reload};
+  return {checkoutSessions, allSessions, loading, error, reload};
 }

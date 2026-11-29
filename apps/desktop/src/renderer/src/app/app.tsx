@@ -2680,6 +2680,7 @@ export function App() {
                       <AgentSessionsPanel
                         place={place}
                         active={activePanelTab === 'agents'}
+                        hasGit={workspaceHasGit}
                         onRun={
                           local && !cloudHere
                             ? command => void runInTerminal(command)

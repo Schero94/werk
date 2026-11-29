@@ -1,21 +1,39 @@
-import type {AgentSession} from '@n8n-loop/protocol/host-api/agent-sessions';
+import type {
+  AgentSession,
+  AgentSessionAgent,
+  AgentSessionScope,
+} from '@n8n-loop/protocol/host-api/agent-sessions';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {FolderOpenIcon, PlayIcon} from 'lucide-react';
-import {useEffect, useMemo, useState} from 'react';
+import {
+  CheckIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  PlayIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
+import {type ReactElement, useEffect, useMemo, useState} from 'react';
 
-import {CopyButton} from '@/components/copy-button';
-import {EmptyState} from '@/components/empty-state';
-import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
-import {Switch} from '@/components/ui/switch';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {VirtualRows} from '@/components/virtual-rows';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu';
 import {local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
+import {groupSessionsByTime, shortCwd} from './agent-sessions-pure';
 import {resumeCommand} from './resume-command';
 import {SessionTranscriptDialog} from './session-transcript-dialog';
 import {useAgentSessions} from './use-agent-sessions';
+
+type AgentFilter = 'all' | AgentSessionAgent;
 
 /** A session's own id plus its agent: matches land by this pair, since the two agents' ids share no namespace. */
 function matchKey(agent: AgentSession['agent'], id: string): string {
@@ -25,92 +43,169 @@ function matchKey(agent: AgentSession['agent'], id: string): string {
 /** How long to wait after typing stops before searching session bodies on the host. */
 const SEARCH_DEBOUNCE_MS = 250;
 
-/** Each row shows a title line and a meta line. */
-const ROW_HEIGHT = 48;
-
-const AGENT_LABEL: Record<AgentSession['agent'], string> = {
+const AGENT_LABEL: Record<AgentSessionAgent, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
 };
 
+const AGENT_SHORT: Record<AgentSessionAgent, string> = {
+  claude: 'Claude',
+  codex: 'Codex',
+};
+
+function CopySessionIdButton({id}: {id: string}) {
+  const [copied, setCopied] = useState(false);
+
+  return (
+    <button
+      type="button"
+      title="Copy session id"
+      aria-label="Copy session id"
+      onClick={e => {
+        e.stopPropagation();
+        void navigator.clipboard.writeText(id);
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+      }}
+      className="flex size-6 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
+    >
+      {copied ? (
+        <CheckIcon size={12} className="text-diff-insert-ink" />
+      ) : (
+        <CopyIcon size={12} />
+      )}
+    </button>
+  );
+}
+
+function SessionContextMenu({
+  session,
+  onRun,
+  onOpen,
+  children,
+}: {
+  session: AgentSession;
+  onRun?: (command: string) => void;
+  onOpen: (session: AgentSession) => void;
+  children: ReactElement;
+}) {
+  const command = onRun && resumeCommand(session);
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={children} />
+      <ContextMenuContent>
+        <DropdownMenuItem onClick={() => onOpen(session)}>
+          View transcript
+        </DropdownMenuItem>
+        {command && (
+          <DropdownMenuItem onClick={() => onRun(command)}>
+            Resume in terminal
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          onClick={() => void navigator.clipboard.writeText(session.id)}
+        >
+          Copy session id
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={() =>
+            void localApi()?.revealAgentSessionFile(session.filePath)
+          }
+        >
+          Reveal file
+        </DropdownMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 function SessionRow({
   session,
   snippet,
+  showCwd,
   onRun,
   onOpen,
 }: {
   session: AgentSession;
   /** The matching text from a content search, shown under the meta line. */
   snippet?: string;
+  showCwd: boolean;
   onRun?: (command: string) => void;
   onOpen: (session: AgentSession) => void;
 }) {
   const command = onRun && resumeCommand(session);
+  const cwd = showCwd ? shortCwd(session.cwd) : null;
 
   return (
-    <div className="group flex items-center gap-2 rounded px-2 py-1.5 hover:bg-floor-hover">
-      <button
-        type="button"
-        aria-label="Open session"
-        className="min-w-0 flex-1 text-left"
-        onClick={() => onOpen(session)}
-      >
-        <div className="truncate type-small-strong text-ink">
-          {session.title}
-        </div>
-        <div className="flex items-center gap-1.5 type-caption text-muted-soft">
-          <span>{AGENT_LABEL[session.agent]}</span>
-          <span>·</span>
-          <span>{relativeTime(new Date(session.updatedAt).getTime())}</span>
-        </div>
-        {snippet && (
-          <div className="truncate type-caption text-muted-soft italic">
-            {snippet}
+    <SessionContextMenu session={session} onRun={onRun} onOpen={onOpen}>
+      <div className="group flex items-start gap-1.5 rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover">
+        <button
+          type="button"
+          aria-label={`Open session ${session.title}`}
+          className="min-w-0 flex-1 cursor-pointer text-left"
+          onClick={() => onOpen(session)}
+        >
+          <div className="truncate text-[12.5px] font-medium text-ink">
+            {session.title}
           </div>
-        )}
-      </button>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-        {command && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="Resume in a new terminal tab"
-                  onClick={() => onRun(command)}
-                />
-              }
+          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-soft">
+            <span className="shrink-0 rounded-(--radius-xs) bg-surface px-1.5 py-[1px] text-[10px] font-medium text-muted-ink">
+              {AGENT_LABEL[session.agent]}
+            </span>
+            <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+              {relativeTime(new Date(session.updatedAt).getTime())}
+            </span>
+            {cwd && (
+              <>
+                <span aria-hidden>·</span>
+                <span
+                  title={session.cwd ?? undefined}
+                  className="min-w-0 truncate font-mono text-[10.5px]"
+                >
+                  {cwd}
+                </span>
+              </>
+            )}
+          </div>
+          {snippet && (
+            <div className="mt-1 truncate text-[11px] text-muted-ink italic">
+              {snippet}
+            </div>
+          )}
+        </button>
+        <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          {command && (
+            <button
+              type="button"
+              title="Resume in a new terminal tab"
+              aria-label="Resume in a new terminal tab"
+              onClick={e => {
+                e.stopPropagation();
+                onRun(command);
+              }}
+              className="flex size-6 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
             >
-              <PlayIcon />
-            </TooltipTrigger>
-            <TooltipContent>Resume</TooltipContent>
-          </Tooltip>
-        )}
-        <CopyButton
-          text={session.id}
-          label="Copy session id"
-          className="opacity-100"
-        />
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Reveal file"
-                onClick={() =>
-                  void localApi()?.revealAgentSessionFile(session.filePath)
-                }
-              />
-            }
+              <PlayIcon size={12} />
+            </button>
+          )}
+          <CopySessionIdButton id={session.id} />
+          <button
+            type="button"
+            title="Reveal file"
+            aria-label="Reveal file"
+            onClick={e => {
+              e.stopPropagation();
+              void localApi()?.revealAgentSessionFile(session.filePath);
+            }}
+            className="flex size-6 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
           >
-            <FolderOpenIcon />
-          </TooltipTrigger>
-          <TooltipContent>Reveal file</TooltipContent>
-        </Tooltip>
+            <FolderOpenIcon size={12} />
+          </button>
+        </div>
       </div>
-    </div>
+    </SessionContextMenu>
   );
 }
 
@@ -119,15 +214,21 @@ export function AgentSessionsPanel(props: {
   place: Place | null;
   /** Whether the tab is in front. */
   active: boolean;
+  /** Whether the current workspace is a git repository (labels the local tab "This checkout" vs "This workspace"). */
+  hasGit?: boolean;
   /** Runs a command (resuming a session) in a new terminal tab of the checkout; absent without a local host. */
   onRun?: (command: string) => void;
-}) {
-  const {place, active, onRun} = props;
-  const [scope, setScope] = useState<'checkout' | 'all'>('checkout');
+}): ReactElement {
+  const {place, active, hasGit = true, onRun} = props;
+  const [scope, setScope] = useState<AgentSessionScope>('checkout');
+  const [agentFilter, setAgentFilter] = useState<AgentFilter>('all');
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Map<string, string>>(new Map());
   const [open, setOpen] = useState<AgentSession | null>(null);
-  const {sessions, error} = useAgentSessions(place, scope, active);
+  const {checkoutSessions, allSessions, loading, error, reload} =
+    useAgentSessions(place, active);
+
+  const sessions = scope === 'checkout' ? checkoutSessions : allSessions;
 
   // Body content search, on the host: debounced, and cleared as soon as the query is empty.
   useEffect(() => {
@@ -163,17 +264,34 @@ export function AgentSessionsPanel(props: {
     };
   }, [place, scope, query]);
 
+  const counts = useMemo(() => {
+    let claude = 0;
+    let codex = 0;
+
+    for (const s of sessions) {
+      if (s.agent === 'claude') claude += 1;
+      else codex += 1;
+    }
+
+    return {claude, codex};
+  }, [sessions]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
 
-    return q
-      ? sessions.filter(
-          s =>
-            s.title.toLowerCase().includes(q) ||
-            matches.has(matchKey(s.agent, s.id)),
-        )
-      : sessions;
-  }, [sessions, query, matches]);
+    return sessions.filter(s => {
+      if (agentFilter !== 'all' && s.agent !== agentFilter) return false;
+      if (!q) return true;
+
+      return (
+        s.title.toLowerCase().includes(q) ||
+        (s.cwd?.toLowerCase().includes(q) ?? false) ||
+        matches.has(matchKey(s.agent, s.id))
+      );
+    });
+  }, [sessions, agentFilter, query, matches]);
+
+  const groups = useMemo(() => groupSessionsByTime(filtered), [filtered]);
 
   if (!place)
     return (
@@ -185,51 +303,202 @@ export function AgentSessionsPanel(props: {
   if (!localApi())
     return (
       <p className="px-4 py-2 type-small text-muted-ink">
-        Agent sessions need a host running on this computer.
+        ADE Sessions need a host running on this computer.
       </p>
     );
 
+  const summaryParts: string[] = [];
+  if (counts.claude > 0) summaryParts.push(`${counts.claude} Claude Code`);
+  if (counts.codex > 0) summaryParts.push(`${counts.codex} Codex`);
+
+  let emptyTitle = 'No sessions yet';
+
+  if (query.trim()) {
+    emptyTitle = `No sessions matching "${query.trim()}"`;
+  } else if (agentFilter !== 'all') {
+    emptyTitle = `No ${AGENT_LABEL[agentFilter]} sessions`;
+  }
+
+  const nextAgentFilter = (): AgentFilter => {
+    if (agentFilter === 'all') return 'claude';
+    if (agentFilter === 'claude') return 'codex';
+
+    return 'all';
+  };
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex shrink-0 flex-col gap-2 px-2 pb-2">
-        <Input
-          placeholder="Search sessions"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-        />
-        <label className="flex items-center gap-2 px-1 type-small text-muted-ink">
-          <Switch
-            checked={scope === 'all'}
-            onCheckedChange={checked => setScope(checked ? 'all' : 'checkout')}
-          />
-          All sessions on this machine
-        </label>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2">
-        {error && (
-          <p className="px-2 py-2 type-small text-destructive">{error}</p>
-        )}
-        {!error && filtered.length === 0 && (
-          <EmptyState
-            title="No sessions"
-            detail="Sessions you resume with Claude Code or Codex in this checkout will show up here."
-          />
-        )}
-        <VirtualRows
-          rows={filtered}
-          rowHeight={query.trim() ? ROW_HEIGHT + 16 : ROW_HEIGHT}
-          rowKey={s => `${s.agent}:${s.id}`}
-          renderRow={s => (
-            <SessionRow
-              session={s}
-              snippet={matches.get(matchKey(s.agent, s.id))}
-              onRun={onRun}
-              onOpen={setOpen}
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Top header */}
+      <div className="shrink-0 border-b border-hairline-soft px-3.5 pt-3 pb-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 px-1 py-0.5">
+            <span className="truncate text-[13px] font-semibold text-ink">
+              ADE Sessions
+            </span>
+          </div>
+          <button
+            type="button"
+            title="Refresh sessions"
+            aria-label="Refresh sessions"
+            onClick={() => void reload()}
+            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
+          >
+            <RefreshCwIcon
+              size={13}
+              className={cn(loading && 'animate-spin')}
             />
-          )}
-        />
+          </button>
+        </div>
+
+        <p className="mt-0.5 px-1 text-[11px] leading-snug text-muted-soft">
+          Past sessions from Agentic Development Environments (like Claude Code,
+          Codex, etc.) on this machine. Click to read or resume in a terminal.
+        </p>
+
+        {error && (
+          <p
+            aria-live="polite"
+            className="mt-2 px-1 type-caption text-destructive"
+          >
+            {error}
+          </p>
+        )}
+
+        {/* Underline tabs */}
+        <div className="mt-2 flex items-center gap-5" role="tablist">
+          {(
+            [
+              {
+                id: 'checkout',
+                label: hasGit ? 'This checkout' : 'This workspace',
+                count: checkoutSessions.length,
+              },
+              {
+                id: 'all',
+                label: 'All sessions',
+                count: allSessions.length,
+              },
+            ] as const
+          ).map(t => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={scope === t.id}
+              onClick={() => setScope(t.id)}
+              className={cn(
+                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
+                scope === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
+              )}
+            >
+              <span>{t.label}</span>
+              <span className="font-mono text-[11px] tabular-nums opacity-70">
+                {t.count}
+              </span>
+              {scope === t.id && (
+                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-ink" />
+              )}
+            </button>
+          ))}
+        </div>
       </div>
-      <SessionTranscriptDialog session={open} onClose={() => setOpen(null)} />
+
+      {/* Single scrollable tab body */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <div className="flex items-center gap-1.5 px-3 py-2">
+          <div className="relative flex-1">
+            <SearchIcon
+              size={12}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
+            />
+            <input
+              type="text"
+              aria-label="Search sessions"
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Search sessions…"
+              className="h-7 w-full rounded-(--radius-sm) bg-surface pr-7 pl-7 text-[12px] text-ink placeholder:text-muted-soft focus:ring-1 focus:ring-hairline focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+                className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer text-muted-soft hover:text-ink"
+              >
+                <XIcon size={12} />
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setAgentFilter(nextAgentFilter())}
+            title="Filter by agent (All / Claude Code / Codex)"
+            className={cn(
+              'flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-2 text-[11px] transition-colors',
+              agentFilter !== 'all'
+                ? 'bg-selected/15 text-ink'
+                : 'bg-surface text-muted-soft hover:bg-floor-hover hover:text-ink',
+            )}
+          >
+            <span>
+              {agentFilter === 'all' ? 'All agents' : AGENT_SHORT[agentFilter]}
+            </span>
+          </button>
+        </div>
+
+        {summaryParts.length > 0 && (
+          <div className="px-3.5 pb-1 text-[11px] text-muted-soft">
+            {summaryParts.join(' · ')}
+          </div>
+        )}
+
+        {groups.length === 0 ? (
+          <div className="px-4 py-8 text-center">
+            <div className="text-[12.5px] font-medium text-muted-ink">
+              {emptyTitle}
+            </div>
+            <p className="mt-1 text-[11.5px] text-muted-soft">
+              {scope === 'checkout'
+                ? `Claude Code and Codex sessions run in this ${hasGit ? 'checkout' : 'workspace'} will appear here.`
+                : 'Claude Code and Codex sessions on this machine will appear here.'}
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-hairline-soft">
+            {groups.map(group => (
+              <section key={group.bucket} className="px-2.5 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between px-1.5">
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+                    <span>{group.bucket}</span>
+                    <span className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-muted-soft tabular-nums">
+                      {group.sessions.length}
+                    </span>
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  {group.sessions.map(session => (
+                    <SessionRow
+                      key={matchKey(session.agent, session.id)}
+                      session={session}
+                      snippet={matches.get(matchKey(session.agent, session.id))}
+                      showCwd={scope === 'all'}
+                      onRun={onRun}
+                      onOpen={setOpen}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <SessionTranscriptDialog
+        session={open}
+        onClose={() => setOpen(null)}
+        onRun={onRun}
+      />
     </div>
   );
 }

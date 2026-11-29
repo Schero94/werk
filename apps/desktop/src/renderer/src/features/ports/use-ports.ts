@@ -11,6 +11,7 @@ export interface PortsApi {
   ports: ListeningPort[];
   /** Null once the host has answered at least once; the host runs elsewhere or scanning isn't supported here. */
   error: string | null;
+  refresh: () => void;
   stop: (port: ListeningPort) => Promise<boolean>;
 }
 
@@ -72,5 +73,9 @@ export function usePorts(place: Place | null, active: boolean): PortsApi {
     [reload],
   );
 
-  return {ports, error, stop};
+  const refresh = useCallback(() => {
+    void reload();
+  }, [reload]);
+
+  return {ports, error, refresh, stop};
 }
