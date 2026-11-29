@@ -203,13 +203,21 @@ function DesktopAccountSection() {
   const status = useAccountStatus();
   const [busy, setBusy] = useState(false);
   const [ghMsg, setGhMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<{
+    signedIn: boolean;
+    message: string;
+  } | null>(null);
 
   if (!status) return null;
 
   const signedIn = status.signedIn;
   const working = busy || Boolean(status.busy);
-  const shownError = error || status.error;
+  const shownError =
+    (localError?.signedIn === signedIn ? localError.message : null) ||
+    status.error;
+
+  const setError = (message: string | null) =>
+    setLocalError(message ? {signedIn, message} : null);
 
   const signIn = async () => {
     const api = local();

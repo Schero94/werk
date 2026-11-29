@@ -212,10 +212,15 @@ export class AccountManager {
   private bgSyncRetryCount = 0;
   private blobBatchSupported = true;
 
+  private readonly dataDir: () => string;
+  private readonly onChanged: (status: AccountStatus) => void;
+
   constructor(
-    private readonly dataDir: () => string,
-    private readonly onChanged: (status: AccountStatus) => void,
+    dataDir: () => string,
+    onChanged: (status: AccountStatus) => void,
   ) {
+    this.dataDir = dataDir;
+    this.onChanged = onChanged;
     this.load();
   }
 
@@ -426,7 +431,7 @@ export class AccountManager {
       throw new Error('Sign in before syncing local data to the cloud.');
     }
 
-    if (this.busy || this.bgSyncPromise) {
+    if (this.busy || this.bgSyncAbort) {
       return this.status();
     }
 
@@ -446,7 +451,7 @@ export class AccountManager {
       );
     }
 
-    if (this.busy || this.bgSyncPromise) {
+    if (this.busy || this.bgSyncAbort) {
       return this.status();
     }
 
@@ -576,6 +581,7 @@ export class AccountManager {
       } else {
         this.clearPendingSync();
         await hooks.beforeExportLocal();
+        stoppedLocal = true;
       }
 
       this.session = nextSession;
@@ -587,7 +593,19 @@ export class AccountManager {
       // Best-effort sync of local `gh auth token` into the account so cloud sandboxes can clone immediately.
       await this.syncGhToken().catch(() => {});
 
-      await hooks.onSignedIn(nextSession);
+      try {
+        await hooks.onSignedIn(nextSession);
+      } catch (err) {
+        this.session = null;
+        this.save();
+
+        if (stoppedLocal) {
+          await hooks.rollbackLocal?.().catch(() => {});
+        }
+
+        throw err;
+      }
+
       this.emit();
 
       if (hasPendingBackground) {
@@ -633,6 +651,16 @@ export class AccountManager {
     if (this.autoSync) {
       const controller = new AbortController();
       this.authSyncAbort = controller;
+
+      this.setSyncProgress({
+        direction: 'download',
+        stage: 'preparing',
+        label: 'Checking cloud data to copy down…',
+        done: 0,
+        total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+      });
 
       try {
         await this.assertNoRunningCloudTurn(active, controller.signal);
@@ -771,10 +799,14 @@ export class AccountManager {
     session: StoredAccountSession,
     signal?: AbortSignal,
   ): Promise<boolean> {
+    if (signal?.aborted) return false;
+
     const dir = this.dataDir();
     const opened = await openStorage(dir, serverFlag(dir));
 
     try {
+      if (signal?.aborted) return false;
+
       this.setSyncProgress({
         direction: 'upload',
         stage: 'preparing',
@@ -929,6 +961,8 @@ export class AccountManager {
       );
 
       // Step 4: persist remaining older threads & blobs for silent background sync.
+      if (signal?.aborted) return false;
+
       const hasPending =
         backgroundThreadIds.length > 0 || backgroundBlobKeys.length > 0;
 
@@ -959,16 +993,31 @@ export class AccountManager {
 
   /** Runs a manual background upload of all local data into the cloud account. */
   private runManualUpload(session: StoredAccountSession): Promise<void> {
-    if (this.bgSyncPromise) return this.bgSyncPromise;
+    if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
+    this.clearBgSyncRetry();
 
+    const prev = this.bgSyncPromise;
     const controller = new AbortController();
     this.bgSyncAbort = controller;
+
+    this.setSyncProgress({
+      direction: 'upload',
+      stage: 'preparing',
+      label: 'Checking what needs to sync…',
+      done: 0,
+      total: 0,
+      bytesDone: 0,
+      bytesTotal: 0,
+    });
 
     let task: Promise<void> | null = null;
     task = (async () => {
       let hasPending = false;
 
       try {
+        if (prev) await prev.catch(() => {});
+        if (controller.signal.aborted) return;
+
         hasPending = await this.uploadLocalToAccount(
           session,
           controller.signal,
@@ -1003,14 +1052,29 @@ export class AccountManager {
 
   /** Runs a manual background download of cloud account data into local storage. */
   private runManualDownload(session: StoredAccountSession): Promise<void> {
-    if (this.bgSyncPromise) return this.bgSyncPromise;
+    if (this.bgSyncAbort && this.bgSyncPromise) return this.bgSyncPromise;
+    this.clearBgSyncRetry();
 
+    const prev = this.bgSyncPromise;
     const controller = new AbortController();
     this.bgSyncAbort = controller;
+
+    this.setSyncProgress({
+      direction: 'download',
+      stage: 'preparing',
+      label: 'Checking cloud data to copy down…',
+      done: 0,
+      total: 0,
+      bytesDone: 0,
+      bytesTotal: 0,
+    });
 
     let task: Promise<void> | null = null;
     task = (async () => {
       try {
+        if (prev) await prev.catch(() => {});
+        if (controller.signal.aborted) return;
+
         await this.copyAccountToLocal(session, controller.signal);
 
         if (!controller.signal.aborted) {
@@ -1390,7 +1454,9 @@ export class AccountManager {
         }
 
         if (loaded.length === 0) {
-          onProgress(batchKeys.length, 0, batchKeys);
+          if (!signal?.aborted) {
+            onProgress(batchKeys.length, 0, batchKeys);
+          }
 
           return;
         }
@@ -1479,7 +1545,9 @@ export class AccountManager {
       const bytes = await readSyncBlob(key, {dataDir: dir});
 
       if (!bytes) {
-        onProgress(1, 0, [key]);
+        if (!signal?.aborted) {
+          onProgress(1, 0, [key]);
+        }
 
         return;
       }
@@ -1493,17 +1561,21 @@ export class AccountManager {
   }
 
   /**
-   * Incremental, chunked copy-down of the remote account into local PGlite + blobs on sign-out.
-   * Only transfers threads and blobs that differ from what is already in local PGlite.
+   * Incremental, chunked copy-down of the remote account into local PGlite + blobs (merge mode so local-only
+   * threads and projects are never wiped when sign-in upload was skipped or disabled).
    */
   private async copyAccountToLocal(
     session: StoredAccountSession,
     signal?: AbortSignal,
   ): Promise<void> {
+    if (signal?.aborted) return;
+
     const dir = this.dataDir();
     const opened = await openStorage(dir, serverFlag(dir));
 
     try {
+      if (signal?.aborted) return;
+
       this.setSyncProgress({
         direction: 'download',
         stage: 'preparing',
@@ -1521,7 +1593,7 @@ export class AccountManager {
 
       if (signal?.aborted) return;
 
-      const diff = diffSyncManifests(remoteManifest, localManifest, 'replace');
+      const diff = diffSyncManifests(remoteManifest, localManifest, 'merge');
       const totalThreads = Object.keys(remoteManifest.threads).length;
       let bytesDone = 0;
       const bytesTotal = diff.blobBytes;
@@ -1624,7 +1696,7 @@ export class AccountManager {
 
           await importSyncThreadBatch(opened.storage, {
             version: 1,
-            mode: 'replace',
+            mode: 'merge',
             threads: body.threads as Record<string, never>,
           });
 
@@ -1667,7 +1739,7 @@ export class AccountManager {
 
       if (signal?.aborted) return;
 
-      await importSyncMeta(opened.storage, meta, 'replace', plainCipher);
+      await importSyncMeta(opened.storage, meta, 'merge', plainCipher);
     } finally {
       await opened.storage.close?.();
     }

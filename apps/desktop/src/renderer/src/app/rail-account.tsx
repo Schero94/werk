@@ -38,14 +38,23 @@ export function RailAccountButton({
   const status = useAccountStatus();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<{
+    signedIn: boolean;
+    message: string;
+  } | null>(null);
 
   if (!local() || !status) return null;
   if (!accountFlag && !status.signedIn) return null;
 
   const signedIn = status.signedIn;
   const working = busy || Boolean(status.busy);
-  const shownError = error || status.error;
+  const shownError =
+    (localError?.signedIn === signedIn ? localError.message : null) ||
+    status.error;
+
+  const setError = (message: string | null) =>
+    setLocalError(message ? {signedIn, message} : null);
+
   const displayName =
     status.account?.name || status.account?.email || 'Account';
 

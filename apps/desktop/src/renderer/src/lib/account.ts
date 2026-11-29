@@ -1,7 +1,11 @@
-import type {AccountStatus} from '@n8n-loop/protocol/host-api/types';
+import type {
+  AccountStatus,
+  AccountSyncProgress,
+} from '@n8n-loop/protocol/host-api/types';
 import {useSyncExternalStore} from 'react';
 
 import {local} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
 /**
  * Shared desktop cloud account status across the window (the rail popover, Settings → Account & Cloud, and the
@@ -60,4 +64,65 @@ export function accountInitial(
   const source = (account?.name || account?.email || '').trim();
 
   return source ? source.charAt(0).toUpperCase() : '?';
+}
+
+/** Human-readable byte count for sync progress (B, KB, MB, GB). */
+export function formatSyncBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+
+  if (bytes < 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** Progress percentage (0–100) for a sync progress event, or null when indeterminate. */
+export function syncProgressPercent(
+  progress: AccountSyncProgress,
+): number | null {
+  if (progress.total > 0) {
+    return Math.min(100, Math.round((progress.done / progress.total) * 100));
+  }
+
+  if (progress.stage === 'meta') return 95;
+
+  return null;
+}
+
+/**
+ * Strips Electron's IPC wrapper and unwraps raw JSON `{error: "..."}` server payloads so sync errors read like
+ * plain sentences instead of stack/transport noise.
+ */
+export function formatAccountError(err: unknown): string {
+  const raw = ipcErrorMessage(err).trim();
+
+  // Turn `Sync upload /api/sync/threads failed (413): {"error":"Request too large."}.` into `Sync upload failed (413): Request too large.`
+  const jsonMatch = /^(.*?):\s*(\{.*\})\.?$/.exec(raw);
+
+  if (jsonMatch?.[1] !== undefined && jsonMatch[2] !== undefined) {
+    const prefix = jsonMatch[1];
+    const json = jsonMatch[2];
+
+    try {
+      const parsed = JSON.parse(json) as {error?: unknown; message?: unknown};
+      const detail =
+        typeof parsed.error === 'string'
+          ? parsed.error
+          : typeof parsed.message === 'string'
+            ? parsed.message
+            : null;
+
+      if (detail) {
+        const cleanPrefix = prefix.replace(/\s+\/api\/\S+/, '').trim();
+
+        return cleanPrefix ? `${cleanPrefix}: ${detail}` : detail;
+      }
+    } catch {
+      // Fall through to the raw message.
+    }
+  }
+
+  return raw;
 }
