@@ -5,6 +5,7 @@ import type {CheckRun, ChecksView} from '@n8n-loop/protocol/host-api/checks';
 
 import {
   checksSummary,
+  fixCheckPrompt,
   matchesThreadFilter,
   saveChecks,
   savedChecks,
@@ -32,6 +33,23 @@ test('checksSummary joins non-zero parts, failing first', () => {
 test('checksSummary skips zero parts, and is empty for nothing countable', () => {
   assert.equal(checksSummary([]), '');
   assert.equal(checksSummary([check('skipping'), check('cancel')]), '');
+});
+
+test('fixCheckPrompt includes workflow, check name, and link when present', () => {
+  assert.equal(
+    fixCheckPrompt({
+      ...check('fail'),
+      workflow: 'CI',
+      name: 'postgres',
+      link: 'https://github.com/acme/app/actions/runs/1/job/2',
+    }),
+    'The CI check "CI / postgres" is failing (https://github.com/acme/app/actions/runs/1/job/2). Check the failure logs and fix it.',
+  );
+
+  assert.equal(
+    fixCheckPrompt({...check('fail'), name: 'lint'}),
+    'The CI check "lint" is failing. Check the failure logs and fix it.',
+  );
 });
 
 test('matchesThreadFilter shows unresolved threads under "unresolved"', () => {

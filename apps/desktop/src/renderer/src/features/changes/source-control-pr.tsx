@@ -29,6 +29,7 @@ import {type FormEvent, type ReactNode, useState} from 'react';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ChecksList} from '@/features/checks/checks-list';
+import {fixCheckPrompt} from '@/features/checks/checks-pure';
 import {PrComments} from '@/features/checks/pr-comments';
 import {ReviewThreads} from '@/features/checks/review-threads';
 import type {ChecksApi} from '@/features/checks/use-checks';
@@ -585,6 +586,7 @@ export function SourceControlPrTab({
   uncommittedCount = 0,
   aheadCount = 0,
   onCreateBranch,
+  onAskAgent,
 }: {
   place: Place | undefined;
   threadId?: string | null;
@@ -596,6 +598,7 @@ export function SourceControlPrTab({
   uncommittedCount?: number;
   aheadCount?: number;
   onCreateBranch?: (name: string) => Promise<void>;
+  onAskAgent?: (text: string) => void;
 }) {
   const {view, loadError, error, act} = checks;
 
@@ -809,7 +812,12 @@ export function SourceControlPrTab({
 
       {/* Checks */}
       <section className="py-2">
-        <ChecksList place={place} checks={checkRuns} />
+        <ChecksList
+          checks={checkRuns}
+          onFixCheck={
+            onAskAgent ? check => onAskAgent(fixCheckPrompt(check)) : undefined
+          }
+        />
       </section>
 
       {/* Review threads */}

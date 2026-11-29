@@ -156,6 +156,7 @@ export function SourceControl({
   worktrees,
   onOpenFile,
   onViewAll,
+  onAskAgent,
 }: {
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
@@ -175,6 +176,8 @@ export function SourceControl({
   /** A file was clicked: open that row's change, staged, unstaged or committed on the branch since `base`, in a tab. */
   onOpenFile: (path: string, stage: ChangeStage, base?: string) => void;
   onViewAll: () => void;
+  /** Send a prompt to the agent in the current thread (e.g. to fix a failing CI check). */
+  onAskAgent?: (text: string) => void;
 }) {
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
   const [grouped, setGrouped] = useStoredState(
@@ -1284,6 +1287,7 @@ export function SourceControl({
             onCreateBranch={
               local && local.worktreeId === null ? createBranch : undefined
             }
+            onAskAgent={onAskAgent}
           />
         )}
       </div>

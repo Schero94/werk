@@ -2704,6 +2704,9 @@ export function App() {
                           setActiveTabId(openFileTab(path, {diff: stage, base}))
                         }
                         onViewAll={() => openPage({kind: 'changes', all: true})}
+                        onAskAgent={text =>
+                          void send(text, [], undefined, session.threadId)
+                        }
                       />
                     ),
                     ports: (
