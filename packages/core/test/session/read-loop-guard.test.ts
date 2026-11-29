@@ -391,3 +391,128 @@ test('Session fails no-op edit_file calls and pauses if the model keeps repeatin
     /<system_reminder>[\s\S]*2 consecutive no-op edits/,
   );
 });
+
+test('ReadLoopGuard uses actual read_file range metadata so 40k-truncated pagination does not false-positive', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterSteps: 20,
+    stopAfterSteps: 30,
+    warnAfterRepeats: 2,
+    stopAfterRepeats: 3,
+  });
+
+  // Without `limit`, the old guard assumed 2000 lines per call and flagged offset=151, 301, 451 as overlapping [1, 2000].
+  // With actual `meta.readRange`, each page is disjoint and never triggers a repeat warning.
+  for (let page = 0; page < 6; page++) {
+    const startLine = page * 150 + 1;
+    const endLine = startLine + 149;
+
+    const action = guard.record([
+      {
+        tool: 'read_file',
+        input: {path: 'dense.json', ...(page > 0 ? {offset: startLine} : {})},
+        meta: {readRange: {path: 'dense.json', startLine, endLine}},
+      },
+    ]);
+
+    assert.equal(action.kind, 'ok');
+  }
+});
+
+test('Session paginating a dense >40k file with read_file does not trigger a false-positive read loop', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-dense-read-'));
+  // ~400 chars per line * 400 lines = ~160k chars, so each read_file call truncates at ~100 lines (40k INLINE_CHARS).
+  const denseLines = Array.from(
+    {length: 400},
+    (_, i) => `line-${String(i + 1).padStart(4, '0')}: ${'x'.repeat(380)}`,
+  );
+
+  writeFileSync(path.join(dir, 'dense.txt'), denseLines.join('\n'));
+
+  const offsets = [1, 100, 200, 300];
+  const model = new MockLanguageModelV4({
+    doStream: [
+      toolCall('c1', 'read_file', {path: 'dense.txt'}),
+      toolCall('c2', 'read_file', {path: 'dense.txt', offset: offsets[1]}),
+      toolCall('c3', 'read_file', {path: 'dense.txt', offset: offsets[2]}),
+      toolCall('c4', 'read_file', {path: 'dense.txt', offset: offsets[3]}),
+      reply('Finished reading dense.txt.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    maxSteps: 20,
+    readLoopGuard: {
+      warnAfterSteps: 20,
+      stopAfterSteps: 30,
+      warnAfterRepeats: 2,
+      stopAfterRepeats: 3,
+    },
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  });
+
+  const result = await session.run('read dense.txt');
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Finished reading dense.txt.');
+});
+
+test('ReadLoopGuard catches alternating read_file and non-read tool loops, list_files repeats, and reordered keys', () => {
+  const guard = new ReadLoopGuard({
+    warnAfterSteps: 20,
+    stopAfterSteps: 30,
+    warnAfterRepeats: 20,
+    stopAfterRepeats: 30,
+    warnAfterCallRepeats: 2,
+    stopAfterCallRepeats: 4,
+  });
+
+  // Alternating read_file <-> run_command with reordered argument keys
+  const readA = {tool: 'read_file', input: {path: 'a.ts', offset: 1}};
+  const readAKeyOrder = {tool: 'read_file', input: {offset: 1, path: 'a.ts'}};
+  const cmdB = {tool: 'run_command', input: {command: 'pnpm test', cwd: '.'}};
+  const cmdBKeyOrder = {
+    tool: 'run_command',
+    input: {cwd: '.', command: 'pnpm test'},
+  };
+
+  assert.equal(guard.record([readA]).kind, 'ok');
+  assert.equal(guard.record([cmdB]).kind, 'ok');
+  assert.equal(guard.record([readAKeyOrder]).kind, 'ok');
+
+  const warn = guard.record([cmdBKeyOrder]);
+  assert.equal(warn.kind, 'warn');
+
+  assert.equal(guard.record([readA]).kind, 'ok');
+
+  const stop = guard.record([cmdB]);
+  assert.equal(stop.kind, 'stop');
+
+  // list_files and read_history identical repeats are also caught by the unified step-signature streak
+  const listGuard = new ReadLoopGuard({
+    warnAfterSteps: 20,
+    stopAfterSteps: 30,
+    warnAfterCallRepeats: 2,
+    stopAfterCallRepeats: 3,
+  });
+
+  assert.equal(
+    listGuard.record([{tool: 'list_files', input: {path: 'src'}}]).kind,
+    'ok',
+  );
+
+  assert.equal(
+    listGuard.record([{tool: 'list_files', input: {path: 'src'}}]).kind,
+    'ok',
+  );
+
+  assert.equal(
+    listGuard.record([{tool: 'list_files', input: {path: 'src'}}]).kind,
+    'warn',
+  );
+
+  assert.equal(
+    listGuard.record([{tool: 'list_files', input: {path: 'src'}}]).kind,
+    'stop',
+  );
+});

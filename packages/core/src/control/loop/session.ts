@@ -7,6 +7,7 @@ import {
   type CoreEvent,
   type CoreEventInput,
   type MessageIntent,
+  type RecalledEntry,
   STEERED,
   type TurnStatus,
   type Usage,
@@ -59,10 +60,16 @@ import type {
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
 import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
-import {DEFAULT_MODEL_INPUTS, PART, ROLE} from '../../shared/constants.ts';
+import {
+  DEFAULT_MODEL_INPUTS,
+  OUTPUT,
+  PART,
+  ROLE,
+} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
 import {READ_HISTORY} from '../../shared/tool-names.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {historyTool} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
@@ -93,6 +100,8 @@ import {
 
 /** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
 const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
+/** Max consecutive steps where the SDK rejected every tool call before failing the turn. */
+const MAX_INVALID_STEPS = 4;
 import {
   closeUnansweredCalls,
   dropSignedThinking,
@@ -101,6 +110,7 @@ import {
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
+import {repairToolCall} from './repair-tool-call.ts';
 import type {SessionOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
@@ -702,6 +712,8 @@ export class Session {
 
       /** Empty replies in a row for the current step, and the ephemeral steering hint sent on retry. */
       let emptyRetries = 0;
+      /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
+      let invalidSteps = 0;
       let retryHint: string | undefined;
       const readLoop =
         this.opts.readLoopGuard === false
@@ -780,8 +792,28 @@ export class Session {
 
         emptyRetries = 0;
         retryHint = undefined;
-        // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry.
-        if (calls.length === 0 && answered) continue;
+
+        // The SDK answered the model's invalid calls itself (e.g. malformed JSON): let the model see the errors and retry,
+        // draining any user steers and capping consecutive invalid steps so a stuck model can't burn the step budget.
+        if (calls.length === 0 && answered) {
+          if (await this.takeSteers()) {
+            invalidSteps = 0;
+            continue;
+          }
+
+          invalidSteps++;
+
+          if (invalidSteps >= MAX_INVALID_STEPS) {
+            return finish(
+              'failed',
+              `The model produced ${invalidSteps} consecutive invalid tool calls that could not be executed.`,
+            );
+          }
+
+          continue;
+        }
+
+        invalidSteps = 0;
 
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
@@ -793,7 +825,85 @@ export class Session {
         // Quick replies that came in while the agent was writing show now, before its calls run.
         this.showReplies();
         await this.watch?.beforeTools();
-        await this.runner.runTools(calls, abort.signal, usage, pending);
+
+        // Layer 2: one-time pre-execution soft-block for unseen pre-action rules (commit/pr/release or outside systems).
+        const baseTold = toldIn(this.messages);
+        let stepTold = baseTold;
+        const preRecalled: RecalledEntry[] = [];
+        const preRecalledIds = new Set<string>();
+        const runnableCalls: PendingCall[] = [];
+        const blockedResults: ToolResultPart[] = [];
+
+        for (const call of calls) {
+          if (call.error) {
+            runnableCalls.push(call);
+            continue;
+          }
+
+          const pre = await this.collectNotes(
+            'pre-step',
+            step,
+            {calls: [{tool: call.toolName, input: call.input}]},
+            false,
+            baseTold,
+          );
+
+          if (pre.notes.length) {
+            stepTold = mergeTold(stepTold, pre.told);
+
+            for (const entry of pre.recalled) {
+              if (!preRecalledIds.has(entry.id)) {
+                preRecalledIds.add(entry.id);
+                preRecalled.push(entry);
+              }
+            }
+
+            this.emit({
+              type: 'tool.started',
+              callId: call.toolCallId,
+              tool: call.toolName,
+              input: call.input,
+            });
+
+            const text = [
+              'Action paused before execution so you can review relevant memory rules first. ' +
+                'Review the rule(s) below, adjust if needed, and retry the call if you still want to proceed.',
+              renderNotes(pre.notes),
+            ].join('\n\n');
+
+            this.emit({
+              type: 'tool.finished',
+              callId: call.toolCallId,
+              ok: false,
+              summary: 'Paused for memory rules',
+              output: text,
+            });
+
+            blockedResults.push({
+              type: PART.toolResult,
+              toolCallId: call.toolCallId,
+              toolName: call.modelToolName ?? call.toolName,
+              output: {type: OUTPUT.text, value: text},
+            });
+          } else {
+            runnableCalls.push(call);
+          }
+        }
+
+        if (blockedResults.length) {
+          pending.push(...blockedResults);
+          this.checkpoint(pending);
+        }
+
+        const metas = runnableCalls.length
+          ? await this.runner.runTools(
+              runnableCalls,
+              abort.signal,
+              usage,
+              pending,
+            )
+          : new Map<string, ToolResultMeta>();
+
         await this.watch?.afterTools();
         const order = new Map(calls.map((c, i) => [c.toolCallId, i]));
         pending.sort(
@@ -803,19 +913,29 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const stepCalls = calls.map(c => ({tool: c.toolName, input: c.input}));
-        const {notes, told, recalled} = await this.collectNotes('step', step, {
-          calls: stepCalls,
-        });
+        const ranStepCalls = runnableCalls.map(c => ({
+          tool: c.toolName,
+          input: c.input,
+          ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
+        }));
 
-        const loopAction = readLoop?.record(stepCalls);
+        const {notes, told, recalled} = await this.collectNotes(
+          'step',
+          step,
+          {calls: ranStepCalls},
+          false,
+          stepTold,
+        );
+
+        const loopAction = readLoop?.record(ranStepCalls);
         if (loopAction?.kind === 'warn') notes.push(loopAction.message);
 
-        if (recalled.length)
+        const allRecalled = [...preRecalled, ...recalled];
+        if (allRecalled.length)
           this.emit({
             type: 'memory.recalled',
             moment: 'step',
-            entries: recalled,
+            entries: allRecalled,
           });
 
         appendToResults(pending, notes);
@@ -824,7 +944,8 @@ export class Session {
           content: pending.splice(0),
         };
 
-        this.messages.push(notes.length ? withTold(results, told) : results);
+        const toldChanged = notes.length > 0 || preRecalled.length > 0;
+        this.messages.push(toldChanged ? withTold(results, told) : results);
         this.checkpoint();
         const steered = await this.takeSteers();
 
@@ -972,18 +1093,19 @@ export class Session {
     return sections;
   }
 
-  /** The notes due at `moment`, against what the history says was already told. */
+  /** The notes due at `moment`, against what the history (or `baseTold`) says was already told. */
   private collectNotes(
     moment: NoteMoment,
     step?: number,
     subject?: NoteSubject,
     whole = false,
+    baseTold?: Record<string, string>,
   ) {
     // The providers' sources come and go with their tools, so the ledger is put together when it's asked.
     return new NoteLedger([
       ...this.noteSources,
       ...(this.extra.notes ?? []),
-    ]).collect(moment, toldIn(this.messages), step, subject, whole);
+    ]).collect(moment, baseTold ?? toldIn(this.messages), step, subject, whole);
   }
 
   /**
@@ -1195,9 +1317,34 @@ export class Session {
   }> {
     const {params, names} = await this.request(step, retryHint);
     const callStart = Date.now();
-    const result = streamText({...params, abortSignal: signal});
+    const result = streamText({
+      ...params,
+      repairToolCall,
+      abortSignal: signal,
+    });
 
     const calls: PendingCall[] = [];
+    // Call IDs that emitted `tool.started` during `tool-input-start`, so every started call gets a matching
+    // `tool.finished` even when the SDK rejects it or the stream aborts before `ToolRunner` runs.
+    const startedIds = new Set<string>();
+
+    const finishDangling = (
+      exclude: ReadonlySet<string>,
+      summary: string,
+      outputFor: (id: string) => string,
+    ) => {
+      for (const id of startedIds) {
+        if (exclude.has(id)) continue;
+        this.emit({
+          type: 'tool.finished',
+          callId: id,
+          ok: false,
+          summary,
+          output: outputFor(id),
+        });
+      }
+    };
+
     let streamError: unknown;
     // What the model has written so far, kept if the user stops it mid-reply.
     let written = '';
@@ -1227,6 +1374,7 @@ export class Session {
           // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
           // the call now, without input, and gets it again with its input when it runs.
           case 'tool-input-start':
+            startedIds.add(part.id);
             this.emit({
               type: 'tool.started',
               callId: part.id,
@@ -1309,6 +1457,7 @@ export class Session {
     }
 
     if (signal.aborted) {
+      finishDangling(new Set(), 'Cancelled', () => 'Cancelled');
       // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
       if (written.trim())
         this.messages.push({role: ROLE.assistant, content: written});
@@ -1359,6 +1508,7 @@ export class Session {
         );
       }
 
+      finishDangling(new Set(), 'Interrupted', () => errorMessage(streamError));
       const now = Date.now();
       throw new ModelCallError(streamError, {
         ms: now - callStart,
@@ -1372,6 +1522,12 @@ export class Session {
     // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
     // `measuredInput` (not the discarded output tokens) at the current `this.messages.length`.
     if (!written.trim() && calls.length === 0) {
+      finishDangling(
+        new Set(),
+        'Rejected tool call',
+        () => 'Tool call was not completed.',
+      );
+
       if (measuredInput > 0)
         this.budget.measure(measuredInput, this.messages.length);
 
@@ -1382,19 +1538,38 @@ export class Session {
     if (measuredInput > 0)
       this.budget.measure(measuredInput + measuredOutput, this.messages.length);
 
-    // The SDK already answers some invalid calls itself; don't answer those twice.
-    const answered = new Set(
-      responseMessages.flatMap(m =>
-        m.role === ROLE.tool
-          ? m.content.flatMap(p =>
-              p.type === PART.toolResult ? [p.toolCallId] : [],
-            )
-          : [],
-      ),
+    // The SDK already answers some invalid calls itself; don't answer those twice, and close any `tool.started`
+    // emitted during streaming so UI/journal event streams stay balanced.
+    const answered = new Map<string, string>();
+
+    for (const m of responseMessages) {
+      if (m.role !== ROLE.tool) continue;
+
+      for (const p of m.content) {
+        if (p.type !== PART.toolResult) continue;
+        const text =
+          p.output.type === 'text' || p.output.type === 'error-text'
+            ? p.output.value
+            : p.output.type === 'execution-denied'
+              ? (p.output.reason ?? 'Execution denied')
+              : JSON.stringify(p.output.value);
+
+        answered.set(p.toolCallId, text);
+      }
+    }
+
+    const remaining = calls.filter(c => !answered.has(c.toolCallId));
+    const remainingIds = new Set(remaining.map(c => c.toolCallId));
+    const callsById = new Map(calls.map(c => [c.toolCallId, c]));
+
+    finishDangling(
+      remainingIds,
+      'Invalid tool call',
+      id => callsById.get(id)?.error ?? answered.get(id) ?? 'Invalid tool call',
     );
 
     return {
-      calls: calls.filter(c => !answered.has(c.toolCallId)),
+      calls: remaining,
       answered: answered.size > 0,
       empty: false,
       hadReasoning,
@@ -1415,6 +1590,28 @@ interface Steer {
   reply?: string;
   /** It and its reply are in the conversation the user sees, before the agent has read it. */
   shown?: boolean;
+}
+
+/** Merges two `told` maps, unioning comma-separated ID keys so parallel pre-step recalls never overwrite each other. */
+function mergeTold(
+  base: Record<string, string>,
+  next: Record<string, string>,
+): Record<string, string> {
+  const out = {...base};
+
+  for (const [id, key] of Object.entries(next)) {
+    const prev = out[id];
+
+    if (!prev || prev === key) {
+      out[id] = key;
+    } else {
+      out[id] = [...new Set([...prev.split(','), ...key.split(',')])]
+        .filter(Boolean)
+        .join(',');
+    }
+  }
+
+  return out;
 }
 
 /** Tells the agent what it already said to a message while it was busy, so it carries on rather than repeating it. */

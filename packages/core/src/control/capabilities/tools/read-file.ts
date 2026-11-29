@@ -44,7 +44,7 @@ export const readFile = toolFromDef({
 
     if ('result' in read) return read.result;
 
-    return ok(...lines(read.text, p, offset, limit));
+    return readLines(read.text, p, offset, limit);
   },
 });
 
@@ -97,12 +97,12 @@ function binary(p: string, size: number): ToolResult {
  * The lines asked for, numbered, stopping early so the result stays within `INLINE_CHARS`: the model is told where to
  * continue, rather than getting everything in one go.
  */
-function lines(
+function readLines(
   text: string,
   p: string,
   offset: number,
   limit: number,
-): [string, string] {
+): ToolResult {
   const all = text.split('\n');
   const slice = all.slice(offset - 1, offset - 1 + limit);
   const out: string[] = [];
@@ -127,8 +127,13 @@ function lines(
       ? `\n\n[${all.length - end} more lines; continue with offset=${end + 1}]`
       : '';
 
-  return [
-    out.join('\n') + more || '(empty file)',
-    `Read ${p} (lines ${offset}-${end} of ${all.length})`,
-  ];
+  return {
+    ...ok(
+      out.join('\n') + more || '(empty file)',
+      `Read ${p} (lines ${offset}-${end} of ${all.length})`,
+    ),
+    ...(out.length > 0 && {
+      meta: {readRange: {path: p, startLine: offset, endLine: end}},
+    }),
+  };
 }

@@ -11,8 +11,8 @@ import {renderNotes} from './context-block.ts';
  * so a resumed session knows what's been said and doesn't say it again.
  */
 
-/** When notes are given: at the start of a turn, on the user's message, or between steps, on the tool results. */
-export type NoteMoment = 'turn' | 'step';
+/** When notes are given: at the start of a turn, before a step's calls run (pre-action), or between steps on tool results. */
+export type NoteMoment = 'turn' | 'step' | 'pre-step';
 
 /** A tool call of the step that just ended, for sources that react to what the agent did. */
 export interface NoteCall {

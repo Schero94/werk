@@ -1,3 +1,9 @@
+/** Structured metadata produced by a tool for harness internals (never sent to the model). */
+export interface ToolResultMeta {
+  /** Line range actually returned by `read_file` (1-based, inclusive). */
+  readRange?: {path: string; startLine: number; endLine: number};
+}
+
 export interface ToolResult {
   ok: boolean;
   /** Full text returned to the model. */
@@ -9,6 +15,8 @@ export interface ToolResult {
    * sends them as images when the model takes images in tool results; otherwise `output` gets a note saying so.
    */
   images?: ToolImage[];
+  /** Optional structured metadata for harness guards and tracking (never sent to the model). */
+  meta?: ToolResultMeta;
 }
 
 /** An image a tool hands the model. */

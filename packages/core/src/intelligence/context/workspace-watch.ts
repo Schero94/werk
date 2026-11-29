@@ -79,7 +79,7 @@ function describeChanges(
     lines.push(`- … and ${changed - MAX_LISTED} more files`);
   if (lines.length === 0) return undefined;
 
-  return [LEADS[moment], ...lines].join('\n');
+  return [LEADS[moment === 'turn' ? 'turn' : 'step'], ...lines].join('\n');
 }
 
 /** Least time between checks during a turn, so a busy tree isn't reported (or git run) on every step. */

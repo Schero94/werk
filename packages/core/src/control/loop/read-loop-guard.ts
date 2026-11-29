@@ -6,6 +6,7 @@ import {
   READ_HISTORY,
   SEARCH,
 } from '../../shared/tool-names.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 
 /** Built-in inspection tools that only read without changing workspace state. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
@@ -15,13 +16,15 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   READ_HISTORY,
 ]);
 
-/** What `read_file` returns when no limit is given; see `read-file.ts`. */
+/** Fallback when `read_file` metadata isn't available; see `read-file.ts`. */
 const DEFAULT_READ_LINES = 2000;
 
 /** A single tool call from a step, as seen by the guard. */
 export interface StepCall {
   tool: string;
   input: unknown;
+  /** Optional structured result metadata (e.g. actual line range returned by `read_file`). */
+  meta?: ToolResultMeta;
 }
 
 /** Tuning thresholds for the read-loop / no-progress circuit breaker. */
@@ -74,7 +77,7 @@ export class ReadLoopGuard {
   private repeats = new Map<string, number>();
   private searches = new Set<string>();
   private warned = false;
-  /** Recent serialized non-read step signatures (used to detect A-A-A and A-B-A-B loops). */
+  /** Recent serialized step signatures across all tool types (used to detect A-A-A and A-B-A-B loops). */
   private recentSteps: string[] = [];
   private repeatCallStreak = 0;
   private noopEditStreak = 0;
@@ -112,19 +115,7 @@ export class ReadLoopGuard {
   record(calls: readonly StepCall[]): ReadLoopAction {
     if (calls.length === 0) return {kind: 'ok'};
 
-    if (calls.every(c => READ_TOOLS.has(c.tool))) {
-      this.resetRepeatStreak();
-
-      return this.recordReadStep(calls);
-    }
-
-    if (calls.every(isNoopEdit)) {
-      this.noopEditStreak++;
-    } else {
-      this.noopEditStreak = 0;
-      this.resetReadStreak();
-    }
-
+    // Unified step-signature streak across ALL tool types so alternating read/non-read loops cannot bypass either guard.
     const sig = stepSignature(calls);
     const len = this.recentSteps.length;
     const repeated =
@@ -140,6 +131,29 @@ export class ReadLoopGuard {
       this.repeatCallStreak = 0;
     }
 
+    let readAction: ReadLoopAction = {kind: 'ok'};
+
+    if (calls.every(c => READ_TOOLS.has(c.tool))) {
+      this.noopEditStreak = 0;
+      readAction = this.recordReadStep(calls);
+    } else if (calls.every(isNoopEdit)) {
+      this.noopEditStreak++;
+    } else {
+      this.noopEditStreak = 0;
+      this.resetReadStreak();
+    }
+
+    const repeatAction = this.evaluateRepeat(calls);
+
+    if (readAction.kind === 'stop') return readAction;
+    if (repeatAction.kind === 'stop') return repeatAction;
+    if (readAction.kind === 'warn') return readAction;
+    if (repeatAction.kind === 'warn') return repeatAction;
+
+    return {kind: 'ok'};
+  }
+
+  private evaluateRepeat(calls: readonly StepCall[]): ReadLoopAction {
     const count = Math.max(this.noopEditStreak, this.repeatCallStreak);
 
     if (count === 0) {
@@ -203,7 +217,16 @@ export class ReadLoopGuard {
 
   private track(call: StepCall): void {
     if (call.tool === READ_FILE) {
-      const read = readFileRange(call.input);
+      const read = call.meta?.readRange
+        ? {
+            path: call.meta.readRange.path,
+            range: [
+              call.meta.readRange.startLine,
+              call.meta.readRange.endLine,
+            ] as Range,
+          }
+        : readFileRange(call.input);
+
       if (!read) return;
       const seen = this.ranges.get(read.path) ?? [];
       if (seen.some(r => mostlyRead(read.range, r))) this.bump(read.path);
@@ -214,7 +237,7 @@ export class ReadLoopGuard {
     }
 
     if (call.tool === SEARCH) {
-      const key = `search ${JSON.stringify(call.input ?? {})}`;
+      const key = `search ${canonicalStringify(call.input ?? {})}`;
       if (this.searches.has(key)) this.bump(key);
       this.searches.add(key);
     }
@@ -320,6 +343,33 @@ function isNoopEdit(call: StepCall): boolean {
   return false;
 }
 
+/** Deterministic JSON serialization with sorted object keys so argument key order doesn't defeat loop detection. */
+function canonicalStringify(
+  value: unknown,
+  seen = new WeakSet<object>(),
+): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'undefined';
+  }
+
+  if (seen.has(value)) return '"[circular]"';
+  seen.add(value);
+
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map(v => canonicalStringify(v, seen)).join(',')}]`;
+    }
+
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalStringify(v, seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+
 function stepSignature(calls: readonly StepCall[]): string {
-  return JSON.stringify(calls.map(c => [c.tool, c.input]));
+  return `[${calls.map(c => `[${JSON.stringify(c.tool)},${canonicalStringify(c.input)}]`).join(',')}]`;
 }

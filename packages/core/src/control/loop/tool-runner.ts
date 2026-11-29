@@ -8,6 +8,7 @@ import {
 } from '../../intelligence/attachments.ts';
 import {DEFAULT_MODEL_INPUTS, OUTPUT, PART} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
+import type {ToolResultMeta} from '../../shared/tool-result.ts';
 import {
   fail,
   type SpawnContext,
@@ -70,10 +71,13 @@ export class ToolRunner {
     signal: AbortSignal,
     usage: Usage,
     pending: ToolResultPart[],
-  ): Promise<void> {
+  ): Promise<ReadonlyMap<string, ToolResultMeta>> {
+    const metas = new Map<string, ToolResultMeta>();
+
     const runOne = async (call: PendingCall) => {
-      const result = await this.runTool(call, signal, usage);
-      pending.push(result);
+      const {part, meta} = await this.runTool(call, signal, usage);
+      if (meta) metas.set(call.toolCallId, meta);
+      pending.push(part);
       this.host.checkpoint(pending);
     };
 
@@ -102,6 +106,8 @@ export class ToolRunner {
       if (failed) throw failed.reason;
       i = end;
     }
+
+    return metas;
   }
 
   private tool(name: string) {
@@ -125,18 +131,26 @@ export class ToolRunner {
     call: PendingCall,
     signal: AbortSignal,
     usage: Usage,
-  ): Promise<ToolResultPart> {
+  ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> {
     const {toolCallId, toolName} = call;
     const emit = (event: CoreEventInput) => this.host.emit(event);
-    const reply = (output: ToolResultPart['output']): ToolResultPart => ({
-      type: PART.toolResult,
-      toolCallId,
-      // History keeps the model's name, so its calls and results match on the next request.
-      toolName: call.modelToolName ?? toolName,
-      output,
+    const reply = (
+      output: ToolResultPart['output'],
+      meta?: ToolResultMeta,
+    ): {part: ToolResultPart; meta?: ToolResultMeta} => ({
+      part: {
+        type: PART.toolResult,
+        toolCallId,
+        // History keeps the model's name, so its calls and results match on the next request.
+        toolName: call.modelToolName ?? toolName,
+        output,
+      },
+      ...(meta ? {meta} : {}),
     });
 
-    const finish = async (r: ToolResult): Promise<ToolResultPart> => {
+    const finish = async (
+      r: ToolResult,
+    ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
       const output =
         r.output.length > MAX_EVENT_OUTPUT
           ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
@@ -150,7 +164,7 @@ export class ToolRunner {
         output,
       });
 
-      return reply(await this.toolOutput(r));
+      return reply(await this.toolOutput(r), r.meta);
     };
 
     const def = this.tool(toolName);

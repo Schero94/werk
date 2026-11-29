@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
@@ -795,4 +795,238 @@ test('dreaming fills in missing cues and writes the user’s profile, which only
     parseDream('PROFILE x y z', mine.slice(0, 2), user, 'dream:x'),
     [],
   );
+});
+
+// Phase 2: toldThisTurn/told dedup, Layer 1 preparatory cues, and Layer 2 pre-execution soft-block
+
+test('toldThisTurn clears unconditionally on empty-text turns and told deduplicates moment rules cleanly', async () => {
+  const commitRule = entry('Commit only staged files', {
+    scope: user,
+    when: ['commit'],
+    core: true,
+  });
+
+  const [source] = (await provider([commitRule])).notes!;
+
+  // Turn 1: rule is recalled on a commit step
+  const first = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'run_command', input: {command: 'git commit -m "a"'}}],
+  });
+
+  assert.ok(first);
+  assert.match(first.text, /Commit only staged files/);
+
+  // Same turn: suppressed by toldThisTurn even if `last` wasn't passed
+  const sameTurn = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'run_command', input: {command: 'git commit -m "b"'}}],
+  });
+
+  assert.equal(sameTurn, undefined);
+
+  // Next turn with empty text (e.g. intent turn): must STILL clear toldThisTurn before early return
+  const emptyTurn = await source!.check({moment: 'turn', text: ''});
+  assert.equal(emptyTurn, undefined);
+
+  // Without `last` (fresh history): toldThisTurn was cleared so it can fire again
+  const afterClear = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'run_command', input: {command: 'git commit -m "c"'}}],
+  });
+
+  assert.ok(afterClear);
+
+  // With `last` (same thread history): `told` deduplicates moment rules across turns and never duplicates IDs in key
+  const deduped = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'run_command', input: {command: 'git commit -m "d"'}}],
+    last: first.key,
+  });
+
+  assert.equal(deduped, undefined);
+  assert.equal(new Set(first.key.split(',')).size, first.key.split(',').length);
+});
+
+test('Layer 1 preparatory signals recall commit/pr/release and outside-system rules early', async () => {
+  const commitRule = entry('Commit only staged files', {
+    scope: user,
+    when: ['commit'],
+  });
+
+  const prRule = entry('Approve low-risk PRs', {
+    scope: user,
+    when: ['pr'],
+  });
+
+  const releaseRule = entry('Run desktop build outside sandbox for releases', {
+    scope: repo,
+    when: ['release'],
+  });
+
+  // Preparatory command cues in momentsOf
+  assert.deepEqual(
+    momentsOf([{tool: 'run_command', input: {command: 'git add src/a.ts'}}]),
+    ['commit'],
+  );
+
+  assert.deepEqual(
+    momentsOf([{tool: 'run_command', input: {command: 'git diff --staged'}}]),
+    ['commit'],
+  );
+
+  assert.deepEqual(
+    momentsOf([{tool: 'run_command', input: {command: 'gh pr view 123'}}]),
+    ['pr'],
+  );
+
+  assert.deepEqual(
+    momentsOf([{tool: 'run_command', input: {command: 'git tag v1.2.3'}}]),
+    ['release'],
+  );
+
+  // Turn-start intent cues
+  assert.deepEqual(momentsOf([], 'Please review a pr for me'), ['pr']);
+  assert.deepEqual(momentsOf([], 'Let us bump version next'), ['release']);
+  assert.deepEqual(momentsOf([], 'Check my staged files'), ['commit']);
+
+  // `find_tools({namespace: 'hex'})` recalls outside-system `hex` entries before `call_tool` is called
+  const [source] = (
+    await provider([commitRule, prRule, releaseRule, dashboards])
+  ).notes!;
+
+  const foundHex = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'find_tools', input: {namespace: 'hex'}}],
+  });
+
+  assert.ok(foundHex);
+  assert.match(foundHex.text, /Dashboards are published/);
+
+  // `git add` recalls the `commit` moment rule early
+  const stagedNote = await source!.check({
+    moment: 'step',
+    calls: [{tool: 'run_command', input: {command: 'git add foo.ts'}}],
+    last: foundHex.key,
+  });
+
+  assert.ok(stagedNote);
+  assert.match(stagedNote.text, /Commit only staged files/);
+});
+
+const toolCallReply = (
+  calls: Array<{id: string; name: string; input: Record<string, unknown>}>,
+) => ({
+  stream: simulateReadableStream<LanguageModelV4StreamPart>({
+    chunks: [
+      ...calls.map(c => ({
+        type: 'tool-call' as const,
+        toolCallId: c.id,
+        toolName: c.name,
+        input: JSON.stringify(c.input),
+      })),
+      {
+        type: 'finish',
+        usage: {
+          inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+          outputTokens: {total: 5, text: 5, reasoning: 0},
+        },
+        finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+      },
+    ],
+  }),
+});
+
+test('Layer 2 soft-blocks a pre-action call once before execution, preserves mixed-batch order, and runs on retry', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pre-action-'));
+  writeFileSync(path.join(dir, 'note.txt'), 'hello from note\n');
+
+  const commitRule = entry(
+    'Never commit unstaged files; check git status first',
+    {
+      scope: user,
+      when: ['commit'],
+    },
+  );
+
+  const tools = await provider([commitRule]);
+  const events: CoreEvent[] = [];
+
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        // Step 1: mixed batch — read_file should run, git commit should be soft-blocked once
+        toolCallReply([
+          {id: 'c1', name: 'read_file', input: {path: 'note.txt'}},
+          {
+            id: 'c2',
+            name: 'run_command',
+            input: {command: 'git commit -m "test"'},
+          },
+        ]),
+        // Step 2: retry the same git commit — now rule is in `told`, so it executes normally (no second block)
+        toolCallReply([
+          {
+            id: 'c3',
+            name: 'run_command',
+            input: {command: 'git commit -m "test"'},
+          },
+        ]),
+        reply('Done.'),
+      ],
+    }),
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => tools,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'wrap up the work'});
+
+  // Step 1 results: c1 ran and returned file contents, c2 was soft-blocked with the rule, in original order [c1, c2]
+  const toolMessages = session.history.filter(m => m.role === 'tool');
+  assert.equal(toolMessages.length, 2);
+
+  const step1Parts = toolMessages[0]!.content as Array<{
+    toolCallId: string;
+    output: {value: string};
+  }>;
+
+  assert.deepEqual(
+    step1Parts.map(p => p.toolCallId),
+    ['c1', 'c2'],
+  );
+
+  assert.match(step1Parts[0]!.output.value, /hello from note/);
+  assert.match(
+    step1Parts[1]!.output.value,
+    /Action paused before execution[\s\S]*Never commit unstaged files/,
+  );
+
+  // Step 2 retry: c3 was NOT soft-blocked a second time (it actually executed in the sandbox)
+  const step2Parts = toolMessages[1]!.content as Array<{
+    toolCallId: string;
+    output: {value: string};
+  }>;
+
+  assert.equal(step2Parts[0]!.toolCallId, 'c3');
+  assert.doesNotMatch(
+    step2Parts[0]!.output.value,
+    /Action paused before execution/,
+  );
+
+  // memory.recalled emitted once for the pre-action rule, and tool.started/tool.finished are balanced
+  const recalled = events.filter(e => e.type === 'memory.recalled');
+  assert.equal(recalled.length, 1);
+  assert.equal(recalled[0]!.moment, 'step');
+  assert.equal(recalled[0]!.entries[0]!.id, commitRule.id);
+
+  const finishedByCall = new Map(
+    events.filter(e => e.type === 'tool.finished').map(e => [e.callId, e]),
+  );
+
+  assert.equal(finishedByCall.get('c1')?.ok, true);
+  assert.equal(finishedByCall.get('c2')?.ok, false);
+  assert.equal(finishedByCall.get('c2')?.summary, 'Paused for memory rules');
+  assert.notEqual(finishedByCall.get('c3')?.summary, 'Paused for memory rules');
 });

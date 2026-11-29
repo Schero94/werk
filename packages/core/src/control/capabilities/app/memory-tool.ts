@@ -28,6 +28,7 @@ import {
   messageWords,
   momentsOf,
   placesIn,
+  preActionSubject,
   RECALL_PER_STEP,
   RECALL_PER_TURN,
   recalledFrom,
@@ -318,9 +319,12 @@ export async function memoryTools(
    */
   const recall: NoteSource = {
     id: 'memory-recall',
-    at: ['turn', 'step'],
+    at: ['turn', 'step', 'pre-step'],
     withContext: true,
     async check({moment, text, calls, last}) {
+      // Clear per-turn suppression unconditionally before any early return (e.g. intent turns with empty text).
+      if (moment === 'turn') toldThisTurn.clear();
+
       const subject =
         moment === 'turn'
           ? {
@@ -329,7 +333,9 @@ export async function memoryTools(
               places: placesIn(text ?? ''),
               moments: momentsOf([], text ?? ''),
             }
-          : callsSubject(calls ?? []);
+          : moment === 'pre-step'
+            ? preActionSubject(calls ?? [])
+            : callsSubject(calls ?? []);
 
       if (
         !subject.text.trim() &&
@@ -337,9 +343,11 @@ export async function memoryTools(
         !subject.moments.length
       )
         return undefined;
-      const words = momentWords[moment];
-      const told = last ? last.split(',') : [];
-      if (moment === 'turn') toldThisTurn.clear();
+
+      const phase = moment === 'turn' ? 'turn' : 'step';
+      const words = momentWords[phase];
+      const told = last ? last.split(',').filter(Boolean) : [];
+      const toldSet = new Set(told);
       const now = new Set(subject.moments);
       const isDue = (e: MemoryEntry) => Boolean(e.when?.some(w => now.has(w)));
       const strength = await Promise.resolve()
@@ -348,7 +356,7 @@ export async function memoryTools(
 
       let picked = recallMemory({
         entries: [
-          ...(await fresh(moment)),
+          ...(await fresh(phase)),
           ...(systemScopes.length ? await loadSystems() : []),
         ],
         ...subject,
@@ -356,12 +364,12 @@ export async function memoryTools(
         ...(moment === 'turn' && {context: opts.subject?.() ?? ''}),
         strength: id => strength[id] ?? 1,
         // Goals, pinned and core entries are in the context in full already. A rule for a moment that's happening is
-        // told anyway, once a turn: the context block is easy to overlook when the moment comes.
+        // told anyway (even if pinned/core), once per thread (deduplicated against `told` and `toldThisTurn`).
         exclude: e =>
           isDue(e)
-            ? toldThisTurn.has(e.id)
+            ? toldThisTurn.has(e.id) || toldSet.has(shortId(e.id))
             : Boolean(e.pinned || e.core || e.kind === 'goal') ||
-              told.includes(shortId(e.id)),
+              toldSet.has(shortId(e.id)),
         limit: moment === 'turn' ? RECALL_PER_TURN : RECALL_PER_STEP,
       }).map(r => r.entry);
 
@@ -385,13 +393,19 @@ export async function memoryTools(
       }
 
       if (!picked.length) return undefined;
-      for (const e of picked) if (isDue(e)) toldThisTurn.add(e.id);
+
+      if (moment !== 'pre-step') {
+        for (const e of picked) if (isDue(e)) toldThisTurn.add(e.id);
+      }
+
       opts.onRecalled?.(picked.map(e => e.id));
 
+      const nextTold = [
+        ...new Set([...told, ...picked.map(e => shortId(e.id))]),
+      ].slice(-RECALLED_KEPT);
+
       return {
-        key: [...told, ...picked.map(e => shortId(e.id))]
-          .slice(-RECALLED_KEPT)
-          .join(','),
+        key: nextTold.join(','),
         text: recallNote(picked),
         recalled: picked.map(e => ({
           id: e.id,

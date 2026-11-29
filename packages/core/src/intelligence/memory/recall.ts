@@ -1,5 +1,6 @@
 import {
   CALL_TOOL,
+  FIND_TOOLS,
   type MemoryEntry,
   type MemoryMoment,
   memoryDetailsText,
@@ -359,9 +360,21 @@ const FILE_WRITES: ReadonlySet<string> = new Set([
 const UI_FILE =
   /\.(?:tsx|jsx|vue|svelte|astro|css|scss|less|html)$|(?:^|\/)(?:components|renderer|ui|views|pages|styles)\//i;
 
+const COMMIT_EXEC = /^git commit\b/m;
+const COMMIT_PREP = /^git (?:add|stage)\b/m;
+const COMMIT_DIFF_STAGED = /\bgit\s+diff\b[^\n;&|]*--(?:staged|cached)\b/;
+const PR_EXEC = /^gh pr (?:create|edit|merge|review|comment)\b/m;
+const PR_PREP = /^gh pr\b/m;
+const PR_TOOL = /pull_request|create_pr\b/i;
+const RELEASE_EXEC =
+  /^(?:\S+ )?(?:release|publish)\b|^gh release\b|^npm publish\b|^changeset\b/m;
+
+const RELEASE_PREP = /^(?:git tag|npm version|pnpm version)\b/m;
+
 /**
  * The moments of the work a step's calls are, whatever words they use: a UI file edited, a commit, a release, a pull
- * request. With `text` (the user's message), what it asks for counts too.
+ * request. Includes preparatory cues (e.g. `git add`, `git diff --staged`, `gh pr` inspection, `git tag`) so rules
+ * enter context naturally before the action is attempted. With `text` (the user's message), what it asks for counts too.
  */
 export function momentsOf(
   calls: readonly NoteCall[],
@@ -379,27 +392,40 @@ export function momentsOf(
     if (FILE_WRITES.has(tool) && UI_FILE.test(path)) out.add('ui-edit');
 
     if (tool === RUN_COMMAND && typeof i.command === 'string') {
-      const actions = commandActions(i.command.slice(0, 600));
-      if (/^git commit\b/m.test(actions)) out.add('commit');
-      if (/^gh pr (?:create|edit)\b/m.test(actions)) out.add('pr');
+      const cmd = i.command.slice(0, 600);
+      const actions = commandActions(cmd);
       if (
-        /^(?:\S+ )?(?:release|publish)\b|^gh release\b|^npm publish\b|^changeset\b/m.test(
-          actions,
-        )
+        COMMIT_EXEC.test(actions) ||
+        COMMIT_PREP.test(actions) ||
+        COMMIT_DIFF_STAGED.test(cmd)
       )
+        out.add('commit');
+      if (PR_PREP.test(actions)) out.add('pr');
+      if (RELEASE_EXEC.test(actions) || RELEASE_PREP.test(actions))
         out.add('release');
     }
 
-    if (/pull_request|create_pr\b/i.test(tool)) out.add('pr');
+    if (
+      PR_TOOL.test(tool) ||
+      (tool === CALL_TOOL && typeof i.tool === 'string' && PR_TOOL.test(i.tool))
+    )
+      out.add('pr');
   }
 
   const said = text.toLowerCase();
-  if (/\bcommit\b/.test(said)) out.add('commit');
+  if (/\b(?:commit|git add|staged changes|staged files)\b/.test(said))
+    out.add('commit');
   if (
-    /\b(?:pull request|open a pr|the pr|pr description|pr title)\b/.test(said)
+    /\b(?:pull request|open a pr|create a pr|make a pr|submit a pr|review a pr|merge a pr|the pr|pr description|pr title|pr review)\b/.test(
+      said,
+    )
   )
     out.add('pr');
-  if (/\b(?:release|publish|ship a version|cut a version)\b/.test(said))
+  if (
+    /\b(?:release|publish|ship a version|cut a version|bump version|tag a release|deploy a release)\b/.test(
+      said,
+    )
+  )
     out.add('release');
 
   return [...out];
@@ -575,7 +601,8 @@ export function callsSubject(calls: readonly NoteCall[]): {
 
     const mcp = /^(?:mcp__)?([^_]+)__.+$/.exec(tool);
     const name = systemName(
-      tool === CALL_TOOL && typeof i.namespace === 'string'
+      (tool === CALL_TOOL || tool === FIND_TOOLS) &&
+        typeof i.namespace === 'string'
         ? i.namespace
         : mcp?.[1],
     );
@@ -596,6 +623,64 @@ export function callsSubject(calls: readonly NoteCall[]): {
     systems: [...systems],
     places: [...places],
     moments: momentsOf(calls),
+  };
+}
+
+/**
+ * Execution-level pre-action subject for Layer 2 soft-blocking: only matches actual `commit`, `pr`, `release`, or
+ * outside-system execution calls (never preparatory reads like `find_tools`, `git add`, `git diff --staged`, or
+ * `gh pr view`). `text` is intentionally empty so only moment rules and outside-system entries can trigger a pause.
+ */
+export function preActionSubject(calls: readonly NoteCall[]): {
+  text: string;
+  systems: string[];
+  places: string[];
+  moments: MemoryMoment[];
+} {
+  const systems = new Set<string>();
+  const places = new Set<string>();
+  const moments = new Set<MemoryMoment>();
+
+  for (const {tool, input} of calls) {
+    const i = (input && typeof input === 'object' ? input : {}) as Record<
+      string,
+      unknown
+    >;
+
+    const mcp = /^(?:mcp__)?([^_]+)__.+$/.exec(tool);
+    const name = systemName(
+      tool === CALL_TOOL && typeof i.namespace === 'string'
+        ? i.namespace
+        : mcp?.[1],
+    );
+
+    if (name) systems.add(name);
+
+    if (tool === RUN_COMMAND && typeof i.command === 'string') {
+      const actions = commandActions(i.command.slice(0, 600));
+      if (COMMIT_EXEC.test(actions)) moments.add('commit');
+      if (PR_EXEC.test(actions)) moments.add('pr');
+      if (RELEASE_EXEC.test(actions)) moments.add('release');
+    }
+
+    if (
+      PR_TOOL.test(tool) ||
+      (tool === CALL_TOOL && typeof i.tool === 'string' && PR_TOOL.test(i.tool))
+    )
+      moments.add('pr');
+
+    for (const key of ['path', 'cwd', 'command'] as const) {
+      const v = i[key];
+      if (typeof v === 'string')
+        for (const p of placesIn(` ${v.slice(0, 600)}`)) places.add(p);
+    }
+  }
+
+  return {
+    text: '',
+    systems: [...systems],
+    places: [...places],
+    moments: [...moments],
   };
 }
 
