@@ -2,10 +2,13 @@ import type {
   Placement,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {cachedWorktreeStatus} from '@/features/sidebar';
 import {host} from '@/lib/host';
+
+/** Last loaded status per checkout so switching projects never drops git tabs while waiting to re-fetch. */
+const checkoutGitCache = new Map<string, WorktreeStatus>();
 
 /**
  * Whether a project's main checkout on one machine (this computer's, or its cloud machine's) is a git repository, and
@@ -18,9 +21,15 @@ export function useCheckoutGit(
   enabled: boolean,
   signature: string,
 ): Pick<WorktreeStatus, 'git' | 'branch'> | null {
+  const key = `${placement}:${projectId}`;
+
   const start = useMemo(
-    () => (projectId ? cachedWorktreeStatus(projectId, placement) : null),
-    [projectId, placement],
+    () =>
+      projectId
+        ? (checkoutGitCache.get(key) ??
+          cachedWorktreeStatus(projectId, placement))
+        : null,
+    [key, projectId, placement],
   );
 
   const [read, setRead] = useState<{
@@ -28,7 +37,7 @@ export function useCheckoutGit(
     status: WorktreeStatus;
   } | null>(null);
 
-  const key = `${placement}:${projectId}`;
+  const shownKey = useRef<string | null>(null);
 
   useEffect(() => {
     if (!projectId || !enabled) return;
@@ -38,13 +47,16 @@ export function useCheckoutGit(
       void host
         .getWorktreeStatus(projectId, placement)
         .then(status => {
-          if (live && status)
-            setRead({key: `${placement}:${projectId}`, status});
+          if (!status) return;
+          checkoutGitCache.set(key, status);
+          if (live) setRead({key, status});
         })
         .catch(() => undefined);
 
-    // Turns end in bursts; one read covers a burst.
-    const timer = setTimeout(load, 300);
+    // Switching projects reads right away; turns end in bursts so signature updates wait.
+    const switched = shownKey.current !== key;
+    shownKey.current = key;
+    const timer = setTimeout(load, switched ? 0 : 300);
     window.addEventListener('focus', load);
 
     return () => {
@@ -52,7 +64,7 @@ export function useCheckoutGit(
       clearTimeout(timer);
       window.removeEventListener('focus', load);
     };
-  }, [projectId, placement, enabled, signature]);
+  }, [key, projectId, placement, enabled, signature]);
 
   // Never another project's (or machine's) answer while this one's is on its way.
   const status = read?.key === key ? read.status : start;

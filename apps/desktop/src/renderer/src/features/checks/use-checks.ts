@@ -36,10 +36,17 @@ export interface ChecksApi {
  */
 export function useChecks(place: Place | null, active: boolean): ChecksApi {
   const key = place ? checkoutOf(place) : null;
-  const [view, setView] = useState<ChecksView | null>(() => savedChecks(key));
+  const [entry, setEntry] = useState<{
+    key: string | null;
+    view: ChecksView | null;
+  }>(() => ({key, view: savedChecks(key)}));
+
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Derive synchronously so switching checkouts never flashes the previous checkout's view for a frame.
+  const view = entry.key === key ? entry.view : savedChecks(key);
 
   const latest = useRef(0);
   const placeRef = useRef(place);
@@ -50,25 +57,25 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
     const id = ++latest.current;
 
     if (!p) {
-      setView(null);
+      setEntry({key: null, view: null});
 
       return;
     }
 
+    const pKey = checkoutOf(p);
+
     try {
       const next = await host.getChecks(p);
-      saveChecks(checkoutOf(p), next);
+      saveChecks(pKey, next);
       if (id !== latest.current) return;
-      setView(next);
+      setEntry({key: pKey, view: next});
       setLoadError(null);
     } catch (err) {
       if (id === latest.current) setLoadError(cleanError(err));
     }
   }, []);
 
-  // Another checkout's pull request isn't shown while this one's loads; this one's last view is, until then.
   useEffect(() => {
-    setView(savedChecks(key));
     setLoadError(null);
   }, [key]);
 
@@ -100,11 +107,12 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
 
     try {
       const next = await fn(p);
-      saveChecks(checkoutOf(p), next);
+      const pKey = checkoutOf(p);
+      saveChecks(pKey, next);
       // Another checkout opened meanwhile: its own view stands.
       if (placeRef.current !== p) return true;
       ++latest.current;
-      setView(next);
+      setEntry({key: pKey, view: next});
 
       return true;
     } catch (err) {

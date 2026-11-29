@@ -3,12 +3,26 @@ import type {
   StagedChange,
   UnstagedChange,
 } from '@n8n-loop/protocol/host-api/types';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
 import type {FileChange} from './file-changes';
 import type {GitActions} from './use-git-state';
+
+interface IndexSnapshot {
+  staged: StagedChange[];
+  working: UnstagedChange[];
+}
+
+/** Last loaded index per checkout so switching threads doesn't blank staged/working lists. */
+const indexCache = new Map<string, IndexSnapshot>();
+
+function fallbackKey(at: Checkout | null): string | null {
+  if (!at) return null;
+
+  return typeof at === 'string' ? at : `${at.projectId}:${at.worktreeId}`;
+}
 
 /**
  * What's staged in git's index and what isn't yet, across the checkout, loaded again when the thread's files change,
@@ -19,18 +33,22 @@ export function useIndex(
   changes: FileChange[],
   git: GitActions,
   cloud: boolean,
-): {staged: StagedChange[]; working: UnstagedChange[]} {
-  const [entry, setEntry] = useState<{
-    at: Checkout | null;
-    staged: StagedChange[];
-    working: UnstagedChange[];
-  }>({at, staged: [], working: []});
+  /** Stable checkout key (e.g. project + worktree + placement) shared across threads in the same checkout. */
+  checkoutKey?: string | null,
+): IndexSnapshot {
+  const key = at && !cloud ? (checkoutKey ?? fallbackKey(at)) : null;
 
+  const [entry, setEntry] = useState<{
+    key: string | null;
+    data: IndexSnapshot;
+  }>(() => ({key, data: (key && indexCache.get(key)) || NONE}));
+
+  const shownKey = useRef<string | null>(null);
   const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
   useEffect(() => {
-    if (!at || cloud) return;
+    if (!at || cloud || !key) return;
     let live = true;
 
     const load = () => {
@@ -40,13 +58,21 @@ export function useIndex(
         host.getStagedChanges(at, named),
         host.getUnstagedChanges(at, named),
       ]).then(
-        ([staged, working]) => live && setEntry({at, staged, working}),
-        () => live && setEntry({at, staged: [], working: []}),
+        ([staged, working]) => {
+          const data = {staged, working};
+          indexCache.set(key, data);
+          if (live) setEntry({key, data});
+        },
+        () => {
+          if (live) setEntry({key, data: NONE});
+        },
       );
     };
 
-    // Edits during a turn wait for a pause, as the git state does.
-    const timer = setTimeout(load, 200);
+    // Switching checkouts refreshes right away; edits during a turn wait for a pause.
+    const switched = shownKey.current !== key;
+    shownKey.current = key;
+    const timer = setTimeout(load, switched ? 0 : 200);
     // The user may stage in a terminal; pick that up when they come back.
     window.addEventListener('focus', load);
 
@@ -56,9 +82,11 @@ export function useIndex(
       window.removeEventListener('focus', load);
     };
     // `edits` only triggers a refresh.
-  }, [at, cloud, paths, edits, git.version, git.indexVersion]);
+  }, [at, cloud, key, paths, edits, git.version, git.indexVersion]);
 
-  return entry.at === at && !cloud ? entry : NONE;
+  if (!key) return NONE;
+
+  return entry.key === key ? entry.data : (indexCache.get(key) ?? NONE);
 }
 
-const NONE = {staged: [], working: []};
+const NONE: IndexSnapshot = {staged: [], working: []};

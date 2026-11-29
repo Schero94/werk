@@ -542,11 +542,13 @@ export function App() {
   );
 
   // Source Control and Ports only appear in workspaces that have git.
+  // While a project's git status is still loading (`checkoutGit === null`), keep git tabs mounted so switching
+  // projects doesn't unmount and remount Source Control.
   const workspaceHasGit =
     placeWorktreeId !== null ||
     placement === 'cloud' ||
     (currentProject?.worktrees.length ?? 0) > 0 ||
-    checkoutGit?.git === true;
+    (!!currentProject && checkoutGit?.git !== false);
 
   const shownPanelTabs = visiblePanelTabs(workspaceHasGit);
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);

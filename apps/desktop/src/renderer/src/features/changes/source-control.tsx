@@ -198,12 +198,25 @@ export function SourceControl({
     isNullableString,
   );
 
-  const log = useBranchLog(at, git, base, changes);
-  const {staged, working} = useIndex(at, changes, git, cloud);
+  const checkoutKey = place
+    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    : at
+      ? typeof at === 'string'
+        ? at
+        : `${at.projectId}:${at.worktreeId ?? ''}`
+      : null;
+
+  const log = useBranchLog(at, git, base, changes, checkoutKey);
+  const {staged, working} = useIndex(at, changes, git, cloud, checkoutKey);
   const dirty = useLocalDirty(place, git);
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
-  const branchPr = useBranchPr(threadId, log?.branch ?? null, git.version);
+  const branchPr = useBranchPr(
+    threadId,
+    log?.branch ?? null,
+    git.version,
+    checkoutKey,
+  );
 
   // Reuse the real Checks API for the PR glance strip and PR tab.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.
@@ -256,17 +269,28 @@ export function SourceControl({
     }
   };
 
-  const opens = useMemo(() => new Set(changes.map(c => c.path)), [changes]);
+  // Before `git.state` resolves on a first visit to a thread, `changes` still includes already-committed transcript
+  // edits; `working` already holds the checkout's real uncommitted files, so wait for git before merging them.
+  const threadChanges = useMemo(
+    () => (!cloud && git.loading ? [] : changes),
+    [cloud, git.loading, changes],
+  );
+
+  const opens = useMemo(
+    () => new Set(threadChanges.map(c => c.path)),
+    [threadChanges],
+  );
+
   // A file whose changes are all staged leaves Changes; a partly staged one stays in both. After the thread's own
   // files come the checkout's others, as an editor lists them.
   const unstaged = useMemo(() => {
     const whole = new Set(staged.filter(s => !s.partial).map(s => s.path));
 
     return [
-      ...changes.filter(c => !whole.has(c.path)),
+      ...threadChanges.filter(c => !whole.has(c.path)),
       ...working.filter(w => !opens.has(w.path)),
     ];
-  }, [changes, staged, working, opens]);
+  }, [threadChanges, staged, working, opens]);
 
   const query = filter.trim().toLowerCase();
   const shownStaged = useMemo(
@@ -2077,6 +2101,9 @@ function CompareBase({
   );
 }
 
+/** Last loaded branch log per checkout+base so switching threads doesn't collapse or flash stale branch headers. */
+const branchLogCache = new Map<string, BranchLog | null>();
+
 /**
  * The thread's branch and latest commits, loaded again after a commit, a push or a discard, when asked, and, for its
  * line count, when the thread's files change or the window regains focus.
@@ -2086,25 +2113,42 @@ function useBranchLog(
   git: GitActions,
   base: string | null,
   changes: FileChange[],
+  checkoutKey: string | null,
 ) {
-  const [log, setLog] = useState<BranchLog | null>(null);
+  const cacheKey = at && checkoutKey ? `${checkoutKey}\n${base ?? ''}` : null;
+  const [entry, setEntry] = useState<{
+    key: string | null;
+    log: BranchLog | null;
+  }>(() => ({
+    key: cacheKey,
+    log: (cacheKey && branchLogCache.get(cacheKey)) || null,
+  }));
+
   const [reloads, setReloads] = useState(0);
+  const shownKey = useRef<string | null>(null);
   // Commits made outside the panel, by the agent or in a terminal, change the unpushed count.
   const unpushed = git.state?.unpushed;
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
   useEffect(() => {
-    if (!at) return;
+    if (!at || !cacheKey) return;
     let live = true;
 
     const load = () =>
       host.getBranchLog(at, base ?? undefined).then(
-        l => live && setLog(l),
-        () => live && setLog(null),
+        l => {
+          branchLogCache.set(cacheKey, l);
+          if (live) setEntry({key: cacheKey, log: l});
+        },
+        () => {
+          if (live) setEntry({key: cacheKey, log: null});
+        },
       );
 
-    // Edits during a turn wait for a pause, as the git state does.
-    const timer = setTimeout(load, 200);
+    // Switching checkouts or base refreshes right away; edits during a turn wait for a pause.
+    const switched = shownKey.current !== cacheKey;
+    shownKey.current = cacheKey;
+    const timer = setTimeout(load, switched ? 0 : 200);
     window.addEventListener('focus', load);
 
     return () => {
@@ -2113,7 +2157,22 @@ function useBranchLog(
       window.removeEventListener('focus', load);
     };
     // `edits` only triggers a refresh.
-  }, [at, git.version, git.indexVersion, unpushed, reloads, base, edits]);
+  }, [
+    at,
+    cacheKey,
+    git.version,
+    git.indexVersion,
+    unpushed,
+    reloads,
+    base,
+    edits,
+  ]);
+
+  const log = !cacheKey
+    ? null
+    : entry.key === cacheKey
+      ? entry.log
+      : (branchLogCache.get(cacheKey) ?? null);
 
   return at && log ? {...log, reload: () => setReloads(n => n + 1)} : null;
 }
@@ -2140,27 +2199,47 @@ function useLocalDirty(place: Place | undefined, git: GitActions) {
   return dirty;
 }
 
+/** Last loaded PR per checkout+branch so switching threads doesn't hide and re-show the PR glance strip. */
+const branchPrCache = new Map<string, BranchPr | null>();
+
 /** The branch's pull request, asked for again when the branch changes or after a commit or push. */
 function useBranchPr(
   threadId: string | null,
   branch: string | null,
   version: number,
+  checkoutKey: string | null,
 ) {
-  const [pr, setPr] = useState<{branch: string; pr: BranchPr} | null>(null);
+  const cacheKey = branch && checkoutKey ? `${checkoutKey}\n${branch}` : null;
+  const [entry, setEntry] = useState<{
+    key: string | null;
+    pr: BranchPr | null;
+  }>(() => ({
+    key: cacheKey,
+    pr: (cacheKey && branchPrCache.get(cacheKey)) || null,
+  }));
 
   useEffect(() => {
-    if (!threadId || !branch) return;
+    if (!threadId || !branch || !cacheKey) return;
     let live = true;
     host.getBranchPr(threadId).then(
-      p => live && setPr(p && {branch, pr: p}),
-      () => live && setPr(null),
+      p => {
+        branchPrCache.set(cacheKey, p);
+        if (live) setEntry({key: cacheKey, pr: p});
+      },
+      () => {
+        if (live) setEntry({key: cacheKey, pr: null});
+      },
     );
 
     return () => {
       live = false;
     };
-  }, [threadId, branch, version]);
+  }, [threadId, branch, version, cacheKey]);
 
   // A pull request from the branch before a switch isn't this one's.
-  return pr && pr.branch === branch ? pr.pr : null;
+  if (!cacheKey) return null;
+
+  return entry.key === cacheKey
+    ? entry.pr
+    : (branchPrCache.get(cacheKey) ?? null);
 }
