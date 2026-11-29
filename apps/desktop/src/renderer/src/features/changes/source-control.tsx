@@ -686,6 +686,9 @@ export function SourceControl({
           ? `Sync · ↓${log.upstream.behind} ↑${log.upstream.ahead}`
           : mainAction?.label;
 
+  const aheadBehind =
+    log && (log.ahead > 0 || log.behind > 0) ? formatAheadBehind(log) : null;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Top header */}
@@ -850,23 +853,34 @@ export function SourceControl({
                       </Tooltip>
                     )}
                 </div>
-                <div className="flex items-center gap-2 font-mono tabular-nums">
-                  {log.ahead > 0 && (
-                    <span
-                      className="text-ink"
-                      title={`${log.ahead} ${log.ahead === 1 ? 'commit' : 'commits'} ahead of ${log.base}`}
+                {aheadBehind && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums"
+                          aria-label={aheadBehind.summary}
+                        />
+                      }
                     >
-                      ↑{log.ahead}
-                    </span>
-                  )}
-                  {log.behind > 0 && (
-                    <span
-                      title={`${log.behind} ${log.behind === 1 ? 'commit' : 'commits'} behind ${log.base}`}
+                      {log.ahead > 0 && (
+                        <span className="text-ink">↑{log.ahead}</span>
+                      )}
+                      {log.behind > 0 && <span>↓{log.behind}</span>}
+                    </TooltipTrigger>
+                    <TooltipContent
+                      align="end"
+                      className="max-w-60 flex-col items-start gap-0.5 py-1.5"
                     >
-                      ↓{log.behind}
-                    </span>
-                  )}
-                </div>
+                      <span>{aheadBehind.summary}</span>
+                      {aheadBehind.detail && (
+                        <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+                          {aheadBehind.detail}
+                        </span>
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
               </div>
             )}
           </>
@@ -1333,6 +1347,51 @@ export function SourceControl({
       </div>
     </div>
   );
+}
+
+/** Headline and remote-sync detail for the ahead/behind counter tooltip. */
+function formatAheadBehind(log: BranchLog): {
+  summary: string;
+  detail: string | null;
+} {
+  let summary: string;
+
+  if (log.ahead > 0 && log.behind > 0) {
+    summary = `${log.ahead} ahead, ${log.behind} behind${log.base ? ` ${log.base}` : ''}`;
+  } else if (log.ahead > 0) {
+    const noun = log.ahead === 1 ? 'commit' : 'commits';
+    summary = `${log.ahead} ${noun} ahead${log.base ? ` of ${log.base}` : ''}`;
+  } else {
+    const noun = log.behind === 1 ? 'commit' : 'commits';
+    summary = `${log.behind} ${noun} behind${log.base ? ` ${log.base}` : ''}`;
+  }
+
+  let detail: string | null = null;
+
+  if (log.upstream === null) {
+    detail = 'Not published to a remote yet';
+  } else if (log.upstream.ahead === 0 && log.upstream.behind === 0) {
+    detail = 'Up to date with remote';
+  } else if (
+    log.upstream.ahead === log.ahead &&
+    log.upstream.behind === log.behind
+  ) {
+    if (log.upstream.ahead > 0 && log.upstream.behind > 0) {
+      detail = 'Diverged from remote — sync to reconcile';
+    } else if (log.upstream.ahead > 0) {
+      detail = 'Not yet pushed to remote';
+    } else {
+      detail = 'Remote has newer commits to pull';
+    }
+  } else {
+    const parts: string[] = [];
+
+    if (log.upstream.ahead > 0) parts.push(`${log.upstream.ahead} to push`);
+    if (log.upstream.behind > 0) parts.push(`${log.upstream.behind} to pull`);
+    detail = `Remote: ${parts.join(', ')}`;
+  }
+
+  return {summary, detail};
 }
 
 /** Plain-text "+N −M" label for tooltips and screen readers. */
