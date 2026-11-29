@@ -333,11 +333,16 @@ test('a turn stopped while a steered message waits leaves the message untaken', 
 function emptyStep(
   raw = 'MALFORMED_FUNCTION_CALL',
   stepUsage: typeof usage = usage,
+  opts: {reasoning?: boolean} = {reasoning: true},
 ) {
   const chunks: LanguageModelV4StreamPart[] = [
-    {type: 'reasoning-start', id: 'r'},
-    {type: 'reasoning-delta', id: 'r', delta: 'Let me write the skill'},
-    {type: 'reasoning-end', id: 'r'},
+    ...(opts.reasoning
+      ? ([
+          {type: 'reasoning-start', id: 'r'},
+          {type: 'reasoning-delta', id: 'r', delta: 'Let me write the skill'},
+          {type: 'reasoning-end', id: 'r'},
+        ] as LanguageModelV4StreamPart[])
+      : []),
     {
       type: 'finish',
       usage: stepUsage,
@@ -443,9 +448,13 @@ test('MALFORMED_FUNCTION_CALL fails after exhausting 2 retries (3 total calls)',
   );
 });
 
-test('non-malformed empty replies still fail after 1 retry (2 total calls)', async () => {
+test('silent non-malformed empty replies still fail after 1 retry (2 total calls)', async () => {
   const {model, events, session} = setup(
-    [emptyStep('STOP'), emptyStep('STOP'), textStep('never asked for')],
+    [
+      emptyStep('STOP', usage, {reasoning: false}),
+      emptyStep('STOP', usage, {reasoning: false}),
+      textStep('never asked for'),
+    ],
     'approve',
   );
 
@@ -458,6 +467,31 @@ test('non-malformed empty replies still fail after 1 retry (2 total calls)', asy
   assert.match(
     finished.error ?? '',
     /twice without writing anything or calling a tool \(finish reason: STOP\)/,
+  );
+});
+
+test('thinking-only empty replies get a targeted steering hint and retry up to twice', async () => {
+  const {model, events, session} = setup(
+    [
+      emptyStep('STOP'),
+      emptyStep('STOP'),
+      textStep('Recovered after thinking.'),
+    ],
+    'approve',
+  );
+
+  await session.handle({type: 'session.message', text: 'write the skill'});
+
+  assert.equal(model.doStreamCalls.length, 3);
+  const finished = events.at(-1);
+  assert.equal(
+    finished?.type === 'turn.finished' && finished.status,
+    'completed',
+  );
+
+  assert.match(
+    lastPromptText(model.doStreamCalls[1]!),
+    /only contained internal thinking/i,
   );
 });
 

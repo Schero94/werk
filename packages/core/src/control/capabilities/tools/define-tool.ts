@@ -140,7 +140,7 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
     spec: {
       description: def.description,
       inputSchema: def.schema as FlexibleSchema<unknown>,
-      jsonSchema: toJSONSchema(def.schema),
+      jsonSchema: toJSONSchema(def.schema, {io: 'input'}),
       parse(input) {
         const parsed = def.schema.safeParse(input);
 

@@ -222,8 +222,27 @@ export const PAGE_CHECK_SCRIPT = `(async () => {
   if (page.blocked.length) issues.push("Requests blocked because the page has no network: " + list(page.blocked) + ". Answer them from fixtures in the page, or bundle the files.");
 
   let rules = 0;
-  for (const sheet of document.styleSheets) { try { rules += sheet.cssRules.length; } catch { rules++; } }
+  const themeTargets = new Set();
+  const collectThemeTargets = (list) => {
+    for (const rule of list) {
+      if (rule.selectorText) {
+        const m = rule.selectorText.match(/data-theme\\s*=\\s*["']?([^"'\\]]+)["']?/);
+        if (m) themeTargets.add(m[1]);
+      }
+      if (rule.cssRules) collectThemeTargets(rule.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      rules += sheet.cssRules.length;
+      collectThemeTargets(sheet.cssRules);
+    } catch { rules++; }
+  }
   if (!rules && !document.querySelector("[style]") && (text || drawn)) issues.push("No styles applied: the page has no CSS, so it won't look like the app. Include the project's styles in the build.");
+  if (themeTargets.size && !document.documentElement.hasAttribute("data-theme") && !document.querySelector("[data-theme]")) {
+    const names = [...themeTargets].slice(0, 3).join(", ");
+    issues.push("Theme styles are bundled (for data-theme: " + names + ") but no element sets data-theme, so theme CSS variables stay unset. Set data-theme on <html> or call the app's theme initializer.");
+  }
 
   if (document.documentElement.scrollWidth > innerWidth + 2) issues.push("The page is wider than the window (" + document.documentElement.scrollWidth + "px for " + innerWidth + "px); it scrolls sideways.");
 

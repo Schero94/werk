@@ -18,6 +18,7 @@ export * from './memory.ts';
 export * from './permissions.ts';
 export * from './question.ts';
 export type * from './sandbox.ts';
+export * from './schema.ts';
 export * from './settings.ts';
 export * from './skills.ts';
 

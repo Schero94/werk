@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ToolSet} from 'ai';
+import type {ModelMessage, ToolSet} from 'ai';
 
 import {modelHarnessFor} from '../../src/index.ts';
 import {
@@ -114,4 +114,190 @@ test('layers run in order and can rename tools', () => {
     ]).layers[0],
     'rename',
   );
+});
+
+test('openrouter-gemini wraps plain-text tool results as JSON without mutating history', () => {
+  const harness = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    modelId: 'google/gemini-4-neon',
+  });
+
+  assert.deepEqual(harness.layers, [
+    'base',
+    'openai-compatible',
+    'openrouter',
+    'gemini',
+    'openrouter-gemini',
+  ]);
+
+  const otherOpenRouter = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    modelId: 'openai/gpt-5.4',
+  });
+
+  assert.deepEqual(otherOpenRouter.layers, [
+    'base',
+    'openai-compatible',
+    'openrouter',
+  ]);
+
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'load preview skill'},
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'load_skill',
+          output: {type: 'text', value: 'html { height: 100% }\nrest of skill'},
+        },
+        {
+          type: 'tool-result',
+          toolCallId: 'c2',
+          toolName: 'read_file',
+          output: {type: 'error-text', value: 'ENOENT { code: 404 }'},
+        },
+        {
+          type: 'tool-result',
+          toolCallId: 'c3',
+          toolName: 'json_tool',
+          output: {type: 'json', value: {already: true}},
+        },
+      ],
+    },
+  ];
+
+  const out = harness.messages(messages, call);
+  const toolMsg = out[1];
+  assert.equal(toolMsg?.role, 'tool');
+  assert.deepEqual(toolMsg.content, [
+    {
+      type: 'tool-result',
+      toolCallId: 'c1',
+      toolName: 'load_skill',
+      output: {
+        type: 'json',
+        value: {result: 'html { height: 100% }\nrest of skill'},
+      },
+    },
+    {
+      type: 'tool-result',
+      toolCallId: 'c2',
+      toolName: 'read_file',
+      output: {
+        type: 'error-json',
+        value: {error: 'ENOENT { code: 404 }'},
+      },
+    },
+    {
+      type: 'tool-result',
+      toolCallId: 'c3',
+      toolName: 'json_tool',
+      output: {type: 'json', value: {already: true}},
+    },
+  ]);
+
+  // Original history is untouched.
+  const origTool = messages[1];
+  assert.equal(origTool?.role, 'tool');
+  assert.equal(origTool.content[0]?.type, 'tool-result');
+  assert.equal(origTool.content[0].output.type, 'text');
+});
+
+test('openrouter-gemini wraps tool results that had media moved out by openai-compatible', () => {
+  const harness = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    modelId: 'google/gemini-2.5-pro',
+  });
+
+  const messages: ModelMessage[] = [
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'screenshot',
+          output: {
+            type: 'content',
+            value: [
+              {type: 'text', text: 'style { color: red }'},
+              {
+                type: 'file',
+                mediaType: 'image/png',
+                data: {type: 'data', data: new Uint8Array([1, 2, 3])},
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+
+  const out = harness.messages(messages, call);
+  assert.equal(out.length, 2);
+  assert.equal(out[0]?.role, 'tool');
+  assert.equal(out[1]?.role, 'user');
+  const part = out[0].content[0];
+  assert.equal(part?.type, 'tool-result');
+  assert.equal(part.output.type, 'json');
+  assert.deepEqual(part.output.value, {
+    result: 'style { color: red }\n\n[Image attached in the next message.]',
+  });
+});
+
+test('openrouter layer sets sticky user routing and caps inline image payloads', () => {
+  const harness = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    modelId: 'google/gemini-4-neon',
+  });
+
+  assert.deepEqual(harness.request({}, call), {
+    openai: {promptCacheKey: 'k'},
+    openaiCompatible: {user: 'k'},
+  });
+
+  // Does not override an explicit user already set.
+  assert.deepEqual(
+    harness.request({openaiCompatible: {user: 'custom'}}, call),
+    {
+      openai: {promptCacheKey: 'k'},
+      openaiCompatible: {user: 'custom'},
+    },
+  );
+
+  // Caps image limits below OpenRouter's 30 MB base64 refusal threshold.
+  assert.deepEqual(
+    harness.imageLimits({images: 50, bytes: 100 * 1024 * 1024}),
+    {images: 20, bytes: 20 * 1024 * 1024},
+  );
+});
+
+test('gemini layer appends anti-micro-read guidance across direct and OpenRouter Gemini models', () => {
+  const direct = modelHarnessFor({
+    adapter: 'google',
+    providerId: 'google',
+    modelId: 'gemini-2.5-pro',
+  });
+
+  const viaOpenRouter = modelHarnessFor({
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    modelId: 'google/gemini-4-neon',
+  });
+
+  const claude = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude-opus-5-5',
+  });
+
+  assert.match(direct.system('BASE', call), /read_file.*300–500 lines/);
+  assert.match(viaOpenRouter.system('BASE', call), /read_file.*300–500 lines/);
+  assert.equal(claude.system('BASE', call), 'BASE');
 });

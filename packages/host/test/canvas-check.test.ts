@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {looksLikeAppUi} from '../src/canvas/canvas-check';
+import {looksLikeAppUi, PAGE_CHECK_SCRIPT} from '../src/canvas/canvas-check';
 
 test('an app mockup reads as UI', () => {
   const html = `<h1>Settings</h1><aside class="sidebar"><nav>
@@ -25,4 +25,70 @@ test('a plain explanation is not UI', () => {
     looksLikeAppUi('<h1>Why</h1><p class="lead">Because.</p><p>More.</p>'),
     false,
   );
+});
+
+test('PAGE_CHECK_SCRIPT flags bundled data-theme CSS when no element sets data-theme', async () => {
+  const runCheck = async (hasThemeAttr: boolean) => {
+    const fn = new Function(
+      'document',
+      'window',
+      'performance',
+      'MutationObserver',
+      'innerWidth',
+      'getComputedStyle',
+      'HTMLElement',
+      `return ${PAGE_CHECK_SCRIPT};`,
+    );
+
+    const fakeEl = {
+      tagName: 'DIV',
+      childElementCount: 0,
+      textContent: 'Hello',
+      getBoundingClientRect: () => ({width: 100, height: 20}),
+    };
+
+    class FakeMutationObserver {
+      observe() {}
+      disconnect() {}
+    }
+
+    const doc = {
+      readyState: 'complete',
+      body: {innerText: 'Hello'},
+      documentElement: {
+        scrollWidth: 800,
+        hasAttribute: (name: string) => name === 'data-theme' && hasThemeAttr,
+      },
+      styleSheets: [
+        {
+          cssRules: [
+            {selectorText: ':root[data-theme="n8n"]'},
+            {selectorText: '.bg-canvas'},
+          ],
+        },
+      ],
+      querySelectorAll: () => [fakeEl],
+      querySelector: (sel: string) =>
+        sel === '[data-theme]' && hasThemeAttr ? fakeEl : null,
+    };
+
+    return fn(
+      doc,
+      {__pageReport: {errors: [], failed: [], blocked: []}},
+      {getEntriesByType: () => []},
+      FakeMutationObserver,
+      1280,
+      () => ({visibility: 'visible'}),
+      Object,
+    );
+  };
+
+  const broken = await runCheck(false);
+  assert.equal(
+    broken.issues.some((i: string) => i.includes('data-theme: n8n')),
+    true,
+  );
+
+  const fixed = await runCheck(true);
+  assert.deepEqual(fixed.issues, []);
 });

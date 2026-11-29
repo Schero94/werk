@@ -2,6 +2,8 @@ import {defineCatalog} from '@json-render/core';
 import {schema} from '@json-render/react/schema';
 import {z} from 'zod';
 
+import {displayText} from '../schema.ts';
+
 /**
  * The tool that shows a view in the transcript: a small card the agent describes as JSON (a json-render spec) from
  * the components below, which the app draws with its own React components in the subagent card's look. Quick to
@@ -593,35 +595,25 @@ export function checkView(input: unknown): ViewCheck {
 
 /** What show_view takes. */
 export const ShowViewInput = z.object({
-  title: z
-    .string()
-    .min(1)
-    .max(100)
-    .describe(
-      'What the card shows, in a few words, e.g. "Berlin → Chennai". Drawn as the header, so don\'t repeat it inside.',
-    ),
+  title: displayText(100, {min: 1}).describe(
+    'What the card shows, in a few words, e.g. "Berlin → Chennai". Drawn as the header, so don\'t repeat it inside.',
+  ),
   icon: icon.optional().describe('The header\'s icon, e.g. "plane".'),
-  meta: z
-    .string()
-    .max(80)
+  meta: displayText(80)
     .optional()
     .describe('Grey words after the title, e.g. "1 adult, economy".'),
-  right: z
-    .string()
-    .max(40)
+  right: displayText(40)
     .optional()
     .describe(
       'Quiet words on the header\'s right, e.g. "3 of 41 flights" or "Updated 12:40".',
     ),
   status: z
-    .object({label: z.string().max(30), tone: tone.optional()})
+    .object({label: displayText(30), tone: tone.optional()})
     .optional()
     .describe(
       'A chip on the header\'s right instead, e.g. {label: "Arrives today", tone: "good"}.',
     ),
-  source: z
-    .string()
-    .max(80)
+  source: displayText(80)
     .optional()
     .describe('Small at the bottom left, e.g. "Google Flights · 2 min ago".'),
   spec: z

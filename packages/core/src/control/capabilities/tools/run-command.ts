@@ -1,3 +1,4 @@
+import {displayText} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {clock, type Job} from '../../../execution/jobs.ts';
@@ -60,9 +61,7 @@ export const runCommand = toolFromDef({
     'command still running at timeout_ms becomes a background job instead of being killed.',
   schema: z.object({
     command: z.string().min(1),
-    description: z
-      .string()
-      .max(80)
+    description: displayText(80)
       .optional()
       .describe(
         'A few plain words, shown to the user while it runs, on what the command does, e.g. "Preview server on port 8000" ' +
@@ -96,9 +95,7 @@ export const runCommand = toolFromDef({
         "Run without the sandbox, with the user's full permissions. Only after the sandbox blocked the command, " +
           'e.g. it failed writing outside the workspace; the user may be asked first.',
       ),
-    justification: z
-      .string()
-      .max(300)
+    justification: displayText(300)
       .optional()
       .describe(
         'With outside_sandbox: one short sentence, shown to the user, on why the command needs it.',

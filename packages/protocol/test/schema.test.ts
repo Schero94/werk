@@ -6,8 +6,10 @@ import {
   APP_TOOLS,
   AppProposal,
   ClientMsg,
+  clipDisplayText,
   CoreEvent,
   describeProposal,
+  displayText,
   McpCatalog,
   McpCatalogEntry,
   mcpCatalogInfo,
@@ -317,4 +319,17 @@ test('tool call subjects prefer the argument that identifies the call', () => {
   assert.equal(toolCallSubject({path: 12}), undefined);
   assert.equal(toolCallSubject(null), undefined);
   assert.equal(toolCallSubject('pnpm test'), undefined);
+});
+
+test('displayText trims overly long labels with an ellipsis instead of rejecting them', () => {
+  const label = displayText(10, {min: 1});
+  assert.equal(label.parse('short'), 'short');
+  assert.equal(label.parse('exactly 10'), 'exactly 10');
+  assert.equal(label.parse('longer than ten chars'), 'longer th…');
+  assert.equal(label.safeParse('').success, false);
+
+  // Never splits a surrogate pair (emoji = 2 UTF-16 code units).
+  const withEmoji = `abcd🚀efgh`;
+  const clipped = clipDisplayText(withEmoji, 6);
+  assert.equal(clipped, 'abcd…');
 });

@@ -24,7 +24,9 @@ export const PART = {
 /** The kinds of output a tool result carries. */
 export const OUTPUT = {
   text: 'text',
+  json: 'json',
   errorText: 'error-text',
+  errorJson: 'error-json',
   executionDenied: 'execution-denied',
   /** Text and images, e.g. a screenshot; see `toolImageOutput`. */
   content: 'content',

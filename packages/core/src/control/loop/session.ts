@@ -74,6 +74,11 @@ import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
+  decideEmptyRetry,
+  emptyReplyMessage,
+  sleepAbortable,
+} from './empty-reply.ts';
+import {
   contextOverflow,
   errorSource,
   refusalLimits,
@@ -107,12 +112,6 @@ const learnedLimits = new Map<string, Partial<ImageLimits>>();
 
 /** Times one step is made again after the provider refused its images, each time with fewer. */
 const MAX_IMAGE_RETRIES = 2;
-
-/** Times one step is made again after a generic empty reply before failing the turn. */
-const MAX_EMPTY_RETRIES = 1;
-
-/** Times one step is made again after `MALFORMED_FUNCTION_CALL`, each time with corrective steering. */
-const MAX_MALFORMED_CALL_RETRIES = 2;
 
 /**
  * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
@@ -719,6 +718,7 @@ export class Session {
         let calls: PendingCall[] = [];
         let answered = false;
         let empty = false;
+        let hadReasoning = false;
         let finishReason: string | undefined;
 
         try {
@@ -727,14 +727,15 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
-              ({calls, answered, empty, finishReason} = await this.modelStep(
-                abort.signal,
-                usage,
-                step,
-                false,
-                0,
-                retryHint,
-              ));
+              ({calls, answered, empty, hadReasoning, finishReason} =
+                await this.modelStep(
+                  abort.signal,
+                  usage,
+                  step,
+                  false,
+                  0,
+                  retryHint,
+                ));
             },
           );
         } finally {
@@ -743,10 +744,10 @@ export class Session {
 
         this.checkpoint();
 
-        // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL` when a tool call
-        // fails server-side JSON validation): ending the turn there would leave the user with nothing. A message the
-        // user sent meanwhile is something to answer; otherwise retry with an ephemeral steering hint so the next call
-        // isn't byte-identical, then fail with the reason if retries are exhausted.
+        // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL`, a transient
+        // provider error, or a thinking-only stop): ending the turn there would leave the user with nothing. A message
+        // the user sent meanwhile is something to answer; otherwise follow the empty-reply retry policy (backoff for
+        // transient errors, ephemeral steering hints for malformed calls or thinking-only stops).
         if (empty) {
           if (await this.takeSteers()) {
             emptyRetries = 0;
@@ -754,14 +755,18 @@ export class Session {
             continue;
           }
 
-          const maxRetries =
-            finishReason === 'MALFORMED_FUNCTION_CALL'
-              ? MAX_MALFORMED_CALL_RETRIES
-              : MAX_EMPTY_RETRIES;
+          const decision = decideEmptyRetry(finishReason, emptyRetries, {
+            hadReasoning,
+          });
 
-          if (emptyRetries < maxRetries) {
+          if (decision.retry) {
             emptyRetries++;
-            retryHint = emptyRetryHint(finishReason, emptyRetries);
+            retryHint = decision.hint;
+
+            if (decision.delayMs > 0) {
+              await sleepAbortable(decision.delayMs, abort.signal);
+            }
+
             continue;
           }
 
@@ -1181,6 +1186,8 @@ export class Session {
     answered: boolean;
     /** Neither text nor calls came back; nothing of it was added to the history. */
     empty: boolean;
+    /** Whether the model emitted reasoning tokens before ending empty. */
+    hadReasoning: boolean;
     /** Why the model stopped, as its provider said it. */
     finishReason?: string;
   }> {
@@ -1192,6 +1199,7 @@ export class Session {
     let streamError: unknown;
     // What the model has written so far, kept if the user stops it mid-reply.
     let written = '';
+    let hadReasoning = false;
     // When the reply last moved, so a failed call can say whether the model ever answered.
     let lastPartAt: number | undefined;
     let finishReason: string | undefined;
@@ -1206,6 +1214,9 @@ export class Session {
         if (!SILENT_PARTS.has(part.type)) lastPartAt = Date.now();
 
         switch (part.type) {
+          case 'reasoning-delta':
+            if (part.text) hadReasoning = true;
+            break;
           case 'text-delta':
             written += part.text;
             this.writing = true;
@@ -1238,6 +1249,13 @@ export class Session {
 
           case 'finish': {
             finishReason = part.rawFinishReason ?? part.finishReason;
+
+            if (
+              (part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0) > 0
+            ) {
+              hadReasoning = true;
+            }
+
             const input = part.totalUsage.inputTokens ?? 0;
             const output = part.totalUsage.outputTokens ?? 0;
             usage.inputTokens += input;
@@ -1355,7 +1373,7 @@ export class Session {
       if (measuredInput > 0)
         this.budget.measure(measuredInput, this.messages.length);
 
-      return {calls, answered: false, empty: true, finishReason};
+      return {calls, answered: false, empty: true, hadReasoning, finishReason};
     }
 
     this.messages.push(...responseMessages);
@@ -1377,6 +1395,7 @@ export class Session {
       calls: calls.filter(c => !answered.has(c.toolCallId)),
       answered: answered.size > 0,
       empty: false,
+      hadReasoning,
       finishReason,
     };
   }
@@ -1401,37 +1420,4 @@ function repliedNote(reply: string | undefined): string {
   return reply
     ? `\n\n<system_reminder>You were busy when this came in, so it was answered at once on your behalf: "${reply}". The user has read that; don't repeat it. Do what it says you'd do, and fold anything still open into your answer.</system_reminder>`
     : '';
-}
-
-/**
- * Ephemeral steering note sent on the next call after an empty reply, so the model does not deterministically repeat
- * the same failure (especially Gemini `MALFORMED_FUNCTION_CALL` on large tool-call payloads).
- */
-function emptyRetryHint(
-  finishReason: string | undefined,
-  attempt: number,
-): string {
-  if (finishReason === 'MALFORMED_FUNCTION_CALL') {
-    if (attempt >= 2) {
-      return '<system_reminder>Your tool call was rejected again as malformed (finish reason: MALFORMED_FUNCTION_CALL), so nothing was sent or executed. Do not repeat the same large tool call. Break the work into a much smaller, simpler tool call with minimal JSON arguments, or explain briefly in plain text what you need to do next.</system_reminder>';
-    }
-
-    return '<system_reminder>Your previous tool call was rejected by the model provider as malformed (finish reason: MALFORMED_FUNCTION_CALL), so nothing was sent or executed. Retry the step with valid JSON arguments. If the call had a large string argument (such as a long prompt, file edit, or patch), keep it shorter, split it into smaller calls, or double-check escaping of quotes and newlines.</system_reminder>';
-  }
-
-  return `<system_reminder>Your previous reply ended with no text and no tool calls${
-    finishReason ? ` (finish reason: ${finishReason})` : ''
-  }. Continue and respond with either a tool call or a message to the user.</system_reminder>`;
-}
-
-/** Why a turn failed when the model kept ending its reply with nothing in it. */
-function emptyReplyMessage(
-  finishReason: string | undefined,
-  attempts = 2,
-): string {
-  const count = attempts === 2 ? 'twice' : `${attempts} times`;
-
-  return `The model ended its reply ${count} without writing anything or calling a tool${
-    finishReason ? ` (finish reason: ${finishReason})` : ''
-  }.`;
 }

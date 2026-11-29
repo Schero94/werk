@@ -2,11 +2,23 @@ import type {JSONObject} from '@ai-sdk/provider';
 
 import type {ModelConfig} from '../model-config.ts';
 import type {ModelHarnessLayer} from './harness.ts';
+import {wrapToolTextAsJson} from './tool-json.ts';
 import {moveToolMedia} from './tool-media.ts';
 
 /** Anthropic refuses a request with more images than this, or over 32 MB (images in base64, about 24 MB of them). */
 const ANTHROPIC_MAX_IMAGES = 100;
 const ANTHROPIC_MAX_IMAGE_BYTES = 22 * 1024 * 1024;
+
+/** OpenRouter refuses requests whose inline image payload exceeds 30 MB (base64 adds ~33%, so cap raw bytes under 20 MB). */
+const OPENROUTER_MAX_IMAGES = 20;
+const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Gemini tends to inspect files in tiny 30–80 line slices across many sequential turns. Appended to the static system
+ * prompt (so it stays cached) to encourage reading whole files or larger chunks in one step.
+ */
+const GEMINI_READ_GUIDANCE =
+  '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices.';
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
@@ -95,6 +107,41 @@ export const openaiCompatible: ModelHarnessLayer = {
           openaiCompatible: {...prev.openaiCompatible, reasoningEffort: effort},
         }
       : prev,
+};
+
+export const openrouter: ModelHarnessLayer = {
+  name: 'openrouter',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+  },
+  // OpenRouter's `user` field is a sticky-routing hint that keeps consecutive steps on the same upstream provider
+  // instance so its prompt cache stays warm across the turn.
+  request: (options, {cacheKey}) => ({
+    ...options,
+    openaiCompatible: {user: cacheKey, ...options.openaiCompatible},
+  }),
+  imageLimits: ({images, bytes}) => ({
+    images: Math.min(images, OPENROUTER_MAX_IMAGES),
+    bytes: Math.min(bytes, OPENROUTER_MAX_IMAGE_BYTES),
+  }),
+};
+
+export const gemini: ModelHarnessLayer = {
+  name: 'gemini',
+  match: {model: /gemini/i},
+  system: prompt => `${prompt}${GEMINI_READ_GUIDANCE}`,
+};
+
+export const openrouterGemini: ModelHarnessLayer = {
+  name: 'openrouter-gemini',
+  match: {
+    adapter: 'openai-compatible',
+    providerId: 'openrouter',
+    model: /gemini/i,
+  },
+  // OpenRouter's Gemini translator extracts `{key: value}` snippets from plain-text tool results and drops the rest.
+  messages: messages => wrapToolTextAsJson(messages),
 };
 
 function thinking({reasoning, effort, maxOutput}: ModelConfig): JSONObject {

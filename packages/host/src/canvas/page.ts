@@ -9,6 +9,7 @@ import {
   type ToolResult,
   toolFromDef,
 } from '@n8n-loop/core';
+import {displayText} from '@n8n-loop/protocol';
 import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
 import {
   DESKTOP_WIDTH,
@@ -55,10 +56,8 @@ const MAX_HTML = 200_000;
 const MAX_PAGE_TEXT = 1500;
 
 const schema = z.object({
-  title: z.string().min(1).max(100).describe('Shown above the page.'),
-  group: z
-    .string()
-    .max(100)
+  title: displayText(100, {min: 1}).describe('Shown above the page.'),
+  group: displayText(100)
     .optional()
     .describe(
       "Names one exploration, e.g. 'auth-flow'. Pass the same group to show a revised version; the chat keeps the newest and the user can flip back. Default: the title.",
@@ -116,11 +115,9 @@ const schema = z.object({
         file: z
           .string()
           .describe('An HTML file in dir, e.g. index.html or option-b.html.'),
-        label: z
-          .string()
-          .min(1)
-          .max(60)
-          .describe('What the user chooses it by, e.g. "Now" or "B: labels".'),
+        label: displayText(60, {min: 1}).describe(
+          'What the user chooses it by, e.g. "Now" or "B: labels".',
+        ),
         width: z
           .number()
           .int()

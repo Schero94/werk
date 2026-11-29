@@ -8,10 +8,13 @@ import {
 import {
   anthropic,
   base,
+  gemini,
   google,
   googleVertex,
   openai,
   openaiCompatible,
+  openrouter,
+  openrouterGemini,
 } from './layers.ts';
 
 /**
@@ -26,6 +29,9 @@ const MODEL_HARNESS_LAYERS: readonly ModelHarnessLayer[] = [
   google,
   googleVertex,
   openaiCompatible,
+  openrouter,
+  gemini,
+  openrouterGemini,
 ];
 
 /** The harness for a model: every layer that matches it, folded together. */

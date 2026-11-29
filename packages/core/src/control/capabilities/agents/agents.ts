@@ -4,6 +4,7 @@ import {
   type AgentEventInput,
   type ApprovalPolicy,
   type CoreEvent,
+  displayText,
   SPAWN_AGENT,
   type TurnStatus,
   toolCallSubject,
@@ -363,11 +364,9 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
     concurrent: true,
     schema: z.object({
       agent: z.enum(names).default('explore').describe('The kind of subagent'),
-      description: z
-        .string()
-        .min(1)
-        .max(100)
-        .describe("What it's doing in 3-8 words, shown to the user"),
+      description: displayText(100, {min: 1}).describe(
+        "What it's doing in 3-8 words, shown to the user",
+      ),
       task: z
         .string()
         .min(1)
