@@ -174,6 +174,7 @@ export class SettingsStore {
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
   private readonly cloudManaged: boolean;
+  private readonly cloudOnly: boolean;
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
@@ -194,6 +195,7 @@ export class SettingsStore {
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
     this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
+    this.cloudOnly = Boolean(env.cloudOnly);
     this.data = {...DEFAULTS, credentials: [], models: []};
   }
 
@@ -491,9 +493,11 @@ export class SettingsStore {
     return this.decrypt(this.auth.daytona?.gitToken) || undefined;
   }
 
-  /** Account-wide default for where new threads run (`cloud` or `local`). */
+  /** Account-wide default for where new threads run (`cloud` on cloud-only hosts, `local` by default on desktop). */
   get defaultPlacement(): 'local' | 'cloud' {
-    return this.data.daytona?.defaultPlacement ?? 'cloud';
+    if (this.cloudOnly) return 'cloud';
+
+    return this.data.daytona?.defaultPlacement ?? 'local';
   }
 
   /** Account-wide default cloud sandbox machine size (`medium` when unset). */

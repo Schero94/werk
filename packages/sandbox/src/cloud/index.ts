@@ -31,3 +31,10 @@ export {
   type CloudProviderDescriptor,
   CloudProviderRegistry,
 } from './registry.ts';
+export {
+  CLOUD_PROVIDER_RPC_PATH,
+  dispatchCloudProviderRpc,
+  remoteCloudProvider,
+  type RemoteCloudProviderOptions,
+  serializeCloudProviderError,
+} from './remote-provider.ts';

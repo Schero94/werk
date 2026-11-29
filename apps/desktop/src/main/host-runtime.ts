@@ -1,15 +1,20 @@
 import {join} from 'node:path';
 
 import {
+  BindingBackend,
   createHost,
+  createRemoteStorage,
   databaseInUse,
   type Handlers,
   type Host,
   type HostEvents,
+  hostId,
   openStorage,
   type Place,
+  type Storage,
 } from '@n8n-loop/host';
 import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
+import {remoteCloudProvider} from '@n8n-loop/sandbox';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';
@@ -48,10 +53,16 @@ const mainCallSet = new Set<string>(MAIN_CALLS);
  * controller, so `main/index.ts` never branches on `if (server)` / `if (remoteAccount)` across startup, sign-in,
  * sign-out, focus, quit, or dev-data restarts.
  */
+export interface RemoteStorageConfig {
+  serverUrl: string;
+  token: string;
+}
+
 export class HostRuntime {
   private host: Host | undefined;
   private remote: RemoteAccountBridge | undefined;
   private remoteHandlersCache: Partial<Handlers> | undefined;
+  private remoteStorage: RemoteStorageConfig | undefined;
 
   constructor(private readonly deps: HostRuntimeDeps) {}
 
@@ -60,7 +71,7 @@ export class HostRuntime {
   }
 
   get isRemote(): boolean {
-    return this.remote !== undefined;
+    return this.remote !== undefined || this.remoteStorage !== undefined;
   }
 
   activeThreadId(): string | undefined {
@@ -68,6 +79,8 @@ export class HostRuntime {
   }
 
   previewAuth(): {serverUrl: string; token: string} | null {
+    if (this.remoteStorage) return this.remoteStorage;
+
     return this.remote
       ? {serverUrl: this.remote.serverUrl, token: this.remote.token}
       : null;
@@ -176,8 +189,17 @@ export class HostRuntime {
     return table as unknown as Partial<Handlers>;
   }
 
-  /** Starts the local host (utility server or in-process) and wires `tabs` for in-process mode. */
-  async bootLocal(getTabs: () => Tabs | undefined): Promise<void> {
+  /**
+   * Starts the local host (utility server or in-process) and wires `tabs` for in-process mode.
+   * When `remoteStorage` is passed, the local host keeps full local execution (Mac folders, git worktrees, local
+   * sandboxes) while reading/writing directly to Cloud SQL and proxying opt-in cloud sandboxes through the server.
+   */
+  async bootLocal(
+    getTabs: () => Tabs | undefined,
+    remoteStorage?: RemoteStorageConfig,
+  ): Promise<void> {
+    this.remoteStorage = remoteStorage;
+
     if (this.deps.server) {
       this.deps.onRuntimeChanged();
 
@@ -187,17 +209,35 @@ export class HostRuntime {
         ...(this.deps.isPackaged && {
           shellPathCache: join(this.deps.getUserDataDir(), 'shell-path.txt'),
         }),
+        ...(remoteStorage && {remoteStorage}),
         focused: this.deps.isWindowFocused(),
       });
     }
 
-    await this.filesBack();
+    let storage: Storage | undefined;
+
+    if (remoteStorage) {
+      const raw = createRemoteStorage(remoteStorage);
+      storage = {
+        ...raw,
+        workspace: new BindingBackend(
+          raw.workspace,
+          hostId(this.deps.getUserDataDir()),
+        ),
+      };
+    } else {
+      await this.filesBack();
+    }
 
     const built = await createHost({
+      ...(storage && {storage}),
       env: {
         ...this.deps.buildInProcessEnv(threadId =>
           this.host?.context.notificationClicked(threadId),
         ),
+        ...(remoteStorage && {
+          cloudProvider: remoteCloudProvider(remoteStorage),
+        }),
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },
       events: this.deps.events,
@@ -214,6 +254,25 @@ export class HostRuntime {
     }, 1_000);
   }
 
+  /**
+   * Switches the desktop to local-host + Cloud SQL storage mode for a signed-in account, stopping any previous local
+   * host or remote bridge first.
+   */
+  async connectCloudStorage(
+    session: StoredAccountSession,
+    getTabs: () => Tabs | undefined,
+    timeoutMs: number,
+  ): Promise<void> {
+    this.remote?.stop();
+    this.remote = undefined;
+    this.remoteHandlersCache = undefined;
+    await this.stopLocal(timeoutMs);
+    await this.bootLocal(getTabs, {
+      serverUrl: session.serverUrl,
+      token: session.token,
+    });
+  }
+
   /** Stops the local host without touching remote state (used before local storage export on sign-in). */
   async stopLocal(timeoutMs: number): Promise<void> {
     if (this.deps.server) {
@@ -224,11 +283,16 @@ export class HostRuntime {
     }
   }
 
-  /** Disconnects from the remote account and boots back into local mode. */
-  async switchToLocal(getTabs: () => Tabs | undefined): Promise<void> {
+  /** Disconnects from the remote account and boots back into local-only storage mode. */
+  async switchToLocal(
+    getTabs: () => Tabs | undefined,
+    timeoutMs = 5000,
+  ): Promise<void> {
     this.remote?.stop();
     this.remote = undefined;
     this.remoteHandlersCache = undefined;
+    this.remoteStorage = undefined;
+    await this.stopLocal(timeoutMs);
     await this.bootLocal(getTabs);
   }
 
@@ -242,6 +306,7 @@ export class HostRuntime {
 
     this.remote = undefined;
     this.remoteHandlersCache = undefined;
+    this.remoteStorage = undefined;
     await this.stopLocal(timeoutMs);
   }
 }

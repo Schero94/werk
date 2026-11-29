@@ -38,9 +38,14 @@ import {
   type SyncThreadBatch,
   type SyncThreadBatchResult,
   threadAttachmentsDir,
+  transformAuthJson,
   writeSyncBlob,
 } from '@n8n-loop/host';
-import {type CloudProvider} from '@n8n-loop/sandbox';
+import {
+  type CloudProvider,
+  dispatchCloudProviderRpc,
+  SandboxError,
+} from '@n8n-loop/sandbox';
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
@@ -427,10 +432,28 @@ export class AccountHosts {
     accountId: string,
     meta: SyncMeta,
     mode: 'merge' | 'replace' = 'merge',
+    clientHostId?: string,
   ): Promise<SyncMetaResult> {
     const account = await this.get(accountId);
     const cipher = new KeyCipher(this.config.secretKey);
-    const result = await importSyncMeta(account.storage, meta, mode, cipher);
+
+    let targetStorage = account.storage;
+
+    if (clientHostId) {
+      const sql = this.pool.forAccount(
+        accountId,
+        this.dataSchema === 'public' ? undefined : this.dataSchema,
+      );
+
+      const raw = pgStorage(sql, {accountId, sharedWriter: true});
+      targetStorage = {
+        ...raw,
+        workspace: new BindingBackend(raw.workspace, clientHostId),
+        ...(account.blobs && {blobs: account.blobs}),
+      };
+    }
+
+    const result = await importSyncMeta(targetStorage, meta, mode, cipher);
 
     if (this.hosts.get(accountId)?.account === account) {
       this.hosts.delete(accountId);
@@ -520,6 +543,9 @@ export class AccountHosts {
    * Executes a `Storage` RPC operation directly against the account's Cloud SQL tables (`sharedWriter: true`)
    * without applying the server's `BindingBackend`, so remote desktop hosts can apply their own `hostId` bindings
    * while sharing Cloud SQL as the single source of truth.
+   *
+   * `auth.json` is decrypted on read and encrypted on write with the server's `KeyCipher` so desktop (`plainCipher`)
+   * and cloud web/mobile hosts (`KeyCipher`) share the same secrets document seamlessly.
    */
   async storageRpc(
     accountId: string,
@@ -539,9 +565,98 @@ export class AccountHosts {
       : undefined;
 
     const raw = pgStorage(sql, {accountId, sharedWriter: true});
-    const target: Storage = blobs ? {...raw, blobs} : raw;
+    const cipher = new KeyCipher(this.config.secretKey);
 
-    return dispatchStorageRpc(target, op, args);
+    const documents: Storage['documents'] = {
+      read: async name => {
+        const text = await raw.documents.read(name);
+        if (text === undefined || name !== 'auth.json') return text;
+
+        return transformAuthJson(text, v => cipher.decrypt(v) ?? v);
+      },
+      write: (name, text) => {
+        const payload =
+          name === 'auth.json'
+            ? transformAuthJson(text, v => cipher.encrypt(v))
+            : text;
+
+        return raw.documents.write(name, payload);
+      },
+      version: name => raw.documents.version(name),
+      setAside: (name, reason) => raw.documents.setAside(name, reason),
+    };
+
+    const target: Storage = {
+      ...raw,
+      documents,
+      ...(blobs && {blobs}),
+    };
+
+    const result = await dispatchStorageRpc(target, op, args);
+
+    // Evict any warm web/mobile host on mutating writes so its next call reloads fresh state from Postgres.
+    if (
+      op === 'workspace.write' ||
+      op === 'documents.write' ||
+      op === 'documents.setAside' ||
+      op === 'threadLog.write' ||
+      op === 'threadLog.writeBatch' ||
+      op === 'threadLog.remove' ||
+      op === 'logs.append' ||
+      op === 'logs.replace' ||
+      op === 'blobs.put' ||
+      op === 'blobs.delete' ||
+      op === 'blobs.deletePrefix'
+    ) {
+      const warm = this.hosts.get(accountId);
+
+      if (warm) {
+        this.hosts.delete(accountId);
+        void this.disposeEntry(warm.account).catch(() => {});
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Executes a `CloudProvider` RPC operation using this server's managed sandbox provider (Daytona or local boxes),
+   * keeping server-side provider credentials off desktop clients while allowing opt-in cloud sandboxes from desktop.
+   */
+  async cloudProviderRpc(
+    accountId: string,
+    op: string,
+    args: unknown[],
+  ): Promise<unknown> {
+    validateAccountId(accountId);
+    const dataDir = join(this.config.dataDir, 'accounts', accountId);
+    mkdirSync(dataDir, {recursive: true});
+
+    const provider =
+      this.options.cloudProvider ?? serverCloudProvider(this.config, dataDir);
+
+    if (!provider) {
+      throw new SandboxError(
+        'Cloud sandboxes are not configured on this server yet.',
+        503,
+      );
+    }
+
+    if (op === 'create' && args[0] && typeof args[0] === 'object') {
+      const opts = args[0] as {
+        labels?: Record<string, string>;
+        size?: 'small' | 'medium' | 'large';
+      };
+
+      const tagged = {
+        ...opts,
+        labels: {...opts.labels, account: accountId},
+      };
+
+      return dispatchCloudProviderRpc(provider, op, [tagged]);
+    }
+
+    return dispatchCloudProviderRpc(provider, op, args);
   }
 
   async close(): Promise<void> {

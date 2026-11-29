@@ -5,6 +5,7 @@ import {
   diffSyncManifests,
   EAGER_BLOB_PREFIXES,
   exportSyncMeta,
+  hostId,
   importSyncMeta,
   importSyncThreadBatch,
   measureStorage as measureLocalStorage,
@@ -777,7 +778,7 @@ export class AccountManager {
           this.postGzipJson(
             session,
             '/api/sync/meta',
-            {...meta, mode: 'merge'},
+            {...meta, mode: 'merge', hostId: hostId(dir)},
             signal,
           ),
         3,

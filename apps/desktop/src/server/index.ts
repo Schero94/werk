@@ -29,7 +29,7 @@ import {
   RpcPeer,
   type RpcPort,
 } from '@n8n-loop/protocol/host-api/port-rpc';
-import {localSandboxes} from '@n8n-loop/sandbox';
+import {localSandboxes, remoteCloudProvider} from '@n8n-loop/sandbox';
 
 import {
   CLIENT_MESSAGE,
@@ -158,6 +158,12 @@ async function start(config: ServerStart): Promise<void> {
       cipher: plainCipher,
       images,
       sandboxes: localSandboxes('auto'),
+      ...(config.remoteStorage && {
+        cloudProvider: remoteCloudProvider({
+          serverUrl: config.remoteStorage.serverUrl,
+          token: config.remoteStorage.token,
+        }),
+      }),
       desktop,
       app: config.app,
       appSkillsDir: config.appSkillsDir,

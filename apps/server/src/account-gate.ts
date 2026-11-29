@@ -11,6 +11,10 @@ import {
   type SyncThreadBatch,
 } from '@n8n-loop/host';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
+import {
+  CLOUD_PROVIDER_RPC_PATH,
+  serializeCloudProviderError,
+} from '@n8n-loop/sandbox';
 
 import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
@@ -256,8 +260,14 @@ export function accountGate(
         }
 
         const mode = body.mode === 'replace' ? 'replace' : 'merge';
+        const clientHostId =
+          typeof (body as {hostId?: unknown}).hostId === 'string' &&
+          (body as {hostId?: string}).hostId!.trim()
+            ? (body as {hostId?: string}).hostId!.trim()
+            : undefined;
+
         const result = await withSyncWriteSlot(() =>
-          hosts.importSyncMeta(found.accountId, body, mode),
+          hosts.importSyncMeta(found.accountId, body, mode, clientHostId),
         );
 
         send(res, 200, result, req);
@@ -428,6 +438,36 @@ export function accountGate(
           send(res, 200, {ok: true, value: encodeWire(value ?? null)}, req);
         } catch (err) {
           send(res, 200, serializeStorageRpcError(err), req);
+        }
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_RPC_PATH) {
+        const found = await session(bearer(req));
+        const body = (await readJson(
+          req,
+          10 * 1024 * 1024,
+          32 * 1024 * 1024,
+        )) as {
+          op?: unknown;
+          args?: unknown;
+        };
+
+        if (typeof body?.op !== 'string' || !Array.isArray(body.args)) {
+          throw new HttpError(400, 'Expected {op, args}.');
+        }
+
+        try {
+          const value = await hosts.cloudProviderRpc(
+            found.accountId,
+            body.op,
+            body.args,
+          );
+
+          send(res, 200, {ok: true, value: value ?? null}, req);
+        } catch (err) {
+          send(res, 200, serializeCloudProviderError(err), req);
         }
 
         return true;

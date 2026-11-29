@@ -325,7 +325,7 @@ function mergeSettingsJson(
   return changed ? JSON.stringify(merged, null, 2) : null;
 }
 
-function transformAuthJson(
+export function transformAuthJson(
   text: string,
   transform: (value: string) => string,
 ): string {

@@ -50,6 +50,7 @@ mock.module('@n8n-loop/host', {
     SYNC_BLOB_BATCH_BYTES: 2 * 1024 * 1024,
     SYNC_SMALL_BLOB_BYTES: 256 * 1024,
     SYNC_THREAD_BATCH_BYTES: 2 * 1024 * 1024,
+    hostId: () => 'test-host-id',
     plainCipher: {encrypt: (s: string) => s, decrypt: (s: string) => s},
     openStorage: async () => {
       syncCalls.openCount += 1;

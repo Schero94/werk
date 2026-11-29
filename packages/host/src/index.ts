@@ -128,6 +128,7 @@ export {
   type SyncMetaResult,
   type SyncThreadBatch,
   type SyncThreadBatchResult,
+  transformAuthJson,
   writeSyncBlob,
 } from './data/sync.ts';
 export {fileStorage} from './data/file-storage.ts';
@@ -147,7 +148,12 @@ export {
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
 } from './data/remote-storage.ts';
-export {BindingBackend} from './data/host-bindings.ts';
+export {
+  BINDINGS,
+  BindingBackend,
+  type HostBinding,
+  splitProject,
+} from './data/host-bindings.ts';
 export {migrate} from './data/pg/migrations.ts';
 export {
   LOCAL_ACCOUNT_ID,

@@ -214,21 +214,17 @@ function reloadWindow(delayMs = 50): void {
   else setTimeout(() => window.browserWindow?.webContents.reload(), delayMs);
 }
 
-/** Switches back from remote account mode to the local host and reloads the window. */
+/** Switches back from cloud-backed storage to local-only storage and reloads the window. */
 async function switchToLocalAndReload(delayMs = 50): Promise<void> {
-  await runtime.switchToLocal(() => tabs);
+  await runtime.switchToLocal(() => tabs, QUIT_SNAPSHOT_MS);
   reloadWindow(delayMs);
 }
 
-/** Connects to a signed-in remote account session with automatic sign-out on 401. */
-function connectRemoteSession(session: StoredAccountSession): void {
-  runtime.connectRemote(session, () => {
-    void account
-      .signOut({
-        onSignedOut: () => switchToLocalAndReload(0),
-      })
-      .catch(() => {});
-  });
+/** Switches the local host to Cloud SQL storage + proxied cloud sandboxes for a signed-in account. */
+async function connectCloudSession(
+  session: StoredAccountSession,
+): Promise<void> {
+  await runtime.connectCloudStorage(session, () => tabs, QUIT_SNAPSHOT_MS);
 }
 
 /**
@@ -267,11 +263,12 @@ function bootApp(): void {
         await runtime.stopLocal(QUIT_SNAPSHOT_MS);
       },
       rollbackLocal: async () => {
-        // If sign-in upload failed after stopping the local host, bring it back so the user stays local.
+        // If sign-in upload failed after stopping the local host, bring it back and reload so the window gets a fresh port.
         await runtime.bootLocal(() => tabs);
+        reloadWindow(50);
       },
       onSignedIn: async session => {
-        connectRemoteSession(session);
+        await connectCloudSession(session);
         reloadWindow(50);
       },
       onSignedOut: () => switchToLocalAndReload(50),
@@ -364,24 +361,27 @@ app.whenReady().then(async () => {
   });
 
   const signedIn = account.current;
+  const remoteStorage =
+    signedIn && account.usesRemoteHost
+      ? {serverUrl: signedIn.serverUrl, token: signedIn.token}
+      : undefined;
 
-  if (signedIn && account.usesRemoteHost) {
-    connectRemoteSession(signedIn);
+  if (remoteStorage) {
     // Best-effort sync of local `gh auth token` at launch when signed in.
     void account.syncGhToken().catch(() => {});
     // Resume any pending background upload from an earlier fast sign-in.
     account.resumeBackgroundSyncIfNeeded();
-    window.open();
-    mark('window-created');
-  } else if (server) {
-    // Started before the window, so it reads its files while Chromium loads the page.
-    void runtime.bootLocal(() => tabs);
+  }
+
+  if (server) {
+    // Started before the window, so it reads its files (or connects to Cloud SQL) while Chromium loads the page.
+    void runtime.bootLocal(() => tabs, remoteStorage);
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
-    await runtime.bootLocal(() => tabs);
+    await runtime.bootLocal(() => tabs, remoteStorage);
   }
 
   mark('host-built');
