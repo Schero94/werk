@@ -78,8 +78,14 @@ export class HostRuntime {
     return this.host?.context.store.activeThreadId ?? undefined;
   }
 
-  previewAuth(): {serverUrl: string; token: string} | null {
-    if (this.remoteStorage) return this.remoteStorage;
+  previewAuth(): {
+    serverUrl: string;
+    token: string;
+    localFirst?: boolean;
+  } | null {
+    if (this.remoteStorage) {
+      return {...this.remoteStorage, localFirst: true};
+    }
 
     return this.remote
       ? {serverUrl: this.remote.serverUrl, token: this.remote.token}

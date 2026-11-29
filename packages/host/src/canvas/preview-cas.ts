@@ -11,6 +11,7 @@ import {
 import {dirname, join, normalize, posix} from 'node:path';
 import {gunzipSync, gzipSync} from 'node:zlib';
 
+import type {BlobStore} from '../data/blob-store';
 import {isInside} from './preview-files';
 
 /** Shared content-addressed preview asset store under `<dataDir>/preview-assets/<sha256>.gz`. */
@@ -252,4 +253,53 @@ export async function readPreviewFileBytes(
   if (!isInside(previewRoot, abs)) return null;
 
   return readFile(abs).catch(() => null);
+}
+
+/**
+ * Uploads a deduplicated preview's `manifest.json` and referenced CAS assets (`preview-assets/<sha256>.gz`)
+ * to `blobs`, so cloud-sandbox previews are readable from the cloud server and other devices.
+ */
+export async function uploadPreviewToBlobs(
+  previewRoot: string,
+  threadId: string,
+  key: string,
+  blobs: BlobStore,
+  dataDir = dataDirFromPreviewRoot(previewRoot),
+): Promise<void> {
+  const manifestPath = join(previewRoot, PREVIEW_MANIFEST_NAME);
+  const manifestBytes = await readFile(manifestPath).catch(() => null);
+  if (!manifestBytes) return;
+
+  const manifest = JSON.parse(
+    manifestBytes.toString('utf8'),
+  ) as PreviewManifest;
+
+  const hashes = new Set<string>();
+
+  for (const entry of Object.values(manifest.files ?? {})) {
+    if (entry && SHA256_RE.test(entry.sha256)) hashes.add(entry.sha256);
+  }
+
+  const assetsDir = join(dataDir, PREVIEW_ASSETS_DIR);
+  const hashList = [...hashes];
+  const BATCH = 16;
+
+  for (let i = 0; i < hashList.length; i += BATCH) {
+    await Promise.all(
+      hashList.slice(i, i + BATCH).map(async sha256 => {
+        const bytes = await readFile(join(assetsDir, `${sha256}.gz`)).catch(
+          () => null,
+        );
+
+        if (bytes) {
+          await blobs.put(`${PREVIEW_ASSETS_DIR}/${sha256}.gz`, bytes);
+        }
+      }),
+    );
+  }
+
+  await blobs.put(
+    `threads/${threadId}/previews/${key}/${PREVIEW_MANIFEST_NAME}`,
+    manifestBytes,
+  );
 }

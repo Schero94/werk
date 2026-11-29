@@ -643,3 +643,154 @@ test('canOpenInBrowser distinguishes browser-viewable files from source and text
   assert.equal(revealLabel('win32'), 'Show in Explorer');
   assert.equal(revealLabel('linux'), 'Show in folder');
 });
+
+test('handlePreviews with localFirst serves local previews from disk and falls back to remote on 404', async () => {
+  const {handlePreviews} = await load();
+  const {data, run} = await setup();
+  const res = await run(
+    {title: 'Local Canvas', html: '<h1>From local</h1>'},
+    'toolu_local1',
+  );
+
+  assert.equal(res.ok, true, res.output);
+
+  const fetched: {url: string; auth: string | null}[] = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const auth = new Headers(init?.headers).get('authorization');
+    fetched.push({url, auth});
+
+    return new Response('<h1>From cloud</h1>', {
+      status: 200,
+      headers: {'content-type': 'text/html; charset=utf-8'},
+    });
+  }) as typeof fetch;
+
+  try {
+    handlePreviews(
+      id => path.join(data, id),
+      () => undefined,
+      () => ({
+        serverUrl: 'https://cloud.example',
+        token: 'tok-123',
+        localFirst: true,
+      }),
+    );
+
+    // Local preview is served from disk without hitting the remote server.
+    const localUrl = previewUrl(THREAD, 'toolu_local1', 'index.html');
+    assert.ok(handler);
+    const localRes = await handler(new Request(localUrl));
+    assert.equal(localRes.status, 200);
+    assert.match(await localRes.text(), /From local/);
+    assert.equal(fetched.length, 0);
+
+    // Missing preview falls back to the cloud server with Bearer auth.
+    const cloudUrl = previewUrl(THREAD, 'toolu_cloud1', 'index.html');
+    const cloudRes = await handler(new Request(cloudUrl));
+    assert.equal(cloudRes.status, 200);
+    assert.match(await cloudRes.text(), /From cloud/);
+    assert.equal(fetched.length, 1);
+    assert.equal(
+      fetched[0]?.url,
+      `https://cloud.example/_preview/${THREAD}.${previewKey('toolu_cloud1')}/index.html`,
+    );
+
+    assert.equal(fetched[0]?.auth, 'Bearer tok-123');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('pageTools stores local-sandbox previews locally only, and uploads cloud-sandbox previews to blobs', async () => {
+  const {pageTools} = await load();
+  const {CloudSandbox} = await import('@n8n-loop/sandbox');
+  const base = realpathSync(
+    mkdtempSync(path.join(tmpdir(), 'rokura-preview-blobs-')),
+  );
+
+  const data = path.join(base, 'data');
+  const uploaded = new Map<string, Buffer>();
+  const blobs = {
+    get: async (key: string) => uploaded.get(key),
+    put: async (key: string, bytes: Uint8Array) => {
+      uploaded.set(key, Buffer.from(bytes));
+    },
+    delete: async (key: string) => {
+      uploaded.delete(key);
+    },
+    list: async (prefix: string) =>
+      [...uploaded.keys()].filter(k => k.startsWith(prefix)).sort(),
+    deletePrefix: async (prefix: string) => {
+      for (const k of uploaded.keys()) {
+        if (k.startsWith(prefix)) uploaded.delete(k);
+      }
+    },
+  };
+
+  // Local sandbox: never uploads to blobs.
+  const localSandbox = {mounts: [], resolve: (p: string) => p};
+  const localTool = pageTools({
+    threadId: THREAD,
+    threadDir: path.join(data, 'threads', THREAD),
+    sandbox: localSandbox as never,
+    blobs,
+  }).tools[SHOW_PAGE];
+
+  assert.ok(localTool);
+  const localParsed = localTool.spec.parse({
+    title: 'Local',
+    html: '<p>local</p>',
+  });
+
+  assert.equal(localParsed.ok, true);
+  const localResult = await localTool.run(localParsed.input, {
+    sandbox: localSandbox,
+    callId: 'toolu_local_only',
+  } as never);
+
+  assert.equal(localResult.ok, true, localResult.output);
+  assert.equal(uploaded.size, 0);
+
+  // Cloud sandbox: uploads manifest.json and CAS asset to blobs.
+  const cloudSandbox = Object.assign(Object.create(CloudSandbox.prototype), {
+    mounts: [],
+    resolve: (p: string) => p,
+  });
+
+  const cloudTool = pageTools({
+    threadId: THREAD,
+    threadDir: path.join(data, 'threads', THREAD),
+    sandbox: cloudSandbox,
+    blobs,
+  }).tools[SHOW_PAGE];
+
+  assert.ok(cloudTool);
+  const cloudParsed = cloudTool.spec.parse({
+    title: 'Cloud',
+    html: '<p>cloud</p>',
+  });
+
+  assert.equal(cloudParsed.ok, true);
+  const cloudResult = await cloudTool.run(cloudParsed.input, {
+    sandbox: cloudSandbox,
+    callId: 'toolu_cloud_only',
+  } as never);
+
+  assert.equal(cloudResult.ok, true, cloudResult.output);
+  const manifestKey = `threads/${THREAD}/previews/${previewKey('toolu_cloud_only')}/manifest.json`;
+  const manifestBuf = uploaded.get(manifestKey);
+  assert.ok(manifestBuf, 'expected manifest.json in blobs');
+  const manifest = JSON.parse(manifestBuf.toString('utf8')) as {
+    files: Record<string, {sha256: string}>;
+  };
+
+  const hash = manifest.files['index.html']?.sha256;
+  assert.ok(hash);
+  assert.ok(
+    uploaded.has(`preview-assets/${hash}.gz`),
+    'expected CAS asset in blobs',
+  );
+});

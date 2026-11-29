@@ -23,6 +23,7 @@ import {
 import {CloudSandbox, type Mount, type Sandbox} from '@n8n-loop/sandbox';
 import {z} from 'zod';
 
+import type {BlobStore} from '../data/blob-store';
 import {
   CHECK_SCRIPT,
   checkSource,
@@ -38,7 +39,7 @@ import {
   type ThemeChoices,
   themeCss,
 } from './canvas-theme';
-import {deduplicatePreviewDir} from './preview-cas';
+import {deduplicatePreviewDir, uploadPreviewToBlobs} from './preview-cas';
 import {
   ensurePagesIgnored,
   isInside,
@@ -189,6 +190,7 @@ export function pageTools({
   projectKey,
   choices,
   inspect,
+  blobs,
 }: {
   threadId: string;
   threadDir: string;
@@ -200,6 +202,8 @@ export function pageTools({
   choices?: ThemeChoices;
   /** Draws the page out of sight to check it; absent without a desktop. */
   inspect?: PageInspector;
+  /** Optional cloud blob store: used when the sandbox runs in the cloud so previews are persisted there. */
+  blobs?: BlobStore;
 }): ExtraTools {
   const mounts = sandbox.mounts;
   const projectDir = mounts[0]?.path;
@@ -291,7 +295,9 @@ export function pageTools({
       return fail(
         `This looks like a mockup of an app's UI (controls and layout chrome, no diagram, chart or table), which a canvas isn't for. Load the prototype skill, build it as a page in this thread's pages folder${folder ? `, ${folder},` : ''} with the project's real components where you can or plain HTML for a quick mockup, and show it with dir.`,
       );
-    const dir = join(threadDir, 'previews', previewKey(callId));
+    const key = previewKey(callId);
+    const dir = join(threadDir, 'previews', key);
+    const dataDir = dirname(dirname(threadDir));
     const theme = await resolveTheme({
       choice: input.theme,
       choices,
@@ -306,7 +312,7 @@ export function pageTools({
         canvasDocument(input.title, input.html, themeCss(theme.tokens)),
       );
 
-      await deduplicatePreviewDir(dir, dirname(dirname(threadDir)));
+      await deduplicatePreviewDir(dir, dataDir);
     } catch (err) {
       return fail((err as Error).message);
     }
@@ -340,6 +346,17 @@ export function pageTools({
             ? `Fix them and call ${SHOW_PAGE} again.`
             : `Fix them and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
         ].join('\n\n'),
+      );
+    }
+
+    if (remote && blobs) {
+      await uploadPreviewToBlobs(dir, threadId, key, blobs, dataDir).catch(
+        err => {
+          console.error(
+            `[page] failed to upload cloud preview ${threadId}/${key}:`,
+            err,
+          );
+        },
       );
     }
 
@@ -405,13 +422,15 @@ export function pageTools({
       }
     }
 
-    const dest = join(threadDir, 'previews', previewKey(callId));
+    const key = previewKey(callId);
+    const dest = join(threadDir, 'previews', key);
+    const dataDir = dirname(dirname(threadDir));
 
     try {
       await ensureRemoteIgnored();
       if (remote) await snapshotRemoteFolder(sandbox, dir, dest);
       else await snapshotFolder(dir, dest);
-      await deduplicatePreviewDir(dest, dirname(dirname(threadDir)));
+      await deduplicatePreviewDir(dest, dataDir);
     } catch (err) {
       await rm(dest, {recursive: true, force: true}).catch(() => {});
 
@@ -448,6 +467,17 @@ export function pageTools({
           ...lines,
           `Fix them, rebuild, and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
         ].join('\n\n'),
+      );
+    }
+
+    if (remote && blobs) {
+      await uploadPreviewToBlobs(dest, threadId, key, blobs, dataDir).catch(
+        err => {
+          console.error(
+            `[page] failed to upload cloud preview ${threadId}/${key}:`,
+            err,
+          );
+        },
       );
     }
 

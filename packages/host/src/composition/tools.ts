@@ -170,6 +170,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         projectKey: project.id,
         choices: ctx.themeChoices,
         inspect: env.desktop?.inspectPage,
+        blobs: ctx.storage.blobs,
       }),
       ...(env.desktop?.browser
         ? [
