@@ -37,6 +37,7 @@ import {MoreFewer} from './more-fewer';
 import {requestNewWorktree} from './new-worktree-request';
 import {worktreeFinished} from './place-format';
 import {
+  cloudFallbackThreads,
   homePlacement,
   isPlainProject,
   placesSignature,
@@ -168,10 +169,20 @@ export function ProjectColumn({
 
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
   const [side, setSide] = useMachineSide(project.id);
-  const order = useMemo(
-    () => (plain ? own : byPlace(project, own, side)),
-    [plain, project, own, side],
-  );
+  const order = useMemo(() => {
+    if (plain) return own;
+
+    if (home === 'cloud') {
+      const cloudReady = project.cloud?.state === 'ready';
+      const fallback = cloudFallbackThreads(project, own, cloudReady);
+
+      return cloudReady
+        ? [...byPlace(project, own, 'cloud'), ...fallback]
+        : own;
+    }
+
+    return byPlace(project, own, side);
+  }, [plain, home, project, own, side]);
 
   useArchiveOrder(order);
   // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read), and Cloud's

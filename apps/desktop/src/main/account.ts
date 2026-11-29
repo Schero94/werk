@@ -401,9 +401,6 @@ export class AccountManager {
       this.error = undefined;
       this.save();
 
-      // Best-effort sync of local `gh auth token` into the account so cloud sandboxes can clone immediately.
-      await this.syncGhToken().catch(() => {});
-
       if (nextSession.synced) {
         try {
           await hooks.onSignedIn(nextSession);
@@ -417,6 +414,10 @@ export class AccountManager {
 
           throw err;
         }
+
+        // Best-effort sync of local `gh auth token` into the account after initial sync completes so cloud sandboxes
+        // can clone immediately without pre-creating empty cloud settings/auth before the first upload.
+        await this.syncGhToken().catch(() => {});
       }
 
       this.emit();
@@ -528,6 +529,8 @@ export class AccountManager {
   async syncGhToken(force = false): Promise<GhTokenSyncResult> {
     const active = this.session;
     if (!active) return {status: 'missing'};
+    // Avoid pre-creating cloud settings.json/auth.json via background token sync before initial upload finishes.
+    if (!force && active.synced === false) return {status: 'missing'};
 
     const token = await readGhToken();
 
@@ -848,6 +851,9 @@ export class AccountManager {
             this.save();
             throw switchErr;
           }
+
+          // Best-effort sync of local `gh auth token` now that initial sync has uploaded local settings/auth.
+          await this.syncGhToken().catch(() => {});
         }
 
         if (!controller.signal.aborted && !hasPending) {

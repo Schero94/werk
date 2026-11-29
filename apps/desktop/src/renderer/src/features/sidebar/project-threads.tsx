@@ -17,6 +17,7 @@ import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
+import {MoreFewer} from './more-fewer';
 import {NewWorktreeDialog} from './new-worktree-dialog';
 import {registerNewWorktree} from './new-worktree-request';
 import {
@@ -26,7 +27,14 @@ import {
   PlaceTree,
   type Removing,
 } from './place-tree';
-import {homePlacement, placesSignature, sidebarThreads} from './project-places';
+import {
+  cloudFallbackThreads,
+  cloudSidebarView,
+  homePlacement,
+  placesSignature,
+  sidebarThreads,
+} from './project-places';
+import {ThreadItem} from './thread-item';
 import {useGitActions} from './use-git-actions';
 import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
@@ -136,6 +144,7 @@ export function ProjectThreads({
   const [creating, setCreating] = useState<Creating[]>([]);
   /** The machine whose places show: this computer's or Cloud's. */
   const [side, setSide] = useMachineSide(project.id);
+  const [fallbackLimit, setFallbackLimit] = useState(12);
   // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
   const cloudOn = useFeatureFlag('cloud');
 
@@ -332,18 +341,67 @@ export function ProjectThreads({
     />
   );
 
-  // Cloud works on a clone of the project's git repository, so a project without one has no Cloud. Until it's set up
-  // it's one row: a new thread there opens the page that sets it up.
-  const cloudNodes = !hasGit ? null : project.cloud?.state === 'ready' ? (
-    tree('cloud')
-  ) : (
-    <CloudSetupPlace
-      key="cloud"
-      shared={shared}
-      cloudAvailable={workspace.placements.includes('cloud')}
-      onOpenCloudSettings={onOpenCloudSettings}
-    />
+  // Cloud works on a clone of the project's git repository, so on a local host a project without git has no Cloud.
+  // On a cloud-only host (`cloudHome`), always show the Cloud tree (once ready) or setup row, plus any synced threads
+  // not already listed in Cloud places so the sidebar never renders blank.
+  const cloudReady = project.cloud?.state === 'ready';
+  const cloudView = cloudSidebarView({cloudHome, hasGit, cloudReady});
+  const cloudPrimary =
+    cloudView === 'none' ? null : cloudView === 'tree' ? (
+      tree('cloud')
+    ) : (
+      <CloudSetupPlace
+        key="cloud"
+        shared={shared}
+        cloudAvailable={workspace.placements.includes('cloud')}
+        onOpenCloudSettings={onOpenCloudSettings}
+      />
+    );
+
+  const fallbackThreads = cloudHome
+    ? cloudFallbackThreads(project, threads, cloudReady).sort(
+        (a, b) => b.updatedAt - a.updatedAt,
+      )
+    : [];
+
+  const shownFallback = fallbackThreads.filter(
+    (t, i) => i < fallbackLimit || t.id === shared.activeThreadId,
   );
+
+  const cloudNodes =
+    cloudHome && fallbackThreads.length > 0 ? (
+      <>
+        {cloudPrimary}
+        <div className="mt-2.5 border-t border-hairline-soft pt-2.5">
+          {cloudReady && (
+            <p className="mb-1 px-2 type-caption text-muted-soft">
+              Synced from local
+            </p>
+          )}
+          <ul className="flex flex-col gap-px">
+            {shownFallback.map(t => (
+              <ThreadItem
+                key={t.id}
+                thread={t}
+                active={t.id === shared.activeThreadId}
+                project={project}
+                nested
+                onOpen={onOpenThread}
+              />
+            ))}
+          </ul>
+          <MoreFewer
+            more={Math.min(12, fallbackThreads.length - shownFallback.length)}
+            fewer={fallbackLimit > 12}
+            onMore={() => setFallbackLimit(n => n + 12)}
+            onFewer={() => setFallbackLimit(12)}
+            className="mt-px px-2"
+          />
+        </div>
+      </>
+    ) : (
+      cloudPrimary
+    );
 
   const nodes = cloudHome
     ? cloudNodes

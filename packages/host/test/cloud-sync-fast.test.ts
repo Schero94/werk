@@ -24,6 +24,7 @@ import {isLegacyThreadBlobKey} from '../src/data/blob-sync';
 import {openStorage} from '../src/data/pg/open-storage';
 import {
   buildSyncManifest,
+  importSyncMeta,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
 } from '../src/data/sync';
@@ -142,6 +143,161 @@ describe('cloud sync fast path', () => {
         );
 
         assert.ok(manifest.blobs['threads/t1/attachments/note.txt']);
+      } finally {
+        await opened.storage.close?.();
+      }
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('merges local settings.json and auth.json into pre-existing partial cloud documents in merge mode', async () => {
+    const dir = tempDir('loop-sync-meta-merge-');
+
+    try {
+      const opened = await openStorage(dir, true);
+      const cipher = {
+        encrypt: (s: string) => `enc:${s}`,
+      };
+
+      try {
+        // Seed cloud target with pre-existing auth.json (only daytona.gitToken + one existing cred)
+        // and an empty/partial settings.json (as created by updateSettings({gitToken})).
+        await opened.storage.documents.write(
+          'auth.json',
+          JSON.stringify({
+            credentials: {
+              existingCred: 'enc:keep-existing-key',
+              emptyCred: '',
+            },
+            daytona: {
+              gitToken: 'enc:cloud-gh-token',
+            },
+            mcpSecrets: {
+              EXISTING_SECRET: 'enc:keep-secret',
+            },
+          }),
+        );
+
+        await opened.storage.documents.write(
+          'settings.json',
+          JSON.stringify({
+            version: 5,
+            policy: 'auto',
+            credentials: [
+              {
+                id: 'existingCred',
+                name: 'Cloud Anthropic',
+                providerId: 'anthropic',
+                adapter: 'anthropic',
+              },
+            ],
+            models: [],
+            defaultModelId: null,
+            smallModelId: 'cloud-small',
+          }),
+        );
+
+        const res = await importSyncMeta(
+          opened.storage,
+          {
+            version: 1,
+            collections: {},
+            documents: {
+              'auth.json': JSON.stringify({
+                credentials: {
+                  existingCred: 'local-should-not-overwrite',
+                  emptyCred: 'local-fills-empty',
+                  localAnthropic: 'sk-ant-local',
+                },
+                daytona: {
+                  gitToken: 'local-gh-token-ignored',
+                  apiKey: 'local-daytona-key',
+                },
+                mcpSecrets: {
+                  EXISTING_SECRET: 'local-ignored',
+                  LINEAR_KEY: 'lin-secret',
+                },
+                mcpAuth: {
+                  linear: '{"access_token":"tok"}',
+                },
+              }),
+              'settings.json': JSON.stringify({
+                version: 5,
+                policy: 'prompt',
+                credentials: [
+                  {
+                    id: 'existingCred',
+                    name: 'Local Duplicate',
+                    providerId: 'anthropic',
+                    adapter: 'anthropic',
+                  },
+                  {
+                    id: 'localAnthropic',
+                    name: 'Anthropic',
+                    providerId: 'anthropic',
+                    adapter: 'anthropic',
+                  },
+                ],
+                models: [
+                  {
+                    id: 'claude-sonnet',
+                    name: 'Claude Sonnet',
+                    providerId: 'anthropic',
+                    credentialId: 'localAnthropic',
+                  },
+                ],
+                defaultModelId: 'claude-sonnet',
+                smallModelId: 'local-small-ignored',
+                subagentModelId: 'claude-sonnet',
+                observerModelId: 'claude-sonnet',
+              }),
+            },
+            logs: {},
+          },
+          'merge',
+          cipher,
+        );
+
+        assert.equal(res.documents, 2);
+
+        const mergedAuth = JSON.parse(
+          (await opened.storage.documents.read('auth.json')) ?? '{}',
+        );
+
+        assert.deepEqual(mergedAuth, {
+          credentials: {
+            existingCred: 'enc:keep-existing-key',
+            emptyCred: 'enc:local-fills-empty',
+            localAnthropic: 'enc:sk-ant-local',
+          },
+          daytona: {
+            gitToken: 'enc:cloud-gh-token',
+            apiKey: 'enc:local-daytona-key',
+          },
+          mcpSecrets: {
+            EXISTING_SECRET: 'enc:keep-secret',
+            LINEAR_KEY: 'enc:lin-secret',
+          },
+          mcpAuth: {
+            linear: 'enc:{"access_token":"tok"}',
+          },
+        });
+
+        const mergedSettings = JSON.parse(
+          (await opened.storage.documents.read('settings.json')) ?? '{}',
+        );
+
+        assert.equal(mergedSettings.policy, 'auto');
+        assert.equal(mergedSettings.credentials.length, 2);
+        assert.equal(mergedSettings.credentials[0].name, 'Cloud Anthropic');
+        assert.equal(mergedSettings.credentials[1].id, 'localAnthropic');
+        assert.equal(mergedSettings.models.length, 1);
+        assert.equal(mergedSettings.models[0].id, 'claude-sonnet');
+        assert.equal(mergedSettings.defaultModelId, 'claude-sonnet');
+        assert.equal(mergedSettings.smallModelId, 'cloud-small');
+        assert.equal(mergedSettings.subagentModelId, 'claude-sonnet');
+        assert.equal(mergedSettings.observerModelId, 'claude-sonnet');
       } finally {
         await opened.storage.close?.();
       }

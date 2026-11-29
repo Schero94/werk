@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
+import {
+  cloudFallbackThreads,
+  cloudSidebarView,
+  isPlainProject,
+} from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   latestThreadIn,
   openPlace,
@@ -119,4 +124,70 @@ test('opening a place goes to its latest thread, or starts one there', async () 
     ['new', 'p', undefined, 'cloud'],
     ['new', 'p', 'w', undefined],
   ]);
+});
+
+test('cloud-only sidebar never returns blank when cloud git is not ready and keeps synced threads visible', () => {
+  const project = {
+    id: 'p',
+    name: 'Project',
+    sources: [],
+    worktrees: [
+      {
+        id: 'wt-local',
+        name: 'feat-local',
+        placement: 'local',
+        repos: [],
+        createdAt: 1,
+      },
+      {
+        id: 'wt-cloud',
+        name: 'feat-cloud',
+        placement: 'cloud',
+        repos: [],
+        createdAt: 2,
+      },
+    ],
+    createdAt: 0,
+    updatedAt: 0,
+  } as unknown as Project;
+
+  // Synced project with local worktrees is not plain even before cloud sandbox git is ready.
+  assert.equal(isPlainProject(null, project), false);
+
+  // On cloud host without ready sandbox / git, show setup instead of rendering blank.
+  assert.equal(
+    cloudSidebarView({cloudHome: true, hasGit: false, cloudReady: false}),
+    'setup',
+  );
+
+  // On cloud host once ready, show the cloud tree.
+  assert.equal(
+    cloudSidebarView({cloudHome: true, hasGit: false, cloudReady: true}),
+    'tree',
+  );
+
+  // On local host without git, Cloud has no view.
+  assert.equal(
+    cloudSidebarView({cloudHome: false, hasGit: false, cloudReady: false}),
+    'none',
+  );
+
+  const threads = [
+    t('local-main', 10, {placement: 'local', worktreeId: null}),
+    t('local-wt', 20, {placement: 'local', worktreeId: 'wt-local'}),
+    t('cloud-main', 30, {placement: 'cloud', worktreeId: null}),
+    t('cloud-wt', 40, {placement: 'cloud', worktreeId: 'wt-cloud'}),
+  ];
+
+  // Before Cloud is ready, CloudSetupPlace doesn't list threads, so all synced threads stay visible.
+  assert.deepEqual(
+    cloudFallbackThreads(project, threads, false).map(x => x.id),
+    ['local-main', 'local-wt', 'cloud-main', 'cloud-wt'],
+  );
+
+  // Once Cloud is ready, PlaceTree('cloud') lists cloud-main & cloud-wt; synced local threads remain in fallback.
+  assert.deepEqual(
+    cloudFallbackThreads(project, threads, true).map(x => x.id),
+    ['local-main', 'local-wt'],
+  );
 });

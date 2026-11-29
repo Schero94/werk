@@ -728,3 +728,71 @@ test('signIn rolls back local host if onSignedIn throws', async () => {
     await srv.close();
   }
 });
+
+test('signIn without completed initial sync never calls updateSettings via syncGhToken before upload finishes', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  const apiCalls: string[] = [];
+
+  const srv = await startFakeServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const rawBody = Buffer.concat(chunks).toString('utf8');
+
+    if (req.url === '/auth/token') {
+      res.writeHead(200, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({
+          token: 'tok-gh-timing',
+          account: {id: 'acc-gh', email: 'gh@example.com'},
+          session: {id: 'sess-gh'},
+        }),
+      );
+
+      return;
+    }
+
+    if (req.url === '/api/call') {
+      apiCalls.push(rawBody);
+    }
+
+    res.writeHead(200, {'content-type': 'application/json'});
+
+    if (req.url === '/api/sync/manifest') {
+      res.end(JSON.stringify({version: 1, threads: {}, blobs: {}}));
+    } else {
+      res.end(JSON.stringify({ok: true}));
+    }
+  });
+
+  syncCalls.onOpenExternal = startUrl => {
+    const parsed = new URL(startUrl);
+    const redirect = parsed.searchParams.get('redirect');
+    assert.ok(redirect);
+    void fetch(`${redirect}?code=auth-code-gh`).catch(() => {});
+  };
+
+  try {
+    const manager = new AccountManager(
+      () => dir,
+      () => {},
+    );
+
+    // Sign in with autoSync false: initial sync has not run yet.
+    const status = await manager.signIn(srv.url, {
+      beforeExportLocal: async () => {},
+      onSignedIn: async () => {},
+    });
+
+    assert.equal(status.signedIn, true);
+    assert.equal(status.pendingInitialSync, true);
+    assert.equal(apiCalls.length, 0);
+
+    // Background syncGhToken() must also no-op while pendingInitialSync is true.
+    const bgSync = await manager.syncGhToken();
+    assert.equal(bgSync.status, 'missing');
+    assert.equal(apiCalls.length, 0);
+  } finally {
+    await srv.close();
+  }
+});

@@ -95,6 +95,218 @@ interface Listing {
   threadLog: {ids?(): Promise<string[]>};
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Merges an incoming (already encrypted for target) `auth.json` into an existing target `auth.json`,
+ * filling missing or empty keys without overwriting non-empty target secrets.
+ * Returns `null` when nothing changed.
+ */
+function mergeAuthJson(
+  existingText: string,
+  incomingText: string,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  const mergeStringMap = (field: 'credentials' | 'mcpSecrets' | 'mcpAuth') => {
+    const incomingMap = incoming[field];
+    if (!isPlainObject(incomingMap)) return;
+
+    const existingMap = isPlainObject(existing[field])
+      ? {...existing[field]}
+      : {};
+
+    let fieldChanged = false;
+
+    for (const [k, v] of Object.entries(incomingMap)) {
+      if (typeof v !== 'string' || v.length === 0) continue;
+      const prev = existingMap[k];
+
+      if (typeof prev !== 'string' || prev.length === 0) {
+        existingMap[k] = v;
+        fieldChanged = true;
+      }
+    }
+
+    if (fieldChanged) {
+      merged[field] = existingMap;
+      changed = true;
+    }
+  };
+
+  mergeStringMap('credentials');
+  mergeStringMap('mcpSecrets');
+  mergeStringMap('mcpAuth');
+
+  if (isPlainObject(incoming.daytona)) {
+    const existingDaytona = isPlainObject(existing.daytona)
+      ? {...existing.daytona}
+      : {};
+
+    let daytonaChanged = false;
+
+    for (const field of ['apiKey', 'gitToken'] as const) {
+      const incomingVal = incoming.daytona[field];
+      if (typeof incomingVal !== 'string' || incomingVal.length === 0) continue;
+      const prev = existingDaytona[field];
+
+      if (typeof prev !== 'string' || prev.length === 0) {
+        existingDaytona[field] = incomingVal;
+        daytonaChanged = true;
+      }
+    }
+
+    if (daytonaChanged) {
+      merged.daytona = existingDaytona;
+      changed = true;
+    }
+  }
+
+  for (const [k, v] of Object.entries(incoming)) {
+    if (
+      k === 'credentials' ||
+      k === 'mcpSecrets' ||
+      k === 'mcpAuth' ||
+      k === 'daytona'
+    ) {
+      continue;
+    }
+
+    if (merged[k] === undefined && v !== undefined) {
+      merged[k] = v;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
+/**
+ * Merges an incoming `settings.json` into an existing target `settings.json`,
+ * adding missing credentials/models by id and filling unset model defaults without overwriting target settings.
+ * Returns `null` when nothing changed.
+ */
+function mergeSettingsJson(
+  existingText: string,
+  incomingText: string,
+): string | null {
+  let existing: unknown;
+  let incoming: unknown;
+
+  try {
+    existing = JSON.parse(existingText);
+  } catch {
+    return incomingText;
+  }
+
+  try {
+    incoming = JSON.parse(incomingText);
+  } catch {
+    return null;
+  }
+
+  if (!isPlainObject(existing)) return incomingText;
+  if (!isPlainObject(incoming)) return null;
+
+  const merged: Record<string, unknown> = {...existing};
+  let changed = false;
+
+  const mergeById = (field: 'credentials' | 'models') => {
+    const incomingList = incoming[field];
+    if (!Array.isArray(incomingList)) return;
+
+    const existingList = Array.isArray(existing[field])
+      ? [...existing[field]]
+      : [];
+
+    const seenIds = new Set(
+      existingList
+        .map(item =>
+          isPlainObject(item) && typeof item.id === 'string' ? item.id : null,
+        )
+        .filter((id): id is string => id !== null),
+    );
+
+    let listChanged = false;
+
+    for (const item of incomingList) {
+      if (!isPlainObject(item) || typeof item.id !== 'string') continue;
+      if (seenIds.has(item.id)) continue;
+      existingList.push(item);
+      seenIds.add(item.id);
+      listChanged = true;
+    }
+
+    if (listChanged || existing[field] === undefined) {
+      merged[field] = existingList;
+      changed = true;
+    }
+  };
+
+  mergeById('credentials');
+  mergeById('models');
+
+  for (const field of [
+    'defaultModelId',
+    'smallModelId',
+    'subagentModelId',
+    'observerModelId',
+  ] as const) {
+    const prev = merged[field];
+    const next = incoming[field];
+
+    if (
+      (prev === undefined || prev === null || prev === '') &&
+      typeof next === 'string' &&
+      next.length > 0
+    ) {
+      merged[field] = next;
+      changed = true;
+    }
+  }
+
+  for (const [k, v] of Object.entries(incoming)) {
+    if (
+      k === 'credentials' ||
+      k === 'models' ||
+      k === 'defaultModelId' ||
+      k === 'smallModelId' ||
+      k === 'subagentModelId' ||
+      k === 'observerModelId'
+    ) {
+      continue;
+    }
+
+    if (merged[k] === undefined && v !== undefined) {
+      merged[k] = v;
+      changed = true;
+    }
+  }
+
+  return changed ? JSON.stringify(merged, null, 2) : null;
+}
+
 function transformAuthJson(
   text: string,
   transform: (value: string) => string,
@@ -462,7 +674,20 @@ export async function importSyncMeta(
 
     if (mode === 'merge') {
       const existing = await target.documents.read(name);
-      if (existing !== undefined) continue;
+
+      if (existing !== undefined) {
+        const merged =
+          name === 'auth.json'
+            ? mergeAuthJson(existing, text)
+            : name === 'settings.json'
+              ? mergeSettingsJson(existing, text)
+              : null;
+
+        if (merged === null) continue;
+        await target.documents.write(name, merged);
+        result.documents++;
+        continue;
+      }
     }
 
     await target.documents.write(name, text);

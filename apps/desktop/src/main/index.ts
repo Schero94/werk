@@ -376,14 +376,12 @@ app.whenReady().then(async () => {
   } else if (server) {
     // Started before the window, so it reads its files while Chromium loads the page.
     void runtime.bootLocal(() => tabs);
-    if (signedIn) void account.syncGhToken().catch(() => {});
     window.open();
     mark('window-created');
   } else {
     window.open();
     mark('window-created');
     await runtime.bootLocal(() => tabs);
-    if (signedIn) void account.syncGhToken().catch(() => {});
   }
 
   mark('host-built');

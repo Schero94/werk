@@ -50,3 +50,50 @@ export const isPlainProject = (
   status: WorktreeStatus | null,
   project: Project,
 ): boolean => status?.git !== true && project.worktrees.length === 0;
+
+export type CloudSidebarView = 'none' | 'tree' | 'setup';
+
+/**
+ * What the Cloud side of `ProjectThreads` renders:
+ * - On a local host (`cloudHome === false`), a project without local git has no Cloud (`'none'`).
+ * - On a cloud-only host (`cloudHome === true`), always show `'tree'` when the cloud machine is ready,
+ *   or `'setup'` otherwise — never `'none'`, even before `cloudStatus?.git` is true.
+ */
+export function cloudSidebarView({
+  cloudHome,
+  hasGit,
+  cloudReady,
+}: {
+  cloudHome: boolean;
+  hasGit: boolean;
+  cloudReady: boolean;
+}): CloudSidebarView {
+  if (!cloudHome && !hasGit) return 'none';
+
+  return cloudReady ? 'tree' : 'setup';
+}
+
+/**
+ * Synced threads in a project that the Cloud place view does not list on a cloud-only host:
+ * - Before Cloud is ready (`cloudReady === false`), `CloudSetupPlace` only shows the setup row, so all
+ *   project threads stay visible underneath it.
+ * - Once Cloud is ready (`cloudReady === true`), `PlaceTree('cloud')` lists cloud main threads and cloud
+ *   worktree threads, so synced local threads remain visible and navigable underneath.
+ */
+export function cloudFallbackThreads(
+  project: Project,
+  threads: readonly ThreadSummary[],
+  cloudReady: boolean,
+): ThreadSummary[] {
+  if (!cloudReady) return [...threads];
+
+  const cloudWorktrees = new Set(
+    project.worktrees.filter(w => w.placement === 'cloud').map(w => w.id),
+  );
+
+  return threads.filter(t => {
+    if (t.worktreeId !== null) return !cloudWorktrees.has(t.worktreeId);
+
+    return t.placement !== 'cloud';
+  });
+}
