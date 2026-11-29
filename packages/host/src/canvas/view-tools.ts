@@ -10,7 +10,9 @@ import {
  * show_view: a card drawn by the app from a json-render spec. Nothing is saved or rendered out of sight: the spec is
  * checked here and the renderer draws it straight from the call's input, so it shows as soon as the call ends.
  */
-export function viewTools(): ExtraTools {
+export function viewTools({
+  deferred = false,
+}: {deferred?: boolean} = {}): ExtraTools {
   const components = viewComponentsPrompt();
 
   return {
@@ -41,7 +43,7 @@ export function viewTools(): ExtraTools {
       {
         slot: 'app',
         title: 'Views',
-        body: `When an answer is mostly information to scan (options, a list of items, numbers, a status) or a quick pick, show it with ${SHOW_VIEW} and keep the text to a sentence or two around it. Use show_page only for what the view components can't draw.`,
+        body: `When an answer is mostly information to scan (options, a list of items, numbers, a status) or a quick pick, show it with ${SHOW_VIEW}${deferred ? " (in the tool catalog's display namespace)" : ''} and keep the text to a sentence or two around it. Use show_page only for what the view components can't draw.`,
       },
     ],
   };

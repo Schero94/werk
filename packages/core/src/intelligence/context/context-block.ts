@@ -187,7 +187,7 @@ export function renderReminder(
   if (changed.length || removed.length) {
     parts.push(
       'Changed since earlier in this conversation; this replaces what was said before.',
-      ...changed.map(render),
+      ...changed.map(s => renderSectionDiff(before[s.title], s)),
       ...removed.map(title => render({title, body: 'No longer applies.'})),
     );
   }
@@ -195,6 +195,66 @@ export function renderReminder(
   parts.push(...notes);
 
   return parts.length ? renderNotes(parts) : undefined;
+}
+
+/**
+ * Renders a changed section: for bullet-list sections (`- ...`), emits only added/updated/removed items when that is
+ * shorter than re-emitting the whole list; otherwise emits the full replacement section.
+ */
+function renderSectionDiff(
+  prevBody: string | undefined,
+  section: ContextSection,
+): string {
+  if (prevBody === undefined) return render(section);
+  const prevLines = prevBody.split('\n').filter(Boolean);
+  const nextLines = section.body.split('\n').filter(Boolean);
+
+  if (
+    prevLines.length === 0 ||
+    nextLines.length === 0 ||
+    !prevLines.every(l => l.startsWith('- ')) ||
+    !nextLines.every(l => l.startsWith('- '))
+  ) {
+    return render(section);
+  }
+
+  const prevSet = new Set(prevLines);
+  const nextSet = new Set(nextLines);
+  const added = nextLines.filter(l => !prevSet.has(l));
+  const removed = prevLines.filter(l => !nextSet.has(l));
+  const addedKeys = new Set(added.map(bulletKey).filter(Boolean));
+  const removedKeys = new Set(removed.map(bulletKey).filter(Boolean));
+
+  const diffLines = [
+    ...added.map(l => {
+      const key = bulletKey(l);
+
+      return key && removedKeys.has(key)
+        ? `- updated: ${l.slice(2)}`
+        : `- added: ${l.slice(2)}`;
+    }),
+    ...removed
+      .filter(l => {
+        const key = bulletKey(l);
+
+        return !key || !addedKeys.has(key);
+      })
+      .map(l => `- removed: ${l.slice(2)}`),
+  ];
+
+  if (diffLines.length === 0 || diffLines.length >= nextLines.length) {
+    return render(section);
+  }
+
+  return `# ${section.title} (changes only)\n${diffLines.join('\n')}`;
+}
+
+/** Extracts the leading item name from a `- name: ...` or `- name (...): ...` bullet for matching updates. */
+function bulletKey(line: string): string | undefined {
+  const rest = line.slice(2);
+  const match = /^([^:(]+?)(?:\s*\(|:)/.exec(rest);
+
+  return match?.[1]?.trim() || undefined;
 }
 
 /** Notes from Rokura, in the block the system prompt says to heed without mentioning. */

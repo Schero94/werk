@@ -184,6 +184,8 @@ export class Session {
   private overflowed = false;
   /** What the running turn's message was for, so its cards can expire when nobody is there to answer them. */
   private turnIntent: MessageIntent | undefined;
+  /** The running step's tool results before they join `messages`, so context-window notes include them live. */
+  private pendingResults: readonly ToolResultPart[] = [];
 
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
@@ -201,6 +203,8 @@ export class Session {
       systemPrompt: () => this.systemPrompt,
       contextWindow: () => this.opts.contextWindow,
       maxImages: () => this.imageLimits.images,
+      acceptsImages: () =>
+        (this.opts.modelInputs ?? DEFAULT_MODEL_INPUTS).image,
     });
 
     this.memory = new MemoryScheduler({
@@ -248,7 +252,7 @@ export class Session {
     const sources: NoteSource[] = [
       ...(this.watch ? [this.watch.source] : []),
       contextWindowNotes(() => ({
-        tokens: this.budget.contextTokens,
+        tokens: this.budget.nextRequestTokens(this.pendingToolMessage()),
         window: this.opts.contextWindow,
       })),
       stepBudgetNotes(this.opts.maxSteps),
@@ -615,6 +619,7 @@ export class Session {
     this.turnLimits = {};
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
+    this.pendingResults = pending;
 
     const finish = async (
       status: TurnStatus,
@@ -715,6 +720,8 @@ export class Session {
       /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
       let invalidSteps = 0;
       let retryHint: string | undefined;
+      /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
+      let overflowRecovered = false;
       const readLoop =
         this.opts.readLoopGuard === false
           ? undefined
@@ -752,6 +759,23 @@ export class Session {
                 ));
             },
           );
+        } catch (err) {
+          if (
+            !overflowRecovered &&
+            !abort.signal.aborted &&
+            contextOverflow(err) &&
+            this.memory.settings
+          ) {
+            overflowRecovered = true;
+            this.budget.unmeasure();
+
+            if (await this.memory.recoverFromOverflow(turnStart)) {
+              step--;
+              continue;
+            }
+          }
+
+          throw err;
         } finally {
           this.writing = false;
         }
@@ -993,6 +1017,7 @@ export class Session {
       return finish('failed', turnErrorMessage(err), false, errorSource(err));
     } finally {
       this.abort = undefined;
+      this.pendingResults = [];
       for (const steer of this.steers.splice(0)) steer.asking?.abort();
     }
   }
@@ -1093,6 +1118,13 @@ export class Session {
     this.checkpoint();
 
     return sections;
+  }
+
+  /** The current step's pending tool results as a tool message, for live context-budget accounting. */
+  private pendingToolMessage(): readonly ModelMessage[] {
+    return this.pendingResults.length
+      ? [{role: ROLE.tool, content: [...this.pendingResults]}]
+      : [];
   }
 
   /** The notes due at `moment`, against what the history (or `baseTold`) says was already told. */
@@ -1531,14 +1563,22 @@ export class Session {
       );
 
       if (measuredInput > 0)
-        this.budget.measure(measuredInput, this.messages.length);
+        this.budget.measure(
+          measuredInput,
+          this.messages.length,
+          this.opts.readAttachment ? this.lastSent.images : undefined,
+        );
 
       return {calls, answered: false, empty: true, hadReasoning, finishReason};
     }
 
     this.messages.push(...responseMessages);
     if (measuredInput > 0)
-      this.budget.measure(measuredInput + measuredOutput, this.messages.length);
+      this.budget.measure(
+        measuredInput + measuredOutput,
+        this.messages.length,
+        this.opts.readAttachment ? this.lastSent.images : undefined,
+      );
 
     // The SDK already answers some invalid calls itself; don't answer those twice, and close any `tool.started`
     // emitted during streaming so UI/journal event streams stay balanced.

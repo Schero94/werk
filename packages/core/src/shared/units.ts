@@ -2,7 +2,7 @@
 export const DAY_MS = 24 * 60 * 60_000;
 
 /** Characters per token, roughly: errs toward more tokens, so a context window isn't overrun. */
-const CHARS_PER_TOKEN = 3.5;
+export const CHARS_PER_TOKEN = 3.5;
 
 /** Tokens in this many characters, roughly; errs high. */
 export function estimateTokens(chars: number): number {

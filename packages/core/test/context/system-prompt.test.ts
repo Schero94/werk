@@ -229,17 +229,17 @@ test('a session gives the context once, then only reminders of what changed, wit
   await session.handle({type: 'session.message', text: 'second'});
   assert.equal(session.history[2]?.content, 'second');
 
-  // A skill was added and the tools reloaded: a reminder gives the new list, and only that.
+  // A skill was added and the tools reloaded: a reminder gives only the diff, not the unchanged items.
   skills = '- deploy: Ships it.\n- review: Reviews code.';
   session.reloadTools();
   await session.handle({type: 'session.message', text: 'third'});
   const [reminder, third] = userTexts(session.history[4]);
   assert.match(
     reminder!,
-    /^<system_reminder>\n.*replaces what was said before\.\n\n# Skills\n- deploy.*\n- review/,
+    /^<system_reminder>\n.*replaces what was said before\.\n\n# Skills \(changes only\)\n- added: review: Reviews code\.\n<\/system_reminder>$/,
   );
 
-  assert.doesNotMatch(reminder!, /Environment|Top-level|Tool catalog/);
+  assert.doesNotMatch(reminder!, /deploy|Environment|Top-level|Tool catalog/);
   assert.equal(third, 'third');
 
   // A session resumed from the saved history knows what was said, and doesn't say it again.
@@ -250,4 +250,54 @@ test('a session gives the context once, then only reminders of what changed, wit
   const systems = model.doStreamCalls.map(c => JSON.stringify(c.prompt[0]));
   assert.equal(new Set(systems).size, 1);
   assert.doesNotMatch(systems[0]!, /deploy|Workspace root/);
+});
+
+test('renderReminder emits per-item diffs for bullet lists (added, updated, removed) and caps large tool catalog namespaces', async () => {
+  const before = stateOf([
+    {
+      title: 'Skills',
+      body: [
+        '- build: Builds the app.',
+        '- deploy: Ships it.',
+        '- lint: Runs oxlint.',
+        '- test: Runs unit tests.',
+      ].join('\n'),
+    },
+  ]);
+
+  const diff = renderReminder(before, [
+    {
+      title: 'Skills',
+      body: [
+        '- build: Builds the app.',
+        '- deploy: Ships it.',
+        '- lint: Runs oxlint and oxfmt.',
+        '- review: Reviews diffs.',
+      ].join('\n'),
+    },
+  ]);
+
+  assert.match(diff ?? '', /# Skills \(changes only\)/);
+  assert.match(diff ?? '', /- updated: lint: Runs oxlint and oxfmt\./);
+  assert.match(diff ?? '', /- added: review: Reviews diffs\./);
+  assert.match(diff ?? '', /- removed: test: Runs unit tests\./);
+  assert.doesNotMatch(diff ?? '', /build|deploy/);
+
+  // Tool catalog caps long namespaces with a truncation hint.
+  const manyTools = Object.fromEntries(
+    Array.from({length: 30}, (_, i) => [`tool_${i + 1}`, {}]),
+  );
+
+  const sections = await buildContext(
+    {
+      sandbox: sandboxIn(tmp()),
+      policy: 'ask',
+      namespaces: [{name: 'linear', summary: 'MCP server', tools: manyTools}],
+    },
+    {snapshots: false},
+  );
+
+  const catalog = sections.find(s => s.title === 'Tool catalog')?.body ?? '';
+  assert.match(catalog, /tool_1, .*tool_25, … \+5 more; use find_tools/);
+  assert.doesNotMatch(catalog, /tool_26/);
 });

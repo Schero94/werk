@@ -2,14 +2,19 @@ import {type ModelMessage, streamText} from 'ai';
 
 import {ROLE} from '../../shared/constants.ts';
 import {errorMessage} from '../../shared/errors.ts';
-import {wellFormed} from '../../shared/text.ts';
-import {estimateTokens as estimate} from '../../shared/units.ts';
+import {safeSlice, wellFormed} from '../../shared/text.ts';
+import {
+  CHARS_PER_TOKEN,
+  estimateTokens as estimate,
+} from '../../shared/units.ts';
 import type {ModelConfig} from '../models/model-config.ts';
 import {meteredSteps} from '../models/usage/meter.ts';
 import type {DurableCandidate} from './long-term.ts';
+import {turnStarts} from './marks.ts';
 import {
   notesShare,
   OBSERVER_SYSTEM,
+  OBSERVER_SYSTEM_NO_DURABLE,
   observerPrompt,
   parseOutput,
   REFLECTOR_SYSTEM,
@@ -59,6 +64,8 @@ export interface ObserveInput {
   previous?: Memory;
   /** The messages since `previous`, to observe. */
   messages: readonly ModelMessage[];
+  /** Number of user turns in the conversation before `messages[0]`, so transcript turn numbers match `read_history`. */
+  priorTurns?: number;
   /** Above this many tokens, the log is reflected: rewritten shorter. Never, when absent. */
   reflectAboveTokens?: number;
   /**
@@ -90,6 +97,8 @@ export interface ObserveInput {
   continueReflecting?: boolean;
   /** Long-term memory as rendered for the prompt, so the Observer doesn't suggest keeping what's already kept. */
   longTerm?: string;
+  /** Skip durable-fact extraction and long-term memory context to cut latency on blocking/emergency compactions. */
+  skipDurable?: boolean;
   signal?: AbortSignal;
 }
 
@@ -365,10 +374,17 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     const end = batchEnd(messages, count, room);
     let observed: Awaited<ReturnType<typeof ask>>;
 
+    const turnOffset =
+      (input.priorTurns ?? 0) + turnStarts(messages.slice(0, count)).length;
+
     try {
       observed = await ask(
-        OBSERVER_SYSTEM,
-        observerPrompt(memory, messages.slice(count, end), input.longTerm),
+        input.skipDurable ? OBSERVER_SYSTEM_NO_DURABLE : OBSERVER_SYSTEM,
+        observerPrompt(memory, messages.slice(count, end), input.longTerm, {
+          turnOffset,
+          workingSetTokens: input.workingSetTokens,
+          skipDurable: input.skipDurable,
+        }),
       );
     } catch (err) {
       // The batches before it are kept; the next observation picks up from there.
@@ -382,12 +398,12 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
       throw new Error('The Observer wrote no observations');
     const {durable: _, ...log} = observed;
 
-    if (
-      log.workingSet &&
-      input.workingSetTokens !== undefined &&
-      estimate(log.workingSet.length) > input.workingSetTokens
-    )
-      delete log.workingSet;
+    if (log.workingSet && input.workingSetTokens !== undefined) {
+      const fitted = trimWorkingSet(log.workingSet, input.workingSetTokens);
+      if (fitted) log.workingSet = fitted;
+      else delete log.workingSet;
+    }
+
     memory = append(memory, log);
     count = end;
     batches++;
@@ -614,4 +630,29 @@ function withHints(memory: Memory, fallback: Memory): Memory {
     ...(workingSet && {workingSet}),
     ...(memory.reflecting !== undefined && {reflecting: memory.reflecting}),
   };
+}
+
+const WORKING_SET_TRIM_NOTE = '\n… [trimmed to fit working-set budget]';
+
+/**
+ * Fits a working set within `maxTokens` by trimming trailing lines rather than dropping it silently.
+ * Returns undefined only when `maxTokens` cannot even hold the trim note.
+ */
+function trimWorkingSet(text: string, maxTokens: number): string | undefined {
+  if (maxTokens <= 0) return undefined;
+  if (estimate(text.length) <= maxTokens) return text;
+
+  const maxChars =
+    Math.floor(maxTokens * CHARS_PER_TOKEN) - WORKING_SET_TRIM_NOTE.length;
+
+  if (maxChars <= 0) return undefined;
+
+  const head = safeSlice(text, 0, maxChars);
+  const lastNewline = head.lastIndexOf('\n');
+  const trimmed =
+    lastNewline >= Math.floor(maxChars / 2)
+      ? head.slice(0, lastNewline).trimEnd()
+      : head.trimEnd();
+
+  return trimmed ? `${trimmed}${WORKING_SET_TRIM_NOTE}` : undefined;
 }

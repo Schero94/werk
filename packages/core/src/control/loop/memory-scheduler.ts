@@ -16,6 +16,7 @@ import {
   withObservation,
   withResume,
 } from '../../intelligence/memory/index.ts';
+import {turnStarts} from '../../intelligence/memory/marks.ts';
 import type {
   MemoryPolicy,
   ModelHarness,
@@ -303,6 +304,7 @@ export class MemoryScheduler {
     force = false,
     covers = this.host.messages.length,
     retry = false,
+    skipDurable = false,
   ): void {
     const memory = this.settings;
     if (!memory || this.observing) return;
@@ -375,6 +377,7 @@ export class MemoryScheduler {
       covers,
       this.observeFailures > 0 ? 1 : force ? undefined : MAX_OBSERVER_BATCHES,
       startedAt,
+      skipDurable,
     )
       .then(written => {
         if (written) this.observeFailures = 0;
@@ -435,25 +438,59 @@ export class MemoryScheduler {
     if (this.observeFailures >= MAX_FORCED_FAILURES) return;
 
     if (tooFull()) {
-      this.observe(true, this.midTurnCovers(turnStart, true));
+      this.observe(true, this.midTurnCovers(turnStart), false, true);
       await this.observing;
       await this.continueMidTurn(turnStart);
     } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
-      this.observe(true, this.midTurnCovers(turnStart, false));
+      this.observe(true, this.midTurnCovers(turnStart));
     }
+  }
+
+  /**
+   * One-shot recovery when a provider rejects a request for context overflow despite the budget estimate: forces a
+   * full observation (no verbatim tail) and resumes from it, either mid-turn or at the turn boundary. Returns whether
+   * the conversation was shortened so the caller can retry the step once.
+   */
+  async recoverFromOverflow(turnStart: number): Promise<boolean> {
+    const memory = this.settings;
+    if (!memory) return false;
+    const {messages} = this.host;
+
+    if (this.observing) {
+      await this.observing;
+      if (await this.continueMidTurn(turnStart)) return true;
+    }
+
+    const last = messages.length;
+
+    if (last > turnStart + 1 && messages[last - 1]?.role === ROLE.tool) {
+      this.observe(true, this.midTurnCovers(turnStart, true), false, true);
+      await this.observing;
+
+      return this.continueMidTurn(turnStart);
+    }
+
+    if (turnStart > 0) {
+      await this.condense(turnStart);
+
+      return this.resume(turnStart, 'over');
+    }
+
+    return false;
   }
 
   /**
    * Where a mid-turn observation should stop so the tail of the turn stays verbatim across the resume: the latest tool
    * result that leaves up to `MID_TURN_KEEP_SHARE` of the window untouched, provided what's before it still covers at
-   * least `MID_TURN_MIN_COVER_SHARE` of the window since the last observation or resume. Falls back to the full turn
-   * when the turn is already over the window (or too full to keep a tail) or when no earlier boundary frees enough.
+   * least `MID_TURN_MIN_COVER_SHARE` of the window since the last observation or resume and `fixed + observations + tail`
+   * fits under `waitAtShare`. Falls back to the full turn when `forceFull`, already over the window, or no earlier
+   * boundary fits.
    */
-  private midTurnCovers(turnStart: number, tooFull: boolean): number {
+  private midTurnCovers(turnStart: number, forceFull = false): number {
     const {messages, opts, budget} = this.host;
     const total = messages.length;
     const window = opts.contextWindow;
-    if (!window || tooFull || budget.overLimit() > 0) return total;
+    if (!window || forceFull || budget.overLimit() > 0) return total;
 
     const floor = Math.max(
       turnStart + 1,
@@ -467,16 +504,31 @@ export class MemoryScheduler {
     // Walk back across completed steps (ending on a tool-result message) while the tail fits in `keepBudget`.
     let tailTokens = 0;
     let chosen: number | undefined;
+    let chosenTailTokens = 0;
 
     for (let i = total - 1; i > floor; i--) {
       const msg = messages[i];
       if (!msg) continue;
       tailTokens += estimateTokens(textLength([msg]));
       if (tailTokens > keepBudget) break;
-      if (messages[i - 1]?.role === ROLE.tool) chosen = i;
+
+      if (messages[i - 1]?.role === ROLE.tool) {
+        chosen = i;
+        chosenTailTokens = tailTokens;
+      }
     }
 
     if (chosen === undefined) return total;
+    const memory = this.settings;
+    const fixedTokens = budget.sentTokens(0);
+    const obsTokens = latestObservation(messages)?.observation.tokens ?? 0;
+
+    if (
+      memory &&
+      fixedTokens + obsTokens + chosenTailTokens >= window * memory.waitAtShare
+    )
+      return total;
+
     const coveredTokens = estimateTokens(
       textLength(messages.slice(floor, chosen)),
     );
@@ -556,6 +608,7 @@ export class MemoryScheduler {
     upTo: number,
     maxBatches?: number,
     startedAt = Date.now(),
+    skipDurable = false,
   ): Promise<boolean> {
     const {messages, opts} = this.host;
     if (!messages[upTo - 1]) return false;
@@ -567,15 +620,17 @@ export class MemoryScheduler {
     const start = previous?.covers ?? 0;
     const window = this.memoryWindow(memory);
     const longTerm =
-      typeof opts.memory === 'object'
+      !skipDurable && typeof opts.memory === 'object'
         ? await opts.memory.longTerm?.().catch(() => undefined)
         : undefined;
 
     const result = await observe({
       ...(longTerm && {longTerm}),
+      ...(skipDurable && {skipDurable}),
       memory: memory.model,
       previous,
       messages: before.slice(start),
+      priorTurns: turnStarts(before.slice(0, start)).length,
       ...(window && {
         reflectAboveTokens: Math.floor(
           window *

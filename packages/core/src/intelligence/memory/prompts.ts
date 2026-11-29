@@ -82,13 +82,15 @@ It is not a log: nothing about what happened or what was learned, which belongs 
 - You are given the current working set. When the new messages change it (a part done, a part added, a command that works or one that turned out wrong), write it again in full: yours replaces it
 - Tick parts, never drop them: a part that is missing from yours is forgotten
 - When nothing in it changed, or the conversation has no such plan and no such commands, leave the tag out
-- Keep it short: one line per part and per command`;
+- Keep it short: one line per part and per command
+- Stay within the working-set token budget (~1% of the context window, typically a few hundred to ~2,000 tokens); if it approaches the limit, tighten wording and collapse completed subtasks instead of dropping open items`;
 
 const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wants errors logged, not thrown, in the sync job". Bad: "User stated a preference"
 - Add 1 to 5 observations per exchange; use terse, dense language
 - Don't repeat what's already observed. Group repeated similar actions (reads, searches) under one parent with sub-bullets for new results
 - If the new messages only re-read or re-check what's already in the previous observations with no new findings, edits, commands, errors or user input, write <observations></observations> instead of logging "continued re-reading" or "no new findings" filler (still update <current-task> and <suggested-response>)
 - When the agent calls tools, observe what was called, why, and what was learned; keep file paths, line numbers, symbols, commands and their outcomes
+- When a tool input or result is clipped (\`[clipped, N chars total]\`) or holds large raw details you summarize, preserve its \`(turn N, toolCallId <id>)\` reference so the agent can fetch the full output with \`read_history\`
 - Keep exact identifiers: file paths, function names, error messages, ids, versions, numbers
 - Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
 - When something changes or replaces an earlier state, say so: "Switched the cache to Redis (replacing the in-memory map)"
@@ -96,31 +98,23 @@ const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wa
 - Make ✅ observations say exactly what is now done; prefer concrete outcomes over progress summaries
 - Start each observation with a priority emoji (🔴, 🟡, 🟢) or ✅`;
 
-export const OBSERVER_SYSTEM = `You are the memory of an AI coding agent. Your observations will be the ONLY information the agent has about earlier parts of this conversation with the user: anything you leave out is forgotten.
+function buildObserverSystem(includeDurable: boolean): string {
+  return sections(
+    'You are the memory of an AI coding agent. Your observations will be the ONLY information the agent has about earlier parts of this conversation with the user: anything you leave out is forgotten.',
+    'Extract observations that will help the agent continue the work.',
+    `=== OUTPUT FORMAT ===\n\nYour output MUST use these XML tags.\n\n${OUTPUT_FORMAT}`,
+    `=== GUIDELINES ===\n\n${GUIDELINES}`,
+    includeDurable && `${DURABLE_GUIDELINES}\n\n${DURABLE_FORMAT}`,
+    `${WORKING_SET_GUIDELINES}\n\n${WORKING_SET_FORMAT}`,
+    "Remember: these observations are the agent's ONLY memory of this conversation. Make them count.",
+    'User messages are extremely important. If the user asks a question or gives a new task, make clear in <current-task> that it is the priority. If the agent needs a reply from the user, say in <suggested-response> that it should wait for it before continuing other work.',
+  );
+}
 
-Extract observations that will help the agent continue the work.
+export const OBSERVER_SYSTEM = buildObserverSystem(true);
 
-=== OUTPUT FORMAT ===
-
-Your output MUST use these XML tags.
-
-${OUTPUT_FORMAT}
-
-=== GUIDELINES ===
-
-${GUIDELINES}
-
-${DURABLE_GUIDELINES}
-
-${DURABLE_FORMAT}
-
-${WORKING_SET_GUIDELINES}
-
-${WORKING_SET_FORMAT}
-
-Remember: these observations are the agent's ONLY memory of this conversation. Make them count.
-
-User messages are extremely important. If the user asks a question or gives a new task, make clear in <current-task> that it is the priority. If the agent needs a reply from the user, say in <suggested-response> that it should wait for it before continuing other work.`;
+/** Leaner Observer system prompt for blocking/emergency mid-turn compactions that skip durable fact extraction. */
+export const OBSERVER_SYSTEM_NO_DURABLE = buildObserverSystem(false);
 
 export const REFLECTOR_SYSTEM = `You are the memory of an AI coding agent, in your reflective role. Another part of you, the observer, writes observations of the conversation with these instructions:
 
@@ -149,9 +143,24 @@ export function observerPrompt(
   previous: Memory | undefined,
   messages: readonly ModelMessage[],
   longTerm?: string,
+  opts?: {
+    turnOffset?: number;
+    workingSetTokens?: number;
+    skipDurable?: boolean;
+  },
 ): string {
+  const wsBudget =
+    opts?.workingSetTokens !== undefined
+      ? ` Keep <working-set> under ~${opts.workingSetTokens} tokens (anything over the cap is trimmed).`
+      : '';
+
+  const tags = opts?.skipDurable
+    ? '<observations>, then <current-task> and <suggested-response>, and <working-set> when it changed'
+    : '<observations>, then <current-task>, <suggested-response> and <durable>, and <working-set> when it changed';
+
   return sections(
-    longTerm &&
+    !opts?.skipDurable &&
+      longTerm &&
       `## Long-term Memory\n\nAlready remembered beyond this thread; don't list these in <durable>:\n\n${longTerm}`,
     previous && `## Previous Observations\n\n${previous.observations}`,
     previous &&
@@ -159,9 +168,9 @@ export function observerPrompt(
     previous && priorHints(previous),
     previous?.workingSet && `## Current Working Set\n\n${previous.workingSet}`,
     previous && '---',
-    `## New Message History to Observe\n\n${formatTranscript(messages)}`,
+    `## New Message History to Observe\n\n${formatTranscript(messages, {turnOffset: opts?.turnOffset})}`,
     '---',
-    '## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations; if nothing new happened, write <observations></observations>. Use the format in your instructions: <observations>, then <current-task>, <suggested-response> and <durable>, and <working-set> when it changed.',
+    `## Your Task\n\nExtract new observations from the message history above. Do not repeat observations that are already in the previous observations; if nothing new happened, write <observations></observations>. Use the format in your instructions: ${tags}.${wsBudget}`,
   );
 }
 

@@ -38,13 +38,12 @@ export interface AppToolsOptions {
 }
 
 /**
- * The tools that let the agent manage n8n Loop itself, and what the system prompt says about them. The MCP tool is
- * always loaded, since connecting a service comes up often; the settings tool is deferred to the tool catalog.
+ * The tools that let the agent manage n8n Loop itself, and what the system prompt says about them. All of them live in
+ * the tool catalog's `loop` namespace so their schemas are only loaded when the agent needs to change app setup.
  */
 export function appTools(opts: AppToolsOptions): ToolProvider {
-  const tools: Tools = {};
   const deferred: Tools = {};
-  if (opts.mcp) tools[APP_TOOLS.mcp] = opts.mcp;
+  if (opts.mcp) deferred[APP_TOOLS.mcp] = opts.mcp;
   if (opts.settings)
     deferred[APP_TOOLS.settings] = settingsAppTool(opts.settings);
   if (opts.worktree)
@@ -64,22 +63,15 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
         autoApproveWorktree: opts.autoApprove.worktree,
       }),
     });
-  if (
-    !opts.mcp &&
-    !opts.settings &&
-    !opts.worktree &&
-    !opts.project &&
-    !opts.threads
-  )
-    return {tools};
-  const where = [
+  if (Object.keys(deferred).length === 0) return {tools: {}};
+  const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
-    ...(opts.settings
-      ? [
-          `${APP_TOOLS.settings} (in the tool catalog's ${ROKURA_NAMESPACE} namespace)`,
-        ]
-      : []),
+    ...(opts.settings ? [APP_TOOLS.settings] : []),
   ];
+
+  const where = setupTools.length
+    ? `${setupTools.join(' and ')} (in the tool catalog's ${ROKURA_NAMESPACE} namespace)`
+    : '';
 
   const worktree = opts.worktree
     ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
@@ -97,23 +89,31 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where.join(' and ')}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}`;
+
+  const summaryParts = [
+    ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
+    ...(opts.settings
+      ? [
+          "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys",
+        ]
+      : []),
+    ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
+    ...(opts.project
+      ? ['managing projects and moving this thread between them']
+      : []),
+    ...(opts.threads ? ['starting new threads'] : []),
+  ];
 
   const namespace: ToolNamespace = {
     name: ROKURA_NAMESPACE,
-    summary:
-      "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys" +
-      (opts.worktree ? '; moving this thread into a git worktree' : '') +
-      (opts.project
-        ? '; managing projects and moving this thread between them'
-        : '') +
-      (opts.threads ? '; starting new threads' : ''),
+    summary: summaryParts.join('; '),
     tools: deferred,
   };
 
   return {
-    tools,
-    ...(Object.keys(deferred).length ? {deferred: [namespace]} : {}),
+    tools: {},
+    deferred: [namespace],
     sections: [{slot: 'app', title: "n8n Loop's own setup", body}],
     ...(opts.project && {notes: [otherPlaceNotes(opts.project)]}),
   };

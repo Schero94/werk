@@ -8,8 +8,7 @@ import type {
   LanguageModelV4Prompt,
 } from '@ai-sdk/provider';
 import type {CoreEvent} from '@n8n-loop/protocol';
-import type {ModelMessage} from 'ai';
-import {simulateReadableStream} from 'ai';
+import {APICallError, type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -38,6 +37,7 @@ import {
   touchedFiles,
   withObservation,
 } from '../../src/intelligence/memory/index.ts';
+import {formatTranscript} from '../../src/intelligence/memory/transcript.ts';
 import {
   callChunks,
   callsStep,
@@ -866,10 +866,10 @@ test('mid-turn compaction keeps prefix cache stability across steps after resumi
   assert.deepEqual(followUpCall.slice(0, resumedCall.length), resumedCall);
 });
 
-test('when a turn hits waitAtShare, mid-turn compaction observes everything so the full window is freed', async () => {
+test('when a turn hits waitAtShare under the limit, mid-turn compaction preserves the verbatim tail when it fits', async () => {
   const {sandbox} = tempSandbox();
   const memory = memoryModel(
-    '<observations>\n* 🔴 Agent read the big dump and the small file\n</observations>',
+    '<observations>\n* 🔴 Agent read the big dump\n</observations>',
   );
 
   const measuredCalls = (
@@ -908,7 +908,7 @@ test('when a turn hits waitAtShare, mid-turn compaction observes everything so t
     ),
   };
 
-  // c1 brings the turn to ~41K (82% < 90%); c2 adds ~5K -> ~46K (92% >= waitAtShare 90%).
+  // c1 brings the turn to ~41K (82% < 90%); c2 adds ~5K -> ~46K (92% >= waitAtShare 90%, still < 100%).
   const model = new MockLanguageModelV4({
     doStream: [
       measuredCalls(1_000, ['chunk', {label: 'BIG'}, 'c1']),
@@ -935,10 +935,86 @@ test('when a turn hits waitAtShare, mid-turn compaction observes everything so t
   await session.settled();
 
   assert.equal(result.status, 'completed');
-  // At waitAtShare, both c1 and c2 are observed so the turn recovers the full window.
-  assert.match(userOf(memory.calls[0]!), /BIG[\s\S]*TAIL/);
+  // At waitAtShare with overLimit() === 0 and TAIL fitting in keepBudget, BIG is observed while TAIL stays verbatim.
+  assert.match(userOf(memory.calls[0]!), /BIG/);
+  assert.doesNotMatch(userOf(memory.calls[0]!), /TAIL/);
   const last = textOf(model.doStreamCalls.at(-1)!.prompt);
   assert.match(last, /<observations>[^"]*big dump/);
+  assert.doesNotMatch(last, /BIG/);
+  assert.match(last, /TAIL/);
+});
+
+test('when a turn exceeds the full context window, mid-turn compaction observes everything including the tail', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 Agent read the big dump and the tail\n</observations>',
+  );
+
+  const measuredCalls = (
+    inputTokens: number,
+    call: [string, Record<string, unknown>, string],
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(call).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: inputTokens},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  const tools: Record<string, Tool> = {
+    chunk: toolFromDef(
+      defineTool({
+        description: 'returns a big chunk',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'x'.repeat(140_000)}`, label),
+      }),
+    ),
+    small: toolFromDef(
+      defineTool({
+        description: 'returns a small file',
+        schema: z.object({label: z.string()}),
+        run: async ({label}) => ok(`${label}:${'z'.repeat(17_500)}`, label),
+      }),
+    ),
+  };
+
+  // c2 pushes past 100% of the 50K window (46K + 5K = 51K -> overLimit() > 0).
+  const model = new MockLanguageModelV4({
+    doStream: [
+      measuredCalls(1_000, ['chunk', {label: 'BIG'}, 'c1']),
+      measuredCalls(46_000, ['small', {label: 'TAIL'}, 'c2']),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools,
+    contextWindow: 50_000,
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 1,
+      observeMidTurnAtShare: 0.9,
+      waitAtShare: 0.9,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('big work');
+  await session.settled();
+
+  assert.equal(result.status, 'completed');
+  assert.match(userOf(memory.calls[0]!), /BIG[\s\S]*TAIL/);
+  const last = textOf(model.doStreamCalls.at(-1)!.prompt);
   assert.doesNotMatch(last, /BIG/);
   assert.doesNotMatch(last, /TAIL/);
 });
@@ -1962,12 +2038,18 @@ test('the working set is replaced when the Observer writes one, kept when it lea
   assert.equal(kept.result.workingSet, 'Plan\n- [ ] 1A');
   const replaced = await run([observed('Plan\n- [x] 1A')], kept.result);
   assert.equal(replaced.result.workingSet, 'Plan\n- [x] 1A');
-  // One too big to carry in every request is dropped for the one before.
+  // One over the working-set cap is trimmed to fit rather than silently dropped, and the prompt states the budget.
   const tooBig = await run([observed('x'.repeat(4_000))], replaced.result, {
     workingSetTokens: 1_000,
   });
 
-  assert.equal(tooBig.result.workingSet, 'Plan\n- [x] 1A');
+  assert.match(userOf(tooBig.calls[0]!), /under ~1000 tokens/);
+  assert.match(
+    tooBig.result.workingSet ?? '',
+    /… \[trimmed to fit working-set budget\]$/,
+  );
+
+  assert.ok((tooBig.result.workingSet?.length ?? 0) <= 3_500);
   // The Reflector isn't shown it, and whatever it writes in its place is ignored.
   const reflected = await run(
     [
@@ -2487,4 +2569,164 @@ test('consecutive empty replies after resuming from memory do not leave a stale 
   const second = await session.run('second try');
   assert.equal(second.status, 'completed');
   assert.equal(second.text, 'Next turn works.');
+});
+
+test('formatTranscript strips context/system_reminder boilerplate, numbers turns 1-based, and uses head+tail clipping for tool results', () => {
+  const big = `START_HEADER\n${'a'.repeat(5_000)}\nFAIL: exit code 1 (TAIL_ERROR)`;
+  const transcript = formatTranscript(
+    [
+      {
+        role: ROLE.user,
+        content: [
+          {
+            type: 'text',
+            text: '<context>\n# Tool catalog\n- huge boilerplate list\n</context>',
+          },
+          {type: 'text', text: 'first in slice'},
+        ],
+      },
+      {
+        role: ROLE.tool,
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call_42',
+            toolName: 'run_command',
+            output: {type: 'text', value: big},
+          },
+        ],
+      },
+      {
+        role: ROLE.user,
+        content:
+          '<system_reminder>\nYour previous reply ended with no text.\n</system_reminder>',
+        providerOptions: {rokura: {steered: true}},
+      },
+      {
+        role: ROLE.user,
+        content: [
+          {
+            type: 'text',
+            text: '<system_reminder>\n# Skills (changes only)\n</system_reminder>',
+          },
+          {type: 'text', text: 'second in slice'},
+        ],
+      },
+    ],
+    {turnOffset: 2},
+  );
+
+  assert.match(transcript, /\*\*\[Turn 3\] User:\*\*\nfirst in slice/);
+  assert.doesNotMatch(transcript, /huge boilerplate list/);
+  assert.doesNotMatch(transcript, /Skills \(changes only\)/);
+  assert.doesNotMatch(transcript, /Your previous reply ended with no text/);
+  assert.match(transcript, /Result of run_command \(call_42\): START_HEADER/);
+  assert.match(
+    transcript,
+    /… \[clipped, \d+ chars total\] …\n[\s\S]*FAIL: exit code 1 \(TAIL_ERROR\)/,
+  );
+
+  assert.match(transcript, /\*\*\[Turn 4\] User:\*\*\nsecond in slice/);
+});
+
+test('a mid-turn provider context overflow recovers once via forced observation, then falls back to context-full', async () => {
+  const {sandbox} = tempSandbox();
+  const observer = memoryModel(
+    '<observations>\n* 🔴 Agent ran a tool\n</observations>',
+  );
+
+  const overflowErr = new APICallError({
+    message: 'prompt is too long: 210000 tokens > 200000 maximum',
+    url: 'https://api.example.com/v1/messages',
+    requestBodyValues: {},
+    statusCode: 400,
+    isRetryable: false,
+  });
+
+  const tools: Record<string, Tool> = {
+    ping: toolFromDef(
+      defineTool({
+        description: 'returns ok',
+        schema: z.object({}),
+        run: async () => ok('pong', 'ping'),
+      }),
+    ),
+  };
+
+  // First turn: step 0 calls ping; step 1 throws contextOverflow -> recovers once and succeeds on retry.
+  let firstCall = 0;
+  const recoveringModel = new MockLanguageModelV4({
+    doStream: async () => {
+      firstCall++;
+      if (firstCall === 1) return callsStep(['ping', {}, 'c1']);
+      if (firstCall === 2) throw overflowErr;
+
+      return textStep('Recovered!');
+    },
+  });
+
+  let longTermCalls = 0;
+  const session1 = new Session({
+    model: recoveringModel,
+    tools,
+    contextWindow: 100_000,
+    memory: {
+      model: {model: observer.model},
+      longTerm: async () => {
+        longTermCalls++;
+
+        return '## Long-term\n- huge memory dump';
+      },
+      observeAtShare: 1,
+      observeMidTurnAtShare: 1,
+      waitAtShare: 1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const recovered = await session1.run('go');
+  await session1.settled();
+  assert.equal(recovered.status, 'completed');
+  assert.equal(recovered.text, 'Recovered!');
+  assert.equal(observer.calls.length, 1);
+  // Emergency overflow recovery skips longTerm and durable guidelines to minimize blocking latency.
+  assert.equal(longTermCalls, 0);
+  const recoverySystem = JSON.stringify(observer.calls[0]?.prompt);
+  assert.doesNotMatch(recoverySystem, /DURABLE FACTS|huge memory dump/);
+
+  // Second turn: throws overflow twice in the same turn -> recovers once, then returns context-full.
+  const observer2 = memoryModel(
+    '<observations>\n* 🔴 Agent ran a tool\n</observations>',
+  );
+
+  let secondCall = 0;
+  const persistentOverflowModel = new MockLanguageModelV4({
+    doStream: async () => {
+      secondCall++;
+      if (secondCall === 1) return callsStep(['ping', {}, 'c1']);
+
+      throw overflowErr;
+    },
+  });
+
+  const session2 = new Session({
+    model: persistentOverflowModel,
+    tools,
+    contextWindow: 100_000,
+    memory: {
+      model: {model: observer2.model},
+      observeAtShare: 1,
+      observeMidTurnAtShare: 1,
+      waitAtShare: 1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const failed = await session2.run('go again');
+  await session2.settled();
+  assert.equal(failed.status, 'context-full');
+  assert.equal(observer2.calls.length, 1);
+  assert.equal(secondCall, 3);
 });

@@ -5,6 +5,7 @@ import {
   memoryTools,
   mergeProviders,
   skillsForSession,
+  type ToolProvider,
 } from '@n8n-loop/core';
 import {mcpAppTool} from '@n8n-loop/mcp';
 
@@ -160,17 +161,24 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             .map(({id, name}) => ({id, name})),
       }),
       ctx.userEdits.guidance(threadId),
-      codeGuideTools({threadDir: store.attachmentsDir(threadId)}),
-      viewTools(),
-      pageTools({
-        threadId,
-        threadDir: store.attachmentsDir(threadId),
-        sandbox,
-        designDir: project.dirs[0],
-        projectKey: project.id,
-        choices: ctx.themeChoices,
-        inspect: env.desktop?.inspectPage,
-        blobs: ctx.storage.blobs,
+      displayTools({
+        guide: codeGuideTools({
+          threadDir: store.attachmentsDir(threadId),
+          deferred: true,
+        }),
+        view: viewTools({deferred: !ctx.bots.ofThread(threadId)}),
+        page: pageTools({
+          threadId,
+          threadDir: store.attachmentsDir(threadId),
+          sandbox,
+          designDir: project.dirs[0],
+          projectKey: project.id,
+          choices: ctx.themeChoices,
+          inspect: env.desktop?.inspectPage,
+          blobs: ctx.storage.blobs,
+          deferred: true,
+        }),
+        directView: Boolean(ctx.bots.ofThread(threadId)),
       }),
       ...(env.desktop?.browser
         ? [
@@ -210,5 +218,49 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       }),
       ...(memory ? [memory] : []),
     );
+  };
+}
+
+/** The tool-catalog namespace holding rich display artifacts (pages, code guides, and non-bot views). */
+export const DISPLAY_NAMESPACE = 'display';
+
+/**
+ * Bundles the display tools into the deferred `display` namespace so their large schemas stay out of every turn.
+ * On bot threads (`directView: true`), `show_view` stays direct because bots render scannable answers with it on
+ * almost every reply.
+ */
+export function displayTools({
+  guide,
+  view,
+  page,
+  directView,
+}: {
+  guide: ToolProvider;
+  view: ToolProvider;
+  page: ToolProvider;
+  directView: boolean;
+}): ToolProvider {
+  const deferredTools = {
+    ...guide.tools,
+    ...(directView ? {} : view.tools),
+    ...page.tools,
+  };
+
+  return {
+    tools: directView ? {...view.tools} : {},
+    deferred: [
+      {
+        name: DISPLAY_NAMESPACE,
+        summary: directView
+          ? 'Rich display artifacts shown in the chat: interactive HTML pages and prototypes (show_page) and guided code walkthroughs (show_code_guide)'
+          : 'Rich display artifacts shown in the chat: native info cards (show_view), interactive HTML pages and prototypes (show_page), and guided code walkthroughs (show_code_guide)',
+        tools: deferredTools,
+      },
+    ],
+    sections: [
+      ...(guide.sections ?? []),
+      ...(view.sections ?? []),
+      ...(page.sections ?? []),
+    ],
   };
 }

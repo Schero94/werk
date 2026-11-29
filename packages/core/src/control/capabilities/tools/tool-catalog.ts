@@ -35,11 +35,11 @@ export interface ToolNamespace extends CatalogEntry {
 }
 
 /** A lookup listing this many tools or fewer gives their full schemas, saving the model a second lookup. */
-const FULL_UP_TO = 5;
+const FULL_UP_TO = 8;
 const BRIEF_CHARS = 160;
 const MAX_INSTRUCTIONS = 20_000;
 /** Most tools a keyword search returns, best matches first. */
-const MAX_QUERY_RESULTS = 8;
+const MAX_QUERY_RESULTS = FULL_UP_TO;
 
 /** `find_tools` and `call_tool` over `namespaces`. */
 export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {

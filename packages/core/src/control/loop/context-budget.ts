@@ -16,6 +16,8 @@ export interface BudgetSource {
   contextWindow(): number | undefined;
   /** The most images one request sends; the rest aren't counted. All of them when absent. */
   maxImages?(): number;
+  /** Whether the model accepts images; true when absent. When false, images aren't charged as image tokens. */
+  acceptsImages?(): boolean;
 }
 
 /**
@@ -27,6 +29,8 @@ export class ContextBudget {
   private _contextTokens = 0;
   /** How many messages `_contextTokens` covers; what came after is estimated. */
   private measuredAt = 0;
+  /** How many images the last measured call actually sent (after count, byte-cap and model-input filtering). */
+  private measuredImages = 0;
   /** Characters of the tool definitions the model is sent. */
   toolChars = 0;
 
@@ -49,15 +53,32 @@ export class ContextBudget {
     return this.nextRequestTokens() - window;
   }
 
-  /** The next request's size in tokens, estimated as `overLimit` describes. */
-  nextRequestTokens(): number {
+  /**
+   * The next request's size in tokens, estimated as `overLimit` describes. `extra` includes messages about to join the
+   * conversation (e.g. a step's pending tool results) before they are pushed to `source.messages`.
+   */
+  nextRequestTokens(extra: readonly ModelMessage[] = []): number {
     const {messages} = this.source;
-    if (this._contextTokens > 0)
-      return (
+    const all = extra.length ? [...messages, ...extra] : messages;
+    const view = modelView(all);
+
+    if (this._contextTokens > 0) {
+      const added = extra.length
+        ? [...messages.slice(this.measuredAt), ...extra]
+        : messages.slice(this.measuredAt);
+
+      const addedRefs = countAttachmentRefs(added);
+      const addedTextChars = textLength(added) - addedRefs * IMAGE_CHARS;
+      const netImages = this.acceptsImages()
+        ? Math.min(addedRefs, this.keptImages(view) - this.measuredImages)
+        : 0;
+
+      return Math.max(
+        0,
         this._contextTokens +
-        estimateTokens(textLength(messages.slice(this.measuredAt)))
+          estimateTokens(addedTextChars + netImages * IMAGE_CHARS),
       );
-    const view = modelView(messages);
+    }
 
     return estimateTokens(
       (this.source.systemPrompt()?.length ?? 0) +
@@ -67,11 +88,22 @@ export class ContextBudget {
     );
   }
 
-  /** Images the request leaves out to stay within the limit, which `textLength` counted. */
+  private acceptsImages(): boolean {
+    return this.source.acceptsImages?.() ?? true;
+  }
+
+  /** Images the request leaves out (unsupported by the model or dropped to stay within the limit), which `textLength` counted. */
   private leftOutImages(view: readonly ModelMessage[]): number {
+    const refs = countAttachmentRefs(view);
+    if (!this.acceptsImages()) return refs;
     const max = this.source.maxImages?.();
 
-    return max === undefined ? 0 : imagesToDrop(countAttachmentRefs(view), max);
+    return max === undefined ? 0 : imagesToDrop(refs, max);
+  }
+
+  /** Images the request keeps, under the model's input capability and count limit. */
+  private keptImages(view: readonly ModelMessage[]): number {
+    return countAttachmentRefs(view) - this.leftOutImages(view);
   }
 
   /** The next request's share of the context window; 0 without a window. */
@@ -83,15 +115,18 @@ export class ContextBudget {
 
   /** The conversation before `upTo` as it's sent now, in tokens, roughly. */
   sentTokens(upTo: number): number {
+    const view = modelView(this.source.messages.slice(0, upTo));
+
     return estimateTokens(
       (this.source.systemPrompt()?.length ?? 0) +
         this.toolChars +
-        textLength(modelView(this.source.messages.slice(0, upTo))),
+        textLength(view) -
+        this.leftOutImages(view) * IMAGE_CHARS,
     );
   }
 
-  /** Records a measured context size covering the first `at` messages. */
-  measure(tokens: number, at: number): void {
+  /** Records a measured context size covering the first `at` messages and how many images were actually sent. */
+  measure(tokens: number, at: number, sentImages?: number): void {
     if (tokens <= 0) {
       this.unmeasure();
 
@@ -100,12 +135,16 @@ export class ContextBudget {
 
     this._contextTokens = tokens;
     this.measuredAt = at;
+    this.measuredImages =
+      sentImages ??
+      this.keptImages(modelView(this.source.messages.slice(0, at)));
   }
 
   /** The request is smaller now; until the next call measures it, it's estimated whole. */
   unmeasure(): void {
     this._contextTokens = 0;
     this.measuredAt = 0;
+    this.measuredImages = 0;
   }
 
   contextFullMessage(over: number): string {

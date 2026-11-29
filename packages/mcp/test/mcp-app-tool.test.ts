@@ -47,8 +47,27 @@ const call = (input: object, id = 'c1') =>
     {
       type: 'tool-call',
       toolCallId: id,
-      toolName: 'loop_mcp',
-      input: JSON.stringify(input),
+      toolName: 'call_tool',
+      input: JSON.stringify({
+        namespace: 'loop',
+        tool: 'loop_mcp',
+        arguments: input,
+      }),
+    },
+    {
+      type: 'finish',
+      usage,
+      finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+    },
+  ]);
+
+const lookup = (id = 'lookup1') =>
+  step([
+    {
+      type: 'tool-call',
+      toolCallId: id,
+      toolName: 'find_tools',
+      input: JSON.stringify({namespace: 'loop', tools: ['loop_mcp']}),
     },
     {
       type: 'finish',
@@ -146,10 +165,15 @@ test('reads run without asking, and the prompt tells the agent to manage n8n Loo
   assert.match(finished(events)[0]?.output ?? '', /No MCP servers/);
   assert.match(
     JSON.stringify(model.doStreamCalls[0]?.prompt),
-    /n8n Loop's own setup.*loop_mcp/,
+    /n8n Loop's own setup.*loop_mcp.*loop namespace/,
   );
 
-  assert.ok(model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_mcp'));
+  // `loop_mcp` lives in the deferred `loop` namespace, not in the direct tool set.
+  assert.ok(!model.doStreamCalls[0]?.tools?.some(t => t.name === 'loop_mcp'));
+  assert.match(
+    JSON.stringify(model.doStreamCalls[0]?.prompt),
+    /- loop \([^)]*\): .*loop_mcp/,
+  );
 });
 
 test('adding a server is a proposal; the user saves its secret and it connects', async () => {
@@ -266,8 +290,9 @@ test("a proposal can't be turned into a different change", async () => {
 });
 
 test("the catalog is searched without asking, and adding from it proposes the entry's config", async () => {
-  const {session, events, model} = setup(
+  const {session, events} = setup(
     [
+      lookup(),
       call({action: 'search_catalog', query: 'issues'}),
       call({action: 'add', from_catalog: 'linear'}, 'c2'),
       done(),
@@ -276,22 +301,19 @@ test("the catalog is searched without asking, and adding from it proposes the en
   );
 
   await session.handle({type: 'session.message', text: 'connect linear'});
-  const [search] = finished(events);
+  const [found, search] = finished(events);
+  // The tool's own description says to look in the catalog first; the system prompt doesn't repeat it.
+  assert.match(
+    found?.output ?? '',
+    /search_catalog first and add with from_catalog/,
+  );
+
   assert.match(
     search?.output ?? '',
     /- linear: Linear — .*\n {2}verified; the user signs in from the card; https:\/\/mcp\.linear\.app\/mcp/,
   );
 
   assert.match(search?.output ?? '', /from_catalog/);
-  // The tool's own description says to look in the catalog first; the system prompt doesn't repeat it.
-  const mcpTool = model.doStreamCalls[0]?.tools?.find(
-    t => t.name === 'loop_mcp',
-  );
-
-  assert.match(
-    (mcpTool?.type === 'function' && mcpTool.description) || '',
-    /search_catalog first and add with from_catalog/,
-  );
 
   const [request] = approvals(events);
   assert.deepEqual(request?.action, {

@@ -114,13 +114,56 @@ test("the agent is warned once as the conversation nears the context window, and
   );
 
   assert.equal(notes[0], '');
+  // Includes live tokens from the pending tool result on top of the measured 82_005 tokens.
   assert.match(
     notes[1]!,
-    /takes 82% of the model's context window \(82005 of 100000 tokens\)/,
+    /takes 82% of the model's context window \(82\d\d\d of 100000 tokens\)/,
   );
 
   assert.equal(notes[2], '');
   assert.match(notes[3]!, /takes 96%.*nearly full\. Wrap up now/);
+});
+
+test('contextWindowNotes counts a large pending tool result live on step 0', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  // Multi-line file so read_file returns ~16_000 chars (~4_600 tokens), plus system prompt -> >80% of 8_000 window.
+  const bigOutput = `${'x'.repeat(80)}\n`.repeat(200);
+  const model = new MockLanguageModelV4({
+    doStream: [
+      stream([
+        {
+          type: 'tool-call',
+          toolCallId: 'big',
+          toolName: 'read_file',
+          input: JSON.stringify({path: 'big.txt'}),
+        },
+        {
+          type: 'finish',
+          usage: {
+            inputTokens: {total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0},
+            outputTokens: {total: 0, text: 0, reasoning: 0},
+          },
+          finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+        },
+      ]),
+      reply('Done.', 7_000),
+    ],
+  });
+
+  writeFileSync(path.join(dir, 'big.txt'), bigOutput);
+  const session = new Session({
+    model,
+    contextWindow: 8_000,
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'read big.txt'});
+  const [firstResult] = results(session.history);
+  assert.match(
+    firstResult ?? '',
+    /<system_reminder>\nThe conversation now takes \d+% of the model's context window/,
+  );
 });
 
 test("files the user changes while the agent works are named with the next step's results; the agent's own writes aren't", async () => {

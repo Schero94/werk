@@ -191,6 +191,7 @@ export function pageTools({
   choices,
   inspect,
   blobs,
+  deferred = false,
 }: {
   threadId: string;
   threadDir: string;
@@ -204,6 +205,7 @@ export function pageTools({
   inspect?: PageInspector;
   /** Optional cloud blob store: used when the sandbox runs in the cloud so previews are persisted there. */
   blobs?: BlobStore;
+  deferred?: boolean;
 }): ExtraTools {
   const mounts = sandbox.mounts;
   const projectDir = mounts[0]?.path;
@@ -530,7 +532,12 @@ export function pageTools({
       {
         slot: 'app',
         title: 'Pages',
-        body: SECTION,
+        body: deferred
+          ? SECTION.replace(
+              'show_page shows',
+              "show_page (in the tool catalog's display namespace) shows",
+            )
+          : SECTION,
         ...(folder && {context: `This thread's pages folder: \`${folder}\``}),
       },
     ],
