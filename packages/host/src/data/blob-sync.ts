@@ -31,6 +31,19 @@ export function isLegacyThreadBlobKey(key: string): boolean {
   return /^threads\/[^/]+\.(?:json|journal\.jsonl)$/.test(key);
 }
 
+/**
+ * Machine-local scratch/cache files inside `threads/<id>/` that must never be synced to cloud blob storage:
+ * - `threads/<id>/browser/...`: raw local PNG scratch copies from `browser_screenshot` (the screenshot itself is
+ *   already persisted as a downscaled attachment under `threads/<id>/<uuid>.png` via `saveImage`).
+ * - `threads/<id>/previews/<key>.thumbs/...`: local thumbnail cache regenerated on demand.
+ */
+export function isLocalOnlyThreadBlobKey(key: string): boolean {
+  return (
+    /^threads\/[^/]+\/browser\//.test(key) ||
+    /^threads\/[^/]+\/previews\/[^/]+\.thumbs\//.test(key)
+  );
+}
+
 /** Validates that a blob key is a safe relative POSIX path under one of `DEFAULT_BLOB_PREFIXES`. */
 export function isSafeBlobKey(key: string): boolean {
   if (!key || key.startsWith('/') || key.includes('\\') || key.includes('\0')) {
@@ -39,7 +52,7 @@ export function isSafeBlobKey(key: string): boolean {
 
   const parts = key.split('/');
   if (parts.some(p => p === '' || p === '.' || p === '..')) return false;
-  if (isLegacyThreadBlobKey(key)) return false;
+  if (isLegacyThreadBlobKey(key) || isLocalOnlyThreadBlobKey(key)) return false;
 
   return (DEFAULT_BLOB_PREFIXES as readonly string[]).includes(parts[0]!);
 }
@@ -66,9 +79,13 @@ export async function walkBlobFiles(
       const full = join(dir, entry.name);
 
       if (entry.isDirectory()) {
+        if (isLocalOnlyThreadBlobKey(`${rel}/`)) continue;
         await walk(full, rel);
       } else if (entry.isFile()) {
-        if (isLegacyThreadBlobKey(rel)) continue;
+        if (isLegacyThreadBlobKey(rel) || isLocalOnlyThreadBlobKey(rel)) {
+          continue;
+        }
+
         files.push({key: rel, full});
       }
     }

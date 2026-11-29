@@ -902,3 +902,15 @@ export interface AccountStatus {
 export interface GhTokenSyncResult {
   status: 'synced' | 'unchanged' | 'missing';
 }
+
+/** Result of optimizing local synced blob storage (preview CAS migration, gzipping logs/patches, GC). */
+export interface StorageOptimizeResult {
+  beforeBytes: number;
+  afterBytes: number;
+  savedBytes: number;
+  previewsMigrated: number;
+  agentsCompressed: number;
+  turnsCompressed: number;
+  previewAssetsRemoved: number;
+  durationMs: number;
+}

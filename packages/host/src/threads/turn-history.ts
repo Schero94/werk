@@ -1,5 +1,6 @@
 import {existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {gunzipSync, gzipSync} from 'node:zlib';
 
 import type {GitHost} from '../git/git-host';
 import {dropTurnSnapshots} from '../git/snapshot';
@@ -81,7 +82,16 @@ export class TurnHistory {
   }
 
   patch(name: string): string {
-    return readFileSync(join(this.dir, name), 'utf8');
+    const primary = join(this.dir, name);
+    const alt = name.endsWith('.gz')
+      ? join(this.dir, name.slice(0, -3))
+      : join(this.dir, `${name}.gz`);
+
+    const raw = existsSync(primary) ? readFileSync(primary) : readFileSync(alt);
+
+    return raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b
+      ? gunzipSync(raw).toString('utf8')
+      : raw.toString('utf8');
   }
 
   /** The patches to apply on each repository's base, in order, to get to the last recorded turn. */
@@ -175,14 +185,19 @@ export class TurnHistory {
     diff: Awaited<ReturnType<typeof turnDiff>>,
     s: {commit: string; tree: string},
   ): TurnRepoEntry {
-    const name = diff.patch ? `${turn}-${fileKey(key)}.patch` : null;
-    if (name) writeFileAtomic(join(this.dir, name), diff.patch);
+    const name = diff.patch ? `${turn}-${fileKey(key)}.patch.gz` : null;
+    const gz = name ? gzipSync(Buffer.from(diff.patch, 'utf8')) : null;
+
+    if (name && gz) {
+      writeFileAtomic(join(this.dir, name), gz);
+      rmSync(join(this.dir, name.slice(0, -3)), {force: true});
+    }
 
     return {
       commit: s.commit,
       tree: s.tree,
       patch: name,
-      bytes: Buffer.byteLength(diff.patch),
+      bytes: gz?.byteLength ?? 0,
       files: diff.files.length,
       notCarried: diff.notCarried,
     };

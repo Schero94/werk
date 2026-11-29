@@ -4,6 +4,7 @@ import {join, resolve, sep} from 'node:path';
 import type {AppContext} from '../app-context';
 import {stagedDir} from '../canvas/preview';
 import {deleteThreadBlobs} from '../data/blob-sync';
+import {sweepOrphanPreviewAssets} from '../data/optimize-storage';
 import type {DocumentStore} from '../data/storage';
 import {VIEW_STATE_DOC} from '../view-state';
 
@@ -56,6 +57,7 @@ export interface OrphanSweepResult {
   removedStagedEntries: number;
   removedCloudBlobThreads: number;
   removedDbThreadLogs: number;
+  removedPreviewAssets: number;
 }
 
 export interface ArchivePurgeOptions {
@@ -543,6 +545,12 @@ export async function sweepOrphanedStorage(
     removedStagedEntries: await sweepStagedFiles(ctx.env.dataDir, stagedCutoff),
     removedCloudBlobThreads: await sweepOrphanCloudBlobs(ctx, liveThreads),
     removedDbThreadLogs: await sweepOrphanDbThreadLogs(ctx, liveThreads),
+    removedPreviewAssets: ctx.storage.blobs
+      ? 0
+      : await sweepOrphanPreviewAssets(ctx.env.dataDir, {
+          now,
+          graceMs: options.minAgeMs ?? ORPHAN_MIN_AGE_MS,
+        }),
   };
 }
 

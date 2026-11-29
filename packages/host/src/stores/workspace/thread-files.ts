@@ -1,5 +1,6 @@
 import {cpSync, existsSync, mkdirSync, readFileSync, rmSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, join, relative, sep} from 'node:path';
+import {gunzipSync, gzipSync} from 'node:zlib';
 
 import type {AgentRecord, AgentStore} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
@@ -210,8 +211,21 @@ export class ThreadFiles {
   /** Copies what a fork keeps of its source: attachments and subagents, and an import's files when it was one. */
   copyForFork(sourceId: string, id: string, imported: boolean): void {
     const attachments = this.attachmentsDir(sourceId);
-    if (existsSync(attachments))
-      cpSync(attachments, this.attachmentsDir(id), {recursive: true});
+
+    if (existsSync(attachments)) {
+      cpSync(attachments, this.attachmentsDir(id), {
+        recursive: true,
+        filter: src => {
+          const rel = relative(attachments, src).split(sep).join('/');
+          if (!rel) return true;
+          if (rel === 'browser' || rel.startsWith('browser/')) return false;
+          if (/^previews\/[^/]+\.thumbs(?:\/|$)/.test(rel)) return false;
+
+          return true;
+        },
+      });
+    }
+
     // Subagent transcripts too, so the fork can show them and resume an interrupted one.
     const agents = this.agentsDir(sourceId);
     this.flushAgentSaves(agents);
@@ -269,33 +283,59 @@ export class ThreadFiles {
     };
   }
 
-  /** Where a thread's subagents keep their records, one file each. */
+  /** Where a thread's subagents keep their records, one gzipped JSON file each (with legacy .json read fallback). */
   agentStore(threadId: string): AgentStore {
-    const file = (agentId: string) => {
+    const validate = (agentId: string) => {
       if (!/^[\w-]{1,100}$/.test(agentId))
         throw new Error(`Invalid subagent id "${agentId}".`);
+    };
+
+    const gzFile = (agentId: string) => {
+      validate(agentId);
+
+      return join(this.agentsDir(threadId), `${agentId}.json.gz`);
+    };
+
+    const legacyFile = (agentId: string) => {
+      validate(agentId);
 
       return join(this.agentsDir(threadId), `${agentId}.json`);
     };
 
     const write = (path: string, record: AgentRecord) => {
       mkdirSync(this.agentsDir(threadId), {recursive: true});
-      writeFileAtomic(path, JSON.stringify(record));
+      writeFileAtomic(path, gzipSync(Buffer.from(JSON.stringify(record))));
+
+      if (path.endsWith('.json.gz')) {
+        rmSync(path.slice(0, -3), {force: true});
+      }
     };
 
     return {
       load: agentId => {
-        const path = file(agentId);
+        const path = gzFile(agentId);
         this.flushAgentSave(path);
 
         try {
-          return JSON.parse(readFileSync(path, 'utf8')) as AgentRecord;
+          const raw = readFileSync(path);
+          const json =
+            raw.length >= 2 && raw[0] === 0x1f && raw[1] === 0x8b
+              ? gunzipSync(raw).toString('utf8')
+              : raw.toString('utf8');
+
+          return JSON.parse(json) as AgentRecord;
         } catch {
-          return undefined;
+          try {
+            return JSON.parse(
+              readFileSync(legacyFile(agentId), 'utf8'),
+            ) as AgentRecord;
+          } catch {
+            return undefined;
+          }
         }
       },
       save: record => {
-        const path = file(record.id);
+        const path = gzFile(record.id);
         const waiting = this.agentSaves.get(path);
 
         // Finished: written now, along with anything waiting.
@@ -344,7 +384,14 @@ export class ThreadFiles {
 
     try {
       mkdirSync(dirname(path), {recursive: true});
-      writeFileAtomic(path, JSON.stringify(waiting.record));
+      writeFileAtomic(
+        path,
+        gzipSync(Buffer.from(JSON.stringify(waiting.record))),
+      );
+
+      if (path.endsWith('.json.gz')) {
+        rmSync(path.slice(0, -3), {force: true});
+      }
     } catch (err) {
       console.error(`Couldn't save the subagent record ${path}:`, err);
     }

@@ -112,6 +112,7 @@ import type {
   DevDataState,
   FileDiff,
   GhTokenSyncResult,
+  StorageOptimizeResult,
   GitJobOutcome,
   GitState,
   LocalBranch,
@@ -962,6 +963,8 @@ export const invokes = {
   accountSyncDownload: returns<AccountStatus>()(none),
   /** Skips an active sign-in/sign-out sync or cancels an in-flight background sync. */
   accountCancelSync: returns<AccountStatus>()(none),
+  /** Optimizes local synced blob storage (migrates legacy previews to CAS, gzips logs/patches, GCs assets). */
+  accountOptimizeStorage: returns<StorageOptimizeResult>()(none),
   /** Reads `gh auth token` on this computer and saves it into settings if it changed. */
   syncGhToken: returns<GhTokenSyncResult>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;

@@ -1,6 +1,7 @@
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {join, relative, sep} from 'node:path';
+import {gunzipSync} from 'node:zlib';
 
 import type {Catalog} from '@n8n-loop/core';
 import type {McpView, MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
@@ -249,17 +250,49 @@ export async function buildThreadExport(
   /** Every file under `dir` as `prefix/…`; text is cleaned, other files go as they are. */
   async function addFolder(dir: string, prefix: string, part: string) {
     if (!existsSync(dir)) return;
+    const gunzipText = prefix === 'agents' || prefix === 'turns';
 
     for (const file of walk(dir)) {
-      const name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
+      let name = `${prefix}/${relative(dir, file).split(sep).join('/')}`;
 
       try {
-        const raw = await readFile(file);
+        let raw = await readFile(file);
+
+        if (
+          gunzipText &&
+          name.endsWith('.gz') &&
+          raw.length >= 2 &&
+          raw[0] === 0x1f &&
+          raw[1] === 0x8b
+        ) {
+          raw = gunzipSync(raw);
+          name = name.slice(0, -3);
+        }
+
         const text = asText(raw);
         if (text === null) add(name, raw, part);
         else if (name.endsWith('.json')) {
           try {
-            await addJson(name, JSON.parse(text), part);
+            const parsed = JSON.parse(text);
+
+            if (name === 'turns/index.json' && Array.isArray(parsed?.turns)) {
+              for (const turn of parsed.turns) {
+                if (!turn?.repos || typeof turn.repos !== 'object') continue;
+
+                for (const repo of Object.values(
+                  turn.repos as Record<string, {patch?: string | null}>,
+                )) {
+                  if (
+                    typeof repo?.patch === 'string' &&
+                    repo.patch.endsWith('.patch.gz')
+                  ) {
+                    repo.patch = repo.patch.slice(0, -3);
+                  }
+                }
+              }
+            }
+
+            await addJson(name, parsed, part);
           } catch {
             addText(name, text, part);
           }

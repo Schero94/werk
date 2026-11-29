@@ -305,6 +305,8 @@ export function pageTools({
         join(dir, 'index.html'),
         canvasDocument(input.title, input.html, themeCss(theme.tokens)),
       );
+
+      await deduplicatePreviewDir(dir, dirname(dirname(threadDir)));
     } catch (err) {
       return fail((err as Error).message);
     }

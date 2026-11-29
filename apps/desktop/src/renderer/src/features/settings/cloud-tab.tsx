@@ -5,6 +5,7 @@ import type {
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {
   DownloadIcon,
+  HardDriveIcon,
   Loader2Icon,
   LogOutIcon,
   RefreshCwIcon,
@@ -30,6 +31,7 @@ import {Switch} from '@/components/ui/switch';
 import {
   accountInitial,
   formatAccountError,
+  formatSyncBytes,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
@@ -181,6 +183,8 @@ export function CloudTab({
 function DesktopAccountSection() {
   const status = useAccountStatus();
   const [busy, setBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
+  const [optimizeMsg, setOptimizeMsg] = useState<string | null>(null);
   const [ghMsg, setGhMsg] = useState<string | null>(null);
   const [localError, setLocalError] = useState<{
     signedIn: boolean;
@@ -300,6 +304,41 @@ function DesktopAccountSection() {
       setAccountStatus(next);
     } catch (err) {
       setError(formatAccountError(err));
+    }
+  };
+
+  const optimizeStorage = async () => {
+    const api = local();
+    if (!api) return;
+    setOptimizing(true);
+    setOptimizeMsg(null);
+    setError(null);
+
+    try {
+      const res = await api.accountOptimizeStorage();
+      const items =
+        res.previewsMigrated +
+        res.agentsCompressed +
+        res.turnsCompressed +
+        res.previewAssetsRemoved;
+
+      if (res.savedBytes > 0) {
+        setOptimizeMsg(
+          `Saved ${formatSyncBytes(res.savedBytes)} (${formatSyncBytes(res.beforeBytes)} → ${formatSyncBytes(res.afterBytes)}).`,
+        );
+      } else if (items > 0) {
+        setOptimizeMsg(
+          `Optimized ${items} ${items === 1 ? 'item' : 'items'} (${formatSyncBytes(res.afterBytes)} total).`,
+        );
+      } else {
+        setOptimizeMsg(
+          `Already optimized (${formatSyncBytes(res.afterBytes)} total).`,
+        );
+      }
+    } catch (err) {
+      setError(formatAccountError(err));
+    } finally {
+      setOptimizing(false);
     }
   };
 
@@ -426,6 +465,28 @@ function DesktopAccountSection() {
                 </div>
               )}
               <SettingsRow
+                title="Optimize storage"
+                description={
+                  optimizeMsg ??
+                  'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets before syncing.'
+                }
+              >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-3"
+                  disabled={working || backgroundSyncing || optimizing}
+                  onClick={() => void optimizeStorage()}
+                >
+                  {optimizing ? (
+                    <Loader2Icon size={13} className="animate-spin" />
+                  ) : (
+                    <HardDriveIcon size={13} />
+                  )}
+                  {optimizing ? 'Optimizing…' : 'Optimize'}
+                </Button>
+              </SettingsRow>
+              <SettingsRow
                 title="Sync on sign-in and sign-out"
                 description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
               >
@@ -515,16 +576,40 @@ function DesktopAccountSection() {
           </div>
         )}
         {!working && (
-          <SettingsRow
-            title="Sync on sign-in and sign-out"
-            description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
-          >
-            <Switch
-              checked={Boolean(status.autoSync)}
-              onCheckedChange={on => void toggleAutoSync(on)}
-              aria-label="Sync on sign-in and sign-out"
-            />
-          </SettingsRow>
+          <>
+            <SettingsRow
+              title="Optimize storage"
+              description={
+                optimizeMsg ??
+                'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets.'
+              }
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-3"
+                disabled={optimizing}
+                onClick={() => void optimizeStorage()}
+              >
+                {optimizing ? (
+                  <Loader2Icon size={13} className="animate-spin" />
+                ) : (
+                  <HardDriveIcon size={13} />
+                )}
+                {optimizing ? 'Optimizing…' : 'Optimize'}
+              </Button>
+            </SettingsRow>
+            <SettingsRow
+              title="Sync on sign-in and sign-out"
+              description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
+            >
+              <Switch
+                checked={Boolean(status.autoSync)}
+                onCheckedChange={on => void toggleAutoSync(on)}
+                aria-label="Sync on sign-in and sign-out"
+              />
+            </SettingsRow>
+          </>
         )}
         {shownError && (
           <div className="border-t border-hairline-soft py-3.5">

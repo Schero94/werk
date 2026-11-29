@@ -15,7 +15,7 @@ import {dirname} from 'node:path';
  */
 export function writeFileAtomic(
   path: string,
-  data: string,
+  data: string | Uint8Array,
   mode = 0o600,
 ): void {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -24,7 +24,16 @@ export function writeFileAtomic(
     const fd = openSync(tmp, 'w', mode);
 
     try {
-      writeSync(fd, data);
+      if (typeof data === 'string') {
+        writeSync(fd, data);
+      } else {
+        let offset = 0;
+
+        while (offset < data.byteLength) {
+          offset += writeSync(fd, data, offset);
+        }
+      }
+
       fsyncSync(fd);
     } finally {
       closeSync(fd);

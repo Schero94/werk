@@ -67,6 +67,7 @@ const LOCAL_ONLY_INVOKES = [
   'accountSyncUpload',
   'accountSyncDownload',
   'accountCancelSync',
+  'accountOptimizeStorage',
   'syncGhToken',
 ] as const satisfies readonly InvokeName[];
 

@@ -1,4 +1,5 @@
 import {mkdir, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import vm from 'node:vm';
 
@@ -527,11 +528,10 @@ function browserTool<S extends z.ZodType>(
 /** The tools that let the agent drive the browser built into the app, in a deferred catalog namespace. */
 export function browserTools({
   browser,
-  threadDir,
 }: {
   browser: BrowserControl;
-  /** Where screenshots are kept, so the user can open them later. */
-  threadDir: string;
+  /** @deprecated Screenshots now go to the OS temp dir to avoid double-storing in threadDir. */
+  threadDir?: string;
 }): ExtraTools {
   let lastRead: {url: string; text: string} | null = null;
 
@@ -648,7 +648,9 @@ export function browserTools({
           throw new Error(
             "Nothing to capture: the browser isn't showing a page. Open one with browser_open first.",
           );
-        const dir = join(threadDir, 'browser');
+        // Write scratch copy to tmpdir instead of threadDir/browser so screenshots aren't
+        // stored twice in the thread's data dir (the runtime already persists the returned image).
+        const dir = join(tmpdir(), 'n8n-loop-browser');
         await mkdir(dir, {recursive: true});
         const file = join(dir, `${callId ?? Date.now()}.png`);
         await writeFile(file, png);

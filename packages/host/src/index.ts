@@ -98,6 +98,12 @@ export {
   type StorageSnapshot,
 } from './data/snapshot.ts';
 export {
+  optimizeStorage,
+  sweepOrphanPreviewAssets,
+  type OptimizeStorageOptions,
+  type OptimizeStorageResult,
+} from './data/optimize-storage.ts';
+export {
   buildSyncManifest,
   diffSyncManifests,
   exportSyncMeta,
