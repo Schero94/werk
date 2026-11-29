@@ -6,6 +6,7 @@ import type {
 } from '@n8n-loop/protocol';
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 
+import type {Jobs} from '../../execution/jobs.ts';
 import type {Sandbox} from '../../execution/sandbox.ts';
 import type {NoteSource} from '../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
@@ -59,6 +60,8 @@ export interface ChildOptions {
   /** The harness for `model`; required in practice when `model` differs from the parent's. */
   modelHarness?: ModelHarness;
   sandbox?: Sandbox;
+  /** Child-scoped background commands, owned by the caller and stopped when the child finishes. */
+  jobs?: Jobs;
   cacheKey?: string;
   history?: ModelMessage[];
   firstSeq?: number;

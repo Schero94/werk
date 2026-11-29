@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -18,6 +18,7 @@ import {
   toolFromDef,
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
+import {Jobs} from '../../src/execution/jobs.ts';
 import {type AgentRecord, agentTools, Session} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
@@ -25,17 +26,37 @@ function setup(
   steps: ReturnType<typeof textStep>[],
   store = new MemoryAgentStore(),
   services?: ToolNamespace[],
-  extra: {maxSteps?: number; timeoutMs?: number; maxConcurrent?: number} = {},
+  extra: {
+    maxSteps?: number;
+    timeoutMs?: number;
+    maxConcurrent?: number;
+    fullAgents?: boolean;
+    policy?: ApprovalPolicy;
+    parentJobs?: Jobs;
+    longRunning?: boolean;
+  } = {},
 ) {
-  const {dir, sandbox} = tempSandbox();
+  const {dir, sandbox: baseSandbox} = tempSandbox();
+  const sandbox =
+    extra.longRunning === false
+      ? Object.assign(
+          Object.create(Object.getPrototypeOf(baseSandbox)),
+          baseSandbox,
+          {longRunning: false},
+        )
+      : baseSandbox;
+
   writeFileSync(path.join(dir, 'auth.ts'), 'export function login() {}\n');
   // Parent and subagent share the mock, so its replies are consumed in the order the calls happen.
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
+  const {policy, parentJobs, longRunning: _, ...agentExtra} = extra;
   const session = new Session({
     id: 'thread-1',
     model,
     sandbox,
+    ...(policy ? {policy} : {}),
+    ...(parentJobs ? {jobs: parentJobs} : {}),
     loadTools: async () =>
       agentTools({
         model,
@@ -44,12 +65,12 @@ function setup(
         store,
         parentId: 'thread-1',
         ...(services ? {services} : {}),
-        ...extra,
+        ...agentExtra,
       }),
     onEvent: e => events.push(e),
   });
 
-  return {model, events, session, store};
+  return {dir, model, events, session, store};
 }
 
 const spawn = (id: string, input: object) =>
@@ -611,6 +632,359 @@ test("a subagent reads connected services without asking, and can't reach the to
     JSON.stringify(model.doStreamCalls[3]!.prompt),
     /No tool \\"create_issue\\" in tracker/,
   );
+});
+
+const isAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test('explore subagent omits background parameter and job tools from run_command', async () => {
+  const {model, session} = setup([
+    spawn('call-1', {task: 'Check files'}),
+    textStep('Done.'),
+    textStep('Done.'),
+  ]);
+
+  await session.handle({type: 'session.message', text: 'check'});
+
+  const childTools = model.doStreamCalls[1]!.tools!;
+  const names = childTools.map(t => t.name);
+  assert.ok(!names.includes('command_output'));
+  assert.ok(!names.includes('command_stop'));
+
+  const runCmd = childTools.find(t => t.name === 'run_command');
+  assert.ok(runCmd && runCmd.type === 'function');
+  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
+    .properties;
+
+  assert.ok(!('background' in props));
+  assert.doesNotMatch(
+    runCmd.description ?? '',
+    /background: true|command_output|command_stop/,
+  );
+});
+
+test('general subagent gets child-scoped Jobs with command_output and command_stop, isolated from parent Jobs', async () => {
+  const parentJobs = new Jobs();
+  const {model, session} = setup(
+    [
+      spawn('call-1', {
+        agent: 'general',
+        description: 'Run background task',
+        task: 'Start a background command and read its output',
+      }),
+      callsStep([
+        'run_command',
+        {command: 'echo hello; sleep 2; echo done', background: true},
+        'sub-1',
+      ]),
+      callsStep(['command_output', {wait_ms: 10_000}, 'sub-2']),
+      textStep('Background job finished with done.'),
+      textStep('Subagent finished.'),
+    ],
+    undefined,
+    undefined,
+    {fullAgents: true, policy: 'yolo', parentJobs},
+  );
+
+  await session.handle({type: 'session.message', text: 'run it'});
+
+  const childTools = model.doStreamCalls[1]!.tools!;
+  const names = childTools.map(t => t.name);
+  assert.ok(names.includes('command_output'));
+  assert.ok(names.includes('command_stop'));
+
+  const runCmd = childTools.find(t => t.name === 'run_command');
+  assert.ok(runCmd && runCmd.type === 'function');
+  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
+    .properties;
+
+  assert.ok('background' in props);
+
+  // Child saw its background job output and parent Jobs never saw the child's job.
+  assert.match(JSON.stringify(model.doStreamCalls[3]!.prompt), /done/);
+  assert.equal(parentJobs.running().length, 0);
+  assert.equal(parentJobs.latest(), undefined);
+});
+
+test('general subagent auto-stops running background jobs in finally on completion, step-limit, and abort', async () => {
+  const runCase = async (mode: 'completed' | 'step-limit' | 'aborted') => {
+    const pidFile = `bg-${mode}.pid`;
+    const steps =
+      mode === 'completed'
+        ? [
+            spawn('call-1', {
+              agent: 'general',
+              description: 'Start server',
+              task: 'Start a long-running command',
+            }),
+            callsStep([
+              'run_command',
+              {
+                command: `echo $$ > ${pidFile}; exec sleep 60`,
+                background: true,
+              },
+              'sub-1',
+            ]),
+            textStep('Started it and left it running.'),
+            textStep('Parent done.'),
+          ]
+        : mode === 'step-limit'
+          ? [
+              spawn('call-1', {
+                agent: 'general',
+                description: 'Start server',
+                task: 'Start a long-running command',
+              }),
+              callsStep([
+                'run_command',
+                {
+                  command: `echo $$ > ${pidFile}; exec sleep 60`,
+                  background: true,
+                },
+                'sub-1',
+              ]),
+              textStep('Parent saw step-limit.'),
+            ]
+          : [
+              spawn('call-1', {
+                agent: 'general',
+                description: 'Start server',
+                task: 'Start a long-running command',
+              }),
+              callsStep([
+                'run_command',
+                {
+                  command: `echo $$ > ${pidFile}; exec sleep 60`,
+                  background: true,
+                },
+                'sub-1',
+              ]),
+              textStep('Never reached.'),
+              textStep('Parent saw abort.'),
+            ];
+
+    const {dir, model, session} = setup(steps, undefined, undefined, {
+      fullAgents: true,
+      policy: 'yolo',
+      ...(mode === 'step-limit' ? {maxSteps: 1} : {}),
+      ...(mode === 'aborted' ? {timeoutMs: 200} : {}),
+    });
+
+    if (mode === 'aborted') {
+      // Stall on the child's second model call (index 2) until the subagent timeout aborts it.
+      const doStream = model.doStream.bind(model);
+      let calls = 0;
+
+      model.doStream = async opts => {
+        const signal = opts.abortSignal;
+
+        if (++calls === 3 && signal) {
+          await new Promise((_, reject) => {
+            if (signal.aborted) reject(signal.reason);
+            else
+              signal.addEventListener('abort', () => reject(signal.reason), {
+                once: true,
+              });
+          });
+        }
+
+        return doStream(opts);
+      };
+    }
+
+    await session.handle({type: 'session.message', text: `test ${mode}`});
+
+    const pid = Number(readFileSync(path.join(dir, pidFile), 'utf8').trim());
+    assert.ok(
+      Number.isInteger(pid) && pid > 0,
+      `expected valid pid for ${mode}`,
+    );
+
+    assert.equal(
+      isAlive(pid),
+      false,
+      `background process ${pid} should be stopped after ${mode}`,
+    );
+  };
+
+  await runCase('completed');
+  await runCase('step-limit');
+  await runCase('aborted');
+});
+
+test('general subagent on a non-longRunning sandbox omits background parameter and job tools', async () => {
+  const {model, session} = setup(
+    [
+      spawn('call-1', {
+        agent: 'general',
+        description: 'Check cloud sandbox',
+        task: 'Inspect workspace',
+      }),
+      textStep('Inspected.'),
+      textStep('Done.'),
+    ],
+    undefined,
+    undefined,
+    {fullAgents: true, policy: 'yolo', longRunning: false},
+  );
+
+  await session.handle({type: 'session.message', text: 'inspect'});
+
+  const childTools = model.doStreamCalls[1]!.tools!;
+  const names = childTools.map(t => t.name);
+  assert.ok(!names.includes('command_output'));
+  assert.ok(!names.includes('command_stop'));
+
+  const runCmd = childTools.find(t => t.name === 'run_command');
+  assert.ok(runCmd && runCmd.type === 'function');
+  const props = (runCmd.inputSchema as {properties: Record<string, unknown>})
+    .properties;
+
+  assert.ok(!('background' in props));
+  assert.doesNotMatch(
+    runCmd.description ?? '',
+    /background: true|command_output|command_stop/,
+  );
+});
+
+test('resuming a completed subagent with the same normalized task returns its saved report without running again', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      status: 'completed',
+      task: 'Where is login?',
+      report: 'Saved findings.',
+    }),
+  );
+
+  const {model, session} = setup(
+    [
+      spawn('call-2', {task: '  where   is login... ', resume: 'call-1'}),
+      textStep('Used saved findings.'),
+    ],
+    store,
+  );
+
+  await session.handle({type: 'session.message', text: 'continue'});
+
+  assert.equal(model.doStreamCalls.length, 2);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]!.prompt),
+    /Saved findings\./,
+  );
+});
+
+test('resuming a completed subagent with a new follow-up task runs against saved history and persists updated state', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      status: 'completed',
+      description: 'Find login',
+      task: 'Where is login?',
+      report: 'login is at auth.ts:1.',
+      history: [
+        {role: 'user', content: 'Where is login?'},
+        {role: 'assistant', content: 'login is at auth.ts:1.'},
+      ],
+    }),
+  );
+
+  const {model, session} = setup(
+    [
+      spawn('call-2', {
+        description: 'Check logout',
+        task: 'Now check if there is a logout function too.',
+        resume: 'call-1',
+      }),
+      textStep('No logout function exists in auth.ts.'),
+      textStep('Confirmed no logout.'),
+      // A subsequent resume with the same follow-up task returns the new cached report without calling the model.
+      spawn('call-3', {
+        description: 'Check logout',
+        task: 'Now check if there is a logout function too',
+        resume: 'call-1',
+      }),
+      textStep('Reused follow-up report.'),
+    ],
+    store,
+  );
+
+  await session.handle({type: 'session.message', text: 'follow up'});
+
+  // The child received its prior history plus the new follow-up task directly (not an interruption message).
+  const childPrompt = JSON.stringify(model.doStreamCalls[1]!.prompt);
+  assert.match(childPrompt, /login is at auth\.ts:1/);
+  assert.match(childPrompt, /Now check if there is a logout function too\./);
+  assert.doesNotMatch(childPrompt, /You were interrupted/);
+
+  const saved = store.load('call-1');
+  assert.equal(saved?.status, 'completed');
+  assert.equal(saved?.task, 'Now check if there is a logout function too.');
+  assert.equal(saved?.description, 'Check logout');
+  assert.equal(saved?.report, 'No logout function exists in auth.ts.');
+  assert.ok((saved?.history.length ?? 0) >= 4);
+
+  // Calling resume again with the same normalized follow-up task returns the updated cached report without running the child.
+  await session.handle({type: 'session.message', text: 'repeat follow up'});
+  assert.equal(model.doStreamCalls.length, 5);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[4]!.prompt),
+    /No logout function exists in auth\.ts\./,
+  );
+});
+
+test('resuming a completed general subagent with a follow-up task gets fresh child-scoped Jobs and cleans up in finally', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      agent: 'general',
+      status: 'completed',
+      description: 'Initial work',
+      task: 'Inspect repo',
+      report: 'Inspected.',
+      history: [
+        {role: 'user', content: 'Inspect repo'},
+        {role: 'assistant', content: 'Inspected.'},
+      ],
+    }),
+  );
+
+  const {dir, session} = setup(
+    [
+      spawn('call-2', {
+        agent: 'general',
+        description: 'Start follow-up job',
+        task: 'Start a background process for verification',
+        resume: 'call-1',
+      }),
+      callsStep([
+        'run_command',
+        {command: 'echo $$ > bg-resume.pid; exec sleep 60', background: true},
+        'sub-1',
+      ]),
+      textStep('Verification job started.'),
+      textStep('Done.'),
+    ],
+    store,
+    undefined,
+    {fullAgents: true, policy: 'yolo'},
+  );
+
+  await session.handle({type: 'session.message', text: 'verify'});
+
+  const pid = Number(
+    readFileSync(path.join(dir, 'bg-resume.pid'), 'utf8').trim(),
+  );
+
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  assert.equal(isAlive(pid), false);
 });
 
 function record(patch: Partial<AgentRecord>): AgentRecord {

@@ -6,15 +6,19 @@ import {test} from 'node:test';
 
 import type {CoreEventInput} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
+import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
+import {runCommandTool} from '../../src/control/capabilities/tools/run-command.ts';
 import {forModel, Jobs} from '../../src/execution/jobs.ts';
+import {Session} from '../../src/index.ts';
 import {
   buildContext,
   renderReminder,
   stateOf,
 } from '../../src/intelligence/context/context-block.ts';
 import {jobNotes} from '../../src/intelligence/context/job-notes.ts';
+import {textStep} from '../helpers.ts';
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-jobs-'));
@@ -291,4 +295,97 @@ test('the model reads output without colours, with progress lines at their last 
     forModel('\x1b[32mok\x1b[0m\n10%\r50%\r100%\ndone\r\n'),
     'ok\n100%\ndone\n',
   );
+});
+
+test('runCommandTool omits background parameter and job instructions when background is false', () => {
+  const withBg = runCommandTool({background: true}).spec;
+  const withoutBg = runCommandTool({background: false}).spec;
+
+  const withProps = (
+    withBg.inputSchema as unknown as {shape: Record<string, unknown>}
+  ).shape;
+
+  const withoutProps = (
+    withoutBg.inputSchema as unknown as {shape: Record<string, unknown>}
+  ).shape;
+
+  assert.ok('background' in withProps);
+  assert.match(withBg.description, /background: true/);
+  assert.match(withBg.description, /command_output/);
+
+  assert.ok(!('background' in withoutProps));
+  assert.doesNotMatch(
+    withoutBg.description,
+    /background|command_output|command_stop|nohup|job id/,
+  );
+});
+
+test('Session exposes background command tools only when jobs and sandbox.longRunning are both available', async () => {
+  const runToolsFor = async (opts: {jobs?: Jobs; longRunning?: boolean}) => {
+    const {sandbox} = setup();
+    const targetSandbox =
+      opts.longRunning === false
+        ? Object.assign(
+            Object.create(Object.getPrototypeOf(sandbox)),
+            sandbox,
+            {
+              longRunning: false,
+            },
+          )
+        : sandbox;
+
+    const model = new MockLanguageModelV4({doStream: [textStep('done')]});
+    const session = new Session({
+      id: 'thread-bg',
+      model,
+      sandbox: targetSandbox,
+      onEvent: () => {},
+      ...(opts.jobs ? {jobs: opts.jobs} : {}),
+    });
+
+    await session.handle({type: 'session.message', text: 'hi'});
+
+    return model.doStreamCalls[0]!.tools!;
+  };
+
+  const withJobs = await runToolsFor({jobs: new Jobs(), longRunning: true});
+  const withoutJobs = await runToolsFor({longRunning: true});
+  const nonLongRunning = await runToolsFor({
+    jobs: new Jobs(),
+    longRunning: false,
+  });
+
+  const names = (list: typeof withJobs) => list.map(t => t.name);
+
+  const runCmd = (list: typeof withJobs) => {
+    const tool = list.find(t => t.name === 'run_command');
+    assert.ok(tool && tool.type === 'function');
+
+    return tool;
+  };
+
+  assert.ok(names(withJobs).includes('command_output'));
+  assert.ok(names(withJobs).includes('command_stop'));
+  assert.ok(
+    'background' in
+      (runCmd(withJobs).inputSchema as {properties: Record<string, unknown>})
+        .properties,
+  );
+
+  for (const list of [withoutJobs, nonLongRunning]) {
+    assert.ok(!names(list).includes('command_output'));
+    assert.ok(!names(list).includes('command_stop'));
+    const tool = runCmd(list);
+    assert.ok(
+      !(
+        'background' in
+        (tool.inputSchema as {properties: Record<string, unknown>}).properties
+      ),
+    );
+
+    assert.doesNotMatch(
+      tool.description ?? '',
+      /background: true|command_output/,
+    );
+  }
 });

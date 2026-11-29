@@ -50,212 +50,242 @@ const DENIED_HINT =
   'If the command needs to write elsewhere (a CLI writing its logs, config or sign-in under your home folder), ' +
   'run it again with outside_sandbox: true and a justification.]';
 
-export const runCommand = toolFromDef({
-  description:
-    'Run a shell command and return its combined stdout/stderr and exit code. ' +
-    'Use for builds, tests, linters, git and package managers. Commands are non-interactive. ' +
-    "Don't change the workspace's files with it: no sed -i, no scripts that rewrite files, no redirects or heredocs.\n" +
-    'Long-running commands (dev servers, releases, long builds or test runs): pass background: true. The command keeps ' +
-    'running after the call returns its job id, the user sees its output live, and command_output waits for it or ' +
-    'reads what it printed. Never detach commands yourself with nohup or & and poll a log with sleep. A foreground ' +
-    'command still running at timeout_ms becomes a background job instead of being killed.',
-  schema: z.object({
-    command: z.string().min(1),
-    description: displayText(80)
-      .optional()
-      .describe(
-        'A few plain words, shown to the user while it runs, on what the command does, e.g. "Preview server on port 8000" ' +
-          'or "Running the desktop tests". Give one with background: true.',
-      ),
-    cwd: z
-      .string()
-      .optional()
-      .describe(
-        'Workspace directory to run in (default: the first workspace folder)',
-      ),
-    timeout_ms: z
-      .number()
-      .int()
-      .min(1000)
-      .max(600_000)
-      .optional()
-      .describe(
-        'How long to wait for it (default 120000). Where background commands are available, one still running then keeps running as a job.',
-      ),
-    background: z
-      .boolean()
-      .optional()
-      .describe(
-        'Start it and return its job id right away, leaving it running. Check on it with command_output; stop it with command_stop.',
-      ),
-    outside_sandbox: z
-      .boolean()
-      .optional()
-      .describe(
-        "Run without the sandbox, with the user's full permissions. Only after the sandbox blocked the command, " +
-          'e.g. it failed writing outside the workspace; the user may be asked first.',
-      ),
-    justification: displayText(300)
-      .optional()
-      .describe(
-        'With outside_sandbox: one short sentence, shown to the user, on why the command needs it.',
-      ),
-  }),
-  async approval(
-    {command, outside_sandbox, justification},
-    {policy, workspace},
-  ) {
-    if (workspace.canEscalate && (outside_sandbox || policy === 'yolo')) {
-      return {
-        decision: decideOutsideSandbox(policy),
-        action: {
-          kind: 'exec',
-          command,
-          outsideSandbox: true,
-          ...(justification && {reason: justification}),
-        },
-      };
-    }
+const BASE_DESCRIPTION =
+  'Run a shell command and return its combined stdout/stderr and exit code. ' +
+  'Use for builds, tests, linters, git and package managers. Commands are non-interactive. ' +
+  "Don't change the workspace's files with it: no sed -i, no scripts that rewrite files, no redirects or heredocs.";
 
-    const decision = decideExec(policy, command);
+const BACKGROUND_DESCRIPTION =
+  '\nLong-running commands (dev servers, releases, long builds or test runs): pass background: true. The command keeps ' +
+  'running after the call returns its job id, the user sees its output live, and command_output waits for it or ' +
+  'reads what it printed. Never detach commands yourself with nohup or & and poll a log with sleep. A foreground ' +
+  'command still running at timeout_ms becomes a background job instead of being killed.';
 
-    return {
-      decision,
-      action: {kind: 'exec', command},
-      ...(decision === 'deny' && {refusal: execRefusal(command)}),
-    };
-  },
-  paths: ({cwd}) => (cwd ? [cwd] : []),
-  async run(
-    {command, cwd, timeout_ms, outside_sandbox, background},
-    {sandbox, signal, onOutput, callId, jobs, steered, approved},
-  ) {
-    const promoted =
-      approved?.kind === 'exec' && Boolean(approved.outsideSandbox);
+const commonFields = (background: boolean) => ({
+  command: z.string().min(1),
+  description: displayText(80)
+    .optional()
+    .describe(
+      background
+        ? 'A few plain words, shown to the user while it runs, on what the command does, e.g. "Preview server on port 8000" ' +
+            'or "Running the desktop tests". Give one with background: true.'
+        : 'A few plain words, shown to the user while it runs, on what the command does, e.g. "Running the desktop tests".',
+    ),
+  cwd: z
+    .string()
+    .optional()
+    .describe(
+      'Workspace directory to run in (default: the first workspace folder)',
+    ),
+  timeout_ms: z
+    .number()
+    .int()
+    .min(1000)
+    .max(600_000)
+    .optional()
+    .describe(
+      background
+        ? 'How long to wait for it (default 120000). A command still running then keeps running as a job.'
+        : 'How long to wait for it (default 120000).',
+    ),
+  outside_sandbox: z
+    .boolean()
+    .optional()
+    .describe(
+      "Run without the sandbox, with the user's full permissions. Only after the sandbox blocked the command, " +
+        'e.g. it failed writing outside the workspace; the user may be asked first.',
+    ),
+  justification: displayText(300)
+    .optional()
+    .describe(
+      'With outside_sandbox: one short sentence, shown to the user, on why the command needs it.',
+    ),
+});
 
-    const unsandboxed = Boolean(
-      (outside_sandbox || promoted) && sandbox.canEscalate,
-    );
+/**
+ * Creates the `run_command` tool with a schema and description that match whether background jobs are available.
+ * When `background` is false, the `background` parameter and job-control instructions are omitted.
+ */
+export function runCommandTool({background}: {background: boolean}) {
+  const schema = background
+    ? z.object({
+        ...commonFields(true),
+        background: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start it and return its job id right away, leaving it running. Check on it with command_output; stop it with command_stop.',
+          ),
+      })
+    : z.object(commonFields(false));
 
-    const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
-
-    if (jobs) {
-      const job = jobs.start(sandbox, {
-        callId: callId ?? '',
-        command,
-        cwd,
-        unsandboxed,
-        onOutput,
-      });
-
-      // A message the agent hasn't read yet shouldn't wait behind a long command: one that doesn't end at once moves
-      // to the background, like at its timeout, so the agent reads the message now.
-      const unread = !background && Boolean(steered?.());
-      const limit =
-        background || unread
-          ? START_GRACE_MS
-          : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
-
-      // The user steering while it runs wakes the wait, as it does command_output's.
-      const ended = await job.wait(limit, signal, {quiet: false});
-      const woken = !background && (unread || ended === 'woken');
-
-      if (ended === 'aborted') {
-        // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
-        job.stop();
-        await settleStopped(job);
-
-        if (job.running || !job.result)
-          return {
-            ok: false,
-            output: `${job.read() || '(no output)'}\n\n[stopped]`,
-            summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → stopped`,
-          };
-      }
-
-      if (job.running) {
-        job.detach();
-        const so = job.read();
-        const why = background
-          ? `Started as job ${job.id}.`
-          : woken
-            ? `The user sent a message while it ran, so it keeps running as job ${job.id}; read the message before waiting on it.`
-            : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
-
+  return toolFromDef({
+    description: background
+      ? `${BASE_DESCRIPTION}${BACKGROUND_DESCRIPTION}`
+      : BASE_DESCRIPTION,
+    schema,
+    async approval(
+      {command, outside_sandbox, justification},
+      {policy, workspace},
+    ) {
+      if (workspace.canEscalate && (outside_sandbox || policy === 'yolo')) {
         return {
-          ok: true,
-          output: `${why} The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.${
-            so.trim()
-              ? `\n\nOutput so far:\n${await shownOutput(so, callId, false)}`
-              : ''
-          }`,
-          summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → running in the background`,
+          decision: decideOutsideSandbox(policy),
+          action: {
+            kind: 'exec',
+            command,
+            outsideSandbox: true,
+            ...(justification && {reason: justification}),
+          },
         };
       }
 
-      const r = job.result!;
-      const status =
-        ended === 'aborted' ? 'stopped' : `exit code ${r.exitCode}`;
+      const decision = decideExec(policy, command);
 
-      const whole = r.truncated && job.whole ? job.whole : r.output;
-      const shown = await shownOutput(whole, callId, r.truncated);
+      return {
+        decision,
+        action: {kind: 'exec', command},
+        ...(decision === 'deny' && {refusal: execRefusal(command)}),
+      };
+    },
+    paths: ({cwd}) => (cwd ? [cwd] : []),
+    async run(
+      input,
+      {sandbox, signal, onOutput, callId, jobs, steered, approved},
+    ) {
+      const {command, cwd, timeout_ms, outside_sandbox} = input;
+      const runInBackground =
+        'background' in input ? input.background : undefined;
+
+      const promoted =
+        approved?.kind === 'exec' && Boolean(approved.outsideSandbox);
+
+      const unsandboxed = Boolean(
+        (outside_sandbox || promoted) && sandbox.canEscalate,
+      );
+
+      const hint = DETACHES.test(command) && jobs ? `\n${DETACH_HINT}` : '';
+
+      if (jobs) {
+        const job = jobs.start(sandbox, {
+          callId: callId ?? '',
+          command,
+          cwd,
+          unsandboxed,
+          onOutput,
+        });
+
+        // A message the agent hasn't read yet shouldn't wait behind a long command: one that doesn't end at once moves
+        // to the background, like at its timeout, so the agent reads the message now.
+        const unread = !runInBackground && Boolean(steered?.());
+        const limit =
+          runInBackground || unread
+            ? START_GRACE_MS
+            : (timeout_ms ?? DEFAULT_TIMEOUT_MS);
+
+        // The user steering while it runs wakes the wait, as it does command_output's.
+        const ended = await job.wait(limit, signal, {quiet: false});
+        const woken = !runInBackground && (unread || ended === 'woken');
+
+        if (ended === 'aborted') {
+          // Stopping the turn stops a command the turn is waiting on; one already in the background keeps running.
+          job.stop();
+          await settleStopped(job);
+
+          if (job.running || !job.result)
+            return {
+              ok: false,
+              output: `${job.read() || '(no output)'}\n\n[stopped]`,
+              summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → stopped`,
+            };
+        }
+
+        if (job.running) {
+          job.detach();
+          const so = job.read();
+          const why = runInBackground
+            ? `Started as job ${job.id}.`
+            : woken
+              ? `The user sent a message while it ran, so it keeps running as job ${job.id}; read the message before waiting on it.`
+              : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
+
+          return {
+            ok: true,
+            output: `${why} The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.${
+              so.trim()
+                ? `\n\nOutput so far:\n${await shownOutput(so, callId, false)}`
+                : ''
+            }`,
+            summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → running in the background`,
+          };
+        }
+
+        const r = job.result!;
+        const status =
+          ended === 'aborted' ? 'stopped' : `exit code ${r.exitCode}`;
+
+        const whole = r.truncated && job.whole ? job.whole : r.output;
+        const shown = await shownOutput(whole, callId, r.truncated);
+        const denied =
+          r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
+
+        return {
+          ok: ended !== 'aborted',
+          output: `${shown || '(no output)'}\n\n[${status}]${denied}${hint}`,
+          summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
+        };
+      }
+
+      if (runInBackground)
+        throw new Error(
+          "Commands can't run in the background here; run it in the foreground with a timeout_ms that fits it.",
+        );
+
+      // The sandbox keeps only the start and end of a long output; keep all of it here, so it can be saved whole.
+      let full = '';
+      let overflow = false;
+
+      const onChunk = (chunk: string) => {
+        onOutput(chunk);
+        if (full.length + chunk.length <= MAX_KEPT_CHARS) full += chunk;
+        else overflow = true;
+      };
+
+      const r = await sandbox.exec(command, {
+        cwd,
+        timeoutMs: timeout_ms,
+        signal,
+        onChunk,
+        ...(unsandboxed && {unsandboxed}),
+      });
+
+      const status = r.timedOut ? 'timed out' : `exit code ${r.exitCode}`;
+      const whole = r.truncated && !overflow && full ? full : r.output;
+      const shown =
+        whole.length > INLINE_CHARS || r.truncated
+          ? await spillLargeOutput(whole, {
+              id: callId,
+              preview: 'ends',
+              force: r.truncated,
+            })
+          : whole;
+
       const denied =
         r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
 
+      const output = `${shown || '(no output)'}\n\n[${status}]${denied}`;
+
+      // The call fails only if it couldn't run the command to the end; the command's own exit code is its result.
       return {
-        ok: ended !== 'aborted',
-        output: `${shown || '(no output)'}\n\n[${status}]${denied}${hint}`,
+        ok: !r.timedOut,
+        output,
         summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
       };
-    }
+    },
+  });
+}
 
-    if (background)
-      throw new Error(
-        "Commands can't run in the background here; run it in the foreground with a timeout_ms that fits it.",
-      );
-
-    // The sandbox keeps only the start and end of a long output; keep all of it here, so it can be saved whole.
-    let full = '';
-    let overflow = false;
-
-    const onChunk = (chunk: string) => {
-      onOutput(chunk);
-      if (full.length + chunk.length <= MAX_KEPT_CHARS) full += chunk;
-      else overflow = true;
-    };
-
-    const r = await sandbox.exec(command, {
-      cwd,
-      timeoutMs: timeout_ms,
-      signal,
-      onChunk,
-      ...(unsandboxed && {unsandboxed}),
-    });
-
-    const status = r.timedOut ? 'timed out' : `exit code ${r.exitCode}`;
-    const whole = r.truncated && !overflow && full ? full : r.output;
-    const shown =
-      whole.length > INLINE_CHARS || r.truncated
-        ? await spillLargeOutput(whole, {
-            id: callId,
-            preview: 'ends',
-            force: r.truncated,
-          })
-        : whole;
-
-    const denied =
-      r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
-
-    const output = `${shown || '(no output)'}\n\n[${status}]${denied}`;
-
-    // The call fails only if it couldn't run the command to the end; the command's own exit code is its result.
-    return {
-      ok: !r.timedOut,
-      output,
-      summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
-    };
-  },
-});
+export const runCommand = runCommandTool({background: true});
 
 /** A command's output as the model gets it: whole when it's small, else its ends and the path of the rest. */
 function shownOutput(

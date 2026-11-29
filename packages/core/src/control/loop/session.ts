@@ -70,7 +70,11 @@ import {
   type ToolProvider,
 } from '../capabilities/providers.ts';
 import {specsOf, type Tool} from '../capabilities/tools/define-tool.ts';
-import {builtinTools, type Tools} from '../capabilities/tools/registry.ts';
+import {
+  builtinTools,
+  commandTools,
+  type Tools,
+} from '../capabilities/tools/registry.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
@@ -175,7 +179,7 @@ export class Session {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
-    this.tools = opts.tools ?? builtinTools;
+    this.tools = commandTools(opts.tools ?? builtinTools, Boolean(this.jobs));
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);
     this.checkpointed = this.messages.length;
@@ -366,6 +370,7 @@ export class Session {
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
       sandbox: opts.sandbox ?? this.opts.sandbox,
+      ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
       maxSteps: opts.maxSteps,
       // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
@@ -883,7 +888,7 @@ export class Session {
     this.unwatch = this.extra.onChange?.(() => this.reloadTools());
     this.tools = assembleTools(
       this.extra,
-      this.opts.tools ?? builtinTools,
+      commandTools(this.opts.tools ?? builtinTools, Boolean(this.jobs)),
       Boolean(this.opts.loadTools),
     );
 

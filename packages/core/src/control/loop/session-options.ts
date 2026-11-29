@@ -42,7 +42,8 @@ export interface SessionOptions {
   sandbox: Sandbox;
   /**
    * The thread's background commands, kept by the host across the sessions it builds for the thread. Without it (or on
-   * a sandbox that isn't `longRunning`), commands end with their call. Subagents never get it.
+   * a sandbox that isn't `longRunning`), commands end with their call. Read-only subagents never get it; full subagents
+   * get their own child-scoped `Jobs`, stopped when they finish.
    */
   jobs?: Jobs;
   policy?: ApprovalPolicy;

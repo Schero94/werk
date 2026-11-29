@@ -37,7 +37,7 @@ export interface RunContext {
   callId?: string;
   /** The action the user approved for this call, possibly changed from the one the tool asked about. */
   approved?: PendingAction;
-  /** The thread's background commands; absent where commands can't outlive their call (subagents, cloud sandboxes). */
+  /** The thread's background commands; absent where commands can't outlive their call (read-only subagents, cloud sandboxes). */
   jobs?: Jobs;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered?: () => boolean;

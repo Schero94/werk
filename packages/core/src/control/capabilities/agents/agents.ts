@@ -13,6 +13,7 @@ import {
 import type {LanguageModel, ModelMessage, ToolResultPart} from 'ai';
 import {z} from 'zod';
 
+import {Jobs} from '../../../execution/jobs.ts';
 import type {Sandbox} from '../../../execution/sandbox.ts';
 import type {NoteSource} from '../../../intelligence/context/notes.ts';
 import type {AgentRole} from '../../../intelligence/context/system-prompt.ts';
@@ -20,6 +21,8 @@ import type {ModelHarness} from '../../../intelligence/models/harness/harness.ts
 import type {ProviderOptions} from '../../../intelligence/models/model-config.ts';
 import {withUsage} from '../../../intelligence/models/usage/meter.ts';
 import {
+  COMMAND_OUTPUT,
+  COMMAND_STOP,
   EDIT_FILE,
   LIST_FILES,
   MULTI_EDIT,
@@ -39,7 +42,13 @@ import {
   type SpawnContext,
   type ToolResult,
 } from '../tools/define-tool.ts';
-import {type ToolName, type Tools, tools} from '../tools/registry.ts';
+import {
+  commandTools,
+  type ToolName,
+  type Tools,
+  tools,
+} from '../tools/registry.ts';
+import {settleStopped} from '../tools/run-command.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A kind of subagent: what it's for, how it's told to work, and what it may use. */
@@ -57,6 +66,8 @@ export interface AgentType {
   policy?: ApprovalPolicy;
   /** It changes things, so it's offered only where the user lets subagents (`AgentToolsOptions.fullAgents`). */
   writes?: boolean;
+  /** Gets its own child-scoped `Jobs` when the sandbox supports `longRunning`, auto-stopped when the subagent ends. */
+  backgroundJobs?: boolean;
   maxSteps: number;
 }
 
@@ -77,7 +88,10 @@ export const AGENT_TYPES: Record<string, AgentType> = {
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
     },
-    tools: pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
+    tools: commandTools(
+      pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
+      false,
+    ),
     services: 'read',
     maxSteps: 200,
   },
@@ -101,11 +115,14 @@ export const AGENT_TYPES: Record<string, AgentType> = {
       MULTI_EDIT,
       WRITE_FILE,
       RUN_COMMAND,
+      COMMAND_OUTPUT,
+      COMMAND_STOP,
     ),
     services: 'all',
     // As much as the thread may do, and no more.
     policy: 'yolo',
     writes: true,
+    backgroundJobs: true,
     maxSteps: 200,
   },
 };
@@ -377,7 +394,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         .string()
         .optional()
         .describe(
-          'The id of an interrupted subagent to continue instead of starting a new one, as given when it stopped',
+          'The id of a previous subagent to continue instead of starting from scratch: resumes an interrupted subagent (using the id given when it stopped), or continues a completed subagent with a new follow-up task on its saved history',
         ),
     }),
     async run(input, ctx) {
@@ -419,8 +436,12 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       if (!canSpawn(ctx)) return fail("This session can't start subagents.");
       const report = (e: AgentEventInput) => ctx.onAgent(e);
 
-      // It finished before the app stopped; its report was saved, so there's nothing to redo or pay for again.
-      if (saved?.status === 'completed' && saved.report !== undefined) {
+      // It already finished this exact task (e.g. before the app stopped); return its saved report without running again.
+      if (
+        saved?.status === 'completed' &&
+        saved.report !== undefined &&
+        normalize(input.task) === normalize(saved.task)
+      ) {
         report({
           type: 'agent.started',
           agentId: id,
@@ -536,6 +557,16 @@ async function runAgent(
     updatedAt: now,
   };
 
+  const wasCompleted = saved?.status === 'completed';
+
+  if (wasCompleted) {
+    record.task = input.task;
+    record.description = input.description;
+    delete record.report;
+    delete record.error;
+    delete record.autoResumes;
+  }
+
   record.status = 'running';
   // A resumed run may be on a different model than before, if the thread's model changed meanwhile.
   if (opts.modelName) record.model = opts.modelName;
@@ -552,15 +583,20 @@ async function runAgent(
     history.push({role: 'tool', content: record.pending});
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const runStartedAt = Date.now();
+  const sandbox = opts.sandbox ?? ctx.sandbox;
+  const childJobs =
+    type.backgroundJobs && sandbox.longRunning ? new Jobs() : undefined;
+
   const child = ctx.spawn({
     id,
     ...(opts.model ? {model: opts.model} : {}),
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
+    ...(childJobs ? {jobs: childJobs} : {}),
     policy: type.policy ?? 'read-only',
     maxSteps: opts.maxSteps ?? type.maxSteps,
-    tools: type.tools,
+    tools: commandTools(type.tools, Boolean(childJobs)),
     ...servicesFor(type, opts),
     role: type.role,
     cacheKey: `${opts.parentId}:${record.agent}`,
@@ -623,15 +659,31 @@ async function runAgent(
 
   // Warned at TIME_WARNING of this (see timeLimitNotes), stopped at all of it.
   const timeout = AbortSignal.timeout(timeoutMs);
+  // Stopped before it said or did anything, it kept nothing, not even its brief (the turn was taken back): resumed,
+  // it's given the brief again rather than told to carry on with a task it never saw. A completed subagent receiving
+  // a new follow-up task runs that task directly against its saved history.
+  const prompt =
+    saved && !wasCompleted && history.length
+      ? resumeMessage(saved, input.task)
+      : input.task;
+
   // Its calls are the thread's spend, kept apart as the subagent's.
-  const result = await withUsage({feature: 'subagent', agentId: id}, () =>
-    child.run(
-      // Stopped before it said or did anything, it kept nothing, not even its brief (the turn was taken back): resumed,
-      // it's given the brief again rather than told to carry on with a task it never saw.
-      saved && history.length ? resumeMessage(saved, input.task) : input.task,
-      AbortSignal.any([ctx.signal, timeout]),
-    ),
-  );
+  let result;
+
+  try {
+    result = await withUsage({feature: 'subagent', agentId: id}, () =>
+      child.run(prompt, AbortSignal.any([ctx.signal, timeout])),
+    );
+  } finally {
+    if (childJobs) {
+      const running = childJobs.running();
+
+      if (running.length) {
+        childJobs.stopAll();
+        await Promise.all(running.map(settleStopped));
+      }
+    }
+  }
 
   const timedOut = timeout.aborted && !ctx.signal.aborted;
 
