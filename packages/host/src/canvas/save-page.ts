@@ -1,9 +1,9 @@
-import {readFile} from 'node:fs/promises';
 import {dirname, extname, join, normalize, relative, sep} from 'node:path';
 
 import {kitUrl} from '@n8n-loop/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
+import {readPreviewFileBytes} from './preview-cas';
 import {CONTENT_TYPES, isInside} from './preview-files';
 
 /** Where an installed app ships the kit's files (see apps/desktop/src/main/preview-scheme.ts); a dev build has none. */
@@ -39,7 +39,9 @@ export async function standalonePage(
 ): Promise<string> {
   const page = join(root, normalize(file));
   if (!isInside(root, page)) throw new Error("This page isn't saved on disk.");
-  let html = await readFile(page, 'utf8');
+  const pageBytes = await readPreviewFileBytes(root, file);
+  if (!pageBytes) throw new Error("This page isn't saved on disk.");
+  let html = pageBytes.toString('utf8');
 
   html = await inlineKit(html, kitDir);
   html = await inlineLocal(html, root, dirname(page));
@@ -111,7 +113,8 @@ async function readLocal(
 ): Promise<{path: string; bytes: Buffer} | null> {
   const path = localFile(ref, root, base);
   if (!path) return null;
-  const bytes = await readFile(path).catch(() => null);
+  const rel = relative(root, path);
+  const bytes = await readPreviewFileBytes(root, rel);
 
   return bytes ? {path, bytes} : null;
 }
@@ -186,12 +189,18 @@ async function inlineModules(
   const keyOf = (path: string) =>
     `@page/${relative(root, path).split(sep).join('/')}`;
 
+  const readRelUtf8 = async (abs: string): Promise<string | null> => {
+    const bytes = await readPreviewFileBytes(root, relative(root, abs));
+
+    return bytes ? bytes.toString('utf8') : null;
+  };
+
   const link = async (path: string): Promise<string> => {
     const key = keyOf(path);
     if (linked.has(key)) return key;
     const entry: Linked = {key, path, code: '', meta: false};
     linked.set(key, entry);
-    const code = await readFile(path, 'utf8');
+    const code = (await readRelUtf8(path)) ?? '';
     entry.meta = /\bimport\.meta\.url\b/.test(code);
     // Vite's preload of what a lazy chunk needs (its CSS, which is in the page now, and its imports, in the map): none.
     const where = `new URL(${JSON.stringify(`./${relative(base, path).split(sep).join('/')}`)}, document.baseURI).href`;
@@ -208,10 +217,7 @@ async function inlineModules(
     replaceAsync(code, IMPORT, async m => {
       const path = localFile(m[3]!, root, from);
       if (!path || !/\.m?js$/i.test(path)) return m[0];
-      const exists = await readFile(path).then(
-        () => true,
-        () => false,
-      );
+      const exists = (await readRelUtf8(path)) !== null;
 
       return exists ? `${m[1]}${m[2]}${await link(path)}${m[2]}` : m[0];
     });
@@ -221,12 +227,7 @@ async function inlineModules(
   for (const tag of tags) {
     const src = attr(tag.slice(0, tag.indexOf('>') + 1), 'src');
     const path = src === undefined ? null : localFile(src, root, base);
-    const found =
-      path &&
-      (await readFile(path).then(
-        () => true,
-        () => false,
-      ));
+    const found = path && (await readRelUtf8(path)) !== null;
 
     // An inline module's imports are the page's; one from elsewhere stays as it was.
     if (src === undefined) out.push(await rewrite(tag, base));
@@ -256,7 +257,7 @@ async function inlineModules(
       for (const from of [dirname(path), base, root]) {
         const file = localFile(m[2]!, root, from);
         if (!file || css.has(file)) continue;
-        const text = await readFile(file, 'utf8').catch(() => null);
+        const text = await readRelUtf8(file);
         if (text === null) continue;
         css.set(file, await inlineCss(text, root, dirname(file)));
         break;
