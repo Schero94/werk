@@ -57,6 +57,11 @@ export {
   generateCommitMessage,
 } from './intelligence/models/commit-message.ts';
 export {
+  generatePullRequest,
+  parsePullRequestSuggestion,
+  type PullRequestSuggestion,
+} from './intelligence/models/pull-request.ts';
+export {
   metered,
   meteredSteps,
   meteringMiddleware,

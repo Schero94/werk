@@ -103,7 +103,11 @@ test('parseReviewThreads reads the reviewThreads GraphQL response into PrThread[
                         body: 'Why this cast?',
                         createdAt: '2026-11-18T00:00:00Z',
                         url: 'https://github.com/acme/api/pull/42#discussion_r100',
-                        author: {login: 'octocat'},
+                        author: {
+                          login: 'octocat',
+                          avatarUrl:
+                            'https://avatars.githubusercontent.com/u/1',
+                        },
                       },
                     ],
                   },
@@ -120,6 +124,10 @@ test('parseReviewThreads reads the reviewThreads GraphQL response into PrThread[
   assert.equal(threads[0]?.resolved, false);
   assert.equal(threads[0]?.comments[0]?.id, 100);
   assert.equal(threads[0]?.comments[0]?.author, 'octocat');
+  assert.equal(
+    threads[0]?.comments[0]?.authorAvatarUrl,
+    'https://avatars.githubusercontent.com/u/1',
+  );
 });
 
 test('parseReviewThreads is empty for a pull request with no threads', () => {
@@ -205,7 +213,10 @@ test("parsePrComments reads a pull request's top-level comments", () => {
                   body: 'Looks good overall.',
                   createdAt: '2026-11-18T00:00:00Z',
                   url: 'https://github.com/acme/api/pull/42#issuecomment-200',
-                  author: {login: 'octocat'},
+                  author: {
+                    login: 'octocat',
+                    avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+                  },
                 },
               ],
             },
@@ -218,6 +229,10 @@ test("parsePrComments reads a pull request's top-level comments", () => {
   assert.equal(comments.length, 1);
   assert.equal(comments[0]?.id, 200);
   assert.equal(comments[0]?.author, 'octocat');
+  assert.equal(
+    comments[0]?.authorAvatarUrl,
+    'https://avatars.githubusercontent.com/u/1',
+  );
 });
 
 test('parsePrComments is empty for a pull request with no top-level comments', () => {

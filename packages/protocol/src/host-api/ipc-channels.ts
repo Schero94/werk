@@ -198,6 +198,7 @@ export const invokeChannels = {
   getChecks: 'checks:get',
   getCheckLog: 'checks:get-log',
   createPullRequest: 'checks:create-pr',
+  suggestPullRequest: 'checks:suggest-pr',
   replyToPrComment: 'checks:reply',
   resolvePrThread: 'checks:resolve-thread',
   postPrComment: 'checks:post-comment',

@@ -1,72 +1,55 @@
-import type {ChecksView, PrComment} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {useState} from 'react';
+import type {PrComment} from '@n8n-loop/protocol/host-api/checks';
+import {ExternalLinkIcon} from 'lucide-react';
 
-import {Markdown} from '@/components/markdown';
-import {Button} from '@/components/ui/button';
-import {Textarea} from '@/components/ui/textarea';
-import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 
-/** The pull request's top-level comments, and a box at the bottom to post a new one. */
-export function PrComments({
-  pr,
-  comments,
-  act,
-}: {
-  /** The pull request's URL: comments go to the one shown, even after the checkout moves to another repository. */
-  pr: string;
-  comments: PrComment[];
-  act: (fn: (place: Place) => Promise<ChecksView>) => Promise<boolean>;
-}) {
-  const [body, setBody] = useState('');
-  const [sending, setSending] = useState(false);
+import {CommentAvatar, CommentPreview} from './comment-preview';
 
-  const send = async () => {
-    const text = body.trim();
-    if (!text) return;
-    setSending(true);
-    const ok = await act(p => host.postPrComment(p, pr, text));
-    setSending(false);
-    if (ok) setBody('');
-  };
+/** The pull request's top-level comments: compact 3-line previews that open on GitHub. */
+export function PrComments({comments}: {comments: PrComment[]}) {
+  if (comments.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-2 border-t border-hairline-soft px-2 py-2">
-      {comments.length > 0 && (
-        <ul className="flex flex-col gap-2 px-1">
-          {comments.map(c => (
-            <li key={c.id}>
-              <div className="flex items-baseline gap-1.5">
-                <span className="type-small font-semibold text-ink">
+    <div className="flex flex-col gap-2 px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-muted-soft">
+          Comments
+        </span>
+        <span className="font-mono text-[11px] text-muted-soft tabular-nums">
+          {comments.length}
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1.5">
+        {comments.map(c => (
+          <li key={c.id}>
+            <a
+              href={c.url}
+              target="_blank"
+              rel="noreferrer"
+              className="group block rounded-(--radius-sm) bg-surface px-2.5 py-2 text-left transition-colors hover:bg-floor-hover"
+            >
+              <div className="flex items-center gap-1.5">
+                <CommentAvatar
+                  author={c.author}
+                  avatarUrl={c.authorAvatarUrl}
+                  size={18}
+                />
+                <span className="truncate text-[12px] font-medium text-ink">
                   {c.author ?? 'Someone'}
                 </span>
-                <span className="type-caption text-muted-ink">
+                <span className="text-[11px] text-muted-soft">
                   {relativeTime(new Date(c.createdAt).getTime())}
                 </span>
+                <ExternalLinkIcon
+                  size={11}
+                  className="ml-auto shrink-0 text-muted-soft group-hover:text-ink"
+                />
               </div>
-              <div className="type-small text-ink">
-                <Markdown text={c.body} skipHtml />
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="flex items-end gap-1.5 px-1">
-        <Textarea
-          value={body}
-          onChange={e => setBody(e.target.value)}
-          placeholder="Comment…"
-          className="min-h-8 text-sm"
-        />
-        <Button
-          size="sm"
-          disabled={!body.trim() || sending}
-          onClick={() => void send()}
-        >
-          Comment
-        </Button>
-      </div>
+              <CommentPreview comment={c} className="mt-1 pl-[24px]" />
+            </a>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

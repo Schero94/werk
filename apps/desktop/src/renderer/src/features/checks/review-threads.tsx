@@ -1,218 +1,150 @@
-import {
-  type ChecksView,
-  isOwnComment,
-  type PrComment,
-  type PrThread,
+import type {
+  ChecksView,
+  PrComment,
+  PrThread,
 } from '@n8n-loop/protocol/host-api/checks';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {CheckIcon} from 'lucide-react';
-import {useState} from 'react';
+import {CheckIcon, ExternalLinkIcon} from 'lucide-react';
 
 import {oneOf, useStoredState} from '@/app/use-stored-state';
-import {Markdown} from '@/components/markdown';
-import {Button} from '@/components/ui/button';
-import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
-import {Textarea} from '@/components/ui/textarea';
 import {useArtifacts} from '@/features/artifacts/context';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 import {
   matchesThreadFilter,
   THREAD_FILTERS,
   type ThreadFilter,
 } from './checks-pure';
+import {CommentAvatar, CommentPreview} from './comment-preview';
 
 type ActFn = (fn: (place: Place) => Promise<ChecksView>) => Promise<boolean>;
 
-/** One comment in a review thread: its author and body, editable and deletable when it's the viewer's own. */
-function CommentRow({
-  comment,
-  mine,
-  act,
-}: {
-  comment: PrComment;
-  mine: boolean;
-  act: ActFn;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(comment.body);
-  const [busy, setBusy] = useState(false);
+function shortPath(path: string): {dir: string; file: string} {
+  const parts = path.split('/');
+  const file = parts.pop() ?? path;
+  const dir =
+    parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : parts.join('/');
 
-  const save = async () => {
-    const body = text.trim();
-    if (!body) return;
-    setBusy(true);
-    const ok = await act(p => host.editPrComment(p, comment.id, body));
-    setBusy(false);
-    if (ok) setEditing(false);
-  };
-
-  const remove = () => {
-    if (confirm("Delete this comment? This can't be undone."))
-      void act(p => host.deletePrComment(p, comment.id));
-  };
-
-  return (
-    <li>
-      <div className="flex items-baseline gap-1.5">
-        <span className="type-small font-semibold text-ink">
-          {comment.author ?? 'Someone'}
-        </span>
-        <span className="type-caption text-muted-ink">
-          {relativeTime(new Date(comment.createdAt).getTime())}
-        </span>
-        {mine && !editing && (
-          <span className="ml-auto flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setText(comment.body);
-                setEditing(true);
-              }}
-              className="type-caption text-muted-ink hover:text-ink"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={remove}
-              className="type-caption text-muted-ink hover:text-ink"
-            >
-              Delete
-            </button>
-          </span>
-        )}
-      </div>
-      {editing ? (
-        <div className="mt-1 flex flex-col gap-1.5">
-          <Textarea
-            value={text}
-            onChange={e => setText(e.target.value)}
-            className="min-h-8 text-sm"
-          />
-          <div className="flex gap-1.5">
-            <Button
-              size="sm"
-              disabled={!text.trim() || busy}
-              onClick={() => void save()}
-            >
-              Save
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="type-small text-ink">
-          <Markdown text={comment.body} skipHtml />
-        </div>
-      )}
-    </li>
-  );
+  return {dir, file};
 }
 
-/** One review thread: its comments, a reply box, and a resolve button when it's still open. */
-function Thread({
-  pr,
-  thread,
-  viewer,
-  act,
-}: {
-  pr: number;
-  thread: PrThread;
-  viewer: string | null;
-  act: ActFn;
-}) {
-  const [reply, setReply] = useState('');
-  const [sending, setSending] = useState(false);
+/** One review thread: file path, author avatar, compact 3-line comment preview, and a link to GitHub. */
+function ThreadCard({thread, act}: {thread: PrThread; act: ActFn}) {
   const {openFile} = useArtifacts();
-  const first = thread.comments[0];
-
-  const send = async () => {
-    const body = reply.trim();
-    const id = first?.id;
-    if (!body || !id) return;
-    setSending(true);
-    const ok = await act(p => host.replyToPrComment(p, pr, id, body));
-    setSending(false);
-    if (ok) setReply('');
-  };
-
+  const first: PrComment | undefined = thread.comments[0];
+  const replyCount = Math.max(0, thread.comments.length - 1);
   const path = thread.path;
+  const parts = path ? shortPath(path) : null;
+  const linkUrl = first?.url;
 
   return (
-    <li className="rounded-xs border border-hairline-soft px-2.5 py-2">
+    <li className="rounded-(--radius-sm) bg-surface px-2.5 py-2 transition-colors hover:bg-floor-hover">
+      {/* Header row: file path + actions */}
       <div className="flex items-center justify-between gap-2">
-        {path &&
-          (openFile ? (
+        <div className="min-w-0 flex-1">
+          {path && parts ? (
+            openFile ? (
+              <button
+                type="button"
+                onClick={() => openFile(path)}
+                title={path}
+                className="flex max-w-full cursor-pointer items-baseline gap-1 truncate font-mono text-[11px] hover:underline"
+              >
+                <span className="font-medium text-ink">{parts.file}</span>
+                {parts.dir && (
+                  <span className="truncate text-muted-soft">{parts.dir}</span>
+                )}
+              </button>
+            ) : (
+              <span
+                title={path}
+                className="flex max-w-full items-baseline gap-1 truncate font-mono text-[11px]"
+              >
+                <span className="font-medium text-ink">{parts.file}</span>
+                {parts.dir && (
+                  <span className="truncate text-muted-soft">{parts.dir}</span>
+                )}
+              </span>
+            )
+          ) : (
+            <span className="font-mono text-[11px] text-muted-soft">
+              Review comment
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!thread.resolved ? (
             <button
               type="button"
-              onClick={() => openFile(path)}
-              className="truncate type-caption text-muted-ink hover:text-ink hover:underline"
+              onClick={() => void act(p => host.resolvePrThread(p, thread.id))}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xs px-1.5 py-0.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
             >
-              {path}
+              <CheckIcon size={11} />
+              Resolve
             </button>
           ) : (
-            <span className="truncate type-caption text-muted-ink">{path}</span>
-          ))}
-        {!thread.resolved && (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => void act(p => host.resolvePrThread(p, thread.id))}
-          >
-            <CheckIcon size={12} />
-            Resolve
-          </Button>
-        )}
-        {thread.resolved && (
-          <span className="type-caption text-muted-ink">Resolved</span>
-        )}
-      </div>
-      <ul className="mt-1 flex flex-col gap-2">
-        {thread.comments.map(c => (
-          <CommentRow
-            key={c.id}
-            comment={c}
-            mine={isOwnComment(c.author, viewer)}
-            act={act}
-          />
-        ))}
-      </ul>
-      {!thread.resolved && (
-        <div className="mt-1.5 flex items-end gap-1.5">
-          <Textarea
-            value={reply}
-            onChange={e => setReply(e.target.value)}
-            placeholder="Reply…"
-            className="min-h-8 text-sm"
-          />
-          <Button
-            size="sm"
-            disabled={!reply.trim() || sending}
-            onClick={() => void send()}
-          >
-            Reply
-          </Button>
+            <span className="inline-flex items-center gap-1 text-[11px] text-diff-insert-ink">
+              <CheckIcon size={11} />
+              Resolved
+            </span>
+          )}
+          {linkUrl && (
+            <a
+              href={linkUrl}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Open comment on GitHub"
+              title="Open on GitHub"
+              className="inline-flex h-5 w-5 items-center justify-center rounded-xs text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+            >
+              <ExternalLinkIcon size={11} />
+            </a>
+          )}
         </div>
+      </div>
+
+      {/* Author + compact 3-line body */}
+      {first && (
+        <a
+          href={first.url}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1.5 block text-left"
+        >
+          <div className="flex items-center gap-1.5">
+            <CommentAvatar
+              author={first.author}
+              avatarUrl={first.authorAvatarUrl}
+              size={18}
+            />
+            <span className="truncate text-[12px] font-medium text-ink">
+              {first.author ?? 'Someone'}
+            </span>
+            <span className="text-[11px] text-muted-soft">
+              {relativeTime(new Date(first.createdAt).getTime())}
+            </span>
+            {replyCount > 0 && (
+              <span className="ml-auto shrink-0 text-[11px] text-muted-soft tabular-nums">
+                +{replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+              </span>
+            )}
+          </div>
+          <CommentPreview comment={first} className="mt-1 pl-[24px]" />
+        </a>
       )}
     </li>
   );
 }
 
-/** The pull request's review threads: comments on the diff, each repliable and resolvable, filtered by resolution. */
+/** The pull request's review threads: filtered by resolution, linking out to GitHub to read or reply. */
 export function ReviewThreads({
-  pr,
   threads,
-  viewer,
   act,
 }: {
-  /** The pull request's number: replies go to the one shown. */
-  pr: number;
   threads: PrThread[];
-  viewer: string | null;
   act: ActFn;
 }) {
   const [filter, setFilter] = useStoredState<ThreadFilter>(
@@ -231,25 +163,45 @@ export function ReviewThreads({
 
   const visible = threads.filter(t => matchesThreadFilter(filter, t));
 
+  const tabs: {id: ThreadFilter; label: string; count: number}[] = [
+    {id: 'unresolved', label: 'Open', count: counts.unresolved},
+    {id: 'resolved', label: 'Resolved', count: counts.resolved},
+    {id: 'all', label: 'All', count: counts.all},
+  ];
+
   return (
-    <div className="flex flex-col gap-2 px-2 py-1">
-      <Tabs value={filter} onValueChange={v => setFilter(v as ThreadFilter)}>
-        <TabsList>
-          <TabsTrigger value="unresolved">
-            Unresolved ({counts.unresolved})
-          </TabsTrigger>
-          <TabsTrigger value="resolved">
-            Resolved ({counts.resolved})
-          </TabsTrigger>
-          <TabsTrigger value="all">All ({counts.all})</TabsTrigger>
-        </TabsList>
-      </Tabs>
+    <div className="flex flex-col gap-2 px-3.5 py-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-muted-soft">
+          Review threads
+        </span>
+        <div className="flex items-center gap-1">
+          {tabs.map(t => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setFilter(t.id)}
+              className={cn(
+                'cursor-pointer rounded-xs px-1.5 py-0.5 text-[11px] transition-colors tabular-nums',
+                filter === t.id
+                  ? 'bg-selected/15 font-medium text-ink'
+                  : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
+              )}
+            >
+              {t.label} {t.count}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {visible.length === 0 ? (
-        <p className="px-1 py-2 type-caption text-muted-ink">No comments.</p>
+        <p className="py-1 text-[12px] text-muted-soft">
+          No {filter === 'all' ? '' : `${filter} `}threads.
+        </p>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="flex flex-col gap-1.5">
           {visible.map(t => (
-            <Thread key={t.id} pr={pr} thread={t} viewer={viewer} act={act} />
+            <ThreadCard key={t.id} thread={t} act={act} />
           ))}
         </ul>
       )}

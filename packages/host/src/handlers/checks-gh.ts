@@ -43,7 +43,7 @@ interface CommentNode {
   body: string;
   createdAt: string;
   url: string;
-  author: {login: string} | null;
+  author: {login: string; avatarUrl?: string | null} | null;
 }
 
 /** A `reviewThreads` GraphQL response's shape, trimmed to what we read. */
@@ -79,6 +79,7 @@ export function parseReviewThreads(json: string): PrThread[] {
         comments: (n.comments?.nodes ?? []).map(c => ({
           id: c.databaseId,
           author: c.author?.login ?? null,
+          authorAvatarUrl: c.author?.avatarUrl ?? null,
           body: c.body,
           createdAt: c.createdAt,
           url: c.url,
@@ -95,6 +96,7 @@ export function parsePrComments(json: string): PrComment[] {
   return (nodes ?? []).map(c => ({
     id: c.databaseId,
     author: c.author?.login ?? null,
+    authorAvatarUrl: c.author?.avatarUrl ?? null,
     body: c.body,
     createdAt: c.createdAt,
     url: c.url,

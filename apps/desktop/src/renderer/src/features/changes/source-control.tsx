@@ -13,6 +13,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleAlertIcon,
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
@@ -39,6 +40,7 @@ import {
   useStoredState,
 } from '@/app/use-stored-state';
 import {SpinnerIcon} from '@/components/icons';
+import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {
   CommandFooter,
@@ -61,7 +63,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {menuItemClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
-import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useChecks} from '@/features/checks/use-checks';
 import {BranchPicker, SidebarAction} from '@/features/sidebar';
@@ -417,6 +418,27 @@ export function SourceControl({
     await git.refresh();
   };
 
+  const createBranch = async (branch: string) => {
+    if (!local) return;
+
+    try {
+      const result = await host.checkoutLocal(
+        local.projectId,
+        branch,
+        pl,
+        undefined,
+        true,
+      );
+
+      setNote(result.warnings.join(' ') || null);
+    } catch (err) {
+      throw new Error(ipcErrorMessage(err));
+    }
+
+    await git.refresh();
+    await checks.reload();
+  };
+
   /** Hands a git job to the agent, in a new thread in Local. */
   const askAgent = async (text: string) => {
     if (!local) return;
@@ -716,9 +738,18 @@ export function SourceControl({
                         className={cn(fetching && 'animate-spin')}
                       />
                     </TooltipTrigger>
-                    <TooltipContent>
-                      Fetch from remote (updates remote branches without
-                      changing local files)
+                    <TooltipContent
+                      align="end"
+                      className="max-w-56 flex-col items-start gap-1 py-2"
+                    >
+                      <span>Fetch from remote</span>
+                      <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+                        Checks remotes for new commits. Local branches and files
+                        stay untouched.
+                      </span>
+                      <code className="mt-0.5 rounded-[3px] border border-hairline-soft bg-surface-card px-1.5 py-0.5 font-mono text-[10.5px] leading-3.5 font-normal text-muted-ink">
+                        git fetch --all
+                      </code>
                     </TooltipContent>
                   </Tooltip>
                 </div>
@@ -796,22 +827,32 @@ export function SourceControl({
           </>
         )}
 
-        {(git.error ?? note) && (
+        {git.error ? (
+          <Alert
+            variant="destructive"
+            className="mt-2 rounded-(--radius-sm) px-3 py-2 text-[12px] *:[svg]:size-3.5"
+          >
+            <CircleAlertIcon />
+            <AlertDescription className="text-[12px] leading-relaxed">
+              {git.error}
+            </AlertDescription>
+          </Alert>
+        ) : note ? (
           <p
             aria-live="polite"
             className="mt-2 px-1 type-caption text-muted-ink"
           >
-            {git.error ?? note}
+            {note}
           </p>
-        )}
+        ) : null}
 
-        {/* Commit composer (only when working tree has edits) */}
+        {/* Unified commit composer (only when working tree has edits) */}
         {!cloud && hasChanges && (
-          <div className="relative mt-2.5">
-            <Textarea
+          <div className="mt-2.5 rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
+            <textarea
               aria-label="Commit message"
               placeholder="Write a commit message…"
-              rows={2}
+              rows={4}
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => {
@@ -820,32 +861,106 @@ export function SourceControl({
                   if (canCommit) void commit();
                 }
               }}
-              className="min-h-0 resize-none py-1.5 pr-8 pl-2.5 text-[13px]"
+              className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
             />
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <SidebarAction
+            <div className="flex items-center justify-between gap-2 px-2 pb-2">
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <button
+                    type="button"
                     aria-label="Write commit message"
                     disabled={!threadId || staged.length === 0 || writing}
                     onClick={() => void writeMessage()}
-                    className="absolute top-1.5 right-1.5"
-                  />
-                }
-              >
-                {writing ? (
-                  <LoaderIcon size={13} className="animate-spin" />
-                ) : (
-                  <SparklesIcon size={13} />
-                )}
-              </TooltipTrigger>
-              <TooltipContent>Write commit message</TooltipContent>
-            </Tooltip>
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    {writing ? (
+                      <LoaderIcon size={12} className="animate-spin" />
+                    ) : (
+                      <SparklesIcon size={12} />
+                    )}
+                    <span>Suggest</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {!threadId
+                    ? 'Start a thread to suggest a commit message'
+                    : staged.length === 0
+                      ? 'Stage files to suggest a commit message'
+                      : writing
+                        ? 'Writing commit message…'
+                        : 'Suggest commit message'}
+                </TooltipContent>
+              </Tooltip>
+
+              {mainAction && (
+                <div className="flex items-center">
+                  <button
+                    type="button"
+                    disabled={mainAction.disabled || git.busy !== null}
+                    title={
+                      mainAction.kind === 'commit' && staged.length === 0
+                        ? 'Stage files to commit them'
+                        : mainAction.label
+                    }
+                    onClick={() => void runMainAction()}
+                    className={cn(
+                      'inline-flex h-6 cursor-pointer items-center px-2.5 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
+                      menuItems.length > 0
+                        ? 'rounded-l-(--radius-xs)'
+                        : 'rounded-(--radius-xs)',
+                      canCommit
+                        ? 'bg-ink text-surface hover:bg-ink/85'
+                        : 'bg-floor-hover text-ink hover:bg-selected/25',
+                    )}
+                  >
+                    {mainLabel}
+                  </button>
+                  {menuItems.length > 0 && (
+                    <DropdownMenu>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <DropdownMenuTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label="More actions"
+                                  disabled={git.busy !== null}
+                                  className={cn(
+                                    'inline-flex h-6 w-5.5 cursor-pointer items-center justify-center rounded-r-(--radius-xs) border-l transition-colors disabled:pointer-events-none disabled:opacity-40',
+                                    canCommit
+                                      ? 'border-surface/20 bg-ink text-surface hover:bg-ink/85'
+                                      : 'border-hairline-soft bg-floor-hover text-muted-ink hover:bg-selected/25 hover:text-ink',
+                                  )}
+                                />
+                              }
+                            />
+                          }
+                        >
+                          <ChevronDownIcon size={12} />
+                        </TooltipTrigger>
+                        <TooltipContent>More actions</TooltipContent>
+                      </Tooltip>
+                      <DropdownMenuContent align="end">
+                        {menuItems.map(item => (
+                          <DropdownMenuItem
+                            key={item}
+                            onClick={() => void runMenuItem(item)}
+                          >
+                            {MENU_LABEL[item]}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Primary action */}
-        {!cloud && mainAction && (
+        {/* Standalone primary action when working tree is clean (e.g. Push, Pull, Sync, Create PR) */}
+        {!cloud && !hasChanges && mainAction && (
           <div className="mt-2.5 flex">
             <Button
               size="sm"
@@ -854,11 +969,7 @@ export function SourceControl({
                 menuItems.length > 0 && 'rounded-r-none',
               )}
               disabled={mainAction.disabled || git.busy !== null}
-              title={
-                mainAction.kind === 'commit' && staged.length === 0
-                  ? 'Stage files to commit them'
-                  : mainAction.label
-              }
+              title={mainAction.label}
               onClick={() => void runMainAction()}
             >
               {mainLabel}
@@ -1146,8 +1257,33 @@ export function SourceControl({
         {tab === 'pr' && (
           <SourceControlPrTab
             place={place}
+            threadId={threadId}
             checks={checks}
             branchPr={branchPr}
+            branch={log?.branch ?? log?.defaultBranch ?? null}
+            defaultBase={
+              base ??
+              log?.base?.replace(/^origin\//, '') ??
+              log?.defaultBranch ??
+              ''
+            }
+            basePicker={
+              place && log ? (
+                <CompareBase
+                  variant="field"
+                  projectId={place.projectId}
+                  placement={pl}
+                  log={log}
+                  value={base}
+                  onChange={setBase}
+                />
+              ) : undefined
+            }
+            uncommittedCount={changeCount}
+            aheadCount={log?.upstream?.ahead ?? log?.ahead ?? 0}
+            onCreateBranch={
+              local && local.worktreeId === null ? createBranch : undefined
+            }
           />
         )}
       </div>
@@ -1723,12 +1859,14 @@ export function LineStat({
 
 /** The base the branch is compared against: a command-menu popover over the project's remote branches, remembered per project. */
 function CompareBase({
+  variant = 'inline',
   projectId,
   placement,
   log,
   value,
   onChange,
 }: {
+  variant?: 'inline' | 'field';
   projectId: string;
   placement: 'local' | 'cloud';
   log: BranchLog;
@@ -1813,13 +1951,30 @@ function CompareBase({
           .catch(() => setBranches([]));
       }}
     >
-      <PopoverTrigger
-        title={`Change the branch to compare with (${log.base})`}
-        className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
-      >
-        <span className="truncate">{log.base}</span>
-        <ChevronDownIcon size={10} className="shrink-0 opacity-70" />
-      </PopoverTrigger>
+      {variant === 'field' ? (
+        <PopoverTrigger
+          title={`Base branch (${value ?? log.base?.replace(/^origin\//, '') ?? defaultName})`}
+          aria-label="Base branch"
+          className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-(--radius-sm) bg-surface px-3 text-[12px] text-ink transition-colors hover:bg-floor-hover data-popup-open:bg-floor-hover"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-muted-soft">Base</span>
+            <GitBranchIcon size={12} className="shrink-0 text-muted-soft" />
+            <span className="truncate font-mono text-ink">
+              {value ?? log.base?.replace(/^origin\//, '') ?? defaultName}
+            </span>
+          </span>
+          <ChevronDownIcon size={12} className="shrink-0 text-muted-soft" />
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          title={`Change the branch to compare with (${log.base})`}
+          className="inline-flex min-w-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1 py-0.5 -ml-1 font-mono text-[11px] text-muted-soft hover:bg-hairline-soft hover:text-ink data-popup-open:bg-hairline-soft data-popup-open:text-ink"
+        >
+          <span className="truncate">{log.base}</span>
+          <ChevronDownIcon size={10} className="shrink-0 opacity-70" />
+        </PopoverTrigger>
+      )}
       <PopoverContent
         align="start"
         sideOffset={4}
@@ -1843,8 +1998,16 @@ function CompareBase({
               pick(items[at]);
             }
           }}
-          placeholder="Compare with base branch…"
-          aria-label="Compare with base branch"
+          placeholder={
+            variant === 'field'
+              ? 'Choose base branch…'
+              : 'Compare with base branch…'
+          }
+          aria-label={
+            variant === 'field'
+              ? 'Choose base branch'
+              : 'Compare with base branch'
+          }
         />
         <div ref={listRef} className="p-1">
           <div className="h-44 overflow-y-auto">
@@ -1901,7 +2064,7 @@ function CompareBase({
         </div>
         <CommandFooter
           keys={[
-            ['↵', 'Compare'],
+            ['↵', variant === 'field' ? 'Select' : 'Compare'],
             ['esc', 'Close'],
           ]}
         />

@@ -11,26 +11,29 @@ import {
   CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
+  CircleAlertIcon,
   ExternalLinkIcon,
+  GitBranchIcon,
   GitMergeIcon,
   GitPullRequestClosedIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
+  InfoIcon,
   Loader2Icon,
   MessageSquareIcon,
+  SparklesIcon,
   XCircleIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {type FormEvent, type ReactNode, useState} from 'react';
 
-import {EmptyState} from '@/components/empty-state';
-import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
-import {Textarea} from '@/components/ui/textarea';
+import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ChecksList} from '@/features/checks/checks-list';
 import {PrComments} from '@/features/checks/pr-comments';
 import {ReviewThreads} from '@/features/checks/review-threads';
 import type {ChecksApi} from '@/features/checks/use-checks';
 import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
 const UNAVAILABLE_TEXT: Record<
@@ -236,72 +239,336 @@ export function PrGlanceStrip({
   );
 }
 
+function PrNotice({
+  icon,
+  title,
+  detail,
+  children,
+}: {
+  icon?: ReactNode;
+  title: ReactNode;
+  detail: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="space-y-3 px-3.5 py-4">
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+          {icon && <span className="shrink-0 text-muted-soft">{icon}</span>}
+          <span className="min-w-0">{title}</span>
+        </div>
+        <p className="text-[12px] leading-relaxed text-muted-soft">{detail}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Compact destructive alert for errors inside the PR tab. */
+function PrErrorBanner({message}: {message: string}) {
+  return (
+    <Alert
+      variant="destructive"
+      className="rounded-(--radius-sm) px-3 py-2 text-[12px] *:[svg]:size-3.5"
+    >
+      <CircleAlertIcon />
+      <AlertDescription className="text-[12px] leading-relaxed">
+        {message}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+function carryOverSummary(
+  uncommittedCount: number,
+  aheadCount: number,
+): string | null {
+  const parts: string[] = [];
+
+  if (uncommittedCount > 0) {
+    parts.push(
+      `${uncommittedCount} uncommitted ${uncommittedCount === 1 ? 'change' : 'changes'}`,
+    );
+  }
+
+  if (aheadCount > 0) {
+    parts.push(
+      `${aheadCount} unpushed ${aheadCount === 1 ? 'commit' : 'commits'}`,
+    );
+  }
+
+  if (parts.length === 0) return null;
+
+  return `Your ${parts.join(' and ')} will come along to the new branch.`;
+}
+
+function DefaultBranchNotice({
+  branch,
+  uncommittedCount,
+  aheadCount,
+  onCreateBranch,
+}: {
+  branch: string | null;
+  uncommittedCount: number;
+  aheadCount: number;
+  onCreateBranch?: (name: string) => Promise<void>;
+}) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const carryOver = carryOverSummary(uncommittedCount, aheadCount);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || !onCreateBranch || busy) return;
+    setBusy(true);
+    setError(null);
+
+    try {
+      await onCreateBranch(trimmed);
+      setName('');
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const branchCode = branch ? (
+    <code className="rounded-(--radius-xs) bg-surface px-1 py-px font-mono text-[11px] font-medium text-ink">
+      {branch}
+    </code>
+  ) : (
+    'the default branch'
+  );
+
+  return (
+    <PrNotice
+      icon={<GitBranchIcon size={14} />}
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          <span>Can&apos;t open a PR from {branchCode}</span>
+          {carryOver && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={carryOver}
+                    className="inline-flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+                  />
+                }
+              >
+                <InfoIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent className="max-w-[240px]">
+                {carryOver}
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </span>
+      }
+      detail={
+        <>
+          {branchCode} is this repo&apos;s default branch, so a pull request
+          can&apos;t merge it into itself. Create a feature branch to open a PR.
+        </>
+      }
+    >
+      {onCreateBranch && (
+        <form onSubmit={e => void submit(e)} className="space-y-1.5">
+          <div className="flex items-center gap-1.5 rounded-(--radius-sm) bg-surface p-1.5 pl-3 transition-shadow focus-within:ring-1 focus-within:ring-hairline">
+            <input
+              type="text"
+              value={name}
+              onChange={e => {
+                setName(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="feat/my-branch"
+              aria-label="New branch name"
+              disabled={busy}
+              className="min-w-0 flex-1 bg-transparent font-mono text-[12px] text-ink placeholder:text-muted-soft focus:outline-none disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!name.trim() || busy}
+              className={cn(
+                'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-2.5 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
+                name.trim() && !busy
+                  ? 'bg-ink text-surface hover:bg-ink/85'
+                  : 'bg-floor-hover text-ink',
+              )}
+            >
+              {busy ? (
+                <>
+                  <Loader2Icon size={12} className="animate-spin" />
+                  Creating…
+                </>
+              ) : (
+                'Create branch'
+              )}
+            </button>
+          </div>
+          {error && <PrErrorBanner message={error} />}
+        </form>
+      )}
+    </PrNotice>
+  );
+}
+
 /** The form that opens a pull request for the checkout's branch, shown when it doesn't have one yet. */
 function CreatePrForm({
   place,
+  threadId,
+  defaultBase = '',
+  basePicker,
   onCreated,
 }: {
   place: Place;
+  threadId?: string | null;
+  defaultBase?: string;
+  basePicker?: ReactNode;
   onCreated: () => void;
 }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [base, setBase] = useState('');
+  const [baseOverride, setBaseOverride] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const base = baseOverride ?? defaultBase;
+
+  const suggest = async () => {
+    setSuggesting(true);
+    setError(null);
+
+    const normalizedBase = base.trim().replace(/^origin\//, '');
+
+    try {
+      const draft = await host.suggestPullRequest(place, {
+        ...(normalizedBase ? {base: normalizedBase} : {}),
+        ...(threadId ? {threadId} : {}),
+      });
+
+      if (draft.title) setTitle(draft.title);
+      if (draft.body) setBody(draft.body);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setSuggesting(false);
+    }
+  };
 
   const submit = async () => {
     if (!title.trim()) return;
     setBusy(true);
     setError(null);
 
+    const normalizedBase = base.trim().replace(/^origin\//, '');
     const input: CreatePullRequestInput = {
       title: title.trim(),
       body,
-      ...(base.trim() ? {base: base.trim()} : {}),
+      ...(normalizedBase ? {base: normalizedBase} : {}),
     };
 
     try {
       await host.createPullRequest(place, input);
       onCreated();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(ipcErrorMessage(err));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="flex flex-col gap-2 px-4 py-3">
-      <p className="type-small font-semibold text-ink">No pull request yet</p>
-      <p className="type-caption text-muted-ink">
-        Open one for this branch to see its checks and review comments here.
-      </p>
-      <Input
-        value={title}
-        onChange={e => setTitle(e.target.value)}
-        placeholder="Title"
-      />
-      <Textarea
-        value={body}
-        onChange={e => setBody(e.target.value)}
-        placeholder="Description"
-        className="min-h-20"
-      />
-      <Input
-        value={base}
-        onChange={e => setBase(e.target.value)}
-        placeholder="Base branch (default: the repository's default)"
-      />
-      {error && <p className="type-caption text-error-ink">{error}</p>}
-      <Button
-        size="sm"
-        className="self-start"
-        disabled={!title.trim() || busy}
-        onClick={() => void submit()}
-      >
-        Create pull request
-      </Button>
+    <div className="space-y-2.5 px-3.5 py-4">
+      <div className="space-y-1">
+        <p className="text-[13px] font-semibold text-ink">
+          No pull request yet
+        </p>
+        <p className="text-[12px] leading-relaxed text-muted-soft">
+          Create one for this branch below.
+        </p>
+      </div>
+      <div className="space-y-2">
+        <input
+          type="text"
+          value={title}
+          onChange={e => setTitle(e.target.value)}
+          placeholder="Title"
+          aria-label="Pull request title"
+          className="h-8 w-full rounded-(--radius-sm) bg-surface px-3 text-[12.5px] text-ink placeholder:text-muted-soft transition-shadow focus:ring-1 focus:ring-hairline focus:outline-none"
+        />
+        {basePicker ?? (
+          <input
+            type="text"
+            value={base}
+            onChange={e => setBaseOverride(e.target.value)}
+            placeholder="Base branch (default: repo default)"
+            aria-label="Base branch"
+            className="h-8 w-full rounded-(--radius-sm) bg-surface px-3 font-mono text-[12px] text-ink placeholder:font-sans placeholder:text-muted-soft transition-shadow focus:ring-1 focus:ring-hairline focus:outline-none"
+          />
+        )}
+        <div className="rounded-(--radius-sm) bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
+          <textarea
+            value={body}
+            onChange={e => setBody(e.target.value)}
+            placeholder="Description"
+            aria-label="Pull request description"
+            rows={4}
+            className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
+          />
+          <div className="flex items-center justify-between gap-2 px-2 pb-2">
+            <Tooltip>
+              <TooltipTrigger render={<span className="inline-flex" />}>
+                <button
+                  type="button"
+                  aria-label="Suggest title and description"
+                  disabled={suggesting || busy}
+                  onClick={() => void suggest()}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+                >
+                  {suggesting ? (
+                    <Loader2Icon size={12} className="animate-spin" />
+                  ) : (
+                    <SparklesIcon size={12} />
+                  )}
+                  <span>Suggest</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {suggesting
+                  ? 'Suggesting title and description…'
+                  : 'Suggest title and description'}
+              </TooltipContent>
+            </Tooltip>
+            <button
+              type="button"
+              disabled={!title.trim() || busy || suggesting}
+              onClick={() => void submit()}
+              className={cn(
+                'inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-2.5 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
+                title.trim() && !busy && !suggesting
+                  ? 'bg-ink text-surface hover:bg-ink/85'
+                  : 'bg-floor-hover text-ink',
+              )}
+            >
+              {busy ? (
+                <>
+                  <Loader2Icon size={12} className="animate-spin" />
+                  Creating…
+                </>
+              ) : (
+                'Create pull request'
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+      {error && <PrErrorBanner message={error} />}
     </div>
   );
 }
@@ -309,12 +576,26 @@ function CreatePrForm({
 /** The PR tab body inside Source Control (2A style), wired to the real Checks API. */
 export function SourceControlPrTab({
   place,
+  threadId,
   checks,
   branchPr,
+  branch,
+  defaultBase,
+  basePicker,
+  uncommittedCount = 0,
+  aheadCount = 0,
+  onCreateBranch,
 }: {
   place: Place | undefined;
+  threadId?: string | null;
   checks: ChecksApi;
   branchPr: BranchPr | null;
+  branch?: string | null;
+  defaultBase?: string;
+  basePicker?: ReactNode;
+  uncommittedCount?: number;
+  aheadCount?: number;
+  onCreateBranch?: (name: string) => Promise<void>;
 }) {
   const {view, loadError, error, act} = checks;
 
@@ -364,7 +645,8 @@ export function SourceControlPrTab({
     }
 
     return (
-      <EmptyState
+      <PrNotice
+        icon={<GitPullRequestIcon size={14} />}
         title="No checkout"
         detail="Open a local workspace to see its pull request and checks."
       />
@@ -373,23 +655,50 @@ export function SourceControlPrTab({
 
   if (!view) {
     return loadError ? (
-      <EmptyState title="Couldn't load the pull request" detail={loadError} />
+      <PrNotice
+        icon={<GitPullRequestIcon size={14} />}
+        title="Couldn't load the pull request"
+        detail={loadError}
+      />
     ) : (
-      <p className="px-4 py-4 text-[12px] text-muted-soft">
+      <p className="px-3.5 py-4 text-[12px] text-muted-soft">
         Loading pull request…
       </p>
     );
   }
 
   if (view.kind === 'unavailable') {
+    if (view.reason === 'default-branch') {
+      return (
+        <DefaultBranchNotice
+          branch={branch ?? null}
+          uncommittedCount={uncommittedCount}
+          aheadCount={aheadCount}
+          onCreateBranch={onCreateBranch}
+        />
+      );
+    }
+
     const text = UNAVAILABLE_TEXT[view.reason];
 
-    return <EmptyState title={text.title} detail={text.detail} />;
+    return (
+      <PrNotice
+        icon={<GitPullRequestIcon size={14} />}
+        title={text.title}
+        detail={text.detail}
+      />
+    );
   }
 
   if (view.kind === 'no-pr') {
     return (
-      <CreatePrForm place={place} onCreated={() => void checks.reload()} />
+      <CreatePrForm
+        place={place}
+        threadId={threadId}
+        defaultBase={defaultBase}
+        basePicker={basePicker}
+        onCreated={() => void checks.reload()}
+      />
     );
   }
 
@@ -491,16 +800,11 @@ export function SourceControlPrTab({
         )}
 
         {hasConflicts(pr) && (
-          <p className="rounded-(--radius-sm) bg-surface px-2.5 py-2 text-[12px] text-error-ink">
-            This branch has conflicts with {pr.baseRefName}. Resolve them before
-            merging.
-          </p>
+          <PrErrorBanner
+            message={`This branch has conflicts with ${pr.baseRefName}. Resolve them before merging.`}
+          />
         )}
-        {error && (
-          <p className="rounded-(--radius-sm) bg-surface px-2.5 py-2 text-[12px] text-error-ink">
-            {error}
-          </p>
-        )}
+        {error && <PrErrorBanner message={error} />}
       </section>
 
       {/* Checks */}

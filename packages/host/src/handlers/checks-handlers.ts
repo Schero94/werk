@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
+import {generatePullRequest} from '@n8n-loop/core';
 import type {
   ChecksUnavailable,
   ChecksView,
@@ -10,9 +11,10 @@ import type {Placement} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {currentBranch, defaultBranch, isRepo} from '../git/git';
+import {currentBranch, defaultBranch, git, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
+import {smallThreadModel} from '../thread-model';
 import {
   classifyGhError,
   deleteCommentArgs,
@@ -27,12 +29,14 @@ import {
 const run = promisify(execFile);
 const GH_TIMEOUT = 20_000;
 const MAX_BUFFER = 10 * 1024 * 1024;
+const DIFF_CAP = 60_000;
 
 type ChecksHandlers = Pick<
   Handlers,
   | 'getChecks'
   | 'getCheckLog'
   | 'createPullRequest'
+  | 'suggestPullRequest'
   | 'replyToPrComment'
   | 'resolvePrThread'
   | 'postPrComment'
@@ -54,12 +58,12 @@ const THREADS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           isResolved
           path
           comments(first: 50) {
-            nodes { databaseId body createdAt url author { login } }
+            nodes { databaseId body createdAt url author { login avatarUrl } }
           }
         }
       }
       comments(first: 50) {
-        nodes { databaseId body createdAt url author { login } }
+        nodes { databaseId body createdAt url author { login avatarUrl } }
       }
     }
   }
@@ -277,14 +281,102 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
       if (!created.ok) {
         const fail = classifyGhError(created.code, created.stderr);
-        throw new Error(
-          fail.kind === 'other'
-            ? fail.message
-            : "Couldn't create the pull request.",
-        );
+        if (fail.kind !== 'other')
+          throw new Error("Couldn't create the pull request.");
+        const cleaned = fail.message.replace(/^aborted:\s*/i, '').trim();
+        if (/must first push the current branch/i.test(cleaned))
+          throw new Error(
+            'Push this branch to the remote before creating a pull request.',
+          );
+        if (/no commits between/i.test(cleaned))
+          throw new Error(
+            'No commits between this branch and the base branch.',
+          );
+        throw new Error(cleaned || "Couldn't create the pull request.");
       }
 
       return viewOf(r.dir, r.repo);
+    },
+
+    async suggestPullRequest(place, input) {
+      if (placementOf(place) === 'cloud')
+        throw new Error(
+          "Suggesting a pull request isn't available in the cloud yet.",
+        );
+      const dir = await repoDir(place);
+      if (!dir) throw new Error('No git repository found for this workspace.');
+
+      const rawBase = input?.base?.trim();
+      const baseCandidates = rawBase
+        ? rawBase.startsWith('origin/')
+          ? [rawBase, rawBase.slice('origin/'.length)]
+          : [rawBase, `origin/${rawBase}`]
+        : await defaultBranch(dir).then(d => (d ? [`origin/${d}`, d] : []));
+
+      let baseRef: string | null = null;
+
+      for (const candidate of baseCandidates) {
+        const ok = await git(dir, [
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          `${candidate}^{commit}`,
+        ]).then(
+          () => true,
+          () => false,
+        );
+
+        if (ok) {
+          baseRef = candidate;
+          break;
+        }
+      }
+
+      if (!baseRef)
+        throw new Error('Could not find the base branch to compare against.');
+
+      const [branch, commits, stat, patch] = await Promise.all([
+        currentBranch(dir),
+        git(dir, ['log', '-n', '30', '--format=%s', `${baseRef}..HEAD`]).then(
+          out => out.split('\n').filter(Boolean),
+          () => [] as string[],
+        ),
+        git(dir, [
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          '--stat',
+          `${baseRef}...HEAD`,
+        ]).catch(() => ''),
+        git(dir, [
+          'diff',
+          '--no-color',
+          '--no-ext-diff',
+          `${baseRef}...HEAD`,
+        ]).catch(() => ''),
+      ]);
+
+      const rawDiff = [stat.trim(), patch.trim()].filter(Boolean).join('\n\n');
+      if (commits.length === 0 && !rawDiff)
+        throw new Error('No commits or changes compared to the base branch.');
+
+      const diff =
+        rawDiff.length > DIFF_CAP
+          ? `${rawDiff.slice(0, DIFF_CAP)}\n[cut: ${rawDiff.length - DIFF_CAP} more characters]`
+          : rawDiff;
+
+      const small = smallThreadModel(ctx, input?.threadId);
+      if (!small)
+        throw new Error('There is no model to use. Add one in Settings.');
+
+      return generatePullRequest({
+        model: small.model,
+        providerOptions: small.providerOptions,
+        branch: branch ?? undefined,
+        base: baseRef.replace(/^origin\//, ''),
+        commits,
+        diff,
+      });
     },
 
     async replyToPrComment(place, number, commentId, body) {

@@ -29,14 +29,15 @@ export function threadModel(
   );
 }
 
-/** The model for a quick task (a title, a commit message): the small model the user picked, else the thread provider's own small one; null when there's none. */
+/** The model for a quick task (a title, a commit message, a PR draft): the small model the user picked, else the thread provider's own small one; null when there's none. */
 export function smallThreadModel(
   ctx: AppContext,
-  threadId: string,
+  threadId?: string,
 ): ResolvedModel | null {
   const {store, settings} = ctx;
+  const thread = threadId ? store.thread(threadId) : undefined;
   const chosen = settings.smallModel;
-  const config = chosen ?? settings.modelFor(store.thread(threadId)?.modelId);
+  const config = chosen ?? settings.modelFor(thread?.modelId);
 
   const connection = config && settings.connection(config.id);
   if (!connection) return null;
@@ -49,6 +50,6 @@ export function smallThreadModel(
     connection.keys,
     connection.env,
     {},
-    {threadId, projectId: store.thread(threadId)?.projectId},
+    {threadId, projectId: thread?.projectId},
   );
 }

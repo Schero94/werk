@@ -43,6 +43,7 @@ export const PrComment = z.object({
   /** The REST comment id; replying targets the thread's first comment. */
   id: z.number(),
   author: z.string().nullable(),
+  authorAvatarUrl: z.string().nullable().optional(),
   body: z.string(),
   createdAt: z.string(),
   url: z.string(),
@@ -97,6 +98,18 @@ export const CreatePullRequestInput = z.strictObject({
   base: z.string().trim().min(1).max(255).optional(),
 });
 export type CreatePullRequestInput = z.infer<typeof CreatePullRequestInput>;
+
+export const SuggestPullRequestInput = z.strictObject({
+  /** Omitted uses the repository's default branch. */
+  base: z.string().trim().min(1).max(255).optional(),
+  threadId: z.string().min(1).max(128).optional(),
+});
+export type SuggestPullRequestInput = z.infer<typeof SuggestPullRequestInput>;
+
+export interface PullRequestDraft {
+  title: string;
+  body: string;
+}
 
 /** Overall status of a pull request's checks, for the Checks tab's dot; null when there's nothing to roll up. */
 export function checksStatus(

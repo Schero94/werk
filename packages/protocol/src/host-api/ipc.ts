@@ -45,7 +45,12 @@ import type {
   LocalInvokeName,
   LocalPushName,
 } from './capabilities.ts';
-import {type ChecksView, CreatePullRequestInput} from './checks.ts';
+import {
+  type ChecksView,
+  CreatePullRequestInput,
+  type PullRequestDraft,
+  SuggestPullRequestInput,
+} from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {
   type ImportResult,
@@ -881,6 +886,10 @@ export const invokes = {
   ),
   createPullRequest: returns<ChecksView>()(
     z.tuple([Place, CreatePullRequestInput]),
+  ),
+  /** Drafts a pull request title and description from the branch's commits and diff against `base`. */
+  suggestPullRequest: returns<PullRequestDraft>()(
+    z.tuple([Place, SuggestPullRequestInput.optional()]),
   ),
   /** Replies to a review thread of pull request number N, by one of its comments' ids. */
   replyToPrComment: returns<ChecksView>()(
