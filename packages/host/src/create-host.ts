@@ -137,7 +137,7 @@ export async function createHost({
     console.error('Repo identity refresh failed:', err),
   );
 
-  // Automatically remove threads archived more than 7 days ago along with their blobs and orphaned worktrees.
+  // Automatically remove archived threads past the configured archive window along with their blobs and orphaned worktrees.
   const archivePurger = new ArchivePurger(context, {
     removeWorktree: (projectId, worktreeId) =>
       handlers.removeWorktree(projectId, worktreeId, {

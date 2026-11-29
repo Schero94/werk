@@ -39,7 +39,7 @@ export const SETTINGS_TABS = [
     icon: ShieldIcon,
     blurb: 'Control how n8n Loop works on your behalf.',
     keywords:
-      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents steps time limit',
+      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents steps time limit archive retention',
   },
   {
     id: 'mcp',
@@ -57,7 +57,7 @@ export const SETTINGS_TABS = [
     blurb:
       'Sign in for cloud sandboxes and sync, or keep everything running locally.',
     keywords:
-      'account sign in google cloud sandbox remote api key git token sync',
+      'account sign in google cloud sandbox remote api key git token sync storage optimize',
     flag: 'cloud' satisfies FeatureFlagId,
   },
   {

@@ -173,6 +173,7 @@ function memoryHost() {
     autoThreads: false,
     worktreeCopy: ['.env*'],
     featureFlags: {cloud: false},
+    archiveRetentionDays: 3,
     turnHistoryMB: 50,
     maxSteps: 200,
     maxImages: 50,

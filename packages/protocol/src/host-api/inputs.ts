@@ -71,6 +71,8 @@ export const SettingsUpdate = z.strictObject({
   autoThreads: z.boolean().optional(),
   /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
   worktreeCopy: z.array(text(200)).max(50).optional(),
+  /** Days archived threads are kept before permanent deletion; 0 keeps them forever. */
+  archiveRetentionDays: z.number().int().min(0).max(365).optional(),
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
   maxImages: z.number().int().min(1).max(500).optional(),

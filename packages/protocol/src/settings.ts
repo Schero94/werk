@@ -225,6 +225,8 @@ export const SettingsView = z.object({
    * checkout, in every project; a project can add to them or replace them.
    */
   worktreeCopy: z.array(z.string()),
+  /** Days archived threads are kept before they and their blobs/worktrees are deleted; 0 keeps them forever. */
+  archiveRetentionDays: z.number(),
   /** How much of each thread's per-turn changes is kept to rebuild it elsewhere, in MB; 0 keeps none. */
   turnHistoryMB: z.number(),
   /** The most model calls the agent makes in one turn before it stops. */
@@ -250,6 +252,9 @@ export const SettingsView = z.object({
   }),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
+
+/** Default number of days archived threads are kept before being permanently deleted. */
+export const DEFAULT_ARCHIVE_RETENTION_DAYS = 3;
 
 const apiKey = text(4096);
 const url = text(2048);

@@ -22,6 +22,7 @@ import {
 } from '../src/canvas/preview-cas';
 import {walkBlobFiles} from '../src/data/blob-sync';
 import {
+  measureStorage,
   optimizeStorage,
   sweepOrphanPreviewAssets,
 } from '../src/data/optimize-storage';
@@ -90,8 +91,12 @@ test('optimizeStorage migrates legacy previews, gzips agents & turns, and is ide
       }),
     );
 
+    // measureStorage matches optimizeStorage beforeBytes / afterBytes
+    const measuredBefore = await measureStorage(dir);
+
     // Dry run reports work without mutating disk
     const dry = await optimizeStorage(dir, {dryRun: true});
+    assert.equal(measuredBefore.bytes, dry.beforeBytes);
     assert.equal(dry.previewsMigrated, 1);
     assert.equal(dry.agentsCompressed, 1);
     assert.equal(dry.turnsCompressed, 1);
@@ -106,6 +111,7 @@ test('optimizeStorage migrates legacy previews, gzips agents & turns, and is ide
     assert.equal(res.turnsCompressed, 1);
     assert.ok(res.afterBytes < res.beforeBytes, 'should reduce synced bytes');
     assert.equal(res.savedBytes, res.beforeBytes - res.afterBytes);
+    assert.equal((await measureStorage(dir)).bytes, res.afterBytes);
 
     // Legacy preview is now CAS manifest and still readable via readPreviewFileBytes
     const manifest = await readPreviewManifest(previewDir);
@@ -130,6 +136,7 @@ test('optimizeStorage migrates legacy previews, gzips agents & turns, and is ide
     const index = JSON.parse(
       await readFile(join(turnsDir, 'index.json'), 'utf8'),
     );
+
     assert.equal(index.turns[0].repos.repo.patch, '001-repo.patch.gz');
     const history = new TurnHistory(turnsDir, threadId);
     assert.equal(await history.patch('001-repo.patch.gz'), patchBody);
@@ -256,6 +263,7 @@ test('walkBlobFiles and copyForFork skip local-only browser screenshots and prev
       existsSync(join(threadsDir, 't2', 'previews', 'p1', 'index.html')),
       true,
     );
+
     assert.equal(existsSync(join(threadsDir, 't2', 'browser')), false);
     assert.equal(
       existsSync(join(threadsDir, 't2', 'previews', 'p1.thumbs')),

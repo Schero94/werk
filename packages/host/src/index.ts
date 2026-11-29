@@ -98,6 +98,7 @@ export {
   type StorageSnapshot,
 } from './data/snapshot.ts';
 export {
+  measureStorage,
   optimizeStorage,
   sweepOrphanPreviewAssets,
   type OptimizeStorageOptions,

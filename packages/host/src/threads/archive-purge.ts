@@ -1,6 +1,8 @@
 import {readdir, rm, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 
+import {DEFAULT_ARCHIVE_RETENTION_DAYS} from '@n8n-loop/protocol';
+
 import type {AppContext} from '../app-context';
 import {stagedDir} from '../canvas/preview';
 import {deleteThreadBlobs} from '../data/blob-sync';
@@ -9,7 +11,7 @@ import type {DocumentStore} from '../data/storage';
 import {VIEW_STATE_DOC} from '../view-state';
 
 /** Archived threads older than this are automatically purged along with their blobs and orphaned worktrees. */
-export const ARCHIVE_RETENTION_DAYS = 7;
+export const ARCHIVE_RETENTION_DAYS = DEFAULT_ARCHIVE_RETENTION_DAYS;
 export const ARCHIVE_RETENTION_MS =
   ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
@@ -63,7 +65,7 @@ export interface OrphanSweepResult {
 export interface ArchivePurgeOptions {
   /** Current timestamp in ms (defaults to `Date.now()`). */
   now?: number;
-  /** Retention window in ms (defaults to `ARCHIVE_RETENTION_MS`, 7 days). */
+  /** Retention window in ms (defaults to `ctx.settings.archiveRetentionDays` days, 3 days by default). */
   retentionMs?: number;
   /** Removes an orphaned worktree (even if dirty). Defaults to removing local dirs under `<dataDir>/worktrees`. */
   removeWorktree?: (
@@ -193,15 +195,24 @@ async function forceRemoveLocalWorktreeFallback(
 }
 
 /**
- * Deletes every non-bot, idle thread whose `archivedAt` is older than `retentionMs` (default 7 days), including its
- * database rows, local/legacy files, cloud blobs, snapshots, drafts, and any worktrees left with zero threads.
+ * Deletes every non-bot, idle thread whose `archivedAt` is older than `retentionMs` (defaults to the configured
+ * `archiveRetentionDays` setting, 3 days by default; 0 disables auto-purge), including its database rows,
+ * local/legacy files, cloud blobs, snapshots, drafts, and any worktrees left with zero threads.
  */
 export async function purgeExpiredArchivedThreads(
   ctx: AppContext,
   options: ArchivePurgeOptions = {},
 ): Promise<ArchivePurgeResult> {
   const now = options.now ?? Date.now();
-  const retentionMs = options.retentionMs ?? ARCHIVE_RETENTION_MS;
+  const configuredDays = ctx.settings.archiveRetentionDays;
+  const retentionMs =
+    options.retentionMs ??
+    (configuredDays > 0 ? configuredDays * 24 * 60 * 60 * 1000 : Infinity);
+
+  if (!Number.isFinite(retentionMs)) {
+    return {deletedThreads: [], removedWorktrees: []};
+  }
+
   const cutoff = now - retentionMs;
 
   const expired = ctx.store.threads.filter(

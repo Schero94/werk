@@ -903,6 +903,11 @@ export interface GhTokenSyncResult {
   status: 'synced' | 'unchanged' | 'missing';
 }
 
+/** Current size of local synced blob storage on disk. */
+export interface StorageUsage {
+  bytes: number;
+}
+
 /** Result of optimizing local synced blob storage (preview CAS migration, gzipping logs/patches, GC). */
 export interface StorageOptimizeResult {
   beforeBytes: number;

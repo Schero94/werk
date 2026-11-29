@@ -11,7 +11,7 @@ import {
   RefreshCwIcon,
   UploadIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {
   AccountErrorBanner,
@@ -185,11 +185,32 @@ function DesktopAccountSection() {
   const [busy, setBusy] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [optimizeMsg, setOptimizeMsg] = useState<string | null>(null);
+  const [storageBytes, setStorageBytes] = useState<number | null>(null);
   const [ghMsg, setGhMsg] = useState<string | null>(null);
   const [localError, setLocalError] = useState<{
     signedIn: boolean;
     message: string;
   } | null>(null);
+
+  const syncing = Boolean(status?.syncProgress);
+  const signedInFlag = Boolean(status?.signedIn);
+
+  useEffect(() => {
+    const api = local();
+    if (!api || syncing) return;
+    let cancelled = false;
+
+    void api
+      .accountStorageUsage()
+      .then(res => {
+        if (!cancelled) setStorageBytes(res.bytes);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [signedInFlag, syncing]);
 
   if (!status) return null;
 
@@ -316,6 +337,7 @@ function DesktopAccountSection() {
 
     try {
       const res = await api.accountOptimizeStorage();
+      setStorageBytes(res.afterBytes);
       const items =
         res.previewsMigrated +
         res.agentsCompressed +
@@ -471,20 +493,27 @@ function DesktopAccountSection() {
                   'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets before syncing.'
                 }
               >
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-3"
-                  disabled={working || backgroundSyncing || optimizing}
-                  onClick={() => void optimizeStorage()}
-                >
-                  {optimizing ? (
-                    <Loader2Icon size={13} className="animate-spin" />
-                  ) : (
-                    <HardDriveIcon size={13} />
+                <div className="flex items-center gap-3">
+                  {storageBytes !== null && (
+                    <span className="type-small text-muted-ink tabular-nums">
+                      {formatSyncBytes(storageBytes)}
+                    </span>
                   )}
-                  {optimizing ? 'Optimizing…' : 'Optimize'}
-                </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-3"
+                    disabled={working || backgroundSyncing || optimizing}
+                    onClick={() => void optimizeStorage()}
+                  >
+                    {optimizing ? (
+                      <Loader2Icon size={13} className="animate-spin" />
+                    ) : (
+                      <HardDriveIcon size={13} />
+                    )}
+                    {optimizing ? 'Optimizing…' : 'Optimize'}
+                  </Button>
+                </div>
               </SettingsRow>
               <SettingsRow
                 title="Sync on sign-in and sign-out"
@@ -584,20 +613,27 @@ function DesktopAccountSection() {
                 'Deduplicates legacy previews, compresses subagent logs and turn patches, and cleans unused preview assets.'
               }
             >
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 px-3"
-                disabled={optimizing}
-                onClick={() => void optimizeStorage()}
-              >
-                {optimizing ? (
-                  <Loader2Icon size={13} className="animate-spin" />
-                ) : (
-                  <HardDriveIcon size={13} />
+              <div className="flex items-center gap-3">
+                {storageBytes !== null && (
+                  <span className="type-small text-muted-ink tabular-nums">
+                    {formatSyncBytes(storageBytes)}
+                  </span>
                 )}
-                {optimizing ? 'Optimizing…' : 'Optimize'}
-              </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-3"
+                  disabled={optimizing}
+                  onClick={() => void optimizeStorage()}
+                >
+                  {optimizing ? (
+                    <Loader2Icon size={13} className="animate-spin" />
+                  ) : (
+                    <HardDriveIcon size={13} />
+                  )}
+                  {optimizing ? 'Optimizing…' : 'Optimize'}
+                </Button>
+              </div>
             </SettingsRow>
             <SettingsRow
               title="Sync on sign-in and sign-out"

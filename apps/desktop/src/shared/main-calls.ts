@@ -44,6 +44,7 @@ export const MAIN_CALLS = [
   'accountSyncUpload',
   'accountSyncDownload',
   'accountCancelSync',
+  'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
 ] as const;

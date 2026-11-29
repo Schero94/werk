@@ -7,6 +7,7 @@ import {
   exportSyncMeta,
   importSyncMeta,
   importSyncThreadBatch,
+  measureStorage as measureLocalStorage,
   openStorage,
   optimizeStorage as optimizeLocalStorage,
   plainCipher,
@@ -25,6 +26,7 @@ import type {
   AccountSyncProgress,
   GhTokenSyncResult,
   StorageOptimizeResult,
+  StorageUsage,
 } from '@n8n-loop/protocol/host-api/types';
 
 import {
@@ -283,6 +285,11 @@ export class AccountManager {
     }
 
     return this.status();
+  }
+
+  /** Measures the current size of local synced blob storage on disk. */
+  async storageUsage(): Promise<StorageUsage> {
+    return measureLocalStorage(this.dataDir());
   }
 
   /** Optimizes local synced blob storage (legacy preview CAS migration, gzipping logs/patches, GC). */

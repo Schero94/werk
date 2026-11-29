@@ -43,7 +43,7 @@ function testEnv(dataDir: string): HostEnv {
 }
 
 describe('archived thread auto-purge', () => {
-  it('purges threads archived > 7 days along with DB rows, leases, local/legacy files, blobs, pages, drafts, and dirty worktrees', async () => {
+  it('purges threads archived > 3 days along with DB rows, leases, local/legacy files, blobs, pages, drafts, and dirty worktrees', async () => {
     const root = await mkdtemp(join(tmpdir(), 'loop-archive-purge-'));
     const dataDir = join(root, 'data');
     const folderA = join(root, 'repo-a');
@@ -115,8 +115,8 @@ describe('archived thread auto-purge', () => {
       });
 
       const now = 1_800_000_000_000;
-      const eightDaysAgo = now - ARCHIVE_RETENTION_MS - 86_400_000;
-      const threeDaysAgo = now - 3 * 86_400_000;
+      const expiredAt = now - ARCHIVE_RETENTION_MS - 86_400_000;
+      const oneDayAgo = now - 86_400_000;
 
       const expiredMain = store.createThread(project.id, 'Old archived main');
       const expiredWt = store.createThread(
@@ -135,9 +135,9 @@ describe('archived thread auto-purge', () => {
 
       const activeThread = store.createThread(project.id, 'Active thread');
 
-      store.updateThread(expiredMain.id, {archivedAt: eightDaysAgo});
-      store.updateThread(expiredWt.id, {archivedAt: eightDaysAgo});
-      store.updateThread(recentArchived.id, {archivedAt: threeDaysAgo});
+      store.updateThread(expiredMain.id, {archivedAt: expiredAt});
+      store.updateThread(expiredWt.id, {archivedAt: expiredAt});
+      store.updateThread(recentArchived.id, {archivedAt: oneDayAgo});
 
       // Seed DB conversation + lease for expired thread.
       await store.saveThread(expiredMain.id, {
@@ -207,7 +207,7 @@ describe('archived thread auto-purge', () => {
             [activeThread.id]: 'keep active draft',
           },
           draftsAt: {
-            [expiredMain.id]: eightDaysAgo,
+            [expiredMain.id]: expiredAt,
             [activeThread.id]: now,
           },
         }),
@@ -642,6 +642,50 @@ describe('archived thread auto-purge', () => {
       ) as {drafts: Record<string, string>};
 
       assert.equal(viewState.drafts[thread.id], undefined);
+    } finally {
+      await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('respects settings.archiveRetentionDays (including 0 to disable auto-purge)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-archive-setting-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage: opened.storage,
+    });
+
+    try {
+      const {store, settings} = host.context;
+      const project = store.createProject({name: 'Setting Test', sources: []});
+      const now = 1_800_000_000_000;
+      const fiveDaysAgo = now - 5 * 86_400_000;
+
+      const t = store.createThread(project.id, 'Archived 5 days ago');
+      store.updateThread(t.id, {archivedAt: fiveDaysAgo});
+
+      // Default is 3 days -> kept if configured to 7 days
+      settings.update({archiveRetentionDays: 7});
+      let res = await purgeExpiredArchivedThreads(host.context, {now});
+      assert.deepEqual(res.deletedThreads, []);
+      assert.ok(store.thread(t.id));
+
+      // 0 disables auto-purge altogether
+      settings.update({archiveRetentionDays: 0});
+      res = await purgeExpiredArchivedThreads(host.context, {now});
+      assert.deepEqual(res.deletedThreads, []);
+      assert.ok(store.thread(t.id));
+
+      // Switching to 3 days purges the 5-day-old archived thread
+      settings.update({archiveRetentionDays: 3});
+      res = await purgeExpiredArchivedThreads(host.context, {now});
+      assert.deepEqual(res.deletedThreads, [t.id]);
+      assert.equal(store.thread(t.id), undefined);
     } finally {
       await host.dispose();
       await rm(root, {recursive: true, force: true});

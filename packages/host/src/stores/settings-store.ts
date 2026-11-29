@@ -20,6 +20,7 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
   FeatureFlagId,
   type FeatureFlags,
   type MessageWhileRunning,
@@ -111,6 +112,8 @@ interface StoredSettings {
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
   memoryWatch?: 'on' | 'shadow' | 'off';
+  /** Days archived threads are kept before permanent deletion; `DEFAULT_ARCHIVE_RETENTION_DAYS` when absent, 0 = never. */
+  archiveRetentionDays?: number;
   /** MB of per-turn changes kept per thread; 50 when absent. */
   turnHistoryMB?: number;
   /** Model calls the agent may make per turn; 200 when absent. */
@@ -443,6 +446,10 @@ export class SettingsStore {
     ) as FeatureFlags;
   }
 
+  get archiveRetentionDays(): number {
+    return this.data.archiveRetentionDays ?? DEFAULT_ARCHIVE_RETENTION_DAYS;
+  }
+
   get turnHistoryBytes(): number {
     return (this.data.turnHistoryMB ?? 50) * 1024 * 1024;
   }
@@ -587,6 +594,8 @@ export class SettingsStore {
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
         .filter(Boolean);
+    if (u.archiveRetentionDays !== undefined)
+      this.data.archiveRetentionDays = u.archiveRetentionDays;
     if (u.turnHistoryMB !== undefined)
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
@@ -1074,6 +1083,7 @@ export class SettingsStore {
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
       worktreeCopy: [...this.worktreeCopy],
+      archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,

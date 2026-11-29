@@ -51,6 +51,13 @@ async function totalSyncedBlobBytes(dataDir: string): Promise<number> {
   return total;
 }
 
+/** Measures the current size (in bytes) of synced blob storage under `dataDir`. */
+export async function measureStorage(
+  dataDir: string,
+): Promise<{bytes: number}> {
+  return {bytes: await totalSyncedBlobBytes(dataDir)};
+}
+
 async function safeReaddir(dir: string) {
   try {
     return await readdir(dir, {withFileTypes: true});

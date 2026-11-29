@@ -1,5 +1,6 @@
 import {
   type ApprovalPolicy,
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
   describeRule,
   type MessageWhileRunning,
   NETWORK_ACCESS,
@@ -73,6 +74,32 @@ const SUBAGENT_ACCESS: {
       "Subagents can also edit files, run commands and use connected services, under the thread's approval policy. They ask where the thread would.",
   },
 ];
+
+/** Days archived threads are kept before deletion; 3 is the default, 0 keeps them forever. */
+const ARCHIVE_DAYS = [3, 7, 14, 30];
+
+const archiveLabel = (days: number) => {
+  if (days <= 0) return 'Never';
+
+  return days === 1 ? '1 day' : `${days} days`;
+};
+
+const archiveOptions = (current: number) => {
+  const positive = [
+    ...new Set([...ARCHIVE_DAYS, ...(current > 0 ? [current] : [])]),
+  ].sort((a, b) => a - b);
+
+  return [
+    ...positive.map(n => ({
+      value: String(n),
+      label:
+        n === DEFAULT_ARCHIVE_RETENTION_DAYS
+          ? `${archiveLabel(n)} (default)`
+          : archiveLabel(n),
+    })),
+    {value: '0', label: 'Never'},
+  ];
+};
 
 /** Model calls per turn to choose from; 200 is the default. */
 const MAX_STEPS = [50, 100, 200, 500, 1000, 1500, 2000];
@@ -264,6 +291,21 @@ export function AgentTab({
               key={settings.worktreeCopy.join(',')}
               patterns={settings.worktreeCopy}
               onSave={worktreeCopy => void onSave({worktreeCopy})}
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="Archive window"
+            description="Archived threads, along with their blobs and unused worktrees, are permanently deleted after this window. Bot threads are never deleted."
+          >
+            <SettingsSelect
+              title="Archive window"
+              label={archiveLabel(settings.archiveRetentionDays)}
+              value={String(settings.archiveRetentionDays)}
+              aria-label="Archive window"
+              onValueChange={value =>
+                void onSave({archiveRetentionDays: Number(value)})
+              }
+              options={archiveOptions(settings.archiveRetentionDays)}
             />
           </SettingsRow>
         </SettingsCard>
