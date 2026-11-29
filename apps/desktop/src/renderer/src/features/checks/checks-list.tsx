@@ -1,5 +1,4 @@
 import type {CheckRun} from '@n8n-loop/protocol/host-api/checks';
-import type {Place} from '@n8n-loop/protocol/host-api/inputs';
 import {
   ChevronRightIcon,
   CircleCheckIcon,
@@ -7,12 +6,11 @@ import {
   CircleXIcon,
   ExternalLinkIcon,
   LoaderCircleIcon,
+  SparklesIcon,
 } from 'lucide-react';
-import {useState} from 'react';
 
 import {isBoolean, useStoredState} from '@/app/use-stored-state';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {checksSummary} from './checks-pure';
@@ -42,57 +40,13 @@ function checkTime(check: CheckRun): string | null {
   return `${Math.round(seconds / 60)}m`;
 }
 
-/** A failed check's row, expandable to the tail of its job log. */
-function CheckLog({place, check}: {place: Place; check: CheckRun}) {
-  const [log, setLog] = useState<string | null | 'loading'>(null);
-
-  const toggle = () => {
-    if (log !== null) {
-      setLog(null);
-
-      return;
-    }
-
-    if (!check.link) return;
-    setLog('loading');
-    void host
-      .getCheckLog(place, check.link)
-      .then(text => setLog(text))
-      .catch(() => setLog(null));
-  };
-
-  return (
-    <div>
-      <button
-        type="button"
-        onClick={toggle}
-        className="flex items-center gap-1 px-1 py-0.5 type-caption text-muted-ink hover:text-ink"
-      >
-        <ChevronRightIcon
-          size={12}
-          className={cn('transition-transform', log !== null && 'rotate-90')}
-        />
-        Log
-      </button>
-      {log === 'loading' && (
-        <p className="px-1 py-1 type-caption text-muted-ink">Loading…</p>
-      )}
-      {log && log !== 'loading' && (
-        <pre className="max-h-48 overflow-auto rounded-xs bg-surface px-2 py-1.5 type-caption text-ink">
-          {log}
-        </pre>
-      )}
-    </div>
-  );
-}
-
-/** The pull request's CI checks: status icon, name, how long it ran, a link out, and a failed check's log. */
+/** The pull request's CI checks: status icon, name, how long it ran, a fix action on failures, and a link out. */
 export function ChecksList({
-  place,
   checks,
+  onFixCheck,
 }: {
-  place: Place;
   checks: CheckRun[];
+  onFixCheck?: (check: CheckRun) => void;
 }) {
   const [collapsed, setCollapsed] = useStoredState(
     'rokura.checks.collapsed',
@@ -131,44 +85,61 @@ export function ChecksList({
             const {Icon, cls} = ICON[check.bucket];
             const time = checkTime(check);
             const link = check.link;
+            const canFix = check.bucket === 'fail' && Boolean(onFixCheck);
 
             return (
               <li
                 key={`${check.name}-${i}`}
-                className="rounded-xs px-2 py-1.5 hover:bg-floor-hover"
+                className="flex items-center gap-2 rounded-xs px-2 py-1.5 hover:bg-floor-hover"
               >
-                <div className="flex items-center gap-2">
-                  <Icon size={14} className={cn('shrink-0', cls)} />
-                  <span className="min-w-0 flex-1 truncate type-small text-ink">
-                    {check.workflow
-                      ? `${check.workflow} / ${check.name}`
-                      : check.name}
+                <Icon size={14} className={cn('shrink-0', cls)} />
+                <span className="min-w-0 flex-1 truncate type-small text-ink">
+                  {check.workflow
+                    ? `${check.workflow} / ${check.name}`
+                    : check.name}
+                </span>
+                {time && (
+                  <span className="shrink-0 type-caption text-muted-ink">
+                    {time}
                   </span>
-                  {time && (
-                    <span className="shrink-0 type-caption text-muted-ink">
-                      {time}
-                    </span>
-                  )}
-                  {link && (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            onClick={() => window.open(link, '_blank')}
-                            aria-label="Open on GitHub"
-                            className="shrink-0 cursor-pointer text-muted-ink hover:text-ink"
-                          />
-                        }
-                      >
-                        <ExternalLinkIcon size={13} />
-                      </TooltipTrigger>
-                      <TooltipContent>Open on GitHub</TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-                {check.bucket === 'fail' && check.link && (
-                  <CheckLog place={place} check={check} />
+                )}
+                {(canFix || link) && (
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {canFix && onFixCheck && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              onClick={() => onFixCheck(check)}
+                              aria-label="Ask agent to fix"
+                              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                            />
+                          }
+                        >
+                          <SparklesIcon size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>Ask agent to fix</TooltipContent>
+                      </Tooltip>
+                    )}
+                    {link && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              onClick={() => window.open(link, '_blank')}
+                              aria-label="Open on GitHub"
+                              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                            />
+                          }
+                        >
+                          <ExternalLinkIcon size={13} />
+                        </TooltipTrigger>
+                        <TooltipContent>Open on GitHub</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
                 )}
               </li>
             );

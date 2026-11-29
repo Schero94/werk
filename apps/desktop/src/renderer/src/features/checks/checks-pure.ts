@@ -47,6 +47,17 @@ export function checksSummary(checks: readonly CheckRun[]): string {
     .join(' · ');
 }
 
+/** Prompt sent to the agent when the user asks it to fix a failing CI check. */
+export function fixCheckPrompt(check: CheckRun): string {
+  const name = check.workflow
+    ? `${check.workflow} / ${check.name}`
+    : check.name;
+
+  return check.link
+    ? `The CI check "${name}" is failing (${check.link}). Check the failure logs and fix it.`
+    : `The CI check "${name}" is failing. Check the failure logs and fix it.`;
+}
+
 export const THREAD_FILTERS = ['unresolved', 'resolved', 'all'] as const;
 export type ThreadFilter = (typeof THREAD_FILTERS)[number];
 
