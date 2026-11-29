@@ -4,23 +4,20 @@ import {join} from 'node:path';
 import type {FeatureFlagId} from '@n8n-loop/protocol';
 
 /**
- * What the desktop app starts with, released and dev builds alike, until the user changes a flag in Settings: the
- * local server on, so the app runs as the cloud will, and the cloud itself off until it's ready.
+ * What the desktop app starts with, released and dev builds alike, until the user changes a flag in Settings:
+ * Cloud mode off (everything runs locally).
  */
 export const DESKTOP_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
-  server: true,
   cloud: false,
-  account: false,
 };
 
 /**
- * A feature flag as saved in the data folder's settings, else `fallback`. Main needs the `server` flag before any host
- * exists, so it reads the file itself; a change in Settings applies at the next launch. Scripts and tests pick outright
- * with `forced`: '1' or '0'.
+ * A feature flag as saved in the data folder's settings, else `fallback`. Main reads `server` before any host
+ * exists; scripts and tests pick outright with `forced`: '1' or '0'.
  */
 export function savedFlag(
   dataDir: string,
-  id: FeatureFlagId,
+  id: string,
   fallback: boolean,
   forced?: string,
 ): boolean {
@@ -43,12 +40,12 @@ export function savedFlag(
 }
 
 /**
- * Whether the host runs in the local server process, keeping its data in the data folder's database, this launch: the
- * `server` flag, or N8N_LOOP_SERVER. Off, the host runs in main on files, as it always has.
+ * Whether the host runs in the local server process, keeping its data in the data folder's database, this launch:
+ * on by default, overridable via `N8N_LOOP_SERVER` (or a legacy saved `server` flag).
  */
 export function serverFlag(
   dataDir: string,
   forced = process.env.N8N_LOOP_SERVER,
 ): boolean {
-  return savedFlag(dataDir, 'server', DESKTOP_FLAG_DEFAULTS.server, forced);
+  return savedFlag(dataDir, 'server', true, forced);
 }

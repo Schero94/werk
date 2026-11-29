@@ -165,6 +165,7 @@ test('cloud keys saved through updateSettings are kept, and only reported as set
   assert.deepEqual((saved.value as View).daytona, {
     hasApiKey: true,
     apiUrl: null,
+    managed: true,
     hasGitToken: true,
     defaultPlacement: 'cloud',
     machineSize: 'medium',

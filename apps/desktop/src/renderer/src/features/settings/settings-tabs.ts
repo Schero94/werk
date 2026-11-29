@@ -58,7 +58,7 @@ export const SETTINGS_TABS = [
       'Sign in for cloud sandboxes and sync, or keep everything running locally.',
     keywords:
       'account sign in google cloud sandbox remote api key git token sync',
-    flags: ['cloud', 'account'] satisfies readonly FeatureFlagId[],
+    flag: 'cloud' satisfies FeatureFlagId,
   },
   {
     id: 'updates',
@@ -87,7 +87,7 @@ export function useSettingsTabs(): (typeof SETTINGS_TABS)[number][] {
 
   return shownTabs(
     SETTINGS_TABS,
-    id => flags.enabled(id) || (id === 'account' && signedIn),
+    id => flags.enabled(id) || (id === 'cloud' && signedIn),
     Boolean(local()),
   );
 }

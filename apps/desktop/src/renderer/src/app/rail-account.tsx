@@ -26,7 +26,7 @@ import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 /**
- * Quiet account button at the foot of the rail, below Settings: hidden when the `account` flag is off and the user is
+ * Quiet account button at the foot of the rail, below Settings: hidden when Cloud mode is off and the user is
  * signed out, or on web. Opens a popover with Google sign-in (signed out) or account menu + sign-out (signed in).
  */
 export function RailAccountButton({
@@ -34,7 +34,7 @@ export function RailAccountButton({
 }: {
   onOpenAccountSettings: () => void;
 }) {
-  const accountFlag = useFeatureFlag('account');
+  const cloudMode = useFeatureFlag('cloud');
   const status = useAccountStatus();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +44,7 @@ export function RailAccountButton({
   } | null>(null);
 
   if (!local() || !status) return null;
-  if (!accountFlag && !status.signedIn) return null;
+  if (!cloudMode && !status.signedIn) return null;
 
   const signedIn = status.signedIn;
   const working = busy || Boolean(status.busy);

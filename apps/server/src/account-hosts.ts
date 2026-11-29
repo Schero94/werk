@@ -39,9 +39,9 @@ import {
   threadAttachmentsDir,
   writeSyncBlob,
 } from '@n8n-loop/host';
-import {type CloudProvider, localBoxes} from '@n8n-loop/sandbox';
+import {type CloudProvider} from '@n8n-loop/sandbox';
 
-import {type ServerConfig, serverEnv} from './env';
+import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
 
 /** Default time an inactive account host stays warm in memory before eviction. */
@@ -109,7 +109,12 @@ export class AccountHosts {
       Partial<
         Pick<
           ServerConfig,
-          'sandbox' | 'hostIdleMs' | 'dataSchema' | 'dbPoolMax'
+          | 'sandbox'
+          | 'daytonaApiKey'
+          | 'daytonaApiUrl'
+          | 'hostIdleMs'
+          | 'dataSchema'
+          | 'dbPoolMax'
         >
       >,
     private readonly options: {
@@ -234,16 +239,15 @@ export class AccountHosts {
     const storage = pgStorage(sql, {
       accountId,
       workspace: records => new BindingBackend(records, hostId(dataDir)),
+      sharedWriter: true,
     });
 
     const host = await createHost({
       env: serverEnv(
         {dataDir, secretKey: this.config.secretKey},
-        this.options.cloudProvider ??
-          (this.config.sandbox === 'local'
-            ? localBoxes(join(dataDir, 'machines'))
-            : undefined),
+        this.options.cloudProvider ?? serverCloudProvider(this.config, dataDir),
         this.options.mcpOAuthCallback,
+        accountId,
       ),
       loadCatalog: this.options.loadCatalog,
       storage: blobs ? {...storage, blobs} : storage,

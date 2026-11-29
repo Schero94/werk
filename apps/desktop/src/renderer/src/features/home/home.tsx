@@ -109,7 +109,7 @@ const CLOUD_INTRO = {
     {
       title: 'Add a repository',
       detail:
-        'Paste its git URL. Add your Daytona key and GitHub token in Settings → Cloud first.',
+        'Paste its git URL. Add your GitHub token in Settings → Account & Cloud first.',
       icon: BranchIcon,
     },
     DESCRIBE,

@@ -85,7 +85,7 @@ export function CloudTab({
   const accountStatus = useAccountStatus();
   const signedIn = Boolean(accountStatus?.signedIn);
   const showDesktopAccount =
-    isDesktop && (Boolean(settings.featureFlags.account) || signedIn);
+    isDesktop && (Boolean(settings.featureFlags.cloud) || signedIn);
 
   const showCloudControls =
     !isDesktop || signedIn || Boolean(settings.featureFlags.cloud);
@@ -156,29 +156,8 @@ export function CloudTab({
           </SettingsSection>
 
           <SettingsSection
-            title="Daytona"
-            hint="Each cloud thread gets its own Daytona sandbox. Keys are stored encrypted on the host and never shown again."
-          >
-            <SettingsCard>
-              <SecretRow
-                title="API key"
-                description="From the Daytona dashboard, under API Keys."
-                isSet={daytona.hasApiKey}
-                onSave={value => onSave({daytonaApiKey: value})}
-              />
-              <TextRow
-                title="API URL"
-                description="Leave empty for Daytona's own cloud."
-                value={daytona.apiUrl ?? ''}
-                placeholder="https://app.daytona.io/api"
-                onSave={value => onSave({daytonaApiUrl: value || null})}
-              />
-            </SettingsCard>
-          </SettingsSection>
-
-          <SettingsSection
             title="Git"
-            hint="Sandboxes clone and push over HTTPS with this token. Cloud threads don't start until both it and the Daytona key are set."
+            hint="Cloud sandboxes clone and push over HTTPS with this token."
           >
             <SettingsCard>
               <SecretRow
@@ -618,41 +597,6 @@ function SecretRow({
           </Button>
         </div>
       )}
-    </SettingsRow>
-  );
-}
-
-/** A plain text setting, saved when it loses focus or on Enter. */
-function TextRow({
-  title,
-  description,
-  value,
-  placeholder,
-  onSave,
-}: {
-  title: string;
-  description: string;
-  value: string;
-  placeholder: string;
-  onSave: (value: string) => Promise<void>;
-}) {
-  const [draft, setDraft] = useState(value);
-
-  const commit = () => {
-    if (draft.trim() !== value) void onSave(draft.trim());
-  };
-
-  return (
-    <SettingsRow title={title} description={description}>
-      <Input
-        aria-label={title}
-        className="h-8 w-80"
-        value={draft}
-        placeholder={placeholder}
-        onChange={e => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={e => e.key === 'Enter' && commit()}
-      />
     </SettingsRow>
   );
 }

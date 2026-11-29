@@ -170,6 +170,7 @@ export class SettingsStore {
   private readonly docs: DocumentStore;
   private readonly cipher: HostEnv['cipher'];
   private readonly flagDefaults: HostEnv['featureFlags'];
+  private readonly cloudManaged: boolean;
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
@@ -180,17 +181,24 @@ export class SettingsStore {
 
   /** `docs` keeps settings.json and auth.json; files in the data folder when absent. */
   private constructor(
-    env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
+    env: Pick<
+      HostEnv,
+      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+    >,
     docs?: DocumentStore,
   ) {
     this.docs = docs ?? new FileDocuments(env.dataDir);
     this.cipher = env.cipher;
     this.flagDefaults = env.featureFlags;
+    this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
     this.data = {...DEFAULTS, credentials: [], models: []};
   }
 
   static async open(
-    env: Pick<HostEnv, 'dataDir' | 'cipher' | 'featureFlags'>,
+    env: Pick<
+      HostEnv,
+      'dataDir' | 'cipher' | 'featureFlags' | 'cloudProvider' | 'cloudOnly'
+    >,
     docs?: DocumentStore,
   ): Promise<SettingsStore> {
     const store = new SettingsStore(env, docs);
@@ -1062,6 +1070,7 @@ export class SettingsStore {
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,
+        managed: this.cloudManaged,
         hasGitToken: Boolean(this.decrypt(this.auth.daytona?.gitToken)),
         defaultPlacement: this.defaultPlacement,
         machineSize: this.machineSize,

@@ -1,6 +1,6 @@
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, resolve, sep} from 'node:path';
+import {dirname, join, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
@@ -11,6 +11,8 @@ import {
 } from '@n8n-loop/host';
 import {
   type CloudProvider,
+  daytonaProvider,
+  localBoxes,
   localSandboxes,
   type SandboxFactory,
 } from '@n8n-loop/sandbox';
@@ -52,10 +54,14 @@ export interface ServerConfig {
   /** Maximum Postgres connections in the shared pool (default 15, override via `N8N_LOOP_DB_POOL_MAX`). */
   dbPoolMax?: number;
   /**
-   * Where threads run: Daytona from each account's settings (default), or `local`, folders inside this server's data
-   * folder standing in for cloud machines, for trying things out without a Daytona account.
+   * Where threads run: server-managed Daytona (default when `DAYTONA_API_KEY` is set), or `local`, folders inside this
+   * server's data folder standing in for cloud machines, for trying things out without a Daytona account.
    */
   sandbox: 'daytona' | 'local';
+  /** Server-managed Daytona API key (`DAYTONA_API_KEY` or `N8N_LOOP_DAYTONA_API_KEY`). Keeps Daytona hidden from users. */
+  daytonaApiKey?: string;
+  /** Optional Daytona API URL override (`DAYTONA_API_URL` or `N8N_LOOP_DAYTONA_API_URL`). */
+  daytonaApiUrl?: string;
 }
 
 /** The default data folder: `~/.n8n-loop-server`, or the one from when the app was called Rokura if only that exists. */
@@ -131,6 +137,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dataSchema: get('DATA_SCHEMA'),
     dbPoolMax,
     sandbox: get('SANDBOX') === 'local' ? 'local' : 'daytona',
+    daytonaApiKey: env.DAYTONA_API_KEY || get('DAYTONA_API_KEY'),
+    daytonaApiUrl: env.DAYTONA_API_URL || get('DAYTONA_API_URL'),
   };
 }
 
@@ -157,11 +165,36 @@ function botOnlySandboxes(dataDir: string): SandboxFactory {
   };
 }
 
+/**
+ * Resolves the server's managed cloud sandbox provider from config: local stand-in folders when `sandbox === 'local'`,
+ * or server-managed Daytona when `daytonaApiKey` is set. Returns `undefined` when neither is configured.
+ */
+export function serverCloudProvider(
+  config: Partial<
+    Pick<ServerConfig, 'sandbox' | 'daytonaApiKey' | 'daytonaApiUrl'>
+  >,
+  dataDir: string,
+): CloudProvider | undefined {
+  if (config.sandbox === 'local') {
+    return localBoxes(join(dataDir, 'machines'));
+  }
+
+  if (config.daytonaApiKey) {
+    return daytonaProvider.create({
+      apiKey: config.daytonaApiKey,
+      apiUrl: config.daytonaApiUrl,
+    });
+  }
+
+  return undefined;
+}
+
 /** The host's view of this server: no desktop, secrets under the given key, and cloud-only threads. */
 export function serverEnv(
   config: Pick<ServerConfig, 'dataDir' | 'secretKey'>,
   cloudProvider?: CloudProvider,
   mcpOAuthCallback?: OAuthCallback,
+  accountId?: string,
 ): HostEnv {
   return {
     dataDir: config.dataDir,
@@ -171,8 +204,9 @@ export function serverEnv(
     sandboxes: botOnlySandboxes(config.dataDir),
     cloudProvider,
     cloudOnly: true,
+    accountId,
     mcpOAuthCallback,
-    // Everything here runs in the cloud, so its settings (Daytona key, GitHub token) are always shown.
+    // Everything here runs in the cloud, so Cloud settings are always shown.
     featureFlags: {cloud: true},
     // The server runs from the repo, so the app's skills are read where they're kept.
     appSkillsDir: resolve(

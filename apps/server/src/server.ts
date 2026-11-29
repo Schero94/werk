@@ -18,7 +18,7 @@ import {AccountHosts} from './account-hosts';
 import {AccountDirectory} from './accounts';
 import {deviceGate} from './device-gate';
 import {DeviceStore} from './devices';
-import {type ServerConfig, serverEnv} from './env';
+import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {createHttpServer, MCP_OAUTH_CALLBACK_PATH} from './http';
 import {noAppHandlers} from './no-app';
 import {SignIn} from './sign-in';
@@ -74,7 +74,11 @@ export async function createCloudServer(
   );
 
   const host = await createHost({
-    env: serverEnv(config, options.cloudProvider, mcpOAuth),
+    env: serverEnv(
+      config,
+      options.cloudProvider ?? serverCloudProvider(config, config.dataDir),
+      mcpOAuth,
+    ),
     loadCatalog: options.loadCatalog,
   });
 

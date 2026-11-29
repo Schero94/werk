@@ -152,11 +152,10 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
 
 /**
  * Features still being built, kept by the host so it can refuse what's turned off rather than only hiding it. Each is
- * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on (the desktop
- * starts with `server` on and `cloud` off); the user's choice always wins. Adding an id here is all it takes to ship something
- * unfinished without showing it.
+ * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on; the user's
+ * choice always wins. Adding an id here is all it takes to ship something unfinished without showing it.
  */
-export const FeatureFlagId = z.enum(['cloud', 'server', 'account']);
+export const FeatureFlagId = z.enum(['cloud']);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
 export const FEATURE_FLAGS: Record<
@@ -164,19 +163,9 @@ export const FEATURE_FLAGS: Record<
   {label: string; description: string}
 > = {
   cloud: {
-    label: 'Cloud',
+    label: 'Cloud mode',
     description:
-      'Run threads on a cloud machine, with its own copy of the code. Adds Cloud to the sidebar and Settings.',
-  },
-  server: {
-    label: 'Local server',
-    description:
-      'Run threads, settings and storage in a process of their own, with the data in a database inside the data folder, as the cloud will. Turning it on copies the files in and leaves them; turning it off copies everything back. Takes effect the next time the app starts.',
-  },
-  account: {
-    label: 'Cloud account',
-    description:
-      'Sign in to a cloud account to sync threads and settings across devices and run new threads in cloud sandboxes by default.',
+      'Sign in to a cloud account to sync threads and settings across devices and run threads in cloud sandboxes. Turning it off signs out and returns to local mode.',
   },
 };
 
@@ -246,11 +235,13 @@ export const SettingsView = z.object({
   featureFlags: FeatureFlags,
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
   theme: z.string(),
-  /** Daytona, where threads can be taken over to run in the cloud. Keys are never sent back, only whether one is set. */
+  /** Cloud sandbox settings. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),
     apiUrl: z.string().nullable(),
-    /** A token for cloning and pushing private repositories from a Daytona sandbox. */
+    /** True when the host supplies its own cloud sandbox provider (so users never configure a provider key). */
+    managed: z.boolean().optional(),
+    /** A token for cloning and pushing private repositories from a cloud sandbox. */
     hasGitToken: z.boolean(),
     /** Account-wide default for where new threads run when signed in (or Cloud is enabled). */
     defaultPlacement: ThreadPlacementDefault,

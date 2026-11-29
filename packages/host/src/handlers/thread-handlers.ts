@@ -99,9 +99,25 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
   /** The user took part in a bot's own thread: it's theirs now, and shows in their lists. */
   const claim = (threadId: string) => {
-    if (!store.thread(threadId)?.privateTo) return;
-    store.updateThread(threadId, {privateTo: undefined});
-    ctx.broadcastWorkspace();
+    let changed = false;
+    const thread = store.thread(threadId);
+
+    if (thread?.privateTo) {
+      store.updateThread(threadId, {privateTo: undefined});
+      changed = true;
+    }
+
+    // On a cloud-only host, continuing an uploaded desktop thread hands ownership and placement over to the cloud host.
+    if (ctx.env.cloudOnly && thread) {
+      if (store.claimThreadOwnership(threadId)) changed = true;
+
+      if (thread.placement !== 'cloud') {
+        store.updateThread(threadId, {placement: 'cloud'});
+        changed = true;
+      }
+    }
+
+    if (changed) ctx.broadcastWorkspace();
   };
 
   return {

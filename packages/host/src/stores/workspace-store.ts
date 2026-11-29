@@ -497,6 +497,21 @@ export class WorkspaceStore {
   }
 
   /**
+   * Claims ownership of a thread for this host (for example when a cloud host takes over a thread uploaded from a
+   * desktop computer). Returns true when ownership changed.
+   */
+  claimThreadOwnership(id: string): boolean {
+    const thread = this.thread(id);
+    if (!thread) return false;
+    if (thread.owner?.hostId === this.file.hostId) return false;
+    this.updateThread(id, {
+      owner: {hostId: this.file.hostId, since: Date.now()},
+    });
+
+    return true;
+  }
+
+  /**
    * Only the host that owns a thread writes its conversation, so two computers on one account can't both run it. A
    * thread from before owners were recorded belongs to whoever has it.
    */

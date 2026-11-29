@@ -9,7 +9,7 @@ import {
 const TABS = [
   {id: 'models'},
   {id: 'cloud', flag: 'cloud'},
-  {id: 'account-cloud', flags: ['cloud', 'account']},
+  {id: 'account-cloud', flags: ['cloud']},
   {id: 'flags'},
 ] as const;
 
@@ -22,11 +22,6 @@ test('a tab behind a feature flag shows only while the flag is on', () => {
   assert.deepEqual(
     shownTabs(TABS, id => id === 'cloud').map(t => t.id),
     ['models', 'cloud', 'account-cloud', 'flags'],
-  );
-
-  assert.deepEqual(
-    shownTabs(TABS, id => id === 'account').map(t => t.id),
-    ['models', 'account-cloud', 'flags'],
   );
 });
 

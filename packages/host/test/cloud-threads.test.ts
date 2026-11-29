@@ -138,7 +138,7 @@ test('without a cloud sandbox set up, new threads stay on this computer', async 
   assert.deepEqual(host.context.workspace().placements, ['local']);
   assert.throws(
     () => host.handlers.newThread(projectId, null, 'cloud'),
-    /need a Daytona API key\. Add one in Settings/,
+    /need a cloud sandbox provider\. Add one in Settings/,
   );
 
   host.dispose();
@@ -293,6 +293,7 @@ test('turning the cloud flag off stops the machine and hides cloud threads every
     async () => handlers.openThread(cloud),
     /Cloud is turned off/,
   );
+
   // Archiving the local thread doesn't open the hidden one next.
   ctx.activate(projectId, local);
   await handlers.archiveThreads([local], true);

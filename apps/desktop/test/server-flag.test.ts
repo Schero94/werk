@@ -18,11 +18,9 @@ function save(dir: string, flags: unknown): void {
   );
 }
 
-test('the desktop starts with the local server on and the cloud off', () => {
+test('the desktop starts with cloud mode off', () => {
   assert.deepEqual(DESKTOP_FLAG_DEFAULTS, {
-    server: true,
     cloud: false,
-    account: false,
   });
 });
 

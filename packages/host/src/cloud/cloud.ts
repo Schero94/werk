@@ -96,9 +96,13 @@ export class CloudThreads {
     const machines = Boolean(this.env.cloudProvider || this.settings.daytona);
     const token = Boolean(this.settings.gitToken);
     if (!machines && !token)
-      return 'Cloud threads need a Daytona API key and a GitHub token. Add both in Settings → Cloud.';
+      return this.env.cloudOnly
+        ? 'Cloud sandboxes are not configured on this server yet, and your account needs a GitHub token.'
+        : 'Cloud threads need a cloud sandbox provider and a GitHub token. Add both in Settings → Cloud.';
     if (!machines)
-      return 'Cloud threads need a Daytona API key. Add one in Settings → Cloud.';
+      return this.env.cloudOnly
+        ? 'Cloud sandboxes are not configured on this server yet.'
+        : 'Cloud threads need a cloud sandbox provider. Add one in Settings → Cloud.';
     if (!token)
       return 'Cloud threads need a GitHub token to clone and push your repositories. Add one in Settings → Cloud.';
 
@@ -118,7 +122,9 @@ export class CloudThreads {
     const conn = this.settings.daytona;
     if (!conn)
       throw new Error(
-        'Cloud sandboxes need a Daytona API key. Add one in Settings.',
+        this.env.cloudOnly
+          ? 'Cloud sandboxes are not configured on this server yet.'
+          : 'Cloud sandboxes need a provider key. Add one in Settings.',
       );
     const key = `daytona\n${conn.apiKey}\n${conn.apiUrl ?? ''}`;
 
@@ -149,7 +155,11 @@ export class CloudThreads {
       repos,
       boxId: project.cloud?.boxId,
       gitToken: () => this.settings.gitToken,
-      labels: {app: 'rokura', project: projectId},
+      labels: {
+        app: 'rokura',
+        project: projectId,
+        ...(this.env.accountId ? {account: this.env.accountId} : {}),
+      },
       size: project.machineSize ?? this.settings.machineSize,
       worktrees: () => this.cloudWorktrees(projectId, machine),
       files: (): Promise<MachineFile[]> => this.secretFiles(projectId, machine),
