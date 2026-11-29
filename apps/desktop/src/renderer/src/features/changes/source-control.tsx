@@ -271,11 +271,11 @@ export function SourceControl({
     }
   };
 
-  // Before `git.state` resolves on a first visit to a thread, `changes` still includes already-committed transcript
-  // edits; `working` already holds the checkout's real uncommitted files, so wait for git before merging them.
+  // Before `git.state` resolves on a first visit to a thread, `changes` still includes already-committed and gitignored
+  // transcript edits; wait for git before showing them (locally `working` already holds the checkout's uncommitted files).
   const threadChanges = useMemo(
-    () => (!cloud && git.loading ? [] : changes),
-    [cloud, git.loading, changes],
+    () => (git.loading ? [] : changes),
+    [git.loading, changes],
   );
 
   const opens = useMemo(
