@@ -32,6 +32,8 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
@@ -584,6 +586,7 @@ export function ProjectTree({
     <input
       autoFocus
       value={draft}
+      onFocus={e => e.currentTarget.select()}
       onChange={e => setDraft(e.target.value)}
       onBlur={commitEdit}
       onKeyDown={e => {
@@ -705,7 +708,7 @@ export function ProjectTree({
                 }}
                 style={{paddingLeft: 8 + depth * 12}}
                 className={cn(
-                  'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 text-left type-small text-body-strong transition-colors duration-(--duration-fast) hover:bg-floor-hover',
+                  'flex h-full w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) pr-2 text-left type-small text-body-strong transition-colors duration-(--duration-fast) hover:bg-floor-hover data-popup-open:bg-selected data-popup-open:text-ink',
                   path === selected && 'bg-selected text-ink hover:bg-selected',
                   path === dropTarget &&
                     'outline-2 outline-focus-ring outline-solid',
@@ -739,7 +742,7 @@ export function ProjectTree({
             )}
             <span className="min-w-0 flex-1 truncate">{e.name}</span>
           </ContextMenuTrigger>
-          <ContextMenuContent>
+          <ContextMenuContent finalFocus={false}>
             <RowMenuContent
               canReveal={!!local()}
               onNewFile={() => startNew('new-file', newDir)}
@@ -824,16 +827,6 @@ export function ProjectTree({
           </TooltipTrigger>
           <TooltipContent>Collapse all</TooltipContent>
         </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarAction aria-label="Reload files" onClick={reload} />
-            }
-          >
-            <RotateCwIcon size={13} />
-          </TooltipTrigger>
-          <TooltipContent>Reload files</TooltipContent>
-        </Tooltip>
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger
@@ -848,6 +841,11 @@ export function ProjectTree({
             <TooltipContent>Explorer options</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={reload}>
+              <RotateCwIcon size={13} />
+              Reload files
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuCheckboxItem
               checked={showDotfiles}
               onCheckedChange={toggleDotfiles}
@@ -863,31 +861,55 @@ export function ProjectTree({
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <SidebarScroll
-        role="tree"
-        onKeyDown={onTreeKeyDown}
-        onDragOver={ev => {
-          if (!dragging || !single) return;
-          ev.preventDefault();
-          ev.dataTransfer.dropEffect = 'move';
-        }}
-        onDrop={ev => {
-          if (!dragging || !single) return;
-          ev.preventDefault();
-          const source = dragging;
-          setDragging(null);
-          if (canDropOn(source, rootDir)) moveRow(source, rootDir);
-        }}
-      >
-        <div ref={treeRef}>
-          <VirtualRows
-            rows={rows}
-            rowHeight={ROW_HEIGHT}
-            rowKey={rowKey}
-            renderRow={renderRow}
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={
+            <SidebarScroll
+              role="tree"
+              onKeyDown={onTreeKeyDown}
+              onDragOver={ev => {
+                if (!dragging || !single) return;
+                ev.preventDefault();
+                ev.dataTransfer.dropEffect = 'move';
+              }}
+              onDrop={ev => {
+                if (!dragging || !single) return;
+                ev.preventDefault();
+                const source = dragging;
+                setDragging(null);
+                if (canDropOn(source, rootDir)) moveRow(source, rootDir);
+              }}
+            />
+          }
+        >
+          <div ref={treeRef}>
+            <VirtualRows
+              rows={rows}
+              rowHeight={ROW_HEIGHT}
+              rowKey={rowKey}
+              renderRow={renderRow}
+            />
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent finalFocus={false}>
+          <RowMenuContent
+            canReveal={Boolean(local() && rootDir)}
+            onNewFile={() => startNew('new-file', rootDir)}
+            onNewFolder={() => startNew('new-folder', rootDir)}
+            onCopyPath={
+              rootDir ? () => navigator.clipboard.writeText(rootDir) : undefined
+            }
+            onReveal={
+              rootDir
+                ? () =>
+                    local()
+                      ?.openFile(rootDir, 'reveal')
+                      .catch(err => notify((err as Error).message, 'error'))
+                : undefined
+            }
           />
-        </div>
-      </SidebarScroll>
+        </ContextMenuContent>
+      </ContextMenu>
     </>
   );
 }
