@@ -17,6 +17,7 @@ import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {CloudOffError} from '../cloud/cloud';
+import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
@@ -25,6 +26,7 @@ import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
+import {pruneThreadDrafts} from '../threads/archive-purge';
 import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
@@ -160,7 +162,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       btwRuns.delete(id);
       ctx.threads.discard(id);
       ctx.queue.clear(id);
-      store.deleteThread(id);
+      void store.deleteThread(id);
+      if (ctx.storage.blobs) run(deleteThreadBlobs(ctx.storage.blobs, id));
+      run(pruneThreadDrafts(ctx.storage.documents, [id]).then(() => undefined));
       if (meta.placement === 'cloud')
         run(ctx.cloud.destroy(id, meta.cloudBoxId));
       if (wasActive)

@@ -29,6 +29,7 @@ import {hostId} from './host-id';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
+import {ArchivePurger} from './threads/archive-purge';
 import {reviewHandlers} from './threads/review';
 
 function hostHandlers(ctx: AppContext) {
@@ -131,6 +132,17 @@ export async function createHost({
   // Projects made before repo identity was recorded, or whose folders' remotes changed since.
   void refreshRepoIdentities(store);
 
+  // Automatically remove threads archived more than 7 days ago along with their blobs and orphaned worktrees.
+  const archivePurger = new ArchivePurger(context, {
+    removeWorktree: (projectId, worktreeId) =>
+      handlers.removeWorktree(projectId, worktreeId, {
+        threads: 'local',
+        force: true,
+      }),
+  });
+
+  archivePurger.start();
+
   return {
     context,
     events,
@@ -138,6 +150,7 @@ export async function createHost({
     dispatcher: app =>
       new Dispatcher(() => ({...handlers, ...app()}) as Handlers),
     async dispose(snapshotMs = DISPOSE_SNAPSHOT_MS) {
+      archivePurger.stop();
       // Threads in the middle of a turn haven't been snapshotted since their files last changed.
       const busy = store.threads
         .filter(t => context.threads.status(t.id) !== 'idle')

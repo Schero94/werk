@@ -150,9 +150,19 @@ export {
 export {GcsBlobStore, type GcsBlobStoreOptions} from './data/gcs-blob-store.ts';
 export {
   DEFAULT_BLOB_PREFIXES,
+  deleteThreadBlobs,
   EAGER_BLOB_PREFIXES,
   ensureBlobHydrated,
   flushDataDirToBlobs,
   hydrateDataDirFromBlobs,
   hydrateThreadBlobs,
 } from './data/blob-sync.ts';
+export {
+  ARCHIVE_RETENTION_DAYS,
+  ARCHIVE_RETENTION_MS,
+  ArchivePurger,
+  type ArchivePurgeOptions,
+  type ArchivePurgeResult,
+  pruneThreadDrafts,
+  purgeExpiredArchivedThreads,
+} from './threads/archive-purge.ts';

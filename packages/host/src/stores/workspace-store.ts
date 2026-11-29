@@ -363,17 +363,17 @@ export class WorkspaceStore {
     return thread;
   }
 
-  deleteThread(id: string): void {
+  deleteThread(id: string): Promise<void> {
     this.file.refresh();
     // The previews it built in the project: scratch files nothing else uses. Its folders follow its worktree, so they're
     // found before the thread is gone.
     const meta = this.thread(id);
-    const projectDir = meta
-      ? this.mounts(meta.projectId, id)[0]?.path
-      : undefined;
 
-    if (projectDir)
-      rmSync(threadPagesRoot(projectDir, id), {recursive: true, force: true});
+    if (meta) {
+      for (const mount of this.mounts(meta.projectId, id))
+        rmSync(threadPagesRoot(mount.path, id), {recursive: true, force: true});
+    }
+
     // Its snapshots, kept in the repositories it worked in: the worktree's, or the project's own for Local.
     const project = meta ? this.project(meta.projectId) : undefined;
     const worktree = meta
@@ -389,11 +389,13 @@ export class WorkspaceStore {
       if (existsSync(dir)) void dropSnapshot(dir, id).catch(() => {});
     this.threadIndex.forget(id);
     this.selection.closeThread(id);
-    void this.files.remove(id).catch(err => {
+    const removed = this.files.remove(id).catch(err => {
       console.warn(`Couldn't remove thread ${id}:`, err);
     });
 
     this.file.save();
+
+    return removed;
   }
 
   /**

@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {describe, it} from 'node:test';
+
+import {threadPagesRoot} from '../src/canvas/preview-files.ts';
+import {createHost} from '../src/create-host.ts';
+import {MemoryBlobStore} from '../src/data/blob-store.ts';
+import {openStorage} from '../src/data/pg/open-storage.ts';
+import {passthroughImages, type HostEnv} from '../src/env.ts';
+import {plainCipher} from '../src/key-cipher.ts';
+import {
+  ARCHIVE_RETENTION_MS,
+  purgeExpiredArchivedThreads,
+} from '../src/threads/archive-purge.ts';
+import {VIEW_STATE_DOC} from '../src/view-state.ts';
+
+function testEnv(dataDir: string): HostEnv {
+  return {
+    dataDir,
+    homeDir: dataDir,
+    cipher: plainCipher,
+    images: passthroughImages,
+    sandboxes: () => {
+      throw new Error('Sandbox not used in archive-purge test');
+    },
+  };
+}
+
+describe('archived thread auto-purge', () => {
+  it('purges threads archived > 7 days along with DB rows, leases, local/legacy files, blobs, pages, drafts, and dirty worktrees', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-archive-purge-'));
+    const dataDir = join(root, 'data');
+    const folderA = join(root, 'repo-a');
+    const folderB = join(root, 'repo-b');
+    mkdirSync(dataDir, {recursive: true});
+    mkdirSync(folderA, {recursive: true});
+    mkdirSync(folderB, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const blobs = new MemoryBlobStore();
+    let compacted = 0;
+    const origCompact = opened.storage.compact;
+    const storage = {
+      ...opened.storage,
+      blobs,
+      async compact() {
+        compacted++;
+        await origCompact?.();
+      },
+    };
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage,
+    });
+
+    try {
+      const {store} = host.context;
+      const project = store.createProject({
+        name: 'Test Project',
+        sources: [
+          {kind: 'folder', path: folderA},
+          {kind: 'folder', path: folderB},
+        ],
+      });
+
+      const wtExpiredDir = join(dataDir, 'worktrees', project.id, 'wt-expired');
+      const wtKeptDir = join(dataDir, 'worktrees', project.id, 'wt-kept');
+      mkdirSync(wtExpiredDir, {recursive: true});
+      mkdirSync(wtKeptDir, {recursive: true});
+      // Dirty uncommitted file inside the worktree to confirm force removal.
+      writeFileSync(join(wtExpiredDir, 'dirty.txt'), 'uncommitted');
+
+      store.addWorktree(project.id, {
+        id: 'wt-expired',
+        createdAt: 1,
+        repos: [
+          {
+            repoRoot: folderA,
+            path: wtExpiredDir,
+            branch: 'feat/expired',
+            baseBranch: 'main',
+          },
+        ],
+      });
+
+      store.addWorktree(project.id, {
+        id: 'wt-kept',
+        createdAt: 1,
+        repos: [
+          {
+            repoRoot: folderA,
+            path: wtKeptDir,
+            branch: 'feat/kept',
+            baseBranch: 'main',
+          },
+        ],
+      });
+
+      const now = 1_800_000_000_000;
+      const eightDaysAgo = now - ARCHIVE_RETENTION_MS - 86_400_000;
+      const threeDaysAgo = now - 3 * 86_400_000;
+
+      const expiredMain = store.createThread(project.id, 'Old archived main');
+      const expiredWt = store.createThread(
+        project.id,
+        'Old archived in worktree',
+        undefined,
+        'wt-expired',
+      );
+
+      const recentArchived = store.createThread(
+        project.id,
+        'Recent archived',
+        undefined,
+        'wt-kept',
+      );
+
+      const activeThread = store.createThread(project.id, 'Active thread');
+
+      store.updateThread(expiredMain.id, {archivedAt: eightDaysAgo});
+      store.updateThread(expiredWt.id, {archivedAt: eightDaysAgo});
+      store.updateThread(recentArchived.id, {archivedAt: threeDaysAgo});
+
+      // Seed DB conversation + lease for expired thread.
+      await store.saveThread(expiredMain.id, {
+        history: [{role: 'user', content: [{type: 'text', text: 'old'}]}],
+        events: [],
+      });
+
+      await opened.storage.threadLog.acquireLease?.(
+        expiredMain.id,
+        'host-test',
+        60_000,
+      );
+
+      // Seed local attachments, turns, agents, legacy JSON, pages across both folders, and cloud blobs.
+      const threadsDir = join(dataDir, 'threads');
+      mkdirSync(join(threadsDir, expiredMain.id, 'previews', 'p1'), {
+        recursive: true,
+      });
+
+      writeFileSync(
+        join(threadsDir, expiredMain.id, 'previews', 'p1', 'index.html'),
+        '<h1>old</h1>',
+      );
+
+      mkdirSync(join(threadsDir, `${expiredMain.id}.agents`), {
+        recursive: true,
+      });
+
+      writeFileSync(
+        join(threadsDir, `${expiredMain.id}.agents`, 'a1.json'),
+        '{}',
+      );
+
+      mkdirSync(join(threadsDir, `${expiredMain.id}.turns`), {recursive: true});
+      writeFileSync(
+        join(threadsDir, `${expiredMain.id}.turns`, '1.patch'),
+        'diff',
+      );
+
+      writeFileSync(join(threadsDir, `${expiredMain.id}.json`), '{}');
+      writeFileSync(join(threadsDir, `${expiredMain.id}.journal.jsonl`), '');
+
+      mkdirSync(threadPagesRoot(folderA, expiredMain.id), {recursive: true});
+      mkdirSync(threadPagesRoot(folderB, expiredMain.id), {recursive: true});
+
+      await blobs.put(
+        `threads/${expiredMain.id}/previews/p1/index.html`,
+        Buffer.from('<h1>old</h1>'),
+      );
+
+      await blobs.put(
+        `threads/${expiredMain.id}.agents/a1.json`,
+        Buffer.from('{}'),
+      );
+
+      await blobs.put(
+        `threads/${recentArchived.id}/keep.txt`,
+        Buffer.from('keep'),
+      );
+
+      // Seed view-state drafts.
+      await storage.documents.write(
+        VIEW_STATE_DOC,
+        JSON.stringify({
+          drafts: {
+            [expiredMain.id]: 'unsent old draft',
+            [activeThread.id]: 'keep active draft',
+          },
+          draftsAt: {
+            [expiredMain.id]: eightDaysAgo,
+            [activeThread.id]: now,
+          },
+        }),
+      );
+
+      const res = await purgeExpiredArchivedThreads(host.context, {now});
+
+      assert.deepEqual(
+        res.deletedThreads.sort(),
+        [expiredMain.id, expiredWt.id].sort(),
+      );
+
+      assert.deepEqual(res.removedWorktrees, ['wt-expired']);
+      assert.equal(compacted, 1);
+
+      // Expired threads gone; recent archived and active threads kept.
+      assert.equal(store.thread(expiredMain.id), undefined);
+      assert.equal(store.thread(expiredWt.id), undefined);
+      assert.ok(store.thread(recentArchived.id));
+      assert.ok(store.thread(activeThread.id));
+
+      // Lease & DB rows removed.
+      assert.equal(
+        await opened.storage.threadLog.leaseOwner?.(expiredMain.id),
+        null,
+      );
+
+      // Local & legacy files removed.
+      assert.equal(existsSync(join(threadsDir, expiredMain.id)), false);
+      assert.equal(
+        existsSync(join(threadsDir, `${expiredMain.id}.agents`)),
+        false,
+      );
+
+      assert.equal(
+        existsSync(join(threadsDir, `${expiredMain.id}.turns`)),
+        false,
+      );
+
+      assert.equal(
+        existsSync(join(threadsDir, `${expiredMain.id}.json`)),
+        false,
+      );
+
+      assert.equal(
+        existsSync(join(threadsDir, `${expiredMain.id}.journal.jsonl`)),
+        false,
+      );
+
+      // Pages removed from BOTH project folders.
+      assert.equal(existsSync(threadPagesRoot(folderA, expiredMain.id)), false);
+      assert.equal(existsSync(threadPagesRoot(folderB, expiredMain.id)), false);
+
+      // Cloud blobs removed for expired thread, kept for recent archived thread.
+      assert.deepEqual(await blobs.list(`threads/${expiredMain.id}`), []);
+      assert.deepEqual(await blobs.list(`threads/${recentArchived.id}`), [
+        `threads/${recentArchived.id}/keep.txt`,
+      ]);
+
+      // Dirty orphaned worktree removed; worktree with recent archived thread kept.
+      assert.equal(existsSync(wtExpiredDir), false);
+      assert.equal(existsSync(wtKeptDir), true);
+      const updatedProject = store.project(project.id);
+      assert.deepEqual(
+        updatedProject?.worktrees?.map(w => w.id),
+        ['wt-kept'],
+      );
+
+      // View-state drafts pruned for expired thread only.
+      const viewState = JSON.parse(
+        (await storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
+      ) as {drafts: Record<string, string>; draftsAt: Record<string, number>};
+
+      assert.equal(viewState.drafts[expiredMain.id], undefined);
+      assert.equal(viewState.draftsAt[expiredMain.id], undefined);
+      assert.equal(viewState.drafts[activeThread.id], 'keep active draft');
+    } finally {
+      await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('manual deleteThread also deletes cloud blobs and view-state draft', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-manual-delete-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const blobs = new MemoryBlobStore();
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage: {...opened.storage, blobs},
+    });
+
+    try {
+      const project = host.context.store.createProject({
+        name: 'Manual',
+        sources: [],
+      });
+
+      const thread = host.context.store.createThread(project.id, 'Delete me');
+
+      await blobs.put(
+        `threads/${thread.id}/shot.png`,
+        Buffer.from('fake-png-bytes'),
+      );
+
+      await host.context.storage.documents.write(
+        VIEW_STATE_DOC,
+        JSON.stringify({drafts: {[thread.id]: 'bye'}}),
+      );
+
+      host.handlers.deleteThread(thread.id);
+
+      // Wait briefly for fire-and-forget async cleanup.
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      assert.equal(host.context.store.thread(thread.id), undefined);
+      assert.deepEqual(await blobs.list(`threads/${thread.id}`), []);
+
+      const viewState = JSON.parse(
+        (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
+      ) as {drafts: Record<string, string>};
+
+      assert.equal(viewState.drafts[thread.id], undefined);
+    } finally {
+      await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+});

@@ -242,7 +242,7 @@ export class AccountHosts {
         this.options.mcpOAuthCallback,
       ),
       loadCatalog: this.options.loadCatalog,
-      storage,
+      storage: blobs ? {...storage, blobs} : storage,
     });
 
     const rawPreview = previewHandler(

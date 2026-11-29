@@ -226,6 +226,9 @@ export class ThreadFiles {
   async remove(id: string): Promise<void> {
     this.turnHistory(id).remove();
     await this.log.remove(id);
+    // Clean any legacy pre-database JSON files left beside PGlite as well as attachments, subagents, and imports.
+    rmSync(join(this.dir, `${id}.json`), {force: true});
+    rmSync(join(this.dir, `${id}.journal.jsonl`), {force: true});
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});
     this.dropAgentSaves(this.agentsDir(id));
     rmSync(this.agentsDir(id), {recursive: true, force: true});

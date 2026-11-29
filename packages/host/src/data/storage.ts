@@ -1,5 +1,6 @@
 import type {ThreadLog} from '../stores/workspace/thread-log';
 import type {DataBackend} from './backend';
+import type {BlobStore} from './blob-store';
 
 /**
  * Whole documents kept by name, such as settings and memory. A name is the document's path in the data folder
@@ -47,6 +48,10 @@ export interface Storage {
    * command stay in this computer's `mcp.json`. Off for files, where `mcp.json` holds every server as it always has.
    */
   accountMcp?: boolean;
+  /** Optional remote blob store (e.g. GCS) mirroring thread attachments, previews, and subagent files. */
+  blobs?: BlobStore;
+  /** Reclaims space after bulk deletions (e.g. Postgres VACUUM). Optional; no-op on backends that don't need it. */
+  compact?(): Promise<void>;
   /** Saves what's queued and lets go. */
   close(): Promise<void>;
 }

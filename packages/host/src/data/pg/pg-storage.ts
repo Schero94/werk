@@ -750,6 +750,7 @@ export class PgThreadLog implements ThreadLog {
         'thread_messages',
         'thread_events',
         'thread_journal',
+        'thread_leases',
         'thread_logs',
       ])
         await tx.query(
@@ -938,6 +939,16 @@ export function pgStorage(
     documents: new PgDocuments(sql, options.mirror, accountId),
     logs: new PgEntryLog(sql, accountId),
     threadLog: new PgThreadLog(sql, undefined, accountId),
+    async compact() {
+      try {
+        await sql.query(
+          'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records',
+        );
+      } catch (err) {
+        // Cloud roles without table ownership rely on Postgres autovacuum instead.
+        console.warn('Database compact skipped:', err);
+      }
+    },
     close: () => sql.close(),
   };
 }

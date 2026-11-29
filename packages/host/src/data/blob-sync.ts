@@ -56,6 +56,22 @@ export async function hydrateThreadBlobs(
   return hydrateDataDirFromBlobs(blobs, dataDir, [`threads/${threadId}/`]);
 }
 
+/** Deletes every blob stored for one thread (`threads/<id>/`, `.agents/`, `.turns/`, `.imported/`). */
+export async function deleteThreadBlobs(
+  blobs: BlobStore,
+  threadId: string,
+): Promise<void> {
+  if (!threadId || threadId.includes('/') || threadId.includes('..')) return;
+  const prefixes = [
+    `threads/${threadId}/`,
+    `threads/${threadId}.agents/`,
+    `threads/${threadId}.turns/`,
+    `threads/${threadId}.imported/`,
+  ];
+
+  await Promise.all(prefixes.map(prefix => blobs.deletePrefix(prefix)));
+}
+
 export async function hydrateDataDirFromBlobs(
   blobs: BlobStore,
   dataDir: string,
