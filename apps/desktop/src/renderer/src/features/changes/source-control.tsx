@@ -803,33 +803,49 @@ export function SourceControl({
               </div>
             )}
 
-            {/* Quiet status line: diff stat + 5-block bar + ahead/behind */}
+            {/* Quiet status line: 5-block diff meter (LOC on hover) + ahead/behind */}
             {((log.lines &&
               (log.lines.additions > 0 || log.lines.deletions > 0)) ||
               log.ahead > 0 ||
               log.behind > 0) && (
               <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted-soft">
-                <div
-                  className="flex items-center gap-2"
-                  title={
-                    log.base
-                      ? `Lines changed since the branch left ${log.base}, uncommitted ones included`
-                      : undefined
-                  }
-                >
+                <div className="flex items-center gap-2">
                   {log.lines &&
                     (log.lines.additions > 0 || log.lines.deletions > 0) && (
-                      <>
-                        <LineStat
-                          additions={log.lines.additions}
-                          deletions={log.lines.deletions}
-                          className="text-[11px]"
-                        />
-                        <DiffBar
-                          additions={log.lines.additions}
-                          deletions={log.lines.deletions}
-                        />
-                      </>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className="inline-flex items-center py-0.5"
+                              aria-label={formatLineStat(
+                                log.lines.additions,
+                                log.lines.deletions,
+                              )}
+                            />
+                          }
+                        >
+                          <DiffBar
+                            additions={log.lines.additions}
+                            deletions={log.lines.deletions}
+                            scale="magnitude"
+                          />
+                        </TooltipTrigger>
+                        <TooltipContent
+                          align="start"
+                          className="flex-col items-start gap-0.5 py-1.5"
+                        >
+                          <LineStat
+                            additions={log.lines.additions}
+                            deletions={log.lines.deletions}
+                            className="text-[11px]"
+                          />
+                          {log.base && (
+                            <span className="text-[11px] font-normal text-muted-soft">
+                              Since {log.base}, uncommitted included
+                            </span>
+                          )}
+                        </TooltipContent>
+                      </Tooltip>
                     )}
                 </div>
                 <div className="flex items-center gap-2 font-mono tabular-nums">
@@ -1319,38 +1335,81 @@ export function SourceControl({
   );
 }
 
+/** Plain-text "+N −M" label for tooltips and screen readers. */
+function formatLineStat(additions: number, deletions: number): string {
+  const parts: string[] = [];
+  if (additions > 0) parts.push(`+${additions}`);
+  if (deletions > 0) parts.push(`−${deletions}`);
+
+  return parts.join(' ');
+}
+
+/** Log-scaled 1..5 bucket for how large a diff is. */
+function diffMagnitude(total: number): number {
+  if (total <= 8) return 1;
+  if (total <= 25) return 2;
+  if (total <= 80) return 3;
+  if (total <= 220) return 4;
+
+  return 5;
+}
+
+function diffBlockColor(
+  index: number,
+  addBlocks: number,
+  delBlocks: number,
+): string {
+  if (index < addBlocks) return 'bg-diff-insert-ink';
+  if (index < addBlocks + delBlocks) return 'bg-diff-delete-ink';
+
+  return 'bg-hairline/75';
+}
+
 function DiffBar({
   additions,
   deletions,
+  scale = 'ratio',
 }: {
   additions: number;
   deletions: number;
+  scale?: 'ratio' | 'magnitude';
 }) {
   const total = additions + deletions;
   if (total === 0) return null;
   const blocks = 5;
-  const addBlocks = Math.max(
-    additions > 0 ? 1 : 0,
-    Math.round((additions / total) * blocks),
-  );
+  const lit = scale === 'magnitude' ? diffMagnitude(total) : blocks;
 
-  const delBlocks = Math.min(
-    blocks - addBlocks,
-    deletions > 0 ? Math.max(1, blocks - addBlocks) : 0,
-  );
+  let addBlocks = Math.round((additions / total) * lit);
+  let delBlocks = lit - addBlocks;
+
+  if (lit >= 2) {
+    if (additions > 0 && addBlocks === 0) {
+      addBlocks = 1;
+      delBlocks = lit - 1;
+    } else if (deletions > 0 && delBlocks === 0) {
+      delBlocks = 1;
+      addBlocks = lit - 1;
+    }
+  } else if (scale === 'ratio') {
+    addBlocks = Math.max(
+      additions > 0 ? 1 : 0,
+      Math.round((additions / total) * blocks),
+    );
+
+    delBlocks = Math.min(
+      blocks - addBlocks,
+      deletions > 0 ? Math.max(1, blocks - addBlocks) : 0,
+    );
+  }
 
   return (
-    <span className="inline-flex items-center gap-[2px]" aria-hidden>
+    <span className="inline-flex shrink-0 items-center gap-[2px]" aria-hidden>
       {Array.from({length: blocks}).map((_, i) => (
         <span
           key={i}
           className={cn(
             'size-[5px] rounded-[1px]',
-            i < addBlocks
-              ? 'bg-diff-insert-ink'
-              : i < addBlocks + delBlocks
-                ? 'bg-diff-delete-ink'
-                : 'bg-hairline',
+            diffBlockColor(i, addBlocks, delBlocks),
           )}
         />
       ))}
@@ -1539,7 +1598,26 @@ function FileRow({
           {actions}
         </div>
       )}
-      {lines && <LineStat {...lines} className="text-[11px]" />}
+      {lines && (lines.additions > 0 || lines.deletions > 0) && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                className="inline-flex shrink-0 items-center py-1"
+                aria-label={formatLineStat(lines.additions, lines.deletions)}
+              />
+            }
+          >
+            <DiffBar {...lines} scale="magnitude" />
+          </TooltipTrigger>
+          <TooltipContent
+            side="left"
+            className="font-mono text-[11px] tabular-nums"
+          >
+            <LineStat {...lines} className="text-[11px]" />
+          </TooltipContent>
+        </Tooltip>
+      )}
     </div>
   );
 }
