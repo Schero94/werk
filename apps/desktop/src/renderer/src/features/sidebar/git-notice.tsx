@@ -154,6 +154,7 @@ function gitNoticeContent(
   if (blocked && has.fix)
     actions.push({
       label: fixLabel,
+      primary: true,
       onClick: () => handlers.current.onFix?.(),
     });
 
@@ -166,17 +167,15 @@ function gitNoticeContent(
   if (conflicts.length > 0 && has.resolve)
     actions.push({
       label: 'Ask the agent to resolve',
+      primary: true,
       onClick: () => handlers.current.onResolve?.(),
     });
 
   return {
     tone: error ? 'error' : warn ? 'warning' : queued ? 'info' : 'done',
     title: headline,
-    lines: [
-      ...(detail ? [detail] : []),
-      ...warnings,
-      ...(conflicts.length > 0 ? [`Conflicts: ${conflicts.join(', ')}`] : []),
-    ],
+    lines: [...(detail ? [detail] : []), ...warnings],
+    conflicts: conflicts.length > 0 ? conflicts : undefined,
     actions,
     sticky,
     duration: error ? 14000 : 9000,
