@@ -167,9 +167,18 @@ async function start(config: ServerStart): Promise<void> {
       desktop,
       app: config.app,
       appSkillsDir: config.appSkillsDir,
-      ...(config.featureFlags && {featureFlags: config.featureFlags}),
+      ...((config.featureFlags || config.remoteStorage) && {
+        featureFlags: {
+          ...(config.remoteStorage && {cloud: true}),
+          ...config.featureFlags,
+        },
+      }),
     },
   });
+
+  if (config.remoteStorage && !built.context.settings.featureFlag('cloud')) {
+    await built.context.settings.update({featureFlags: {cloud: true}});
+  }
 
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.
   built.context.places = {

@@ -53,7 +53,7 @@ export {type PortClient, servePort} from './port-server.ts';
 export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
-export {KeyCipher, plainCipher} from './key-cipher.ts';
+export {KeyCipher, plainCipher, unwrapPlain} from './key-cipher.ts';
 export {
   cloudBranch,
   CloudOffError,

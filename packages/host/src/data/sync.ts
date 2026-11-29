@@ -3,6 +3,7 @@ import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
 import type {SecretCipher} from '../env';
+import {unwrapPlain} from '../key-cipher';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
 import type {BlobStore} from './blob-store';
@@ -304,6 +305,31 @@ function mergeSettingsJson(
     }
   }
 
+  if (isPlainObject(incoming.featureFlags)) {
+    const existingFlags = isPlainObject(existing.featureFlags)
+      ? {...existing.featureFlags}
+      : {};
+
+    let flagsChanged = false;
+
+    for (const [flag, val] of Object.entries(incoming.featureFlags)) {
+      if (typeof val !== 'boolean') continue;
+
+      if (
+        existingFlags[flag] === undefined ||
+        (flag === 'cloud' && val && !existingFlags[flag])
+      ) {
+        existingFlags[flag] = val;
+        flagsChanged = true;
+      }
+    }
+
+    if (flagsChanged || existing.featureFlags === undefined) {
+      merged.featureFlags = existingFlags;
+      changed = true;
+    }
+  }
+
   for (const [k, v] of Object.entries(incoming)) {
     if (
       k === 'credentials' ||
@@ -311,7 +337,8 @@ function mergeSettingsJson(
       k === 'defaultModelId' ||
       k === 'smallModelId' ||
       k === 'subagentModelId' ||
-      k === 'observerModelId'
+      k === 'observerModelId' ||
+      k === 'featureFlags'
     ) {
       continue;
     }
@@ -644,7 +671,7 @@ export async function exportSyncMeta(
     if (text === undefined) continue;
     documents[name] =
       name === 'auth.json' && decrypt
-        ? transformAuthJson(text, v => decrypt.decrypt(v) ?? v)
+        ? transformAuthJson(text, v => unwrapPlain(decrypt.decrypt(v) ?? v))
         : text;
   }
 
@@ -759,7 +786,7 @@ export async function importSyncMeta(
   for (const [name, rawText] of Object.entries(meta.documents)) {
     const text =
       name === 'auth.json' && encrypt
-        ? transformAuthJson(rawText, v => encrypt.encrypt(v))
+        ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
         : rawText;
 
     if (mode === 'merge') {

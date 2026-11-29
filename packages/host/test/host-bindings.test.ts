@@ -9,6 +9,7 @@ import {
   BINDINGS,
   BindingBackend,
   type HostBinding,
+  mergeProjectRecord,
 } from '../src/data/host-bindings.ts';
 import {MemoryBackend} from '../src/data/memory-backend.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
@@ -152,4 +153,58 @@ test('only the host that owns a thread writes its conversation', async () => {
   assert.equal(fork.owner?.hostId, store.file.hostId);
   await store.appendJournal(fork.id, entry);
   await desktop.dispose(1000);
+});
+
+test('mergeProjectRecord copies incoming local paths and worktree paths onto unbound slots while keeping existing paths', () => {
+  const existing: {
+    id: string;
+    sources: {
+      id: string;
+      kind: 'folder';
+      name: string;
+      path: string;
+      repo?: {remote: string};
+    }[];
+    worktrees: {id: string; repos: {repoRoot: string; path: string}[]}[];
+  } = {
+    id: 'p1',
+    sources: [
+      {id: 's1', kind: 'folder', name: 'app', path: ''},
+      {id: 's2', kind: 'folder', name: 'docs', path: '/mac-a/docs'},
+    ],
+    worktrees: [
+      {
+        id: 'w1',
+        repos: [{repoRoot: '', path: ''}],
+      },
+    ],
+  };
+
+  const incoming = {
+    id: 'p1',
+    sources: [
+      {
+        id: 's1',
+        kind: 'folder' as const,
+        name: 'app',
+        path: '/mac-b/app',
+        repo: {remote: 'https://github.com/acme/app'},
+      },
+      {id: 's2', kind: 'folder' as const, name: 'docs', path: '/mac-b/docs'},
+    ],
+    worktrees: [
+      {
+        id: 'w1',
+        repos: [{repoRoot: '/mac-b/app', path: '/mac-b/wt/feat'}],
+      },
+    ],
+  };
+
+  const merged = mergeProjectRecord(incoming, existing);
+  assert.ok(merged);
+  assert.equal(merged.sources[0]?.path, '/mac-b/app');
+  assert.equal(merged.sources[0]?.repo?.remote, 'https://github.com/acme/app');
+  assert.equal(merged.sources[1]?.path, '/mac-a/docs');
+  assert.equal(merged.worktrees?.[0]?.repos[0]?.repoRoot, '/mac-b/app');
+  assert.equal(merged.worktrees?.[0]?.repos[0]?.path, '/mac-b/wt/feat');
 });

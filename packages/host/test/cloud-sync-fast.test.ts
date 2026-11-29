@@ -594,4 +594,65 @@ describe('content-addressed previews', () => {
       rmSync(dataDir, {recursive: true, force: true});
     }
   });
+
+  it('merges featureFlags per key (keeping cloud: true) and unwraps plain: prefixes on auth.json', async () => {
+    const dir = tempDir('loop-sync-flags-');
+
+    try {
+      const opened = await openStorage(dir, true);
+
+      try {
+        await opened.storage.documents.write(
+          'settings.json',
+          JSON.stringify({
+            featureFlags: {cloud: false, server: true},
+          }),
+        );
+
+        await importSyncMeta(
+          opened.storage,
+          {
+            version: 1,
+            collections: {},
+            documents: {
+              'settings.json': JSON.stringify({
+                featureFlags: {cloud: true, experimentalX: true},
+              }),
+              'auth.json': JSON.stringify({
+                credentials: {openai: 'plain:sk-test-123'},
+                daytona: {gitToken: 'plain:plain:ghp_token_456'},
+              }),
+            },
+            logs: {},
+          },
+          'merge',
+          {
+            encrypt: v => `enc:${v}`,
+          },
+        );
+
+        const settings = JSON.parse(
+          (await opened.storage.documents.read('settings.json')) ?? '{}',
+        ) as {featureFlags?: Record<string, boolean>};
+
+        assert.equal(settings.featureFlags?.cloud, true);
+        assert.equal(settings.featureFlags?.server, true);
+        assert.equal(settings.featureFlags?.experimentalX, true);
+
+        const auth = JSON.parse(
+          (await opened.storage.documents.read('auth.json')) ?? '{}',
+        ) as {
+          credentials?: Record<string, string>;
+          daytona?: {gitToken?: string};
+        };
+
+        assert.equal(auth.credentials?.openai, 'enc:sk-test-123');
+        assert.equal(auth.daytona?.gitToken, 'enc:ghp_token_456');
+      } finally {
+        await opened.storage.close();
+      }
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
 });

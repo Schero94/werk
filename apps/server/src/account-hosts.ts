@@ -24,6 +24,7 @@ import {
   migrate,
   type OAuthCallback,
   pgStorage,
+  plainCipher,
   PrefixedBlobStore,
   previewHandler,
   readSyncBlob,
@@ -39,6 +40,7 @@ import {
   type SyncThreadBatchResult,
   threadAttachmentsDir,
   transformAuthJson,
+  unwrapPlain,
   writeSyncBlob,
 } from '@n8n-loop/host';
 import {
@@ -572,12 +574,14 @@ export class AccountHosts {
         const text = await raw.documents.read(name);
         if (text === undefined || name !== 'auth.json') return text;
 
-        return transformAuthJson(text, v => cipher.decrypt(v) ?? v);
+        return transformAuthJson(text, v =>
+          plainCipher.encrypt(unwrapPlain(cipher.decrypt(v) ?? v)),
+        );
       },
       write: (name, text) => {
         const payload =
           name === 'auth.json'
-            ? transformAuthJson(text, v => cipher.encrypt(v))
+            ? transformAuthJson(text, v => cipher.encrypt(unwrapPlain(v)))
             : text;
 
         return raw.documents.write(name, payload);

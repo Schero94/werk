@@ -30,6 +30,7 @@ import {
 import {
   cloudFallbackThreads,
   cloudSidebarView,
+  hasProjectCloudGit,
   homePlacement,
   placesSignature,
   sidebarThreads,
@@ -171,11 +172,13 @@ export function ProjectThreads({
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
   }, [activeSide, workspace.activeThreadId, setSide]);
 
-  // Cloud works on a clone of the project's git repository, so only a git project has a side to switch to, and only
-  // where there's a computer of the host's own to switch from.
-  const switchable = !cloudHome && localStatus?.git === true;
+  // Cloud works on a clone of the project's git repository, so a project with a local git repo, a recorded remote repo
+  // identity (synced from another computer), or an existing cloud machine can switch to Cloud.
+  const cloudGit = hasProjectCloudGit(project);
+  const switchable = !cloudHome && (localStatus?.git === true || cloudGit);
   /** Whether the project's own checkout is a git repository, which Cloud clones. */
-  const hasGit = (cloudHome ? cloudStatus : localStatus)?.git === true;
+  const hasGit =
+    (cloudHome ? cloudStatus : localStatus)?.git === true || cloudGit;
 
   useEffect(() => {
     setSwitchable(project.id, switchable);
@@ -299,8 +302,9 @@ export function ProjectThreads({
   // A folded project still opens its dialog when the palette asks for it.
   if (!open) return newWorktree;
 
-  /** The project's first folder: Local's path, where its terminal opens. */
-  const folder = project.sources.find(a => a.kind === 'folder')?.path ?? null;
+  /** The project's first bound folder: Local's path, where its terminal opens. */
+  const folder =
+    project.sources.find(a => a.kind === 'folder' && a.path)?.path ?? null;
 
   const shared: PlaceShared = {
     project,

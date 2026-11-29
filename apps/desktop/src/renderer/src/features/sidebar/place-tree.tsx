@@ -195,6 +195,7 @@ export function PlaceTree({
     onPull: branch => void git.pullLocal(branch, pl),
   });
 
+  const hasGit = status?.git === true;
   const repos = status?.current.repos ?? [];
   const split = new Set(repos.map(r => r.branch)).size > 1;
   /** Local's branch picker: for one repository when they're on different branches, else for all of them. */
@@ -243,7 +244,7 @@ export function PlaceTree({
           // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
           // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
           title={
-            split ? undefined : (
+            !hasGit || split ? undefined : (
               <>
                 {localBranch ?? 'detached HEAD'}
                 {repos.length > 1 && (
@@ -255,45 +256,54 @@ export function PlaceTree({
               </>
             )
           }
-          iconPicker={icon =>
-            split ? (
-              // No picker for all repositories to hold them, so the actions get their own.
-              <PlaceActionsPicker
-                name={main}
-                actions={localActions}
-                icon={icon}
-              />
-            ) : (
-              picker(undefined, icon)
-            )
+          iconPicker={
+            !hasGit
+              ? undefined
+              : icon =>
+                  split ? (
+                    // No picker for all repositories to hold them, so the actions get their own.
+                    <PlaceActionsPicker
+                      name={main}
+                      actions={localActions}
+                      icon={icon}
+                    />
+                  ) : (
+                    picker(undefined, icon)
+                  )
           }
           tooltip={[
             pl === 'cloud'
               ? "Cloud · the workspace's cloud machine"
-              : `Local · ${folder ? displayPath(folder) : "the workspace's folders"}`,
+              : `Local · ${folder ? displayPath(folder) : 'no local folder linked on this computer'}`,
             pl === 'cloud'
               ? 'Its own checkout, kept between threads. Threads here run on the machine.'
-              : 'Your own checkout: what your terminal and editor see.',
+              : folder
+                ? 'Your own checkout: what your terminal and editor see.'
+                : 'Edit the project to link a local folder on this computer, or switch to Cloud.',
             ...(repos.length
               ? repos.map(repoLine)
-              : [
-                  localBranch
-                    ? `On ${localBranch}.`
-                    : 'Not on a branch (detached HEAD).',
-                ]),
+              : hasGit
+                ? [
+                    localBranch
+                      ? `On ${localBranch}.`
+                      : 'Not on a branch (detached HEAD).',
+                  ]
+                : []),
           ].join('\n')}
           branchTooltip={
-            <BranchTooltip
-              displayName={split ? main : (localBranch ?? 'detached HEAD')}
-              branch={localBranch}
-              repos={
-                split
-                  ? repos.map(r => ({name: r.name, branch: r.branch}))
-                  : undefined
-              }
-            />
+            hasGit ? (
+              <BranchTooltip
+                displayName={split ? main : (localBranch ?? 'detached HEAD')}
+                branch={localBranch}
+                repos={
+                  split
+                    ? repos.map(r => ({name: r.name, branch: r.branch}))
+                    : undefined
+                }
+              />
+            ) : undefined
           }
-          alwaysShowBranchTooltip={split}
+          alwaysShowBranchTooltip={hasGit && split}
           branch={
             // Repositories on different branches get a line and a picker each under the name.
             split && (

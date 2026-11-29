@@ -237,11 +237,16 @@ export class HostRuntime {
         ),
         ...(remoteStorage && {
           cloudProvider: remoteCloudProvider(remoteStorage),
+          featureFlags: {cloud: true},
         }),
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },
       events: this.deps.events,
     });
+
+    if (remoteStorage && !built.context.settings.featureFlag('cloud')) {
+      await built.context.settings.update({featureFlags: {cloud: true}});
+    }
 
     this.deps.onRuntimeChanged();
     built.context.places = getTabs();

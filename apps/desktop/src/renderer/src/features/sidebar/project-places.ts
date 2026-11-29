@@ -45,11 +45,19 @@ export const placesSignature = (
 export const homePlacement = (workspace: Workspace): Placement =>
   workspace.local === false ? 'cloud' : 'local';
 
-/** A project with no git (and no worktrees) is one row: it has no branches or places to list under it. */
+/** Whether the project has a remote git repo identity (synced from another host or added as a repo) or a cloud machine. */
+export const hasProjectCloudGit = (project: Project): boolean =>
+  project.cloud?.state === 'ready' ||
+  project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
+
+/** A project with no git (and no worktrees or remote repo/cloud machine) is one row: it has no branches or places to list under it. */
 export const isPlainProject = (
   status: WorktreeStatus | null,
   project: Project,
-): boolean => status?.git !== true && project.worktrees.length === 0;
+): boolean =>
+  status?.git !== true &&
+  project.worktrees.length === 0 &&
+  !hasProjectCloudGit(project);
 
 export type CloudSidebarView = 'none' | 'tree' | 'setup';
 

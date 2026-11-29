@@ -181,12 +181,20 @@ function localSandbox(
     }
 
     mounts = store.mounts(project.id, threadId);
-    if (mounts.length === 0)
-      throw new ProjectError(
-        project.sources.length
-          ? "This project's repositories can only be worked on in cloud threads."
-          : 'This project has no folders. Edit it to add one.',
+
+    if (mounts.length === 0) {
+      const hasUnboundFolder = project.sources.some(
+        s => s.kind === 'folder' && !s.path,
       );
+
+      throw new ProjectError(
+        hasUnboundFolder
+          ? 'This project has no local folder linked on this computer. Switch to Cloud or edit the project to choose a local folder.'
+          : project.sources.length
+            ? "This project's repositories can only be worked on in cloud threads."
+            : 'This project has no folders. Edit it to add one.',
+      );
+    }
   }
 
   const network =

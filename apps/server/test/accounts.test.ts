@@ -321,6 +321,71 @@ test(
 
     assert.ok(downloaded.threads['thread-local-1']);
     assert.match(downloaded.documents['auth.json'] ?? '', /ghp_uploaded/);
+
+    // Desktop remote storage RPC uses plainCipher: reads must return `plain:`-prefixed secrets and writes must strip
+    // `plain:` before encrypting with KeyCipher so both desktop and cloud-web hosts can read the same credentials.
+    const rpcRead1 = await fetch(`${base}/api/storage/rpc`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${user.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({op: 'documents.read', args: ['auth.json']}),
+    });
+
+    assert.equal(rpcRead1.status, 200);
+    const read1Body = (await rpcRead1.json()) as {value?: string};
+    const parsed1 = JSON.parse(read1Body.value ?? '{}') as {
+      daytona?: {gitToken?: string};
+    };
+
+    assert.equal(parsed1.daytona?.gitToken, 'plain:ghp_uploaded');
+
+    const rpcWrite = await fetch(`${base}/api/storage/rpc`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${user.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        op: 'documents.write',
+        args: [
+          'auth.json',
+          JSON.stringify({
+            credentials: {anthropic: 'plain:sk-ant-desktop'},
+            daytona: {gitToken: 'plain:ghp_desktop_updated'},
+          }),
+        ],
+      }),
+    });
+
+    assert.equal(rpcWrite.status, 200);
+
+    const rpcRead2 = await fetch(`${base}/api/storage/rpc`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${user.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({op: 'documents.read', args: ['auth.json']}),
+    });
+
+    assert.equal(rpcRead2.status, 200);
+    const read2Body = (await rpcRead2.json()) as {value?: string};
+    const parsed2 = JSON.parse(read2Body.value ?? '{}') as {
+      credentials?: Record<string, string>;
+      daytona?: {gitToken?: string};
+    };
+
+    assert.equal(parsed2.credentials?.anthropic, 'plain:sk-ant-desktop');
+    assert.equal(parsed2.daytona?.gitToken, 'plain:ghp_desktop_updated');
+
+    // Cloud-web host (which uses KeyCipher directly) also sees the desktop-written git token cleanly.
+    const settingsAfter = (await call(user.token, 'getSettings')).value as {
+      daytona: {hasGitToken: boolean};
+    };
+
+    assert.equal(settingsAfter.daytona.hasGitToken, true);
   },
 );
 

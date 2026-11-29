@@ -9,6 +9,7 @@ import {
   normalizeSources,
   sandboxMounts,
   sourceProblem,
+  worktreeProblem,
 } from '../src/sources.ts';
 
 function dirs(...names: string[]) {
@@ -84,6 +85,25 @@ test("folders become sandbox mounts and report when they're gone", () => {
 
   assert.equal(sourceProblem(sources[0]!), null);
   assert.match(sourceProblem(sources[1]!) ?? '', /Folder not found/);
+});
+
+test('unbound folders synced from another computer do not report a broken path problem', () => {
+  assert.equal(
+    sourceProblem({id: 's1', kind: 'folder', name: 'app', path: ''}),
+    null,
+  );
+
+  assert.match(
+    worktreeProblem(
+      {
+        id: 'w1',
+        createdAt: 1,
+        repos: [{repoRoot: '', path: '', branch: 'feat', baseBranch: 'main'}],
+      },
+      [{id: 's1', kind: 'folder', name: 'app', path: ''}],
+    ) ?? '',
+    /another computer/,
+  );
 });
 
 test('projects saved with folders migrate to sources, keeping names', () => {

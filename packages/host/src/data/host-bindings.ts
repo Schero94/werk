@@ -85,8 +85,9 @@ export function preserveProjectPaths<T extends PathedProject>(
 }
 
 /**
- * Merges additive project metadata (repo identity on sources, new sources/worktrees, or cloud config) from `incoming`
- * into `existing` when projects lack `updatedAt`. Returns null when nothing needs updating.
+ * Merges additive project metadata (repo identity on sources, new sources/worktrees, cloud config, and non-empty
+ * local paths when the target host has no binding yet) from `incoming` into `existing` when projects lack `updatedAt`.
+ * Returns null when nothing needs updating.
  */
 export function mergeProjectRecord<T extends PathedProject>(
   incoming: T,
@@ -100,13 +101,19 @@ export function mergeProjectRecord<T extends PathedProject>(
     const inc = incomingSources.get(s.id);
     if (!inc) return s;
 
-    if (!s.repo && inc.repo) {
-      changed = true;
+    let next = s;
 
-      return {...s, repo: inc.repo};
+    if (!next.repo && inc.repo) {
+      next = {...next, repo: inc.repo};
+      changed = true;
     }
 
-    return s;
+    if (next.kind === 'folder' && !next.path && inc.path) {
+      next = {...next, path: inc.path};
+      changed = true;
+    }
+
+    return next;
   });
 
   for (const s of incoming.sources) {
@@ -117,8 +124,39 @@ export function mergeProjectRecord<T extends PathedProject>(
   }
 
   const existingWorktrees = existing.worktrees ?? [];
+  const incomingWorktrees = new Map(
+    (incoming.worktrees ?? []).map(w => [w.id, w]),
+  );
+
   const existingWtIds = new Set(existingWorktrees.map(w => w.id));
-  const worktrees = [...existingWorktrees];
+
+  const worktrees = existingWorktrees.map(w => {
+    if (w.placement === 'cloud') return w;
+    const inc = incomingWorktrees.get(w.id);
+    if (!inc) return w;
+
+    let wtChanged = false;
+
+    const repos = w.repos.map((r, i) => {
+      const incR = inc.repos[i];
+      if (!incR) return r;
+      const repoRoot = r.repoRoot || incR.repoRoot;
+      const path = r.path || incR.path;
+      if (repoRoot === r.repoRoot && path === r.path) return r;
+      wtChanged = true;
+
+      return {
+        ...r,
+        ...(repoRoot !== undefined && {repoRoot}),
+        ...(path !== undefined && {path}),
+      };
+    });
+
+    if (!wtChanged) return w;
+    changed = true;
+
+    return {...w, repos};
+  });
 
   for (const w of incoming.worktrees ?? []) {
     if (!existingWtIds.has(w.id)) {

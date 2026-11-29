@@ -6,6 +6,17 @@ const PREFIX = 'k1:';
 const PLAIN = 'plain:';
 
 /**
+ * Strips any leading `plain:` prefix(es) so secrets never get double-wrapped across cipher boundaries (e.g. when a
+ * desktop `plainCipher` client writes through a `KeyCipher` server).
+ */
+export function unwrapPlain(value: string): string {
+  let out = value;
+  while (out.startsWith(PLAIN)) out = out.slice(PLAIN.length);
+
+  return out;
+}
+
+/**
  * No encryption: secrets are kept as they are, protected by `auth.json` being readable only by the user, like opencode's
  * and Codex's `auth.json`. The desktop app's cipher, so it never touches the OS keychain. The prefix tells these apart
  * from values it once encrypted with the keychain, which it can't read any more.

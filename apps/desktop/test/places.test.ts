@@ -191,3 +191,36 @@ test('cloud-only sidebar never returns blank when cloud git is not ready and kee
     ['local-main', 'local-wt'],
   );
 });
+
+test('unbound synced project with a remote repo or cloud machine is not treated as plain', () => {
+  const withRemote = {
+    id: 'p-remote',
+    name: 'Remote',
+    sources: [
+      {
+        id: 's1',
+        kind: 'folder',
+        name: 'app',
+        path: '',
+        repo: {remote: 'https://github.com/acme/app'},
+        problem: null,
+      },
+    ],
+    worktrees: [],
+    createdAt: 0,
+    updatedAt: 0,
+  } as unknown as Project;
+
+  assert.equal(isPlainProject(null, withRemote), false);
+
+  const plainFolder = {
+    id: 'p-plain',
+    name: 'Notes',
+    sources: [{id: 's2', kind: 'folder', name: 'notes', path: '/tmp/notes'}],
+    worktrees: [],
+    createdAt: 0,
+    updatedAt: 0,
+  } as unknown as Project;
+
+  assert.equal(isPlainProject(null, plainFolder), true);
+});

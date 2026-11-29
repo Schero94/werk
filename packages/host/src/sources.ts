@@ -114,6 +114,8 @@ function defaultName(input: SourceInput): string {
 export function sourceProblem(a: StoredSource): string | null {
   switch (a.kind) {
     case 'folder':
+      if (!a.path) return null;
+
       return existsSync(a.path) ? null : `Folder not found: ${a.path}`;
     case 'repo':
       return null;
@@ -184,6 +186,8 @@ export function worktreeProblem(
   sources: readonly StoredSource[],
 ): string | null {
   for (const repo of worktree.repos) {
+    if (!repo.path)
+      return 'This worktree is on another computer and has no folder here';
     if (!existsSync(repo.path))
       return `Worktree folder not found: ${repo.path}`;
   }
