@@ -171,6 +171,8 @@ export {
   pruneThreadDrafts,
   purgeExpiredArchivedThreads,
   STAGED_MAX_AGE_MS,
+  STORAGE_GC_DOC,
+  STORAGE_GC_VERSION,
   sweepOrphanedStorage,
   TOMBSTONE_RETENTION_MS,
 } from './threads/archive-purge.ts';

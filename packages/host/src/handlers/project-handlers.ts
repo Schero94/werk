@@ -1,13 +1,16 @@
 import {mkdirSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
 import {CloudSetupError} from '../cloud/cloud';
+import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import type {WorkspaceStore} from '../stores/workspace-store';
+import {pruneThreadDrafts} from '../threads/archive-purge';
 
 type ProjectHandlers = Pick<
   Handlers,
@@ -153,8 +156,69 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
     deleteProject(id) {
       const wasActive = store.activeProjectId === id;
-      for (const threadId of store.deleteProject(id))
+      const project = store.project(id);
+      const threadsBefore = store.threads.filter(t => t.projectId === id);
+
+      for (const thread of threadsBefore) {
+        ctx.agentReviews.removeReviewers(thread.id);
+        ctx.queue.clear(thread.id);
+      }
+
+      const deletedIds = store.deleteProject(id);
+
+      for (const threadId of deletedIds) {
         ctx.threads.discard(threadId);
+      }
+
+      // Clean up cloud blobs, cloud boxes, view-state drafts, and local worktree dirs in the background.
+      if (ctx.storage.blobs && deletedIds.length > 0) {
+        const blobs = ctx.storage.blobs;
+
+        for (const threadId of deletedIds) {
+          void deleteThreadBlobs(blobs, threadId).catch(err => {
+            console.warn(
+              `Couldn't delete cloud blobs for thread ${threadId}:`,
+              err,
+            );
+          });
+        }
+      }
+
+      for (const thread of threadsBefore) {
+        if (thread.placement === 'cloud') {
+          void ctx.cloud.destroy(thread.id, thread.cloudBoxId).catch(err => {
+            console.warn(
+              `Couldn't destroy cloud box for thread ${thread.id}:`,
+              err,
+            );
+          });
+        }
+      }
+
+      if (deletedIds.length > 0) {
+        void pruneThreadDrafts(ctx.storage.documents, deletedIds).catch(err => {
+          console.warn(`Couldn't prune drafts for deleted project ${id}:`, err);
+        });
+      }
+
+      if (project?.worktrees?.length) {
+        const worktreesRoot = path.resolve(
+          path.join(ctx.env.dataDir, 'worktrees'),
+        );
+
+        for (const wt of project.worktrees) {
+          if ((wt.placement ?? 'local') !== 'local') continue;
+
+          for (const repo of wt.repos) {
+            const target = path.resolve(repo.path);
+
+            if (target.startsWith(worktreesRoot + path.sep)) {
+              void rm(target, {recursive: true, force: true}).catch(() => {});
+            }
+          }
+        }
+      }
+
       ctx.places?.closeProject(id);
       ctx.terminals.closeProject(id);
       if (wasActive) ctx.activate(store.activeProjectId, null);

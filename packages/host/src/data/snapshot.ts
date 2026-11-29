@@ -208,6 +208,7 @@ export async function exportStorageSnapshot(
   const documents: Record<string, string> = {};
 
   for (const name of names) {
+    if (name === 'storage-gc.json') continue;
     const text = await storage.documents.read(name);
     if (text === undefined) continue;
     documents[name] =

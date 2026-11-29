@@ -1,4 +1,4 @@
-import {readdirSync, rmSync, statSync} from 'node:fs';
+import {readdir, rm, stat} from 'node:fs/promises';
 import {join, resolve, sep} from 'node:path';
 
 import type {AppContext} from '../app-context';
@@ -24,6 +24,15 @@ export const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 /** Run `VACUUM FULL` on local PGlite once at least this many threads are purged in one pass. */
 export const FULL_VACUUM_THRESHOLD = 5;
 
+/** Per-installation document recording the one-time upgrade GC version and last `VACUUM FULL` timestamp. */
+export const STORAGE_GC_DOC = 'storage-gc.json';
+
+/** Bump this when a new release needs a one-time full cleanup + compaction pass on upgrade. */
+export const STORAGE_GC_VERSION = 1;
+
+/** Periodic `VACUUM FULL` cadence on local PGlite when deletions occur below `FULL_VACUUM_THRESHOLD`. */
+const PERIODIC_FULL_VACUUM_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Wait briefly after host boot before running the first GC pass so startup stays instant. */
 const PURGE_STARTUP_DELAY_MS = 30_000;
 
@@ -46,6 +55,7 @@ export interface OrphanSweepResult {
   removedWorktreeDirs: number;
   removedStagedEntries: number;
   removedCloudBlobThreads: number;
+  removedDbThreadLogs: number;
 }
 
 export interface ArchivePurgeOptions {
@@ -150,11 +160,11 @@ export async function destroyThread(
 }
 
 /** Fallback removal for local worktree directories when git can no longer reach the parent repository. */
-function forceRemoveLocalWorktreeFallback(
+async function forceRemoveLocalWorktreeFallback(
   ctx: AppContext,
   projectId: string,
   worktreeId: string,
-): void {
+): Promise<void> {
   const project = ctx.store.project(projectId);
   const worktree = project?.worktrees?.find(w => w.id === worktreeId);
   if (!worktree) return;
@@ -168,7 +178,7 @@ function forceRemoveLocalWorktreeFallback(
       const target = resolve(repo.path);
 
       if (target.startsWith(worktreesRoot + sep)) {
-        rmSync(target, {recursive: true, force: true});
+        await rm(target, {recursive: true, force: true});
       }
     }
 
@@ -257,7 +267,7 @@ export async function purgeExpiredArchivedThreads(
       if (options.removeWorktree) {
         await options.removeWorktree(projectId, worktreeId);
       } else {
-        forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
+        await forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
       }
 
       removedWorktrees.push(worktreeId);
@@ -268,7 +278,7 @@ export async function purgeExpiredArchivedThreads(
       );
 
       try {
-        forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
+        await forceRemoveLocalWorktreeFallback(ctx, projectId, worktreeId);
         removedWorktrees.push(worktreeId);
       } catch (fallbackErr) {
         console.warn(
@@ -297,31 +307,31 @@ export async function purgeExpiredArchivedThreads(
   return {deletedThreads, removedWorktrees};
 }
 
-function isOlderThan(path: string, cutoffMs: number): boolean {
+async function isOlderThan(path: string, cutoffMs: number): Promise<boolean> {
   try {
-    return statSync(path).mtimeMs <= cutoffMs;
+    return (await stat(path)).mtimeMs <= cutoffMs;
   } catch {
     return false;
   }
 }
 
-function sweepOrphanThreadFiles(
+async function sweepOrphanThreadFiles(
   ctx: AppContext,
   liveThreads: Set<string>,
   orphanCutoff: number,
-): number {
+): Promise<number> {
   const threadsRoot = join(ctx.env.dataDir, 'threads');
   let removed = 0;
 
   try {
-    for (const name of readdirSync(threadsRoot)) {
+    for (const name of await readdir(threadsRoot)) {
       const match = THREAD_ENTRY_RE.exec(name);
       if (!match?.[1]) continue;
       const id = match[1];
       if (liveThreads.has(id) || ctx.store.thread(id)) continue;
       const full = join(threadsRoot, name);
-      if (!isOlderThan(full, orphanCutoff)) continue;
-      rmSync(full, {recursive: true, force: true});
+      if (!(await isOlderThan(full, orphanCutoff))) continue;
+      await rm(full, {recursive: true, force: true});
       removed++;
     }
   } catch {
@@ -331,22 +341,22 @@ function sweepOrphanThreadFiles(
   return removed;
 }
 
-function sweepOrphanWorktreeDirs(
+async function sweepOrphanWorktreeDirs(
   ctx: AppContext,
   liveProjects: Set<string>,
   liveWorktrees: Set<string>,
   orphanCutoff: number,
-): number {
+): Promise<number> {
   const worktreesRoot = join(ctx.env.dataDir, 'worktrees');
   let removed = 0;
 
   try {
-    for (const projectId of readdirSync(worktreesRoot)) {
+    for (const projectId of await readdir(worktreesRoot)) {
       const projectDir = join(worktreesRoot, projectId);
       let entries: string[];
 
       try {
-        entries = readdirSync(projectDir);
+        entries = await readdir(projectDir);
       } catch {
         continue;
       }
@@ -355,15 +365,15 @@ function sweepOrphanWorktreeDirs(
         if (ctx.store.draftWorktreeId === wtId) continue;
         if (liveWorktrees.has(`${projectId}/${wtId}`)) continue;
         const wtDir = join(projectDir, wtId);
-        if (!isOlderThan(wtDir, orphanCutoff)) continue;
-        rmSync(wtDir, {recursive: true, force: true});
+        if (!(await isOlderThan(wtDir, orphanCutoff))) continue;
+        await rm(wtDir, {recursive: true, force: true});
         removed++;
       }
 
       if (!liveProjects.has(projectId)) {
         try {
-          if (readdirSync(projectDir).length === 0) {
-            rmSync(projectDir, {recursive: true, force: true});
+          if ((await readdir(projectDir)).length === 0) {
+            await rm(projectDir, {recursive: true, force: true});
           }
         } catch {
           // Ignore if already removed.
@@ -377,15 +387,18 @@ function sweepOrphanWorktreeDirs(
   return removed;
 }
 
-function sweepStagedFiles(dataDir: string, stagedCutoff: number): number {
+async function sweepStagedFiles(
+  dataDir: string,
+  stagedCutoff: number,
+): Promise<number> {
   const stagedRoot = stagedDir(dataDir);
   let removed = 0;
 
   try {
-    for (const name of readdirSync(stagedRoot)) {
+    for (const name of await readdir(stagedRoot)) {
       const full = join(stagedRoot, name);
-      if (!isOlderThan(full, stagedCutoff)) continue;
-      rmSync(full, {recursive: true, force: true});
+      if (!(await isOlderThan(full, stagedCutoff))) continue;
+      await rm(full, {recursive: true, force: true});
       removed++;
     }
   } catch {
@@ -429,12 +442,73 @@ async function sweepOrphanCloudBlobs(
   return removed;
 }
 
+async function sweepOrphanDbThreadLogs(
+  ctx: AppContext,
+  liveThreads: Set<string>,
+): Promise<number> {
+  const threadLog = ctx.storage.threadLog as typeof ctx.storage.threadLog & {
+    ids?: () => Promise<string[]>;
+  };
+
+  if (!threadLog.ids) return 0;
+  let removed = 0;
+
+  try {
+    const storedIds = await threadLog.ids();
+
+    for (const id of storedIds) {
+      if (liveThreads.has(id) || ctx.store.thread(id)) continue;
+      if (ctx.threads.status(id) !== 'idle') continue;
+      await ctx.storage.threadLog.remove(id);
+      removed++;
+    }
+  } catch (err) {
+    console.warn('Orphaned thread_logs DB sweep skipped:', err);
+  }
+
+  return removed;
+}
+
+interface StorageGcState {
+  version: number;
+  lastFullVacuumAt: number;
+}
+
+async function readStorageGcState(
+  documents: DocumentStore,
+): Promise<StorageGcState> {
+  const raw = await documents.read(STORAGE_GC_DOC);
+  if (!raw) return {version: 0, lastFullVacuumAt: 0};
+
+  try {
+    const parsed = JSON.parse(raw) as Partial<StorageGcState>;
+
+    return {
+      version: typeof parsed.version === 'number' ? parsed.version : 0,
+      lastFullVacuumAt:
+        typeof parsed.lastFullVacuumAt === 'number'
+          ? parsed.lastFullVacuumAt
+          : 0,
+    };
+  } catch {
+    return {version: 0, lastFullVacuumAt: 0};
+  }
+}
+
+async function writeStorageGcState(
+  documents: DocumentStore,
+  state: StorageGcState,
+): Promise<void> {
+  await documents.write(STORAGE_GC_DOC, JSON.stringify(state));
+}
+
 /**
  * Mark-and-sweep orphan reconciler against `ctx.store` as source of truth:
  * - Unreferenced `threads/<uuid>*` (folders, `.turns`, `.agents`, `.imported`, legacy `.json`/`.journal.jsonl`)
  * - Unreferenced `worktrees/<projectId>/<worktreeId>` directories
  * - Stale `staged/` preview files (> 24h)
  * - Unreferenced cloud `BlobStore` prefixes under `threads/<uuid>*`
+ * - Unreferenced `thread_logs` / `thread_messages` / `thread_events` DB rows
  */
 export async function sweepOrphanedStorage(
   ctx: AppContext,
@@ -455,19 +529,20 @@ export async function sweepOrphanedStorage(
   }
 
   return {
-    removedThreadEntries: sweepOrphanThreadFiles(
+    removedThreadEntries: await sweepOrphanThreadFiles(
       ctx,
       liveThreads,
       orphanCutoff,
     ),
-    removedWorktreeDirs: sweepOrphanWorktreeDirs(
+    removedWorktreeDirs: await sweepOrphanWorktreeDirs(
       ctx,
       liveProjects,
       liveWorktrees,
       orphanCutoff,
     ),
-    removedStagedEntries: sweepStagedFiles(ctx.env.dataDir, stagedCutoff),
+    removedStagedEntries: await sweepStagedFiles(ctx.env.dataDir, stagedCutoff),
     removedCloudBlobThreads: await sweepOrphanCloudBlobs(ctx, liveThreads),
+    removedDbThreadLogs: await sweepOrphanDbThreadLogs(ctx, liveThreads),
   };
 }
 
@@ -517,6 +592,9 @@ export class ArchivePurger {
 
     const p = (async () => {
       const now = Date.now();
+      const gcState = await readStorageGcState(this.ctx.storage.documents);
+      const isUpgradeGc = gcState.version < STORAGE_GC_VERSION;
+
       const result = await purgeExpiredArchivedThreads(this.ctx, {
         now,
         retentionMs: this.options.retentionMs,
@@ -528,15 +606,47 @@ export class ArchivePurger {
         .pruneTombstones?.(now - TOMBSTONE_RETENTION_MS)
         .catch(() => 0);
 
+      // One-time upgrade GC always runs full compaction on local PGlite (reclaiming pre-existing
+      // bloat); afterwards, full compaction also runs when orphaned DB rows were swept or weekly
+      // if threads were deleted below the per-pass threshold.
+      const periodicFullDue =
+        result.deletedThreads.length > 0 &&
+        now - gcState.lastFullVacuumAt >= PERIODIC_FULL_VACUUM_MS;
+
+      const needsExtraFullCompact =
+        (isUpgradeGc || sweep.removedDbThreadLogs > 0 || periodicFullDue) &&
+        result.deletedThreads.length < FULL_VACUUM_THRESHOLD;
+
+      let didFullVacuum = result.deletedThreads.length >= FULL_VACUUM_THRESHOLD;
+
+      if (needsExtraFullCompact) {
+        await this.ctx.storage.compact?.('full').catch(err => {
+          console.warn('Storage GC compaction failed:', err);
+        });
+
+        didFullVacuum = true;
+      }
+
+      if (isUpgradeGc || didFullVacuum) {
+        await writeStorageGcState(this.ctx.storage.documents, {
+          version: STORAGE_GC_VERSION,
+          lastFullVacuumAt: didFullVacuum ? now : gcState.lastFullVacuumAt,
+        }).catch(err => {
+          console.warn('Could not persist storage GC state:', err);
+        });
+      }
+
       const sweptTotal =
         sweep.removedThreadEntries +
         sweep.removedWorktreeDirs +
         sweep.removedStagedEntries +
-        sweep.removedCloudBlobThreads;
+        sweep.removedCloudBlobThreads +
+        sweep.removedDbThreadLogs;
 
-      if (result.deletedThreads.length > 0 || sweptTotal > 0) {
+      if (isUpgradeGc || result.deletedThreads.length > 0 || sweptTotal > 0) {
         console.info(
-          `Storage GC: purged ${result.deletedThreads.length} archived thread(s), ` +
+          `Storage GC${isUpgradeGc ? ' (one-time upgrade pass)' : ''}: ` +
+            `purged ${result.deletedThreads.length} archived thread(s), ` +
             `${result.removedWorktrees.length} worktree(s), ` +
             `swept ${sweptTotal} orphaned item(s).`,
         );

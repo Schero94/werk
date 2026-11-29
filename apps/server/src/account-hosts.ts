@@ -1,4 +1,5 @@
 import {mkdirSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
@@ -327,14 +328,28 @@ export class AccountHosts {
   }
 
   private async disposeEntry(account: AccountHost): Promise<void> {
+    let flushed = false;
+
     try {
       if (account.blobs) {
-        await flushDataDirToBlobs(account.blobs, account.dataDir).catch(err => {
-          console.error('Failed to flush account blobs before dispose:', err);
-        });
+        await flushDataDirToBlobs(account.blobs, account.dataDir)
+          .then(() => {
+            flushed = true;
+          })
+          .catch(err => {
+            console.error('Failed to flush account blobs before dispose:', err);
+          });
       }
     } finally {
       await account.host.dispose();
+    }
+
+    // Reclaim Cloud Run's in-memory tmpfs once local thread blobs are safely flushed to GCS.
+    if (account.blobs && flushed) {
+      await rm(join(account.dataDir, 'threads'), {
+        recursive: true,
+        force: true,
+      }).catch(() => {});
     }
   }
 

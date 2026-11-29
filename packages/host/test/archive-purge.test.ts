@@ -21,8 +21,11 @@ import {passthroughImages, type HostEnv} from '../src/env.ts';
 import {plainCipher} from '../src/key-cipher.ts';
 import {
   ARCHIVE_RETENTION_MS,
+  ArchivePurger,
   FULL_VACUUM_THRESHOLD,
   purgeExpiredArchivedThreads,
+  STORAGE_GC_DOC,
+  STORAGE_GC_VERSION,
   sweepOrphanedStorage,
 } from '../src/threads/archive-purge.ts';
 import {VIEW_STATE_DOC} from '../src/view-state.ts';
@@ -521,6 +524,126 @@ describe('archived thread auto-purge', () => {
     } finally {
       await cloudHost.dispose();
       await desktopOpened.storage.close();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('runs a one-time upgrade GC pass (including VACUUM FULL and orphaned DB thread_logs sweep) once per installation', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-upgrade-gc-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const compactModes: string[] = [];
+    const origCompact = opened.storage.compact;
+    const storage = {
+      ...opened.storage,
+      async compact(mode?: 'standard' | 'full') {
+        compactModes.push(mode ?? 'standard');
+        await origCompact?.(mode);
+      },
+    };
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage,
+    });
+
+    try {
+      // Seed an orphaned thread_logs row that is not referenced in workspace records.
+      const orphanDbId = randomUUID();
+      await storage.threadLog.write(orphanDbId, {
+        history: [{role: 'user', content: [{type: 'text', text: 'ghost'}]}],
+        events: [],
+      });
+
+      const threadLogWithIds = storage.threadLog as typeof storage.threadLog & {
+        ids: () => Promise<string[]>;
+      };
+
+      assert.equal((await threadLogWithIds.ids()).includes(orphanDbId), true);
+
+      const purger = new ArchivePurger(host.context);
+
+      // First run after upgrade: triggers one-time full compaction + sweeps orphaned DB row.
+      await purger.runOnce();
+      assert.deepEqual(compactModes, ['full']);
+      assert.equal((await threadLogWithIds.ids()).includes(orphanDbId), false);
+
+      const stateRaw = await storage.documents.read(STORAGE_GC_DOC);
+      assert.ok(stateRaw);
+      assert.equal(
+        (JSON.parse(stateRaw) as {version: number}).version,
+        STORAGE_GC_VERSION,
+      );
+
+      // Exported sync meta must NOT include per-installation storage-gc.json.
+      const exported = await exportSyncMeta(storage);
+      assert.equal(exported.documents[STORAGE_GC_DOC], undefined);
+
+      // Second run with nothing new to delete: does NOT re-run VACUUM FULL.
+      await purger.runOnce();
+      assert.deepEqual(compactModes, ['full']);
+    } finally {
+      await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('deleteProject cleans up cloud blobs, drafts, and local worktree dirs', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-delete-project-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const blobs = new MemoryBlobStore();
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage: {...opened.storage, blobs},
+    });
+
+    try {
+      const {store} = host.context;
+      const project = store.createProject({name: 'Doomed', sources: []});
+      const thread = store.createThread(project.id, 'Child');
+      const wtDir = join(dataDir, 'worktrees', project.id, 'wt-1');
+      mkdirSync(wtDir, {recursive: true});
+      store.addWorktree(project.id, {
+        id: 'wt-1',
+        createdAt: 1,
+        repos: [
+          {
+            repoRoot: root,
+            path: wtDir,
+            branch: 'feat/doomed',
+            baseBranch: 'main',
+          },
+        ],
+      });
+
+      await blobs.put(`threads/${thread.id}/shot.png`, Buffer.from('png'));
+      await host.context.storage.documents.write(
+        VIEW_STATE_DOC,
+        JSON.stringify({drafts: {[thread.id]: 'unsent'}}),
+      );
+
+      host.handlers.deleteProject(project.id);
+      // Wait briefly for fire-and-forget async blob/draft cleanup in deleteProject.
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      assert.equal(existsSync(wtDir), false);
+      assert.deepEqual(await blobs.list(`threads/${thread.id}`), []);
+
+      const viewState = JSON.parse(
+        (await host.context.storage.documents.read(VIEW_STATE_DOC)) ?? '{}',
+      ) as {drafts: Record<string, string>};
+
+      assert.equal(viewState.drafts[thread.id], undefined);
+    } finally {
+      await host.dispose();
       await rm(root, {recursive: true, force: true});
     }
   });

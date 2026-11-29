@@ -342,6 +342,7 @@ export async function exportSyncMeta(
   const documents: Record<string, string> = {};
 
   for (const name of docNames) {
+    if (name === 'storage-gc.json') continue;
     const text = await source.documents.read(name);
     if (text === undefined) continue;
     documents[name] =
