@@ -50,8 +50,17 @@ export interface Storage {
   accountMcp?: boolean;
   /** Optional remote blob store (e.g. GCS) mirroring thread attachments, previews, and subagent files. */
   blobs?: BlobStore;
-  /** Reclaims space after bulk deletions (e.g. Postgres VACUUM). Optional; no-op on backends that don't need it. */
-  compact?(): Promise<void>;
+  /** Lists sync tombstones (`kind`, `id`, `deletedAt`) recorded for deleted workspace records. */
+  tombstones?(
+    kind?: string,
+  ): Promise<Array<{kind: string; id: string; deletedAt: number}>>;
+  /** Removes sync tombstones older than `olderThanMs` (epoch ms). Returns the number pruned. */
+  pruneTombstones?(olderThanMs: number): Promise<number>;
+  /**
+   * Reclaims space after deletions. `'full'` rewrites tables to shrink disk files (only on single-user local PGlite);
+   * `'standard'` runs plain `VACUUM` (best-effort).
+   */
+  compact?(mode?: 'standard' | 'full'): Promise<void>;
   /** Saves what's queued and lets go. */
   close(): Promise<void>;
 }

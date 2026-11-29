@@ -19,6 +19,7 @@ import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
+import {deleteThreadBlobs} from '../data/blob-sync';
 import {
   conversation,
   type Diffs,
@@ -328,7 +329,14 @@ export class AgentReviews {
     for (const t of store.threads.filter(x => x.reviewOf === parentId)) {
       threads.discard(t.id);
       this.ctx.queue.clear(t.id);
-      store.deleteThread(t.id);
+      void store.deleteThread(t.id);
+
+      if (this.ctx.storage.blobs) {
+        void deleteThreadBlobs(this.ctx.storage.blobs, t.id).catch(err => {
+          console.warn(`Couldn't delete reviewer blobs for ${t.id}:`, err);
+        });
+      }
+
       this.lines.delete(t.id);
     }
   }

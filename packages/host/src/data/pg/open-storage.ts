@@ -126,6 +126,7 @@ export async function openDatabase(dataDir: string): Promise<PgStorage> {
   return pgStorage(sql, {
     workspace: records => new BindingBackend(records, hostId(dataDir)),
     mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
+    canFullVacuum: true,
   });
 }
 

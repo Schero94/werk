@@ -1,19 +1,29 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {existsSync, mkdirSync, utimesSync, writeFileSync} from 'node:fs';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
 import {threadPagesRoot} from '../src/canvas/preview-files.ts';
+import {stagedDir} from '../src/canvas/preview.ts';
 import {createHost} from '../src/create-host.ts';
 import {MemoryBlobStore} from '../src/data/blob-store.ts';
 import {openStorage} from '../src/data/pg/open-storage.ts';
+import {
+  buildSyncManifest,
+  diffSyncManifests,
+  exportSyncMeta,
+  importSyncMeta,
+} from '../src/data/sync.ts';
 import {passthroughImages, type HostEnv} from '../src/env.ts';
 import {plainCipher} from '../src/key-cipher.ts';
 import {
   ARCHIVE_RETENTION_MS,
+  FULL_VACUUM_THRESHOLD,
   purgeExpiredArchivedThreads,
+  sweepOrphanedStorage,
 } from '../src/threads/archive-purge.ts';
 import {VIEW_STATE_DOC} from '../src/view-state.ts';
 
@@ -324,6 +334,193 @@ describe('archived thread auto-purge', () => {
       assert.equal(viewState.drafts[thread.id], undefined);
     } finally {
       await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('sweeps orphaned local threads, worktrees, staged files, and cloud blobs while respecting grace period', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-orphan-sweep-'));
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, {recursive: true});
+
+    const opened = await openStorage(dataDir, true);
+    const blobs = new MemoryBlobStore();
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage: {...opened.storage, blobs},
+    });
+
+    try {
+      const {store} = host.context;
+      const project = store.createProject({name: 'Sweep', sources: []});
+      const liveThread = store.createThread(project.id, 'Live');
+
+      const orphanOldId = randomUUID();
+      const orphanFreshId = randomUUID();
+      const now = Date.now();
+      const twoHoursAgo = new Date(now - 2 * 60 * 60 * 1000);
+      const twoDaysAgo = new Date(now - 2 * 24 * 60 * 60 * 1000);
+
+      const threadsDir = join(dataDir, 'threads');
+      mkdirSync(join(threadsDir, liveThread.id), {recursive: true});
+      mkdirSync(join(threadsDir, orphanOldId), {recursive: true});
+      writeFileSync(join(threadsDir, `${orphanOldId}.json`), '{}');
+      mkdirSync(join(threadsDir, orphanFreshId), {recursive: true});
+      utimesSync(join(threadsDir, orphanOldId), twoHoursAgo, twoHoursAgo);
+      utimesSync(
+        join(threadsDir, `${orphanOldId}.json`),
+        twoHoursAgo,
+        twoHoursAgo,
+      );
+
+      // Orphaned worktree dir vs live worktree dir
+      const liveWtDir = join(dataDir, 'worktrees', project.id, 'wt-live');
+      const orphanWtDir = join(dataDir, 'worktrees', 'deleted-proj', 'wt-dead');
+      mkdirSync(liveWtDir, {recursive: true});
+      mkdirSync(orphanWtDir, {recursive: true});
+      utimesSync(orphanWtDir, twoHoursAgo, twoHoursAgo);
+      store.addWorktree(project.id, {
+        id: 'wt-live',
+        createdAt: 1,
+        repos: [
+          {
+            repoRoot: root,
+            path: liveWtDir,
+            branch: 'feat/live',
+            baseBranch: 'main',
+          },
+        ],
+      });
+
+      // Stale staged file vs fresh staged file
+      const staged = stagedDir(dataDir);
+      mkdirSync(staged, {recursive: true});
+      const staleStage = join(staged, 'stale.png');
+      const freshStage = join(staged, 'fresh.png');
+      writeFileSync(staleStage, 'old');
+      writeFileSync(freshStage, 'new');
+      utimesSync(staleStage, twoDaysAgo, twoDaysAgo);
+
+      // Orphaned cloud blob vs live cloud blob
+      await blobs.put(`threads/${orphanOldId}/pic.png`, Buffer.from('x'));
+      await blobs.put(`threads/${liveThread.id}/pic.png`, Buffer.from('y'));
+
+      const sweep = await sweepOrphanedStorage(host.context, {now});
+
+      assert.equal(sweep.removedThreadEntries, 2);
+      assert.equal(sweep.removedWorktreeDirs, 1);
+      assert.equal(sweep.removedStagedEntries, 1);
+      assert.equal(sweep.removedCloudBlobThreads, 1);
+
+      assert.equal(existsSync(join(threadsDir, liveThread.id)), true);
+      assert.equal(existsSync(join(threadsDir, orphanOldId)), false);
+      assert.equal(existsSync(join(threadsDir, `${orphanOldId}.json`)), false);
+      // Fresh orphan within 1h grace period is kept.
+      assert.equal(existsSync(join(threadsDir, orphanFreshId)), true);
+      assert.equal(existsSync(liveWtDir), true);
+      assert.equal(existsSync(orphanWtDir), false);
+      assert.equal(existsSync(staleStage), false);
+      assert.equal(existsSync(freshStage), true);
+      assert.deepEqual(await blobs.list(`threads/${orphanOldId}`), []);
+      assert.deepEqual(await blobs.list(`threads/${liveThread.id}`), [
+        `threads/${liveThread.id}/pic.png`,
+      ]);
+    } finally {
+      await host.dispose();
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('runs VACUUM FULL on local PGlite when >= 5 threads are purged and prevents tombstone resurrection on merge sync', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'loop-tombstone-sync-'));
+    const cloudDir = join(root, 'cloud');
+    const desktopDir = join(root, 'desktop');
+    mkdirSync(cloudDir, {recursive: true});
+    mkdirSync(desktopDir, {recursive: true});
+
+    const cloudOpened = await openStorage(cloudDir, true);
+    const desktopOpened = await openStorage(desktopDir, true);
+
+    const compactModes: string[] = [];
+    const origCompact = cloudOpened.storage.compact;
+    const cloudStorage = {
+      ...cloudOpened.storage,
+      async compact(mode?: 'standard' | 'full') {
+        compactModes.push(mode ?? 'standard');
+        await origCompact?.(mode);
+      },
+    };
+
+    const cloudHost = await createHost({
+      env: testEnv(cloudDir),
+      loadCatalog: false,
+      storage: cloudStorage,
+    });
+
+    try {
+      const project = cloudHost.context.store.createProject({
+        name: 'SyncProj',
+        sources: [],
+      });
+
+      const now = Date.now();
+      const oldArchived = now - ARCHIVE_RETENTION_MS - 86_400_000;
+      const expiredIds: string[] = [];
+
+      for (let i = 0; i < FULL_VACUUM_THRESHOLD; i++) {
+        const t = cloudHost.context.store.createThread(project.id, `Old ${i}`);
+        cloudHost.context.store.updateThread(t.id, {archivedAt: oldArchived});
+        await cloudHost.context.store.saveThread(t.id, {
+          history: [{role: 'user', content: [{type: 'text', text: `m${i}`}]}],
+          events: [],
+        });
+
+        expiredIds.push(t.id);
+      }
+
+      const kept = cloudHost.context.store.createThread(project.id, 'Kept');
+      await cloudHost.context.store.flush();
+
+      // Copy initial state to desktop BEFORE cloud purges the expired threads.
+      const initialMeta = await exportSyncMeta(cloudStorage);
+      await importSyncMeta(desktopOpened.storage, initialMeta, 'replace');
+
+      for (const id of expiredIds) {
+        const data = await cloudStorage.threadLog.read(id);
+        await desktopOpened.storage.threadLog.write(id, data);
+      }
+
+      // Now cloud purges the 5 expired archived threads -> triggers VACUUM FULL + records tombstones.
+      const res = await purgeExpiredArchivedThreads(cloudHost.context, {now});
+      assert.equal(res.deletedThreads.length, FULL_VACUUM_THRESHOLD);
+      assert.deepEqual(compactModes, ['full']);
+
+      // Desktop re-signs in and merges against cloud: tombstoned threads must NOT be uploaded or resurrected.
+      const desktopManifest = await buildSyncManifest(desktopOpened.storage);
+      const cloudManifest = await buildSyncManifest(cloudStorage);
+      const diff = diffSyncManifests(desktopManifest, cloudManifest, 'merge');
+
+      assert.deepEqual(diff.threadIds, []);
+
+      const desktopMeta = await exportSyncMeta(desktopOpened.storage);
+      await importSyncMeta(cloudStorage, desktopMeta, 'merge');
+      const cloudThreadsAfter = (await cloudStorage.workspace.load(
+        'threads',
+      )) as {id: string}[];
+
+      assert.deepEqual(
+        cloudThreadsAfter.map(t => t.id),
+        [kept.id],
+      );
+
+      // Pruning tombstones with a future cutoff clears them cleanly.
+      const pruned = await cloudStorage.pruneTombstones?.(Date.now() + 1000);
+      assert.equal(pruned, FULL_VACUUM_THRESHOLD);
+    } finally {
+      await cloudHost.dispose();
+      await desktopOpened.storage.close();
       await rm(root, {recursive: true, force: true});
     }
   });

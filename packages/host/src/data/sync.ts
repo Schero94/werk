@@ -20,12 +20,17 @@ export const SYNC_MAX_BLOB_BYTES = 25 * 1024 * 1024;
 /** Compact inventory of one storage + blob directory, used to diff local vs cloud without transferring unchanged data. */
 export interface SyncManifest {
   version: 1;
-  /** Thread id → `{version, events}` for every thread in `threadLog`. */
-  threads: Record<string, {version: number; events: number}>;
+  /** Thread id → `{version, events, updatedAt?}` for every thread in `threadLog`. */
+  threads: Record<
+    string,
+    {version: number; events: number; updatedAt?: number}
+  >;
   /** Safe POSIX blob key → `{size, sha256}` for every file under `threads/`, `themes/`, `skills/`, `bots/`. */
   blobs: Record<string, {size: number; sha256: string}>;
   /** Workspace record counts per collection (informational, for progress UI). */
   recordCounts: Record<string, number>;
+  /** Deleted record tombstones (`kind -> id -> deletedAt`) so merges never resurrect purged threads/projects. */
+  tombstones?: Record<string, Record<string, number>>;
 }
 
 /** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
@@ -254,10 +259,24 @@ export async function buildSyncManifest(
 ): Promise<SyncManifest> {
   const listing = source as unknown as Listing;
   const recordCounts: Record<string, number> = {};
+  const threadUpdatedAt = new Map<string, number>();
 
   for (const {kind} of WORKSPACE_COLLECTIONS) {
     if (kind === 'selection') continue;
-    recordCounts[kind] = (await source.workspace.load(kind)).length;
+    const rows = (await source.workspace.load(kind)) as {
+      id?: string;
+      updatedAt?: unknown;
+    }[];
+
+    recordCounts[kind] = rows.length;
+
+    if (kind === 'threads') {
+      for (const row of rows) {
+        if (row.id && typeof row.updatedAt === 'number') {
+          threadUpdatedAt.set(row.id, row.updatedAt);
+        }
+      }
+    }
   }
 
   const threadIds = new Set<string>();
@@ -265,8 +284,7 @@ export async function buildSyncManifest(
   if (listing.threadLog.ids) {
     for (const id of await listing.threadLog.ids()) threadIds.add(id);
   } else {
-    const rows = (await source.workspace.load('threads')) as {id?: string}[];
-    for (const row of rows) if (row.id) threadIds.add(row.id);
+    for (const id of threadUpdatedAt.keys()) threadIds.add(id);
   }
 
   const threads: SyncManifest['threads'] = {};
@@ -275,12 +293,33 @@ export async function buildSyncManifest(
     const version = await source.threadLog.version(id);
     if (version === 0) continue;
     const events = (await source.threadLog.read(id)).events?.length ?? 0;
-    threads[id] = {version, events};
+    const updatedAt = threadUpdatedAt.get(id);
+    threads[id] =
+      updatedAt !== undefined
+        ? {version, events, updatedAt}
+        : {version, events};
   }
 
   const blobs = await listBlobManifest(options);
 
-  return {version: 1, threads, blobs, recordCounts};
+  let tombstones: SyncManifest['tombstones'];
+
+  if (source.tombstones) {
+    const raw = await source.tombstones();
+
+    if (raw.length > 0) {
+      tombstones = {};
+
+      for (const row of raw) {
+        const byKind = (tombstones[row.kind] ??= {});
+        byKind[row.id] = row.deletedAt;
+      }
+    }
+  }
+
+  return tombstones
+    ? {version: 1, threads, blobs, recordCounts, tombstones}
+    : {version: 1, threads, blobs, recordCounts};
 }
 
 /** Exports workspace collections, documents, and logs without thread histories or blobs. */
@@ -367,6 +406,10 @@ export async function importSyncMeta(
       }[];
 
       const existingById = new Map(existing.map(r => [r.id, r]));
+      const tombstonesById = new Map(
+        ((await target.tombstones?.(kind)) ?? []).map(t => [t.id, t.deletedAt]),
+      );
+
       const toPut: {id: string; updatedAt?: unknown}[] = [];
       const addedIds: string[] = [];
 
@@ -374,6 +417,15 @@ export async function importSyncMeta(
         const prev = existingById.get(rec.id);
 
         if (!prev) {
+          const deletedAt = tombstonesById.get(rec.id);
+
+          if (
+            deletedAt !== undefined &&
+            (typeof rec.updatedAt !== 'number' || deletedAt >= rec.updatedAt)
+          ) {
+            continue;
+          }
+
           toPut.push(rec);
           addedIds.push(rec.id);
         } else if (isNewerRecord(rec, prev)) {
@@ -466,11 +518,25 @@ export function diffSyncManifests(
 } {
   const threadIds: string[] = [];
   let alreadySyncedThreads = 0;
+  const targetThreadTombstones = target.tombstones?.threads;
+  const tombstonedThreads = new Set<string>();
 
   for (const [id, info] of Object.entries(source.threads)) {
     const dest = target.threads[id];
 
     if (mode === 'merge') {
+      const deletedAt = targetThreadTombstones?.[id];
+
+      if (
+        !dest &&
+        deletedAt !== undefined &&
+        (info.updatedAt === undefined || deletedAt >= info.updatedAt)
+      ) {
+        tombstonedThreads.add(id);
+        alreadySyncedThreads++;
+        continue;
+      }
+
       if (dest && dest.events >= info.events) {
         alreadySyncedThreads++;
         continue;
@@ -492,6 +558,25 @@ export function diffSyncManifests(
   let blobBytes = 0;
 
   for (const [key, info] of Object.entries(source.blobs)) {
+    if (
+      mode === 'merge' &&
+      targetThreadTombstones &&
+      key.startsWith('threads/')
+    ) {
+      const segment = key.slice('threads/'.length).split('/')[0] ?? '';
+      const threadId = segment.replace(/\.(?:turns|agents|imported)$/, '');
+
+      if (
+        tombstonedThreads.has(threadId) ||
+        (targetThreadTombstones[threadId] !== undefined &&
+          !target.threads[threadId] &&
+          !source.threads[threadId])
+      ) {
+        alreadySyncedBlobs++;
+        continue;
+      }
+    }
+
     const dest = target.blobs[key];
 
     if (dest && dest.sha256 === info.sha256) {

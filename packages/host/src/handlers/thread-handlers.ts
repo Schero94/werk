@@ -17,7 +17,6 @@ import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
 import {CloudOffError} from '../cloud/cloud';
-import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 import type {OtherThread} from '../git/thread-commit';
@@ -26,7 +25,7 @@ import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
-import {pruneThreadDrafts} from '../threads/archive-purge';
+import {destroyThread} from '../threads/archive-purge';
 import {artifactsIn, RECENT_THREADS} from '../threads/artifacts';
 import {
   attachmentImage,
@@ -157,16 +156,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (ctx.bots.ofThread(id))
         throw new Error("A bot's conversation can't be deleted.");
       const wasActive = store.activeThreadId === id;
-      ctx.agentReviews.removeReviewers(id);
       btwRuns.get(id)?.abort();
       btwRuns.delete(id);
-      ctx.threads.discard(id);
-      ctx.queue.clear(id);
-      void store.deleteThread(id);
-      if (ctx.storage.blobs) run(deleteThreadBlobs(ctx.storage.blobs, id));
-      run(pruneThreadDrafts(ctx.storage.documents, [id]).then(() => undefined));
-      if (meta.placement === 'cloud')
-        run(ctx.cloud.destroy(id, meta.cloudBoxId));
+      run(destroyThread(ctx, id).then(() => undefined));
       if (wasActive)
         ctx.activate(meta.projectId, null, meta.worktreeId, meta.placement);
       else ctx.broadcastWorkspace();

@@ -15,6 +15,23 @@ import type {MainWindow} from './window';
 
 /** Sign-ins and cookies persist across launches, apart from the app's own pages. */
 const PARTITION = 'persist:rokura-browser';
+/** Clear the built-in browser's HTTP cache (never cookies/logins) once it grows past 250 MiB. */
+const BROWSER_CACHE_LIMIT_BYTES = 250 * 1024 * 1024;
+let browserCacheChecked = false;
+
+function trimBrowserHttpCacheOnce(): void {
+  if (browserCacheChecked) return;
+  browserCacheChecked = true;
+  const ses = session.fromPartition(PARTITION);
+
+  void ses
+    .getCacheSize()
+    .then(size => {
+      if (size > BROWSER_CACHE_LIMIT_BYTES) return ses.clearCache();
+    })
+    .catch(() => {});
+}
+
 /** Longest an agent's action waits for the page it started to load. */
 const LOAD_TIMEOUT_MS = 30_000;
 /** Extra settle budget after `dom-ready` for fast subresources/SPAs, without blocking on slow trackers. */
@@ -910,6 +927,8 @@ class BrowserTabView {
             permission === 'fullscreen',
         ),
       );
+
+    trimBrowserHttpCacheOnce();
 
     view.setVisible(false);
     win?.contentView.addChildView(view);

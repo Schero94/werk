@@ -221,6 +221,16 @@ export class PgRecords implements DataBackend {
     }));
   }
 
+  /** Removes sync tombstones older than `olderThanMs` (epoch ms). Returns the number pruned. */
+  async pruneTombstones(olderThanMs: number): Promise<number> {
+    const rows = await this.sql.query<{id: string}>(
+      'delete from sync_tombstones where account_id = $1 and deleted_at < $2 returning id',
+      [this.accountId, olderThanMs],
+    );
+
+    return rows.length;
+  }
+
   flush(): Promise<void> {
     return Promise.resolve();
   }
@@ -926,6 +936,8 @@ export function pgStorage(
     accountId?: string;
     workspace?: (records: PgRecords) => DataBackend;
     mirror?: {names: readonly string[]; to: DocumentStore};
+    /** Allow `VACUUM FULL` during compaction (true only for single-user local PGlite, never shared Cloud SQL). */
+    canFullVacuum?: boolean;
   } = {},
 ): PgStorage {
   const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
@@ -939,11 +951,16 @@ export function pgStorage(
     documents: new PgDocuments(sql, options.mirror, accountId),
     logs: new PgEntryLog(sql, accountId),
     threadLog: new PgThreadLog(sql, undefined, accountId),
-    async compact() {
+    tombstones: kind => records.tombstones(kind),
+    pruneTombstones: olderThanMs => records.pruneTombstones(olderThanMs),
+    async compact(mode = 'standard') {
+      const cmd =
+        mode === 'full' && options.canFullVacuum
+          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records'
+          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records';
+
       try {
-        await sql.query(
-          'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records',
-        );
+        await sql.query(cmd);
       } catch (err) {
         // Cloud roles without table ownership rely on Postgres autovacuum instead.
         console.warn('Database compact skipped:', err);

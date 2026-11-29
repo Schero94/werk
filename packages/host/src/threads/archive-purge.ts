@@ -1,7 +1,8 @@
-import {rmSync} from 'node:fs';
+import {readdirSync, rmSync, statSync} from 'node:fs';
 import {join, resolve, sep} from 'node:path';
 
 import type {AppContext} from '../app-context';
+import {stagedDir} from '../canvas/preview';
 import {deleteThreadBlobs} from '../data/blob-sync';
 import type {DocumentStore} from '../data/storage';
 import {VIEW_STATE_DOC} from '../view-state';
@@ -11,15 +12,40 @@ export const ARCHIVE_RETENTION_DAYS = 7;
 export const ARCHIVE_RETENTION_MS =
   ARCHIVE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
-/** Wait briefly after host boot before running the first purge so startup stays instant. */
+/** Minimum age before an unreferenced on-disk file/directory is treated as an orphan (protects in-flight writes). */
+export const ORPHAN_MIN_AGE_MS = 60 * 60 * 1000;
+
+/** Staged preview files older than this are deleted during orphan sweep. */
+export const STAGED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** Sync tombstones older than this are pruned during periodic GC. */
+export const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** Run `VACUUM FULL` on local PGlite once at least this many threads are purged in one pass. */
+export const FULL_VACUUM_THRESHOLD = 5;
+
+/** Wait briefly after host boot before running the first GC pass so startup stays instant. */
 const PURGE_STARTUP_DELAY_MS = 30_000;
 
-/** How often a long-lived host checks for newly expired archived threads. */
+/** How often a long-lived host runs GC for expired archived threads and orphaned files. */
 const PURGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+const THREAD_ENTRY_RE =
+  /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\.(?:turns|agents|imported|json|journal\.jsonl))?$/i;
+
+const BLOB_THREAD_KEY_RE =
+  /^threads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|\.(?:turns|agents|imported)\/)/i;
 
 export interface ArchivePurgeResult {
   deletedThreads: string[];
   removedWorktrees: string[];
+}
+
+export interface OrphanSweepResult {
+  removedThreadEntries: number;
+  removedWorktreeDirs: number;
+  removedStagedEntries: number;
+  removedCloudBlobThreads: number;
 }
 
 export interface ArchivePurgeOptions {
@@ -32,6 +58,15 @@ export interface ArchivePurgeOptions {
     projectId: string,
     worktreeId: string,
   ) => unknown | Promise<unknown>;
+}
+
+export interface OrphanSweepOptions {
+  /** Current timestamp in ms (defaults to `Date.now()`). */
+  now?: number;
+  /** Grace period for unreferenced local files/dirs (defaults to `ORPHAN_MIN_AGE_MS`, 1 hour). */
+  minAgeMs?: number;
+  /** Max age for files in `staged/` (defaults to `STAGED_MAX_AGE_MS`, 24 hours). */
+  stagedMaxAgeMs?: number;
 }
 
 /** Removes deleted thread IDs from unsent composer drafts in `view-state.json`, if present. */
@@ -74,6 +109,44 @@ export async function pruneThreadDrafts(
   }
 
   return changed;
+}
+
+/**
+ * Single source of truth for destroying a thread across every layer: reviewers, live session/queue, DB rows + leases,
+ * local & legacy files, cloud blobs, `.n8n-loop/pages`, git snapshots, cloud box, and optional `view-state.json` draft.
+ */
+export async function destroyThread(
+  ctx: AppContext,
+  id: string,
+  options: {pruneDraft?: boolean} = {},
+): Promise<boolean> {
+  const meta = ctx.store.thread(id);
+  if (!meta) return false;
+
+  ctx.agentReviews.removeReviewers(id);
+  ctx.threads.discard(id);
+  ctx.queue.clear(id);
+  await ctx.store.deleteThread(id);
+
+  if (ctx.storage.blobs) {
+    await deleteThreadBlobs(ctx.storage.blobs, id).catch(err => {
+      console.warn(`Couldn't delete cloud blobs for thread ${id}:`, err);
+    });
+  }
+
+  if (meta.placement === 'cloud') {
+    await ctx.cloud.destroy(id, meta.cloudBoxId).catch(err => {
+      console.warn(`Couldn't destroy cloud box for thread ${id}:`, err);
+    });
+  }
+
+  if (options.pruneDraft !== false) {
+    await pruneThreadDrafts(ctx.storage.documents, [id]).catch(err => {
+      console.warn(`Couldn't prune draft for thread ${id}:`, err);
+    });
+  }
+
+  return true;
 }
 
 /** Fallback removal for local worktree directories when git can no longer reach the parent repository. */
@@ -159,22 +232,8 @@ export async function purgeExpiredArchivedThreads(
       });
     }
 
-    ctx.agentReviews.removeReviewers(meta.id);
-    ctx.threads.discard(meta.id);
-    ctx.queue.clear(meta.id);
-    await ctx.store.deleteThread(meta.id);
-    deletedThreads.push(meta.id);
-
-    if (ctx.storage.blobs) {
-      await deleteThreadBlobs(ctx.storage.blobs, meta.id).catch(err => {
-        console.warn(`Couldn't delete cloud blobs for thread ${meta.id}:`, err);
-      });
-    }
-
-    if (current.placement === 'cloud') {
-      await ctx.cloud.destroy(meta.id, current.cloudBoxId).catch(err => {
-        console.warn(`Couldn't destroy cloud box for thread ${meta.id}:`, err);
-      });
+    if (await destroyThread(ctx, meta.id, {pruneDraft: false})) {
+      deletedThreads.push(meta.id);
     }
   }
 
@@ -229,13 +288,190 @@ export async function purgeExpiredArchivedThreads(
 
     await ctx.store.flush();
     ctx.broadcastWorkspace();
-    await ctx.storage.compact?.();
+    const compactMode =
+      deletedThreads.length >= FULL_VACUUM_THRESHOLD ? 'full' : 'standard';
+
+    await ctx.storage.compact?.(compactMode);
   }
 
   return {deletedThreads, removedWorktrees};
 }
 
-/** Runs `purgeExpiredArchivedThreads` shortly after startup and periodically thereafter. */
+function isOlderThan(path: string, cutoffMs: number): boolean {
+  try {
+    return statSync(path).mtimeMs <= cutoffMs;
+  } catch {
+    return false;
+  }
+}
+
+function sweepOrphanThreadFiles(
+  ctx: AppContext,
+  liveThreads: Set<string>,
+  orphanCutoff: number,
+): number {
+  const threadsRoot = join(ctx.env.dataDir, 'threads');
+  let removed = 0;
+
+  try {
+    for (const name of readdirSync(threadsRoot)) {
+      const match = THREAD_ENTRY_RE.exec(name);
+      if (!match?.[1]) continue;
+      const id = match[1];
+      if (liveThreads.has(id) || ctx.store.thread(id)) continue;
+      const full = join(threadsRoot, name);
+      if (!isOlderThan(full, orphanCutoff)) continue;
+      rmSync(full, {recursive: true, force: true});
+      removed++;
+    }
+  } catch {
+    // threads/ may not exist yet.
+  }
+
+  return removed;
+}
+
+function sweepOrphanWorktreeDirs(
+  ctx: AppContext,
+  liveProjects: Set<string>,
+  liveWorktrees: Set<string>,
+  orphanCutoff: number,
+): number {
+  const worktreesRoot = join(ctx.env.dataDir, 'worktrees');
+  let removed = 0;
+
+  try {
+    for (const projectId of readdirSync(worktreesRoot)) {
+      const projectDir = join(worktreesRoot, projectId);
+      let entries: string[];
+
+      try {
+        entries = readdirSync(projectDir);
+      } catch {
+        continue;
+      }
+
+      for (const wtId of entries) {
+        if (ctx.store.draftWorktreeId === wtId) continue;
+        if (liveWorktrees.has(`${projectId}/${wtId}`)) continue;
+        const wtDir = join(projectDir, wtId);
+        if (!isOlderThan(wtDir, orphanCutoff)) continue;
+        rmSync(wtDir, {recursive: true, force: true});
+        removed++;
+      }
+
+      if (!liveProjects.has(projectId)) {
+        try {
+          if (readdirSync(projectDir).length === 0) {
+            rmSync(projectDir, {recursive: true, force: true});
+          }
+        } catch {
+          // Ignore if already removed.
+        }
+      }
+    }
+  } catch {
+    // worktrees/ may not exist yet.
+  }
+
+  return removed;
+}
+
+function sweepStagedFiles(dataDir: string, stagedCutoff: number): number {
+  const stagedRoot = stagedDir(dataDir);
+  let removed = 0;
+
+  try {
+    for (const name of readdirSync(stagedRoot)) {
+      const full = join(stagedRoot, name);
+      if (!isOlderThan(full, stagedCutoff)) continue;
+      rmSync(full, {recursive: true, force: true});
+      removed++;
+    }
+  } catch {
+    // staged/ may not exist yet.
+  }
+
+  return removed;
+}
+
+async function sweepOrphanCloudBlobs(
+  ctx: AppContext,
+  liveThreads: Set<string>,
+): Promise<number> {
+  if (!ctx.storage.blobs) return 0;
+  let removed = 0;
+
+  try {
+    const keys = await ctx.storage.blobs.list('threads/');
+    const orphanIds = new Set<string>();
+
+    for (const key of keys) {
+      const match = BLOB_THREAD_KEY_RE.exec(key);
+      if (!match?.[1]) continue;
+      const id = match[1];
+
+      if (!liveThreads.has(id) && !ctx.store.thread(id)) {
+        orphanIds.add(id);
+      }
+    }
+
+    for (const id of orphanIds) {
+      // Double-check live store right before deleting in case a thread was just created.
+      if (ctx.store.thread(id)) continue;
+      await deleteThreadBlobs(ctx.storage.blobs, id);
+      removed++;
+    }
+  } catch (err) {
+    console.warn('Cloud blob orphan sweep skipped:', err);
+  }
+
+  return removed;
+}
+
+/**
+ * Mark-and-sweep orphan reconciler against `ctx.store` as source of truth:
+ * - Unreferenced `threads/<uuid>*` (folders, `.turns`, `.agents`, `.imported`, legacy `.json`/`.journal.jsonl`)
+ * - Unreferenced `worktrees/<projectId>/<worktreeId>` directories
+ * - Stale `staged/` preview files (> 24h)
+ * - Unreferenced cloud `BlobStore` prefixes under `threads/<uuid>*`
+ */
+export async function sweepOrphanedStorage(
+  ctx: AppContext,
+  options: OrphanSweepOptions = {},
+): Promise<OrphanSweepResult> {
+  const now = options.now ?? Date.now();
+  const orphanCutoff = now - (options.minAgeMs ?? ORPHAN_MIN_AGE_MS);
+  const stagedCutoff = now - (options.stagedMaxAgeMs ?? STAGED_MAX_AGE_MS);
+
+  const liveThreads = new Set(ctx.store.threads.map(t => t.id));
+  const liveProjects = new Set(ctx.store.projects.map(p => p.id));
+  const liveWorktrees = new Set<string>();
+
+  for (const project of ctx.store.projects) {
+    for (const wt of project.worktrees ?? []) {
+      liveWorktrees.add(`${project.id}/${wt.id}`);
+    }
+  }
+
+  return {
+    removedThreadEntries: sweepOrphanThreadFiles(
+      ctx,
+      liveThreads,
+      orphanCutoff,
+    ),
+    removedWorktreeDirs: sweepOrphanWorktreeDirs(
+      ctx,
+      liveProjects,
+      liveWorktrees,
+      orphanCutoff,
+    ),
+    removedStagedEntries: sweepStagedFiles(ctx.env.dataDir, stagedCutoff),
+    removedCloudBlobThreads: await sweepOrphanCloudBlobs(ctx, liveThreads),
+  };
+}
+
+/** Runs archived thread purge, orphan storage sweep, and tombstone pruning shortly after startup and periodically. */
 export class ArchivePurger {
   private startupTimer: ReturnType<typeof setTimeout> | null = null;
   private intervalTimer: ReturnType<typeof setInterval> | null = null;
@@ -279,24 +515,37 @@ export class ArchivePurger {
       return Promise.resolve({deletedThreads: [], removedWorktrees: []});
     if (this.inFlight) return this.inFlight;
 
-    const p = purgeExpiredArchivedThreads(this.ctx, {
-      retentionMs: this.options.retentionMs,
-      removeWorktree: this.options.removeWorktree,
-    })
-      .then(result => {
-        if (result.deletedThreads.length > 0) {
-          console.info(
-            `Purged ${result.deletedThreads.length} archived thread(s)` +
-              (result.removedWorktrees.length > 0
-                ? ` and ${result.removedWorktrees.length} orphaned worktree(s).`
-                : '.'),
-          );
-        }
+    const p = (async () => {
+      const now = Date.now();
+      const result = await purgeExpiredArchivedThreads(this.ctx, {
+        now,
+        retentionMs: this.options.retentionMs,
+        removeWorktree: this.options.removeWorktree,
+      });
 
-        return result;
-      })
+      const sweep = await sweepOrphanedStorage(this.ctx, {now});
+      await this.ctx.storage
+        .pruneTombstones?.(now - TOMBSTONE_RETENTION_MS)
+        .catch(() => 0);
+
+      const sweptTotal =
+        sweep.removedThreadEntries +
+        sweep.removedWorktreeDirs +
+        sweep.removedStagedEntries +
+        sweep.removedCloudBlobThreads;
+
+      if (result.deletedThreads.length > 0 || sweptTotal > 0) {
+        console.info(
+          `Storage GC: purged ${result.deletedThreads.length} archived thread(s), ` +
+            `${result.removedWorktrees.length} worktree(s), ` +
+            `swept ${sweptTotal} orphaned item(s).`,
+        );
+      }
+
+      return result;
+    })()
       .catch(err => {
-        console.warn('Archived thread purge failed:', err);
+        console.warn('Storage GC failed:', err);
 
         return {deletedThreads: [], removedWorktrees: []};
       })
