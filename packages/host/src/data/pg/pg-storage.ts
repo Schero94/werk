@@ -957,6 +957,43 @@ export class PgThreadLog implements ThreadLog {
     return rows.map(r => r.thread_id);
   }
 
+  /**
+   * Batched `{id, version, events}` summary for every saved thread (`version > 0`) in one query.
+   * Uses a `LATERAL` B-tree lookup on `thread_events(account_id, thread_id, idx)` (where `idx` is 0-based dense),
+   * making it O(threads) without scanning all event rows or reading JSON bodies.
+   */
+  async manifestSummary(): Promise<
+    Array<{id: string; version: number; events: number}>
+  > {
+    const rows = await this.sql.query<{
+      thread_id: string;
+      version: string;
+      events: string;
+    }>(
+      `select
+         l.thread_id,
+         l.version::text as version,
+         coalesce(e.cnt, 0)::text as events
+       from thread_logs l
+       left join lateral (
+         select idx + 1 as cnt
+         from thread_events
+         where account_id = $1 and thread_id = l.thread_id
+         order by idx desc
+         limit 1
+       ) e on true
+       where l.account_id = $1 and l.version > 0
+       order by l.thread_id`,
+      [this.accountId],
+    );
+
+    return rows.map(r => ({
+      id: r.thread_id,
+      version: Number(r.version),
+      events: Number(r.events),
+    }));
+  }
+
   private async meta(id: string): Promise<ThreadMeta> {
     if (this.sharedWriter) {
       const rows = await this.sql.query<{

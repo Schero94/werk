@@ -53,6 +53,10 @@ export interface ThreadLog {
   remove(id: string): Promise<void>;
   /** Every thread with a saved conversation or journal, for copying everything out. */
   ids?(): Promise<string[]>;
+  /** Batched `{id, version, events}` summary for every saved thread (`version > 0`), avoiding N+1 full reads. */
+  manifestSummary?(): Promise<
+    Array<{id: string; version: number; events: number}>
+  >;
   /**
    * Acquires or renews an expiring write lease for `owner` on thread `id`. Returns `true` when `owner` holds the lease
    * until `now + ttlMs`, or `false` when another host holds an unexpired lease.

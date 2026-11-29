@@ -122,6 +122,7 @@ export {
   SYNC_THREAD_BATCH_BYTES,
   type SyncBlobBatch,
   type SyncBlobBatchResult,
+  type SyncBlobMeta,
   type SyncManifest,
   type SyncMeta,
   type SyncMetaResult,
@@ -160,6 +161,7 @@ export {
 } from './data/pg/server-sql.ts';
 export {type Sql, type SqlValue} from './data/pg/sql.ts';
 export {
+  type BlobMeta,
   type BlobStore,
   FileBlobStore,
   MemoryBlobStore,

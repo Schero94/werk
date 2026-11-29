@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtempSync, rmSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
@@ -185,13 +186,33 @@ before(async () => {
       url.pathname === '/storage/v1/b/test-bucket/o'
     ) {
       const prefix = url.searchParams.get('prefix') ?? '';
-      const items = [...gcsObjects.keys()]
-        .filter(k => !prefix || k.startsWith(prefix))
-        .map(name => ({name}));
+      const pageToken = url.searchParams.get('pageToken');
+      const pageSize = url.searchParams.get('fields')?.includes('md5Hash')
+        ? 2
+        : 1000;
+
+      const all = [...gcsObjects.entries()]
+        .filter(([k]) => !prefix || k.startsWith(prefix))
+        .sort(([a], [b]) => {
+          if (a < b) return -1;
+
+          return a > b ? 1 : 0;
+        });
+
+      const offset = pageToken ? Number(pageToken) : 0;
+      const slice = all.slice(offset, offset + pageSize);
+      const nextPageToken =
+        offset + pageSize < all.length ? String(offset + pageSize) : undefined;
+
+      const items = slice.map(([name, bytes]) => ({
+        name,
+        size: String(bytes.byteLength),
+        md5Hash: createHash('md5').update(bytes).digest('base64'),
+      }));
 
       res
         .writeHead(200, {'content-type': 'application/json'})
-        .end(JSON.stringify({items}));
+        .end(JSON.stringify({items, ...(nextPageToken && {nextPageToken})}));
 
       return;
     }
@@ -263,4 +284,53 @@ test('GcsBlobStore talks to the GCS JSON API', async () => {
 
   await gcs.deletePrefix('threads/t1/');
   assert.deepEqual(await gcs.list('threads/t1/'), []);
+});
+
+test('GcsBlobStore.listMeta returns size and hex md5 across pages, and PrefixedBlobStore forwards it', async () => {
+  const gcs = new GcsBlobStore({
+    bucket: 'test-bucket',
+    apiBaseUrl: gcsBase,
+    getAccessToken: async () => 'test-token',
+  });
+
+  const acct = new PrefixedBlobStore(gcs, 'accounts/acct-meta-1');
+  await acct.put('threads/t1/a.txt', Buffer.from('alpha'));
+  await acct.put('threads/t1/b.txt', Buffer.from('bravo-longer'));
+  await acct.put('threads/t1/c.txt', Buffer.from('charlie'));
+
+  try {
+    const metas = await acct.listMeta?.('threads/t1/');
+    assert.ok(metas);
+    assert.deepEqual(metas, [
+      {
+        key: 'threads/t1/a.txt',
+        size: 5,
+        md5: createHash('md5').update('alpha').digest('hex'),
+      },
+      {
+        key: 'threads/t1/b.txt',
+        size: 12,
+        md5: createHash('md5').update('bravo-longer').digest('hex'),
+      },
+      {
+        key: 'threads/t1/c.txt',
+        size: 7,
+        md5: createHash('md5').update('charlie').digest('hex'),
+      },
+    ]);
+  } finally {
+    await acct.deletePrefix('threads/');
+  }
+
+  // PrefixedBlobStore leaves listMeta undefined when the inner store doesn't implement it.
+  const noMetaInner: BlobStore = {
+    get: async () => undefined,
+    put: async () => {},
+    delete: async () => {},
+    list: async () => [],
+    deletePrefix: async () => {},
+  };
+
+  const wrappedNoMeta = new PrefixedBlobStore(noMetaInner, 'accounts/a1');
+  assert.equal(wrappedNoMeta.listMeta, undefined);
 });

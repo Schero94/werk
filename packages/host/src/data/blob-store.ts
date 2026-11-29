@@ -1,5 +1,16 @@
+import {createHash} from 'node:crypto';
 import {mkdir, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join, posix, resolve, sep} from 'node:path';
+
+/** Metadata for one stored blob returned by `BlobStore.listMeta`. */
+export interface BlobMeta {
+  key: string;
+  size: number;
+  /** Lowercase hex MD5 digest when cheaply available from the store (e.g. GCS `md5Hash`). */
+  md5?: string;
+  /** Lowercase hex SHA-256 digest when available. */
+  sha256?: string;
+}
 
 /**
  * Binary blobs (thread attachments, saved preview bundles, code guides, staged files) keyed by POSIX-style relative
@@ -17,6 +28,8 @@ export interface BlobStore {
   delete(key: string): Promise<void>;
   /** Lists all keys under `prefix` (sorted). */
   list(prefix: string): Promise<string[]>;
+  /** Lists all blobs under `prefix` with size and digest metadata (sorted by key) without downloading contents. */
+  listMeta?(prefix: string): Promise<BlobMeta[]>;
   /** Deletes every blob whose key starts with `prefix`. */
   deletePrefix(prefix: string): Promise<void>;
 }
@@ -167,6 +180,24 @@ export class MemoryBlobStore implements BlobStore {
       .sort();
   }
 
+  async listMeta(prefix: string): Promise<BlobMeta[]> {
+    const clean = prefix.replaceAll('\\', '/').replace(/^\/+/, '');
+
+    return [...this.items.entries()]
+      .filter(([k]) => !clean || k.startsWith(clean))
+      .sort(([a], [b]) => {
+        if (a < b) return -1;
+
+        return a > b ? 1 : 0;
+      })
+      .map(([key, buf]) => ({
+        key,
+        size: buf.byteLength,
+        md5: createHash('md5').update(buf).digest('hex'),
+        sha256: createHash('sha256').update(buf).digest('hex'),
+      }));
+  }
+
   async deletePrefix(prefix: string): Promise<void> {
     const clean = prefix.replaceAll('\\', '/').replace(/^\/+/, '');
     if (!clean) return;
@@ -183,12 +214,29 @@ export class MemoryBlobStore implements BlobStore {
  */
 export class PrefixedBlobStore implements BlobStore {
   private readonly prefix: string;
+  readonly listMeta?: (prefix: string) => Promise<BlobMeta[]>;
 
   constructor(
     private readonly inner: BlobStore,
     prefix: string,
   ) {
     this.prefix = normalizeBlobKey(prefix).replace(/\/$/, '');
+
+    if (inner.listMeta) {
+      const innerListMeta = inner.listMeta.bind(inner);
+      const head = `${this.prefix}/`;
+
+      this.listMeta = async (p: string): Promise<BlobMeta[]> => {
+        const found = await innerListMeta(this.qualifyPrefix(p));
+
+        return found.map(item => ({
+          ...item,
+          key: item.key.startsWith(head)
+            ? item.key.slice(head.length)
+            : item.key,
+        }));
+      };
+    }
   }
 
   private qualify(key: string): string {

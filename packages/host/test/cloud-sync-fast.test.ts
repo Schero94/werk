@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -20,10 +21,12 @@ import {
   readPreviewFileBytes,
 } from '../src/canvas/preview-cas';
 import {standalonePage} from '../src/canvas/save-page';
+import type {BlobStore} from '../src/data/blob-store';
 import {isLegacyThreadBlobKey} from '../src/data/blob-sync';
 import {openStorage} from '../src/data/pg/open-storage';
 import {
   buildSyncManifest,
+  diffSyncManifests,
   importSyncMeta,
   importSyncThreadBatch,
   isSafeSyncBlobKey,
@@ -298,6 +301,169 @@ describe('cloud sync fast path', () => {
         assert.equal(mergedSettings.smallModelId, 'cloud-small');
         assert.equal(mergedSettings.subagentModelId, 'claude-sonnet');
         assert.equal(mergedSettings.observerModelId, 'claude-sonnet');
+      } finally {
+        await opened.storage.close?.();
+      }
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('PgThreadLog.manifestSummary returns batched (id, version, events), includes 0-event threads, and skips journal-only threads', async () => {
+    const dir = tempDir('loop-manifest-summary-');
+
+    try {
+      const opened = await openStorage(dir, true);
+
+      try {
+        assert.equal(
+          typeof opened.storage.threadLog.manifestSummary,
+          'function',
+        );
+
+        await opened.storage.threadLog.write('t-events', {
+          history: [{role: 'user', content: 'hi'} as never],
+          events: [
+            {type: 'turn_start', turn: 1} as never,
+            {type: 'turn_end', turn: 1} as never,
+            {type: 'turn_start', turn: 2} as never,
+          ],
+        });
+
+        await opened.storage.threadLog.write('t-empty', {
+          history: [{role: 'user', content: 'no events'} as never],
+          events: [],
+        });
+
+        // Journal-only thread has version === 0 and must be excluded.
+        await opened.storage.threadLog.appendJournal('t-journal-only', {
+          type: 'user',
+          text: 'in progress',
+        } as never);
+
+        const manifestSummary = opened.storage.threadLog.manifestSummary;
+        assert.ok(manifestSummary, 'PgThreadLog should expose manifestSummary');
+
+        const summary = await manifestSummary.call(opened.storage.threadLog);
+        assert.equal(summary.length, 2);
+
+        const byId = new Map(summary.map(s => [s.id, s]));
+        assert.equal(byId.get('t-events')?.events, 3);
+        assert.ok((byId.get('t-events')?.version ?? 0) > 0);
+        assert.equal(byId.get('t-empty')?.events, 0);
+        assert.ok((byId.get('t-empty')?.version ?? 0) > 0);
+        assert.equal(byId.get('t-journal-only'), undefined);
+
+        const manifest = await buildSyncManifest(opened.storage);
+        assert.equal(manifest.threads['t-events']?.events, 3);
+        assert.equal(manifest.threads['t-empty']?.events, 0);
+        assert.equal(manifest.threads['t-journal-only'], undefined);
+      } finally {
+        await opened.storage.close?.();
+      }
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('buildSyncManifest uses BlobStore.listMeta without downloading objects, falls back when digest is missing, and diffs via md5 or sha256', async () => {
+    const dir = tempDir('loop-manifest-blobs-');
+
+    try {
+      mkdirSync(join(dir, 'threads', 't1'), {recursive: true});
+      writeFileSync(join(dir, 'threads', 't1', 'same.txt'), 'identical-bytes');
+      writeFileSync(join(dir, 'threads', 't1', 'changed.txt'), 'local-version');
+      writeFileSync(join(dir, 'threads', 't1', 'nodigest.txt'), 'fallback-ok');
+
+      const opened = await openStorage(dir, true);
+
+      try {
+        const localManifest = await buildSyncManifest(opened.storage, {
+          dataDir: dir,
+        });
+
+        assert.ok(localManifest.blobs['threads/t1/same.txt']?.sha256);
+        assert.ok(localManifest.blobs['threads/t1/same.txt']?.md5);
+
+        const getCalls: string[] = [];
+        const remoteBlobs: BlobStore = {
+          async get(key) {
+            getCalls.push(key);
+
+            if (key === 'threads/t1/nodigest.txt') {
+              return Buffer.from('fallback-ok');
+            }
+
+            return undefined;
+          },
+          put: async () => {},
+          delete: async () => {},
+          list: async () => [],
+          deletePrefix: async () => {},
+          async listMeta(prefix) {
+            if (prefix !== 'threads/') return [];
+
+            return [
+              {
+                key: 'threads/t1/same.txt',
+                size: Buffer.byteLength('identical-bytes'),
+                md5: createHash('md5').update('identical-bytes').digest('hex'),
+              },
+              {
+                key: 'threads/t1/changed.txt',
+                size: Buffer.byteLength('cloud-version'),
+                md5: createHash('md5').update('cloud-version').digest('hex'),
+              },
+              {
+                // Simulates a rare object without md5/sha256 (e.g. composite GCS object): must fall back to get().
+                key: 'threads/t1/nodigest.txt',
+                size: Buffer.byteLength('fallback-ok'),
+              },
+              {
+                key: 'threads/legacy.json',
+                size: 10,
+                md5: createHash('md5').update('0123456789').digest('hex'),
+              },
+            ];
+          },
+        };
+
+        const remoteManifest = await buildSyncManifest(opened.storage, {
+          blobs: remoteBlobs,
+        });
+
+        // Only the digest-less object triggered a download; normal MD5 objects triggered zero get() calls.
+        assert.deepEqual(getCalls, ['threads/t1/nodigest.txt']);
+        assert.equal(remoteManifest.blobs['threads/legacy.json'], undefined);
+
+        // New desktop ({sha256, md5}) vs new GCS server ({md5}): unchanged blobs are skipped.
+        const diff = diffSyncManifests(localManifest, remoteManifest, 'merge');
+        assert.deepEqual(diff.blobKeys, ['threads/t1/changed.txt']);
+        assert.equal(diff.alreadySyncedBlobs, 2);
+
+        // New desktop ({sha256, md5}) vs old server ({sha256} only): matches on sha256.
+        const oldServerManifest = {
+          version: 1 as const,
+          threads: {},
+          recordCounts: {},
+          blobs: {
+            'threads/t1/same.txt': {
+              size: Buffer.byteLength('identical-bytes'),
+              sha256: createHash('sha256')
+                .update('identical-bytes')
+                .digest('hex'),
+            },
+          },
+        };
+
+        const oldServerDiff = diffSyncManifests(
+          localManifest,
+          oldServerManifest,
+          'merge',
+        );
+
+        assert.equal(oldServerDiff.alreadySyncedBlobs, 1);
+        assert.ok(!oldServerDiff.blobKeys.includes('threads/t1/same.txt'));
       } finally {
         await opened.storage.close?.();
       }

@@ -29,6 +29,13 @@ export const SYNC_BLOB_BATCH_BYTES = 2 * 1024 * 1024;
 /** Max total decoded bytes accepted by `/api/sync/blobs-batch` (25 MiB). */
 export const SYNC_MAX_BLOB_BATCH_BYTES = 25 * 1024 * 1024;
 
+/** Size and content digest(s) for one blob in a `SyncManifest`. */
+export interface SyncBlobMeta {
+  size: number;
+  sha256?: string;
+  md5?: string;
+}
+
 /** Compact inventory of one storage + blob directory, used to diff local vs cloud without transferring unchanged data. */
 export interface SyncManifest {
   version: 1;
@@ -37,8 +44,8 @@ export interface SyncManifest {
     string,
     {version: number; events: number; updatedAt?: number}
   >;
-  /** Safe POSIX blob key → `{size, sha256}` for every file under `threads/`, `themes/`, `skills/`, `bots/`. */
-  blobs: Record<string, {size: number; sha256: string}>;
+  /** Safe POSIX blob key → `{size, sha256?, md5?}` for every file under `threads/`, `themes/`, `skills/`, `bots/`. */
+  blobs: Record<string, SyncBlobMeta>;
   /** Workspace record counts per collection (informational, for progress UI). */
   recordCounts: Record<string, number>;
   /** Deleted record tombstones (`kind -> id -> deletedAt`) so merges never resurrect purged threads/projects. */
@@ -89,6 +96,17 @@ export const isSafeSyncBlobKey = isSafeBlobKey;
 
 const sha256Hex = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex');
+
+const md5Hex = (bytes: Uint8Array): string =>
+  createHash('md5').update(bytes).digest('hex');
+
+function blobsMatch(a: SyncBlobMeta, b: SyncBlobMeta): boolean {
+  if (a.size !== b.size) return false;
+  if (a.sha256 && b.sha256) return a.sha256 === b.sha256;
+  if (a.md5 && b.md5) return a.md5 === b.md5;
+
+  return false;
+}
 
 interface Listing {
   documents: {names?(): Promise<string[]>};
@@ -362,19 +380,23 @@ function isNewerRecord(
   );
 }
 
-/** Walks `dataDir` under `DEFAULT_BLOB_PREFIXES` and returns `{size, sha256}` per blob key. */
+/** Walks `dataDir` under `DEFAULT_BLOB_PREFIXES` and returns `{size, sha256, md5}` per blob key. */
 export async function listDataDirBlobManifest(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
-): Promise<Record<string, {size: number; sha256: string}>> {
-  const out: Record<string, {size: number; sha256: string}> = {};
+): Promise<Record<string, SyncBlobMeta>> {
+  const out: Record<string, SyncBlobMeta> = {};
   const files = await walkBlobFiles(dataDir, prefixes);
 
   for (const {key, full} of files) {
     const st = await stat(full);
     if (st.size > SYNC_MAX_BLOB_BYTES) continue;
     const bytes = await readFile(full);
-    out[key] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
+    out[key] = {
+      size: bytes.byteLength,
+      sha256: sha256Hex(bytes),
+      md5: md5Hex(bytes),
+    };
   }
 
   return out;
@@ -384,23 +406,64 @@ export async function listDataDirBlobManifest(
 export async function listBlobManifest(options: {
   dataDir?: string;
   blobs?: BlobStore;
-}): Promise<Record<string, {size: number; sha256: string}>> {
-  const out: Record<string, {size: number; sha256: string}> = {};
+}): Promise<Record<string, SyncBlobMeta>> {
+  const out: Record<string, SyncBlobMeta> = {};
 
   if (options.dataDir) {
     Object.assign(out, await listDataDirBlobManifest(options.dataDir));
   }
 
   if (options.blobs) {
-    for (const prefix of DEFAULT_BLOB_PREFIXES) {
-      const keys = await options.blobs.list(`${prefix}/`);
+    if (options.blobs.listMeta) {
+      const listMeta = options.blobs.listMeta.bind(options.blobs);
+      const lists = await Promise.all(
+        DEFAULT_BLOB_PREFIXES.map(prefix => listMeta(`${prefix}/`)),
+      );
 
-      for (const key of keys) {
-        if (!isSafeSyncBlobKey(key) || isLegacyThreadBlobKey(key) || out[key])
-          continue;
-        const bytes = await options.blobs.get(key);
-        if (!bytes || bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
-        out[key] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
+      for (const items of lists) {
+        for (const item of items) {
+          if (
+            !isSafeSyncBlobKey(item.key) ||
+            isLegacyThreadBlobKey(item.key) ||
+            out[item.key]
+          ) {
+            continue;
+          }
+
+          if (item.size > SYNC_MAX_BLOB_BYTES) continue;
+
+          if (item.sha256 || item.md5) {
+            out[item.key] = {
+              size: item.size,
+              ...(item.sha256 && {sha256: item.sha256}),
+              ...(item.md5 && {md5: item.md5}),
+            };
+          } else {
+            const bytes = await options.blobs.get(item.key);
+            if (!bytes || bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+            out[item.key] = {
+              size: bytes.byteLength,
+              sha256: sha256Hex(bytes),
+              md5: md5Hex(bytes),
+            };
+          }
+        }
+      }
+    } else {
+      for (const prefix of DEFAULT_BLOB_PREFIXES) {
+        const keys = await options.blobs.list(`${prefix}/`);
+
+        for (const key of keys) {
+          if (!isSafeSyncBlobKey(key) || isLegacyThreadBlobKey(key) || out[key])
+            continue;
+          const bytes = await options.blobs.get(key);
+          if (!bytes || bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
+          out[key] = {
+            size: bytes.byteLength,
+            sha256: sha256Hex(bytes),
+            md5: md5Hex(bytes),
+          };
+        }
       }
     }
   }
@@ -458,6 +521,45 @@ export async function writeSyncBlob(
   }
 }
 
+async function buildThreadManifestEntries(
+  source: Storage,
+  listing: Listing,
+  threadUpdatedAt: Map<string, number>,
+  summary: {id: string; version: number; events: number}[] | undefined,
+): Promise<SyncManifest['threads']> {
+  const threads: SyncManifest['threads'] = {};
+
+  const setEntry = (id: string, version: number, events: number) => {
+    if (version === 0) return;
+    const updatedAt = threadUpdatedAt.get(id);
+    threads[id] =
+      updatedAt !== undefined
+        ? {version, events, updatedAt}
+        : {version, events};
+  };
+
+  if (summary !== undefined) {
+    for (const {id, version, events} of summary) setEntry(id, version, events);
+
+    return threads;
+  }
+
+  const threadIds = new Set<string>(
+    listing.threadLog.ids
+      ? await listing.threadLog.ids()
+      : threadUpdatedAt.keys(),
+  );
+
+  for (const id of threadIds) {
+    const version = await source.threadLog.version(id);
+    if (version === 0) continue;
+    const events = (await source.threadLog.read(id)).events?.length ?? 0;
+    setEntry(id, version, events);
+  }
+
+  return threads;
+}
+
 /** Builds a lightweight manifest of thread versions and blob hashes for diffing before a chunked sync. */
 export async function buildSyncManifest(
   source: Storage,
@@ -485,41 +587,29 @@ export async function buildSyncManifest(
     }
   }
 
-  const threadIds = new Set<string>();
+  const [threadSummary, blobs, rawTombstones] = await Promise.all([
+    source.threadLog.manifestSummary
+      ? source.threadLog.manifestSummary()
+      : undefined,
+    listBlobManifest(options),
+    source.tombstones ? source.tombstones() : Promise.resolve(undefined),
+  ]);
 
-  if (listing.threadLog.ids) {
-    for (const id of await listing.threadLog.ids()) threadIds.add(id);
-  } else {
-    for (const id of threadUpdatedAt.keys()) threadIds.add(id);
-  }
-
-  const threads: SyncManifest['threads'] = {};
-
-  for (const id of threadIds) {
-    const version = await source.threadLog.version(id);
-    if (version === 0) continue;
-    const events = (await source.threadLog.read(id)).events?.length ?? 0;
-    const updatedAt = threadUpdatedAt.get(id);
-    threads[id] =
-      updatedAt !== undefined
-        ? {version, events, updatedAt}
-        : {version, events};
-  }
-
-  const blobs = await listBlobManifest(options);
+  const threads = await buildThreadManifestEntries(
+    source,
+    listing,
+    threadUpdatedAt,
+    threadSummary,
+  );
 
   let tombstones: SyncManifest['tombstones'];
 
-  if (source.tombstones) {
-    const raw = await source.tombstones();
+  if (rawTombstones && rawTombstones.length > 0) {
+    tombstones = {};
 
-    if (raw.length > 0) {
-      tombstones = {};
-
-      for (const row of raw) {
-        const byKind = (tombstones[row.kind] ??= {});
-        byKind[row.id] = row.deletedAt;
-      }
+    for (const row of rawTombstones) {
+      const byKind = (tombstones[row.kind] ??= {});
+      byKind[row.id] = row.deletedAt;
     }
   }
 
@@ -820,7 +910,7 @@ export function diffSyncManifests(
 
     const dest = target.blobs[key];
 
-    if (dest && dest.sha256 === info.sha256) {
+    if (dest && blobsMatch(dest, info)) {
       alreadySyncedBlobs++;
       continue;
     }

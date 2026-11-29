@@ -1,4 +1,4 @@
-import {type BlobStore, normalizeBlobKey} from './blob-store';
+import {type BlobMeta, type BlobStore, normalizeBlobKey} from './blob-store';
 
 /**
  * Minimal Google Cloud Storage `BlobStore` using the GCS JSON API + GCE/Cloud Run metadata server (or a static bearer
@@ -140,6 +140,7 @@ export class GcsBlobStore implements BlobStore {
       const params = new URLSearchParams();
       if (clean) params.set('prefix', clean);
       if (pageToken) params.set('pageToken', pageToken);
+      params.set('fields', 'nextPageToken,items(name)');
 
       const url = `${this.apiBase}/storage/v1/b/${encodeURIComponent(this.options.bucket)}/o?${params.toString()}`;
       const res = await fetch(url, {headers: await this.authHeaders()});
@@ -158,6 +159,52 @@ export class GcsBlobStore implements BlobStore {
     } while (pageToken);
 
     return results.sort();
+  }
+
+  async listMeta(prefix: string): Promise<BlobMeta[]> {
+    const clean = prefix.replaceAll('\\', '/').replace(/^\/+/, '');
+    const results: BlobMeta[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams();
+      if (clean) params.set('prefix', clean);
+      if (pageToken) params.set('pageToken', pageToken);
+      params.set('fields', 'nextPageToken,items(name,size,md5Hash)');
+
+      const url = `${this.apiBase}/storage/v1/b/${encodeURIComponent(this.options.bucket)}/o?${params.toString()}`;
+      const res = await fetch(url, {headers: await this.authHeaders()});
+
+      if (!res.ok) {
+        throw new Error(`GCS listMeta(${prefix}) failed (${res.status}).`);
+      }
+
+      const body = (await res.json()) as {
+        items?: {name: string; size?: string; md5Hash?: string}[];
+        nextPageToken?: string;
+      };
+
+      for (const item of body.items ?? []) {
+        const size = item.size !== undefined ? Number(item.size) : 0;
+        const md5 = item.md5Hash
+          ? Buffer.from(item.md5Hash, 'base64').toString('hex')
+          : undefined;
+
+        results.push({
+          key: item.name,
+          size: Number.isFinite(size) ? size : 0,
+          ...(md5 && {md5}),
+        });
+      }
+
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+
+    return results.sort((a, b) => {
+      if (a.key < b.key) return -1;
+
+      return a.key > b.key ? 1 : 0;
+    });
   }
 
   async deletePrefix(prefix: string): Promise<void> {
