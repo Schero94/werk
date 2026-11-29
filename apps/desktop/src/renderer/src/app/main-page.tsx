@@ -133,6 +133,7 @@ interface Props {
   composer: ReactNode;
   local: boolean;
   send: Send;
+  askAgent: (text: string, intent?: MessageIntent) => Promise<void>;
   answer: Answer;
   fork(turns: number): Promise<unknown>;
   nav: {
@@ -255,7 +256,7 @@ export function MainPage(props: Props): ReactNode {
           conflicts={props.place.conflicts}
           running={props.running}
           onAskAgent={() => {
-            void props.send(RESOLVE_CONFLICTS_PROMPT, []);
+            void props.askAgent(RESOLVE_CONFLICTS_PROMPT);
             nav.closePage('conflicts');
           }}
           onClose={() => nav.closePage('conflicts')}
@@ -281,8 +282,8 @@ export function MainPage(props: Props): ReactNode {
           onAskAgent={({text, intent}) => {
             // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
             const threadId = props.session.threadId;
-            void props.send(text, [], intent, threadId);
-            if (intent.kind === 'commit' && threadId)
+            void props.askAgent(text, intent);
+            if (intent?.kind === 'commit' && threadId)
               nav.onAgentCommitAsked(threadId);
             nav.closePage('changes');
           }}

@@ -1,3 +1,4 @@
+import type {MessageIntent} from '@n8n-loop/protocol';
 import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
@@ -18,17 +19,12 @@ import {
   type ArtifactFix,
   ArtifactsContext,
   type ArtifactsContextValue,
-  ArtifactView,
   collectArtifacts,
   shapesArtifacts,
-  CommandView,
-  FileView,
-  PickFileView,
   ProjectTree,
   startNewFile,
   useCreatedPaths,
   useDirtyPaths,
-  versionAt,
 } from '@/features/artifacts';
 import {
   BotRequestsScope,
@@ -42,10 +38,7 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
-import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserPeek} from '@/features/browser/browser-peek';
-import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
-import {BrowserView} from '@/features/browser/browser-view';
 import {
   anchor,
   ChangesBar,
@@ -127,13 +120,7 @@ import {
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
-import {
-  type StripItem,
-  type StripPage,
-  TabPath,
-  TabStrip,
-  ToolView,
-} from '@/features/tabs';
+import {type StripPage, TabPath, TabStrip} from '@/features/tabs';
 import {
   canExport,
   ExportDialog,
@@ -161,6 +148,7 @@ import {cn} from '@/lib/utils';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
+import {buildStripItems} from './build-strip-items';
 import {MainPage, type MainPageKind} from './main-page';
 import type {PanelShortcut} from './panel-shortcut';
 import {
@@ -182,6 +170,7 @@ import {
   PanelTitle,
   RightPanel,
 } from './right-panel';
+import {ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
 import {useAppState} from './use-app-state';
@@ -441,6 +430,17 @@ export function App() {
     [session, blankKey, sendMessage],
   );
 
+  /** Sends a prompt to the agent, or always queues it behind the running turn (never steering or interrupting). */
+  const askAgent = useCallback(
+    (text: string, intent?: MessageIntent) => {
+      if ((transcript.running || sending) && session?.threadId)
+        return queue(text, [], intent, 'queue');
+
+      return send(text, [], intent, session?.threadId);
+    },
+    [transcript.running, sending, session?.threadId, queue, send],
+  );
+
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
 
@@ -493,7 +493,7 @@ export function App() {
 
         void (async () => {
           if (old) await actOnQueued(old.id, 'remove');
-          await queue(text, []);
+          await queue(text, [], undefined, 'queue');
         })();
       },
       queued: (key: string) => !!waiting(key),
@@ -599,7 +599,6 @@ export function App() {
     fileTabs,
     commandTabs,
     browserTabs,
-    toolTabs,
     selectTab,
     closeTab,
     openProjectFile,
@@ -1532,9 +1531,7 @@ export function App() {
               running={transcript.running}
               onOpen={openChanges}
               // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-              onAskAgent={({text, intent}) =>
-                void send(text, [], intent, session.threadId)
-              }
+              onAskAgent={({text, intent}) => void askAgent(text, intent)}
               agentCommitAsked={
                 agentCommitAsked !== null &&
                 agentCommitAsked === session.threadId
@@ -1805,73 +1802,17 @@ export function App() {
 
   const shownPage = threadPages.find(p => p.shown);
 
-  // What the thread has open besides the conversation, by id, listed in the order it was opened.
-  const stripItems = new Map<string, StripItem>();
-
-  for (const t of artifactTabs.tabs) {
-    const a = artifacts.byGroup.get(t.group);
-    if (!a) continue;
-    const v = versionAt(a, t.n);
-    const page =
-      v.kind === 'page' && threadId && !cloudThread
-        ? v.pages[Math.min(t.page, v.pages.length - 1)]
-        : undefined;
-
-    stripItems.set(t.id, {
-      id: t.id,
-      title: v.title,
-      kind: v.kind,
-      ...(page &&
-        threadId && {
-          menu: {
-            kind: 'page',
-            threadId,
-            callId: v.callId,
-            file: page.file,
-          },
-        }),
-    });
-  }
-
   const localFiles = !cloudThread && placement !== 'cloud';
 
-  for (const t of fileTabs.tabs) {
-    const slash = t.path.lastIndexOf('/');
-    stripItems.set(t.id, {
-      id: t.id,
-      title: t.title,
-      kind: t.pick ? 'explorer' : 'file',
-      ...(slash > 0 && {hint: t.path.slice(0, slash)}),
-      ...(!t.pick && unsavedPaths.has(t.path) && {unsaved: true}),
-      ...(!t.pick &&
-        localFiles && {
-          menu: {
-            kind: 'file',
-            path: t.path,
-            ...(createdPaths.has(t.path) && {unsavedNew: true}),
-          },
-        }),
-    });
-  }
-
-  for (const t of commandTabs.tabs)
-    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'command'});
-
-  for (const t of browserTabs.tabs)
-    stripItems.set(t.id, {
-      id: t.id,
-      title: browserTitle(t),
-      kind: 'browser',
-      hint: hostOf(t.url) || undefined,
-    });
-
-  for (const t of toolTabs)
-    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
-
-  const openItems = tabs.order.flatMap(id => {
-    const item = stripItems.get(id);
-
-    return item ? [item] : [];
+  // What the thread has open besides the conversation, listed in the order it was opened.
+  const openItems = buildStripItems({
+    tabs,
+    artifacts,
+    threadId,
+    cloudThread,
+    localFiles,
+    unsavedPaths,
+    createdPaths,
   });
 
   // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it.
@@ -2356,6 +2297,7 @@ export function App() {
                             }
                             local={Boolean(local)}
                             send={send}
+                            askAgent={askAgent}
                             answer={answer}
                             fork={fork}
                             nav={{
@@ -2436,169 +2378,44 @@ export function App() {
                       composer(true)}
                   </div>
 
-                  {project && place && toolTabs.length > 0 && (
-                    <ToolView
-                      tabs={toolTabs}
-                      activeId={active.tool?.id ?? null}
-                      className={cn(
-                        'absolute inset-0',
-                        !showingTool && 'hidden',
-                      )}
-                      onRestart={id =>
-                        void shells
+                  <ThreadTabDeck
+                    hasProject={Boolean(project)}
+                    place={place}
+                    tabs={tabs}
+                    artifacts={artifacts}
+                    activeTabId={activeTabId}
+                    showingTool={showingTool}
+                    showingArtifact={showingArtifact}
+                    columnShown={columnShown}
+                    artifactSidebarHost={artifactSidebarHost}
+                    gitAt={gitAt}
+                    gitVersion={git.version + git.indexVersion}
+                    explorerKey={explorerKey}
+                    viewed={viewed}
+                    onToggleViewed={path => reviewState.toggleViewed(path)}
+                    filePulse={filePulse}
+                    askingClose={askingClose}
+                    setAskingClose={setAskingClose}
+                    hiddenAsk={hiddenAsk}
+                    setHiddenAsk={setHiddenAsk}
+                    answer={answer}
+                    onOpenArtifactTab={openArtifactTab}
+                    onToChat={toChat}
+                    onCloseTabNow={closeTabNow}
+                    onRestartToolTab={id =>
+                      void (
+                        place &&
+                        shells
                           ?.restartTab(place, id)
                           .catch((err: unknown) => console.error(err))
-                      }
-                    />
-                  )}
-
-                  {/* Every open artifact stays mounted, like tool tabs, so its page keeps its state between visits. */}
-                  {artifactTabs.tabs.length +
-                    fileTabs.tabs.length +
-                    commandTabs.tabs.length +
-                    browserTabs.tabs.length >
-                    0 && (
-                    <div
-                      className={cn(
-                        'absolute inset-0 overflow-hidden',
-                        !showingArtifact && 'hidden',
-                      )}
-                    >
-                      {artifactTabs.tabs.map(t => {
-                        const a = artifacts.byGroup.get(t.group);
-                        const isActive =
-                          showingArtifact && t.id === activeTabId;
-
-                        return (
-                          a && (
-                            <div
-                              key={t.id}
-                              className={cn(
-                                'absolute inset-0',
-                                !isActive && 'hidden',
-                              )}
-                            >
-                              <ArtifactView
-                                artifact={a}
-                                at={t}
-                                active={isActive}
-                                sidebarHost={
-                                  columnShown ? artifactSidebarHost : null
-                                }
-                                onMove={openArtifactTab}
-                                onBack={toChat}
-                                onClose={() => closeTabNow(t.id)}
-                              />
-                            </div>
-                          )
-                        );
-                      })}
-                      {fileTabs.tabs.map(t => {
-                        const isActive =
-                          showingArtifact && t.id === activeTabId;
-
-                        return (
-                          <div
-                            key={t.id}
-                            className={cn(
-                              'absolute inset-0',
-                              !isActive && 'hidden',
-                            )}
-                          >
-                            {t.pick ? (
-                              <PickFileView active={isActive} onBack={toChat} />
-                            ) : (
-                              <FileView
-                                tab={t}
-                                at={gitAt}
-                                version={git.version + git.indexVersion}
-                                scope={explorerKey ?? ''}
-                                active={isActive}
-                                viewed={viewed.has(t.path)}
-                                onToggleViewed={
-                                  typeof gitAt === 'string'
-                                    ? () => reviewState.toggleViewed(t.path)
-                                    : undefined
-                                }
-                                pulse={filePulse}
-                                askClose={askingClose === t.id}
-                                onBack={toChat}
-                                onClose={() => {
-                                  setAskingClose(null);
-                                  closeTabNow(t.id);
-                                }}
-                                onCancelClose={() => setAskingClose(null)}
-                                onCreated={path => {
-                                  setFilesAdded(n => n + 1);
-                                  tabs.revealPath(path);
-                                }}
-                                onShowFolder={dir => showFiles(dir)}
-                              />
-                            )}
-                          </div>
-                        );
-                      })}
-                      {commandTabs.tabs.map(t => {
-                        const isActive =
-                          showingArtifact && t.id === activeTabId;
-
-                        return (
-                          <div
-                            key={t.id}
-                            className={cn(
-                              'absolute inset-0',
-                              !isActive && 'hidden',
-                            )}
-                          >
-                            <CommandView
-                              tab={t}
-                              call={tabs.commandCalls.get(t.callId)}
-                              active={isActive}
-                              onBack={toChat}
-                              onClose={() => closeTabNow(t.id)}
-                            />
-                          </div>
-                        );
-                      })}
-                      {browserTabs.tabs.map(t => {
-                        const isActive =
-                          showingArtifact && t.id === activeTabId;
-
-                        return (
-                          <div
-                            key={t.id}
-                            className={cn(
-                              'absolute inset-0',
-                              !isActive && 'hidden',
-                            )}
-                          >
-                            <BrowserView
-                              tab={t}
-                              active={isActive}
-                              aside={
-                                tabs.browserAsk &&
-                                !(
-                                  tabs.browserAsk.kind === 'done' &&
-                                  tabs.browserAsk.id === hiddenAsk
-                                ) && (
-                                  <AgentPanel
-                                    ask={tabs.browserAsk}
-                                    onAnswer={answer}
-                                    onOpenChat={toChat}
-                                    onDismiss={() =>
-                                      tabs.browserAsk?.kind === 'done' &&
-                                      setHiddenAsk(tabs.browserAsk.id)
-                                    }
-                                  />
-                                )
-                              }
-                              onBack={toChat}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                      )
+                    }
+                    onFileCreated={path => {
+                      setFilesAdded(n => n + 1);
+                      tabs.revealPath(path);
+                    }}
+                    onShowFolder={dir => showFiles(dir)}
+                  />
                 </div>
               </div>
               {requestsOpen && requestsAllowed && openBotOf && (
@@ -2700,15 +2517,14 @@ export function App() {
                         comments={review}
                         viewed={viewed}
                         git={git}
+                        running={transcript.running}
                         cloud={cloudHere}
                         worktrees={project?.worktrees ?? []}
                         onOpenFile={(path, stage, base) =>
                           setActiveTabId(openFileTab(path, {diff: stage, base}))
                         }
                         onViewAll={() => openPage({kind: 'changes', all: true})}
-                        onAskAgent={text =>
-                          void send(text, [], undefined, session.threadId)
-                        }
+                        onAskAgent={text => void askAgent(text)}
                       />
                     ),
                     ports: (

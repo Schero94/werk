@@ -319,7 +319,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       return true;
     },
 
-    async queueMessage({text, attachments, intent}) {
+    async queueMessage({text, attachments, intent, mode: requestedMode}) {
       const threadId = store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
       if (!threadId)
@@ -338,10 +338,11 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       claim(threadId);
 
       // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
-      // a chat: what's sent goes to the bot at once, which answers it while it works.
-      const mode = ctx.bots.ofThread(threadId)
-        ? 'steer'
-        : settings.messageWhileRunning;
+      // a chat: what's sent goes to the bot at once, which answers it while it works. Callers can pass `mode` to force
+      // queueing (e.g. "Ask agent to fix" / "Fix it") regardless of the user's mid-turn setting.
+      const mode =
+        requestedMode ??
+        (ctx.bots.ofThread(threadId) ? 'steer' : settings.messageWhileRunning);
 
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
       else if (id && mode === 'interrupt') ctx.queue.sendNow(threadId, id);

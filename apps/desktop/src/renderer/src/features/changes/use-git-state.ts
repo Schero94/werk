@@ -11,12 +11,26 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
 
+export type GitErrorAction =
+  | 'commit'
+  | 'push'
+  | 'pull'
+  | 'agent'
+  | 'discard'
+  | 'stage';
+
+export interface GitError {
+  action: GitErrorAction;
+  message: string;
+}
+
 export interface GitActions {
   state: GitState | null;
   /** Git hasn't answered yet for the thread's changed files, so what's committed or pushed isn't known. */
   loading: boolean;
-  busy: 'commit' | 'push' | 'pull' | 'agent' | 'discard' | 'stage' | null;
-  error: string | null;
+  busy: GitErrorAction | null;
+  error: GitError | null;
+  clearError: () => void;
   /** Whether the project asks what to do with files other threads changed too before committing them. */
   warnShared: boolean;
   commit: (message: string, shared?: SharedChoice) => Promise<boolean>;
@@ -133,7 +147,8 @@ export function useGitState(
   );
 
   const [busy, setBusy] = useState<GitActions['busy']>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<GitError | null>(null);
+  const clearError = useCallback(() => setError(null), []);
   const [version, setVersion] = useState(0);
   const [indexVersion, setIndexVersion] = useState(0);
   const outside = useCheckoutWatch(at);
@@ -144,8 +159,13 @@ export function useGitState(
   const asked = `${threadId}\n${paths}`;
   const [answered, setAnswered] = useState<string | null>(null);
 
+  // Clear a previous thread/checkout's error only when switching away, never on background checkout refreshes
+  // (e.g. a failing pre-commit hook touching files would otherwise wipe its own error via the file watcher).
   useEffect(() => {
     setError(null);
+  }, [key]);
+
+  useEffect(() => {
     if (!threadId || !paths) return setState(null);
     let live = true;
     const refresh = () =>
@@ -199,7 +219,7 @@ export function useGitState(
 
         return true;
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        setError({action: 'commit', message: ipcErrorMessage(err)});
 
         return false;
       } finally {
@@ -233,7 +253,7 @@ export function useGitState(
           others,
         );
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        setError({action: 'agent', message: ipcErrorMessage(err)});
 
         return null;
       } finally {
@@ -251,7 +271,7 @@ export function useGitState(
     try {
       setState(await host.pushChanges(at, paths ? paths.split('\n') : []));
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      setError({action: 'push', message: ipcErrorMessage(err)});
     } finally {
       setBusy(null);
     }
@@ -270,7 +290,7 @@ export function useGitState(
 
       return true;
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      setError({action: 'pull', message: ipcErrorMessage(err)});
 
       return false;
     } finally {
@@ -292,7 +312,7 @@ export function useGitState(
 
         return skipped;
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        setError({action: 'discard', message: ipcErrorMessage(err)});
 
         return null;
       } finally {
@@ -306,7 +326,8 @@ export function useGitState(
   const changeIndex = useCallback(
     async (work: (at: Checkout) => Promise<unknown>, commit = false) => {
       if (!at) return false;
-      setBusy(commit ? 'commit' : 'stage');
+      const action: GitErrorAction = commit ? 'commit' : 'stage';
+      setBusy(action);
       setError(null);
 
       try {
@@ -318,7 +339,7 @@ export function useGitState(
 
         return true;
       } catch (err) {
-        setError(ipcErrorMessage(err));
+        setError({action, message: ipcErrorMessage(err)});
 
         return false;
       } finally {
@@ -353,6 +374,7 @@ export function useGitState(
     loading,
     busy,
     error,
+    clearError,
     warnShared,
     commit,
     sharedChanges,

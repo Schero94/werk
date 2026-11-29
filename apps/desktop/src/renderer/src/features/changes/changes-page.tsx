@@ -39,6 +39,7 @@ import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
 import {findingNotes} from './finding-notes';
+import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {askAsComment, type ReviewComment} from './review';
@@ -99,7 +100,7 @@ export function ChangesPage({
   mode: ReviewMode;
   onMode: (mode: ReviewMode) => void;
   /** Sends the agent a message, as if the user typed it. */
-  onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
+  onAskAgent: (message: {text: string; intent?: MessageIntent}) => void;
   diffs: Map<string, LoadedDiff>;
   changes: FileChange[];
   /** The agent is mid-turn, so it can't take the review yet. */
@@ -219,7 +220,13 @@ export function ChangesPage({
         </div>
       </div>
       {git.error && (
-        <p className={cn(ERROR_BANNER, 'mx-4 mb-4')}>{git.error}</p>
+        <GitErrorCard
+          error={git.error}
+          running={running}
+          onDismiss={git.clearError}
+          onAskAgent={text => onAskAgent({text})}
+          className="mx-4 mb-4"
+        />
       )}
 
       <div className="flex px-4 pb-4">

@@ -1,4 +1,8 @@
-import type {CoreEvent, MessageIntent} from '@n8n-loop/protocol';
+import type {
+  CoreEvent,
+  MessageIntent,
+  MessageWhileRunning,
+} from '@n8n-loop/protocol';
 import type {
   AppSettings,
   QueuedMessage,
@@ -514,13 +518,20 @@ export function useAppState(callbacks: Callbacks) {
     [],
   );
 
-  /** Queues a message for when the running turn finishes. */
+  /** Queues a message for when the running turn finishes. Pass `mode: 'queue'` to always queue instead of following `messageWhileRunning`. */
   const queue = useCallback(
-    async (text: string, attachments: PendingAttachment[]) => {
+    async (
+      text: string,
+      attachments: PendingAttachment[],
+      intent?: MessageIntent,
+      mode?: MessageWhileRunning,
+    ) => {
       try {
         await host.queueMessage({
           text,
           attachments: await toAttachmentInputs(attachments),
+          ...(intent ? {intent} : {}),
+          ...(mode ? {mode} : {}),
         });
       } catch (err) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});

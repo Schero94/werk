@@ -22,6 +22,7 @@ import {cn} from '@/lib/utils';
 
 import {CommitWarning} from './commit-flow';
 import type {FileChange} from './file-changes';
+import {GitErrorStrip} from './git-error';
 import {useCommitFlow} from './use-commit-flow';
 import {type LoadedDiff, totalStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
@@ -52,7 +53,7 @@ export function ChangesBar({
   running: boolean;
   onOpen: () => void;
   /** Sends the agent a message, as if the user typed it. */
-  onAskAgent: (message: {text: string; intent: MessageIntent}) => void;
+  onAskAgent: (message: {text: string; intent?: MessageIntent}) => void;
   /** The agent was asked to commit from elsewhere (the review page), so the bar shows it committing; cleared via `onAgentCommitSeen`. */
   agentCommitAsked?: boolean;
   onAgentCommitSeen?: () => void;
@@ -312,9 +313,12 @@ export function ChangesBar({
       )}
 
       {git.error && (
-        <p className="border-t border-hairline px-3 py-1.5 whitespace-pre-wrap text-error-ink">
-          {git.error}
-        </p>
+        <GitErrorStrip
+          error={git.error}
+          running={running}
+          onDismiss={git.clearError}
+          onAskAgent={text => onAskAgent({text})}
+        />
       )}
     </ComposerTab>
   );

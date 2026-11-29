@@ -142,6 +142,20 @@ export const MessageInput = z
   );
 export type MessageInput = z.infer<typeof MessageInput>;
 
+export const QueueMessageInput = z
+  .strictObject({
+    text: text(200_000),
+    attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
+    intent: MessageIntent.optional(),
+    /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
+    mode: MessageWhileRunning.optional(),
+  })
+  .refine(
+    m => m.text.trim() || m.attachments.length,
+    'A message needs text or an attachment.',
+  );
+export type QueueMessageInput = z.infer<typeof QueueMessageInput>;
+
 export const ProjectIconInput = z.strictObject({
   glyph: z.string().trim().min(1).max(32),
   color: z.enum(PROJECT_COLORS),

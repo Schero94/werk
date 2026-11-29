@@ -75,6 +75,7 @@ import {
   Place,
   Placement,
   ProjectInput,
+  QueueMessageInput,
   RemoveWorktreeInput,
   ResolveConflictInput,
   SearchOptions,
@@ -256,7 +257,7 @@ export const invokes = {
   /** Starts a turn with the message. Resolves false when the user stopped it before the turn began, so nothing ran. */
   sendMessage: returns<boolean>()(z.tuple([MessageInput])),
   /** Queues a message for the open thread, to go out when its running turn finishes; sent at once if it's idle. */
-  queueMessage: returns()(z.tuple([MessageInput])),
+  queueMessage: returns()(z.tuple([QueueMessageInput])),
   /**
    * Acts on a queued message of a thread: `send` stops the running turn and sends it as the next one, `steer` hands it
    * to the running turn without stopping it, `unsteer` takes it back from the turn if not yet read, `remove` drops it.

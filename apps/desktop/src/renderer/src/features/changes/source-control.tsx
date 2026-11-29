@@ -13,7 +13,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CircleAlertIcon,
   FileIcon,
   FileMinusIcon,
   FilePlusIcon,
@@ -40,7 +39,6 @@ import {
   useStoredState,
 } from '@/app/use-stored-state';
 import {SpinnerIcon} from '@/components/icons';
-import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {
   CommandFooter,
@@ -72,6 +70,7 @@ import {cn} from '@/lib/utils';
 
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
+import {GitErrorCard} from './git-error';
 import type {ReviewComment} from './review';
 import {
   sourceControlAction,
@@ -152,6 +151,7 @@ export function SourceControl({
   comments,
   viewed,
   git,
+  running = false,
   cloud,
   worktrees,
   onOpenFile,
@@ -169,6 +169,8 @@ export function SourceControl({
   comments: ReviewComment[];
   viewed: Set<string>;
   git: GitActions;
+  /** Whether the agent is currently running a turn in this thread. */
+  running?: boolean;
   /** A cloud thread's files can't be staged or committed from here yet (discard works). */
   cloud: boolean;
   /** The project's worktrees, so the branch picker can go to the one that holds a branch. */
@@ -871,15 +873,13 @@ export function SourceControl({
         )}
 
         {git.error ? (
-          <Alert
-            variant="destructive"
-            className="mt-2 rounded-(--radius-sm) px-3 py-2 text-[12px] *:[svg]:size-3.5"
-          >
-            <CircleAlertIcon />
-            <AlertDescription className="text-[12px] leading-relaxed">
-              {git.error}
-            </AlertDescription>
-          </Alert>
+          <GitErrorCard
+            error={git.error}
+            running={running}
+            onDismiss={git.clearError}
+            onAskAgent={onAskAgent}
+            className="mt-2"
+          />
         ) : note ? (
           <p
             aria-live="polite"
