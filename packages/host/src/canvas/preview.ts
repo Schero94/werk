@@ -11,6 +11,7 @@ import {
 import {readFile, stat} from 'node:fs/promises';
 import {basename, extname, join, normalize} from 'node:path';
 import {Readable} from 'node:stream';
+import {gunzipSync} from 'node:zlib';
 
 import {
   ATTACHMENT_KEY,
@@ -24,6 +25,7 @@ import {
 } from '@n8n-loop/protocol/host-api/preview';
 
 import {kitAsset} from './canvas-assets';
+import {previewHasFile, readPreviewCasAsset} from './preview-cas';
 import {CONTENT_TYPES, injectScript, isInside} from './preview-files';
 
 /** Captures a page as a PNG, cached at `cache`; null when it can't. Only the desktop app can. */
@@ -434,6 +436,7 @@ export function previewHandler(
   thumbnail?: PageThumbnailer,
   kitDir?: string,
   stageDir?: () => string | undefined,
+  ensureBlob?: (key: string) => Promise<boolean>,
 ): (req: Request) => Promise<Response> {
   return async req => {
     const raw = new URL(req.url);
@@ -486,19 +489,23 @@ export function previewHandler(
 
     if (path.startsWith(THUMB_PATH)) {
       if (!thumbnail) return new Response(null, {status: 404});
-      const page = join(root, normalize(path.slice(THUMB_PATH.length)));
-      if (!isInside(root, page) || !/\.html?$/i.test(page) || !existsSync(page))
+      const rel = normalize(path.slice(THUMB_PATH.length)).replace(
+        /^[/\\]+/,
+        '',
+      );
+
+      const page = join(root, rel);
+      if (
+        !isInside(root, page) ||
+        !/\.html?$/i.test(page) ||
+        !previewHasFile(root, rel)
+      )
         return new Response(null, {status: 404});
       const width = Math.round(
         Math.min(
           1600,
           Math.max(160, Number(url.searchParams.get('w')) || DESKTOP_WIDTH),
         ),
-      );
-
-      const rel = normalize(path.slice(THUMB_PATH.length)).replace(
-        /^[/\\]+/,
-        '',
       );
 
       const png = await thumbnail({
@@ -517,10 +524,64 @@ export function previewHandler(
     if (path.endsWith('/')) path += 'index.html';
     const file = join(root, normalize(path));
     if (!isInside(root, file)) return new Response(null, {status: 404});
-    const body = await readFile(file).catch(() => null);
-    if (!body) return new Response('Not found in this preview.', {status: 404});
     const type =
       CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+
+    // Content-addressed preview assets: pre-gzipped in `<dataDir>/preview-assets/<sha256>.gz` with immutable caching.
+    const cas = await readPreviewCasAsset(root, path, {ensureBlob});
+
+    if (cas) {
+      if (type.startsWith('text/html')) {
+        const html = gunzipSync(cas.gzipped).toString('utf8');
+        const previewRoot = httpOrigin ? `${mount}${url.hostname}/` : undefined;
+
+        return new Response(
+          injectScript(
+            rewriteForHttp(html, httpOrigin, previewRoot, mount),
+            REPORTER,
+          ),
+          {
+            headers: {
+              'content-type': type,
+              'content-security-policy': cspFor(httpOrigin),
+              'access-control-allow-origin': '*',
+              'cache-control': 'no-store',
+            },
+          },
+        );
+      }
+
+      const etag = `"${cas.sha256}"`;
+      const baseHeaders: Record<string, string> = {
+        'content-type': type,
+        'content-security-policy': cspFor(httpOrigin),
+        'access-control-allow-origin': '*',
+        'cache-control': 'public, max-age=31536000, immutable',
+        etag,
+        vary: 'Accept-Encoding',
+      };
+
+      if (req.headers.get('if-none-match') === etag) {
+        return new Response(null, {status: 304, headers: baseHeaders});
+      }
+
+      const acceptsGzip = /\bgzip\b/i.test(
+        req.headers.get('accept-encoding') ?? '',
+      );
+
+      if (acceptsGzip) {
+        return new Response(new Uint8Array(cas.gzipped), {
+          headers: {...baseHeaders, 'content-encoding': 'gzip'},
+        });
+      }
+
+      return new Response(new Uint8Array(gunzipSync(cas.gzipped)), {
+        headers: baseHeaders,
+      });
+    }
+
+    const body = await readFile(file).catch(() => null);
+    if (!body) return new Response('Not found in this preview.', {status: 404});
 
     const headers = {
       'content-type': type,

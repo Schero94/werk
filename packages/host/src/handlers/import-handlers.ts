@@ -134,7 +134,10 @@ export function importHandlers(
             sources: [{kind: 'folder', path: folder}],
           });
 
-          void refreshRepoIdentities(ctx.store, project.id);
+          void refreshRepoIdentities(ctx.store, project.id).catch(err =>
+            console.error('Repo identity refresh failed:', err),
+          );
+
           result.projects++;
         } catch (err) {
           result.problems.push(`${path.basename(folder)}: ${reason(err)}`);

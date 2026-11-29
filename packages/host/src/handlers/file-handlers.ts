@@ -10,6 +10,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises';
+import {tmpdir} from 'node:os';
 import {
   basename,
   dirname,
@@ -34,6 +35,7 @@ import type {
 import {fileView, previewKey} from '@n8n-loop/protocol/host-api/preview';
 
 import type {AppContext} from '../app-context';
+import {previewHasFile} from '../canvas/preview-cas';
 import {isInside} from '../canvas/preview-files';
 import {standalonePage} from '../canvas/save-page';
 import type {Handlers} from '../dispatcher';
@@ -308,11 +310,14 @@ export function fileHandlers(
 > {
   const {store} = ctx;
 
+  const isCloud = (threadId: string | null) =>
+    Boolean(ctx.env.cloudOnly) || store.placement(threadId) === 'cloud';
+
   /** A folder of the open local project, given as "folder-name/rest" ("" for none): its absolute path. */
   function folderPath(path: string) {
     const projectId = store.activeProjectId;
     if (!projectId || !store.project(projectId)) return undefined;
-    if (store.placement(store.activeThreadId) === 'cloud')
+    if (isCloud(store.activeThreadId))
       throw new Error("Browsing files in a cloud thread isn't supported yet.");
     const mounts = store.mounts(projectId, store.activeThreadId);
     // A folder's own name is its root, which locateFile doesn't return: it only finds paths inside a folder.
@@ -364,6 +369,7 @@ export function fileHandlers(
   function find(path: string, missingToo = false) {
     const projectId = store.activeProjectId;
     if (!projectId || !store.project(projectId)) return null;
+    if (isCloud(store.activeThreadId)) return null;
     const mounts = store.mounts(projectId, store.activeThreadId);
     const file = locateFile(mounts, path);
     if (!file || (!missingToo && !existsSync(file.absolute))) return null;
@@ -400,7 +406,7 @@ export function fileHandlers(
     const file = join(root, normalize(page));
     if (!isInside(root, file) || !/\.html?$/i.test(file)) return null;
 
-    return statSync(file, {throwIfNoEntry: false})?.isFile() ? file : null;
+    return previewHasFile(root, page) ? file : null;
   }
 
   /** Nearest existing entry at or above `abs`, stopping at `floor` so revealing an unsaved file opens its folder. */
@@ -862,7 +868,7 @@ export function fileHandlers(
 
     async watchFiles(path) {
       // Same resolution as listDir: the open local project's folders, or just the one `path` names.
-      if (store.placement(store.activeThreadId) === 'cloud')
+      if (isCloud(store.activeThreadId))
         throw new Error(
           "Browsing files in a cloud thread isn't supported yet.",
         );
@@ -1018,6 +1024,29 @@ export function fileHandlers(
       if (!file) throw new Error("This page isn't saved on disk.");
       const shell = requireDesktop(ctx.env);
       if (action === 'reveal') return shell.showItemInFolder(file);
+
+      // CAS-deduplicated previews store manifest.json instead of raw HTML files on disk;
+      // materialize a self-contained HTML file in temp so the browser opens the rendered page.
+      if (basename(file) === 'manifest.json') {
+        const dir = join(
+          store.attachmentsDir(threadId),
+          'previews',
+          previewKey(callId),
+        );
+
+        const html = await standalonePage(dir, page);
+        const outDir = join(tmpdir(), 'n8n-loop-previews');
+        await mkdir(outDir, {recursive: true});
+        const outPath = join(
+          outDir,
+          `${previewKey(callId)}-${safeFileName(basename(page || 'index.html', '.html'))}.html`,
+        );
+
+        await writeFile(outPath, html, 'utf8');
+        await shell.openInBrowser(outPath);
+
+        return;
+      }
 
       await shell.openInBrowser(file);
     },

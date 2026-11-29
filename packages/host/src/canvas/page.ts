@@ -1,6 +1,6 @@
 import {existsSync, statSync} from 'node:fs';
-import {mkdir, writeFile} from 'node:fs/promises';
-import {join, posix, resolve} from 'node:path';
+import {mkdir, rm, writeFile} from 'node:fs/promises';
+import {dirname, join, posix, resolve} from 'node:path';
 
 import {
   type ExtraTools,
@@ -38,6 +38,7 @@ import {
   type ThemeChoices,
   themeCss,
 } from './canvas-theme';
+import {deduplicatePreviewDir} from './preview-cas';
 import {
   ensurePagesIgnored,
   isInside,
@@ -323,7 +324,12 @@ export function pageTools({
 
     const broken = (drawn?.errors.length ?? 0) > 0;
 
-    if (found.problems && holdBack(input.group?.trim() || input.title, broken))
+    if (
+      found.problems &&
+      holdBack(input.group?.trim() || input.title, broken)
+    ) {
+      await rm(dir, {recursive: true, force: true}).catch(() => {});
+
       return fail(
         [
           HELD,
@@ -333,6 +339,7 @@ export function pageTools({
             : `Fix them and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
         ].join('\n\n'),
       );
+    }
 
     const lines = [
       `Showing the page inside your reply, styled with ${theme.source}.`,
@@ -396,12 +403,16 @@ export function pageTools({
       }
     }
 
+    const dest = join(threadDir, 'previews', previewKey(callId));
+
     try {
       await ensureRemoteIgnored();
-      const dest = join(threadDir, 'previews', previewKey(callId));
       if (remote) await snapshotRemoteFolder(sandbox, dir, dest);
       else await snapshotFolder(dir, dest);
+      await deduplicatePreviewDir(dest, dirname(dirname(threadDir)));
     } catch (err) {
+      await rm(dest, {recursive: true, force: true}).catch(() => {});
+
       return fail((err as Error).message);
     }
 
@@ -426,7 +437,9 @@ export function pageTools({
         );
     });
 
-    if (problems && holdBack(input.group?.trim() || input.title, false))
+    if (problems && holdBack(input.group?.trim() || input.title, false)) {
+      await rm(dest, {recursive: true, force: true}).catch(() => {});
+
       return fail(
         [
           HELD,
@@ -434,6 +447,7 @@ export function pageTools({
           `Fix them, rebuild, and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
         ].join('\n\n'),
       );
+    }
 
     lines.unshift(
       pages.length > 1

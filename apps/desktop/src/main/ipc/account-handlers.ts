@@ -8,6 +8,10 @@ type AccountHandlers = Pick<
   | 'accountSignIn'
   | 'accountSignOut'
   | 'accountSetServerUrl'
+  | 'accountSetAutoSync'
+  | 'accountSyncUpload'
+  | 'accountSyncDownload'
+  | 'accountCancelSync'
   | 'syncGhToken'
 >;
 
@@ -31,6 +35,10 @@ export function accountHandlers(
       return account.setServerUrl(serverUrl);
     },
 
+    accountSetAutoSync(enabled) {
+      return account.setAutoSync(enabled);
+    },
+
     accountSignIn(serverUrl) {
       return account.signIn(serverUrl, {
         beforeExportLocal: hooks.beforeExportLocal,
@@ -43,6 +51,18 @@ export function accountHandlers(
       return account.signOut({
         onSignedOut: hooks.onSignedOut,
       });
+    },
+
+    accountSyncUpload() {
+      return account.startSyncUpload();
+    },
+
+    accountSyncDownload() {
+      return account.startSyncDownload();
+    },
+
+    accountCancelSync() {
+      return account.cancelSync();
     },
 
     syncGhToken() {

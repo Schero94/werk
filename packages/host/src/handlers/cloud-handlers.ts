@@ -135,7 +135,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
       if (!ctx.cloud.enabled) throw new CloudOffError();
       const problem = ctx.cloud.setupProblem();
       if (problem) throw new CloudSetupError(problem);
-      if (!folderOf(p) && !p.sources.some(s => s.kind === 'repo'))
+      if (
+        !folderOf(p) &&
+        !p.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
+      )
         throw new Error('Cloud needs a git repository with a remote.');
       store.updateCloud(projectId, {state: 'setting-up', secretFiles});
       const modelId = ctx.settings.modelFor(null)?.id;
@@ -150,7 +153,9 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
 
       store.updateCloud(projectId, {setupThreadId: thread.id});
       ctx.activate(projectId, thread.id);
-      ctx.startTurn(thread.id, {text: SETUP_PROMPT, attachments: []});
+      void ctx
+        .startTurn(thread.id, {text: SETUP_PROMPT, attachments: []})
+        .catch(err => console.error('Cloud setup turn failed:', err));
     },
 
     setCloudSecretFiles(projectId, secretFiles) {

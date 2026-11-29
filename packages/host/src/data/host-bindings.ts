@@ -17,12 +17,130 @@ export const BINDINGS = 'hostBindings';
 /** A project as far as its paths go; account records have the same shape with the paths left out. */
 interface PathedProject {
   id: string;
-  sources: {id: string; kind: string; path?: string}[];
+  sources: {id: string; kind: string; path?: string; repo?: unknown}[];
   worktrees?: {
     id: string;
     placement?: string;
     repos: {repoRoot?: string; path?: string}[];
   }[];
+  cloud?: unknown;
+}
+
+/**
+ * Copies non-empty local folder and worktree paths from `existing` onto `incoming` when `incoming` came from another
+ * host (such as the cloud server, where local paths are empty). Prevents sign-out copy-down from wiping a Mac's
+ * host bindings.
+ */
+export function preserveProjectPaths<T extends PathedProject>(
+  incoming: T,
+  existing?: T,
+): T {
+  if (!existing) return incoming;
+  const existingSources = new Map(existing.sources.map(s => [s.id, s]));
+  const existingWorktrees = new Map(
+    (existing.worktrees ?? []).map(w => [w.id, w]),
+  );
+
+  let changed = false;
+
+  const sources = incoming.sources.map(s => {
+    if (s.kind !== 'folder' || s.path) return s;
+    const prev = existingSources.get(s.id);
+    if (!prev?.path) return s;
+    changed = true;
+
+    return {...s, path: prev.path};
+  });
+
+  const worktrees = incoming.worktrees?.map(w => {
+    if (w.placement === 'cloud') return w;
+    const prev = existingWorktrees.get(w.id);
+    if (!prev) return w;
+    let wtChanged = false;
+
+    const repos = w.repos.map((r, i) => {
+      const pr = prev.repos[i];
+      if (!pr) return r;
+      const repoRoot = r.repoRoot || pr.repoRoot;
+      const path = r.path || pr.path;
+      if (repoRoot === r.repoRoot && path === r.path) return r;
+      wtChanged = true;
+
+      return {
+        ...r,
+        ...(repoRoot !== undefined && {repoRoot}),
+        ...(path !== undefined && {path}),
+      };
+    });
+
+    if (!wtChanged) return w;
+    changed = true;
+
+    return {...w, repos};
+  });
+
+  if (!changed) return incoming;
+
+  return {...incoming, sources, ...(worktrees && {worktrees})};
+}
+
+/**
+ * Merges additive project metadata (repo identity on sources, new sources/worktrees, or cloud config) from `incoming`
+ * into `existing` when projects lack `updatedAt`. Returns null when nothing needs updating.
+ */
+export function mergeProjectRecord<T extends PathedProject>(
+  incoming: T,
+  existing: T,
+): T | null {
+  const incomingSources = new Map(incoming.sources.map(s => [s.id, s]));
+  const existingSourceIds = new Set(existing.sources.map(s => s.id));
+  let changed = false;
+
+  const sources = existing.sources.map(s => {
+    const inc = incomingSources.get(s.id);
+    if (!inc) return s;
+
+    if (!s.repo && inc.repo) {
+      changed = true;
+
+      return {...s, repo: inc.repo};
+    }
+
+    return s;
+  });
+
+  for (const s of incoming.sources) {
+    if (!existingSourceIds.has(s.id)) {
+      sources.push(s);
+      changed = true;
+    }
+  }
+
+  const existingWorktrees = existing.worktrees ?? [];
+  const existingWtIds = new Set(existingWorktrees.map(w => w.id));
+  const worktrees = [...existingWorktrees];
+
+  for (const w of incoming.worktrees ?? []) {
+    if (!existingWtIds.has(w.id)) {
+      worktrees.push(w);
+      changed = true;
+    }
+  }
+
+  const cloud = existing.cloud ?? incoming.cloud;
+  if (!existing.cloud && incoming.cloud) changed = true;
+
+  if (!changed) return null;
+
+  return preserveProjectPaths(
+    {
+      ...existing,
+      sources,
+      ...(worktrees.length > 0 && {worktrees}),
+      ...(cloud !== undefined && {cloud}),
+    },
+    existing,
+  );
 }
 
 /** The project without this host's paths, and the binding that holds them. */

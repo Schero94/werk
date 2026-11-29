@@ -291,7 +291,7 @@ export class AgentReviews {
     ].join('\n\n');
 
     try {
-      this.ctx.startTurn(thread.id, {text, attachments: []});
+      await this.ctx.startTurn(thread.id, {text, attachments: []});
     } catch (err) {
       this.removeReviewers(parentId);
       await this.update(parentId, prev => ({

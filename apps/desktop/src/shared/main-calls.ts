@@ -40,6 +40,10 @@ export const MAIN_CALLS = [
   'accountSignIn',
   'accountSignOut',
   'accountSetServerUrl',
+  'accountSetAutoSync',
+  'accountSyncUpload',
+  'accountSyncDownload',
+  'accountCancelSync',
   'syncGhToken',
 ] as const;
 

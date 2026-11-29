@@ -127,10 +127,15 @@ export async function createHost({
   const handlers = hostHandlers(context);
 
   // Fresh model data arrives in the background; the bundled catalog covers the first launch and offline use.
-  if (fetchCatalog) void context.refreshCatalog();
+  if (fetchCatalog)
+    void context
+      .refreshCatalog()
+      .catch(err => console.error('Catalog refresh failed:', err));
 
   // Projects made before repo identity was recorded, or whose folders' remotes changed since.
-  void refreshRepoIdentities(store);
+  void refreshRepoIdentities(store).catch(err =>
+    console.error('Repo identity refresh failed:', err),
+  );
 
   // Automatically remove threads archived more than 7 days ago along with their blobs and orphaned worktrees.
   const archivePurger = new ArchivePurger(context, {

@@ -364,6 +364,7 @@ function safeDispose(step: () => void): void {
 }
 
 async function shutdown(): Promise<void> {
+  await account.stopBackgroundSync().catch(() => {});
   safeDispose(() => terminals?.shutdown());
   safeDispose(() => remoteAccount?.stop());
   remoteAccount = undefined;
@@ -453,6 +454,8 @@ app.whenReady().then(async () => {
       connectRemoteAccount(signedIn);
       // Best-effort sync of local `gh auth token` at launch when signed in.
       void account.syncGhToken().catch(() => {});
+      // Resume any pending background upload from an earlier fast sign-in.
+      account.resumeBackgroundSyncIfNeeded();
     } else {
       // Started before the window, so it reads its files while Chromium loads the page.
       void bootServer();

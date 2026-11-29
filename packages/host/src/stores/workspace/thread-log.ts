@@ -33,6 +33,10 @@ export interface ThreadLog {
   readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */
   write(id: string, data: ThreadData): Promise<void>;
+  /** Saves multiple threads in a single bulk transaction when supported by the backend. */
+  writeBatch?(
+    entries: readonly {id: string; data: ThreadData}[],
+  ): Promise<void>;
   /** A running turn's steps so far, in order. */
   journal(id: string): Promise<JournalEntry[]>;
   /** Saves a running turn's step; it's kept before this resolves. */

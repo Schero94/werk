@@ -4,8 +4,9 @@ import {dirname, join, posix} from 'node:path';
 import type {SecretCipher} from '../env';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
-import {DEFAULT_BLOB_PREFIXES} from './blob-sync';
+import {DEFAULT_BLOB_PREFIXES, isLegacyThreadBlobKey} from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
+import {mergeProjectRecord, preserveProjectPaths} from './host-bindings';
 import type {Storage} from './storage';
 
 /** A full portable snapshot of a Storage instance, transferred between desktop and cloud account on sign-in / sign-out. */
@@ -72,6 +73,7 @@ export async function exportDataDirBlobs(
       if (entry.isDirectory()) {
         await walk(full, rel);
       } else if (entry.isFile()) {
+        if (isLegacyThreadBlobKey(rel)) continue;
         const bytes = await readFile(full);
         if (bytes.byteLength > MAX_SNAPSHOT_BLOB_BYTES) continue;
 
@@ -308,14 +310,22 @@ export async function importStorageSnapshot(
 
     if (mode === 'replace') {
       const existing = (await target.workspace.load(kind)) as {id: string}[];
+      const existingById = new Map(existing.map(r => [r.id, r]));
       const incomingIds = new Set(incoming.map(r => r.id));
       const toDelete = existing
         .map(r => r.id)
         .filter(id => !incomingIds.has(id));
 
+      const toPut =
+        kind === 'projects'
+          ? incoming.map(r =>
+              preserveProjectPaths(r as never, existingById.get(r.id) as never),
+            )
+          : incoming;
+
       await target.workspace.write({
         [kind]: {
-          put: incoming,
+          put: toPut,
           delete: toDelete,
           order: incoming.map(r => r.id),
         },
@@ -338,6 +348,9 @@ export async function importStorageSnapshot(
         if (!prev) {
           toPut.push(rec);
           addedIds.push(rec.id);
+        } else if (kind === 'projects') {
+          const merged = mergeProjectRecord(rec as never, prev as never);
+          if (merged) toPut.push(merged);
         } else if (isNewerRecord(rec, prev)) {
           toPut.push(rec);
         }

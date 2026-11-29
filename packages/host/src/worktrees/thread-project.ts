@@ -400,7 +400,9 @@ export function threadProjectHost(
             sources,
           });
 
-          void refreshRepoIdentities(store, project.id);
+          void refreshRepoIdentities(store, project.id).catch(err =>
+            console.error('Repo identity refresh failed:', err),
+          );
         }
 
         const shouldMove =

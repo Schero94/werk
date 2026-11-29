@@ -71,7 +71,7 @@ export function threadWorktreeHost(
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
-    const placement = t.placement;
+    const placement = ctx.effectivePlacement(t.placement);
     const p = project(t.projectId);
     const w = t.worktreeId ? worktree(p, t.worktreeId) : undefined;
     const mainLabel =

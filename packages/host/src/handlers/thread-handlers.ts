@@ -296,7 +296,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else ctx.startTurn(threadId, message);
+      else await ctx.startTurn(threadId, message);
 
       if (created && text.trim()) void retitle(threadId, text);
 
@@ -432,7 +432,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
       claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
-      else ctx.startTurn(threadId, message);
+      else await ctx.startTurn(threadId, message);
 
       return true;
     },
@@ -704,16 +704,30 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
    * no thread works in yet has done nothing of its own.
    */
   function threadGit(at: Checkout): ThreadGit {
-    if (typeof at !== 'string')
+    if (typeof at !== 'string') {
+      if (ctx.env.cloudOnly || at.placement === 'cloud')
+        return new CloudThreadGit(
+          ctx.cloud.sandbox(at.projectId, null),
+          {
+            locks: ctx.gitLocks,
+            projectId: at.projectId,
+          },
+          () => ctx.cloud.gitToken,
+        );
+
       return new LocalThreadGit({
         folders: store.checkoutMounts(at),
         events: () => [],
         others: () => otherThreads(at),
         locks: ctx.gitLocks,
       });
+    }
+
     const threadId = at;
     const meta = store.thread(threadId);
-    if (meta?.placement === 'cloud')
+    if (!meta || !store.project(meta.projectId))
+      throw new Error('Thread not found.');
+    if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
         ctx.cloud.sandbox(meta.projectId, threadId),
         {
@@ -722,8 +736,6 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         },
         () => ctx.cloud.gitToken,
       );
-    if (!meta || !store.project(meta.projectId))
-      throw new Error('Thread not found.');
 
     return new LocalThreadGit({
       folders: store.mounts(meta.projectId, threadId),

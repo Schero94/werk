@@ -50,7 +50,7 @@ export function commitMessageHandlers(ctx: AppContext): CommitMessageHandlers {
     async suggestCommitMessage(threadId) {
       const meta = ctx.store.thread(threadId);
       if (!meta) throw new Error('Thread not found.');
-      if (meta.placement === 'cloud')
+      if (ctx.isCloudThread(threadId))
         throw new Error(
           "Writing a commit message isn't available in the cloud yet.",
         );

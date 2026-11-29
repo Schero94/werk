@@ -2,13 +2,20 @@ import type {
   CloudMachineSize,
   ThreadPlacementDefault,
 } from '@n8n-loop/protocol';
-import type {
-  AccountSyncProgress,
-  AppSettings,
-} from '@n8n-loop/protocol/host-api/types';
-import {LogOutIcon, RefreshCwIcon} from 'lucide-react';
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import {
+  DownloadIcon,
+  Loader2Icon,
+  LogOutIcon,
+  RefreshCwIcon,
+  UploadIcon,
+} from 'lucide-react';
 import {useState} from 'react';
 
+import {
+  AccountErrorBanner,
+  SyncProgressBar,
+} from '@/components/account-sync-status';
 import {GoogleMark} from '@/components/google-mark';
 import {
   SettingsCard,
@@ -19,7 +26,13 @@ import {
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {setAccountStatus, useAccountStatus} from '@/lib/account';
+import {Switch} from '@/components/ui/switch';
+import {
+  accountInitial,
+  formatAccountError,
+  setAccountStatus,
+  useAccountStatus,
+} from '@/lib/account';
 import {local} from '@/lib/host';
 
 import type {Save} from './agent-tab';
@@ -183,20 +196,17 @@ export function CloudTab({
 }
 
 /**
- * Desktop account card: when signed out, a single Google sign-in row (with a collapsible custom server URL for
- * self-hosted / dev servers); when signed in, account details, sign-out, and `gh` CLI token sync.
+ * Desktop account card: when signed out, a single Google sign-in row; when signed in, account details, sign-out,
+ * and `gh` CLI token sync.
  */
 function DesktopAccountSection() {
   const status = useAccountStatus();
-  const [serverDraft, setServerDraft] = useState<string | null>(null);
-  const [showServer, setShowServer] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ghMsg, setGhMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!status) return null;
 
-  const effectiveServer = serverDraft ?? status.serverUrl;
   const signedIn = status.signedIn;
   const working = busy || Boolean(status.busy);
   const shownError = error || status.error;
@@ -208,10 +218,10 @@ function DesktopAccountSection() {
     setError(null);
 
     try {
-      const next = await api.accountSignIn(effectiveServer.trim() || undefined);
+      const next = await api.accountSignIn();
       setAccountStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatAccountError(err));
     } finally {
       setBusy(false);
     }
@@ -227,7 +237,7 @@ function DesktopAccountSection() {
       const next = await api.accountSignOut();
       setAccountStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatAccountError(err));
     } finally {
       setBusy(false);
     }
@@ -250,192 +260,281 @@ function DesktopAccountSection() {
           'No GitHub CLI login found. Run `gh auth login` in your terminal.',
         );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatAccountError(err));
+    }
+  };
+
+  const toggleAutoSync = async (enabled: boolean) => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountSetAutoSync(enabled);
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
+    }
+  };
+
+  const syncUpload = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountSyncUpload();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
+    }
+  };
+
+  const syncDownload = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountSyncDownload();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
+    }
+  };
+
+  const cancelSync = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountCancelSync();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
     }
   };
 
   if (signedIn) {
+    const signingOut = status.busy === 'signing-out';
+    const backgroundSyncing = !signingOut && Boolean(status.syncProgress);
+    const displayName =
+      status.account?.name || status.account?.email || 'Signed in';
+
+    let subline = 'Signed in to n8n Loop Cloud';
+
+    if (signingOut) {
+      subline = status.syncProgress
+        ? 'Copying your threads, bots, and settings back to this computer…'
+        : 'Disconnecting your cloud account…';
+    } else if (status.account?.email && status.account.email !== displayName) {
+      subline = status.account.email;
+    }
+
     return (
       <SettingsSection
         title="Account"
-        hint="Your threads, bots, and keys sync with this account."
+        hint="Manage your cloud account and optional background sync with this computer."
       >
         <SettingsCard>
           <SettingsRow
-            title={status.account?.name || status.account?.email || 'Signed in'}
-            description={
-              status.busy === 'signing-out'
-                ? (status.syncProgress?.label ??
-                  'Copying your account data to this computer…')
-                : `${status.account?.email ? `${status.account.email} · ` : ''}${status.serverUrl}`
+            icon={
+              <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
+                {accountInitial(status.account)}
+              </span>
             }
+            title={signingOut ? 'Signing out' : displayName}
+            description={subline}
           >
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={working}
-              onClick={() => void signOut()}
-            >
-              <LogOutIcon size={13} />
-              {status.busy === 'signing-out' ? 'Signing out…' : 'Sign out'}
-            </Button>
+            {signingOut ? (
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
+                  <Loader2Icon size={13} className="animate-spin" />
+                  Signing out…
+                </span>
+                {status.syncProgress && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-3"
+                    onClick={() => void cancelSync()}
+                  >
+                    Skip sync
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 px-3"
+                disabled={working}
+                onClick={() => void signOut()}
+              >
+                <LogOutIcon size={13} />
+                Sign out
+              </Button>
+            )}
           </SettingsRow>
-          {status.syncProgress && (
-            <SyncProgressBar progress={status.syncProgress} />
+          {signingOut && status.syncProgress && (
+            <div className="border-t border-hairline-soft py-3.5">
+              <SyncProgressBar progress={status.syncProgress} />
+            </div>
           )}
-          <SettingsRow
-            title="GitHub CLI token"
-            description={
-              ghMsg ??
-              'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.'
-            }
-          >
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={working}
-              onClick={() => void syncGh()}
-            >
-              <RefreshCwIcon size={13} />
-              Sync now
-            </Button>
-          </SettingsRow>
+          {!signingOut && (
+            <>
+              <SettingsRow
+                title="Sync data"
+                description="Copy threads, bots, and settings between this computer and the cloud in the background."
+              >
+                {backgroundSyncing ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-3"
+                    onClick={() => void cancelSync()}
+                  >
+                    Cancel
+                  </Button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 px-3"
+                      disabled={working}
+                      onClick={() => void syncUpload()}
+                    >
+                      <UploadIcon size={13} />
+                      Upload
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 px-3"
+                      disabled={working}
+                      onClick={() => void syncDownload()}
+                    >
+                      <DownloadIcon size={13} />
+                      Download
+                    </Button>
+                  </div>
+                )}
+              </SettingsRow>
+              {backgroundSyncing && status.syncProgress && (
+                <div className="border-t border-hairline-soft py-3.5">
+                  <SyncProgressBar progress={status.syncProgress} />
+                </div>
+              )}
+              <SettingsRow
+                title="Sync on sign-in and sign-out"
+                description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
+              >
+                <Switch
+                  checked={Boolean(status.autoSync)}
+                  onCheckedChange={on => void toggleAutoSync(on)}
+                  aria-label="Sync on sign-in and sign-out"
+                />
+              </SettingsRow>
+              <SettingsRow
+                title="GitHub CLI token"
+                description={
+                  ghMsg ??
+                  'Keeps cloud sandboxes signed in to GitHub using your local gh auth token.'
+                }
+              >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-3"
+                  disabled={working}
+                  onClick={() => void syncGh()}
+                >
+                  <RefreshCwIcon size={13} />
+                  Sync now
+                </Button>
+              </SettingsRow>
+            </>
+          )}
           {shownError && (
-            <div className="py-2 text-xs text-error-ink">{shownError}</div>
+            <div className="border-t border-hairline-soft py-3.5">
+              <AccountErrorBanner error={shownError} />
+            </div>
           )}
         </SettingsCard>
       </SettingsSection>
     );
   }
 
-  let signInDescription =
-    'Creates or connects your n8n Loop account, uploads your local threads and settings, and unlocks cloud sandboxes. Signing out copies everything back to this computer.';
-
-  let signInLabel = 'Continue with Google';
+  let rowTitle = 'Sign in with Google';
+  let rowDescription =
+    'Connect your cloud account for cloud sandboxes and phone access. Local data sync is optional and runs in the background when triggered.';
 
   if (status.busy === 'signing-in') {
-    signInDescription = 'Finish signing in in your browser…';
-    signInLabel = 'Waiting for browser…';
+    rowTitle = 'Waiting for sign-in';
+    rowDescription =
+      'Finish signing in in your browser to connect your account.';
   } else if (status.busy === 'uploading') {
-    signInDescription =
-      status.syncProgress?.label ??
-      'Uploading your local threads and settings…';
-
-    signInLabel = 'Uploading…';
+    rowTitle = 'Syncing to cloud';
+    rowDescription = 'Uploading your local threads and settings.';
   }
 
   return (
     <SettingsSection
       title="Cloud account"
-      hint="Everything works locally without an account."
+      hint="Optional. Everything works locally without an account."
     >
       <SettingsCard>
-        <SettingsRow
-          title="Sign in with Google"
-          description={signInDescription}
-        >
-          <Button
-            size="sm"
-            disabled={working || !effectiveServer.trim()}
-            onClick={() => void signIn()}
-          >
-            <GoogleMark />
-            {signInLabel}
-          </Button>
+        <SettingsRow title={rowTitle} description={rowDescription}>
+          {working ? (
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
+                <Loader2Icon size={13} className="animate-spin" />
+                {status.busy === 'signing-in' ? 'Waiting…' : 'Syncing…'}
+              </span>
+              {status.busy === 'uploading' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-3"
+                  onClick={() => void cancelSync()}
+                >
+                  Skip sync
+                </Button>
+              )}
+            </div>
+          ) : (
+            <Button className="h-8 gap-2 px-3" onClick={() => void signIn()}>
+              <GoogleMark size={14} />
+              Continue with Google
+            </Button>
+          )}
         </SettingsRow>
         {status.syncProgress && (
-          <SyncProgressBar progress={status.syncProgress} />
-        )}
-        {showServer ? (
-          <SettingsRow
-            title="Server"
-            description="The n8n Loop cloud server to sign in to."
-          >
-            <Input
-              aria-label="Account server URL"
-              className="h-8 w-72"
-              value={effectiveServer}
-              disabled={working}
-              placeholder="https://loop-34-49-224-49.sslip.io"
-              onChange={e => setServerDraft(e.target.value)}
-              onBlur={() => {
-                const api = local();
-                const trimmed = effectiveServer.trim();
-
-                if (api && trimmed && trimmed !== status.serverUrl) {
-                  void api
-                    .accountSetServerUrl(trimmed)
-                    .then(next => {
-                      setAccountStatus(next);
-                      setServerDraft(null);
-                    })
-                    .catch(() => {});
-                }
-              }}
-            />
-          </SettingsRow>
-        ) : (
-          <div className="flex items-center justify-between py-2.5 type-caption text-muted-ink">
-            <span>
-              Server: <code className="text-ink">{status.serverUrl}</code>
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowServer(true)}
-              className="cursor-pointer text-muted-ink underline-offset-2 hover:text-ink hover:underline"
-            >
-              Change server
-            </button>
+          <div className="border-t border-hairline-soft py-3.5">
+            <SyncProgressBar progress={status.syncProgress} />
           </div>
         )}
+        {!working && (
+          <SettingsRow
+            title="Sync on sign-in and sign-out"
+            description="Automatically copy threads and settings when signing in or out. Leave off to sync only when you trigger it."
+          >
+            <Switch
+              checked={Boolean(status.autoSync)}
+              onCheckedChange={on => void toggleAutoSync(on)}
+              aria-label="Sync on sign-in and sign-out"
+            />
+          </SettingsRow>
+        )}
         {shownError && (
-          <div className="py-2 text-xs text-error-ink">{shownError}</div>
+          <div className="border-t border-hairline-soft py-3.5">
+            <AccountErrorBanner error={shownError} />
+          </div>
         )}
       </SettingsCard>
     </SettingsSection>
-  );
-}
-
-function formatSyncBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function SyncProgressBar({progress}: {progress: AccountSyncProgress}) {
-  const pct =
-    progress.total > 0
-      ? Math.min(100, Math.round((progress.done / progress.total) * 100))
-      : progress.stage === 'meta'
-        ? 95
-        : 8;
-
-  return (
-    <div className="space-y-1.5 py-2.5">
-      <div className="flex items-center justify-between gap-2 type-caption text-muted-ink">
-        <span className="truncate">{progress.label}</span>
-        <span className="shrink-0 tabular-nums">
-          {progress.bytesTotal > 0
-            ? `${formatSyncBytes(progress.bytesDone)} / ${formatSyncBytes(progress.bytesTotal)}`
-            : progress.total > 0
-              ? `${pct}%`
-              : ''}
-        </span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-        <div
-          className="h-full rounded-full bg-cta transition-[width] duration-200"
-          style={{width: `${pct}%`}}
-        />
-      </div>
-      {progress.alreadySynced ? (
-        <div className="type-caption text-muted-ink">
-          Skipped {progress.alreadySynced.toLocaleString()} already-synced{' '}
-          {progress.alreadySynced === 1 ? 'thread' : 'threads'}.
-        </div>
-      ) : null}
-    </div>
   );
 }
 

@@ -18,7 +18,18 @@ export const DEFAULT_BLOB_PREFIXES = [
   'themes',
   'skills',
   'bots',
+  'preview-assets',
 ] as const;
+
+/**
+ * Top-level `threads/<id>.json` and `threads/<id>.journal.jsonl` are legacy file-storage thread logs,
+ * already persisted in Postgres (`thread_logs`/`thread_messages`/`thread_events`) and must never be
+ * hashed, uploaded, or flushed as blobs. Files inside `threads/<id>/...` (attachments, previews, code guides)
+ * are preserved.
+ */
+export function isLegacyThreadBlobKey(key: string): boolean {
+  return /^threads\/[^/]+\.(?:json|journal\.jsonl)$/.test(key);
+}
 
 /**
  * Small config-like prefixes safe to hydrate eagerly on account open.
@@ -130,6 +141,7 @@ export async function flushDataDirToBlobs(
       if (entry.isDirectory()) {
         await walk(full, rel);
       } else if (entry.isFile()) {
+        if (isLegacyThreadBlobKey(rel)) continue;
         files.push({key: rel, full});
       }
     }

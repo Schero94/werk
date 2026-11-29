@@ -37,6 +37,7 @@ import {ThemeChoices} from './canvas/canvas-theme';
 import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
 import {
+  botFolder,
   botQuickReply,
   composeBots,
   moveOldAutomations,
@@ -508,10 +509,23 @@ export class AppContext {
       .map(t => t.id);
   }
 
+  /** Where a thread or place runs on this host: a cloud-only host runs every thread in the cloud. */
+  effectivePlacement(placement: Placement): Placement {
+    return this.env.cloudOnly ? 'cloud' : placement;
+  }
+
+  /** Whether a thread runs in the cloud on this host (always true on a cloud-only server). */
+  isCloudThread(threadId: string | null): boolean {
+    return (
+      Boolean(this.env.cloudOnly) || this.store.placement(threadId) === 'cloud'
+    );
+  }
+
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
-    if (meta?.placement === 'cloud')
+    if (!meta) return Promise.resolve([]);
+    if (this.isCloudThread(threadId))
       return this.cloud.repos(meta.projectId, threadId).catch(() => []);
 
     return localThreadRepos(this.store, threadId);
@@ -555,7 +569,15 @@ export class AppContext {
         // Scripts can't keep state; skills still load.
       }
 
-    const botRules = this.bots.ofProject(projectId)?.rules ?? [];
+    const bot = this.bots.ofProject(projectId);
+    const botRules = bot?.rules ?? [];
+    let botDir: string | undefined;
+
+    if (bot) {
+      botDir = botFolder(this.env.dataDir, bot.id);
+      mkdirSync(botDir, {recursive: true});
+    }
+
     const runtime = resolveRuntime(
       this.settings,
       this.store,
@@ -566,7 +588,7 @@ export class AppContext {
       this.cloud,
       writable,
       botRules,
-      Boolean(this.bots.ofProject(projectId)),
+      botDir,
     );
 
     return {
@@ -612,7 +634,9 @@ export class AppContext {
     return (
       project && {
         id: project.id,
-        dirs: sandboxMounts(project.sources, worktree).map(m => m.path),
+        dirs: sandboxMounts(project.sources, worktree)
+          .map(m => m.path)
+          .filter(Boolean),
       }
     );
   }

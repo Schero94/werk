@@ -64,8 +64,8 @@ variable "allowed_emails" {
 
 variable "db_tier" {
   type        = string
-  default     = "db-f1-micro"
-  description = "Cloud SQL machine tier (db-f1-micro for internal beta, db-custom-2-7680 for team)."
+  default     = "db-custom-1-3840"
+  description = "Cloud SQL machine tier (db-custom-1-3840 dedicated 1 vCPU / 3.75 GB RAM; db-custom-2-7680 for larger teams)."
 }
 
 variable "cpu" {

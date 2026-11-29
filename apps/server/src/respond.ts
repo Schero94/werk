@@ -82,6 +82,7 @@ export async function readRawBody(
 async function readBody(
   req: IncomingMessage,
   maxBytes = MAX_BODY,
+  maxInflatedBytes = maxBytes,
 ): Promise<string> {
   const raw = await readRawBody(req, maxBytes);
   const encoding = String(req.headers['content-encoding'] ?? '')
@@ -90,7 +91,7 @@ async function readBody(
 
   if (encoding === 'gzip') {
     try {
-      const inflated = gunzipSync(raw, {maxOutputLength: maxBytes});
+      const inflated = gunzipSync(raw, {maxOutputLength: maxInflatedBytes});
 
       return inflated.toString('utf8');
     } catch (err) {
@@ -110,8 +111,9 @@ async function readBody(
 export async function readJson(
   req: IncomingMessage,
   maxBytes = MAX_BODY,
+  maxInflatedBytes = maxBytes,
 ): Promise<unknown> {
-  const text = await readBody(req, maxBytes);
+  const text = await readBody(req, maxBytes, maxInflatedBytes);
 
   try {
     return JSON.parse(text || '{}');

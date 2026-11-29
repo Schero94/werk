@@ -507,27 +507,50 @@ export function cloudRepos(project: StoredProject): CloudRepo[] {
         },
       ];
 
-    return [{name: s.name, origin: () => folderOrigin(s.path)}];
+    return [
+      {
+        name: s.name,
+        origin: () => folderOrigin(s.path, s.name, s.repo),
+      },
+    ];
   });
 }
 
-async function folderOrigin(dir: string): Promise<CloudOrigin> {
-  const run = (args: string[]) =>
-    git(dir, args).then(
-      out => out.trim(),
-      () => '',
-    );
+async function folderOrigin(
+  dir: string,
+  name: string,
+  repo?: {remote: string | null; defaultBranch: string | null},
+): Promise<CloudOrigin> {
+  if (dir) {
+    const run = (args: string[]) =>
+      git(dir, args).then(
+        out => out.trim(),
+        () => '',
+      );
 
-  const url = await run(['remote', 'get-url', 'origin']);
-  if (!url)
-    throw new Error(
-      `${dir} has no "origin" remote, so a cloud sandbox can't clone it.`,
-    );
-  const branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']);
-  const onRemote =
-    branch &&
-    branch !== 'HEAD' &&
-    (await run(['ls-remote', '--heads', 'origin', branch]));
+    const url = await run(['remote', 'get-url', 'origin']);
 
-  return {url, ...(onRemote && {ref: branch})};
+    if (url) {
+      const branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']);
+      const onRemote =
+        branch &&
+        branch !== 'HEAD' &&
+        (await run(['ls-remote', '--heads', 'origin', branch]));
+
+      return {url, ...(onRemote && {ref: branch})};
+    }
+  }
+
+  // On a cloud host, synced folder sources have no local path — fall back to their recorded repo identity.
+  if (repo?.remote) {
+    const url = /^https?:\/\/|^git@/i.test(repo.remote)
+      ? repo.remote
+      : `https://${repo.remote}.git`;
+
+    return {url, ...(repo.defaultBranch && {ref: repo.defaultBranch})};
+  }
+
+  throw new Error(
+    `${dir || name} has no "origin" remote, so a cloud sandbox can't clone it.`,
+  );
 }

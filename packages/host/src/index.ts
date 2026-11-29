@@ -107,9 +107,14 @@ export {
   listBlobManifest,
   listDataDirBlobManifest,
   readSyncBlob,
+  SYNC_BLOB_BATCH_BYTES,
+  SYNC_MAX_BLOB_BATCH_BYTES,
   SYNC_MAX_BLOB_BYTES,
   SYNC_MAX_THREAD_BATCH_BYTES,
+  SYNC_SMALL_BLOB_BYTES,
   SYNC_THREAD_BATCH_BYTES,
+  type SyncBlobBatch,
+  type SyncBlobBatchResult,
   type SyncManifest,
   type SyncMeta,
   type SyncMetaResult,
@@ -156,6 +161,7 @@ export {
   flushDataDirToBlobs,
   hydrateDataDirFromBlobs,
   hydrateThreadBlobs,
+  isLegacyThreadBlobKey,
 } from './data/blob-sync.ts';
 export {
   ARCHIVE_RETENTION_DAYS,

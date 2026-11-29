@@ -144,9 +144,11 @@ const realOrSelf = (p: string) => {
 
 /** Where a project folder is inside a worktree, or null when the folder isn't in a repository the worktree covers. */
 function worktreePath(folder: string, worktree: StoredWorktree): string | null {
+  if (!folder) return null;
   const real = realOrSelf(folder);
 
   for (const repo of worktree.repos) {
+    if (!repo.repoRoot || !repo.path) continue;
     const rel = relative(repo.repoRoot, real);
     if (!rel.startsWith('..') && !isAbsolute(rel)) return join(repo.path, rel);
   }
@@ -162,6 +164,8 @@ export function sandboxMounts(
   return sources.flatMap(a => {
     switch (a.kind) {
       case 'folder':
+        if (!a.path) return [];
+
         return [
           {
             name: a.name,

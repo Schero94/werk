@@ -1,8 +1,10 @@
 import {
   isSafeSyncBlobKey,
+  SYNC_MAX_BLOB_BATCH_BYTES,
   SYNC_MAX_BLOB_BYTES,
   SYNC_MAX_THREAD_BATCH_BYTES,
   type StorageSnapshot,
+  type SyncBlobBatch,
   type SyncMeta,
   type SyncThreadBatch,
 } from '@n8n-loop/host';
@@ -60,6 +62,7 @@ export function accountGate(
   signIn: SignIn,
 ): Gate {
   const withSyncWriteSlot = createSemaphore(3);
+  const withBlobWriteSlot = createSemaphore(6);
 
   const session = async (token: string | undefined) => {
     const found = await directory.authenticate(token);
@@ -232,7 +235,11 @@ export function accountGate(
 
       if (method === 'POST' && path === '/api/sync/meta') {
         const found = await session(bearer(req));
-        const body = (await readJson(req, 20 * 1024 * 1024)) as SyncMeta & {
+        const body = (await readJson(
+          req,
+          25 * 1024 * 1024,
+          128 * 1024 * 1024,
+        )) as SyncMeta & {
           mode?: 'merge' | 'replace';
         };
 
@@ -277,7 +284,8 @@ export function accountGate(
         const found = await session(bearer(req));
         const body = (await readJson(
           req,
-          SYNC_MAX_THREAD_BATCH_BYTES,
+          Math.max(SYNC_MAX_THREAD_BATCH_BYTES, 30 * 1024 * 1024),
+          256 * 1024 * 1024,
         )) as SyncThreadBatch;
 
         if (
@@ -332,7 +340,7 @@ export function accountGate(
 
         if (method === 'PUT') {
           const raw = await readRawBody(req, SYNC_MAX_BLOB_BYTES);
-          await withSyncWriteSlot(() =>
+          await withBlobWriteSlot(() =>
             hosts.writeSyncBlob(found.accountId, key, raw),
           );
 
@@ -340,6 +348,56 @@ export function accountGate(
 
           return true;
         }
+      }
+
+      if (method === 'POST' && path === '/api/sync/blobs-batch') {
+        const found = await session(bearer(req));
+        const body = (await readJson(
+          req,
+          25 * 1024 * 1024,
+          64 * 1024 * 1024,
+        )) as SyncBlobBatch;
+
+        if (
+          !body ||
+          body.version !== 1 ||
+          typeof body.blobs !== 'object' ||
+          body.blobs === null ||
+          Array.isArray(body.blobs)
+        ) {
+          throw new HttpError(400, 'Invalid blob batch.');
+        }
+
+        const entries: {key: string; bytes: Uint8Array}[] = [];
+        let totalBytes = 0;
+
+        for (const [key, b64] of Object.entries(body.blobs)) {
+          if (!isSafeSyncBlobKey(key) || typeof b64 !== 'string') {
+            throw new HttpError(400, `Invalid blob entry "${key}".`);
+          }
+
+          const bytes = Buffer.from(b64, 'base64');
+
+          if (bytes.byteLength > SYNC_MAX_BLOB_BYTES) {
+            throw new HttpError(413, `Blob "${key}" exceeds limit.`);
+          }
+
+          totalBytes += bytes.byteLength;
+
+          if (totalBytes > SYNC_MAX_BLOB_BATCH_BYTES) {
+            throw new HttpError(413, 'Blob batch exceeds limit.');
+          }
+
+          entries.push({key, bytes});
+        }
+
+        const result = await withBlobWriteSlot(() =>
+          hosts.writeSyncBlobBatch(found.accountId, entries),
+        );
+
+        send(res, 200, result, req);
+
+        return true;
       }
 
       const end = /^\/api\/sessions\/([0-9a-f]+)$/.exec(path);

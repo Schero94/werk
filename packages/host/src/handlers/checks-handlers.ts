@@ -97,6 +97,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
   }
 
   function placementOf(place: Place): Placement {
+    if (ctx.env.cloudOnly) return 'cloud';
     if (!place.worktreeId) return place.placement ?? 'local';
     const w = project(place.projectId).worktrees?.find(
       x => x.id === place.worktreeId,

@@ -943,16 +943,24 @@ export const invokes = {
   ),
   /** Desktop cloud account status: signed in/out, configured server URL, and account details. */
   accountStatus: returns<AccountStatus>()(none),
-  /** Starts desktop sign-in via the system browser + loopback PKCE, uploads local data on first sign-in, and reloads. */
+  /** Starts desktop sign-in via the system browser + loopback PKCE and switches to the cloud host. */
   accountSignIn: returns<AccountStatus>()(
     z.tuple([z.string().url().max(2048).optional()]),
   ),
-  /** Signs out of the cloud account, copies account data down to local Postgres, and reloads. */
+  /** Signs out of the cloud account and switches back to the local host. */
   accountSignOut: returns<AccountStatus>()(none),
   /** Saves the cloud account server URL used when signing in. */
   accountSetServerUrl: returns<AccountStatus>()(
     z.tuple([z.string().url().max(2048)]),
   ),
+  /** Enables or disables automatic sync on sign-in and sign-out. */
+  accountSetAutoSync: returns<AccountStatus>()(z.tuple([z.boolean()])),
+  /** Starts a background upload of local data into the signed-in cloud account. */
+  accountSyncUpload: returns<AccountStatus>()(none),
+  /** Starts a background download of cloud account data into local storage. */
+  accountSyncDownload: returns<AccountStatus>()(none),
+  /** Skips an active sign-in/sign-out sync or cancels an in-flight background sync. */
+  accountCancelSync: returns<AccountStatus>()(none),
   /** Reads `gh auth token` on this computer and saves it into settings if it changed. */
   syncGhToken: returns<GhTokenSyncResult>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;

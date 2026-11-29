@@ -884,9 +884,11 @@ export interface AccountStatus {
     email: string;
     name: string;
   };
+  /** Whether to automatically sync local and cloud data on sign-in and sign-out (default: false). */
+  autoSync?: boolean;
   /** Sign-in or sync activity currently in progress, if any. */
   busy?: 'signing-in' | 'uploading' | 'signing-out';
-  /** Granular progress while `busy` is `'uploading'` or `'signing-out'`. */
+  /** Granular progress during sign-in upload, sign-out download, or manual background sync. */
   syncProgress?: AccountSyncProgress;
   /** Last error from sign-in or sync, if any. */
   error?: string;

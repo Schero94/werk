@@ -55,7 +55,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         // A reviewer may read skills but not write learned ones.
         ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
-        store.placement(threadId) === 'cloud' ? sessionSandbox : undefined,
+        ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
       ),
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
@@ -178,7 +178,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               threadDir: store.attachmentsDir(threadId),
             }),
           ]
-        : store.thread(threadId)?.placement === 'cloud'
+        : ctx.isCloudThread(threadId)
           ? [
               browserTools({
                 browser: sandboxBrowser(sandbox, threadId),

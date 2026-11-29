@@ -70,13 +70,17 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
   return {
     getWorkspace() {
-      ctx.syncFromDisk();
+      void ctx
+        .syncFromDisk()
+        .catch(err => console.error('Sync from disk failed:', err));
 
       return ctx.workspace();
     },
 
     getWorkspaceChanges(cursor) {
-      ctx.syncFromDisk();
+      void ctx
+        .syncFromDisk()
+        .catch(err => console.error('Sync from disk failed:', err));
 
       return ctx.workspaceFeed.since(cursor);
     },
@@ -101,7 +105,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       const project = store.createProject(checked);
       ctx.activate(project.id, null);
-      void refreshRepoIdentities(store, project.id);
+      void refreshRepoIdentities(store, project.id).catch(err =>
+        console.error('Repo identity refresh failed:', err),
+      );
     },
 
     // Opens the project on the Personal folder, making both when they don't exist yet.
@@ -136,7 +142,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
 
       if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
         ctx.threads.invalidateAll(id);
-        void refreshRepoIdentities(store, id);
+        void refreshRepoIdentities(store, id).catch(err =>
+          console.error('Repo identity refresh failed:', err),
+        );
       } else if (
         Boolean(store.projects.find(p => p.id === id)?.memoryOff) !== memoryWas
       ) {

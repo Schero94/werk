@@ -11,8 +11,20 @@ import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog, Storage} from '../storage';
 import type {Sql, SqlValue} from './sql';
 
-/** Rows per insert statement; well under Postgres' 65,535 parameters. */
+/** Rows per multi-row VALUES insert statement; well under Postgres' 65,535 parameters. */
 const CHUNK = 500;
+/** Rows per bulk UNNEST insert statement (fixed 5–6 parameters regardless of row count). */
+const UNNEST_CHUNK = 5_000;
+
+/** Formats a JS string array as a Postgres `text[]` literal. */
+function pgTextArray(values: readonly string[]): string {
+  return `{${values.map(v => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`).join(',')}}`;
+}
+
+/** Formats a JS nullable integer array as a Postgres `int[]` literal. */
+function pgIntArray(values: readonly (number | null)[]): string {
+  return `{${values.map(v => (v === null ? 'NULL' : String(v))).join(',')}}`;
+}
 
 /** Inserts `rows` (each `columns.length` values) in as few statements as it can. */
 async function insertRows(
@@ -616,6 +628,150 @@ export class PgThreadLog implements ThreadLog {
     });
   }
 
+  /**
+   * Saves multiple threads in a single Postgres transaction using bulk UNNEST inserts,
+   * reducing dozens of round-trips per batch to a handful of statements.
+   */
+  async writeBatch(
+    entries: readonly {id: string; data: ThreadData}[],
+  ): Promise<void> {
+    if (entries.length === 0) return;
+
+    const prepared = entries.map(({id, data}) => {
+      const messages = rowsOf(packHistory(data.history));
+      const compacted = compactEvents(data.events);
+      const events = rowsOf(compacted);
+      const size = [...messages, ...events].reduce(
+        (n, r) => n + r.json.length,
+        0,
+      );
+
+      return {id, messages, events, compacted, size};
+    });
+
+    for (const entry of prepared) this.dropText(entry.id);
+
+    const versions = new Map<string, number>();
+
+    try {
+      await this.sql.transaction(async tx => {
+        const ids = prepared.map(e => e.id);
+        const idsArray = pgTextArray(ids);
+
+        await tx.query(
+          'delete from thread_messages where account_id = $1 and thread_id = any($2::text[])',
+          [this.accountId, idsArray],
+        );
+
+        await tx.query(
+          'delete from thread_events where account_id = $1 and thread_id = any($2::text[])',
+          [this.accountId, idsArray],
+        );
+
+        const msgTids: string[] = [];
+        const msgIdxs: number[] = [];
+        const msgHashes: string[] = [];
+        const msgBodies: string[] = [];
+
+        const evtTids: string[] = [];
+        const evtIdxs: number[] = [];
+        const evtHashes: string[] = [];
+        const evtBodies: string[] = [];
+        const evtSeqs: (number | null)[] = [];
+
+        for (const entry of prepared) {
+          for (let i = 0; i < entry.messages.length; i++) {
+            const r = entry.messages[i]!;
+            msgTids.push(entry.id);
+            msgIdxs.push(i);
+            msgHashes.push(r.hash);
+            msgBodies.push(r.json);
+          }
+
+          for (let i = 0; i < entry.events.length; i++) {
+            const r = entry.events[i]!;
+            evtTids.push(entry.id);
+            evtIdxs.push(i);
+            evtHashes.push(r.hash);
+            evtBodies.push(r.json);
+            evtSeqs.push(
+              (entry.compacted[i] as {seq?: number} | undefined)?.seq ?? null,
+            );
+          }
+        }
+
+        for (let i = 0; i < msgTids.length; i += UNNEST_CHUNK) {
+          const end = i + UNNEST_CHUNK;
+          await tx.query(
+            `insert into thread_messages (account_id, thread_id, idx, hash, body)
+             select $1, u.tid, u.idx, u.hash, u.body::json
+             from unnest($2::text[], $3::int[], $4::text[], $5::text[]) as u(tid, idx, hash, body)`,
+            [
+              this.accountId,
+              pgTextArray(msgTids.slice(i, end)),
+              pgIntArray(msgIdxs.slice(i, end)),
+              pgTextArray(msgHashes.slice(i, end)),
+              pgTextArray(msgBodies.slice(i, end)),
+            ],
+          );
+        }
+
+        for (let i = 0; i < evtTids.length; i += UNNEST_CHUNK) {
+          const end = i + UNNEST_CHUNK;
+          await tx.query(
+            `insert into thread_events (account_id, thread_id, idx, hash, body, seq)
+             select $1, u.tid, u.idx, u.hash, u.body::json, u.seq
+             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::int[]) as u(tid, idx, hash, body, seq)`,
+            [
+              this.accountId,
+              pgTextArray(evtTids.slice(i, end)),
+              pgIntArray(evtIdxs.slice(i, end)),
+              pgTextArray(evtHashes.slice(i, end)),
+              pgTextArray(evtBodies.slice(i, end)),
+              pgIntArray(evtSeqs.slice(i, end)),
+            ],
+          );
+        }
+
+        const res = await tx.query<{thread_id: string; version: string}>(
+          `insert into thread_logs (account_id, thread_id, version, size)
+           select $1, u.tid, nextval('versions'), u.sz
+           from unnest($2::text[], $3::int[]) as u(tid, sz)
+           on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size
+           returning thread_id, version::text as version`,
+          [this.accountId, idsArray, pgIntArray(prepared.map(e => e.size))],
+        );
+
+        for (const row of res) {
+          versions.set(row.thread_id, Number(row.version));
+        }
+      });
+    } catch (err) {
+      for (const entry of prepared) this.kept.delete(entry.id);
+      throw err;
+    }
+
+    for (const entry of prepared) {
+      const version = versions.get(entry.id) ?? 0;
+      this.kept.set(entry.id, {
+        messages: entry.messages.map(m => m.hash),
+        events: entry.events.map(e => e.hash),
+      });
+
+      await this.setMeta(entry.id, {
+        ...(await this.meta(entry.id)),
+        version,
+        size: entry.size,
+      });
+
+      this.keepText(entry.id, {
+        version,
+        messages: joinRows(entry.messages),
+        events: joinRows(entry.events),
+      });
+    }
+  }
+
   /** Replaces what changed of a thread's rows; gives its new version. */
   private async writeRows(
     tx: Sql,
@@ -895,26 +1051,69 @@ export class PgThreadLog implements ThreadLog {
         [this.accountId, id, from],
       );
 
-    const columns =
-      table === 'thread_events'
-        ? ['account_id', 'thread_id', 'idx', 'hash', 'body', 'seq']
-        : ['account_id', 'thread_id', 'idx', 'hash', 'body'];
+    const toInsert = rows.slice(from);
+    if (toInsert.length === 0) return;
 
-    await insertRows(
-      tx,
-      table,
-      columns,
-      rows
-        .slice(from)
-        .map((r, i) => [
-          this.accountId,
-          id,
-          from + i,
-          r.hash,
-          r.json,
-          ...extra(from + i),
-        ]),
-    );
+    if (table === 'thread_events') {
+      for (let i = 0; i < toInsert.length; i += UNNEST_CHUNK) {
+        const chunk = toInsert.slice(i, i + UNNEST_CHUNK);
+        const idxs: number[] = [];
+        const hashes: string[] = [];
+        const bodies: string[] = [];
+        const seqs: (number | null)[] = [];
+
+        for (let j = 0; j < chunk.length; j++) {
+          const r = chunk[j]!;
+          const idx = from + i + j;
+          idxs.push(idx);
+          hashes.push(r.hash);
+          bodies.push(r.json);
+          const seqVal = extra(idx)[0];
+          seqs.push(typeof seqVal === 'number' ? seqVal : null);
+        }
+
+        await tx.query(
+          `insert into thread_events (account_id, thread_id, idx, hash, body, seq)
+           select $1, $2, u.idx, u.hash, u.body::json, u.seq
+           from unnest($3::int[], $4::text[], $5::text[], $6::int[]) as u(idx, hash, body, seq)`,
+          [
+            this.accountId,
+            id,
+            pgIntArray(idxs),
+            pgTextArray(hashes),
+            pgTextArray(bodies),
+            pgIntArray(seqs),
+          ],
+        );
+      }
+    } else {
+      for (let i = 0; i < toInsert.length; i += UNNEST_CHUNK) {
+        const chunk = toInsert.slice(i, i + UNNEST_CHUNK);
+        const idxs: number[] = [];
+        const hashes: string[] = [];
+        const bodies: string[] = [];
+
+        for (let j = 0; j < chunk.length; j++) {
+          const r = chunk[j]!;
+          idxs.push(from + i + j);
+          hashes.push(r.hash);
+          bodies.push(r.json);
+        }
+
+        await tx.query(
+          `insert into thread_messages (account_id, thread_id, idx, hash, body)
+           select $1, $2, u.idx, u.hash, u.body::json
+           from unnest($3::int[], $4::text[], $5::text[]) as u(idx, hash, body)`,
+          [
+            this.accountId,
+            id,
+            pgIntArray(idxs),
+            pgTextArray(hashes),
+            pgTextArray(bodies),
+          ],
+        );
+      }
+    }
   }
 }
 

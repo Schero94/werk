@@ -1,20 +1,24 @@
 import {
-  CheckIcon,
-  CloudIcon,
+  Loader2Icon,
   LogOutIcon,
-  RefreshCwIcon,
-  SmartphoneIcon,
+  SlidersHorizontalIcon,
   UserIcon,
 } from 'lucide-react';
 import {useState} from 'react';
 
+import {
+  AccountErrorBanner,
+  SyncProgressBar,
+} from '@/components/account-sync-status';
 import {GoogleMark} from '@/components/google-mark';
 import {Button} from '@/components/ui/button';
+import {menuItemClass, menuSeparatorClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
   accountInitial,
+  formatAccountError,
   setAccountStatus,
   useAccountStatus,
 } from '@/lib/account';
@@ -23,7 +27,7 @@ import {cn} from '@/lib/utils';
 
 /**
  * Quiet account button at the foot of the rail, below Settings: hidden when the `account` flag is off and the user is
- * signed out, or on web. Opens a popover with Google sign-in (signed out) or account summary + sign-out (signed in).
+ * signed out, or on web. Opens a popover with Google sign-in (signed out) or account menu + sign-out (signed in).
  */
 export function RailAccountButton({
   onOpenAccountSettings,
@@ -48,8 +52,8 @@ export function RailAccountButton({
   const initial = accountInitial(status.account);
 
   let signInLabel = 'Continue with Google';
-  if (status.busy === 'signing-in') signInLabel = 'Finish in browser…';
-  else if (status.busy === 'uploading') signInLabel = 'Uploading…';
+  if (status.busy === 'signing-in') signInLabel = 'Waiting for browser…';
+  else if (status.busy === 'uploading') signInLabel = 'Syncing…';
 
   const signIn = async () => {
     const api = local();
@@ -61,7 +65,7 @@ export function RailAccountButton({
       const next = await api.accountSignIn();
       setAccountStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatAccountError(err));
     } finally {
       setBusy(false);
     }
@@ -77,9 +81,22 @@ export function RailAccountButton({
       const next = await api.accountSignOut();
       setAccountStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatAccountError(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const cancelSync = async () => {
+    const api = local();
+    if (!api) return;
+    setError(null);
+
+    try {
+      const next = await api.accountCancelSync();
+      setAccountStatus(next);
+    } catch (err) {
+      setError(formatAccountError(err));
     }
   };
 
@@ -108,7 +125,7 @@ export function RailAccountButton({
               }
             >
               {signedIn ? (
-                <span className="flex size-6 items-center justify-center rounded-full bg-primary/15 text-[11px] font-semibold text-primary">
+                <span className="flex size-6 items-center justify-center rounded-full border border-hairline bg-floor-hover text-[11px] font-medium text-ink">
                   {initial}
                 </span>
               ) : (
@@ -126,151 +143,166 @@ export function RailAccountButton({
         side="right"
         align="end"
         sideOffset={12}
-        className="w-[300px] p-4"
+        className={
+          signedIn
+            ? 'w-[256px] gap-0 p-1'
+            : 'w-[272px] gap-0 overflow-hidden p-0'
+        }
       >
         {signedIn ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[12px] font-semibold text-primary">
-                {initial}
-              </span>
-              <div className="min-w-0">
-                <div className="type-small truncate font-medium text-ink">
-                  {displayName}
+          status.busy === 'signing-out' ? (
+            <div className="px-2.5 py-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-hairline bg-floor-hover text-muted-soft">
+                  <Loader2Icon size={13} className="animate-spin" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate type-small font-medium text-ink">
+                    Signing out…
+                  </div>
+                  <div className="truncate type-caption text-muted-soft">
+                    {status.syncProgress
+                      ? 'Copying data back to this computer'
+                      : 'Disconnecting cloud account'}
+                  </div>
                 </div>
-                {status.account?.email &&
-                  status.account.email !== displayName && (
-                    <div className="type-caption truncate text-muted-ink">
-                      {status.account.email}
-                    </div>
-                  )}
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 rounded-(--radius-sm) bg-floor-hover px-2.5 py-1.5 type-caption text-ink">
-              <CheckIcon size={13} className="shrink-0 text-primary" />
-              Cloud sandboxes &amp; sync active
-            </div>
-            {status.syncProgress && (
-              <div className="space-y-1">
-                <div className="truncate type-caption text-muted-ink">
-                  {status.syncProgress.label}
-                </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-floor-hover">
-                  <div
-                    className="h-full rounded-full bg-cta transition-[width] duration-200"
-                    style={{
-                      width: `${
-                        status.syncProgress.total > 0
-                          ? Math.min(
-                              100,
-                              Math.round(
-                                (status.syncProgress.done /
-                                  status.syncProgress.total) *
-                                  100,
-                              ),
-                            )
-                          : 15
-                      }%`,
-                    }}
+              {status.syncProgress && (
+                <>
+                  <SyncProgressBar
+                    progress={status.syncProgress}
+                    compact
+                    className="mt-2.5"
                   />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-2.5 h-7 w-full justify-center"
+                    onClick={() => void cancelSync()}
+                  >
+                    Skip sync
+                  </Button>
+                </>
+              )}
+              {shownError && (
+                <AccountErrorBanner error={shownError} className="mt-2.5" />
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center gap-2.5 px-2.5 py-2">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-hairline bg-floor-hover text-[11px] font-medium text-ink">
+                  {initial}
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate type-small font-medium text-ink">
+                    {displayName}
+                  </div>
+                  {status.account?.email &&
+                    status.account.email !== displayName && (
+                      <div className="truncate type-caption text-muted-soft">
+                        {status.account.email}
+                      </div>
+                    )}
                 </div>
               </div>
-            )}
-            {shownError && (
-              <div className="type-caption text-error-ink">{shownError}</div>
-            )}
-            <div className="flex flex-col gap-1.5">
-              <Button
-                size="sm"
-                variant="outline"
+              {status.syncProgress && (
+                <div className="px-2.5 pb-2">
+                  <SyncProgressBar progress={status.syncProgress} compact />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-2 h-7 w-full justify-center"
+                    onClick={() => void cancelSync()}
+                  >
+                    Cancel sync
+                  </Button>
+                </div>
+              )}
+              {shownError && (
+                <AccountErrorBanner
+                  error={shownError}
+                  className="mx-1.5 mb-1.5"
+                />
+              )}
+              <div className={menuSeparatorClass} />
+              <button
+                type="button"
                 disabled={working}
+                className={cn(
+                  menuItemClass,
+                  'cursor-pointer hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-50',
+                )}
                 onClick={() => {
                   setOpen(false);
                   onOpenAccountSettings();
                 }}
               >
+                <SlidersHorizontalIcon size={14} />
                 Account &amp; Cloud settings
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
+              </button>
+              <button
+                type="button"
                 disabled={working}
+                className={cn(
+                  menuItemClass,
+                  'cursor-pointer hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-50',
+                )}
                 onClick={() => void signOut()}
               >
-                <LogOutIcon size={13} />
-                {status.busy === 'signing-out'
-                  ? 'Signing out…'
-                  : 'Sign out (return to local)'}
-              </Button>
-            </div>
-          </div>
+                <LogOutIcon size={14} />
+                Sign out
+              </button>
+            </>
+          )
         ) : (
-          <div className="flex flex-col gap-3">
-            <div className="space-y-1">
+          <>
+            <div className="px-3.5 pt-3.5 pb-3">
               <div className="type-small font-medium text-ink">
-                Use n8n Loop in the cloud
+                Cloud account
               </div>
-              <p className="type-caption leading-relaxed text-muted-ink">
-                Optional. Keep working locally as long as you want, or sign in
-                to unlock:
+              <p className="mt-1 type-caption leading-relaxed text-muted-soft">
+                Run cloud sandboxes and optionally sync threads, bots, and keys
+                across devices.
               </p>
+              {status.syncProgress && (
+                <SyncProgressBar
+                  progress={status.syncProgress}
+                  compact
+                  className="mt-3"
+                />
+              )}
+              {shownError && (
+                <AccountErrorBanner error={shownError} className="mt-3" />
+              )}
+              {status.busy === 'uploading' ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-3 h-8 w-full justify-center"
+                  onClick={() => void cancelSync()}
+                >
+                  Skip sync
+                </Button>
+              ) : (
+                <Button
+                  className="mt-3 h-8 w-full justify-center gap-2"
+                  disabled={working}
+                  onClick={() => void signIn()}
+                >
+                  {working ? (
+                    <Loader2Icon size={14} className="animate-spin" />
+                  ) : (
+                    <GoogleMark size={14} />
+                  )}
+                  {signInLabel}
+                </Button>
+              )}
             </div>
-            <ul className="space-y-1.5 type-caption text-ink">
-              <li className="flex items-center gap-2">
-                <CloudIcon size={13} className="shrink-0 text-muted-ink" />
-                Run threads in cloud sandboxes
-              </li>
-              <li className="flex items-center gap-2">
-                <SmartphoneIcon size={13} className="shrink-0 text-muted-ink" />
-                Continue threads from your phone or browser
-              </li>
-              <li className="flex items-center gap-2">
-                <RefreshCwIcon size={13} className="shrink-0 text-muted-ink" />
-                Sync threads, bots &amp; keys across devices
-              </li>
-            </ul>
-            {status.syncProgress && (
-              <div className="space-y-1">
-                <div className="truncate type-caption text-muted-ink">
-                  {status.syncProgress.label}
-                </div>
-                <div className="h-1 w-full overflow-hidden rounded-full bg-floor-hover">
-                  <div
-                    className="h-full rounded-full bg-cta transition-[width] duration-200"
-                    style={{
-                      width: `${
-                        status.syncProgress.total > 0
-                          ? Math.min(
-                              100,
-                              Math.round(
-                                (status.syncProgress.done /
-                                  status.syncProgress.total) *
-                                  100,
-                              ),
-                            )
-                          : 15
-                      }%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-            {shownError && (
-              <div className="type-caption text-error-ink">{shownError}</div>
-            )}
-            <Button
-              size="sm"
-              className="w-full justify-center"
-              disabled={working}
-              onClick={() => void signIn()}
-            >
-              <GoogleMark />
-              {signInLabel}
-            </Button>
-            <div className="type-caption text-center text-muted-ink">
-              Your local threads &amp; settings carry over.
+            <div className="border-t border-hairline-soft bg-surface-card px-3.5 py-2 type-caption text-muted-soft">
+              Optional · sync anytime in Settings
             </div>
-          </div>
+          </>
         )}
       </PopoverContent>
     </Popover>

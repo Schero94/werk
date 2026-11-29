@@ -15,7 +15,7 @@ allowed_emails  = ""
 
 min_instances       = 1
 max_instances       = 1
-db_tier             = "db-f1-micro"
+db_tier             = "db-custom-1-3840"
 deletion_protection = true
 
 # Optional monthly budget alert:

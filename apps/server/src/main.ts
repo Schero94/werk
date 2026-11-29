@@ -37,3 +37,7 @@ const shutdown = () => {
 
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+// Keep one account's background error (e.g. a bot routine) from crashing the whole cloud server.
+process.on('unhandledRejection', err => {
+  console.error('Unhandled rejection:', err);
+});

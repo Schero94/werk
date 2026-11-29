@@ -82,6 +82,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
 
       if (project) {
         const own = botFolder(env.dataDir, bot.id);
+        mkdirSync(own, {recursive: true});
         const byPath = new Map(
           project.sources.flatMap(s =>
             s.kind === 'folder' ? [[s.path, s.id] as const] : [],
@@ -154,7 +155,10 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
     },
     busy: threadId => ctx.threads.status(threadId) !== 'idle',
     send: (threadId, message) => {
-      ctx.startTurn(threadId, message);
+      void ctx.startTurn(threadId, message).catch(err => {
+        console.error(`[bots] Couldn't start turn for ${threadId}:`, err);
+      });
+
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     post: (threadId, message) => {

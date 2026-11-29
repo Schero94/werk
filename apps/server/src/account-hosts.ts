@@ -8,6 +8,7 @@ import {
   buildSyncManifest,
   createHost,
   type Dispatcher,
+  ensureBlobHydrated,
   exportStorageSnapshot,
   exportSyncMeta,
   flushDataDirToBlobs,
@@ -142,7 +143,9 @@ export class AccountHosts {
       );
 
       this.sweepTimer = setInterval(() => {
-        void this.evictIdle();
+        void this.evictIdle().catch(err =>
+          console.error('Idle host eviction failed:', err),
+        );
       }, interval);
 
       this.sweepTimer.unref();
@@ -251,6 +254,7 @@ export class AccountHosts {
       undefined,
       undefined,
       () => stagedDir(dataDir),
+      blobs ? key => ensureBlobHydrated(blobs, dataDir, key) : undefined,
     );
 
     const preview = async (req: Request): Promise<Response> => {
@@ -479,6 +483,32 @@ export class AccountHosts {
       dataDir: account.dataDir,
       blobs: account.blobs,
     });
+  }
+
+  /** Writes a batch of small blobs in parallel (concurrency 16) to local scratch and GCS. */
+  async writeSyncBlobBatch(
+    accountId: string,
+    entries: readonly {key: string; bytes: Uint8Array}[],
+  ): Promise<{written: number; bytes: number}> {
+    const account = await this.get(accountId);
+    const CONCURRENCY = 16;
+    let totalBytes = 0;
+
+    for (let i = 0; i < entries.length; i += CONCURRENCY) {
+      const slice = entries.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async ({key, bytes}) => {
+          await writeSyncBlob(key, bytes, {
+            dataDir: account.dataDir,
+            blobs: account.blobs,
+          });
+
+          totalBytes += bytes.byteLength;
+        }),
+      );
+    }
+
+    return {written: entries.length, bytes: totalBytes};
   }
 
   async close(): Promise<void> {

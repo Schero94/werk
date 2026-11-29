@@ -6,8 +6,9 @@ import type {SecretCipher} from '../env';
 import type {ThreadData} from '../stores/workspace/types';
 import {WORKSPACE_COLLECTIONS} from '../stores/workspace/workspace-records';
 import type {BlobStore} from './blob-store';
-import {DEFAULT_BLOB_PREFIXES} from './blob-sync';
+import {DEFAULT_BLOB_PREFIXES, isLegacyThreadBlobKey} from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
+import {mergeProjectRecord, preserveProjectPaths} from './host-bindings';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -16,6 +17,12 @@ export const SYNC_THREAD_BATCH_BYTES = 2 * 1024 * 1024;
 export const SYNC_MAX_THREAD_BATCH_BYTES = 20 * 1024 * 1024;
 /** Max single blob size accepted by `/api/sync/blobs` (25 MiB). */
 export const SYNC_MAX_BLOB_BYTES = 25 * 1024 * 1024;
+/** Files smaller than this (256 KiB) are packed into gzipped batches via `/api/sync/blobs-batch`. */
+export const SYNC_SMALL_BLOB_BYTES = 256 * 1024;
+/** Target raw byte size per `/api/sync/blobs-batch` request (~2 MiB before base64 + gzip). */
+export const SYNC_BLOB_BATCH_BYTES = 2 * 1024 * 1024;
+/** Max total decoded bytes accepted by `/api/sync/blobs-batch` (25 MiB). */
+export const SYNC_MAX_BLOB_BATCH_BYTES = 25 * 1024 * 1024;
 
 /** Compact inventory of one storage + blob directory, used to diff local vs cloud without transferring unchanged data. */
 export interface SyncManifest {
@@ -48,6 +55,19 @@ export interface SyncThreadBatch {
   threads: Record<string, ThreadData>;
 }
 
+/** One chunk of small blobs transferred via `POST /api/sync/blobs-batch` (base64-encoded values). */
+export interface SyncBlobBatch {
+  version: 1;
+  /** Safe POSIX blob key → base64-encoded bytes. */
+  blobs: Record<string, string>;
+}
+
+/** Summary returned by `POST /api/sync/blobs-batch`. */
+export interface SyncBlobBatchResult {
+  written: number;
+  bytes: number;
+}
+
 /** Summary returned by `/api/sync/meta` and `/api/sync/threads`. */
 export interface SyncMetaResult {
   records: number;
@@ -67,6 +87,7 @@ export function isSafeSyncBlobKey(key: string): boolean {
 
   const parts = key.split('/');
   if (parts.some(p => p === '' || p === '.' || p === '..')) return false;
+  if (isLegacyThreadBlobKey(key)) return false;
 
   return (DEFAULT_BLOB_PREFIXES as readonly string[]).includes(parts[0]!);
 }
@@ -158,6 +179,7 @@ export async function listDataDirBlobManifest(
       if (entry.isDirectory()) {
         await walk(full, rel);
       } else if (entry.isFile()) {
+        if (isLegacyThreadBlobKey(rel)) continue;
         const st = await stat(full);
         if (st.size > SYNC_MAX_BLOB_BYTES) continue;
         const bytes = await readFile(full);
@@ -191,7 +213,8 @@ export async function listBlobManifest(options: {
       const keys = await options.blobs.list(`${prefix}/`);
 
       for (const key of keys) {
-        if (!isSafeSyncBlobKey(key) || out[key]) continue;
+        if (!isSafeSyncBlobKey(key) || isLegacyThreadBlobKey(key) || out[key])
+          continue;
         const bytes = await options.blobs.get(key);
         if (!bytes || bytes.byteLength > SYNC_MAX_BLOB_BYTES) continue;
         out[key] = {size: bytes.byteLength, sha256: sha256Hex(bytes)};
@@ -386,14 +409,22 @@ export async function importSyncMeta(
 
     if (mode === 'replace') {
       const existing = (await target.workspace.load(kind)) as {id: string}[];
+      const existingById = new Map(existing.map(r => [r.id, r]));
       const incomingIds = new Set(incoming.map(r => r.id));
       const toDelete = existing
         .map(r => r.id)
         .filter(id => !incomingIds.has(id));
 
+      const toPut =
+        kind === 'projects'
+          ? incoming.map(r =>
+              preserveProjectPaths(r as never, existingById.get(r.id) as never),
+            )
+          : incoming;
+
       await target.workspace.write({
         [kind]: {
-          put: incoming,
+          put: toPut,
           delete: toDelete,
           order: incoming.map(r => r.id),
         },
@@ -429,6 +460,9 @@ export async function importSyncMeta(
 
           toPut.push(rec);
           addedIds.push(rec.id);
+        } else if (kind === 'projects') {
+          const merged = mergeProjectRecord(rec as never, prev as never);
+          if (merged) toPut.push(merged);
         } else if (isNewerRecord(rec, prev)) {
           toPut.push(rec);
         }
@@ -478,12 +512,12 @@ export async function importSyncMeta(
   return result;
 }
 
-/** Imports one batch of threads into `target`. */
+/** Imports one batch of threads into `target`, using bulk `writeBatch` when supported. */
 export async function importSyncThreadBatch(
   target: Storage,
   batch: SyncThreadBatch,
 ): Promise<SyncThreadBatchResult> {
-  let written = 0;
+  const toWrite: {id: string; data: ThreadData}[] = [];
   let skipped = 0;
 
   for (const [id, data] of Object.entries(batch.threads)) {
@@ -498,11 +532,20 @@ export async function importSyncThreadBatch(
       }
     }
 
-    await target.threadLog.write(id, data);
-    written++;
+    toWrite.push({id, data});
   }
 
-  return {written, skipped};
+  if (toWrite.length > 0) {
+    if (target.threadLog.writeBatch) {
+      await target.threadLog.writeBatch(toWrite);
+    } else {
+      for (const {id, data} of toWrite) {
+        await target.threadLog.write(id, data);
+      }
+    }
+  }
+
+  return {written: toWrite.length, skipped};
 }
 
 /** Computes which threads and blobs need to be transferred from `source` to `target`. */

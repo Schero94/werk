@@ -356,7 +356,7 @@ export function threadStarterHost(
 
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
-        else ctx.startTurn(thread.id, message);
+        else await ctx.startTurn(thread.id, message);
       } catch (err) {
         if (threadId) {
           ctx.threads.discard(threadId);

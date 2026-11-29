@@ -9,7 +9,9 @@ import {
   exportStorageSnapshot,
   importStorageSnapshot,
 } from '../src/data/snapshot.ts';
+import {exportSyncMeta, importSyncMeta} from '../src/data/sync.ts';
 import type {SecretCipher} from '../src/env.ts';
+import {sandboxMounts} from '../src/sources.ts';
 
 function prefixCipher(prefix: string): SecretCipher {
   return {
@@ -308,5 +310,115 @@ describe('storage snapshot export/import', () => {
       await rm(cloudDir, {recursive: true, force: true});
       await rm(backDir, {recursive: true, force: true});
     }
+  });
+
+  it('preserves local project paths on replace and merges project repo metadata on merge', async () => {
+    const local = memoryStorage();
+    const cloud = memoryStorage();
+
+    await local.workspace.write({
+      projects: {
+        put: [
+          {
+            id: 'p1',
+            name: 'App',
+            sources: [
+              {
+                id: 's1',
+                kind: 'folder',
+                name: 'app',
+                path: '/Users/dev/app',
+                repo: {
+                  remote: 'https://github.com/org/app.git',
+                  defaultBranch: 'main',
+                },
+              },
+            ],
+            worktrees: [
+              {
+                id: 'w1',
+                placement: 'local',
+                repos: [
+                  {
+                    repoRoot: '/Users/dev/app',
+                    path: '/Users/dev/worktrees/w1',
+                    branch: 'feat/x',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        delete: [],
+      },
+    });
+
+    await cloud.workspace.write({
+      projects: {
+        put: [
+          {
+            id: 'p1',
+            name: 'App',
+            sources: [{id: 's1', kind: 'folder', name: 'app', path: ''}],
+            worktrees: [
+              {
+                id: 'w1',
+                placement: 'local',
+                repos: [{repoRoot: '', path: '', branch: 'feat/x'}],
+              },
+            ],
+            cloud: {state: 'ready', boxId: 'box-1'},
+          },
+        ],
+        delete: [],
+      },
+    });
+
+    // Re-sign-in merge: local -> cloud adds repo identity while preserving cloud config.
+    const localMeta = await exportSyncMeta(local);
+    await importSyncMeta(cloud, localMeta, 'merge');
+
+    const cloudProjects = (await cloud.workspace.load('projects')) as {
+      id: string;
+      sources: {id: string; path?: string; repo?: {remote?: string}}[];
+      cloud?: {boxId?: string};
+    }[];
+
+    assert.equal(
+      cloudProjects[0]?.sources[0]?.repo?.remote,
+      'https://github.com/org/app.git',
+    );
+
+    assert.equal(cloudProjects[0]?.cloud?.boxId, 'box-1');
+
+    // Empty-path folder sources from cloud never resolve to process.cwd() in sandboxMounts.
+    assert.deepEqual(
+      sandboxMounts([{id: 's1', kind: 'folder', name: 'app', path: ''}]),
+      [],
+    );
+
+    // Sign-out copy-down replace: cloud (empty paths) -> local preserves Mac's paths.
+    const cloudMeta = await exportSyncMeta(cloud);
+    await importSyncMeta(local, cloudMeta, 'replace');
+
+    const localProjects = (await local.workspace.load('projects')) as {
+      id: string;
+      sources: {id: string; path?: string}[];
+      worktrees?: {id: string; repos: {repoRoot?: string; path?: string}[]}[];
+      cloud?: {boxId?: string};
+    }[];
+
+    assert.equal(localProjects[0]?.sources[0]?.path, '/Users/dev/app');
+    assert.equal(
+      localProjects[0]?.worktrees?.[0]?.repos[0]?.path,
+      '/Users/dev/worktrees/w1',
+    );
+
+    assert.equal(
+      localProjects[0]?.worktrees?.[0]?.repos[0]?.repoRoot,
+      '/Users/dev/app',
+    );
+
+    assert.equal(localProjects[0]?.cloud?.boxId, 'box-1');
   });
 });

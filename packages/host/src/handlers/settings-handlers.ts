@@ -75,7 +75,9 @@ export function settingsHandlers(
 
   return {
     getSettings() {
-      ctx.syncFromDisk();
+      void ctx
+        .syncFromDisk()
+        .catch(err => console.error('Sync from disk failed:', err));
 
       return publicSettings();
     },

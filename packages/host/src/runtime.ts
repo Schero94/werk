@@ -1,3 +1,6 @@
+import {existsSync} from 'node:fs';
+import {basename} from 'node:path';
+
 import {
   type Catalog,
   effectiveContextWindow,
@@ -39,14 +42,14 @@ export function resolveRuntime(
   writable: readonly string[] = [],
   /** Additional permission rules for this project (e.g. a bot's own rules) whose allowed folders open in the sandbox. */
   extraRules: readonly PermissionRule[] = [],
-  /** A bot's own conversation runs in its scratch folder on the host rather than a project cloud machine. */
-  isBot = false,
+  /** A bot's own scratch folder on this host; bots run locally here rather than in a project cloud machine. */
+  botDir?: string,
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
   // A cloud-only host has nowhere else to run, so a draft left at the store's default 'local' is still a cloud thread.
   // Bots' own places are scratch folders without git repos, so they run locally in their bot folder.
-  const placement = isBot
+  const placement = botDir
     ? 'local'
     : cloud?.only
       ? 'cloud'
@@ -75,6 +78,8 @@ export function resolveRuntime(
       threadId,
       writable,
       extraRules,
+      botDir,
+      Boolean(cloud?.only),
     );
 
   const thread = threadId ? store.thread(threadId) : undefined;
@@ -134,34 +139,55 @@ function localSandbox(
   threadId: string | null,
   writable: readonly string[] = [],
   extraRules: readonly PermissionRule[] = [],
+  botDir?: string,
+  cloudOnly = false,
 ): Sandbox {
-  const problem = project.sources.map(sourceProblem).find(Boolean);
-  if (problem)
-    throw new ProjectError(
-      `${problem}. Edit the project to remove or replace it.`,
-    );
-  const worktreeId = threadId
-    ? store.thread(threadId)?.worktreeId
-    : store.draftWorktreeId;
+  let mounts: {name: string; path: string}[];
 
-  if (worktreeId) {
-    const worktree = project.worktrees?.find(w => w.id === worktreeId);
-    if (!worktree)
-      throw new ProjectError("This thread's worktree no longer exists.");
-    const broken = worktreeProblem(worktree, project.sources);
-    if (broken)
+  if (botDir && cloudOnly) {
+    // On a cloud-only host, synced bots only mount their own scratch folder on this container, never desktop paths.
+    mounts = [{name: basename(botDir) || 'bot', path: botDir}];
+  } else if (
+    botDir &&
+    project.sources.some(s => s.kind === 'folder' && !s.path)
+  ) {
+    // A bot synced from another host has unbound folder sources (`path: ''`); mount any valid folders plus its scratch dir.
+    const valid = store
+      .mounts(project.id, threadId)
+      .filter(m => m.path && existsSync(m.path));
+
+    mounts = valid.some(m => m.path === botDir)
+      ? valid
+      : [...valid, {name: basename(botDir) || 'bot', path: botDir}];
+  } else {
+    const problem = project.sources.map(sourceProblem).find(Boolean);
+    if (problem)
       throw new ProjectError(
-        `${broken}. Remove the worktree to move its threads to Local.`,
+        `${problem}. Edit the project to remove or replace it.`,
+      );
+    const worktreeId = threadId
+      ? store.thread(threadId)?.worktreeId
+      : store.draftWorktreeId;
+
+    if (worktreeId) {
+      const worktree = project.worktrees?.find(w => w.id === worktreeId);
+      if (!worktree)
+        throw new ProjectError("This thread's worktree no longer exists.");
+      const broken = worktreeProblem(worktree, project.sources);
+      if (broken)
+        throw new ProjectError(
+          `${broken}. Remove the worktree to move its threads to Local.`,
+        );
+    }
+
+    mounts = store.mounts(project.id, threadId);
+    if (mounts.length === 0)
+      throw new ProjectError(
+        project.sources.length
+          ? "This project's repositories can only be worked on in cloud threads."
+          : 'This project has no folders. Edit it to add one.',
       );
   }
-
-  const mounts = store.mounts(project.id, threadId);
-  if (mounts.length === 0)
-    throw new ProjectError(
-      project.sources.length
-        ? "This project's repositories can only be worked on in cloud threads."
-        : 'This project has no folders. Edit it to add one.',
-    );
 
   const network =
     (threadId && store.thread(threadId)?.network) || settings.network;

@@ -223,6 +223,8 @@ export function worktreePlaces(ctx: AppContext) {
 
   /** The placement of a place: its worktree's, or the given one for a main checkout. */
   function placeOf(place: Place): Placement {
+    if (ctx.env.cloudOnly) return 'cloud';
+
     return place.worktreeId
       ? placementOf(worktree(project(place.projectId), place.worktreeId))
       : (place.placement ?? defaultPlacement());
@@ -474,13 +476,17 @@ export function worktreeService(ctx: AppContext) {
         // added by URL has no folder here, so its git is the repository's, not a checkout's on this computer.
         const repos = p.sources.filter(s => s.kind === 'repo');
         const identity = p.sources.find(s => s.repo?.defaultBranch)?.repo;
+        const hasRemote = p.sources.some(s => Boolean(s.repo?.remote));
         const first = repos[0];
 
         return {
-          git: repos.length > 0 || (await gitRoots(p)).length > 0,
+          git:
+            repos.length > 0 ||
+            hasRemote ||
+            (!ctx.env.cloudOnly && (await gitRoots(p)).length > 0),
           branch: first
             ? (first.branch ?? first.repo?.defaultBranch ?? null)
-            : null,
+            : (identity?.defaultBranch ?? null),
           defaultBranch: identity?.defaultBranch ?? null,
           current: EMPTY,
           worktrees: Object.fromEntries(own.map(w => [w.id, EMPTY])),

@@ -1,4 +1,5 @@
 import {
+  Loader2Icon,
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
@@ -17,6 +18,7 @@ import {
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
+import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
 import {
   BUILT_IN_THEME,
@@ -292,20 +294,36 @@ function WebAccountSection() {
     <SettingsSection title="Account" hint="Your signed-in cloud account.">
       <SettingsCard>
         <SettingsRow
-          title={account.name || account.email}
+          icon={
+            <span className="flex size-8 items-center justify-center rounded-full border border-hairline bg-floor-hover type-small font-medium text-ink">
+              {accountInitial(account)}
+            </span>
+          }
+          title={signingOut ? 'Signing out' : account.name || account.email}
           description={
-            account.name ? account.email : 'Signed in on this browser.'
+            signingOut
+              ? 'Ending your session on this browser…'
+              : account.name
+                ? account.email
+                : 'Signed in on this browser.'
           }
         >
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={signingOut}
-            onClick={() => void signOut()}
-          >
-            <LogOutIcon size={13} />
-            Sign out
-          </Button>
+          {signingOut ? (
+            <span className="inline-flex items-center gap-1.5 type-caption text-muted-soft">
+              <Loader2Icon size={13} className="animate-spin" />
+              Signing out…
+            </span>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 px-3"
+              onClick={() => void signOut()}
+            >
+              <LogOutIcon size={13} />
+              Sign out
+            </Button>
+          )}
         </SettingsRow>
       </SettingsCard>
     </SettingsSection>
