@@ -3,6 +3,7 @@ import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ChevronRightIcon,
   ClockIcon,
+  EllipsisIcon,
   PlusIcon,
   Settings2Icon,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   readOnly = false,
   divider = true,
   onOpen,
+  onActions,
 }: {
   thread: ThreadSummary;
   project?: Project;
@@ -34,6 +36,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   readOnly?: boolean;
   divider?: boolean;
   onOpen: (threadId: string) => void;
+  onActions?: (thread: ThreadSummary) => void;
 }) {
   const stateKey = threadStateKey(thread);
   const title =
@@ -42,10 +45,9 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   const isHighlighted = stateKey === 'waiting' || stateKey === 'unread';
 
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(thread.id)}
-      className="group relative flex w-full min-w-0 items-center gap-3 overflow-hidden px-4 py-3 text-left transition-colors active:bg-floor-hover"
+    <div
+      data-archive-row={thread.id}
+      className="group relative flex w-full min-w-0 items-center overflow-hidden transition-colors active:bg-floor-hover"
     >
       {divider && (
         <span
@@ -57,71 +59,91 @@ export const MobileThreadRow = memo(function MobileThreadRow({
         />
       )}
 
-      {showProject && (
-        <div className="relative shrink-0">
-          {project ? (
-            <ProjectTile icon={project.icon} size={28} />
-          ) : (
-            <span className="flex size-7 items-center justify-center rounded-lg bg-floor text-[11px] font-semibold text-muted-ink">
-              #
-            </span>
-          )}
-        </div>
-      )}
-
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <span
-            className={cn(
-              'truncate text-[14px] leading-[1.35]',
-              isHighlighted
-                ? 'font-semibold text-ink'
-                : 'font-medium text-ink/90',
-            )}
-          >
-            {title}
-          </span>
-          <span className="shrink-0 text-[11.5px] text-muted-soft tabular-nums">
-            {relativeTime(thread.updatedAt)}
-          </span>
-        </div>
-
-        <div className="mt-1 flex items-center gap-1.5">
-          {showProject && project && (
-            <span className="truncate text-[12px] text-muted-ink">
-              {project.name}
-            </span>
-          )}
-          {worktreeName && (
-            <>
-              {showProject && project && (
-                <span className="text-[11px] text-muted-soft">·</span>
-              )}
-              <span className="truncate font-mono text-[11.5px] text-muted-soft">
-                {worktreeName}
+      <button
+        type="button"
+        onClick={() => onOpen(thread.id)}
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-3 py-3 pl-4 text-left',
+          onActions ? 'pr-1' : 'pr-4',
+        )}
+      >
+        {showProject && (
+          <div className="relative shrink-0">
+            {project ? (
+              <ProjectTile icon={project.icon} size={28} />
+            ) : (
+              <span className="flex size-7 items-center justify-center rounded-lg bg-floor text-[11px] font-semibold text-muted-ink">
+                #
               </span>
-            </>
-          )}
-          {!showProject && !worktreeName && (
-            <span className="truncate font-mono text-[11.5px] text-muted-soft">
-              {thread.placement === 'cloud' ? 'cloud' : 'local'}
-            </span>
-          )}
+            )}
+          </div>
+        )}
 
-          {stateKey ? (
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
             <span
-              className={cn('ml-auto shrink-0', NEED_DOT[stateKey])}
-              title={STATUS_LABEL[stateKey]}
-              aria-label={STATUS_LABEL[stateKey]}
-            />
-          ) : readOnly ? (
-            <span className="ml-auto shrink-0 text-[11px] text-muted-soft">
-              Read-only
+              className={cn(
+                'truncate text-[14px] leading-[1.35]',
+                isHighlighted
+                  ? 'font-semibold text-ink'
+                  : 'font-medium text-ink/90',
+              )}
+            >
+              {title}
             </span>
-          ) : null}
+            <span className="shrink-0 text-[11.5px] text-muted-soft tabular-nums">
+              {relativeTime(thread.updatedAt)}
+            </span>
+          </div>
+
+          <div className="mt-1 flex items-center gap-1.5">
+            {showProject && project && (
+              <span className="truncate text-[12px] text-muted-ink">
+                {project.name}
+              </span>
+            )}
+            {worktreeName && (
+              <>
+                {showProject && project && (
+                  <span className="text-[11px] text-muted-soft">·</span>
+                )}
+                <span className="truncate font-mono text-[11.5px] text-muted-soft">
+                  {worktreeName}
+                </span>
+              </>
+            )}
+            {!showProject && !worktreeName && (
+              <span className="truncate font-mono text-[11.5px] text-muted-soft">
+                {thread.placement === 'cloud' ? 'cloud' : 'local'}
+              </span>
+            )}
+
+            {stateKey ? (
+              <span
+                className={cn('ml-auto shrink-0', NEED_DOT[stateKey])}
+                title={STATUS_LABEL[stateKey]}
+                aria-label={STATUS_LABEL[stateKey]}
+              />
+            ) : readOnly ? (
+              <span className="ml-auto shrink-0 text-[11px] text-muted-soft">
+                Read-only
+              </span>
+            ) : null}
+          </div>
         </div>
-      </div>
-    </button>
+      </button>
+
+      {onActions && (
+        <button
+          type="button"
+          aria-label={`Thread actions for ${title}`}
+          onClick={() => onActions(thread)}
+          className="mr-1.5 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
+        >
+          <EllipsisIcon size={16} />
+        </button>
+      )}
+    </div>
   );
 });
 

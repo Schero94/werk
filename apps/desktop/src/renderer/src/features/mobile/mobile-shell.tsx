@@ -41,6 +41,7 @@ import {moodOf} from '@/features/bots/bot-palette';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
+import {archiveThreads} from '@/lib/archive';
 import {host, NEW_THREAD_EVENT, OPEN_THREAD_EVENT} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
@@ -52,6 +53,7 @@ import {MobileMoreView} from './mobile-more';
 import {BottomTabButton} from './mobile-primitives';
 import {MobileProjectDetailView} from './mobile-project-detail';
 import {MobileSheet} from './mobile-sheet';
+import {MobileThreadActionsSheet} from './mobile-thread-actions-sheet';
 import {
   formatBotSchedule,
   type InboxFilter,
@@ -211,6 +213,10 @@ export function MobileShell({
 
   const [botSheetOpen, setBotSheetOpen] = useState(false);
   const [memoryNavOpen, setMemoryNavOpen] = useState(false);
+  const [actionsTarget, setActionsTarget] = useState<{
+    thread: ThreadSummary;
+    fromThreadView: boolean;
+  } | null>(null);
 
   const artifactList = useMemo(
     () => (artifacts ? Array.from(artifacts.byGroup.values()) : []),
@@ -236,15 +242,15 @@ export function MobileShell({
     onToolsSheetOpenChange?.(toolsSheetOpen);
   }, [toolsSheetOpen, onToolsSheetOpenChange]);
 
+  const isThreadSubPage = showingChanges || showingConflicts || showingContext;
+
   const anyCoverActive =
     showSettings ||
     showingMemory ||
     showingUsage ||
     editingProject !== undefined ||
     hubTitle !== null ||
-    showingChanges ||
-    showingConflicts ||
-    showingContext;
+    isThreadSubPage;
 
   // Push browser history state when entering project/content screens so
   // native mobile swipe-back & browser Back navigate inside the app.
@@ -291,6 +297,12 @@ export function MobileShell({
         return;
       }
 
+      if (actionsTarget) {
+        setActionsTarget(null);
+
+        return;
+      }
+
       if (historyDepthRef.current > 0) {
         historyDepthRef.current -= 1;
       }
@@ -298,9 +310,13 @@ export function MobileShell({
       suppressPushRef.current = true;
 
       if (screen === 'content') {
-        if (anyCoverActive) onLeaveCovers();
-        setScreen(returnToProject && viewedProjectId ? 'project' : 'root');
-        setReturnToProject(false);
+        if (isThreadSubPage) {
+          onLeaveCovers();
+        } else {
+          if (anyCoverActive) onLeaveCovers();
+          setScreen(returnToProject && viewedProjectId ? 'project' : 'root');
+          setReturnToProject(false);
+        }
       } else if (screen === 'project') {
         setScreen('root');
       }
@@ -313,6 +329,7 @@ export function MobileShell({
     return () => window.removeEventListener('popstate', onPopState);
   }, [
     screen,
+    isThreadSubPage,
     anyCoverActive,
     returnToProject,
     viewedProjectId,
@@ -320,6 +337,7 @@ export function MobileShell({
     toolsSheetOpen,
     botSheetOpen,
     memoryNavOpen,
+    actionsTarget,
     onLeaveCovers,
   ]);
 
@@ -335,6 +353,32 @@ export function MobileShell({
   useEffect(() => {
     if (anyCoverActive) navigateScreen('content');
   }, [anyCoverActive, navigateScreen]);
+
+  const prevSubPageRef = useRef(false);
+
+  // Push a history entry when opening a thread sub-page (context, changes,
+  // conflicts) while already on the content screen so swipe-back returns to
+  // the thread instead of leaving it.
+  useEffect(() => {
+    const wasSubPage = prevSubPageRef.current;
+    prevSubPageRef.current = isThreadSubPage;
+
+    if (
+      wasSubPage ||
+      !isThreadSubPage ||
+      screen !== 'content' ||
+      suppressPushRef.current
+    ) {
+      return;
+    }
+
+    try {
+      window.history.pushState({loopMobileScreen: 'subpage'}, '');
+      historyDepthRef.current += 1;
+    } catch {
+      // Ignore in sandboxed iframe previews where pushState may be restricted.
+    }
+  }, [isThreadSubPage, screen]);
 
   useEffect(() => {
     const onOpen = () => {
@@ -477,6 +521,14 @@ export function MobileShell({
     setToolsSheetOpen(false);
     setBotSheetOpen(false);
     setMemoryNavOpen(false);
+    setActionsTarget(null);
+
+    if (isThreadSubPage) {
+      onLeaveCovers();
+
+      return;
+    }
+
     if (anyCoverActive) onLeaveCovers();
 
     if (returnToProject && viewedProject) {
@@ -486,7 +538,13 @@ export function MobileShell({
     }
 
     setReturnToProject(false);
-  }, [anyCoverActive, onLeaveCovers, returnToProject, viewedProject]);
+  }, [
+    isThreadSubPage,
+    anyCoverActive,
+    onLeaveCovers,
+    returnToProject,
+    viewedProject,
+  ]);
 
   const handleOpenProject = useCallback(
     (projectId: string) => {
@@ -689,6 +747,9 @@ export function MobileShell({
               onShowMore={() => setRecentLimit(n => n + RECENT_PAGE)}
               onShowFewer={() => setRecentLimit(RECENT_PAGE)}
               onOpenThread={id => openThreadItem(id, false)}
+              onThreadActions={t =>
+                setActionsTarget({thread: t, fromThreadView: false})
+              }
               onNewProject={handleNewProject}
               onNewThread={() => startNewThread(false)}
             />
@@ -801,6 +862,9 @@ export function MobileShell({
           }}
           onNewThread={() => startNewThread(true, viewedProject.id)}
           onOpenThread={id => openThreadItem(id, true)}
+          onThreadActions={t =>
+            setActionsTarget({thread: t, fromThreadView: false})
+          }
         />
       )}
 
@@ -976,11 +1040,13 @@ export function MobileShell({
                 </button>
               )}
 
-              {isThreadView && onOpenContext && thread && !readOnly && (
+              {isThreadView && thread && (
                 <button
                   type="button"
-                  onClick={onOpenContext}
-                  aria-label="Context inspector"
+                  onClick={() =>
+                    setActionsTarget({thread, fromThreadView: true})
+                  }
+                  aria-label="Thread actions"
                   className="flex size-9 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink"
                 >
                   <EllipsisIcon size={16} />
@@ -1235,6 +1301,42 @@ export function MobileShell({
           )}
         </MobileSheet>
       )}
+
+      <MobileThreadActionsSheet
+        open={Boolean(actionsTarget)}
+        thread={actionsTarget?.thread ?? null}
+        project={
+          actionsTarget
+            ? projectById.get(actionsTarget.thread.projectId)
+            : undefined
+        }
+        worktreeName={
+          actionsTarget?.thread.worktreeId
+            ? worktreeNameById.get(actionsTarget.thread.worktreeId)
+            : undefined
+        }
+        onClose={() => setActionsTarget(null)}
+        onOpenContext={
+          actionsTarget?.fromThreadView && onOpenContext && !readOnly
+            ? () => {
+                setActionsTarget(null);
+                onOpenContext();
+              }
+            : undefined
+        }
+        onArchive={async t => {
+          const wasViewing = Boolean(actionsTarget?.fromThreadView);
+          setActionsTarget(null);
+          await archiveThreads([t.id]);
+          if (wasViewing) goBackFromContent();
+        }}
+        onDelete={async t => {
+          const wasViewing = Boolean(actionsTarget?.fromThreadView);
+          await host.deleteThread(t.id);
+          setActionsTarget(null);
+          if (wasViewing) goBackFromContent();
+        }}
+      />
     </div>
   );
 }

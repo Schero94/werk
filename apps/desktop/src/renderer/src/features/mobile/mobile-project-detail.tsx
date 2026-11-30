@@ -26,6 +26,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
   onEditProject,
   onNewThread,
   onOpenThread,
+  onThreadActions,
 }: {
   project: Project;
   threads: ThreadSummary[];
@@ -37,6 +38,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
   onEditProject: () => void;
   onNewThread: () => void;
   onOpenThread: (threadId: string) => void;
+  onThreadActions?: (thread: ThreadSummary) => void;
 }) {
   const {cloudThreads, localThreads, visibleThreads} = useMemo(() => {
     const cloud: ThreadSummary[] = [];
@@ -176,6 +178,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
                       readOnly={isCloudOnly && t.placement !== 'cloud'}
                       divider={i < attention.length - 1}
                       onOpen={onOpenThread}
+                      onActions={onThreadActions}
                     />
                   ))}
                 </div>
@@ -200,6 +203,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
                       readOnly={isCloudOnly && t.placement !== 'cloud'}
                       divider={i < recent.length - 1}
                       onOpen={onOpenThread}
+                      onActions={onThreadActions}
                     />
                   ))}
                 </div>

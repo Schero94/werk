@@ -31,6 +31,7 @@ export const MobileInboxView = memo(function MobileInboxView({
   onShowMore,
   onShowFewer,
   onOpenThread,
+  onThreadActions,
   onNewProject,
   onNewThread,
 }: {
@@ -48,6 +49,7 @@ export const MobileInboxView = memo(function MobileInboxView({
   onShowMore: () => void;
   onShowFewer: () => void;
   onOpenThread: (threadId: string) => void;
+  onThreadActions?: (thread: ThreadSummary) => void;
   onNewProject: () => void;
   onNewThread: () => void;
 }) {
@@ -178,6 +180,7 @@ export const MobileInboxView = memo(function MobileInboxView({
                 readOnly={isCloudOnly && t.placement !== 'cloud'}
                 divider={i < attention.length - 1}
                 onOpen={onOpenThread}
+                onActions={onThreadActions}
               />
             ))}
           </div>
@@ -250,6 +253,7 @@ export const MobileInboxView = memo(function MobileInboxView({
                 readOnly={isCloudOnly && t.placement !== 'cloud'}
                 divider={i < Math.min(recentLimit, recent.length) - 1}
                 onOpen={onOpenThread}
+                onActions={onThreadActions}
               />
             ))}
             {recent.length > recentLimit && (
