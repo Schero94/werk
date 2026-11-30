@@ -22,7 +22,6 @@ import {plainCipher} from '../src/key-cipher.ts';
 import {
   ARCHIVE_RETENTION_MS,
   ArchivePurger,
-  FULL_VACUUM_THRESHOLD,
   purgeExpiredArchivedThreads,
   STORAGE_GC_DOC,
   STORAGE_GC_VERSION,
@@ -436,7 +435,7 @@ describe('archived thread auto-purge', () => {
     }
   });
 
-  it('runs VACUUM FULL on local PGlite when >= 5 threads are purged and prevents tombstone resurrection on merge sync', async () => {
+  it('runs standard VACUUM when multiple threads are purged and prevents tombstone resurrection on merge sync', async () => {
     const root = await mkdtemp(join(tmpdir(), 'loop-tombstone-sync-'));
     const cloudDir = join(root, 'cloud');
     const desktopDir = join(root, 'desktop');
@@ -472,7 +471,7 @@ describe('archived thread auto-purge', () => {
       const oldArchived = now - ARCHIVE_RETENTION_MS - 86_400_000;
       const expiredIds: string[] = [];
 
-      for (let i = 0; i < FULL_VACUUM_THRESHOLD; i++) {
+      for (let i = 0; i < 5; i++) {
         const t = cloudHost.context.store.createThread(project.id, `Old ${i}`);
         cloudHost.context.store.updateThread(t.id, {archivedAt: oldArchived});
         await cloudHost.context.store.saveThread(t.id, {
@@ -495,10 +494,10 @@ describe('archived thread auto-purge', () => {
         await desktopOpened.storage.threadLog.write(id, data);
       }
 
-      // Now cloud purges the 5 expired archived threads -> triggers VACUUM FULL + records tombstones.
+      // Now cloud purges the 5 expired archived threads -> triggers standard VACUUM + records tombstones.
       const res = await purgeExpiredArchivedThreads(cloudHost.context, {now});
-      assert.equal(res.deletedThreads.length, FULL_VACUUM_THRESHOLD);
-      assert.deepEqual(compactModes, ['full']);
+      assert.equal(res.deletedThreads.length, 5);
+      assert.deepEqual(compactModes, ['standard']);
 
       // Desktop re-signs in and merges against cloud: tombstoned threads must NOT be uploaded or resurrected.
       const desktopManifest = await buildSyncManifest(desktopOpened.storage);
@@ -520,7 +519,7 @@ describe('archived thread auto-purge', () => {
 
       // Pruning tombstones with a future cutoff clears them cleanly.
       const pruned = await cloudStorage.pruneTombstones?.(Date.now() + 1000);
-      assert.equal(pruned, FULL_VACUUM_THRESHOLD);
+      assert.equal(pruned, 5);
     } finally {
       await cloudHost.dispose();
       await desktopOpened.storage.close();
@@ -528,7 +527,7 @@ describe('archived thread auto-purge', () => {
     }
   });
 
-  it('runs a one-time upgrade GC pass (including VACUUM FULL and orphaned DB thread_logs sweep) once per installation', async () => {
+  it('runs a one-time upgrade GC pass (standard VACUUM and orphaned DB thread_logs sweep) once per installation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'loop-upgrade-gc-'));
     const dataDir = join(root, 'data');
     mkdirSync(dataDir, {recursive: true});
@@ -566,9 +565,9 @@ describe('archived thread auto-purge', () => {
 
       const purger = new ArchivePurger(host.context);
 
-      // First run after upgrade: triggers one-time full compaction + sweeps orphaned DB row.
+      // First run after upgrade: triggers one-time standard compaction + sweeps orphaned DB row.
       await purger.runOnce();
-      assert.deepEqual(compactModes, ['full']);
+      assert.deepEqual(compactModes, ['standard']);
       assert.equal((await threadLogWithIds.ids()).includes(orphanDbId), false);
 
       const stateRaw = await storage.documents.read(STORAGE_GC_DOC);
@@ -582,9 +581,9 @@ describe('archived thread auto-purge', () => {
       const exported = await exportSyncMeta(storage);
       assert.equal(exported.documents[STORAGE_GC_DOC], undefined);
 
-      // Second run with nothing new to delete: does NOT re-run VACUUM FULL.
+      // Second run with nothing new to delete: does NOT re-run compaction.
       await purger.runOnce();
-      assert.deepEqual(compactModes, ['full']);
+      assert.deepEqual(compactModes, ['standard']);
     } finally {
       await host.dispose();
       await rm(root, {recursive: true, force: true});

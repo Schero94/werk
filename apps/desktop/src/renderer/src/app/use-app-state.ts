@@ -392,6 +392,9 @@ export function useAppState(callbacks: Callbacks) {
         activeThreadId: id,
         activeWorktreeId: t.worktreeId ?? null,
         activePlacement: t.placement ?? homePlacement(ws),
+        threads: t.unread
+          ? ws.threads.map(x => (x.id === id ? {...x, unread: false} : x))
+          : ws.threads,
       };
 
       opening.current = cached
@@ -456,6 +459,11 @@ export function useAppState(callbacks: Callbacks) {
               activeThreadId: o.placeOf.activeThreadId,
               activeWorktreeId: o.placeOf.activeWorktreeId,
               activePlacement: o.placeOf.activePlacement,
+              threads: pushed.threads.some(x => x.id === o.thread && x.unread)
+                ? pushed.threads.map(x =>
+                    x.id === o.thread ? {...x, unread: false} : x,
+                  )
+                : pushed.threads,
             }
           : pushed;
 

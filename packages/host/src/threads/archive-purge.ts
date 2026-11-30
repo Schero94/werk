@@ -24,17 +24,11 @@ export const STAGED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Sync tombstones older than this are pruned during periodic GC. */
 export const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** Run `VACUUM FULL` on local PGlite once at least this many threads are purged in one pass. */
-export const FULL_VACUUM_THRESHOLD = 5;
-
-/** Per-installation document recording the one-time upgrade GC version and last `VACUUM FULL` timestamp. */
+/** Per-installation document recording the one-time upgrade GC version. */
 export const STORAGE_GC_DOC = 'storage-gc.json';
 
-/** Bump this when a new release needs a one-time full cleanup + compaction pass on upgrade. */
+/** Bump this when a new release needs a one-time cleanup pass on upgrade. */
 export const STORAGE_GC_VERSION = 1;
-
-/** Periodic `VACUUM FULL` cadence on local PGlite when deletions occur below `FULL_VACUUM_THRESHOLD`. */
-const PERIODIC_FULL_VACUUM_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Wait briefly after host boot before running the first GC pass so startup stays instant. */
 const PURGE_STARTUP_DELAY_MS = 30_000;
@@ -311,10 +305,8 @@ export async function purgeExpiredArchivedThreads(
 
     await ctx.store.flush();
     ctx.broadcastWorkspace();
-    const compactMode =
-      deletedThreads.length >= FULL_VACUUM_THRESHOLD ? 'full' : 'standard';
-
-    await ctx.storage.compact?.(compactMode);
+    // Use non-rewriting VACUUM so background GC never monopolizes PGlite's single connection with VACUUM FULL.
+    await ctx.storage.compact?.('standard');
   }
 
   return {deletedThreads, removedWorktrees};
@@ -625,31 +617,23 @@ export class ArchivePurger {
         .pruneTombstones?.(now - TOMBSTONE_RETENTION_MS)
         .catch(() => 0);
 
-      // One-time upgrade GC always runs full compaction on local PGlite (reclaiming pre-existing
-      // bloat); afterwards, full compaction also runs when orphaned DB rows were swept or weekly
-      // if threads were deleted below the per-pass threshold.
-      const periodicFullDue =
-        result.deletedThreads.length > 0 &&
-        now - gcState.lastFullVacuumAt >= PERIODIC_FULL_VACUUM_MS;
+      // Run non-rewriting VACUUM when the one-time upgrade pass or orphan sweep removed DB rows and
+      // purgeExpiredArchivedThreads did not already compact. Never run VACUUM FULL automatically in the
+      // background: rewriting every table monopolizes PGlite's single connection for tens of seconds.
+      const needsExtraCompact =
+        (isUpgradeGc || sweep.removedDbThreadLogs > 0) &&
+        result.deletedThreads.length === 0;
 
-      const needsExtraFullCompact =
-        (isUpgradeGc || sweep.removedDbThreadLogs > 0 || periodicFullDue) &&
-        result.deletedThreads.length < FULL_VACUUM_THRESHOLD;
-
-      let didFullVacuum = result.deletedThreads.length >= FULL_VACUUM_THRESHOLD;
-
-      if (needsExtraFullCompact) {
-        await this.ctx.storage.compact?.('full').catch(err => {
+      if (needsExtraCompact) {
+        await this.ctx.storage.compact?.('standard').catch(err => {
           console.warn('Storage GC compaction failed:', err);
         });
-
-        didFullVacuum = true;
       }
 
-      if (isUpgradeGc || didFullVacuum) {
+      if (isUpgradeGc) {
         await writeStorageGcState(this.ctx.storage.documents, {
           version: STORAGE_GC_VERSION,
-          lastFullVacuumAt: didFullVacuum ? now : gcState.lastFullVacuumAt,
+          lastFullVacuumAt: gcState.lastFullVacuumAt,
         }).catch(err => {
           console.warn('Could not persist storage GC state:', err);
         });

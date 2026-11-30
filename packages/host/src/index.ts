@@ -192,7 +192,6 @@ export {
   type ArchivePurgeOptions,
   type ArchivePurgeResult,
   destroyThread,
-  FULL_VACUUM_THRESHOLD,
   ORPHAN_MIN_AGE_MS,
   type OrphanSweepOptions,
   type OrphanSweepResult,
