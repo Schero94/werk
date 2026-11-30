@@ -42,7 +42,7 @@ export function BotHello({
   return (
     <div className="relative isolate flex min-h-full w-full animate-[rise-in_300ms_var(--ease-out)] flex-col pt-8">
       <PixelDither />
-      <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-10 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-5 px-8 py-10 text-center max-md:px-4 max-md:py-6">
         <BotFace face={bot.face} shape={bot.shape} size={72} seed={bot.id} />
         <div className="flex max-w-[480px] flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
@@ -65,8 +65,8 @@ export function BotHello({
         </div>
       </div>
 
-      <div className="w-full overflow-hidden [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4">
+      <div className="w-full overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto w-full max-w-(--content-width) px-8 pb-4 max-md:px-4">
           {routines.length > 0 && (
             <section className="flex flex-col">
               <h2 className="px-1 pb-1 type-caption text-muted-soft">

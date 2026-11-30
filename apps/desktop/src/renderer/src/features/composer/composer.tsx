@@ -36,7 +36,7 @@ export function ComposerDock({
     <div className="@container/chat w-full shrink-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
-          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4 max-md:px-3 max-md:pb-3',
+          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4 max-md:gap-1.5 max-md:pt-1.5 max-md:pb-2.5',
           COLUMN_GUTTER,
           bot && BOT_GUTTER,
           className,
@@ -324,7 +324,7 @@ export function Composer({
       <div
         className={cn(
           // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
-          'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
+          'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
           disabled && 'bg-surface-soft shadow-none',
         )}
       >
@@ -369,7 +369,7 @@ export function Composer({
         />
         <div className="flex items-center justify-between gap-2">
           {/* Pulled left so the chips' text lines up with the text box. */}
-          <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0">
+          <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
             <Button
               variant="ghost"
               size="icon-sm"

@@ -30,9 +30,11 @@ export function usePlace(
   const project = projectId
     ? workspace?.projects.find(p => p.id === projectId)
     : undefined;
+
   const rawWorktree = rawWorktreeId
     ? project?.worktrees.find(w => w.id === rawWorktreeId)
     : undefined;
+
   const worktreeId =
     cloudOnly && rawWorktreeId && rawWorktree?.placement !== 'cloud'
       ? null
@@ -46,7 +48,13 @@ export function usePlace(
       ? (thread?.placement ?? 'local')
       : (workspace?.activePlacement ?? 'local');
 
-  const cloudThread = cloudOnly ? Boolean(thread) : thread?.placement === 'cloud';
+  const cloudThread = cloudOnly
+    ? thread?.placement === 'cloud'
+    : thread?.placement === 'cloud';
+
+  // A synced desktop thread viewed on a cloud-only host: its checkout only lives on the user's Mac.
+  const localOnCloud =
+    cloudOnly && Boolean(thread) && thread?.placement !== 'cloud';
 
   // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
   // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.
@@ -120,8 +128,8 @@ export function usePlace(
   );
 
   const conflictPlace = useMemo(
-    () => (projectId ? {projectId, worktreeId} : null),
-    [projectId, worktreeId],
+    () => (projectId && !localOnCloud ? {projectId, worktreeId} : null),
+    [projectId, worktreeId, localOnCloud],
   );
 
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.
@@ -129,15 +137,17 @@ export function usePlace(
   const reloadConflicts = conflicts.reload;
   // With several agents running, pushes come in bursts as their turns start and end; one read covers a burst.
   useEffect(() => {
+    if (localOnCloud) return;
     const timer = setTimeout(() => void reloadConflicts(), 300);
 
     return () => clearTimeout(timer);
-  }, [workspace, reloadConflicts]);
+  }, [workspace, reloadConflicts, localOnCloud]);
 
   return {
     worktreeId,
     placement,
     cloudThread,
+    localOnCloud,
     /** The checkout in view, by `placeKey`. */
     place,
     key: projectId ? placeKey(projectId, worktreeId) : null,

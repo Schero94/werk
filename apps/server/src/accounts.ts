@@ -194,26 +194,54 @@ export class AccountDirectory {
     };
   }
 
+  /** Short-lived cache of authenticated sessions keyed by token hash so bursts of RPCs don't hit Postgres each time. */
+  private readonly authCache = new Map<
+    string,
+    {session: Session; expiresAt: number}
+  >();
+
   /** The session a token belongs to, noting it was seen (at most once a minute); undefined when unknown or ended. */
   async authenticate(token: string | undefined): Promise<Session | undefined> {
     if (!token) return undefined;
+    const tokenHash = hash(token);
+    const now = this.now();
+    const cached = this.authCache.get(tokenHash);
+
+    if (
+      cached &&
+      cached.expiresAt > now &&
+      now - cached.session.lastSeenAt <= 60_000
+    ) {
+      return {...cached.session};
+    }
+
     const row = (
       await this.sql.query<SessionRow>(
         `select id, account_id, device, created_at::text, last_seen_at::text from sessions where token_hash = $1`,
-        [hash(token)],
+        [tokenHash],
       )
     )[0];
 
-    if (!row) return undefined;
+    if (!row) {
+      this.authCache.delete(tokenHash);
+
+      return undefined;
+    }
+
     const found = session(row);
 
-    if (this.now() - found.lastSeenAt > 60_000) {
-      found.lastSeenAt = this.now();
+    if (now - found.lastSeenAt > 60_000) {
+      found.lastSeenAt = now;
       await this.sql.query(
         'update sessions set last_seen_at = $2 where id = $1',
         [found.id, found.lastSeenAt],
       );
     }
+
+    this.authCache.set(tokenHash, {
+      session: {...found},
+      expiresAt: now + 5_000,
+    });
 
     return found;
   }
@@ -230,6 +258,10 @@ export class AccountDirectory {
 
   /** Signs a device out; only the account's own sessions can be ended. */
   async endSession(accountId: string, id: string): Promise<boolean> {
+    for (const [k, v] of this.authCache) {
+      if (v.session.id === id) this.authCache.delete(k);
+    }
+
     return (
       (
         await this.sql.query(

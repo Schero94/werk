@@ -630,12 +630,12 @@ export function NewThread({
     // The greeting fills the page and the composer sits at the bottom, where the docked one will be once it starts.
     <div
       className={cn(
-        'relative isolate flex min-h-full w-full flex-col pt-8',
+        'relative isolate flex min-h-full w-full flex-col pt-8 max-md:pt-2',
         rise && 'animate-[rise-in_300ms_var(--ease-out)]',
       )}
     >
       <PixelDither />
-      <div className="flex flex-1 flex-col items-center justify-center gap-5 py-10 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-5 px-4 py-10 text-center max-md:gap-3 max-md:py-4">
         <Mascot size={88} />
         <div className="flex flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
@@ -681,8 +681,8 @@ export function NewThread({
       {/* Reserves a scrollbar gutter like the composer's dock, so both centre alike; the extra inset keeps the list
       just inside the composer's edges. Reserving a steady height for up to 5 tools + footer keeps the greeting above
       in one place when switching between branches/worktrees with different lists. */}
-      <div className="w-full overflow-hidden [scrollbar-gutter:stable_both-edges]">
-        <div className="mx-auto flex min-h-[272px] w-full max-w-(--content-width) flex-col justify-end px-8 pb-4">
+      <div className="w-full overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto flex min-h-[272px] w-full max-w-(--content-width) flex-col justify-end px-8 pb-4 max-md:min-h-0 max-md:px-4 max-md:pb-2">
           <StartingPoints
             {...(() => {
               const own = threads.filter(

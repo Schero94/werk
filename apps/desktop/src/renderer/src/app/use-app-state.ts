@@ -111,7 +111,13 @@ export function useAppState(callbacks: Callbacks) {
   const restoreOnShow = useRef<Restored | null>(null);
   const [restored, setRestored] = useState<Restored | null>(null);
   // A thread opened here and shown at once, while main switches to it and sends its session.
-  const opening = useRef<{thread: string; placeOf: Workspace} | null>(null);
+  const opening = useRef<{
+    thread: string;
+    placeOf: Workspace;
+    cachedCount?: number;
+    cachedLastSeq?: number;
+  } | null>(null);
+
   const [openingThread, setOpeningThread] = useState<string | null>(null);
   const shownSession = useRef(session);
   shownSession.current = session;
@@ -132,11 +138,39 @@ export function useAppState(callbacks: Callbacks) {
       if (events.length) dispatch({type: 'events', events});
     };
 
+    // Recently viewed threads stay in memory so switching back is instant instead of blanking while the host reloads.
+    const MAX_CACHED_SESSIONS = 16;
+    const sessionCache = new Map<
+      string,
+      {info: SessionInfo; events: CoreEvent[]}
+    >();
+
+    const cacheSession = (
+      id: string,
+      info: SessionInfo,
+      events: CoreEvent[],
+    ) => {
+      sessionCache.delete(id);
+      sessionCache.set(id, {info, events: events.slice()});
+
+      if (sessionCache.size > MAX_CACHED_SESSIONS) {
+        const oldest = sessionCache.keys().next().value;
+        if (oldest !== undefined) sessionCache.delete(oldest);
+      }
+    };
+
     const showSession = (
       info: SessionInfo,
       navigated: boolean,
       replaced = false,
     ) => {
+      const incomingLastSeq = info.events.at(-1)?.seq ?? -1;
+      const cachedHit =
+        opening.current !== null &&
+        opening.current.thread === info.threadId &&
+        opening.current.cachedCount === info.events.length &&
+        opening.current.cachedLastSeq === incomingLastSeq;
+
       // Anything queued is for the thread shown before, or already in its saved events.
       cancelAnimationFrame(frame);
       frame = 0;
@@ -150,8 +184,16 @@ export function useAppState(callbacks: Callbacks) {
       openProject.current = info.projectId;
       setSession(info);
       setQueued(info.queued);
-      dispatch({type: 'load', events: info.events});
-      lastSeq = info.events.at(-1)?.seq ?? -1;
+
+      if (!cachedHit) {
+        dispatch({type: 'load', events: info.events});
+      }
+
+      if (info.threadId) {
+        cacheSession(info.threadId, info, info.events);
+      }
+
+      lastSeq = incomingLastSeq;
       catchingUp = null;
       turns.current = info.events.filter(e => e.type === 'turn.started').length;
       latest.current.onSessionShown(info, !first && navigated, replaced);
@@ -231,6 +273,12 @@ export function useAppState(callbacks: Callbacks) {
       if (event.seq <= lastSeq) return;
       lastSeq = event.seq;
       pending.push(event);
+
+      if (openThread.current) {
+        const cached = sessionCache.get(openThread.current);
+        if (cached) cached.events.push(event);
+      }
+
       // Turn boundaries apply at once, so status changes aren't a frame late; deltas wait for the frame.
       if (event.type === 'turn.started' || event.type === 'turn.finished') {
         cancelAnimationFrame(frame);
@@ -305,17 +353,22 @@ export function useAppState(callbacks: Callbacks) {
 
       const was = openThread.current;
       const now = shownSession.current;
-      // Until the session comes, the thread keeps the old one's settings (model, effort) rather than showing none.
-      const info: SessionInfo | null = now && {
-        ...now,
-        threadId: id,
-        projectId: t.projectId,
-        error: null,
-        errorSource: null,
-        spend: null,
-        events: [],
-        queued: [],
-      };
+      const cached = sessionCache.get(id);
+      const cachedEvents = cached?.events ?? [];
+      const cachedLastSeq = cachedEvents.at(-1)?.seq ?? -1;
+      // Until the session comes, show the cached thread right away (or keep the old one's settings if uncached).
+      const info: SessionInfo | null = cached
+        ? {...cached.info, events: cachedEvents}
+        : now && {
+            ...now,
+            threadId: id,
+            projectId: t.projectId,
+            error: null,
+            errorSource: null,
+            spend: null,
+            events: [],
+            queued: [],
+          };
 
       if (info) setSession(info);
 
@@ -323,12 +376,15 @@ export function useAppState(callbacks: Callbacks) {
       frame = 0;
       pending = [];
       catchingUp = null;
-      lastSeq = -1;
-      turns.current = 0;
+      lastSeq = cached ? cachedLastSeq : -1;
+      turns.current = cached
+        ? cachedEvents.filter(ev => ev.type === 'turn.started').length
+        : 0;
+
       openThread.current = id;
       openProject.current = t.projectId;
-      setQueued([]);
-      dispatch({type: 'load', events: []});
+      setQueued(cached?.info.queued ?? []);
+      dispatch({type: 'load', events: cachedEvents});
 
       const placeOf: Workspace = {
         ...ws,
@@ -338,8 +394,16 @@ export function useAppState(callbacks: Callbacks) {
         activePlacement: t.placement ?? homePlacement(ws),
       };
 
-      opening.current = {thread: id, placeOf};
-      setOpeningThread(id);
+      opening.current = cached
+        ? {
+            thread: id,
+            placeOf,
+            cachedCount: cachedEvents.length,
+            cachedLastSeq,
+          }
+        : {thread: id, placeOf};
+
+      setOpeningThread(cached ? null : id);
       lastWorkspace.current = placeOf;
       setWorkspace(placeOf);
       if (info && was !== null)

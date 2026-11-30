@@ -17,7 +17,7 @@ import {SEVERITY} from './severity';
 import type {ReviewApi} from './use-review';
 
 const POPOVER =
-  'absolute top-full right-0 z-50 mt-1 w-[380px] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
+  'absolute top-full right-0 z-50 mt-1 w-[min(380px,calc(100vw-2rem))] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
 
 /** How many of its latest steps the popover shows while it runs. */
 const STEPS_SHOWN = 6;

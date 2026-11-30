@@ -7,10 +7,11 @@
  * enough; in a narrow one BOT_GUTTER widens both alike, so the face still fits and the edges still match.
  */
 export const BOT_ROW =
-  'flex max-w-[calc(80%+2rem)] -ml-8 items-start gap-2.5 self-start';
+  'flex max-w-[calc(80%+2rem)] max-md:max-w-[calc(92%+1.75rem)] -ml-8 max-md:-ml-7 items-start gap-2.5 max-md:gap-2 self-start';
 
 /** The column's side padding in a bot's conversation: room for the hanging face when the window is narrow. */
-export const BOT_GUTTER = '[--gutter:3rem] @min-[880px]/chat:[--gutter:1.5rem]';
+export const BOT_GUTTER =
+  '[--gutter:3rem] @min-[880px]/chat:[--gutter:1.5rem] max-md:pl-10 max-md:pr-3.5';
 
 /** Side padding of the transcript's column and the composer's dock, so the two always line up. */
-export const COLUMN_GUTTER = 'px-[var(--gutter,1.5rem)]';
+export const COLUMN_GUTTER = 'px-[var(--gutter,1.5rem)] max-md:px-3.5';

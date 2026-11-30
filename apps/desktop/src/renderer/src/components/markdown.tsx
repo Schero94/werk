@@ -125,7 +125,10 @@ function renderCode(
     // Monospace alone marks code; a box on every identifier breaks the line into patches.
     const code = (
       <code
-        className={cn('font-mono text-[0.88em] text-ink', className)}
+        className={cn(
+          'font-mono text-[0.88em] text-ink [overflow-wrap:anywhere]',
+          className,
+        )}
         {...props}
       >
         {children}

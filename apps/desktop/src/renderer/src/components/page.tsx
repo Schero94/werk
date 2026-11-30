@@ -11,8 +11,8 @@ function Page({
   return (
     <div
       className={cn(
-        'mx-auto max-w-[520px] origin-top px-6 pt-[12vh] pb-8 animate-[rise-in_300ms_var(--ease-out)]',
-        wide && 'max-w-[880px] pt-[8vh]',
+        'mx-auto max-w-[520px] origin-top px-6 pt-[12vh] pb-8 animate-[rise-in_300ms_var(--ease-out)] max-md:px-4 max-md:pt-4 max-md:pb-6',
+        wide && 'max-w-[880px] pt-[8vh] max-md:pt-4',
         className,
       )}
       {...props}

@@ -154,6 +154,12 @@ function Explorer({
     setKind(k);
     setSelected(null);
     reset();
+
+    if (window.matchMedia('(max-width: 767px)').matches) {
+      document
+        .querySelector('[data-usage-top]')
+        ?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
   };
 
   const k = kind ? kindInfo(kind) : null;
@@ -234,8 +240,11 @@ function Explorer({
   const DreamIcon = kindInfo('dreaming').icon;
 
   return (
-    <div className="mx-auto flex h-full max-w-[1040px] animate-[rise-in_300ms_var(--ease-out)] gap-8 px-6 pt-[5vh] pb-8">
-      <aside className="flex w-[232px] shrink-0 flex-col overflow-y-auto">
+    <div
+      data-usage-top
+      className="mx-auto flex h-full max-w-[1040px] animate-[rise-in_300ms_var(--ease-out)] gap-8 px-6 pt-[5vh] pb-8 max-md:h-auto max-md:flex-col max-md:gap-6 max-md:px-4 max-md:pt-4 max-md:pb-6"
+    >
+      <aside className="flex w-[232px] shrink-0 flex-col overflow-y-auto max-md:order-2 max-md:w-full max-md:overflow-visible max-md:border-t max-md:border-hairline max-md:pt-5">
         <SidebarSection className="mt-0">Usage</SidebarSection>
         {nav(
           'all',
@@ -302,7 +311,7 @@ function Explorer({
         )}
       </aside>
 
-      <main className="flex min-w-0 flex-1 flex-col gap-6">
+      <main className="flex min-w-0 flex-1 flex-col gap-6 max-md:order-1">
         <header className="flex items-start gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex items-center gap-2 type-small text-muted-ink">

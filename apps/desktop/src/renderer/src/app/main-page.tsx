@@ -123,6 +123,10 @@ interface Props {
   };
   threadContext: ReturnType<typeof useThreadContext>;
   running: boolean;
+  /** True while an uncached thread's events are still arriving from the host. */
+  opening?: boolean;
+  /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
+  readOnly?: boolean;
   transcriptStore: TranscriptStore;
   hasItems: boolean;
   /** The key fix for an error that stopped the session: saving the key only fixes the session. */
@@ -554,6 +558,8 @@ function Transcript({
   nav,
   bots,
   queued,
+  opening,
+  readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
 
@@ -563,36 +569,58 @@ function Transcript({
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}
+          loading={opening}
           pricing={session.pricing}
           onShowCost={turnsAfter => {
             threadContext.selectFromEnd(turnsAfter);
             nav.openPage({kind: 'context'});
           }}
-          // A bot keeps one conversation, so it can't be forked into a second.
+          // A bot keeps one conversation, so it can't be forked into a second; read-only local threads can't mutate.
           onFork={
-            session.threadId && !bot ? turns => void fork(turns) : undefined
+            session.threadId && !bot && !readOnly
+              ? turns => void fork(turns)
+              : undefined
           }
-          onResume={() => void send(RESUME_MESSAGE, [], {kind: 'resume'})}
-          onContinue={() =>
-            void send(CONTINUE_MESSAGE, [], {kind: 'resume', after: 'stopped'})
+          onResume={
+            readOnly
+              ? undefined
+              : () => void send(RESUME_MESSAGE, [], {kind: 'resume'})
           }
-          onRetry={() =>
-            void send(RETRY_MESSAGE, [], {kind: 'resume', after: 'failed'})
+          onContinue={
+            readOnly
+              ? undefined
+              : () =>
+                  void send(CONTINUE_MESSAGE, [], {
+                    kind: 'resume',
+                    after: 'stopped',
+                  })
           }
-          onCondense={() =>
-            void send(CONDENSE_MESSAGE, [], {
-              kind: 'resume',
-              after: 'context-full',
-            })
+          onRetry={
+            readOnly
+              ? undefined
+              : () =>
+                  void send(RETRY_MESSAGE, [], {
+                    kind: 'resume',
+                    after: 'failed',
+                  })
+          }
+          onCondense={
+            readOnly
+              ? undefined
+              : () =>
+                  void send(CONDENSE_MESSAGE, [], {
+                    kind: 'resume',
+                    after: 'context-full',
+                  })
           }
           onRetryMemory={
-            session.threadId
+            session.threadId && !readOnly
               ? () => void host.send({type: 'memory.retry'})
               : undefined
           }
-          keyFix={keyFix}
+          keyFix={readOnly ? undefined : keyFix}
           onEditWorkingWords={() => nav.openSettings('editor')}
-          onAnswer={answer}
+          onAnswer={readOnly ? async () => {} : answer}
           bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
           pinned={
             bot && (

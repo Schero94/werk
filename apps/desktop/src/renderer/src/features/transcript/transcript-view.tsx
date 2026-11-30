@@ -3,6 +3,7 @@ import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/views';
 import {
+  ArrowDownIcon,
   BotIcon,
   CalendarClockIcon,
   GaugeIcon,
@@ -243,6 +244,7 @@ export function TranscriptView({
   pinned,
   onEditWorkingWords,
   bot,
+  loading = false,
 }: {
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
   threadId?: string | null;
@@ -275,6 +277,8 @@ export function TranscriptView({
   onEditWorkingWords?: () => void;
   /** A bot's conversation: its turns read as messages, with one line saying what it's doing (see `bot-turns.ts`). */
   bot?: BotLook;
+  /** True while the thread's transcript is still loading from the host. */
+  loading?: boolean;
 }) {
   const end = useRef<HTMLDivElement>(null);
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
@@ -328,7 +332,12 @@ export function TranscriptView({
     [],
   );
 
-  const follow = useFollowEnd(end, items, `${threadId}:${lastUser}`, atEnd);
+  const {follow, away} = useFollowEnd(
+    end,
+    items,
+    `${threadId}:${lastUser}`,
+    atEnd,
+  );
 
   // Earlier turns rendering in above the latest keep the reader at the end, where they were.
   useLayoutEffect(() => {
@@ -474,7 +483,7 @@ export function TranscriptView({
                                   >
                                     <div
                                       className={cn(
-                                        'mx-auto flex max-w-(--content-width) flex-col gap-3 pt-6 pb-4',
+                                        'mx-auto flex max-w-(--content-width) flex-col gap-3 pt-6 pb-4 max-md:pt-3 max-md:pb-3',
                                         COLUMN_GUTTER,
                                         // Set here, not inherited: a subagent's transcript nests inside a bot's.
                                         isBot
@@ -484,7 +493,8 @@ export function TranscriptView({
                                     >
                                       {pinned && (
                                         // Starts at the scroll area's edge, fading the turns out as they pass under it.
-                                        <div className="pointer-events-none sticky top-0 z-20 -mx-[var(--gutter,1.5rem)] -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-[var(--gutter,1.5rem)] pt-3 pb-6">
+                                        // Hidden on mobile where MobileShell already shows the bot header.
+                                        <div className="pointer-events-none sticky top-0 z-20 -mx-[var(--gutter,1.5rem)] -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-[var(--gutter,1.5rem)] pt-3 pb-6 max-md:hidden">
                                           {pinned}
                                         </div>
                                       )}
@@ -492,6 +502,24 @@ export function TranscriptView({
                                         <div ref={top} className="h-px" />
                                       ) : (
                                         header
+                                      )}
+                                      {loading && segments.length === 0 && (
+                                        <div
+                                          aria-label="Loading thread"
+                                          className="flex flex-col gap-4 py-4"
+                                        >
+                                          <div className="ml-auto h-9 w-3/5 rounded-2xl bg-surface-soft/80 animate-pulse" />
+                                          <div className="space-y-2.5 pr-8">
+                                            <div className="h-3.5 w-4/5 rounded bg-surface-soft/80 animate-pulse" />
+                                            <div className="h-3.5 w-3/5 rounded bg-surface-soft/70 animate-pulse" />
+                                            <div className="h-3.5 w-2/3 rounded bg-surface-soft/60 animate-pulse" />
+                                          </div>
+                                          <div className="ml-auto h-9 w-1/2 rounded-2xl bg-surface-soft/80 animate-pulse" />
+                                          <div className="space-y-2.5 pr-12">
+                                            <div className="h-3.5 w-3/4 rounded bg-surface-soft/80 animate-pulse" />
+                                            <div className="h-3.5 w-1/2 rounded bg-surface-soft/70 animate-pulse" />
+                                          </div>
+                                        </div>
                                       )}
                                       {segments
                                         .slice(hidden)
@@ -742,6 +770,23 @@ export function TranscriptView({
                                               )}
                                             </>
                                           )}
+                                        </div>
+                                      )}
+                                      {away && (
+                                        <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center">
+                                          <button
+                                            type="button"
+                                            onClick={follow.jumpToEnd}
+                                            aria-label="Jump to latest"
+                                            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-colors hover:bg-floor-hover active:scale-95"
+                                          >
+                                            <ArrowDownIcon size={13} />
+                                            <span>
+                                              {running
+                                                ? 'Follow latest'
+                                                : 'Jump to latest'}
+                                            </span>
+                                          </button>
                                         </div>
                                       )}
                                       <div ref={end} />
@@ -1040,10 +1085,14 @@ interface FollowEnd {
   scroller: () => Element | null;
   /** Stops following, e.g. to put the reader back where they were reading. */
   hold: () => void;
+  /** Jumps back to the bottom and resumes following. */
+  jumpToEnd: () => void;
 }
 
 /** How close to the bottom, in pixels, still counts as reading the latest. */
 const FOLLOW_SLACK = 32;
+/** Distance from the bottom (px) before showing the jump-to-latest pill. */
+const AWAY_THRESHOLD = 280;
 
 /**
  * Keeps the transcript scrolled to its end as items arrive while the reader is at the bottom. It lets go once they
@@ -1054,15 +1103,27 @@ function useFollowEnd(
   items: unknown,
   restart: string,
   onAtEnd?: () => void,
-): FollowEnd {
+): {follow: FollowEnd; away: boolean} {
   const following = useRef(true);
   const scrollerRef = useRef<Element | null>(null);
+  const [away, setAway] = useState(false);
+  const awayRef = useRef(false);
   // Read from effects only; one stable object, so effects that take it don't re-run.
   const [follow] = useState<FollowEnd>(() => ({
     following: () => following.current,
     scroller: () => scrollerRef.current,
     hold: () => {
       following.current = false;
+    },
+    jumpToEnd: () => {
+      following.current = true;
+      awayRef.current = false;
+      setAway(false);
+      const scroller = scrollerRef.current;
+      if (scroller)
+        scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
+      else end.current?.scrollIntoView({block: 'end', behavior: 'smooth'});
+      atEnd.current?.();
     },
   }));
 
@@ -1080,6 +1141,11 @@ function useFollowEnd(
     touched.current = false;
     lastTop.current = -Infinity;
     lastHeight.current = 0;
+
+    if (awayRef.current) {
+      awayRef.current = false;
+      setAway(false);
+    }
   }, [restart]);
 
   // Found once, before the effect below first scrolls, and before paint, so a reader put back somewhere has it.
@@ -1106,12 +1172,20 @@ function useFollowEnd(
 
       lastTop.current = top;
       lastHeight.current = height;
-      if (height - top - scroller.clientHeight <= FOLLOW_SLACK) {
+      const distFromEnd = height - top - scroller.clientHeight;
+      if (distFromEnd <= FOLLOW_SLACK) {
         following.current = true;
         atEnd.current?.();
       } else if (up) following.current = false;
       else if (following.current && !touched.current)
         scroller.scrollTop = height;
+
+      const isAway = !following.current && distFromEnd > AWAY_THRESHOLD;
+
+      if (isAway !== awayRef.current) {
+        awayRef.current = isAway;
+        setAway(isAway);
+      }
     };
 
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
@@ -1159,7 +1233,7 @@ function useFollowEnd(
     else end.current?.scrollIntoView({block: 'end'});
   }, [items, end]);
 
-  return follow;
+  return {follow, away};
 }
 
 /**

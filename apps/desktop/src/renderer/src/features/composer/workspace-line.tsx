@@ -223,8 +223,8 @@ export function WorkspaceLine({
   );
 
   return (
-    <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft">
-      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+    <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft max-md:gap-2 max-md:px-1">
+      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-3 max-md:flex-nowrap max-md:gap-2.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[scrollbar-width:none]">
         {project.sources.map(a => (
           <span
             key={a.id}

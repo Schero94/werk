@@ -43,7 +43,7 @@ export function SettingsPage({
     // Wider than other pages: each section puts its title in a rail beside its controls.
     <Page
       wide
-      className="@container/settings max-w-[1040px] px-10"
+      className="@container/settings max-w-[1040px] px-10 max-md:px-4"
       onKeyDown={e => e.key === 'Escape' && onClose()}
     >
       <PageBody key={tab} className="gap-0">

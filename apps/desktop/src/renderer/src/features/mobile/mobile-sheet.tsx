@@ -85,9 +85,9 @@ export function MobileSheet({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+            className="-mr-1 flex size-9 shrink-0 items-center justify-center rounded-md text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
           >
-            <XIcon size={15} />
+            <XIcon size={16} />
           </button>
         </div>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">

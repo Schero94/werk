@@ -72,7 +72,7 @@ const GROUP_END = 'rounded-r-[calc(var(--radius-control)-1px)]';
 
 // Shared by the commit and review popovers.
 const POPOVER =
-  'absolute top-full right-0 z-50 mt-1 w-[440px] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
+  'absolute top-full right-0 z-50 mt-1 w-[min(440px,calc(100vw-2rem))] overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md)';
 
 const FIELD =
   'block w-full rounded-(--radius-input) border border-input-border bg-surface px-2.5 py-1.5 type-body text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:shadow-[0_0_0_3px_var(--color-focus-ring)]';

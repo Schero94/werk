@@ -464,6 +464,8 @@ export class PgThreadLog implements ThreadLog {
   /** Every thread's saved state, loaded whole on first use. */
   private metas: Map<string, ThreadMeta> | undefined;
   private metasLoading: Promise<Map<string, ThreadMeta>> | undefined;
+  /** In-flight metadata query coalescing for shared-writer mode. */
+  private readonly sharedMetaPending = new Map<string, Promise<ThreadMeta>>();
 
   /** Map order is recency order. */
   private readonly texts = new Map<string, CachedText>();
@@ -491,7 +493,7 @@ export class PgThreadLog implements ThreadLog {
   async readEvents(id: string): Promise<CoreEvent[]> {
     const version = (await this.meta(id)).version;
     if (version === 0) return [];
-    const cached = await this.cachedText(id);
+    const cached = this.cachedText(id, version);
     if (cached?.events !== undefined)
       return JSON.parse(cached.events) as CoreEvent[];
 
@@ -510,7 +512,7 @@ export class PgThreadLog implements ThreadLog {
   async readHistory(id: string): Promise<History> {
     const version = (await this.meta(id)).version;
     if (version === 0) return [];
-    const cached = await this.cachedText(id);
+    const cached = this.cachedText(id, version);
     if (cached?.messages !== undefined)
       return unpackHistory(
         JSON.parse(cached.messages) as ThreadData['history'],
@@ -533,11 +535,11 @@ export class PgThreadLog implements ThreadLog {
     return {threads: this.texts.size, chars: this.textChars};
   }
 
-  private async cachedText(id: string): Promise<CachedText | undefined> {
+  private cachedText(id: string, version: number): CachedText | undefined {
     const text = this.texts.get(id);
     if (!text) return undefined;
 
-    if (text.version !== (await this.meta(id)).version) {
+    if (text.version !== version) {
       this.dropText(id);
 
       return undefined;
@@ -963,6 +965,7 @@ export class PgThreadLog implements ThreadLog {
     this.emptyJournals.clear();
     this.metas = undefined;
     this.metasLoading = undefined;
+    this.sharedMetaPending.clear();
   }
 
   /** Every thread with a saved conversation or journal, for copying out. */
@@ -1014,37 +1017,48 @@ export class PgThreadLog implements ThreadLog {
 
   private async meta(id: string): Promise<ThreadMeta> {
     if (this.sharedWriter) {
-      const rows = await this.sql.query<{
-        version: string;
-        journal_version: string;
-        size: string;
-      }>(
-        `select version::text as version, journal_version::text as journal_version, size::text as size
-         from thread_logs where account_id = $1 and thread_id = $2`,
-        [this.accountId, id],
-      );
+      const pending = this.sharedMetaPending.get(id);
+      if (pending) return pending;
 
-      const row = rows[0];
-      const latest: ThreadMeta = row
-        ? {
-            version: Number(row.version),
-            journal: Number(row.journal_version),
-            size: Number(row.size),
-          }
-        : NO_META;
+      const query = (async () => {
+        const rows = await this.sql.query<{
+          version: string;
+          journal_version: string;
+          size: string;
+        }>(
+          `select version::text as version, journal_version::text as journal_version, size::text as size
+           from thread_logs where account_id = $1 and thread_id = $2`,
+          [this.accountId, id],
+        );
 
-      const cached = this.texts.get(id);
+        const row = rows[0];
+        const latest: ThreadMeta = row
+          ? {
+              version: Number(row.version),
+              journal: Number(row.journal_version),
+              size: Number(row.size),
+            }
+          : NO_META;
 
-      if (cached && cached.version !== latest.version) {
-        this.dropText(id);
-        this.kept.delete(id);
-      }
+        const cached = this.texts.get(id);
 
-      if (latest.journal !== 0) {
-        this.emptyJournals.delete(id);
-      }
+        if (cached && cached.version !== latest.version) {
+          this.dropText(id);
+          this.kept.delete(id);
+        }
 
-      return latest;
+        if (latest.journal !== 0) {
+          this.emptyJournals.delete(id);
+        }
+
+        return latest;
+      })().finally(() => {
+        this.sharedMetaPending.delete(id);
+      });
+
+      this.sharedMetaPending.set(id, query);
+
+      return query;
     }
 
     return (await this.allMetas()).get(id) ?? NO_META;
