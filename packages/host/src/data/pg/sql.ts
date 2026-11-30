@@ -65,7 +65,9 @@ function serializeError(err) {
 (async () => {
   let db;
   try {
-    db = await PGlite.create(workerData.dir);
+    db = workerData.dir
+      ? await PGlite.create({dataDir: workerData.dir, relaxedDurability: true})
+      : await PGlite.create();
     await db.query("select set_config('app.account_id', 'local', false)");
   } catch (err) {
     parentPort.postMessage({type: 'init-error', error: serializeError(err)});
@@ -83,6 +85,9 @@ function serializeError(err) {
           await db.exec(msg.text);
           parentPort.postMessage({id: msg.id, ok: true});
         } else if (msg.op === 'close') {
+          if (workerData.dir) {
+            await db.exec('CHECKPOINT').catch(() => {});
+          }
           await db.close();
           parentPort.postMessage({id: msg.id, ok: true});
         }

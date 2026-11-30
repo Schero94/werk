@@ -277,9 +277,25 @@ export class HostRuntime {
       this.remoteWatcher?.stop();
       this.remoteWatcher = new RemoteSyncWatcher({
         ...remoteStorage,
+        origin: rawForWatch.origin,
         onUnauthorized: this.deps.onAccountUnauthorized,
-        onChange: () => {
-          rawForWatch.invalidateCache('all');
+        onChange: scope => {
+          rawForWatch.invalidateCache(scope);
+
+          if (typeof scope === 'object' && 'threadId' in scope) {
+            if (!built.context.threads.running(scope.threadId)) {
+              built.context.threads.discard(scope.threadId);
+
+              if (built.context.store.activeThreadId === scope.threadId) {
+                built.context.broadcastSession();
+              }
+            }
+
+            built.context.broadcastWorkspace();
+
+            return;
+          }
+
           void built.context
             .syncFromDisk()
             .then(() => built.context.broadcastWorkspace())

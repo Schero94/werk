@@ -1,3 +1,5 @@
+import {randomUUID} from 'node:crypto';
+
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
 import type {ThreadData} from '../stores/workspace/types';
@@ -260,13 +262,25 @@ export interface RemoteStorageOptions {
   maxCacheEntries?: number;
   /** Max retries for transient 5xx/network errors on idempotent reads (default: 2). */
   readRetries?: number;
+  /** Stable client origin id sent via `x-loop-origin` so the sync watcher ignores self-echoes. */
+  origin?: string;
 }
 
 export interface RemoteStorage extends Storage {
+  /** Stable client origin id attached to outbound storage RPC writes. */
+  readonly origin: string;
   /** Clears cached remote reads (called when cloud SSE push signals another device wrote). */
   invalidateCache(
     scope?: 'all' | 'workspace' | 'documents' | {threadId: string},
   ): void;
+}
+
+function cloneValue<T>(value: T): T {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+
+  return structuredClone(value);
 }
 
 function isTransientReadError(err: unknown): boolean {
@@ -294,9 +308,11 @@ export function createRemoteStorage(
   const cacheTtlMs = options.cacheTtlMs ?? 2_000;
   const maxCacheEntries = options.maxCacheEntries ?? 256;
   const readRetries = options.readRetries ?? 2;
+  const origin = options.origin ?? randomUUID();
 
   const inflight = new Map<string, Promise<unknown>>();
   const cache = new Map<string, {value: unknown; expiresAt: number}>();
+  let cacheGen = 0;
 
   const cacheGet = <T>(key: string): {hit: true; value: T} | {hit: false} => {
     if (cacheTtlMs <= 0) return {hit: false};
@@ -313,13 +329,16 @@ export function createRemoteStorage(
     cache.delete(key);
     cache.set(key, entry);
 
-    return {hit: true, value: entry.value as T};
+    return {hit: true, value: cloneValue(entry.value as T)};
   };
 
-  const cacheSet = (key: string, value: unknown): void => {
-    if (cacheTtlMs <= 0) return;
+  const cacheSet = (key: string, value: unknown, gen: number): void => {
+    if (cacheTtlMs <= 0 || gen !== cacheGen) return;
     if (cache.has(key)) cache.delete(key);
-    cache.set(key, {value, expiresAt: Date.now() + cacheTtlMs});
+    cache.set(key, {
+      value: cloneValue(value),
+      expiresAt: Date.now() + cacheTtlMs,
+    });
 
     while (cache.size > maxCacheEntries) {
       const oldest = cache.keys().next().value;
@@ -329,12 +348,16 @@ export function createRemoteStorage(
   };
 
   const invalidateByPrefix = (prefixes: readonly string[]): void => {
+    cacheGen++;
+
     for (const key of cache.keys()) {
       if (prefixes.some(p => key.startsWith(p))) cache.delete(key);
     }
   };
 
   const invalidateCache: RemoteStorage['invalidateCache'] = (scope = 'all') => {
+    cacheGen++;
+
     if (scope === 'all') {
       cache.clear();
 
@@ -356,7 +379,10 @@ export function createRemoteStorage(
     const threadNeedle = JSON.stringify(scope.threadId);
 
     for (const key of cache.keys()) {
-      if (key.startsWith('threadLog.') && key.includes(threadNeedle)) {
+      if (
+        key.startsWith('threadLog.ids:') ||
+        (key.startsWith('threadLog.') && key.includes(threadNeedle))
+      ) {
         cache.delete(key);
       }
     }
@@ -368,6 +394,7 @@ export function createRemoteStorage(
       headers: {
         authorization: `Bearer ${options.token}`,
         'content-type': 'application/json',
+        'x-loop-origin': origin,
       },
       body: JSON.stringify({op, args: encodeWire(args)}),
     });
@@ -423,15 +450,16 @@ export function createRemoteStorage(
     }
 
     const existing = inflight.get(key);
-    if (existing) return existing as Promise<T>;
+    if (existing) return existing.then(v => cloneValue(v as T));
 
+    const startGen = cacheGen;
     const promise = (async () => {
       let lastErr: unknown;
 
       for (let attempt = 0; attempt <= readRetries; attempt++) {
         try {
           const val = await rawCall<T>(op, args);
-          if (useCache) cacheSet(key, val);
+          if (useCache) cacheSet(key, val, startGen);
 
           return val;
         } catch (err) {
@@ -453,7 +481,7 @@ export function createRemoteStorage(
 
     inflight.set(key, promise);
 
-    return promise;
+    return promise.then(v => cloneValue(v));
   };
 
   const blobs: BlobStore | undefined =
@@ -486,6 +514,7 @@ export function createRemoteStorage(
 
   return {
     accountMcp: true,
+    origin,
     invalidateCache,
     ...(blobs && {blobs}),
     workspace: {

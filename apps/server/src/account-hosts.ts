@@ -24,6 +24,7 @@ import {
   migrate,
   type OAuthCallback,
   pgStorage,
+  type PgStorage,
   plainCipher,
   PrefixedBlobStore,
   previewHandler,
@@ -79,6 +80,24 @@ interface Entry {
   lastUsedAt: number;
 }
 
+interface ProviderEntry {
+  provider: CloudProvider;
+  lastUsedAt: number;
+}
+
+interface LightStorageEntry {
+  raw: PgStorage;
+  target: Storage;
+  lastUsedAt: number;
+}
+
+/** Lightweight cross-device change notification broadcast over `/api/sync/events`. */
+export interface SyncChangeEvent {
+  scope: 'all' | 'workspace' | 'documents' | 'thread';
+  threadId?: string;
+  origin?: string;
+}
+
 /** Default schema where the shared multi-tenant tables live (row-level isolated by `account_id`). */
 export const DEFAULT_DATA_SCHEMA = 'public';
 
@@ -106,8 +125,15 @@ export const accountSchema = (accountId: string) =>
 export class AccountHosts {
   private hosts = new Map<string, Entry>();
   private opening = new Map<string, Promise<AccountHost>>();
-  private providers = new Map<string, CloudProvider>();
+  private providers = new Map<string, ProviderEntry>();
+  private lightStorage = new Map<string, LightStorageEntry>();
+  private boxOwners = new Map<string, string>();
+  private changeListeners = new Map<
+    string,
+    Set<(event: SyncChangeEvent) => void>
+  >();
   private readonly ptys = new RemotePtyRegistry();
+  private readonly cipher: KeyCipher;
   private sweepTimer?: ReturnType<typeof setInterval>;
   private readonly idleMs: number;
   private readonly now: () => number;
@@ -144,6 +170,7 @@ export class AccountHosts {
     this.idleMs = config.hostIdleMs ?? DEFAULT_IDLE_MS;
     this.now = options.now ?? Date.now;
     this.dataSchema = config.dataSchema ?? DEFAULT_DATA_SCHEMA;
+    this.cipher = new KeyCipher(config.secretKey);
 
     if (options.pool) {
       this.pool = options.pool;
@@ -268,6 +295,15 @@ export class AccountHosts {
       storage: blobs ? {...storage, blobs} : storage,
     });
 
+    // Forward warm web/mobile host mutations to lightweight `/api/sync/events` subscribers (e.g. desktop).
+    host.events.subscribe(name => {
+      if (name === 'workspaceChanged') {
+        this.publishChange(accountId, {scope: 'workspace'});
+      } else if (name === 'settingsChanged') {
+        this.publishChange(accountId, {scope: 'documents'});
+      }
+    });
+
     const rawPreview = previewHandler(
       id => threadAttachmentsDir(dataDir, id),
       undefined,
@@ -345,6 +381,24 @@ export class AccountHosts {
       this.hosts.delete(accountId);
       evicted.push(accountId);
       await this.disposeEntry(entry.account);
+    }
+
+    // Evict idle lightweight storage handles so PgThreadLog caches don't grow unbounded across inactive accounts.
+    for (const [accountId, entry] of this.lightStorage.entries()) {
+      if (entry.lastUsedAt <= cutoff) {
+        this.lightStorage.delete(accountId);
+      }
+    }
+
+    // Evict idle cached cloud providers when no warm host or active PTY is using them.
+    for (const [accountId, entry] of this.providers.entries()) {
+      if (
+        entry.lastUsedAt <= cutoff &&
+        !this.hosts.has(accountId) &&
+        this.ptys.countForAccount(accountId) === 0
+      ) {
+        this.providers.delete(accountId);
+      }
     }
 
     return evicted;
@@ -549,20 +603,72 @@ export class AccountHosts {
   }
 
   /**
-   * Executes a `Storage` RPC operation directly against the account's Cloud SQL tables (`sharedWriter: true`)
-   * without applying the server's `BindingBackend`, so remote desktop hosts can apply their own `hostId` bindings
-   * while sharing Cloud SQL as the single source of truth.
-   *
-   * `auth.json` is decrypted on read and encrypted on write with the server's `KeyCipher` so desktop (`plainCipher`)
-   * and cloud web/mobile hosts (`KeyCipher`) share the same secrets document seamlessly.
+   * Subscribes a lightweight change listener for `accountId` (used by `GET /api/sync/events`).
+   * Does NOT boot an `AccountHost`, hydrate GCS blobs, or block `evictIdle()`.
    */
-  async storageRpc(
+  subscribeChanges(
     accountId: string,
-    op: string,
-    args: unknown[],
-  ): Promise<unknown> {
+    listener: (event: SyncChangeEvent) => void,
+  ): () => void {
     validateAccountId(accountId);
-    await this.prepare();
+    let set = this.changeListeners.get(accountId);
+
+    if (!set) {
+      set = new Set();
+      this.changeListeners.set(accountId, set);
+    }
+
+    set.add(listener);
+
+    return () => {
+      const current = this.changeListeners.get(accountId);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) this.changeListeners.delete(accountId);
+    };
+  }
+
+  /** Publishes a lightweight change notification to in-process subscribers and best-effort Postgres `NOTIFY`. */
+  publishChange(accountId: string, event: SyncChangeEvent): void {
+    const listeners = this.changeListeners.get(accountId);
+
+    if (listeners) {
+      for (const fn of listeners) {
+        try {
+          fn(event);
+        } catch {
+          // Listener errors must never disrupt storage writes.
+        }
+      }
+    }
+
+    // Best-effort cross-instance Postgres NOTIFY for multi-instance Cloud Run deployments.
+    const payload = JSON.stringify({accountId, ...event});
+
+    if (payload.length < 7500) {
+      const sql = this.pool.forSchema(
+        this.dataSchema === 'public' ? undefined : this.dataSchema,
+      );
+
+      void sql
+        .query("select pg_notify('account_changes', $1)", [payload])
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * Returns a cached lightweight `Storage` handle for `accountId` (no `AccountHost`, no GCS blob hydration).
+   * Keeps `PgThreadLog.kept` row hashes warm across desktop `storageRpc` calls so incremental saves skip
+   * re-fetching existing row hashes from Postgres.
+   */
+  private getLightStorage(accountId: string): LightStorageEntry {
+    const cached = this.lightStorage.get(accountId);
+
+    if (cached) {
+      cached.lastUsedAt = this.now();
+
+      return cached;
+    }
 
     const sql = this.pool.forAccount(
       accountId,
@@ -574,7 +680,7 @@ export class AccountHosts {
       : undefined;
 
     const raw = pgStorage(sql, {accountId, sharedWriter: true});
-    const cipher = new KeyCipher(this.config.secretKey);
+    const cipher = this.cipher;
 
     const documents: Storage['documents'] = {
       read: async name => {
@@ -603,6 +709,30 @@ export class AccountHosts {
       ...(blobs && {blobs}),
     };
 
+    const entry: LightStorageEntry = {raw, target, lastUsedAt: this.now()};
+    this.lightStorage.set(accountId, entry);
+
+    return entry;
+  }
+
+  /**
+   * Executes a `Storage` RPC operation directly against the account's Cloud SQL tables (`sharedWriter: true`)
+   * without applying the server's `BindingBackend`, so remote desktop hosts can apply their own `hostId` bindings
+   * while sharing Cloud SQL as the single source of truth.
+   *
+   * `auth.json` is decrypted on read and encrypted on write with the server's `KeyCipher` so desktop (`plainCipher`)
+   * and cloud web/mobile hosts (`KeyCipher`) share the same secrets document seamlessly.
+   */
+  async storageRpc(
+    accountId: string,
+    op: string,
+    args: unknown[],
+    origin?: string,
+  ): Promise<unknown> {
+    validateAccountId(accountId);
+    await this.prepare();
+
+    const {target} = this.getLightStorage(accountId);
     const result = await dispatchStorageRpc(target, op, args);
 
     // Refresh any warm web/mobile host in place on mutating writes instead of evicting it:
@@ -645,6 +775,23 @@ export class AccountHosts {
           ctx.broadcastWorkspace();
         }
       }
+
+      // Broadcast scoped lightweight change notification (tagging `origin` so the writer ignores its own echo).
+      if (op === 'workspace.write') {
+        this.publishChange(accountId, {scope: 'workspace', origin});
+      } else if (op === 'documents.write' || op === 'documents.setAside') {
+        this.publishChange(accountId, {scope: 'documents', origin});
+      } else if (op === 'threadLog.write' || op === 'threadLog.remove') {
+        const threadId = typeof args[0] === 'string' ? args[0] : undefined;
+        this.publishChange(
+          accountId,
+          threadId
+            ? {scope: 'thread', threadId, origin}
+            : {scope: 'all', origin},
+        );
+      } else if (op === 'threadLog.writeBatch') {
+        this.publishChange(accountId, {scope: 'all', origin});
+      }
     }
 
     return result;
@@ -662,13 +809,21 @@ export class AccountHosts {
     if (this.options.cloudProvider) return this.options.cloudProvider;
 
     const cached = this.providers.get(accountId);
-    if (cached) return cached;
+
+    if (cached) {
+      cached.lastUsedAt = this.now();
+
+      return cached.provider;
+    }
 
     const dataDir = join(this.config.dataDir, 'accounts', accountId);
     mkdirSync(dataDir, {recursive: true});
 
     const provider = serverCloudProvider(this.config, dataDir);
-    if (provider) this.providers.set(accountId, provider);
+
+    if (provider) {
+      this.providers.set(accountId, {provider, lastUsedAt: this.now()});
+    }
 
     return provider;
   }
@@ -684,6 +839,42 @@ export class AccountHosts {
     }
 
     return provider;
+  }
+
+  /**
+   * Verifies that `boxId` belongs to `accountId` before forwarding any sandbox operation, preventing
+   * cross-account IDOR when accounts share a server-managed Daytona API key.
+   */
+  private async assertBoxOwned(
+    accountId: string,
+    boxId: string,
+  ): Promise<void> {
+    const knownOwner = this.boxOwners.get(boxId);
+    if (knownOwner === accountId) return;
+
+    if (knownOwner && knownOwner !== accountId) {
+      throw new SandboxError('Sandbox does not belong to this account.', 403);
+    }
+
+    // Cold-instance fallback: check whether this account's workspace references `boxId`.
+    await this.prepare();
+    const {raw} = this.getLightStorage(accountId);
+    const [projects, threads] = await Promise.all([
+      raw.records.load('projects') as Promise<
+        Array<{cloud?: {boxId?: string}}>
+      >,
+      raw.records.load('threads') as Promise<Array<{cloudBoxId?: string}>>,
+    ]);
+
+    const owned =
+      projects.some(p => p.cloud?.boxId === boxId) ||
+      threads.some(t => t.cloudBoxId === boxId);
+
+    if (!owned) {
+      throw new SandboxError('Sandbox does not belong to this account.', 403);
+    }
+
+    this.boxOwners.set(boxId, accountId);
   }
 
   /**
@@ -708,31 +899,53 @@ export class AccountHosts {
         labels: {...opts.labels, account: accountId},
       };
 
-      return dispatchCloudProviderRpc(provider, op, [tagged]);
+      const createdId = (await dispatchCloudProviderRpc(provider, op, [
+        tagged,
+      ])) as string;
+
+      if (typeof createdId === 'string' && createdId) {
+        this.boxOwners.set(createdId, accountId);
+      }
+
+      return createdId;
     }
 
-    return dispatchCloudProviderRpc(provider, op, args);
+    const boxId = typeof args[0] === 'string' ? args[0] : '';
+
+    if (boxId) {
+      await this.assertBoxOwned(accountId, boxId);
+    }
+
+    const result = await dispatchCloudProviderRpc(provider, op, args);
+
+    if (op === 'delete' && boxId) {
+      this.boxOwners.delete(boxId);
+    }
+
+    return result;
   }
 
   /** Runs a streaming `exec` on the account's cached cloud provider with live `onChunk` and `AbortSignal`. */
-  cloudProviderExecStream(
+  async cloudProviderExecStream(
     accountId: string,
     boxId: string,
     command: string,
     opts?: BoxExecOptions,
   ): Promise<BoxExecResult> {
     const provider = this.getCloudProvider(accountId);
+    await this.assertBoxOwned(accountId, boxId);
 
     return provider.exec(boxId, command, opts);
   }
 
   /** Opens an interactive PTY session on the account's cached cloud provider. */
-  openCloudPty(
+  async openCloudPty(
     accountId: string,
     boxId: string,
     opts: BoxPtyOptions,
   ): Promise<{ptyId: string; pty: BoxPty}> {
     const provider = this.getCloudProvider(accountId);
+    await this.assertBoxOwned(accountId, boxId);
 
     return this.ptys.open(accountId, provider, boxId, opts);
   }
@@ -762,6 +975,9 @@ export class AccountHosts {
 
     this.ptys.closeAll();
     this.providers.clear();
+    this.lightStorage.clear();
+    this.boxOwners.clear();
+    this.changeListeners.clear();
     const pending = [...this.opening.values()];
     if (pending.length) await Promise.allSettled(pending);
     const all = [...this.hosts.values()].map(e => e.account);

@@ -204,9 +204,25 @@ async function start(config: ServerStart): Promise<void> {
     remoteWatcher = new RemoteSyncWatcher({
       serverUrl: config.remoteStorage.serverUrl,
       token: config.remoteStorage.token,
+      origin: rawForWatch.origin,
       onUnauthorized: () => tell('accountUnauthorized'),
-      onChange: () => {
-        rawForWatch.invalidateCache('all');
+      onChange: scope => {
+        rawForWatch.invalidateCache(scope);
+
+        if (typeof scope === 'object' && 'threadId' in scope) {
+          if (!built.context.threads.running(scope.threadId)) {
+            built.context.threads.discard(scope.threadId);
+
+            if (built.context.store.activeThreadId === scope.threadId) {
+              built.context.broadcastSession();
+            }
+          }
+
+          built.context.broadcastWorkspace();
+
+          return;
+        }
+
         void built.context
           .syncFromDisk()
           .then(() => built.context.broadcastWorkspace())

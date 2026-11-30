@@ -230,6 +230,22 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         with check (account_id = current_setting('app.account_id', true));
     `,
   },
+  {
+    id: 4,
+    name: 'performance_indexes',
+    sql: `
+      -- Covering / lookup indexes for incremental sync, lease expiry sweeps, and event sequence lookups.
+      create index if not exists thread_events_acct_thread_seq_idx
+        on thread_events (account_id, thread_id, seq)
+        where seq is not null;
+
+      create index if not exists sync_tombstones_acct_deleted_idx
+        on sync_tombstones (account_id, deleted_at);
+
+      create index if not exists thread_leases_expires_idx
+        on thread_leases (expires_at);
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

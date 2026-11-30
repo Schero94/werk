@@ -2,6 +2,7 @@ import {
   isSafeSyncBlobKey,
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
+  SYNC_EVENTS_PATH,
   SYNC_MAX_BLOB_BATCH_BYTES,
   SYNC_MAX_BLOB_BYTES,
   SYNC_MAX_THREAD_BATCH_BYTES,
@@ -424,8 +425,67 @@ export function accountGate(
         return true;
       }
 
+      if (method === 'GET' && path === SYNC_EVENTS_PATH) {
+        const found = await session(req);
+        const token = requestToken(req);
+        const clientOrigin =
+          typeof req.headers['x-loop-origin'] === 'string'
+            ? req.headers['x-loop-origin']
+            : undefined;
+
+        res.writeHead(200, {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-store',
+          connection: 'keep-alive',
+          'x-accel-buffering': 'no',
+        });
+
+        res.write(': connected\n\n');
+
+        const unsubscribe = hosts.subscribeChanges(found.accountId, event => {
+          if (res.writableEnded || res.destroyed) return;
+
+          if (clientOrigin && event.origin && event.origin === clientOrigin) {
+            return;
+          }
+
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        });
+
+        const beat = setInterval(() => {
+          if (res.writableEnded || res.destroyed) return;
+          void directory
+            .authenticate(token)
+            .then(still => {
+              if (res.writableEnded || res.destroyed) return;
+              if (!still) return res.end();
+              res.write(': ping\n\n');
+            })
+            .catch(() => {
+              if (!res.writableEnded && !res.destroyed) res.end();
+            });
+        }, 25_000);
+
+        beat.unref?.();
+
+        const cleanup = () => {
+          clearInterval(beat);
+          unsubscribe();
+        };
+
+        req.on('close', cleanup);
+        res.on('close', cleanup);
+
+        return true;
+      }
+
       if (method === 'POST' && path === STORAGE_RPC_PATH) {
         const found = await session(req);
+        const origin =
+          typeof req.headers['x-loop-origin'] === 'string'
+            ? req.headers['x-loop-origin']
+            : undefined;
+
         const body = (await readJson(
           req,
           25 * 1024 * 1024,
@@ -444,6 +504,7 @@ export function accountGate(
             found.accountId,
             body.op,
             decodeWire(body.args) as unknown[],
+            origin,
           );
 
           send(res, 200, {ok: true, value: encodeWire(value ?? null)}, req);
@@ -486,6 +547,7 @@ export function accountGate(
 
       if (method === 'POST' && path === CLOUD_PROVIDER_EXEC_STREAM_PATH) {
         const found = await session(req);
+        const token = requestToken(req);
         const body = (await readJson(req, 2 * 1024 * 1024)) as {
           id?: unknown;
           command?: unknown;
@@ -514,6 +576,27 @@ export function accountGate(
           if (!res.writableEnded) res.write(`${JSON.stringify(frame)}\n`);
         };
 
+        const beat = setInterval(() => {
+          if (res.writableEnded || res.destroyed) return;
+          void directory
+            .authenticate(token)
+            .then(still => {
+              if (res.writableEnded || res.destroyed) return;
+
+              if (!still) {
+                ac.abort();
+                res.end();
+
+                return;
+              }
+
+              writeFrame({type: 'ping'});
+            })
+            .catch(() => {});
+        }, 20_000);
+
+        beat.unref?.();
+
         try {
           const value = await hosts.cloudProviderExecStream(
             found.accountId,
@@ -532,6 +615,7 @@ export function accountGate(
             writeFrame({type: 'error', ...serializeCloudProviderError(err)});
           }
         } finally {
+          clearInterval(beat);
           if (!res.writableEnded) res.end();
         }
 
@@ -540,6 +624,7 @@ export function accountGate(
 
       if (method === 'POST' && path === CLOUD_PROVIDER_PTY_OPEN_PATH) {
         const found = await session(req);
+        const token = requestToken(req);
         const body = (await readJson(req, 256 * 1024)) as {
           id?: unknown;
           cwd?: unknown;
@@ -570,10 +655,34 @@ export function accountGate(
         let ptyId: string | undefined;
         let closed = false;
 
-        res.on('close', () => {
+        const beat = setInterval(() => {
+          if (res.writableEnded || res.destroyed) return;
+          void directory
+            .authenticate(token)
+            .then(still => {
+              if (res.writableEnded || res.destroyed) return;
+
+              if (!still) {
+                if (ptyId) hosts.killCloudPty(found.accountId, ptyId);
+                res.end();
+
+                return;
+              }
+
+              writeFrame({type: 'ping'});
+            })
+            .catch(() => {});
+        }, 20_000);
+
+        beat.unref?.();
+
+        const cleanup = () => {
           closed = true;
+          clearInterval(beat);
           if (ptyId) hosts.killCloudPty(found.accountId, ptyId);
-        });
+        };
+
+        res.on('close', cleanup);
 
         try {
           const opened = await hosts.openCloudPty(found.accountId, body.id, {
@@ -583,6 +692,7 @@ export function accountGate(
             ...(body.env && {env: body.env}),
             onData: data => writeFrame({type: 'data', data}),
             onExit: exitCode => {
+              clearInterval(beat);
               writeFrame({type: 'exit', exitCode});
               if (!res.writableEnded) res.end();
             },
@@ -597,6 +707,7 @@ export function accountGate(
             writeFrame({type: 'opened', ptyId});
           }
         } catch (err) {
+          clearInterval(beat);
           writeFrame({type: 'error', ...serializeCloudProviderError(err)});
           if (!res.writableEnded) res.end();
         }
@@ -615,7 +726,8 @@ export function accountGate(
           throw new HttpError(400, 'Expected {ptyId, data}.');
         }
 
-        hosts.writeCloudPty(found.accountId, body.ptyId, body.data);
+        const ok = hosts.writeCloudPty(found.accountId, body.ptyId, body.data);
+        if (!ok) throw new HttpError(404, 'Terminal session not found.');
         send(res, 200, {ok: true});
 
         return true;
@@ -637,7 +749,14 @@ export function accountGate(
           throw new HttpError(400, 'Expected {ptyId, cols, rows}.');
         }
 
-        hosts.resizeCloudPty(found.accountId, body.ptyId, body.cols, body.rows);
+        const ok = hosts.resizeCloudPty(
+          found.accountId,
+          body.ptyId,
+          body.cols,
+          body.rows,
+        );
+
+        if (!ok) throw new HttpError(404, 'Terminal session not found.');
         send(res, 200, {ok: true});
 
         return true;

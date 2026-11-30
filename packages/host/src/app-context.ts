@@ -570,6 +570,12 @@ export class AppContext {
     try {
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
+
+      // Picking an archived thread back up brings it back.
+      if (this.store.thread(threadId)?.archivedAt) {
+        this.store.updateThread(threadId, {archivedAt: undefined});
+        this.broadcastWorkspace();
+      }
     } catch (err) {
       await this.store.releaseThreadLease(threadId).catch(() => {});
       throw err;
@@ -581,17 +587,23 @@ export class AppContext {
     const renewTimer = setInterval(() => {
       void this.store
         .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
+        .then(stillHeld => {
+          if (!stillHeld) {
+            clearInterval(renewTimer);
+
+            if (this.turnLeases.get(threadId) === renewTimer) {
+              this.turnLeases.delete(threadId);
+            }
+
+            // Lease was lost (e.g. laptop slept and another device took over): cancel local turn to prevent split-brain writes.
+            void this.threads.liveSession(threadId)?.cancel();
+          }
+        })
         .catch(() => {});
     }, TURN_LEASE_RENEW_MS);
 
     renewTimer.unref?.();
     this.turnLeases.set(threadId, renewTimer);
-
-    // Picking an archived thread back up brings it back.
-    if (this.store.thread(threadId)?.archivedAt) {
-      this.store.updateThread(threadId, {archivedAt: undefined});
-      this.broadcastWorkspace();
-    }
 
     session
       .handle({

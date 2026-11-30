@@ -336,3 +336,117 @@ runCloudProviderContract('remoteCloudProvider -> local-boxes', async () => {
     },
   };
 });
+
+describe('remoteCloudProvider hardening: keepalive pings, unexpected EOF, and PTY caps', () => {
+  it('ignores ping frames and reports exit code 1 (not 0) on unexpected PTY stream EOF', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === CLOUD_PROVIDER_PTY_OPEN_PATH) {
+        res.writeHead(200, {'content-type': 'application/x-ndjson'});
+        res.write(`${JSON.stringify({type: 'opened', ptyId: 'pty-eof'})}\n`);
+        res.write(`${JSON.stringify({type: 'ping'})}\n`);
+        res.write(`${JSON.stringify({type: 'data', data: 'hello'})}\n`);
+        // Drop the HTTP stream without sending an explicit `exit` frame (simulates Cloud Run/LB idle drop).
+        setTimeout(() => res.end(), 30);
+
+        return;
+      }
+
+      res.writeHead(200, {'content-type': 'application/json'});
+      res.end(JSON.stringify({ok: true}));
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const {port} = server.address() as AddressInfo;
+
+    try {
+      const provider = remoteCloudProvider({
+        serverUrl: `http://127.0.0.1:${port}`,
+        token: 'test-token',
+      });
+
+      const chunks: string[] = [];
+      let exitCode: number | null = null;
+      const exited = new Promise<void>(resolve => {
+        void provider.openPty!('box-1', {
+          cwd: '/work',
+          cols: 80,
+          rows: 24,
+          onData: d => chunks.push(d),
+          onExit: code => {
+            exitCode = code;
+            resolve();
+          },
+        });
+      });
+
+      await exited;
+      assert.equal(chunks.join(''), 'hello');
+      assert.equal(
+        exitCode,
+        1,
+        'unexpected stream EOF must report exitCode 1, not 0',
+      );
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('enforces per-account PTY cap in RemotePtyRegistry and frees slots on kill', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-pty-cap-'));
+    const backend = localBoxes(dir);
+    const ptys = new RemotePtyRegistry(2);
+
+    try {
+      const boxId = await backend.create({labels: {test: 'pty-cap'}});
+      const opened1 = await ptys.open('acct-a', backend, boxId, {
+        cwd: backend.workdir,
+        cols: 80,
+        rows: 24,
+        onData: () => {},
+        onExit: () => {},
+      });
+
+      const opened2 = await ptys.open('acct-a', backend, boxId, {
+        cwd: backend.workdir,
+        cols: 80,
+        rows: 24,
+        onData: () => {},
+        onExit: () => {},
+      });
+
+      assert.equal(ptys.countForAccount('acct-a'), 2);
+
+      await assert.rejects(
+        () =>
+          ptys.open('acct-a', backend, boxId, {
+            cwd: backend.workdir,
+            cols: 80,
+            rows: 24,
+            onData: () => {},
+            onExit: () => {},
+          }),
+        /Too many open cloud terminals/,
+      );
+
+      // Killing one frees a slot immediately.
+      assert.equal(ptys.kill('acct-a', opened1.ptyId), true);
+      assert.equal(ptys.countForAccount('acct-a'), 1);
+
+      const opened3 = await ptys.open('acct-a', backend, boxId, {
+        cwd: backend.workdir,
+        cols: 80,
+        rows: 24,
+        onData: () => {},
+        onExit: () => {},
+      });
+
+      assert.equal(ptys.countForAccount('acct-a'), 2);
+      ptys.kill('acct-a', opened2.ptyId);
+      ptys.kill('acct-a', opened3.ptyId);
+      await backend.delete(boxId);
+    } finally {
+      ptys.closeAll();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+});

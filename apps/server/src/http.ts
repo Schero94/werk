@@ -403,12 +403,24 @@ export function createHttpServer({
 
     try {
       const details = await healthCheck?.();
-      send(res, 200, details ? {ok: true, ...details} : {ok: true});
-    } catch (err) {
-      send(res, 503, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const url = new URL(req.url ?? '/healthz', 'http://host');
+      const wantsVerbose = url.searchParams.get('verbose') === '1';
+
+      if (wantsVerbose && details) {
+        const reached = await Promise.resolve(
+          gate.reach(requestToken(req)),
+        ).catch(() => undefined);
+
+        if (reached) {
+          send(res, 200, {ok: true, ...details});
+
+          return;
+        }
+      }
+
+      send(res, 200, {ok: true});
+    } catch {
+      send(res, 503, {ok: false});
     }
   };
 

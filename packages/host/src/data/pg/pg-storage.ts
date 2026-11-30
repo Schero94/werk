@@ -886,17 +886,29 @@ export class PgThreadLog implements ThreadLog {
     id: string,
     owner: string,
     ttlMs: number,
-    now = Date.now(),
+    now?: number,
   ): Promise<boolean> {
-    const expiresAt = now + ttlMs;
-    const rows = await this.sql.query<{owner: string}>(
-      `insert into thread_leases (account_id, thread_id, owner, expires_at) values ($1, $2, $3, $4)
-       on conflict (account_id, thread_id) do update
-         set owner = excluded.owner, expires_at = excluded.expires_at
-         where thread_leases.owner = $3 or thread_leases.expires_at <= $5
-       returning owner`,
-      [this.accountId, id, owner, expiresAt, now],
-    );
+    const rows =
+      now !== undefined
+        ? await this.sql.query<{owner: string}>(
+            `insert into thread_leases (account_id, thread_id, owner, expires_at) values ($1, $2, $3, $4)
+             on conflict (account_id, thread_id) do update
+               set owner = excluded.owner, expires_at = excluded.expires_at
+               where thread_leases.owner = $3 or thread_leases.expires_at <= $5
+             returning owner`,
+            [this.accountId, id, owner, now + ttlMs, now],
+          )
+        : await this.sql.query<{owner: string}>(
+            `with t as (select floor(extract(epoch from clock_timestamp()) * 1000)::bigint as now_ms)
+             insert into thread_leases (account_id, thread_id, owner, expires_at)
+             select $1, $2, $3, t.now_ms + $4 from t
+             on conflict (account_id, thread_id) do update
+               set owner = excluded.owner, expires_at = excluded.expires_at
+               where thread_leases.owner = $3
+                  or thread_leases.expires_at <= (select now_ms from t)
+             returning owner`,
+            [this.accountId, id, owner, ttlMs],
+          );
 
     return rows.length > 0 && rows[0]!.owner === owner;
   }
@@ -908,11 +920,19 @@ export class PgThreadLog implements ThreadLog {
     );
   }
 
-  async leaseOwner(id: string, now = Date.now()): Promise<string | null> {
-    const rows = await this.sql.query<{owner: string}>(
-      'select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > $3',
-      [this.accountId, id, now],
-    );
+  async leaseOwner(id: string, now?: number): Promise<string | null> {
+    const rows =
+      now !== undefined
+        ? await this.sql.query<{owner: string}>(
+            'select owner from thread_leases where account_id = $1 and thread_id = $2 and expires_at > $3',
+            [this.accountId, id, now],
+          )
+        : await this.sql.query<{owner: string}>(
+            `select owner from thread_leases
+             where account_id = $1 and thread_id = $2
+               and expires_at > floor(extract(epoch from clock_timestamp()) * 1000)::bigint`,
+            [this.accountId, id],
+          );
 
     return rows[0]?.owner ?? null;
   }

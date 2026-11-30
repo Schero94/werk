@@ -1,137 +1,91 @@
-# Local vs. Cloud Overhaul: Plan & Test Checklist
+# Local vs. Cloud Overhaul: Holistic End-to-End Plan & Verification Matrix
 
-## Why
+## Problem
 
-Signed-in desktop currently sits in an awkward hybrid (`connectCloudStorage` + `remoteCloudProvider` in `apps/desktop/src/main/host-runtime.ts`) that hurts performance, reliability, and UX:
+The local vs. cloud separation currently has three compounding weaknesses across correctness, database performance, and multi-instance scalability:
 
-- **Synchronous cloud storage RPCs:** Every desktop read/write makes a synchronous HTTP round-trip (`POST /api/storage`) that re-authenticates and opens a fresh Postgres transaction, while desktop does not subscribe to cloud SSE pushes—so edits from web/mobile go stale on desktop.
-- **Lossy sandbox proxy:** Desktop drives cloud sandboxes through `POST /api/cloud-provider` (`apps/server/src/account-hosts.ts`), which instantiates a fresh provider per call (discarding Daytona caches), buffers `exec` output until exit, and omits `openPty` (breaking cloud terminals on desktop).
-- **Slow sandbox loops & cold starts:** Daytona installs `zsh` + `oh-my-zsh` on every fresh box (`packages/sandbox/src/cloud/daytona.ts`), streaming polls the full `/logs` endpoint every 250ms ($O(N^2)$ bandwidth), file writes take 2 round-trips, and `CloudGit.state()` runs sequentially.
-- **Reliability gaps at the seams:** `thread_leases` exists in `packages/host/src/data/pg/migrations.ts` but is never enforced on turns; `AccountHosts.storageRpc` re-encrypts `auth.json` but skips `settings.json`; `CloudSandbox.prepare()` (`packages/host/src/cloud/cloud-sandbox.ts`) catches wake errors and silently creates a fresh box (stranding uncommitted work); blobs hydrate to Cloud Run `/tmp` and re-upload on idle eviction (`packages/host/src/data/blob-sync.ts`); in-memory server state blocks horizontal scaling.
-- **Fragmented UX:** Desktop, web, and mobile expose three different navigation models for Local vs. Cloud, web/mobile hit read-only dead ends on local threads, and cloud threads lack `SourceControl` commit/push, `PortsPanel`, and an enabled composer `PlacementSwitch`.
-
-## North Star & Benefits
-
-**One local-first workspace with pluggable compute nodes:**
-
-- **Instant, offline-capable UI:** Desktop always reads/writes its local embedded DB in `<5ms`—even when signed in—eliminating sign-in/sign-out reloads and killed terminals.
-- **Cloud that feels local:** Pre-baked snapshots, speculative wake, and a multiplexed in-sandbox daemon deliver true streaming, live PTYs, fast git/file ops, and live port forwarding.
-- **Zero lost work & zero split-brain:** Enforced thread leases, dirty-worktree auto-checkpointing, stateless Cloud Run, and write-through GCS blobs.
-- **Effortless handoff:** One-click Local ↔ Cloud thread handoff (including uncommitted changes), full right-panel parity, and Mac-as-a-Compute-Node so web/mobile can continue local threads when your Mac is awake.
-
-## Phased Plan
-
-Every phase ships behind existing `featureFlags` (`packages/host/src/stores/settings-store.ts`), one seam per PR, never mixing storage/sync, sandbox transport, and UI changes in the same PR. Old paths are removed in dedicated cleanup PRs once the new path passes all gates.
-
-### Phase 0 — Safety Net & Baselines (Before Refactoring)
-
-1. **Seam contract tests:**
-   - Extend `packages/host/test/pg-multi-host.test.ts` with a two-client race suite against real Postgres (live cross-client sync, concurrent turn lease contention, `settings.json` + `auth.json` cipher round-trip between `plainCipher` and `KeyCipher`).
-   - Add a `CloudProvider` parity contract suite (mirroring `packages/host/test/storage-contract.test.ts`) covering streaming `exec`, abort signals, `openPty` write/resize, file read/write, and git status—run against `local-boxes`, mocked Daytona, and future providers.
-2. **Fault-injection / chaos tests:** Using `local-boxes` + real Postgres, test transient 502/timeout during box wake (assert no new box created and dirty files preserved), server crash mid-turn / mid-blob-write, and 20s SSE disconnect + reconnect catch-up.
-3. **Performance & resource baselines:** Establish repeatable budgets for CPU, memory, DB connections, request speed, and UI snappiness (see Test Checklist below) using `apps/desktop/scripts/bench-memory.cjs`, `packages/host/scripts/bench-storage.ts`, `packages/host/scripts/seed-heavy.ts`, and `apps/server/test/sync-scale.test.ts`.
-
-### Phase 1 — Fix the Foundation
-
-1. **Direct cloud execution:** Route desktop cloud turns, sandbox ops, and cloud PTYs directly to the cloud server instead of proxying through `remoteCloudProvider`.
-2. **Enforce `thread_leases` end-to-end:** Acquire, heartbeat-renew, and release leases on every turn across desktop and cloud so two clients cannot race on the same thread.
-3. **Fix data-loss & cipher bugs:**
-   - Fix `CloudSandbox.prepare()` so wake failures retry and surface recovery rather than silently recreating a box.
-   - Fix `AccountHosts.storageRpc` to re-encrypt `settings.json` alongside `auth.json`.
-4. **Pre-baked Daytona snapshot + speculative wake:** Bake a custom Loop image (zsh, node, pnpm, uv, ripgrep, git, gh) and speculatively wake a project's box on project hover/selection or typing.
-5. **Write-through, content-addressed blobs:** Stream `skills/`, `bots/`, and `themes/` blobs directly to GCS by content hash instead of hydrating/re-uploading through Cloud Run `/tmp`.
-6. **Delete dead seams:** Remove unused `RemoteAccountBridge`, legacy `/api/snapshot`, and legacy per-thread `boxes` paths once replaced.
-
-### Phase 2 — Speed & UX Parity
-
-1. **Multiplexed in-sandbox Loop daemon:** Lightweight daemon inside each sandbox over a single persistent WebSocket providing true chunked stdout/stderr streaming, batched file/git ops, PTY multiplexing, and live port detection.
-2. **Dirty-worktree auto-checkpointing:** Periodically snapshot uncommitted changes as a lightweight git bundle in GCS before sandbox sleep/5-day deletion so a recreated box transparently restores the exact dirty tree.
-3. **Right-panel & composer parity:**
-   - Unlock staging, committing, pushing, and branch actions in `SourceControl` for cloud threads using the cloud host's GitHub token.
-   - Wire `PortsPanel` to daemon-detected ports with authenticated previews.
-   - Fix the disabled `PlacementSwitch` in `apps/desktop/src/renderer/src/features/composer/workspace-line.tsx` and unify Local/Cloud navigation across desktop, web, and mobile.
-4. **One-click Local ↔ Cloud thread handoff:** Build on `packages/host/src/cloud/cloud-move.ts` to move an active thread plus uncommitted diffs between Mac and Cloud in-place.
-5. **Calm, honest status:** Subtle SSE offline/reconnecting indicator and real sandbox lifecycle phases (`Waking → Syncing → Ready`).
-
-### Phase 3 — Local-First Sync & Mac-as-a-Node
-
-1. **Local-first delta-sync:** Keep desktop's local embedded DB as the hot read/write store when signed in; replace `/api/storage` and `/api/sync/*` with a single cursor-based bidirectional delta-sync stream backed by Postgres `LISTEN/NOTIFY`.
-   - Roll out in **shadow mode** first (periodic checksum/diff between local DB and Cloud SQL, logging divergence loudly) before switching reads over.
-2. **Stateless Cloud Run:** Move `PreviewTickets`, OAuth callback state, and workspace event fanout out of in-process memory into Postgres so Cloud Run can scale horizontally without dropping sessions.
-3. **Mac as a Local Compute Node:** Register awake desktop instances with the cloud server over an outbound WebSocket so web/mobile can continue local threads directly (`On MacBook Pro`), or fall back to **"Fork to Cloud"** from the last pushed/checkpointed commit when asleep.
+1. **Correctness & security gaps across the cloud boundary:**
+   - `/api/cloud-provider/*` does not verify `boxId` ownership against the caller's `accountId` (cross-account IDOR risk).
+   - `RemoteSyncWatcher` parses `event:` SSE headers that `apps/server/src/http.ts` never emits (`http.ts` sends `data: {"name":...}`), leaving desktop live sync silently dead while self-echoes would trigger full cache invalidations once fixed.
+   - `RemoteStorage` has read-vs-write cache races (stale in-flight reads overwriting post-write state), returns mutable live references, and misses `threadLog.ids` invalidation.
+   - Turn leases use caller `Date.now()` instead of Postgres `NOW()`, swallow renewal loss instead of aborting split-brain turns, and don't fence late writes.
+   - Long-lived `exec-stream` / `pty/open` streams lack heartbeats, treat unexpected EOF as exit code `0`, storm one HTTP POST per keystroke, and never re-verify revoked tokens.
+2. **Database overhead on both PGlite and Postgres:**
+   - **PGlite (`packages/host/src/data/pg/sql.ts`):** Runs default synchronous WAL durability (fsync per commit) and serializes statements one-by-one across `worker_threads`.
+   - **Postgres (`packages/host/src/data/pg/server-sql.ts`, `apps/server/src/account-hosts.ts`):** Every tenant-scoped `storageRpc` creates and discards a fresh `pgStorage` handle (throwing away `PgThreadLog`'s `kept` hash and metadata caches so every save re-fetches all row hashes), and every tenant query pays 4 round-trips (`BEGIN` → `set_config` → query → `COMMIT`).
+   - **Shared SQL (`packages/host/src/data/pg/pg-storage.ts`, `migrations.ts`):** `rowsOf()` re-stringifies and re-hashes every message/event from index 0 on every save; `thread_events (account_id, thread_id, seq)`, `sync_tombstones (account_id, deleted_at)`, and `thread_leases (expires_at)` lack indexes.
+3. **Stateful single-instance coupling on Cloud Run:**
+   - Every open Mac app holding `GET /api/events` boots a full `AccountHost` + hydrates GCS blobs onto tmpfs and blocks `evictIdle()` forever (OOM risk).
+   - Change notifications only hit in-process `this.hosts.get(accountId)`, breaking multi-instance Cloud Run fanout.
+   - Public `GET /healthz` exposes internal pool and memory telemetry.
 
 ---
 
-## Regression Prevention & Release Test Checklist
+## Benefits
 
-Every phase and release PR must pass the applicable items below across **all three topologies**:
-
-1. **Local-only** (signed-out desktop + local embedded DB)
-2. **Cloud + `local-boxes`** (signed-in desktop & web + local `apps/server` + Postgres + Docker `local-boxes`)
-3. **Cloud + Daytona** (signed-in desktop & web + Cloud Run / staging server + Postgres + Daytona)
-
-### 1. Functional, Seam & Chaos Gates
-
-- [ ] **CI baseline:** `pnpm lint`, `pnpm boundaries`, `pnpm turbo run typecheck test build`, and real-Postgres CI (`storage-contract.test.ts`, `pg-multi-host.test.ts`, `apps/server` tests).
-- [ ] **Two-client seam tests:** Web write appears on desktop without reload; simultaneous turn attempts respect `thread_leases`; `settings.json` and `auth.json` round-trip cleanly across `plainCipher` and `KeyCipher`.
-- [ ] **Provider parity contract:** Identical suite passes on `local-boxes`, Daytona, and in-sandbox daemon (streaming exec, abort, `openPty` read/write/resize, file I/O, git status/diff).
-- [ ] **Fault-injection / chaos:**
-  - [ ] Transient 502 / timeout on sandbox wake does **not** create a new box or lose uncommitted files.
-  - [ ] Process kill mid-turn or mid-blob-write recovers cleanly with zero lost messages/attachments.
-  - [ ] 20s SSE disconnect reconnects automatically, shows honest status, and catches up with zero duplicate events.
-- [ ] **3-topology E2E smoke matrix** (`loopctl` / `verify-loop` + local server + `local-boxes`, plus Daytona staging check):
-  - [ ] Signed-out desktop: create thread, edit file, run command, open terminal.
-  - [ ] Signed-in desktop + cloud: run local thread, run cloud thread (streaming + cloud terminal + git diff/commit), sign out and back in without losing state.
-  - [ ] Web client + cloud: view/continue cloud thread, confirm live updates from desktop.
-- [ ] **Shadow / canary validation (Phase 3):** Checksum/diff between local DB and Cloud SQL shows zero divergence under dogfooding before flipping reads to local-first.
-
-### 2. CPU & Event-Loop Health (All 3 Topologies)
-
-- [ ] **Idle CPU:** Desktop (main + renderer + local server/DB worker) and cloud server stay `< 1%` CPU when idle (catches runaway polling loops, file-watcher storms, or SSE reconnect loops).
-- [ ] **Active-turn event-loop lag:** `monitorEventLoopDelay` p99 stays `< 50ms` on desktop main, local server, and cloud server during heavy tool output streaming and sync bursts so UI IPC and HTTP requests never stall.
-- [ ] **Sandbox CPU overhead:** In-sandbox daemon idle CPU `< 0.5%` and does not starve user build/test commands on `daytona-small` / `local-boxes`.
-
-### 3. Memory & Leak Detection (All 3 Topologies)
-
-- [ ] **Per-process RSS & heap ceilings:** Run `apps/desktop/scripts/bench-memory.cjs` across 20+ heavy threads and assert steady-state RSS/heap stay within budget for Electron main, renderer, local DB worker, cloud server, and sandbox daemon.
-- [ ] **No monotonic leaks:** Repeatedly open/close threads, run multi-step turns with large tool outputs, open/close terminals, and cycle sandbox sleep/wake; verify post-GC heap returns to baseline.
-- [ ] **Stream & buffer bounds:** Large command output, file reads, and blob uploads stream with bounded memory (no full-file or full-log buffering in Node heap).
-
-### 4. DB Connection Management (Postgres & Local Embedded DB)
-
-> Note: Desktop currently uses **PGlite** (Postgres WASM in a worker thread, `packages/host/src/data/pg/sql.ts`), while cloud uses `pg.Pool` (`packages/host/src/data/pg/server-sql.ts`). Both are covered below, alongside SQLite invariants if SQLite is introduced locally.
-
-- [ ] **Postgres (`SharedPgPool` in `packages/host/src/data/pg/server-sql.ts`):**
-  - [ ] Under concurrent multi-account load, `pool.totalCount <= max` (default `15`) and `pool.waitingCount` drains cleanly to `0`.
-  - [ ] Zero leaked connections on query errors, statement timeouts (`60s`), or client-aborted HTTP/SSE requests.
-  - [ ] `SET LOCAL app.account_id` never bleeds across pooled checkouts (RLS tenant isolation verified under concurrent requests).
-  - [ ] Connection recycling (`MAX_USES = 7500`) and pool error handling recover cleanly from transient DB restarts without crashing the server.
-  - [ ] Capacity math verified before deploy: `Cloud Run max_instances × pool_max < Cloud SQL max_connections` (leaving headroom for migrations/admin).
-- [ ] **Local embedded DB (PGlite worker today; SQLite if adopted):**
-  - [ ] Single-writer queue stays bounded under concurrent read/write bursts (no worker starvation, deadlocks, or `SQLITE_BUSY` errors).
-  - [ ] Clean shutdown releases worker threads / file locks / descriptors (no orphaned lock files or zombie workers).
-  - [ ] Crash mid-write / mid-journal-append recovers cleanly on restart (WAL/checkpoint integrity, no corrupted DB).
-  - [ ] Vacuum / WAL growth stays bounded over long sessions.
-
-### 5. Request & Sandbox Speed — p50 / p95 / p99 (All 3 Topologies)
-
-Run against a seeded heavy dataset (`packages/host/scripts/seed-heavy.ts`, `packages/host/scripts/bench-storage.ts`, `apps/server/test/sync-scale.test.ts`):
-
-- [ ] **Storage ops:** Track and gate p50/p95/p99 for `openStorage`, `list threads`, `list projects`, `open largest thread`, `step save` (journal append), and `end of turn save`.
-- [ ] **Sync & API latency:** Track and gate `/api/sync/*` (and future delta-sync), auth/session checks, SSE first-byte latency, and 1,000-thread sync + multi-MB blob throughput.
-- [ ] **Sandbox latency (`local-boxes` & Daytona):** Track and gate cold-box create, stopped-box wake, warm `exec` round-trip, streaming first-byte, file read/write, and `git status` / `git diff`.
-
-### 6. Application Snappiness / Perceived Latency (All 3 Topologies)
-
-- [ ] **Cold launch to interactive:** Measure desktop startup to usable composer/sidebar (warm cache and cold cache).
-- [ ] **Thread switching:** Time from clicking a thread in the sidebar to first paint of transcript (`< 100ms` local, no layout jump or blank flash).
-- [ ] **Streaming & scrolling smoothness:** Zero renderer long tasks `> 50ms` and steady frame rate while tokens, tool outputs, and diffs stream live.
-- [ ] **Turn & terminal responsiveness:** Time-to-first-token overhead added by host/proxy, and interactive terminal keystroke-to-echo latency on local PTY, `local-boxes` PTY, and Daytona PTY.
+- **Fast on both PGlite and Postgres:** Sub-10ms local PGlite writes (relaxed durability + WeakMap row-hash caching + indexed queries) and 2–4× faster Cloud SQL RPCs (cached lightweight tenant storage handles, indexed tail reads, bounded pools).
+- **Multi-tenant & multi-instance safe:** Enforced `boxId` ownership, per-account PTY quotas, idle provider/storage eviction, lightweight `LISTEN/NOTIFY` push hub that never pins `AccountHost`s, and gated `/healthz` diagnostics.
+- **Zero silent data loss:** DB-clock fenced turn leases that abort on loss, race-free `RemoteStorage` caching, resilient PTY/exec streaming with heartbeats and token rechecks, and retry-without-recreate sandbox wake.
 
 ---
 
-## Cost & Sequencing Notes
+## Holistic 4-Stage Plan
 
-- **Highest risk:** Phase 3 delta-sync (data consistency across offline/online edits) — mitigated by keeping Phase 0–2 independent and running Phase 3 in shadow mode first.
-- **Highest immediate ROI:** Phase 0 seam/perf baselines + Phase 1 (direct cloud execution, `thread_leases`, custom Daytona snapshot, wake-error fix, `settings.json` cipher fix).
-- **CI cost:** `local-boxes` + Postgres 17 service container covers almost all seam, chaos, DB-pool, and perf gates in CI at zero Daytona cost; Daytona-specific checks run on staging/release.
+### Stage 1 — Correctness, Security & Protocol Hardening
+
+1. **Tenant-scope cloud sandboxes (`apps/server/src/account-hosts.ts`, `packages/sandbox/src/cloud/remote-provider.ts`):**
+   - Track and verify `boxId → accountId` ownership on every `/api/cloud-provider/*` RPC, `exec-stream`, and `pty/open` call.
+   - Enforce per-account max active PTYs (`RemotePtyRegistry`), evict idle providers and close idle account PTYs in `AccountHosts.evictIdle()`.
+   - Add `{type: 'ping'}` heartbeats + periodic session token re-validation on `exec-stream` and `pty/open`, coalesce rapid PTY writes, surface write failures, and treat unexpected stream EOF as error exit `1` (not `0`).
+2. **Race-free `RemoteStorage` caching (`packages/host/src/data/remote-storage.ts`):**
+   - Track per-key/global cache generations so stale in-flight reads never poison post-write cache.
+   - Clone cached mutable values (`structuredClone`) on read/write.
+   - Invalidate `threadLog.ids` on write/remove; pass `x-loop-origin` header for self-echo suppression.
+3. **Fix `RemoteSyncWatcher` protocol & scoped invalidation (`packages/host/src/data/remote-sync-watcher.ts`, `apps/desktop/src/main/host-runtime.ts`, `apps/desktop/src/server/index.ts`):**
+   - Parse `data: {"name":...}` JSON frames (and lightweight `/api/sync/events` frames), ignore self-originated writes, and pass scoped invalidation (`workspace` | `documents` | `{threadId}` | `all`) instead of clearing the entire cache on every push.
+4. **Harden turn leases with DB clock & fencing (`packages/host/src/data/pg/pg-storage.ts`, `packages/host/src/app-context.ts`):**
+   - Default `acquireLease` / `leaseOwner` to Postgres `NOW()` (still accepting explicit `now` for deterministic unit tests).
+   - Abort an active local turn in `AppContext` if lease renewal returns `false`; guarantee lease release on any post-acquire error.
+   - Fence `PgThreadLog.write` against active leases held by another owner when `leaseOwner` is provided.
+5. **Gate `/healthz` diagnostics (`apps/server/src/http.ts`, `apps/server/src/server.ts`):**
+   - Return minimal `{ok: true}` publicly; return detailed `pool` and `memoryMb` only when explicitly authorized or in test/debug mode.
+
+### Stage 2 — PGlite & Postgres Performance Overhaul
+
+1. **PGlite fast path (`packages/host/src/data/pg/sql.ts`):**
+   - Enable `relaxedDurability: true` for on-disk desktop PGlite databases with explicit `CHECKPOINT` on clean `close()`.
+   - Support batched queries inside the PGlite worker to cut `postMessage` overhead.
+2. **Postgres & `AccountHosts` fast path (`apps/server/src/account-hosts.ts`, `packages/host/src/data/pg/server-sql.ts`):**
+   - Cache lightweight TTL-evicted `pgStorage` instances per account for `storageRpc` (separate from heavy `AccountHost`s) so `PgThreadLog.kept` and `metas` stay warm across RPCs without booting hosts or hydrating GCS blobs.
+   - Keep `SharedPgPool` strictly bounded with `connectionTimeoutMillis`, `idleTimeoutMillis`, `allowExitOnIdle`, and multi-instance sizing guidance.
+3. **Shared SQL & Schema (Migration 4, expand-only, `packages/host/src/data/pg/migrations.ts`, `packages/host/src/data/pg/pg-storage.ts`):**
+   - Add indexes: `thread_events (account_id, thread_id, seq)`, `sync_tombstones (account_id, deleted_at)`, `thread_leases (expires_at)`.
+   - Cache serialized JSON + SHA-256 row hashes in a `WeakMap<object, Row>` inside `PgThreadLog` so incremental saves on 500+ message threads are O(changed) instead of O(N) CPU on both PGlite and Postgres.
+
+### Stage 3 — Lightweight Multi-Instance Sync Hub (`LISTEN/NOTIFY`)
+
+1. **Lightweight `GET /api/sync/events` SSE endpoint (`apps/server/src/account-gate.ts`, `apps/server/src/account-hosts.ts`):**
+   - Subscribe desktop `RemoteSyncWatcher` to a lightweight `AccountChangeHub` backed by Postgres `LISTEN/NOTIFY` (`account_changes`) + in-process fallback.
+   - Never boots `AccountHost`, never hydrates GCS blobs, and never blocks `AccountHosts.evictIdle()`.
+   - Fans out writes across N Cloud Run instances automatically, tagging each notification with `scope` and `origin` so desktop ignores its own writes.
+   - `RemoteSyncWatcher` connects to `/api/sync/events` and falls back to `/api/events` on 404 for backwards compatibility.
+
+### Stage 4 — Local-First Desktop Sync & Future UX Parity
+
+- Local PGlite shadow/delta-sync engine for offline-capable signed-in desktop, WebSocket-multiplexed in-sandbox daemon, dirty-worktree auto-checkpointing, and Mac-as-a-Compute-Node (tracked as follow-on milestones on top of Stages 1–3).
+
+---
+
+## End-to-End Verification Matrix (Simple + Complex Seeds)
+
+Every surface is verified with **both Simple Seeds and Very Complex Seeds**:
+
+| Surface                                                  | Simple Seed                            | Very Complex Seed                                                                                                                                                                                                  |
+| -------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PGlite (local embedded DB)**                           | 1 project, 2 threads, 5 messages       | 25 projects, 100 threads, 500-message / 1,000-event thread, incremental tail saves, tombstones, concurrent read/write burst, clean `CHECKPOINT` + reopen                                                           |
+| **Postgres / Multi-Tenant RLS**                          | 2 accounts, basic CRUD                 | 10 concurrent accounts, 50 threads/account, concurrent `SharedPgPool` burst (`totalCount <= max`, `waitingCount -> 0`), RLS zero-bleed, Migration 4 index usage                                                    |
+| **RemoteStorage & Caching**                              | Single read/write/invalidate           | Concurrent read-vs-write generation race, caller object mutation isolation, 502/503 retries, `threadLog.ids` invalidation, `auth.json` `plainCipher` ↔ `KeyCipher` round-trip                                      |
+| **Live Sync (`AccountChangeHub` + `RemoteSyncWatcher`)** | 1 desktop + 1 cloud write              | Multi-client SSE against real `createHttpServer`, self-origin echo suppression, scoped invalidation, idle `AccountHost` eviction while desktop SSE stays connected, disconnect/reconnect catch-up                  |
+| **Turn Leases & Fencing**                                | Acquire → reject 2nd device → release  | DB-clock expiry, mid-turn lease loss → automatic turn abort, post-acquire throw cleanup, fenced late write rejection                                                                                               |
+| **Cloud Sandbox, Streaming & PTY**                       | 1 box, 1 exec, 1 PTY                   | Cross-account `boxId` IDOR rejection, per-account PTY quota cap, rapid keystroke batching, heartbeat keepalive, unexpected EOF → exit 1, transient 502/503 wake retries preserving dirty files, 404 box recreation |
+| **Health & Security**                                    | Public `/healthz` returns `{ok: true}` | Detailed diagnostics gated, revoked token drops active stream/SSE                                                                                                                                                  |

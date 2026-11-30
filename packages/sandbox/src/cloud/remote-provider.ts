@@ -58,12 +58,14 @@ type CloudProviderRpcResponse = CloudProviderRpcOk | CloudProviderRpcErr;
 
 export type ExecStreamFrame =
   | {type: 'chunk'; data: string}
+  | {type: 'ping'}
   | {type: 'result'; value: BoxExecResult}
   | ({type: 'error'} & CloudProviderRpcErr);
 
 export type PtyStreamFrame =
   | {type: 'opened'; ptyId: string}
   | {type: 'data'; data: string}
+  | {type: 'ping'}
   | {type: 'exit'; exitCode: number}
   | ({type: 'error'} & CloudProviderRpcErr);
 
@@ -98,15 +100,35 @@ function deserializeCloudProviderError(body: CloudProviderRpcErr): Error {
   return err;
 }
 
+/** Default maximum concurrent interactive PTY sessions per account. */
+const DEFAULT_MAX_PTYS_PER_ACCOUNT = 16;
+
 /**
  * Server-side registry of live remote PTY sessions opened via `/api/cloud-provider/pty/open`.
- * Scoped by `accountId` so one account can never write to or kill another account's terminal.
+ * Scoped by `accountId` so one account can never write to or kill another account's terminal,
+ * and bounded per account to prevent unbounded process/socket leaks.
  */
 export class RemotePtyRegistry {
   private readonly sessions = new Map<
     string,
     {accountId: string; pty: BoxPty}
   >();
+
+  constructor(private readonly maxPerAccount = DEFAULT_MAX_PTYS_PER_ACCOUNT) {}
+
+  get size(): number {
+    return this.sessions.size;
+  }
+
+  countForAccount(accountId: string): number {
+    let count = 0;
+
+    for (const entry of this.sessions.values()) {
+      if (entry.accountId === accountId) count++;
+    }
+
+    return count;
+  }
 
   async open(
     accountId: string,
@@ -118,6 +140,13 @@ export class RemotePtyRegistry {
       throw new SandboxError(
         'Interactive terminals are not supported by this cloud provider.',
         501,
+      );
+    }
+
+    if (this.countForAccount(accountId) >= this.maxPerAccount) {
+      throw new SandboxError(
+        `Too many open cloud terminals (limit ${this.maxPerAccount}). Close an existing terminal first.`,
+        429,
       );
     }
 
@@ -460,6 +489,8 @@ export function remoteCloudProvider(
               if (frame.type === 'chunk') {
                 streamedStdout += frame.data;
                 opts?.onChunk?.(frame.data);
+              } else if (frame.type === 'ping') {
+                // Keepalive heartbeat from server; no action needed.
               } else if (frame.type === 'result') {
                 finalResult = frame.value;
               } else if (frame.type === 'error') {
@@ -567,13 +598,25 @@ export function remoteCloudProvider(
       let ptyId: string | undefined;
       let killed = false;
       let exited = false;
+      let receivedExitFrame = false;
       let pendingOps: Array<() => Promise<void>> = [];
       let chain = Promise.resolve();
+      let writeBuffer = '';
+      let writeFlushScheduled = false;
 
       const fireExit = (code: number) => {
         if (killed || exited) return;
         exited = true;
         opts.onExit(code);
+      };
+
+      const checkControlResponse = (r: Response) => {
+        if (r.status === 401) {
+          options.onUnauthorized?.();
+          fireExit(1);
+        } else if (r.status === 404 || r.status === 410) {
+          fireExit(1);
+        }
       };
 
       const enqueue = (fn: () => Promise<void>) => {
@@ -586,6 +629,30 @@ export function remoteCloudProvider(
         }
 
         chain = chain.then(fn).catch(() => {});
+      };
+
+      const scheduleWriteFlush = () => {
+        if (writeFlushScheduled || killed || exited) return;
+        writeFlushScheduled = true;
+
+        enqueue(async () => {
+          writeFlushScheduled = false;
+          if (killed || exited || !ptyId || !writeBuffer) return;
+          const payload = writeBuffer;
+          writeBuffer = '';
+
+          const r = await fetchFn(ptyWriteEndpoint, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ptyId, data: payload}),
+          });
+
+          checkControlResponse(r);
+
+          if (writeBuffer && !killed && !exited) {
+            scheduleWriteFlush();
+          }
+        });
       };
 
       let resolveOpened!: () => void;
@@ -608,7 +675,10 @@ export function remoteCloudProvider(
           }
         } else if (frame.type === 'data') {
           if (!killed && !exited) opts.onData(frame.data);
+        } else if (frame.type === 'ping') {
+          // Keepalive heartbeat from server.
         } else if (frame.type === 'exit') {
+          receivedExitFrame = true;
           fireExit(frame.exitCode);
         } else if (frame.type === 'error') {
           const err = deserializeCloudProviderError(frame);
@@ -625,8 +695,9 @@ export function remoteCloudProvider(
             rejectOpened(
               new SandboxError('Cloud terminal closed before opening.', 502),
             );
-          } else {
-            fireExit(0);
+          } else if (!receivedExitFrame) {
+            // Stream closed unexpectedly (e.g. LB/Cloud Run idle drop or server restart) without an exit frame.
+            fireExit(1);
           }
         })
         .catch(err => {
@@ -643,29 +714,27 @@ export function remoteCloudProvider(
 
       return {
         write(data: string) {
-          enqueue(async () => {
-            if (killed || exited || !ptyId) return;
-            await fetchFn(ptyWriteEndpoint, {
-              method: 'POST',
-              headers: authHeaders,
-              body: JSON.stringify({ptyId, data}),
-            });
-          });
+          if (killed || exited || !data) return;
+          writeBuffer += data;
+          scheduleWriteFlush();
         },
         resize(cols: number, rows: number) {
           enqueue(async () => {
             if (killed || exited || !ptyId) return;
-            await fetchFn(ptyResizeEndpoint, {
+            const r = await fetchFn(ptyResizeEndpoint, {
               method: 'POST',
               headers: authHeaders,
               body: JSON.stringify({ptyId, cols, rows}),
             });
+
+            checkControlResponse(r);
           });
         },
         kill() {
           if (killed) return;
           killed = true;
           pendingOps = [];
+          writeBuffer = '';
           const idToKill = ptyId;
           ac.abort();
 

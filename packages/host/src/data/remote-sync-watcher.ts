@@ -1,12 +1,20 @@
+export type RemoteSyncScope =
+  | 'all'
+  | 'workspace'
+  | 'documents'
+  | {threadId: string};
+
 export interface RemoteSyncWatcherOptions {
   /** Base URL of the cloud account server (e.g. `https://app.n8nloop.com`). */
   serverUrl: string;
   /** Bearer session token for the signed-in account. */
   token: string;
-  /** Called (debounced) when the cloud server pushes a workspace or session change. */
-  onChange: () => void;
+  /** Called (debounced) when the cloud server pushes a change from another device or cloud turn. */
+  onChange: (scope: RemoteSyncScope) => void;
   /** Called if the cloud server rejects the session with HTTP 401. */
   onUnauthorized?: () => void;
+  /** Client origin id (matching `RemoteStorage.origin`); frames from this origin are ignored. */
+  origin?: string;
   /** Debounce window (ms) for coalescing bursty SSE pushes (default: 200). */
   debounceMs?: number;
   /** Initial reconnect delay (ms) after a dropped stream (default: 1000). */
@@ -17,15 +25,40 @@ export interface RemoteSyncWatcherOptions {
   fetch?: typeof fetch;
 }
 
+/** Lightweight SSE endpoint for cross-device storage change notifications (no AccountHost hydration). */
+export const SYNC_EVENTS_PATH = '/api/sync/events';
+
+function mergeScopes(
+  current: RemoteSyncScope | undefined,
+  next: RemoteSyncScope,
+): RemoteSyncScope {
+  if (!current) return next;
+  if (current === 'all' || next === 'all') return 'all';
+  if (current === next) return current;
+
+  if (
+    typeof current === 'object' &&
+    typeof next === 'object' &&
+    current.threadId === next.threadId
+  ) {
+    return current;
+  }
+
+  return 'all';
+}
+
 /**
- * Maintains a background Server-Sent Events subscription to the cloud server's `/api/events` stream
- * so a signed-in desktop host learns about changes made from web/mobile in real time instead of polling.
+ * Maintains a background Server-Sent Events subscription to the cloud server's lightweight `/api/sync/events`
+ * stream (falling back to `/api/events` on older servers) so a signed-in desktop host learns about changes
+ * made from web/mobile or other devices in real time without polling or pinning a full `AccountHost`.
  */
 export class RemoteSyncWatcher {
   private stopped = false;
   private ac?: AbortController;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private debounceTimer?: ReturnType<typeof setTimeout>;
+  private pendingScope?: RemoteSyncScope;
+  private useLegacyPath = false;
   private readonly base: string;
   private readonly debounceMs: number;
   private readonly reconnectDelayMs: number;
@@ -59,31 +92,123 @@ export class RemoteSyncWatcher {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = undefined;
     }
+
+    this.pendingScope = undefined;
   }
 
-  private scheduleChange(): void {
-    if (this.stopped || this.debounceTimer) return;
+  private scheduleChange(scope: RemoteSyncScope): void {
+    if (this.stopped) return;
+    this.pendingScope = mergeScopes(this.pendingScope, scope);
+    if (this.debounceTimer) return;
+
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = undefined;
-      if (!this.stopped) this.options.onChange();
+      const toDeliver = this.pendingScope ?? 'all';
+      this.pendingScope = undefined;
+      if (!this.stopped) this.options.onChange(toDeliver);
     }, this.debounceMs);
 
     this.debounceTimer.unref?.();
   }
 
+  private handleFrame(eventName: string, dataLines: string[]): void {
+    const raw = dataLines.join('\n').trim();
+
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as {
+          scope?: string;
+          threadId?: string;
+          origin?: string;
+          name?: string;
+        };
+
+        // Suppress self-echoes from this desktop host's own writes.
+        if (
+          this.options.origin &&
+          typeof parsed.origin === 'string' &&
+          parsed.origin === this.options.origin
+        ) {
+          return;
+        }
+
+        // Format 1: lightweight `/api/sync/events` frame `{scope, threadId?, origin?}`
+        if (parsed.scope === 'workspace') {
+          this.scheduleChange('workspace');
+
+          return;
+        }
+
+        if (parsed.scope === 'documents') {
+          this.scheduleChange('documents');
+
+          return;
+        }
+
+        if (parsed.scope === 'thread' && typeof parsed.threadId === 'string') {
+          this.scheduleChange({threadId: parsed.threadId});
+
+          return;
+        }
+
+        if (parsed.scope === 'all') {
+          this.scheduleChange('all');
+
+          return;
+        }
+
+        // Format 2: legacy `/api/events` frame `{name: 'workspace' | 'settings' | 'session', ...}`
+        if (parsed.name === 'workspace') {
+          this.scheduleChange('workspace');
+
+          return;
+        }
+
+        if (parsed.name === 'settings') {
+          this.scheduleChange('documents');
+
+          return;
+        }
+
+        if (parsed.name === 'session') {
+          this.scheduleChange('all');
+
+          return;
+        }
+
+        // Ignore high-frequency streaming token deltas (`name === 'event'`).
+        if (parsed.name) return;
+      } catch {
+        // Non-JSON payload; fall through to legacy `event:` header handling.
+      }
+    }
+
+    // Legacy SSE `event:` header fallback.
+    if (eventName === 'workspace') {
+      this.scheduleChange('workspace');
+    } else if (eventName === 'settings') {
+      this.scheduleChange('documents');
+    } else if (eventName === 'session' || eventName === 'sync') {
+      this.scheduleChange('all');
+    }
+  }
+
   private async loop(): Promise<void> {
     let delay = this.reconnectDelayMs;
+    let hadConnected = false;
 
     while (!this.stopped) {
       const ac = new AbortController();
       this.ac = ac;
 
       try {
-        const res = await this.fetchImpl(`${this.base}/api/events`, {
+        const path = this.useLegacyPath ? '/api/events' : SYNC_EVENTS_PATH;
+        const res = await this.fetchImpl(`${this.base}${path}`, {
           method: 'GET',
           headers: {
             authorization: `Bearer ${this.options.token}`,
             accept: 'text/event-stream',
+            ...(this.options.origin && {'x-loop-origin': this.options.origin}),
           },
           signal: ac.signal,
         });
@@ -95,18 +220,26 @@ export class RemoteSyncWatcher {
           return;
         }
 
+        // Fall back seamlessly to `/api/events` when connected to an older cloud server.
+        if (res.status === 404 && !this.useLegacyPath) {
+          this.useLegacyPath = true;
+          continue;
+        }
+
         if (!res.ok || !res.body) {
           throw new Error(`SSE connect failed (${res.status})`);
         }
 
         // Connected cleanly: reset backoff and trigger a catch-up sync if we reconnected after a drop.
-        if (delay > this.reconnectDelayMs) this.scheduleChange();
+        if (hadConnected) this.scheduleChange('all');
+        hadConnected = true;
         delay = this.reconnectDelayMs;
 
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = '';
         let currentEvent = '';
+        let dataLines: string[] = [];
 
         try {
           while (!this.stopped) {
@@ -122,16 +255,15 @@ export class RemoteSyncWatcher {
 
               if (line.startsWith('event:')) {
                 currentEvent = line.slice(6).trim();
+              } else if (line.startsWith('data:')) {
+                dataLines.push(line.slice(5).trimStart());
               } else if (line === '') {
-                if (
-                  currentEvent === 'workspace' ||
-                  currentEvent === 'event' ||
-                  currentEvent === 'settings'
-                ) {
-                  this.scheduleChange();
+                if (currentEvent || dataLines.length > 0) {
+                  this.handleFrame(currentEvent, dataLines);
                 }
 
                 currentEvent = '';
+                dataLines = [];
               }
 
               nl = buf.indexOf('\n');

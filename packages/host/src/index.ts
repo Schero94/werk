@@ -150,8 +150,10 @@ export {
   STORAGE_RPC_PATH,
 } from './data/remote-storage.ts';
 export {
+  type RemoteSyncScope,
   RemoteSyncWatcher,
   type RemoteSyncWatcherOptions,
+  SYNC_EVENTS_PATH,
 } from './data/remote-sync-watcher.ts';
 export {
   BINDINGS,

@@ -173,19 +173,19 @@ class ScopedPoolSql implements Sql {
 
   async transaction<T>(fn: (tx: Sql) => Promise<T>): Promise<T> {
     return this.withClient(async client => {
-      await client.query('begin');
+      // Combine BEGIN + SET LOCAL statements into a single wire round-trip.
+      // Both `schema` and `accountId` are validated against strict identifier regexes in the constructor.
+      const preamble = ['begin'];
+      if (this.schema)
+        preamble.push(`set local search_path to "${this.schema}"`);
+
+      if (this.accountId) {
+        preamble.push(`set local app.account_id = '${this.accountId}'`);
+      }
+
+      await client.query(preamble.join('; '));
 
       try {
-        if (this.schema) {
-          await client.query(`set local search_path to "${this.schema}"`);
-        }
-
-        if (this.accountId) {
-          await client.query("select set_config('app.account_id', $1, true)", [
-            this.accountId,
-          ]);
-        }
-
         const tx: Sql = {
           query: <R = Record<string, unknown>>(
             text: string,
