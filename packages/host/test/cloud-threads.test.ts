@@ -429,11 +429,13 @@ test('cloud sandbox progress does not leak to an active local thread on the same
     gitToken: 'ghp_test',
     featureFlags: {cloud: true},
   });
+
   const ctx = host.context;
   const project = ctx.store.createProject({
     name: 'LocalAndCloud',
     sources: [{kind: 'folder', path: work}],
   });
+
   const localThread = ctx.store.createThread(
     project.id,
     'local work',
@@ -441,6 +443,7 @@ test('cloud sandbox progress does not leak to an active local thread on the same
     undefined,
     'local',
   );
+
   ctx.activate(project.id, localThread.id);
 
   const seen: {threadId: string; message: string | null}[] = [];
@@ -460,6 +463,7 @@ test('cloud sandbox progress does not leak to an active local thread on the same
     false,
     'active local thread must not receive cloudProgress events',
   );
+
   host.dispose();
 });
 
@@ -477,10 +481,12 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     storage: sharedStorage,
     loadCatalog: false,
   });
+
   const project = desktop.context.store.createProject({
     name: 'Shared',
     sources: [{kind: 'folder', path: work}],
   });
+
   const wtId = 'wt-local-1';
   desktop.context.store.projectRepo.addWorktree(project.id, {
     id: wtId,
@@ -488,6 +494,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     repos: [{repoRoot: work, path: work, branch: 'main', baseBranch: 'main'}],
     createdAt: Date.now(),
   });
+
   const thread = desktop.context.store.createThread(
     project.id,
     'started locally',
@@ -495,6 +502,7 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     wtId,
     'local',
   );
+
   assert.equal(desktop.context.store.thread(thread.id)?.worktreeId, wtId);
   await desktop.context.store.flush();
 
@@ -508,19 +516,18 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
     storage: sharedStorage,
     loadCatalog: false,
   });
+
   assert.notEqual(cloud.context.store.hostId, desktop.context.store.hostId);
   cloud.context.activate(project.id, thread.id);
 
   await desktop.context.store.acquireThreadLease(thread.id, 30_000);
-  await assert.rejects(
-    async () => {
-      await cloud.handlers.queueMessage({
-        text: 'hello from web',
-        attachments: [],
-      });
-    },
-    /currently running on another device/,
-  );
+  await assert.rejects(async () => {
+    await cloud.handlers.queueMessage({
+      text: 'hello from web',
+      attachments: [],
+    });
+  }, /currently running on another device/);
+
   // Thread metadata must be untouched when refused.
   assert.equal(cloud.context.store.thread(thread.id)?.placement, 'local');
   assert.equal(cloud.context.store.thread(thread.id)?.worktreeId, wtId);
@@ -541,12 +548,85 @@ test('cloud-only claim clears local-only worktreeId, blocks active remote lease,
       desktop.context.store.saveThread(thread.id, {history: [], events: []}),
     /owned by another host|NotThreadOwner/i,
   );
+
   desktop.context.activate(project.id, thread.id);
   await desktop.handlers.queueMessage({
     text: 'hello back from desktop',
     attachments: [],
   });
+
   await desktop.context.store.saveThread(thread.id, {history: [], events: []});
+
+  cloud.dispose();
+  desktop.dispose();
+});
+
+test('a synced non-git folder project like Personal runs in a cloud scratch folder without git errors', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-personal-cloud-'));
+  const personalDir = join(dir, 'Personal');
+  mkdirSync(personalDir);
+  const sharedStorage = memoryStorage();
+
+  const desktop = await createHost({
+    env: testEnv(join(dir, 'desktop-data')),
+    storage: sharedStorage,
+    loadCatalog: false,
+  });
+
+  const project = desktop.context.store.createProject({
+    name: 'Personal',
+    sources: [{kind: 'folder', path: personalDir}],
+  });
+
+  await desktop.context.store.flush();
+
+  const cloud = await createHost({
+    env: {
+      ...testEnv(join(dir, 'cloud-data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+      cloudOnly: true,
+    },
+    storage: sharedStorage,
+    loadCatalog: false,
+  });
+
+  cloud.context.settings.update({gitToken: 'ghp_test'});
+
+  const threadId = cloud.context.store.createThread(
+    project.id,
+    'Initial connection test',
+    undefined,
+    undefined,
+    'cloud',
+  ).id;
+
+  cloud.context.activate(project.id, threadId);
+
+  // Before the cloud box exists, git status reports non-git.
+  const statusBefore = await cloud.handlers.getWorktreeStatus(
+    project.id,
+    'cloud',
+  );
+
+  assert.equal(statusBefore.git, false);
+
+  // Writing, reading and executing commands in the cloud sandbox works without an origin remote.
+  const box = cloud.context.cloud.sandbox(project.id, threadId);
+  await box.writeFile('note.txt', 'from phone\n');
+  assert.equal(await box.readFile('note.txt'), 'from phone\n');
+  const res = await box.exec('cat note.txt');
+  assert.equal(res.exitCode, 0);
+  assert.equal(res.output, 'from phone\n');
+  assert.ok(cloud.context.store.project(project.id)?.cloud?.boxId);
+
+  // Turn git snapshots and worktree status skip non-git scratch mounts cleanly.
+  assert.deepEqual(await cloud.context.threadRepos(threadId), []);
+  const statusAfter = await cloud.handlers.getWorktreeStatus(
+    project.id,
+    'cloud',
+  );
+
+  assert.equal(statusAfter.git, false);
 
   cloud.dispose();
   desktop.dispose();

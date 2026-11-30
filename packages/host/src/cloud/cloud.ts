@@ -167,10 +167,12 @@ export class CloudThreads {
         const existing = this.store.project(projectId)?.cloud;
         const isRunningSetup =
           existing?.state === 'setting-up' && Boolean(existing.setupThreadId);
+
         this.store.updateCloud(projectId, {
           boxId: id,
           ...(isRunningSetup ? {} : {state: 'ready'}),
         });
+
         this.syncCloudWorktreePaths(projectId, machine);
       },
       onProgress: progress => {
@@ -257,16 +259,23 @@ export class CloudThreads {
     return this.settings.gitToken;
   }
 
-  /** The repositories a cloud thread works in, with git run on its machine. */
+  /** The repositories a cloud thread works in, with git run on its machine. Scratch folders without `.git` are skipped. */
   async repos(projectId: string, threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
     // Nothing to snapshot until the machine (or the thread's own box) exists.
     if (!meta?.cloudBoxId && !this.store.project(projectId)?.cloud?.boxId)
       return [];
     const box = this.sandbox(projectId, threadId);
+    const gitMounts = (
+      await Promise.all(
+        box.mounts.map(async m =>
+          (await box.git.exists(posix.join(m.path, '.git'))) ? m : null,
+        ),
+      )
+    ).filter((m): m is (typeof box.mounts)[number] => m !== null);
 
     return Promise.all(
-      box.mounts.map(async m => ({
+      gitMounts.map(async m => ({
         ...(await repoKey(m.path, box.git)),
         dir: m.path,
         host: box.git,
@@ -482,7 +491,7 @@ export class CloudThreads {
     const repos = cloudRepos(project);
     if (repos.length === 0)
       throw new Error(
-        'Cloud threads need a git repository with a remote. Add a folder that has one, or a repository URL.',
+        'Add at least one folder or repository to run cloud threads.',
       );
 
     return repos;
@@ -514,8 +523,9 @@ function worktreeMounts(
 }
 
 /**
- * Where each of a project's repositories is cloned from: a folder's `origin` remote (looked up when the box is set
- * up, at the branch the folder is on when the remote has it), or a repository source's URL.
+ * Where each of a project's workspace folders comes from on a cloud machine: a folder's `origin` remote (looked up
+ * when the box is set up, at the branch the folder is on when the remote has it), a repository source's URL, or `null`
+ * for a non-git folder (like Personal), which becomes an empty persistent folder on the machine.
  */
 export function cloudRepos(project: StoredProject): CloudRepo[] {
   return project.sources.flatMap((s): CloudRepo[] => {
@@ -530,7 +540,7 @@ export function cloudRepos(project: StoredProject): CloudRepo[] {
     return [
       {
         name: s.name,
-        origin: () => folderOrigin(s.path, s.name, s.repo),
+        origin: () => folderOrigin(s.path, s.repo),
       },
     ];
   });
@@ -538,9 +548,8 @@ export function cloudRepos(project: StoredProject): CloudRepo[] {
 
 async function folderOrigin(
   dir: string,
-  name: string,
   repo?: {remote: string | null; defaultBranch: string | null},
-): Promise<CloudOrigin> {
+): Promise<CloudOrigin | null> {
   if (dir) {
     const run = (args: string[]) =>
       git(dir, args).then(
@@ -570,7 +579,6 @@ async function folderOrigin(
     return {url, ...(repo.defaultBranch && {ref: repo.defaultBranch})};
   }
 
-  throw new Error(
-    `${dir || name} has no "origin" remote, so a cloud sandbox can't clone it.`,
-  );
+  // Plain folders without a git remote (e.g. Personal) become empty persistent scratch folders on the cloud machine.
+  return null;
 }

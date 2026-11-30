@@ -35,12 +35,12 @@ export interface CloudOrigin {
   ref?: string;
 }
 
-/** A repository a cloud workspace is cloned from, one folder per repo. */
+/** A workspace folder on a cloud machine: cloned from a git repository, or an empty persistent folder when `origin` returns `null`. */
 export interface CloudRepo {
   /** The folder's name in the workspace, as on the laptop. */
   name: string;
-  /** Looked up when the box is first set up, e.g. from the laptop's checkout; never before. */
-  origin: () => Promise<CloudOrigin>;
+  /** Looked up when the box is first set up, e.g. from the laptop's checkout; `null` creates an empty folder instead of cloning. */
+  origin: () => Promise<CloudOrigin | null>;
 }
 
 /** The same calls as the host's `GitHost`, so snapshots, turn diffs and commits run in the box. */
@@ -547,6 +547,9 @@ export class CloudSandbox implements Sandbox {
 
     const emit = (p: CloudProgress) => onProgress?.(p);
 
+    const origins = await Promise.all(this.opts.repos.map(r => r.origin()));
+    this.origins = origins.flatMap(o => (o ? [o.url] : []));
+
     if (id) {
       emit({
         stage: 'waking',
@@ -607,24 +610,39 @@ export class CloudSandbox implements Sandbox {
       onBox?.(id);
     }
 
-    const origins = await Promise.all(this.opts.repos.map(r => r.origin()));
-    this.origins = origins.map(o => o.url);
-
-    const totalRepos = this.opts.repos.length;
+    const totalClones = origins.filter(Boolean).length;
+    let cloneStep = 0;
 
     for (const [i, repo] of this.opts.repos.entries()) {
       const dir = this.mounts[i]!.path;
+      const origin = origins[i];
+
+      if (!origin) {
+        if (!(await provider.stat(id, dir))) {
+          const res = await provider.exec(id, `mkdir -p ${shq(dir)}`);
+          if (res.exitCode !== 0)
+            throw new Error(
+              `Couldn't create ${repo.name} in the cloud sandbox: ${(res.stderr || res.stdout).trim()}`,
+            );
+        }
+
+        continue;
+      }
+
       if (await provider.stat(id, posix.join(dir, '.git'))) continue;
+      cloneStep++;
       emit({
         stage: 'cloning',
         message: `Cloning ${repo.name}…`,
         detail:
-          totalRepos > 1 ? `Repository ${i + 1} of ${totalRepos}` : undefined,
-        step: i + 1,
-        totalSteps: totalRepos,
+          totalClones > 1
+            ? `Repository ${cloneStep} of ${totalClones}`
+            : undefined,
+        step: cloneStep,
+        totalSteps: totalClones,
       });
 
-      await this.clone(id, repo.name, origins[i]!, dir);
+      await this.clone(id, repo.name, origin, dir);
     }
 
     // Worktrees are restored lazily on demand by `ensureMountsReady` when a thread/view
@@ -794,6 +812,8 @@ export class CloudSandbox implements Sandbox {
         }),
       ),
     ];
+
+    if (origins.length === 0) return {GIT_TERMINAL_PROMPT: '0'};
 
     const basic = Buffer.from(`x-access-token:${token}`).toString('base64');
     const env: Record<string, string> = {

@@ -50,7 +50,15 @@ export function placeMachine(
   return {
     placement,
     g: c.g,
-    roots: async () => c.roots,
+    roots: async () => {
+      const checks = await Promise.all(
+        c.roots.map(async r =>
+          (await c.g.host.exists(posix.join(r, '.git'))) ? r : null,
+        ),
+      );
+
+      return checks.filter((r): r is string => r !== null);
+    },
     dirFor: id => posix.join(c.worktreesDir, id),
     copy,
     label: 'Cloud',

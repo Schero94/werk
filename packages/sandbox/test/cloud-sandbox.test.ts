@@ -802,3 +802,37 @@ test('CloudProviderRegistry registers and instantiates providers generically', (
     /Unknown cloud sandbox provider/,
   );
 });
+
+test('CloudSandbox creates and persists a scratch folder when origin returns null', async () => {
+  const boxes = localBoxes(mkdtempSync(path.join(tmpdir(), 'rokura-boxes-')));
+  const stages: (string | undefined)[] = [];
+  let boxId = '';
+
+  const sandbox = new CloudSandbox({
+    provider: boxes,
+    repos: [{name: 'Personal', origin: async () => null}],
+    onBox: id => {
+      boxId = id;
+    },
+    onProgress: p => {
+      if (p) stages.push(p.stage);
+    },
+  });
+
+  await sandbox.writeFile('notes.md', 'hello scratch\n');
+  assert.equal(await sandbox.readFile('notes.md'), 'hello scratch\n');
+  const pwd = await sandbox.exec('pwd');
+  assert.equal(pwd.exitCode, 0);
+  assert.ok(pwd.output.trim().endsWith('/Personal'));
+  assert.equal(stages.includes('cloning'), false);
+
+  // Reopening the same box preserves files without re-creating or cloning.
+  await sandbox.stop();
+  const reopened = new CloudSandbox({
+    provider: boxes,
+    repos: [{name: 'Personal', origin: async () => null}],
+    boxId,
+  });
+
+  assert.equal(await reopened.readFile('notes.md'), 'hello scratch\n');
+});
