@@ -50,7 +50,7 @@ export function AppearanceStep({
       <div
         role="group"
         aria-label="Appearance"
-        className="mt-8 flex w-full gap-4"
+        className="mt-8 flex w-full gap-3 sm:gap-4"
       >
         <ThemePreviewCard
           mode="light"
@@ -109,7 +109,7 @@ function ThemePreviewCard({
       aria-pressed={selected}
       onClick={onSelect}
       className={cn(
-        'group flex flex-1 flex-col items-start rounded-xl p-1 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        'group flex min-w-0 flex-1 flex-col items-start rounded-xl p-1 text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         selected
           ? 'ring-2 ring-ink ring-offset-2 ring-offset-canvas'
           : 'ring-1 ring-hairline-soft hover:ring-hairline',
@@ -126,7 +126,7 @@ function ThemePreviewCard({
         {/* Mini sidebar */}
         <div
           className={cn(
-            'flex w-[64px] shrink-0 flex-col gap-2 border-r p-2.5',
+            'flex w-[32%] min-w-[44px] max-w-[64px] shrink-0 flex-col gap-2 border-r p-2 sm:p-2.5',
             isDark
               ? 'border-[#252529] bg-[#1c1c1f]'
               : 'border-[#ececef] bg-[#f3f3f5]',
@@ -140,36 +140,36 @@ function ThemePreviewCard({
           <div className="mt-1 space-y-1.5">
             <div
               className={cn(
-                'h-2 w-9 rounded-sm',
+                'h-2 w-[78%] rounded-sm',
                 isDark ? 'bg-[#34343a]' : 'bg-[#d8d8de]',
               )}
             />
             <div
               className={cn(
-                'h-1.5 w-7 rounded-sm',
+                'h-1.5 w-[60%] rounded-sm',
                 isDark ? 'bg-[#26262b]' : 'bg-[#e5e5ea]',
               )}
             />
             <div
               className={cn(
-                'h-1.5 w-10 rounded-sm',
+                'h-1.5 w-[88%] rounded-sm',
                 isDark ? 'bg-[#26262b]' : 'bg-[#e5e5ea]',
               )}
             />
           </div>
         </div>
         {/* Mini canvas */}
-        <div className="flex flex-1 flex-col justify-between p-3">
+        <div className="flex min-w-0 flex-1 flex-col justify-between overflow-hidden p-2.5 sm:p-3">
           <div className="space-y-1.5">
             <div
               className={cn(
-                'h-2 w-24 rounded-sm',
+                'h-2 w-[65%] max-w-24 rounded-sm',
                 isDark ? 'bg-[#3a3a42]' : 'bg-[#d4d4dc]',
               )}
             />
             <div
               className={cn(
-                'h-1.5 w-36 rounded-sm',
+                'h-1.5 w-[90%] max-w-36 rounded-sm',
                 isDark ? 'bg-[#242429]' : 'bg-[#e7e7ec]',
               )}
             />

@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 
 import {AppearanceStep} from './appearance-step';
 import {ConnectStep} from './connect-step';
+import type {ImportKind} from './import-choices';
 import {ImportStep} from './import-step';
 import {ModelStep} from './model-step';
 import {Progress} from './progress';
@@ -30,10 +31,21 @@ export function Onboarding({
   initialStep?: StepId;
 }) {
   const ob = useOnboarding({settings, onSettings, onDone, initialStep});
-  const [editingImport, setEditingImport] = useState(false);
+  const [editingImport, setEditingImport] = useState<ImportKind | null>(null);
   const {busy, current, setCurrent, goBack} = ob;
+  const activeImportEdit = current === 'import' ? editingImport : null;
 
-  // Keyboard navigation: Enter advances on welcome/appearance, Esc steps back (unless a subview handles it).
+  const handleBack = () => {
+    if (activeImportEdit !== null) {
+      setEditingImport(null);
+
+      return;
+    }
+
+    goBack();
+  };
+
+  // Keyboard navigation: Enter advances on welcome/appearance, Esc steps back (closing subviews first).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (busy) return;
@@ -50,8 +62,14 @@ export function Onboarding({
           setCurrent('connect');
         }
       } else if (e.key === 'Escape' && current !== 'welcome') {
-        if (current === 'import' && editingImport) return;
         e.preventDefault();
+
+        if (activeImportEdit !== null) {
+          setEditingImport(null);
+
+          return;
+        }
+
         goBack();
       }
     };
@@ -59,7 +77,7 @@ export function Onboarding({
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, current, setCurrent, goBack, editingImport]);
+  }, [busy, current, setCurrent, goBack, activeImportEdit]);
 
   const isLastStep = ob.stepIndex === ob.steps.length - 1;
 
@@ -77,114 +95,116 @@ export function Onboarding({
         }}
       />
 
-      {/* Clean drag region — kept clear of macOS traffic lights */}
-      <header className="relative z-10 h-12 shrink-0 [-webkit-app-region:drag]" />
+      {/* Clean drag region — kept clear of macOS traffic lights, compact on mobile */}
+      <header className="relative z-10 h-6 shrink-0 pt-[env(safe-area-inset-top)] [-webkit-app-region:drag] sm:h-12" />
 
       {/* Main centered stage */}
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-8">
-        {ob.current === 'welcome' && (
-          <WelcomeStep onStart={() => ob.setCurrent('appearance')} />
-        )}
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-4 pb-8 sm:px-6">
+        <div className="my-auto flex w-full flex-col items-center">
+          {ob.current === 'welcome' && (
+            <WelcomeStep onStart={() => ob.setCurrent('appearance')} />
+          )}
 
-        {ob.current === 'appearance' && (
-          <AppearanceStep
-            mode={ob.mode}
-            preference={ob.themePref}
-            onPick={ob.pickTheme}
-            onNext={() => ob.setCurrent('connect')}
-          />
-        )}
-
-        {ob.current === 'connect' && (
-          <ConnectStep
-            provider={ob.provider}
-            providerName={ob.providerInfo.name}
-            keyUrl={ob.providerInfo.keyUrl}
-            shownTabs={ob.shownTabs}
-            allProviders={ob.allProviders}
-            apiKey={ob.apiKey}
-            baseURL={ob.baseURL}
-            showOthers={ob.showOthers}
-            onShowOthersChange={ob.setShowOthers}
-            onPickProvider={id => ob.pickProvider(id)}
-            onKeyChange={ob.handleKeyChange}
-            onBaseURLChange={ob.handleBaseURLChange}
-            connected={ob.connected}
-            connectedModel={ob.connectedModel}
-            busy={ob.busy}
-            locked={ob.locked}
-            error={ob.error}
-            onConnect={() => void ob.connect()}
-            onContinue={() =>
-              ob.needsModel
-                ? ob.setCurrent('model')
-                : void ob.run(() => ob.advanceFrom('connect'))
-            }
-            onSkipConnect={() => void ob.run(() => ob.advanceFrom('connect'))}
-          />
-        )}
-
-        {ob.current === 'model' && (
-          <ModelStep
-            provider={ob.provider}
-            catalog={ob.catalog}
-            modelId={ob.modelId}
-            setModelId={ob.setModelId}
-            busy={ob.busy}
-            error={ob.error}
-            onNext={() => void ob.chooseModel()}
-          />
-        )}
-
-        {ob.current === 'tools' && (
-          <ToolsStep
-            entries={ob.mcpEntries}
-            view={ob.mcpView}
-            onSaveServer={ob.saveMcpServer}
-            onSignInServer={ob.signInMcpServer}
-            onImportSignInFile={ob.importSignInFile}
-            isLastStep={isLastStep}
-            busy={ob.busy}
-            onContinue={() => void ob.run(() => ob.advanceFrom('tools'))}
-          />
-        )}
-
-        {ob.current === 'import' && ob.scan && (
-          <div
-            key="import"
-            className="flex w-full max-w-[480px] flex-col animate-in fade-in slide-in-from-bottom-2 duration-200"
-          >
-            <ImportStep
-              scan={ob.scan}
-              onFinish={ob.finish}
-              onEditingChange={setEditingImport}
+          {ob.current === 'appearance' && (
+            <AppearanceStep
+              mode={ob.mode}
+              preference={ob.themePref}
+              onPick={ob.pickTheme}
+              onNext={() => ob.setCurrent('connect')}
             />
-          </div>
-        )}
+          )}
+
+          {ob.current === 'connect' && (
+            <ConnectStep
+              provider={ob.provider}
+              providerName={ob.providerInfo.name}
+              keyUrl={ob.providerInfo.keyUrl}
+              shownTabs={ob.shownTabs}
+              allProviders={ob.allProviders}
+              apiKey={ob.apiKey}
+              baseURL={ob.baseURL}
+              showOthers={ob.showOthers}
+              onShowOthersChange={ob.setShowOthers}
+              onPickProvider={id => ob.pickProvider(id)}
+              onKeyChange={ob.handleKeyChange}
+              onBaseURLChange={ob.handleBaseURLChange}
+              connected={ob.connected}
+              connectedModel={ob.connectedModel}
+              busy={ob.busy}
+              locked={ob.locked}
+              error={ob.error}
+              onConnect={() => void ob.connect()}
+              onContinue={() =>
+                ob.needsModel
+                  ? ob.setCurrent('model')
+                  : void ob.run(() => ob.advanceFrom('connect'))
+              }
+              onSkipConnect={() => void ob.run(() => ob.advanceFrom('connect'))}
+            />
+          )}
+
+          {ob.current === 'model' && (
+            <ModelStep
+              provider={ob.provider}
+              catalog={ob.catalog}
+              modelId={ob.modelId}
+              setModelId={ob.setModelId}
+              busy={ob.busy}
+              error={ob.error}
+              onNext={() => void ob.chooseModel()}
+            />
+          )}
+
+          {ob.current === 'tools' && (
+            <ToolsStep
+              entries={ob.mcpEntries}
+              view={ob.mcpView}
+              onSaveServer={ob.saveMcpServer}
+              onSignInServer={ob.signInMcpServer}
+              onImportSignInFile={ob.importSignInFile}
+              isLastStep={isLastStep}
+              busy={ob.busy}
+              onContinue={() => void ob.run(() => ob.advanceFrom('tools'))}
+            />
+          )}
+
+          {ob.current === 'import' && ob.scan && (
+            <div
+              key="import"
+              className="flex w-full max-w-[480px] flex-col animate-in fade-in slide-in-from-bottom-2 duration-200"
+            >
+              <ImportStep
+                scan={ob.scan}
+                onFinish={ob.finish}
+                editing={activeImportEdit}
+                onEditingChange={setEditingImport}
+              />
+            </div>
+          )}
+        </div>
       </main>
 
       {/* Column-width footer: Back | Progress dots | Skip setup aligned to the centered stage */}
-      <footer className="relative z-10 flex h-14 shrink-0 items-center justify-center px-6">
-        <div className="grid w-full max-w-[460px] grid-cols-3 items-center">
+      <footer className="relative z-10 flex min-h-14 shrink-0 items-center justify-center px-4 pb-[env(safe-area-inset-bottom)] sm:px-6">
+        <div className="grid w-full max-w-[460px] grid-cols-3 items-center gap-2">
           <div className="flex items-center justify-start">
-            {ob.current !== 'welcome' &&
-              !(ob.current === 'import' && editingImport) && (
-                <button
-                  type="button"
-                  disabled={ob.busy}
-                  onClick={ob.goBack}
-                  className="-ml-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
-                >
-                  <ArrowLeftIcon className="size-3.5" />
-                  Back
-                </button>
-              )}
+            {ob.current !== 'welcome' && (
+              <button
+                type="button"
+                disabled={ob.busy}
+                onClick={handleBack}
+                className="-ml-2 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
+              >
+                <ArrowLeftIcon className="size-3.5 shrink-0" />
+                Back
+              </button>
+            )}
           </div>
           <div className="flex items-center justify-center">
             <Progress
               steps={ob.steps}
               index={ob.stepIndex}
-              disabled={ob.busy || editingImport}
+              disabled={ob.busy || activeImportEdit !== null}
               onSelect={step => ob.setCurrent(step)}
             />
           </div>
@@ -193,7 +213,7 @@ export function Onboarding({
               type="button"
               disabled={ob.busy}
               onClick={() => void ob.skip()}
-              className="-mr-2 rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
+              className="-mr-2 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
             >
               Skip setup
             </button>

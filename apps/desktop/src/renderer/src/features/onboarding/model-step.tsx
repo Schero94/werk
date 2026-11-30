@@ -1,6 +1,6 @@
 import type {CatalogModelSummary} from '@n8n-loop/protocol/host-api/types';
 import {CheckIcon, Loader2Icon, SearchIcon, XIcon} from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {cn} from '@/lib/utils';
 
@@ -25,6 +25,7 @@ export function ModelStep({
   onNext: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Sort once per catalog change rather than on every search keystroke.
   const sorted = useMemo(
@@ -55,6 +56,14 @@ export function ModelStep({
     const target = shown[nextIdx];
     if (target) setModelId(target.id);
   };
+
+  useEffect(() => {
+    const item = listRef.current?.querySelector<HTMLElement>(
+      '[aria-selected="true"]',
+    );
+
+    item?.scrollIntoView({block: 'nearest'});
+  }, [modelId]);
 
   return (
     <div
@@ -132,6 +141,7 @@ export function ModelStep({
             )}
           </div>
           <div
+            ref={listRef}
             role="listbox"
             aria-label="Models"
             className="max-h-[280px] overflow-y-auto p-1.5"
@@ -179,6 +189,16 @@ export function ModelStep({
                 No models match “{query.trim()}”.
               </p>
             )}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
+            <span className="min-w-0 truncate">
+              <span className="hidden sm:inline">↑↓ Navigate · ↵ Select</span>
+              <span className="sm:hidden">Tap to select</span>
+            </span>
+            <span className="shrink-0 tabular-nums">
+              {shown.length} of {sorted.length}{' '}
+              {sorted.length === 1 ? 'model' : 'models'}
+            </span>
           </div>
         </div>
       )}

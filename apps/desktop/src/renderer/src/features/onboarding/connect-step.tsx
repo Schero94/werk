@@ -227,9 +227,12 @@ export function ConnectStep({
               </p>
             )}
           </div>
-          <div className="flex items-center justify-between border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
-            <span>↑↓ Navigate · ↵ Select</span>
-            <span className="tabular-nums">
+          <div className="flex items-center justify-between gap-2 border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
+            <span className="min-w-0 truncate">
+              <span className="hidden sm:inline">↑↓ Navigate · ↵ Select</span>
+              <span className="sm:hidden">Tap to select</span>
+            </span>
+            <span className="shrink-0 tabular-nums">
               {filteredProviders.length}{' '}
               {filteredProviders.length === 1 ? 'provider' : 'providers'}
             </span>
@@ -258,7 +261,7 @@ export function ConnectStep({
                   disabled={locked}
                   onClick={() => onPickProvider(p.id)}
                   className={cn(
-                    'flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50',
+                    'flex min-w-0 items-center justify-center gap-1 overflow-hidden rounded-md px-1.5 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 sm:gap-1.5 sm:px-2',
                     active
                       ? 'bg-surface text-ink shadow-xs'
                       : 'text-muted-soft hover:text-ink',
@@ -294,7 +297,7 @@ export function ConnectStep({
 
           {/* Single quiet API key field */}
           <div className="mt-5">
-            <div className="flex items-center justify-between text-[12px]">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px]">
               <label
                 htmlFor="onboarding-api-key"
                 className="font-medium text-muted-ink"
@@ -303,7 +306,7 @@ export function ConnectStep({
                   ? 'API key (optional)'
                   : `${providerName} API key`}
               </label>
-              <div className="flex items-center gap-3">
+              <div className="flex shrink-0 items-center gap-3">
                 {keyUrl && (
                   <a
                     href={keyUrl}
@@ -365,7 +368,7 @@ export function ConnectStep({
                 </button>
               ) : null}
             </div>
-            <div className="mt-2.5 flex items-center justify-between text-[12px] text-muted-soft">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-muted-soft">
               <span className="inline-flex items-center gap-1.5">
                 <LockIcon className="size-3" />
                 Encrypted on this device, never shared

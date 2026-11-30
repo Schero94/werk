@@ -231,7 +231,7 @@ export function ToolsStep({
         className="rounded-lg px-2.5 py-2 transition-colors hover:bg-floor-hover/60"
       >
         <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <ServerTile server={entry} className="size-7 shrink-0" />
             <div className="min-w-0">
               <div className="truncate text-[13px] font-medium text-ink">
@@ -286,7 +286,7 @@ export function ToolsStep({
         </div>
 
         {isExpanded && missingClient && entry.client && (
-          <div className="mt-2.5 ml-10 rounded-lg border border-hairline-soft bg-surface-card/60 p-3">
+          <div className="mt-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10">
             <SignInFileField
               client={entry.client}
               file={makeSignInFile(entry)}
@@ -301,7 +301,7 @@ export function ToolsStep({
               e.preventDefault();
               if (secretsReady) void connectEntry(entry);
             }}
-            className="mt-2.5 ml-10 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3"
+            className="mt-2.5 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10"
           >
             {missingSecrets.map(secret => (
               <div key={secret.name}>
@@ -422,13 +422,13 @@ export function ToolsStep({
             </p>
           )}
         </div>
-        <div className="flex items-center justify-between border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
-          <span>
+        <div className="flex items-center justify-between gap-2 border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
+          <span className="min-w-0 truncate">
             {connectedCount > 0
               ? `${connectedCount} connected`
               : 'Scroll to browse or search the MCP registry'}
           </span>
-          <span className="tabular-nums">
+          <span className="shrink-0 tabular-nums">
             {totalShown} {totalShown === 1 ? 'app' : 'apps'}
           </span>
         </div>

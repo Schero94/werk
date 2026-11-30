@@ -25,7 +25,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
       >
         Get started
       </button>
-      <div className="mt-4 flex items-center gap-1.5 text-[12px] text-muted-soft">
+      <div className="mt-4 hidden items-center gap-1.5 text-[12px] text-muted-soft sm:flex">
         <span>Press</span>
         <kbd className="inline-flex items-center gap-0.5 rounded border border-hairline-soft bg-surface px-1.5 py-0.5 font-sans text-[11px] text-muted-ink">
           <CornerDownLeftIcon className="size-2.5" /> Enter

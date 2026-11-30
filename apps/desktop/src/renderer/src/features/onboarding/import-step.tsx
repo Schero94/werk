@@ -10,7 +10,7 @@ import {
   PlugIcon,
   SparklesIcon,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useState} from 'react';
 import {
   type SimpleIcon,
   siClaudecode,
@@ -26,7 +26,6 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
-import {BackLink} from './back-link';
 import {
   allChosen,
   appsWithItems,
@@ -97,38 +96,19 @@ function AppLogo({app}: {app: ImportAppId}) {
 export function ImportStep({
   scan,
   onFinish,
+  editing,
   onEditingChange,
 }: {
   scan: ImportScan;
   /** Ends setup, after an import or without one. */
   onFinish: () => Promise<void>;
-  /** Notifies the host shell when the per-kind editor subview opens or closes. */
-  onEditingChange?: (editing: boolean) => void;
+  /** Currently open per-kind editor subview, controlled by the host shell so Back stays in the footer. */
+  editing: ImportKind | null;
+  onEditingChange: (next: ImportKind | null) => void;
 }) {
   const [choices, setChoices] = useState(() => allChosen(scan));
-  /** The kind whose list is open, and the ids switched off there until saved. */
-  const [editing, setEditingState] = useState<ImportKind | null>(null);
 
-  const setEditing = (next: ImportKind | null) => {
-    setEditingState(next);
-    onEditingChange?.(next !== null);
-  };
-
-  useEffect(() => {
-    if (!editing) return;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setEditingState(null);
-        onEditingChange?.(false);
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, onEditingChange]);
+  const setEditing = onEditingChange;
 
   const [draft, setDraft] = useState<ReadonlySet<string>>(new Set());
   const mcpIcons = useMcpIcons();
@@ -211,7 +191,6 @@ export function ImportStep({
         key={editing}
         className="flex min-h-0 flex-1 animate-in flex-col duration-200 fade-in"
       >
-        <BackLink onClick={() => setEditing(null)} />
         <div className="text-center">
           <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-ink capitalize">
             {kind.many}
@@ -265,7 +244,7 @@ export function ImportStep({
                 <span className="flex min-w-0 flex-1 items-baseline gap-2">
                   <span
                     className={cn(
-                      'shrink-0 text-[13px] font-medium',
+                      'max-w-[60%] truncate text-[13px] font-medium',
                       item.existing ? 'text-muted-soft' : 'text-ink',
                     )}
                   >
@@ -399,7 +378,7 @@ export function ImportStep({
                   setDraft(choices.skipped[k.id]);
                   setEditing(k.id);
                 }}
-                className="text-[12px] font-medium text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                className="shrink-0 text-[12px] font-medium text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
               >
                 Edit
               </button>
