@@ -7,6 +7,10 @@ types.setTypeParser(20, v => v);
 
 /** How long one statement may take before Postgres cancels it. */
 const STATEMENT_MS = 60_000;
+/** How long `pool.connect()` waits for a free connection before failing fast instead of hanging requests. */
+const CONNECT_TIMEOUT_MS = 10_000;
+/** How long an idle pooled connection stays open before being returned to Postgres (keeps Cloud SQL connection count low). */
+const IDLE_TIMEOUT_MS = 30_000;
 /** Recycle pooled connections after this many checkouts to cap per-connection memory growth. */
 const MAX_USES = 7_500;
 /** Default shared pool size: fits comfortably under Cloud SQL db-f1-micro (~25 max connections). */
@@ -20,6 +24,17 @@ export interface SharedPoolOptions {
   max?: number;
   /** Statement timeout in ms (default 60_000). */
   statementTimeoutMs?: number;
+  /** Connection acquisition timeout in ms (default 10_000). */
+  connectionTimeoutMs?: number;
+  /** Idle connection timeout in ms (default 30_000). */
+  idleTimeoutMs?: number;
+}
+
+export interface SharedPoolStats {
+  totalCount: number;
+  idleCount: number;
+  waitingCount: number;
+  max: number;
 }
 
 /**
@@ -29,20 +44,36 @@ export interface SharedPoolOptions {
  */
 export class SharedPgPool {
   readonly pool: Pool;
+  private readonly maxConnections: number;
   private closed = false;
 
   constructor(url: string, options: SharedPoolOptions = {}) {
+    this.maxConnections = options.max ?? DEFAULT_POOL_MAX;
     this.pool = new Pool({
       connectionString: url,
-      max: options.max ?? DEFAULT_POOL_MAX,
+      max: this.maxConnections,
       maxUses: MAX_USES,
       statement_timeout: options.statementTimeoutMs ?? STATEMENT_MS,
+      connectionTimeoutMillis:
+        options.connectionTimeoutMs ?? CONNECT_TIMEOUT_MS,
+      idleTimeoutMillis: options.idleTimeoutMs ?? IDLE_TIMEOUT_MS,
+      allowExitOnIdle: true,
     });
 
     // Prevent unhandled pool idle-client errors from crashing the process; the pool replaces broken clients.
     this.pool.on('error', err => {
       console.error('Postgres pool error:', err.message);
     });
+  }
+
+  /** Live pool connection metrics for diagnostics and leak/saturation assertions. */
+  stats(): SharedPoolStats {
+    return {
+      totalCount: this.pool.totalCount,
+      idleCount: this.pool.idleCount,
+      waitingCount: this.pool.waitingCount,
+      max: this.maxConnections,
+    };
   }
 
   /** A scoped `Sql` handle for one tenant (`app.account_id` set via `SET LOCAL` on every query/transaction). */

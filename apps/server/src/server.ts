@@ -163,6 +163,15 @@ async function accountsServer(
     mcpOAuth,
     healthCheck: async () => {
       await directorySql.query('select 1');
+      const mem = process.memoryUsage();
+
+      return {
+        pool: pool.stats(),
+        memoryMb: {
+          rss: Math.round(mem.rss / (1024 * 1024)),
+          heapUsed: Math.round(mem.heapUsed / (1024 * 1024)),
+        },
+      };
     },
   });
 

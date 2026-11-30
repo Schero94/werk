@@ -32,9 +32,18 @@ export {
   CloudProviderRegistry,
 } from './registry.ts';
 export {
+  CLOUD_PROVIDER_EXEC_STREAM_PATH,
+  CLOUD_PROVIDER_PTY_KILL_PATH,
+  CLOUD_PROVIDER_PTY_OPEN_PATH,
+  CLOUD_PROVIDER_PTY_RESIZE_PATH,
+  CLOUD_PROVIDER_PTY_WRITE_PATH,
   CLOUD_PROVIDER_RPC_PATH,
+  type CloudProviderRpcErr,
   dispatchCloudProviderRpc,
+  type ExecStreamFrame,
+  type PtyStreamFrame,
   remoteCloudProvider,
   type RemoteCloudProviderOptions,
+  RemotePtyRegistry,
   serializeCloudProviderError,
 } from './remote-provider.ts';

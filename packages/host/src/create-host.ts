@@ -166,6 +166,7 @@ export async function createHost({
       context.fileWatch.stop();
       context.checkoutWatch.stop();
       await context.threads.shutdown();
+      await context.releaseAllTurnLeases();
       context.terminals.shutdown();
       // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
       await Promise.race([

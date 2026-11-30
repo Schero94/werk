@@ -144,10 +144,15 @@ export type {Storage} from './data/storage.ts';
 export {
   createRemoteStorage,
   dispatchStorageRpc,
+  type RemoteStorage,
   type RemoteStorageOptions,
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
 } from './data/remote-storage.ts';
+export {
+  RemoteSyncWatcher,
+  type RemoteSyncWatcherOptions,
+} from './data/remote-sync-watcher.ts';
 export {
   BINDINGS,
   BindingBackend,

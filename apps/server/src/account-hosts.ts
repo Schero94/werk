@@ -44,8 +44,13 @@ import {
   writeSyncBlob,
 } from '@n8n-loop/host';
 import {
+  type BoxExecOptions,
+  type BoxExecResult,
+  type BoxPty,
+  type BoxPtyOptions,
   type CloudProvider,
   dispatchCloudProviderRpc,
+  RemotePtyRegistry,
   SandboxError,
 } from '@n8n-loop/sandbox';
 
@@ -101,6 +106,8 @@ export const accountSchema = (accountId: string) =>
 export class AccountHosts {
   private hosts = new Map<string, Entry>();
   private opening = new Map<string, Promise<AccountHost>>();
+  private providers = new Map<string, CloudProvider>();
+  private readonly ptys = new RemotePtyRegistry();
   private sweepTimer?: ReturnType<typeof setInterval>;
   private readonly idleMs: number;
   private readonly now: () => number;
@@ -253,7 +260,7 @@ export class AccountHosts {
     const host = await createHost({
       env: serverEnv(
         {dataDir, secretKey: this.config.secretKey},
-        this.options.cloudProvider ?? serverCloudProvider(this.config, dataDir),
+        this.getCloudProviderOptional(accountId),
         this.options.mcpOAuthCallback,
         accountId,
       ),
@@ -625,11 +632,9 @@ export class AccountHosts {
         ) {
           await ctx.syncFromDisk().catch(() => {});
           ctx.broadcastWorkspace();
-        } else if (
-          op === 'threadLog.write' ||
-          op === 'threadLog.remove'
-        ) {
+        } else if (op === 'threadLog.write' || op === 'threadLog.remove') {
           const threadId = typeof args[0] === 'string' ? args[0] : undefined;
+
           if (threadId && !ctx.threads.running(threadId)) {
             ctx.threads.discard(threadId);
             if (ctx.store.activeThreadId === threadId) ctx.broadcastSession();
@@ -646,6 +651,42 @@ export class AccountHosts {
   }
 
   /**
+   * Returns a cached `CloudProvider` for `accountId` when configured, or `undefined`.
+   * Reusing one instance per account keeps Daytona toolbox URLs, in-flight wake deduplication,
+   * and zsh readiness warm across both web/mobile hosts and desktop RPC calls.
+   */
+  private getCloudProviderOptional(
+    accountId: string,
+  ): CloudProvider | undefined {
+    validateAccountId(accountId);
+    if (this.options.cloudProvider) return this.options.cloudProvider;
+
+    const cached = this.providers.get(accountId);
+    if (cached) return cached;
+
+    const dataDir = join(this.config.dataDir, 'accounts', accountId);
+    mkdirSync(dataDir, {recursive: true});
+
+    const provider = serverCloudProvider(this.config, dataDir);
+    if (provider) this.providers.set(accountId, provider);
+
+    return provider;
+  }
+
+  private getCloudProvider(accountId: string): CloudProvider {
+    const provider = this.getCloudProviderOptional(accountId);
+
+    if (!provider) {
+      throw new SandboxError(
+        'Cloud sandboxes are not configured on this server yet.',
+        503,
+      );
+    }
+
+    return provider;
+  }
+
+  /**
    * Executes a `CloudProvider` RPC operation using this server's managed sandbox provider (Daytona or local boxes),
    * keeping server-side provider credentials off desktop clients while allowing opt-in cloud sandboxes from desktop.
    */
@@ -654,19 +695,7 @@ export class AccountHosts {
     op: string,
     args: unknown[],
   ): Promise<unknown> {
-    validateAccountId(accountId);
-    const dataDir = join(this.config.dataDir, 'accounts', accountId);
-    mkdirSync(dataDir, {recursive: true});
-
-    const provider =
-      this.options.cloudProvider ?? serverCloudProvider(this.config, dataDir);
-
-    if (!provider) {
-      throw new SandboxError(
-        'Cloud sandboxes are not configured on this server yet.',
-        503,
-      );
-    }
+    const provider = this.getCloudProvider(accountId);
 
     if (op === 'create' && args[0] && typeof args[0] === 'object') {
       const opts = args[0] as {
@@ -685,12 +714,54 @@ export class AccountHosts {
     return dispatchCloudProviderRpc(provider, op, args);
   }
 
+  /** Runs a streaming `exec` on the account's cached cloud provider with live `onChunk` and `AbortSignal`. */
+  cloudProviderExecStream(
+    accountId: string,
+    boxId: string,
+    command: string,
+    opts?: BoxExecOptions,
+  ): Promise<BoxExecResult> {
+    const provider = this.getCloudProvider(accountId);
+
+    return provider.exec(boxId, command, opts);
+  }
+
+  /** Opens an interactive PTY session on the account's cached cloud provider. */
+  openCloudPty(
+    accountId: string,
+    boxId: string,
+    opts: BoxPtyOptions,
+  ): Promise<{ptyId: string; pty: BoxPty}> {
+    const provider = this.getCloudProvider(accountId);
+
+    return this.ptys.open(accountId, provider, boxId, opts);
+  }
+
+  writeCloudPty(accountId: string, ptyId: string, data: string): boolean {
+    return this.ptys.write(accountId, ptyId, data);
+  }
+
+  resizeCloudPty(
+    accountId: string,
+    ptyId: string,
+    cols: number,
+    rows: number,
+  ): boolean {
+    return this.ptys.resize(accountId, ptyId, cols, rows);
+  }
+
+  killCloudPty(accountId: string, ptyId: string): boolean {
+    return this.ptys.kill(accountId, ptyId);
+  }
+
   async close(): Promise<void> {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
       this.sweepTimer = undefined;
     }
 
+    this.ptys.closeAll();
+    this.providers.clear();
     const pending = [...this.opening.values()];
     if (pending.length) await Promise.allSettled(pending);
     const all = [...this.hosts.values()].map(e => e.account);

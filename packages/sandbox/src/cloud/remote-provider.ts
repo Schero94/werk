@@ -1,8 +1,12 @@
+import {randomUUID} from 'node:crypto';
+
 import type {DirEntry, FileStat} from '../types.ts';
 import {isDaytonaBoxStoppedError} from './daytona.ts';
 import {
   type BoxExecOptions,
   type BoxExecResult,
+  type BoxPty,
+  type BoxPtyOptions,
   type CloudProvider,
   notFound,
   SandboxError,
@@ -10,6 +14,16 @@ import {
 
 /** Authenticated JSON RPC endpoint on the cloud account server that proxies managed cloud sandboxes. */
 export const CLOUD_PROVIDER_RPC_PATH = '/api/cloud-provider';
+
+/** NDJSON streaming exec endpoint supporting live `onChunk` output and `AbortSignal` cancellation. */
+export const CLOUD_PROVIDER_EXEC_STREAM_PATH =
+  '/api/cloud-provider/exec-stream';
+
+/** NDJSON streaming PTY endpoints for interactive remote terminals. */
+export const CLOUD_PROVIDER_PTY_OPEN_PATH = '/api/cloud-provider/pty/open';
+export const CLOUD_PROVIDER_PTY_WRITE_PATH = '/api/cloud-provider/pty/write';
+export const CLOUD_PROVIDER_PTY_RESIZE_PATH = '/api/cloud-provider/pty/resize';
+export const CLOUD_PROVIDER_PTY_KILL_PATH = '/api/cloud-provider/pty/kill';
 
 /** Default workspace root inside server-managed Daytona boxes. */
 const DEFAULT_WORKDIR = '/home/daytona/workspace';
@@ -32,7 +46,7 @@ interface CloudProviderRpcOk {
   value: unknown;
 }
 
-interface CloudProviderRpcErr {
+export interface CloudProviderRpcErr {
   ok: false;
   error: string;
   code?: string;
@@ -41,6 +55,17 @@ interface CloudProviderRpcErr {
 }
 
 type CloudProviderRpcResponse = CloudProviderRpcOk | CloudProviderRpcErr;
+
+export type ExecStreamFrame =
+  | {type: 'chunk'; data: string}
+  | {type: 'result'; value: BoxExecResult}
+  | ({type: 'error'} & CloudProviderRpcErr);
+
+export type PtyStreamFrame =
+  | {type: 'opened'; ptyId: string}
+  | {type: 'data'; data: string}
+  | {type: 'exit'; exitCode: number}
+  | ({type: 'error'} & CloudProviderRpcErr);
 
 export function serializeCloudProviderError(err: unknown): CloudProviderRpcErr {
   if (err instanceof SandboxError) {
@@ -62,6 +87,99 @@ export function serializeCloudProviderError(err: unknown): CloudProviderRpcErr {
     error: err instanceof Error ? err.message : String(err),
     ...(code && {code}),
   };
+}
+
+function deserializeCloudProviderError(body: CloudProviderRpcErr): Error {
+  if (body.sandboxError) return new SandboxError(body.error, body.status);
+  if (body.code === 'ENOENT') return notFound(body.error);
+  const err = new Error(body.error) as Error & {code?: string};
+  if (body.code) err.code = body.code;
+
+  return err;
+}
+
+/**
+ * Server-side registry of live remote PTY sessions opened via `/api/cloud-provider/pty/open`.
+ * Scoped by `accountId` so one account can never write to or kill another account's terminal.
+ */
+export class RemotePtyRegistry {
+  private readonly sessions = new Map<
+    string,
+    {accountId: string; pty: BoxPty}
+  >();
+
+  async open(
+    accountId: string,
+    provider: CloudProvider,
+    boxId: string,
+    opts: BoxPtyOptions,
+  ): Promise<{ptyId: string; pty: BoxPty}> {
+    if (!provider.openPty) {
+      throw new SandboxError(
+        'Interactive terminals are not supported by this cloud provider.',
+        501,
+      );
+    }
+
+    const ptyId = randomUUID();
+    const pty = await provider.openPty(boxId, {
+      ...opts,
+      onExit: exitCode => {
+        this.sessions.delete(ptyId);
+        opts.onExit(exitCode);
+      },
+    });
+
+    this.sessions.set(ptyId, {accountId, pty});
+
+    return {ptyId, pty};
+  }
+
+  write(accountId: string, ptyId: string, data: string): boolean {
+    const entry = this.sessions.get(ptyId);
+    if (!entry || entry.accountId !== accountId) return false;
+    entry.pty.write(data);
+
+    return true;
+  }
+
+  resize(
+    accountId: string,
+    ptyId: string,
+    cols: number,
+    rows: number,
+  ): boolean {
+    const entry = this.sessions.get(ptyId);
+    if (!entry || entry.accountId !== accountId) return false;
+    entry.pty.resize(cols, rows);
+
+    return true;
+  }
+
+  kill(accountId: string, ptyId: string): boolean {
+    const entry = this.sessions.get(ptyId);
+    if (!entry || entry.accountId !== accountId) return false;
+    this.sessions.delete(ptyId);
+    entry.pty.kill();
+
+    return true;
+  }
+
+  closeAccount(accountId: string): void {
+    for (const [ptyId, entry] of this.sessions) {
+      if (entry.accountId === accountId) {
+        this.sessions.delete(ptyId);
+        entry.pty.kill();
+      }
+    }
+  }
+
+  closeAll(): void {
+    for (const [ptyId, entry] of this.sessions) {
+      this.sessions.delete(ptyId);
+      entry.pty.kill();
+    }
+  }
 }
 
 /**
@@ -150,16 +268,66 @@ export async function dispatchCloudProviderRpc(
   }
 }
 
+/** Reads newline-delimited JSON frames from a Fetch Response body. */
+async function readNdjsonStream<T>(
+  body: ReadableStream<Uint8Array>,
+  onFrame: (frame: T) => void,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+
+  try {
+    while (true) {
+      const {done, value} = await reader.read();
+
+      if (value) {
+        buf += decoder.decode(value, {stream: !done});
+        let nl = buf.indexOf('\n');
+
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+
+          if (line) {
+            onFrame(JSON.parse(line) as T);
+          }
+
+          nl = buf.indexOf('\n');
+        }
+      }
+
+      if (done) {
+        const tail = (buf + decoder.decode()).trim();
+        if (tail) onFrame(JSON.parse(tail) as T);
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
- * A `CloudProvider` that delegates sandbox lifecycle and file/exec calls to the signed-in account server's
- * managed provider (`POST /api/cloud-provider`), keeping server-side Daytona credentials off the desktop.
+ * A `CloudProvider` that delegates sandbox lifecycle, file I/O, streaming exec, and interactive PTYs
+ * to the signed-in account server's managed provider, keeping server-side credentials off the desktop.
  */
 export function remoteCloudProvider(
   options: RemoteCloudProviderOptions,
 ): CloudProvider {
   const baseUrl = options.serverUrl.replace(/\/+$/, '');
   const endpoint = `${baseUrl}${CLOUD_PROVIDER_RPC_PATH}`;
+  const execStreamEndpoint = `${baseUrl}${CLOUD_PROVIDER_EXEC_STREAM_PATH}`;
+  const ptyOpenEndpoint = `${baseUrl}${CLOUD_PROVIDER_PTY_OPEN_PATH}`;
+  const ptyWriteEndpoint = `${baseUrl}${CLOUD_PROVIDER_PTY_WRITE_PATH}`;
+  const ptyResizeEndpoint = `${baseUrl}${CLOUD_PROVIDER_PTY_RESIZE_PATH}`;
+  const ptyKillEndpoint = `${baseUrl}${CLOUD_PROVIDER_PTY_KILL_PATH}`;
   const fetchFn = options.fetch ?? globalThis.fetch;
+
+  const authHeaders = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${options.token}`,
+  };
 
   async function rpc<T>(
     op: string,
@@ -168,10 +336,7 @@ export function remoteCloudProvider(
   ): Promise<T> {
     const res = await fetchFn(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${options.token}`,
-      },
+      headers: authHeaders,
       body: JSON.stringify({op, args}),
       ...(signal && {signal}),
     });
@@ -195,11 +360,7 @@ export function remoteCloudProvider(
     const body = (await res.json()) as CloudProviderRpcResponse;
 
     if (!body.ok) {
-      if (body.sandboxError) throw new SandboxError(body.error, body.status);
-      if (body.code === 'ENOENT') throw notFound(body.error);
-      const err = new Error(body.error) as Error & {code?: string};
-      if (body.code) err.code = body.code;
-      throw err;
+      throw deserializeCloudProviderError(body);
     }
 
     return body.value as T;
@@ -207,6 +368,7 @@ export function remoteCloudProvider(
 
   return {
     name: 'remote',
+    longRunning: true,
     workdir: options.workdir ?? DEFAULT_WORKDIR,
     isBoxStoppedError: isDaytonaBoxStoppedError,
 
@@ -251,6 +413,80 @@ export function remoteCloudProvider(
           }
         : undefined;
 
+      const wantsStream = Boolean(
+        opts?.onChunk || opts?.signal || opts?.timeoutMs === 0,
+      );
+
+      if (wantsStream) {
+        let streamedStdout = '';
+
+        try {
+          const res = await fetchFn(execStreamEndpoint, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({id, command, opts: serializable}),
+            ...(opts?.signal && {signal: opts.signal}),
+          });
+
+          if (res.status === 401) {
+            options.onUnauthorized?.();
+            throw new SandboxError(
+              'Your cloud session expired. Sign in again in Settings → Cloud.',
+              401,
+            );
+          }
+
+          // Fall back to buffered RPC only when talking to an older server without /exec-stream.
+          if (res.status !== 404) {
+            if (!res.ok) {
+              const detail = await res.text().catch(() => '');
+              throw new SandboxError(
+                detail || `Cloud sandbox exec failed (${res.status}).`,
+                res.status,
+              );
+            }
+
+            if (!res.body) {
+              throw new SandboxError(
+                'Cloud sandbox exec stream returned an empty body.',
+                502,
+              );
+            }
+
+            let finalResult: BoxExecResult | undefined;
+            let streamErr: Error | undefined;
+
+            await readNdjsonStream<ExecStreamFrame>(res.body, frame => {
+              if (frame.type === 'chunk') {
+                streamedStdout += frame.data;
+                opts?.onChunk?.(frame.data);
+              } else if (frame.type === 'result') {
+                finalResult = frame.value;
+              } else if (frame.type === 'error') {
+                streamErr = deserializeCloudProviderError(frame);
+              }
+            });
+
+            if (streamErr) throw streamErr;
+
+            if (!finalResult) {
+              throw new SandboxError(
+                'Cloud sandbox exec stream ended before returning a result.',
+                502,
+              );
+            }
+
+            return finalResult;
+          }
+        } catch (err) {
+          if (opts?.signal?.aborted) {
+            return {exitCode: 137, stdout: streamedStdout, stderr: ''};
+          }
+
+          throw err;
+        }
+      }
+
       const result = await rpc<BoxExecResult>(
         'exec',
         [id, command, serializable],
@@ -288,6 +524,160 @@ export function remoteCloudProvider(
 
     previewUrl(id, port) {
       return rpc<string>('previewUrl', [id, port]);
+    },
+
+    async openPty(id: string, opts: BoxPtyOptions): Promise<BoxPty> {
+      const ac = new AbortController();
+      const res = await fetchFn(ptyOpenEndpoint, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          id,
+          cwd: opts.cwd,
+          cols: opts.cols,
+          rows: opts.rows,
+          ...(opts.env && {env: opts.env}),
+        }),
+        signal: ac.signal,
+      });
+
+      if (res.status === 401) {
+        options.onUnauthorized?.();
+        throw new SandboxError(
+          'Your cloud session expired. Sign in again in Settings → Cloud.',
+          401,
+        );
+      }
+
+      if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        throw new SandboxError(
+          detail || `Could not open cloud terminal (${res.status}).`,
+          res.status,
+        );
+      }
+
+      if (!res.body) {
+        throw new SandboxError(
+          'Cloud terminal stream returned an empty body.',
+          502,
+        );
+      }
+
+      let ptyId: string | undefined;
+      let killed = false;
+      let exited = false;
+      let pendingOps: Array<() => Promise<void>> = [];
+      let chain = Promise.resolve();
+
+      const fireExit = (code: number) => {
+        if (killed || exited) return;
+        exited = true;
+        opts.onExit(code);
+      };
+
+      const enqueue = (fn: () => Promise<void>) => {
+        if (killed || exited) return;
+
+        if (!ptyId) {
+          pendingOps.push(fn);
+
+          return;
+        }
+
+        chain = chain.then(fn).catch(() => {});
+      };
+
+      let resolveOpened!: () => void;
+      let rejectOpened!: (err: Error) => void;
+      const openedPromise = new Promise<void>((resolve, reject) => {
+        resolveOpened = resolve;
+        rejectOpened = reject;
+      });
+
+      void readNdjsonStream<PtyStreamFrame>(res.body, frame => {
+        if (frame.type === 'opened') {
+          ptyId = frame.ptyId;
+          resolveOpened();
+
+          const queued = pendingOps;
+          pendingOps = [];
+
+          for (const op of queued) {
+            chain = chain.then(op).catch(() => {});
+          }
+        } else if (frame.type === 'data') {
+          if (!killed && !exited) opts.onData(frame.data);
+        } else if (frame.type === 'exit') {
+          fireExit(frame.exitCode);
+        } else if (frame.type === 'error') {
+          const err = deserializeCloudProviderError(frame);
+
+          if (!ptyId) {
+            rejectOpened(err);
+          } else {
+            fireExit(1);
+          }
+        }
+      })
+        .then(() => {
+          if (!ptyId) {
+            rejectOpened(
+              new SandboxError('Cloud terminal closed before opening.', 502),
+            );
+          } else {
+            fireExit(0);
+          }
+        })
+        .catch(err => {
+          if (!ptyId) {
+            rejectOpened(
+              err instanceof Error ? err : new SandboxError(String(err)),
+            );
+          } else {
+            fireExit(1);
+          }
+        });
+
+      await openedPromise;
+
+      return {
+        write(data: string) {
+          enqueue(async () => {
+            if (killed || exited || !ptyId) return;
+            await fetchFn(ptyWriteEndpoint, {
+              method: 'POST',
+              headers: authHeaders,
+              body: JSON.stringify({ptyId, data}),
+            });
+          });
+        },
+        resize(cols: number, rows: number) {
+          enqueue(async () => {
+            if (killed || exited || !ptyId) return;
+            await fetchFn(ptyResizeEndpoint, {
+              method: 'POST',
+              headers: authHeaders,
+              body: JSON.stringify({ptyId, cols, rows}),
+            });
+          });
+        },
+        kill() {
+          if (killed) return;
+          killed = true;
+          pendingOps = [];
+          const idToKill = ptyId;
+          ac.abort();
+
+          if (idToKill) {
+            void fetchFn(ptyKillEndpoint, {
+              method: 'POST',
+              headers: authHeaders,
+              body: JSON.stringify({ptyId: idToKill}),
+            }).catch(() => {});
+          }
+        },
+      };
     },
   };
 }

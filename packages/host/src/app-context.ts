@@ -167,6 +167,11 @@ export class AppContext {
   readonly attention: ThreadAttention;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
+  /** Active turn write-lease heartbeat timers keyed by thread id. */
+  private readonly turnLeases = new Map<
+    string,
+    ReturnType<typeof setInterval>
+  >();
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
@@ -545,8 +550,42 @@ export class AppContext {
     threadId: string,
     {text, attachments, intent}: OutgoingMessage,
   ): Promise<void> {
-    const session = await this.threads.session(threadId);
-    if (session.running) throw new Error('The agent is still working.');
+    if (this.threads.running(threadId)) {
+      throw new Error('The agent is still working.');
+    }
+
+    const TURN_LEASE_TTL_MS = 45_000;
+    const TURN_LEASE_RENEW_MS = 15_000;
+    const acquired = await this.store.acquireThreadLease(
+      threadId,
+      TURN_LEASE_TTL_MS,
+    );
+
+    if (!acquired) {
+      throw new Error('This thread is currently running on another device.');
+    }
+
+    let session;
+
+    try {
+      session = await this.threads.session(threadId);
+      if (session.running) throw new Error('The agent is still working.');
+    } catch (err) {
+      await this.store.releaseThreadLease(threadId).catch(() => {});
+      throw err;
+    }
+
+    const existingTimer = this.turnLeases.get(threadId);
+    if (existingTimer) clearInterval(existingTimer);
+
+    const renewTimer = setInterval(() => {
+      void this.store
+        .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
+        .catch(() => {});
+    }, TURN_LEASE_RENEW_MS);
+
+    renewTimer.unref?.();
+    this.turnLeases.set(threadId, renewTimer);
 
     // Picking an archived thread back up brings it back.
     if (this.store.thread(threadId)?.archivedAt) {
@@ -562,7 +601,28 @@ export class AppContext {
         ...(intent ? {intent} : {}),
       })
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-      .catch((err: Error) => console.error('Session error:', err));
+      .catch((err: Error) => console.error('Session error:', err))
+      .finally(() => {
+        void this.releaseTurnLease(threadId);
+      });
+  }
+
+  /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */
+  private async releaseTurnLease(threadId: string): Promise<void> {
+    const timer = this.turnLeases.get(threadId);
+
+    if (timer) {
+      clearInterval(timer);
+      this.turnLeases.delete(threadId);
+    }
+
+    await this.store.releaseThreadLease(threadId).catch(() => {});
+  }
+
+  /** Releases all active turn leases held by this host (called during host shutdown). */
+  async releaseAllTurnLeases(): Promise<void> {
+    const ids = [...this.turnLeases.keys()];
+    await Promise.all(ids.map(id => this.releaseTurnLease(id)));
   }
 
   runtime(projectId: string, threadId: string | null) {

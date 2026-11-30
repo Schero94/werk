@@ -80,8 +80,11 @@ export interface HttpOptions {
   heartbeatMs?: number;
   /** Receives OAuth callbacks for remote MCP servers at `/oauth/mcp/callback`. */
   mcpOAuth?: ExternalOAuthCallback;
-  /** Optional readiness check called by `GET /healthz`; throwing returns 503. */
-  healthCheck?: () => Promise<void> | void;
+  /** Optional readiness check called by `GET /healthz`; throwing returns 503. May return diagnostic fields. */
+  healthCheck?: () =>
+    | Promise<Record<string, unknown> | void>
+    | Record<string, unknown>
+    | void;
 }
 
 export const MCP_OAUTH_CALLBACK_PATH = '/oauth/mcp/callback';
@@ -399,8 +402,8 @@ export function createHttpServer({
     }
 
     try {
-      await healthCheck?.();
-      send(res, 200, {ok: true});
+      const details = await healthCheck?.();
+      send(res, 200, details ? {ok: true, ...details} : {ok: true});
     } catch (err) {
       send(res, 503, {
         ok: false,

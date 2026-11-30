@@ -109,6 +109,8 @@ export interface CloudSandboxOptions {
   /** Structured progress while the box is created, woken, connected, cloned or prepared; null when finished or cleared. */
   onProgress?: (progress: CloudProgress | null) => void;
   maxOutputBytes?: number;
+  /** Override base delay (ms) before retrying a transient wake failure (primarily for tests). */
+  wakeRetryDelayMs?: number;
 }
 
 /**
@@ -551,14 +553,41 @@ export class CloudSandbox implements Sandbox {
         message: 'Waking cloud sandbox…',
       });
 
-      try {
-        await provider.start(id, {onProgress: emit});
-      } catch (err) {
-        console.warn(
-          `Cloud sandbox ${id} can't be started (${(err as Error).message}); making a new one.`,
-        );
+      const baseDelay = this.opts.wakeRetryDelayMs ?? 500;
+      const maxAttempts = 3;
 
-        id = undefined;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await provider.start(id, {onProgress: emit});
+          break;
+        } catch (err) {
+          if (isBoxGoneError(err)) {
+            console.warn(
+              `Cloud sandbox ${id} no longer exists (${(err as Error).message}); making a new one.`,
+            );
+
+            id = undefined;
+            break;
+          }
+
+          if (err instanceof SandboxError && err.unauthorized) {
+            throw err;
+          }
+
+          if (attempt < maxAttempts) {
+            emit({
+              stage: 'waking',
+              message: 'Waking cloud sandbox…',
+              detail: `Temporary wake error, retrying (${attempt}/${maxAttempts - 1})…`,
+            });
+
+            await new Promise(r => setTimeout(r, baseDelay * attempt));
+            continue;
+          }
+
+          // Transient failure persisted: surface it instead of silently creating a new box and stranding dirty work.
+          throw err;
+        }
       }
     }
 
@@ -838,6 +867,19 @@ function isRootPath(p: string): boolean {
   const norm = posix.normalize(p);
 
   return norm === '.' || norm === './' || norm === '';
+}
+
+function isBoxGoneError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (err instanceof SandboxError && err.unauthorized) return false;
+  const code = (err as {code?: unknown}).code;
+  if (code === 'ENOENT') return true;
+  if (err instanceof SandboxError && err.status === 404) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+
+  return /not found|no box\b|no such (box|sandbox)|no longer exists|sandbox.*deleted|\(404\)/i.test(
+    msg,
+  );
 }
 
 function isBoxStoppedError(err: unknown, provider?: CloudProvider): boolean {

@@ -21,6 +21,8 @@ import {
   type Place,
   plainCipher,
   type PortClient,
+  type RemoteStorage,
+  RemoteSyncWatcher,
   servePort,
   type Storage,
 } from '@n8n-loop/host';
@@ -41,6 +43,7 @@ import {
 
 const parent = process.parentPort;
 let host: Host | undefined;
+let remoteWatcher: RemoteSyncWatcher | undefined;
 let focused = false;
 const clients = new Set<PortClient>();
 
@@ -123,17 +126,21 @@ async function start(config: ServerStart): Promise<void> {
     adoptLoginShellPath(process.env, config.shellPathCache);
 
   let storage: Storage;
+  let remoteRaw: RemoteStorage | undefined;
 
   if (config.remoteStorage) {
-    const raw = createRemoteStorage({
+    remoteRaw = createRemoteStorage({
       serverUrl: config.remoteStorage.serverUrl,
       token: config.remoteStorage.token,
       onUnauthorized: () => tell('accountUnauthorized'),
     });
 
     storage = {
-      ...raw,
-      workspace: new BindingBackend(raw.workspace, hostId(config.dataDir)),
+      ...remoteRaw,
+      workspace: new BindingBackend(
+        remoteRaw.workspace,
+        hostId(config.dataDir),
+      ),
     };
   } else {
     // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
@@ -190,6 +197,26 @@ async function start(config: ServerStart): Promise<void> {
 
   built.context.windowFocus(focused);
   host = built;
+
+  if (config.remoteStorage && remoteRaw) {
+    const rawForWatch = remoteRaw;
+    remoteWatcher?.stop();
+    remoteWatcher = new RemoteSyncWatcher({
+      serverUrl: config.remoteStorage.serverUrl,
+      token: config.remoteStorage.token,
+      onUnauthorized: () => tell('accountUnauthorized'),
+      onChange: () => {
+        rawForWatch.invalidateCache('all');
+        void built.context
+          .syncFromDisk()
+          .then(() => built.context.broadcastWorkspace())
+          .catch(() => {});
+      },
+    });
+
+    remoteWatcher.start();
+  }
+
   tell('ready');
   // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
   setTimeout(() => void built.context.mcp.start().catch(() => {}), 1_000);
@@ -218,6 +245,8 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
     case 'runningJobs':
       return host.context.threads.runningJobs();
     case 'dispose':
+      remoteWatcher?.stop();
+      remoteWatcher = undefined;
       for (const client of clients) client.close();
       clients.clear();
       await host.dispose(args[0] as number | undefined);

@@ -11,6 +11,8 @@ import {
   hostId,
   openStorage,
   type Place,
+  type RemoteStorage,
+  RemoteSyncWatcher,
   type Storage,
 } from '@n8n-loop/host';
 import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
@@ -65,6 +67,7 @@ export class HostRuntime {
   private remote: RemoteAccountBridge | undefined;
   private remoteHandlersCache: Partial<Handlers> | undefined;
   private remoteStorage: RemoteStorageConfig | undefined;
+  private remoteWatcher: RemoteSyncWatcher | undefined;
 
   constructor(private readonly deps: HostRuntimeDeps) {}
 
@@ -223,17 +226,18 @@ export class HostRuntime {
     }
 
     let storage: Storage | undefined;
+    let remoteRaw: RemoteStorage | undefined;
 
     if (remoteStorage) {
-      const raw = createRemoteStorage({
+      remoteRaw = createRemoteStorage({
         ...remoteStorage,
         onUnauthorized: this.deps.onAccountUnauthorized,
       });
 
       storage = {
-        ...raw,
+        ...remoteRaw,
         workspace: new BindingBackend(
-          raw.workspace,
+          remoteRaw.workspace,
           hostId(this.deps.getUserDataDir()),
         ),
       };
@@ -268,6 +272,24 @@ export class HostRuntime {
     built.context.windowFocus(this.deps.isWindowFocused());
     this.host = built;
 
+    if (remoteStorage && remoteRaw) {
+      const rawForWatch = remoteRaw;
+      this.remoteWatcher?.stop();
+      this.remoteWatcher = new RemoteSyncWatcher({
+        ...remoteStorage,
+        onUnauthorized: this.deps.onAccountUnauthorized,
+        onChange: () => {
+          rawForWatch.invalidateCache('all');
+          void built.context
+            .syncFromDisk()
+            .then(() => built.context.broadcastWorkspace())
+            .catch(() => {});
+        },
+      });
+
+      this.remoteWatcher.start();
+    }
+
     // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
     setTimeout(() => {
       if (this.host === built) void built.context.mcp.start().catch(() => {});
@@ -295,6 +317,9 @@ export class HostRuntime {
 
   /** Stops the local host without touching remote state (used before local storage export on sign-in). */
   async stopLocal(timeoutMs: number): Promise<void> {
+    this.remoteWatcher?.stop();
+    this.remoteWatcher = undefined;
+
     if (this.deps.server) {
       await this.deps.server.stop(timeoutMs, timeoutMs + 1000);
     } else {

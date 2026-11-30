@@ -254,18 +254,115 @@ export interface RemoteStorageOptions {
   onUnauthorized?: () => void;
   /** Whether to expose a remote `BlobStore` via `blobs.*` RPC operations (default: true). */
   blobs?: boolean;
+  /** Short TTL (ms) for read-cache entries; 0 disables TTL caching (default: 2000). */
+  cacheTtlMs?: number;
+  /** Maximum cached read entries before LRU eviction (default: 256). */
+  maxCacheEntries?: number;
+  /** Max retries for transient 5xx/network errors on idempotent reads (default: 2). */
+  readRetries?: number;
+}
+
+export interface RemoteStorage extends Storage {
+  /** Clears cached remote reads (called when cloud SSE push signals another device wrote). */
+  invalidateCache(
+    scope?: 'all' | 'workspace' | 'documents' | {threadId: string},
+  ): void;
+}
+
+function isTransientReadError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = err instanceof Error ? err.message : String(err);
+
+  return /\((502|503|504)\)|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up/i.test(
+    msg,
+  );
 }
 
 /**
  * A `Storage` implementation backed by a remote cloud account server's Cloud SQL database via `POST /api/storage`.
  * Gives a signed-in desktop host direct, single-source-of-truth access to Cloud SQL while keeping local execution
  * (local files, git, worktrees, terminals, stdio MCPs) on the user's machine.
+ *
+ * Includes in-flight read coalescing, bounded short-TTL read caching (invalidated on local writes or SSE push),
+ * and automatic transient retries for idempotent read operations.
  */
-export function createRemoteStorage(options: RemoteStorageOptions): Storage {
+export function createRemoteStorage(
+  options: RemoteStorageOptions,
+): RemoteStorage {
   const base = options.serverUrl.replace(/\/+$/, '');
   const fetchImpl = options.fetch ?? globalThis.fetch;
+  const cacheTtlMs = options.cacheTtlMs ?? 2_000;
+  const maxCacheEntries = options.maxCacheEntries ?? 256;
+  const readRetries = options.readRetries ?? 2;
 
-  const call = async <T>(op: string, ...args: unknown[]): Promise<T> => {
+  const inflight = new Map<string, Promise<unknown>>();
+  const cache = new Map<string, {value: unknown; expiresAt: number}>();
+
+  const cacheGet = <T>(key: string): {hit: true; value: T} | {hit: false} => {
+    if (cacheTtlMs <= 0) return {hit: false};
+    const entry = cache.get(key);
+    if (!entry) return {hit: false};
+
+    if (Date.now() > entry.expiresAt) {
+      cache.delete(key);
+
+      return {hit: false};
+    }
+
+    // Touch for LRU ordering.
+    cache.delete(key);
+    cache.set(key, entry);
+
+    return {hit: true, value: entry.value as T};
+  };
+
+  const cacheSet = (key: string, value: unknown): void => {
+    if (cacheTtlMs <= 0) return;
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, {value, expiresAt: Date.now() + cacheTtlMs});
+
+    while (cache.size > maxCacheEntries) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  };
+
+  const invalidateByPrefix = (prefixes: readonly string[]): void => {
+    for (const key of cache.keys()) {
+      if (prefixes.some(p => key.startsWith(p))) cache.delete(key);
+    }
+  };
+
+  const invalidateCache: RemoteStorage['invalidateCache'] = (scope = 'all') => {
+    if (scope === 'all') {
+      cache.clear();
+
+      return;
+    }
+
+    if (scope === 'workspace') {
+      invalidateByPrefix(['workspace.', 'tombstones:']);
+
+      return;
+    }
+
+    if (scope === 'documents') {
+      invalidateByPrefix(['documents.']);
+
+      return;
+    }
+
+    const threadNeedle = JSON.stringify(scope.threadId);
+
+    for (const key of cache.keys()) {
+      if (key.startsWith('threadLog.') && key.includes(threadNeedle)) {
+        cache.delete(key);
+      }
+    }
+  };
+
+  const rawCall = async <T>(op: string, args: unknown[]): Promise<T> => {
     const res = await fetchImpl(`${base}${STORAGE_RPC_PATH}`, {
       method: 'POST',
       headers: {
@@ -310,68 +407,134 @@ export function createRemoteStorage(options: RemoteStorageOptions): Storage {
     return decodeWire(body.value) as T;
   };
 
+  const call = <T>(op: string, ...args: unknown[]): Promise<T> =>
+    rawCall<T>(op, args);
+
+  const readCall = <T>(
+    op: string,
+    useCache: boolean,
+    ...args: unknown[]
+  ): Promise<T> => {
+    const key = `${op}:${JSON.stringify(args)}`;
+
+    if (useCache) {
+      const cached = cacheGet<T>(key);
+      if (cached.hit) return Promise.resolve(cached.value);
+    }
+
+    const existing = inflight.get(key);
+    if (existing) return existing as Promise<T>;
+
+    const promise = (async () => {
+      let lastErr: unknown;
+
+      for (let attempt = 0; attempt <= readRetries; attempt++) {
+        try {
+          const val = await rawCall<T>(op, args);
+          if (useCache) cacheSet(key, val);
+
+          return val;
+        } catch (err) {
+          lastErr = err;
+
+          if (attempt < readRetries && isTransientReadError(err)) {
+            await new Promise(r => setTimeout(r, 200 * (attempt + 1)));
+            continue;
+          }
+
+          throw err;
+        }
+      }
+
+      throw lastErr;
+    })().finally(() => {
+      inflight.delete(key);
+    });
+
+    inflight.set(key, promise);
+
+    return promise;
+  };
+
   const blobs: BlobStore | undefined =
     options.blobs === false
       ? undefined
       : {
           get: async key => {
-            const bytes = await call<Uint8Array | undefined>('blobs.get', key);
+            const bytes = await readCall<Uint8Array | undefined>(
+              'blobs.get',
+              true,
+              key,
+            );
 
             return bytes ? Buffer.from(bytes) : undefined;
           },
           put: async (key, bytes, contentType) => {
+            invalidateByPrefix(['blobs.']);
             await call('blobs.put', key, new Uint8Array(bytes), contentType);
           },
           delete: async key => {
+            invalidateByPrefix(['blobs.']);
             await call('blobs.delete', key);
           },
-          list: prefix => call<string[]>('blobs.list', prefix),
+          list: prefix => readCall<string[]>('blobs.list', true, prefix),
           deletePrefix: async prefix => {
+            invalidateByPrefix(['blobs.']);
             await call('blobs.deletePrefix', prefix);
           },
         };
 
   return {
     accountMcp: true,
+    invalidateCache,
     ...(blobs && {blobs}),
     workspace: {
-      load: kind => call<unknown[]>('workspace.load', kind),
+      load: kind => readCall<unknown[]>('workspace.load', true, kind),
       write: async batch => {
+        invalidateCache('workspace');
         await call('workspace.write', batch);
       },
       collectionVersion: kind =>
-        call<number>('workspace.collectionVersion', kind),
+        readCall<number>('workspace.collectionVersion', true, kind),
       nextEpoch: () => call<string>('workspace.nextEpoch'),
       flush: async () => {
         await call('workspace.flush');
       },
     },
     threadLog: {
-      read: id => call<ThreadData>('threadLog.read', id),
-      readEvents: id => call('threadLog.readEvents', id),
-      readHistory: id => call('threadLog.readHistory', id),
+      read: id => readCall<ThreadData>('threadLog.read', true, id),
+      readEvents: id => readCall('threadLog.readEvents', true, id),
+      readHistory: id => readCall('threadLog.readHistory', true, id),
       write: async (id, data) => {
+        invalidateCache({threadId: id});
+        invalidateByPrefix(['threadLog.ids:']);
         await call('threadLog.write', id, data);
       },
       writeBatch: async entries => {
+        invalidateByPrefix(['threadLog.']);
         await call('threadLog.writeBatch', entries);
       },
-      journal: id => call<JournalEntry[]>('threadLog.journal', id),
+      journal: id => readCall<JournalEntry[]>('threadLog.journal', false, id),
       appendJournal: async (id, entry) => {
+        invalidateCache({threadId: id});
         await call('threadLog.appendJournal', id, entry);
       },
       clearJournal: async id => {
+        invalidateCache({threadId: id});
         await call('threadLog.clearJournal', id);
       },
       writtenElsewhere: (id, journal) =>
         call<boolean>('threadLog.writtenElsewhere', id, journal),
-      version: id => call<number>('threadLog.version', id),
-      eventsVersion: id => call<string>('threadLog.eventsVersion', id),
-      size: id => call<number>('threadLog.size', id),
+      version: id => readCall<number>('threadLog.version', true, id),
+      eventsVersion: id =>
+        readCall<string>('threadLog.eventsVersion', true, id),
+      size: id => readCall<number>('threadLog.size', true, id),
       remove: async id => {
+        invalidateCache({threadId: id});
+        invalidateByPrefix(['threadLog.ids:']);
         await call('threadLog.remove', id);
       },
-      ids: () => call<string[]>('threadLog.ids'),
+      ids: () => readCall<string[]>('threadLog.ids', true),
       acquireLease: (id, owner, ttlMs, now) =>
         call<boolean>('threadLog.acquireLease', id, owner, ttlMs, now),
       releaseLease: async (id, owner) => {
@@ -381,31 +544,42 @@ export function createRemoteStorage(options: RemoteStorageOptions): Storage {
         call<string | null>('threadLog.leaseOwner', id, now),
     },
     documents: {
-      read: name => call<string | undefined>('documents.read', name),
+      read: name => readCall<string | undefined>('documents.read', true, name),
       write: async (name, text) => {
+        invalidateCache('documents');
         await call('documents.write', name, text);
       },
-      version: name => call<number>('documents.version', name),
+      version: name => readCall<number>('documents.version', true, name),
       setAside: async (name, reason) => {
+        invalidateCache('documents');
         await call('documents.setAside', name, reason);
       },
     },
     logs: {
       append: async (stream, entries) => {
+        invalidateByPrefix(['logs.']);
         await call('logs.append', stream, entries);
       },
       replace: async (stream, entries) => {
+        invalidateByPrefix(['logs.']);
         await call('logs.replace', stream, entries);
       },
-      read: stream => call('logs.read', stream),
-      streams: prefix => call<string[]>('logs.streams', prefix),
+      read: stream => readCall('logs.read', true, stream),
+      streams: prefix => readCall<string[]>('logs.streams', true, prefix),
     },
-    tombstones: kind => call('tombstones', kind),
-    pruneTombstones: olderThanMs =>
-      call<number>('pruneTombstones', olderThanMs),
+    tombstones: kind => readCall('tombstones', true, kind),
+    pruneTombstones: olderThanMs => {
+      invalidateCache('workspace');
+
+      return call<number>('pruneTombstones', olderThanMs);
+    },
     compact: async mode => {
+      invalidateCache('all');
       await call('compact', mode);
     },
-    close: async () => {},
+    close: async () => {
+      cache.clear();
+      inflight.clear();
+    },
   };
 }

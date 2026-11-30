@@ -12,6 +12,12 @@ import {
 } from '@n8n-loop/host';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 import {
+  type BoxExecOptions,
+  CLOUD_PROVIDER_EXEC_STREAM_PATH,
+  CLOUD_PROVIDER_PTY_KILL_PATH,
+  CLOUD_PROVIDER_PTY_OPEN_PATH,
+  CLOUD_PROVIDER_PTY_RESIZE_PATH,
+  CLOUD_PROVIDER_PTY_WRITE_PATH,
   CLOUD_PROVIDER_RPC_PATH,
   serializeCloudProviderError,
 } from '@n8n-loop/sandbox';
@@ -474,6 +480,179 @@ export function accountGate(
         } catch (err) {
           send(res, 200, serializeCloudProviderError(err), req);
         }
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_EXEC_STREAM_PATH) {
+        const found = await session(req);
+        const body = (await readJson(req, 2 * 1024 * 1024)) as {
+          id?: unknown;
+          command?: unknown;
+          opts?: Pick<
+            BoxExecOptions,
+            'cwd' | 'env' | 'timeoutMs' | 'shell' | 'maxOutputBytes'
+          >;
+        };
+
+        if (typeof body?.id !== 'string' || typeof body?.command !== 'string') {
+          throw new HttpError(400, 'Expected {id, command, opts?}.');
+        }
+
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson',
+          'cache-control': 'no-cache, no-transform',
+          'x-accel-buffering': 'no',
+        });
+
+        const ac = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) ac.abort();
+        });
+
+        const writeFrame = (frame: unknown) => {
+          if (!res.writableEnded) res.write(`${JSON.stringify(frame)}\n`);
+        };
+
+        try {
+          const value = await hosts.cloudProviderExecStream(
+            found.accountId,
+            body.id,
+            body.command,
+            {
+              ...body.opts,
+              signal: ac.signal,
+              onChunk: data => writeFrame({type: 'chunk', data}),
+            },
+          );
+
+          writeFrame({type: 'result', value});
+        } catch (err) {
+          if (!ac.signal.aborted) {
+            writeFrame({type: 'error', ...serializeCloudProviderError(err)});
+          }
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_PTY_OPEN_PATH) {
+        const found = await session(req);
+        const body = (await readJson(req, 256 * 1024)) as {
+          id?: unknown;
+          cwd?: unknown;
+          cols?: unknown;
+          rows?: unknown;
+          env?: Record<string, string>;
+        };
+
+        if (
+          typeof body?.id !== 'string' ||
+          typeof body?.cwd !== 'string' ||
+          typeof body?.cols !== 'number' ||
+          typeof body?.rows !== 'number'
+        ) {
+          throw new HttpError(400, 'Expected {id, cwd, cols, rows, env?}.');
+        }
+
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson',
+          'cache-control': 'no-cache, no-transform',
+          'x-accel-buffering': 'no',
+        });
+
+        const writeFrame = (frame: unknown) => {
+          if (!res.writableEnded) res.write(`${JSON.stringify(frame)}\n`);
+        };
+
+        let ptyId: string | undefined;
+        let closed = false;
+
+        res.on('close', () => {
+          closed = true;
+          if (ptyId) hosts.killCloudPty(found.accountId, ptyId);
+        });
+
+        try {
+          const opened = await hosts.openCloudPty(found.accountId, body.id, {
+            cwd: body.cwd,
+            cols: body.cols,
+            rows: body.rows,
+            ...(body.env && {env: body.env}),
+            onData: data => writeFrame({type: 'data', data}),
+            onExit: exitCode => {
+              writeFrame({type: 'exit', exitCode});
+              if (!res.writableEnded) res.end();
+            },
+          });
+
+          ptyId = opened.ptyId;
+
+          if (closed) {
+            hosts.killCloudPty(found.accountId, ptyId);
+            if (!res.writableEnded) res.end();
+          } else {
+            writeFrame({type: 'opened', ptyId});
+          }
+        } catch (err) {
+          writeFrame({type: 'error', ...serializeCloudProviderError(err)});
+          if (!res.writableEnded) res.end();
+        }
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_PTY_WRITE_PATH) {
+        const found = await session(req);
+        const body = (await readJson(req, 1024 * 1024)) as {
+          ptyId?: unknown;
+          data?: unknown;
+        };
+
+        if (typeof body?.ptyId !== 'string' || typeof body?.data !== 'string') {
+          throw new HttpError(400, 'Expected {ptyId, data}.');
+        }
+
+        hosts.writeCloudPty(found.accountId, body.ptyId, body.data);
+        send(res, 200, {ok: true});
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_PTY_RESIZE_PATH) {
+        const found = await session(req);
+        const body = (await readJson(req, 64 * 1024)) as {
+          ptyId?: unknown;
+          cols?: unknown;
+          rows?: unknown;
+        };
+
+        if (
+          typeof body?.ptyId !== 'string' ||
+          typeof body?.cols !== 'number' ||
+          typeof body?.rows !== 'number'
+        ) {
+          throw new HttpError(400, 'Expected {ptyId, cols, rows}.');
+        }
+
+        hosts.resizeCloudPty(found.accountId, body.ptyId, body.cols, body.rows);
+        send(res, 200, {ok: true});
+
+        return true;
+      }
+
+      if (method === 'POST' && path === CLOUD_PROVIDER_PTY_KILL_PATH) {
+        const found = await session(req);
+        const body = (await readJson(req, 64 * 1024)) as {ptyId?: unknown};
+
+        if (typeof body?.ptyId !== 'string') {
+          throw new HttpError(400, 'Expected {ptyId}.');
+        }
+
+        hosts.killCloudPty(found.accountId, body.ptyId);
+        send(res, 200, {ok: true});
 
         return true;
       }
