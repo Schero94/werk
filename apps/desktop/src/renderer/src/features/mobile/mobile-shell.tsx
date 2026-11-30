@@ -7,75 +7,58 @@ import type {
 import {
   AlertTriangleIcon,
   BotIcon,
-  BrainIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
-  ChevronRightIcon,
-  CloudIcon,
-  DollarSignIcon,
   EllipsisIcon,
   FolderIcon,
   GitBranchIcon,
   InboxIcon,
-  LaptopIcon,
-  PanelRightIcon,
+  LayersIcon,
   PlusIcon,
   SearchIcon,
-  Settings2Icon,
-  SettingsIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useState} from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type {PanelTab} from '@/app/panel-state';
 import {ComposeIcon} from '@/components/icons';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
-import {
-  PROJECT_TABS,
-  ProjectGlyph,
-  type ProjectTabId,
-} from '@/features/projects';
+import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
-import {ProjectColumn} from '@/features/sidebar/project-column';
-import {homePlacement} from '@/features/sidebar/project-places';
-import {hasMark, NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
-import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
 import {host, NEW_THREAD_EVENT, OPEN_THREAD_EVENT} from '@/lib/host';
 import type {Place} from '@/lib/places';
-import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
+import {MobileBotsView} from './mobile-bots';
 import {MobileGitSheet} from './mobile-git-sheet';
+import {MobileInboxView} from './mobile-inbox';
+import {MobileMoreView} from './mobile-more';
+import {BottomTabButton} from './mobile-primitives';
+import {MobileProjectDetailView} from './mobile-project-detail';
 import {MobileSheet} from './mobile-sheet';
+import {
+  formatBotSchedule,
+  type InboxFilter,
+  indexThreadsById,
+  type MobileScreen,
+  type MobileTab,
+  PANEL_TAB_LABELS,
+  RECENT_PAGE,
+  TAB_TITLES,
+  type ThreadOrigin,
+  threadStateKey,
+} from './mobile-types';
+import {MobileWorkspacesView} from './mobile-workspaces';
 
-export type MobileTab = 'inbox' | 'workspaces' | 'bots' | 'more';
-type MobileScreen = 'root' | 'project' | 'content';
-
-const RECENT_PAGE = 15;
-
-const STATUS_LABEL: Record<string, string> = {
-  waiting: 'Needs input',
-  running: 'Running',
-  interrupted: 'Interrupted',
-  unread: 'Finished',
-};
-
-function threadStateKey(
-  t: ThreadSummary,
-): 'waiting' | 'running' | 'interrupted' | 'unread' | null {
-  if (t.status === 'waiting') return 'waiting';
-  if (t.status === 'running') return 'running';
-  if (t.interrupted) return 'interrupted';
-  if (t.unread) return 'unread';
-
-  return null;
-}
-
-const PANEL_TAB_LABELS: Record<PanelTab, string> = {
-  files: 'Files',
-  changes: 'Changes',
-  agents: 'Agents',
-  ports: 'Ports',
-};
+export type {MobileTab};
 
 export function MobileShell({
   workspace,
@@ -120,10 +103,9 @@ export function MobileShell({
   onOpenPalette,
   onLeaveCovers,
   onOpenConflicts,
-  onOpenTerminal,
   onReviewAll,
   onOpenContext,
-  // Git & panel state
+  // Workspace tools & Git state
   changesCount,
   conflictsCount,
   panelAllowed,
@@ -132,10 +114,12 @@ export function MobileShell({
   onPanelTab,
   panels,
   sourceControl,
+  onToolsSheetOpenChange,
+  // Bot panel state
   botPanelAllowed,
   botPanelHeader,
   botPanelBody,
-  // Main content slots
+  // Main content rendered by App
   mainContent,
 }: {
   workspace: Workspace;
@@ -149,7 +133,7 @@ export function MobileShell({
   botThreads: ThreadSummary[];
   openBotOf: Bot | undefined;
   memoryPendingCount: number;
-  usageTotalLabel: string | null;
+  usageTotalLabel?: string | null;
   showSettings: boolean;
   settingsTab: SettingsTabId;
   onSettingsTab: (tab: SettingsTabId) => void;
@@ -164,11 +148,15 @@ export function MobileShell({
   showingChanges: boolean;
   showingConflicts: boolean;
   showingContext: boolean;
-  onNewThread: (projectId?: string) => void;
-  onOpenThread: () => void;
+  onNewThread: (
+    projectId?: string,
+    worktreeId?: string,
+    placement?: 'local' | 'cloud',
+  ) => void;
+  onOpenThread: (threadId?: string) => void;
   readOnly?: boolean;
   onNewProject: () => void;
-  onEditProject: (project: Project, tab?: ProjectTabId) => void;
+  onEditProject: (project: Project) => void;
   onOpenBot: (bot: Bot) => void;
   onNewBot: () => void;
   onBotSettings: (bot: Bot) => void;
@@ -177,10 +165,10 @@ export function MobileShell({
   onOpenUsage: () => void;
   onOpenPalette: () => void;
   onLeaveCovers: () => void;
-  onOpenConflicts: (place: Place) => void;
-  onOpenTerminal: (place: Place) => void;
-  onReviewAll: () => void;
-  onOpenContext: () => void;
+  onOpenConflicts?: (target: Place) => void;
+  onOpenTerminal?: (target: Place) => void;
+  onReviewAll?: () => void;
+  onOpenContext?: () => void;
   changesCount: number;
   conflictsCount: number;
   panelAllowed: boolean;
@@ -189,76 +177,197 @@ export function MobileShell({
   onPanelTab: (tab: PanelTab) => void;
   panels: Record<PanelTab, ReactNode>;
   sourceControl: ReactNode;
+  onToolsSheetOpenChange?: (open: boolean) => void;
   botPanelAllowed: boolean;
-  botPanelHeader: ReactNode;
-  botPanelBody: ReactNode;
+  botPanelHeader?: ReactNode;
+  botPanelBody?: ReactNode;
   mainContent: ReactNode;
-}) {
+}): ReactNode {
   const [tab, setTab] = useState<MobileTab>('inbox');
   const [screen, setScreen] = useState<MobileScreen>('root');
-  const [origin, setOrigin] = useState<'cloud' | 'local'>('cloud');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    null,
-  );
-
   const [returnToProject, setReturnToProject] = useState(false);
+  const [viewedProjectId, setViewedProjectId] = useState<string | null>(null);
   const [recentLimit, setRecentLimit] = useState(RECENT_PAGE);
+  const [origin, setOrigin] = useState<ThreadOrigin>('cloud');
+  const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
+
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
   const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
   const [botSheetOpen, setBotSheetOpen] = useState(false);
   const [memoryNavOpen, setMemoryNavOpen] = useState(false);
 
-  const settingsTabs = useSettingsTabs();
+  // Preserve scroll position of each root tab when navigating away & back.
+  const rootScrollRef = useRef<HTMLDivElement>(null);
+  const scrollByTabRef = useRef<Partial<Record<MobileTab, number>>>({});
+  const historyDepthRef = useRef(0);
+  const suppressPushRef = useRef(false);
 
-  const hasCover =
+  const isCloudOnly = !host.capabilities.local;
+
+  // Notify App so heavy panels (files/agents/ports) don't poll while closed.
+  useEffect(() => {
+    onToolsSheetOpenChange?.(toolsSheetOpen);
+  }, [toolsSheetOpen, onToolsSheetOpenChange]);
+
+  const anyCoverActive =
     showSettings ||
     showingMemory ||
     showingUsage ||
     editingProject !== undefined ||
-    Boolean(hubTitle) ||
+    hubTitle !== null ||
     showingChanges ||
     showingConflicts ||
     showingContext;
 
-  // If a cover opens (e.g. from CommandPalette or a link inside a card), push to content automatically.
-  useEffect(() => {
-    if (hasCover) setScreen('content');
-  }, [hasCover]);
+  // Push browser history state when entering project/content screens so
+  // native mobile swipe-back & browser Back navigate inside the app.
+  const navigateScreen = useCallback((next: MobileScreen) => {
+    setScreen(prev => {
+      if (prev === next) return prev;
 
-  // Any host.newThread or host.openThread (from ProjectColumn, PlaceTree, CommandPalette, or a card) pushes to content.
+      if (next !== 'root' && !suppressPushRef.current) {
+        try {
+          window.history.pushState({loopMobileScreen: next}, '');
+          historyDepthRef.current += 1;
+        } catch {
+          // Ignore in sandboxed iframe previews where pushState may be restricted.
+        }
+      }
+
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
-    const enterContent = () => {
+    const onPopState = () => {
+      if (gitSheetOpen) {
+        setGitSheetOpen(false);
+
+        return;
+      }
+
+      if (toolsSheetOpen) {
+        setToolsSheetOpen(false);
+
+        return;
+      }
+
+      if (botSheetOpen) {
+        setBotSheetOpen(false);
+
+        return;
+      }
+
+      if (memoryNavOpen) {
+        setMemoryNavOpen(false);
+
+        return;
+      }
+
+      if (historyDepthRef.current > 0) {
+        historyDepthRef.current -= 1;
+      }
+
+      suppressPushRef.current = true;
+
+      if (screen === 'content') {
+        if (anyCoverActive) onLeaveCovers();
+        setScreen(returnToProject && viewedProjectId ? 'project' : 'root');
+        setReturnToProject(false);
+      } else if (screen === 'project') {
+        setScreen('root');
+      }
+
+      suppressPushRef.current = false;
+    };
+
+    window.addEventListener('popstate', onPopState);
+
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    screen,
+    anyCoverActive,
+    returnToProject,
+    viewedProjectId,
+    gitSheetOpen,
+    toolsSheetOpen,
+    botSheetOpen,
+    memoryNavOpen,
+    onLeaveCovers,
+  ]);
+
+  // Restore scroll position when returning to root or switching root tabs.
+  useEffect(() => {
+    if (screen !== 'root') return;
+    const el = rootScrollRef.current;
+    if (!el) return;
+    const saved = scrollByTabRef.current[tab] ?? 0;
+    el.scrollTop = saved;
+  }, [screen, tab]);
+
+  useEffect(() => {
+    if (anyCoverActive) navigateScreen('content');
+  }, [anyCoverActive, navigateScreen]);
+
+  useEffect(() => {
+    const onOpen = () => {
       setScreen(prev => {
         if (prev === 'project') setReturnToProject(true);
+
+        if (prev !== 'content') {
+          try {
+            window.history.pushState({loopMobileScreen: 'content'}, '');
+            historyDepthRef.current += 1;
+          } catch {
+            // ignore
+          }
+        }
+
         return 'content';
       });
     };
 
-    window.addEventListener(NEW_THREAD_EVENT, enterContent);
-    window.addEventListener(OPEN_THREAD_EVENT, enterContent);
+    window.addEventListener(OPEN_THREAD_EVENT, onOpen);
+    window.addEventListener(NEW_THREAD_EVENT, onOpen);
 
     return () => {
-      window.removeEventListener(NEW_THREAD_EVENT, enterContent);
-      window.removeEventListener(OPEN_THREAD_EVENT, enterContent);
+      window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
+      window.removeEventListener(NEW_THREAD_EVENT, onOpen);
     };
   }, []);
 
-  const isCloudOnly = workspace.local === false;
+  const settingsTabs = useSettingsTabs();
 
   const projectById = useMemo(
     () => new Map(listedWorkspace.projects.map(p => [p.id, p])),
     [listedWorkspace.projects],
   );
 
-  const liveThreads = useMemo(
-    () =>
-      listedWorkspace.threads
-        .filter(
-          t => !t.archivedAt && !t.automationId && !t.reviewOf && !t.privateTo,
-        )
-        .sort((a, b) => b.updatedAt - a.updatedAt),
-    [listedWorkspace.threads],
+  // Pre-index all worktree names by ID for O(1) lookup in thread rows.
+  const worktreeNameById = useMemo(() => {
+    const map = new Map<string, string>();
+
+    for (const p of listedWorkspace.projects) {
+      for (const w of p.worktrees) {
+        map.set(w.id, w.name);
+      }
+    }
+
+    return map;
+  }, [listedWorkspace.projects]);
+
+  const botThreadById = useMemo(
+    () => indexThreadsById(botThreads),
+    [botThreads],
   );
+
+  const liveThreads = useMemo(() => {
+    const botIds = new Set((botsView?.bots ?? []).map(b => b.threadId));
+
+    return listedWorkspace.threads
+      .filter(t => !t.archivedAt && !botIds.has(t.id))
+      .toSorted((a, b) => b.updatedAt - a.updatedAt);
+  }, [listedWorkspace.threads, botsView]);
 
   const cloudThreads = useMemo(
     () => liveThreads.filter(t => t.placement === 'cloud'),
@@ -270,845 +379,627 @@ export function MobileShell({
     [liveThreads],
   );
 
-  const filteredThreads = origin === 'cloud' ? cloudThreads : localThreads;
+  const inboxAttentionCount = useMemo(() => {
+    const list = !isCloudOnly
+      ? liveThreads
+      : origin === 'cloud'
+        ? cloudThreads
+        : localThreads;
 
-  const attentionThreads = useMemo(
-    () => filteredThreads.filter(hasMark),
-    [filteredThreads],
-  );
+    let n = 0;
 
-  const recentThreads = useMemo(
-    () => filteredThreads.filter(t => !hasMark(t)),
-    [filteredThreads],
-  );
+    for (const t of list) {
+      if (
+        t.status === 'waiting' ||
+        t.status === 'running' ||
+        t.interrupted ||
+        t.unread
+      ) {
+        n += 1;
+      }
+    }
 
-  const cloudNeed = useMemo(() => sideNeed(cloudThreads), [cloudThreads]);
-  const localNeed = useMemo(() => sideNeed(localThreads), [localThreads]);
+    return n;
+  }, [isCloudOnly, liveThreads, origin, cloudThreads, localThreads]);
+
   const inboxNeed = useMemo(() => sideNeed(liveThreads), [liveThreads]);
   const botsNeed = useMemo(() => sideNeed(botThreads), [botThreads]);
 
-  const selectedProject = selectedProjectId
-    ? projectById.get(selectedProjectId)
-    : undefined;
-
-  const cloudProjectWorkspace = useMemo(
-    () => ({
-      ...workspace,
-      threads: workspace.threads.filter(t => t.placement === 'cloud'),
-    }),
-    [workspace],
+  const viewedProject = useMemo(
+    () =>
+      (viewedProjectId ? projectById.get(viewedProjectId) : undefined) ??
+      project ??
+      listedWorkspace.projects[0],
+    [viewedProjectId, projectById, project, listedWorkspace.projects],
   );
 
-  const openThreadItem = (id: string, fromProject = false) => {
-    setReturnToProject(fromProject);
-    onOpenThread();
-    void host.openThread(id);
-    setScreen('content');
-  };
+  const openThreadItem = useCallback(
+    (threadId: string, fromProject = false) => {
+      void host.openThread(threadId);
+      onOpenThread(threadId);
+      setReturnToProject(fromProject);
+      navigateScreen('content');
+    },
+    [onOpenThread, navigateScreen],
+  );
 
-  const startNewThread = (fromProject = false, projectId?: string) => {
-    setReturnToProject(fromProject);
-    onNewThread(projectId);
-    setScreen('content');
-  };
+  const startNewThread = useCallback(
+    (fromProject = false, targetProjectId?: string) => {
+      const targetId =
+        targetProjectId ??
+        (fromProject
+          ? viewedProject?.id
+          : (project?.id ?? listedWorkspace.projects[0]?.id));
 
-  const handleBack = () => {
-    if (screen === 'project') {
-      setScreen('root');
-      setSelectedProjectId(null);
+      onNewThread(targetId, undefined, isCloudOnly ? 'cloud' : undefined);
+      setReturnToProject(fromProject);
+      navigateScreen('content');
+    },
+    [
+      viewedProject?.id,
+      project?.id,
+      listedWorkspace.projects,
+      onNewThread,
+      isCloudOnly,
+      navigateScreen,
+    ],
+  );
 
-      return;
-    }
+  const goBackFromContent = useCallback(() => {
+    setGitSheetOpen(false);
+    setToolsSheetOpen(false);
+    setBotSheetOpen(false);
+    setMemoryNavOpen(false);
+    if (anyCoverActive) onLeaveCovers();
 
-    if (hasCover) {
-      onLeaveCovers();
-    }
-
-    if (returnToProject && selectedProject) {
+    if (returnToProject && viewedProject) {
       setScreen('project');
     } else {
       setScreen('root');
     }
-  };
 
-  const contentTitle = showSettings
-    ? 'Settings'
-    : showingMemory
-      ? memoryLabel || 'Memory'
-      : showingUsage
-        ? 'Usage'
-        : editingProject === null
-          ? 'New workspace'
-          : editingProject
-            ? editingProject.name
-            : hubTitle
-              ? hubTitle
-              : showingChanges
-                ? 'Review changes'
-                : showingConflicts
-                  ? 'Resolve conflicts'
-                  : showingContext
-                    ? 'Context'
-                    : openBotOf
-                      ? openBotOf.name
-                      : thread?.title && thread.title !== 'New thread'
-                        ? thread.title
-                        : 'New thread';
-
-  const isThreadView = !hasCover && Boolean(project) && !openBotOf;
-  const isBotChat = !hasCover && Boolean(openBotOf);
-
-  const headerSubtitle = isThreadView
-    ? readOnly
-      ? [project?.name, 'Local', 'Read-only'].filter(Boolean).join(' · ')
-      : [project?.name, placeLabel].filter(Boolean).join(' · ')
-    : isBotChat
-      ? 'Bot'
-      : null;
-
-  const selectRootTab = (next: MobileTab) => {
-    setTab(next);
-    setScreen('root');
     setReturnToProject(false);
-    if (hasCover) onLeaveCovers();
-  };
+  }, [anyCoverActive, onLeaveCovers, returnToProject, viewedProject]);
+
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      setViewedProjectId(projectId);
+      navigateScreen('project');
+    },
+    [navigateScreen],
+  );
+
+  const handleOriginChange = useCallback((next: ThreadOrigin) => {
+    setOrigin(next);
+    setInboxFilter('all');
+    setRecentLimit(RECENT_PAGE);
+  }, []);
+
+  const handleNewProject = useCallback(() => {
+    onNewProject();
+    navigateScreen('content');
+  }, [onNewProject, navigateScreen]);
+
+  const handleOpenBot = useCallback(
+    (bot: Bot) => {
+      onOpenBot(bot);
+      setReturnToProject(false);
+      navigateScreen('content');
+    },
+    [onOpenBot, navigateScreen],
+  );
+
+  const handleBotSettings = useCallback(
+    (bot: Bot) => {
+      onBotSettings(bot);
+      setReturnToProject(false);
+      navigateScreen('content');
+    },
+    [onBotSettings, navigateScreen],
+  );
+
+  const handleNewBot = useCallback(() => {
+    onNewBot();
+    setReturnToProject(false);
+    navigateScreen('content');
+  }, [onNewBot, navigateScreen]);
+
+  const handleOpenMemory = useCallback(() => {
+    onOpenMemory();
+    setReturnToProject(false);
+    navigateScreen('content');
+  }, [onOpenMemory, navigateScreen]);
+
+  const handleOpenUsage = useCallback(() => {
+    onOpenUsage();
+    setReturnToProject(false);
+    navigateScreen('content');
+  }, [onOpenUsage, navigateScreen]);
+
+  const handleOpenSettings = useCallback(
+    (t?: SettingsTabId) => {
+      onOpenSettings(t);
+      setReturnToProject(false);
+      navigateScreen('content');
+    },
+    [onOpenSettings, navigateScreen],
+  );
+
+  const isThreadView = !anyCoverActive && !openBotOf;
+
+  const contentTitle = (() => {
+    if (showSettings) return 'Settings';
+    if (showingMemory) return memoryLabel || 'Memory';
+    if (showingUsage) return 'Usage & spend';
+    if (editingProject === null) return 'New workspace';
+    if (editingProject) return editingProject.name;
+    if (hubTitle) return hubTitle;
+    if (showingChanges) return 'Review changes';
+    if (showingConflicts) return 'Resolve conflicts';
+    if (showingContext) return 'Context';
+    if (openBotOf) return openBotOf.name;
+    if (thread?.title && thread.title !== 'New thread') return thread.title;
+
+    return 'New thread';
+  })();
+
+  const openBotThread = openBotOf
+    ? botThreadById.get(openBotOf.threadId)
+    : undefined;
+
+  const openBotState = openBotThread ? threadStateKey(openBotThread) : null;
+
+  const openBotSubtitle = (() => {
+    if (!openBotOf) return '';
+    if (openBotState === 'running') return 'Working…';
+    if (openBotState === 'waiting') return 'Needs your approval';
+    const parts = [
+      formatBotSchedule(openBotOf),
+      openBotOf.mcpServers?.length
+        ? `${openBotOf.mcpServers.length} apps`
+        : null,
+    ].filter(Boolean);
+
+    return parts.join(' · ') || 'Bot';
+  })();
+
+  const canOpenGitSheet = Boolean(isThreadView && project && !readOnly);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-surface text-ink">
-      {/* ROOT SCREENS (Inbox / Workspaces / Bots / More) */}
-      {screen === 'root' && (
-        <>
-          <header className="shrink-0 border-b border-hairline-soft bg-surface pt-[env(safe-area-inset-top)]">
-            <div className="flex h-12 items-center justify-between gap-2 px-4">
-              <h1 className="type-small text-[15px] font-semibold tracking-[-0.01em] text-ink">
-                {tab === 'inbox'
-                  ? 'Inbox'
-                  : tab === 'workspaces'
-                    ? 'Workspaces'
-                    : tab === 'bots'
-                      ? 'Bots'
-                      : 'More'}
-              </h1>
-              <div className="flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={onOpenPalette}
-                  aria-label="Search"
-                  className="flex size-9 items-center justify-center rounded-lg text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-                >
-                  <SearchIcon size={16} />
-                </button>
-                {tab === 'inbox' && listedWorkspace.projects.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => startNewThread(false)}
-                    aria-label="New thread"
-                    className="flex size-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-floor-hover"
-                  >
-                    <ComposeIcon size={16} />
-                  </button>
-                )}
-                {tab === 'workspaces' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNewProject();
-                      setScreen('content');
-                    }}
-                    aria-label="New workspace"
-                    className="flex size-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-floor-hover"
-                  >
-                    <PlusIcon size={17} />
-                  </button>
-                )}
-                {tab === 'bots' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onNewBot();
-                      setScreen('content');
-                    }}
-                    aria-label="New bot"
-                    className="flex size-9 items-center justify-center rounded-lg text-ink transition-colors hover:bg-floor-hover"
-                  >
-                    <PlusIcon size={17} />
-                  </button>
-                )}
-              </div>
-            </div>
-          </header>
-
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {tab === 'inbox' && (
-              <div className="flex flex-col pb-6">
-                <div className="border-b border-hairline-soft/70 px-4 py-2.5">
-                  <ThreadOriginFilter
-                    value={origin}
-                    onChange={next => {
-                      setOrigin(next);
-                      setRecentLimit(RECENT_PAGE);
-                    }}
-                    cloudCount={cloudThreads.length}
-                    localCount={localThreads.length}
-                    cloudDot={origin !== 'cloud' ? cloudNeed?.dot : undefined}
-                    localDot={origin !== 'local' ? localNeed?.dot : undefined}
-                  />
-                  {origin === 'local' && isCloudOnly && (
-                    <p className="mt-1.5 flex items-center gap-1.5 type-micro text-muted-soft">
-                      <LaptopIcon size={11} className="shrink-0" />
-                      Synced from your Mac · Read-only on web
-                    </p>
-                  )}
-                </div>
-
-                {attentionThreads.length > 0 && (
-                  <section className="border-b border-hairline-soft pb-2">
-                    <div className="px-4 pt-3 pb-1.5 type-caption font-medium text-muted-ink">
-                      Needs attention · {attentionThreads.length}
-                    </div>
-                    <div className="flex flex-col">
-                      {attentionThreads.map(t => (
-                        <MobileThreadRow
-                          key={t.id}
-                          thread={t}
-                          project={projectById.get(t.projectId)}
-                          readOnly={isCloudOnly && t.placement !== 'cloud'}
-                          onOpen={() => openThreadItem(t.id, false)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                {filteredThreads.length === 0 ? (
-                  <section>
-                    <div className="flex flex-col items-start gap-2.5 px-4 py-8">
-                      <p className="type-small text-muted-ink">
-                        {listedWorkspace.projects.length === 0
-                          ? 'Add a workspace to start a thread.'
-                          : origin === 'cloud'
-                            ? 'No cloud threads yet. Start one to run in the cloud.'
-                            : 'No local threads synced yet.'}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {(listedWorkspace.projects.length === 0 ||
-                          origin === 'cloud') && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              listedWorkspace.projects.length === 0
-                                ? (onNewProject(), setScreen('content'))
-                                : startNewThread(false)
-                            }
-                            className="rounded-lg border border-hairline bg-surface-soft px-3 py-1.5 type-small font-medium text-ink"
-                          >
-                            {listedWorkspace.projects.length === 0
-                              ? 'Add workspace'
-                              : 'New cloud thread'}
-                          </button>
-                        )}
-                        {origin === 'cloud' && localThreads.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOrigin('local');
-                              setRecentLimit(RECENT_PAGE);
-                            }}
-                            className="rounded-lg px-2.5 py-1.5 type-caption font-medium text-muted-ink hover:bg-floor-hover hover:text-ink"
-                          >
-                            View {localThreads.length} local{' '}
-                            {localThreads.length === 1 ? 'thread' : 'threads'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </section>
-                ) : recentThreads.length > 0 ? (
-                  <section>
-                    <div className="px-4 pt-3 pb-1.5 type-caption font-medium text-muted-ink">
-                      Recent
-                    </div>
-                    <div className="flex flex-col">
-                      {recentThreads.slice(0, recentLimit).map(t => (
-                        <MobileThreadRow
-                          key={t.id}
-                          thread={t}
-                          project={projectById.get(t.projectId)}
-                          readOnly={isCloudOnly && t.placement !== 'cloud'}
-                          onOpen={() => openThreadItem(t.id, false)}
-                        />
-                      ))}
-                      {recentThreads.length > recentLimit && (
-                        <button
-                          type="button"
-                          onClick={() => setRecentLimit(n => n + RECENT_PAGE)}
-                          className="mx-4 mt-2 rounded-lg border border-hairline-soft py-2 type-caption font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-                        >
-                          Show more ({recentThreads.length - recentLimit} left)
-                        </button>
-                      )}
-                      {recentLimit > RECENT_PAGE && (
-                        <button
-                          type="button"
-                          onClick={() => setRecentLimit(RECENT_PAGE)}
-                          className="mx-4 mt-1.5 py-1.5 type-caption text-muted-ink hover:text-ink"
-                        >
-                          Show fewer
-                        </button>
-                      )}
-                    </div>
-                  </section>
-                ) : null}
-              </div>
+      {/* ================================================================ */}
+      {/* ROOT SCREEN (4 tabs: Inbox, Workspaces, Bots, More)              */}
+      {/* Kept mounted while hidden so tab scroll positions survive.       */}
+      {/* ================================================================ */}
+      <div
+        className={cn(
+          'flex h-full min-h-0 flex-1 flex-col bg-surface',
+          screen !== 'root' && 'hidden',
+        )}
+        aria-hidden={screen !== 'root' || undefined}
+      >
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline-soft bg-surface/95 px-4 pt-[max(0.625rem,env(safe-area-inset-top))] pb-2.5 backdrop-blur-md">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1 className="truncate text-[18px] font-semibold tracking-[-0.02em] text-ink">
+              {TAB_TITLES[tab]}
+            </h1>
+            {tab === 'inbox' && inboxAttentionCount > 0 && (
+              <span className="rounded-full bg-attention/15 px-2 py-0.5 text-[11px] font-semibold text-attention-ink tabular-nums">
+                {inboxAttentionCount}
+              </span>
             )}
-
-            {tab === 'workspaces' && (
-              <div className="flex flex-col pb-6">
-                {listedWorkspace.projects.length > 0 && (
-                  <div className="border-b border-hairline-soft/70 px-4 py-2.5">
-                    <ThreadOriginFilter
-                      value={origin}
-                      onChange={next => {
-                        setOrigin(next);
-                        setRecentLimit(RECENT_PAGE);
-                      }}
-                      cloudCount={cloudThreads.length}
-                      localCount={localThreads.length}
-                      cloudDot={origin !== 'cloud' ? cloudNeed?.dot : undefined}
-                      localDot={origin !== 'local' ? localNeed?.dot : undefined}
-                    />
-                  </div>
-                )}
-                {listedWorkspace.projects.length === 0 ? (
-                  <div className="flex flex-col items-start gap-2 px-4 py-8">
-                    <p className="type-small text-muted-ink">
-                      No workspaces connected yet.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onNewProject();
-                        setScreen('content');
-                      }}
-                      className="rounded-lg border border-hairline bg-surface-soft px-3 py-1.5 type-small font-medium text-ink"
-                    >
-                      Add workspace
-                    </button>
-                  </div>
-                ) : (
-                  listedWorkspace.projects.map(p => {
-                    const pThreads = (threadsByProject.get(p.id) ?? []).filter(
-                      t =>
-                        !t.archivedAt &&
-                        (origin === 'cloud'
-                          ? t.placement === 'cloud'
-                          : t.placement !== 'cloud'),
-                    );
-
-                    const need = sideNeed(pThreads);
-                    const branch = cachedWorktreeStatus(
-                      p.id,
-                      homePlacement(listedWorkspace),
-                    )?.branch;
-
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedProjectId(p.id);
-                          setScreen('project');
-                        }}
-                        className="flex min-h-13 items-center gap-3 border-b border-hairline-soft/70 px-4 py-2.5 text-left transition-colors active:bg-floor-hover"
-                      >
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-hairline-soft bg-surface-soft">
-                          <ProjectGlyph icon={p.icon} size={15} />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate type-small font-medium text-ink">
-                              {p.name}
-                            </span>
-                            {need && (
-                              <span
-                                className={cn('shrink-0', need.dot)}
-                                title={need.label}
-                              />
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 type-caption text-muted-ink">
-                            {branch && (
-                              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                <GitBranchIcon size={11} className="shrink-0" />
-                                <span className="truncate">{branch}</span>
-                              </span>
-                            )}
-                            <span>
-                              {pThreads.length}{' '}
-                              {pThreads.length === 1 ? 'thread' : 'threads'}
-                            </span>
-                          </div>
-                        </div>
-                        <ChevronRightIcon
-                          size={15}
-                          className="shrink-0 text-muted-soft"
-                        />
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            )}
-
-            {tab === 'bots' && (
-              <div className="flex flex-col py-2 pb-6">
-                {!(botsView?.bots.length ?? 0) ? (
-                  <div className="flex flex-col items-start gap-2 px-4 py-8">
-                    <p className="type-small text-muted-ink">
-                      Your bots will appear here once created.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onNewBot();
-                        setScreen('content');
-                      }}
-                      className="rounded-lg border border-hairline bg-surface-soft px-3 py-1.5 type-small font-medium text-ink"
-                    >
-                      New bot
-                    </button>
-                  </div>
-                ) : (
-                  botsView!.bots.map(bot => {
-                    const bThread = botThreads.find(t => t.id === bot.threadId);
-                    const line =
-                      botsView?.status?.[bot.id] ?? botsView?.last?.[bot.id];
-
-                    const stateKey = bThread ? threadStateKey(bThread) : null;
-
-                    return (
-                      <div
-                        key={bot.id}
-                        className="flex min-h-14 items-center gap-2 border-b border-hairline-soft/70 pr-2 pl-4 transition-colors active:bg-floor-hover"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReturnToProject(false);
-                            onOpenBot(bot);
-                            setScreen('content');
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-3 py-2.5 text-left"
-                        >
-                          <BotFace
-                            face={bot.face}
-                            shape={bot.shape}
-                            mood={moodOf(bThread)}
-                            size={30}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate type-small font-medium text-ink">
-                                {bot.name}
-                              </span>
-                              {stateKey && (
-                                <span
-                                  className={cn('shrink-0', NEED_DOT[stateKey])}
-                                />
-                              )}
-                            </div>
-                            {line && (
-                              <div className="truncate type-caption text-muted-ink">
-                                {line}
-                              </div>
-                            )}
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`${bot.name} settings`}
-                          onClick={() => {
-                            setReturnToProject(false);
-                            onBotSettings(bot);
-                            setScreen('content');
-                          }}
-                          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-ink hover:bg-floor-hover hover:text-ink"
-                        >
-                          <Settings2Icon size={15} />
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            )}
-
-            {tab === 'more' && (
-              <div className="flex flex-col gap-1 px-3 py-3">
-                <MoreRow
-                  icon={<BrainIcon size={16} />}
-                  label="Memory"
-                  badge={
-                    memoryPendingCount > 0 ? String(memoryPendingCount) : null
-                  }
-                  onClick={() => {
-                    onOpenMemory();
-                    setScreen('content');
-                  }}
-                />
-                <MoreRow
-                  icon={<DollarSignIcon size={16} />}
-                  label="Usage & spend"
-                  meta={usageTotalLabel}
-                  onClick={() => {
-                    onOpenUsage();
-                    setScreen('content');
-                  }}
-                />
-                <MoreRow
-                  icon={<SettingsIcon size={16} />}
-                  label="Settings"
-                  onClick={() => {
-                    onOpenSettings();
-                    setScreen('content');
-                  }}
-                />
-                <div className="my-2 border-t border-hairline-soft" />
-                <MoreRow
-                  icon={<SearchIcon size={16} />}
-                  label="Quick search"
-                  onClick={onOpenPalette}
-                />
-              </div>
+            {tab === 'bots' && (botsView?.bots.length ?? 0) > 0 && (
+              <span className="rounded-full bg-floor px-2 py-0.5 text-[11px] font-medium text-muted-ink tabular-nums">
+                {botsView?.bots.length ?? 0}
+              </span>
             )}
           </div>
-        </>
-      )}
 
-      {/* PROJECT DETAIL SCREEN (reuses ProjectColumn for full branch/worktree git actions!) */}
-      {screen === 'project' && selectedProject && (
-        <>
-          <header className="shrink-0 border-b border-hairline-soft bg-surface pt-[env(safe-area-inset-top)]">
-            <div className="flex h-12 items-center gap-2 px-2">
+          <div className="flex shrink-0 items-center gap-1">
+            {tab !== 'more' && (
               <button
                 type="button"
-                onClick={handleBack}
-                aria-label="Back to Workspaces"
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-ink hover:bg-floor-hover hover:text-ink"
+                onClick={onOpenPalette}
+                aria-label="Search"
+                className="flex size-10 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
               >
-                <ChevronLeftIcon size={18} />
+                <SearchIcon size={17} strokeWidth={1.9} />
               </button>
-              <ProjectGlyph icon={selectedProject.icon} size={15} />
-              <span className="min-w-0 flex-1 truncate type-small font-semibold text-ink">
-                {selectedProject.name}
-              </span>
+            )}
+            {tab === 'inbox' && (
               <button
                 type="button"
+                onClick={() => startNewThread(false)}
                 aria-label="New thread"
-                onClick={() => startNewThread(true, selectedProject.id)}
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink hover:bg-floor-hover"
+                className="flex size-9 items-center justify-center rounded-full bg-ink text-surface transition-opacity active:opacity-80"
               >
-                <ComposeIcon size={16} />
+                <ComposeIcon size={15} />
               </button>
+            )}
+            {tab === 'workspaces' && (
               <button
                 type="button"
-                aria-label="Workspace settings"
-                onClick={() => {
-                  setReturnToProject(true);
-                  onEditProject(selectedProject);
-                  setScreen('content');
-                }}
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-ink hover:bg-floor-hover hover:text-ink"
+                onClick={handleNewProject}
+                aria-label="New workspace"
+                className="flex size-9 items-center justify-center rounded-full bg-ink text-surface transition-opacity active:opacity-80"
               >
-                <Settings2Icon size={16} />
+                <PlusIcon size={16} strokeWidth={2.2} />
               </button>
-            </div>
-          </header>
-          {(() => {
-            const pAll = liveThreads.filter(
-              t => t.projectId === selectedProject.id,
-            );
-            const pCloud = pAll.filter(t => t.placement === 'cloud');
-            const pLocal = pAll.filter(t => t.placement !== 'cloud');
+            )}
+            {tab === 'bots' && (
+              <button
+                type="button"
+                onClick={handleNewBot}
+                aria-label="New bot"
+                className="flex size-9 items-center justify-center rounded-full bg-ink text-surface transition-opacity active:opacity-80"
+              >
+                <PlusIcon size={16} strokeWidth={2.2} />
+              </button>
+            )}
+          </div>
+        </header>
 
-            return (
-              <>
-                <div className="shrink-0 border-b border-hairline-soft/70 bg-surface px-4 py-2.5">
-                  <ThreadOriginFilter
-                    value={origin}
-                    onChange={setOrigin}
-                    cloudCount={pCloud.length}
-                    localCount={pLocal.length}
-                    cloudDot={
-                      origin !== 'cloud' ? sideNeed(pCloud)?.dot : undefined
-                    }
-                    localDot={
-                      origin !== 'local' ? sideNeed(pLocal)?.dot : undefined
-                    }
-                  />
-                  {origin === 'local' && isCloudOnly && (
-                    <p className="mt-1.5 flex items-center gap-1.5 type-micro text-muted-soft">
-                      <LaptopIcon size={11} className="shrink-0" />
-                      Synced from your Mac · Read-only on web
-                    </p>
-                  )}
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-surface">
-                  {origin === 'cloud' ? (
-                    <ProjectColumn
-                      key={selectedProject.id}
-                      project={selectedProject}
-                      workspace={cloudProjectWorkspace}
-                      onEditProject={(p, t) => {
-                        setReturnToProject(true);
-                        onEditProject(p, t);
-                        setScreen('content');
-                      }}
-                      onOpenThread={() => {
-                        setReturnToProject(true);
-                        onOpenThread();
-                        setScreen('content');
-                      }}
-                      onOpenConflicts={p => {
-                        setReturnToProject(true);
-                        onOpenConflicts(p);
-                        setScreen('content');
-                      }}
-                      onOpenTerminal={p => {
-                        setReturnToProject(true);
-                        onOpenTerminal(p);
-                        setScreen('content');
-                      }}
-                      onOpenCloudSettings={() => {
-                        setReturnToProject(true);
-                        onOpenSettings('cloud');
-                        setScreen('content');
-                      }}
-                    />
-                  ) : (
-                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6">
-                      {pLocal.length === 0 ? (
-                        <p className="px-4 py-8 type-small text-muted-ink">
-                          No local threads synced in {selectedProject.name}.
-                        </p>
-                      ) : (
-                        <div className="flex flex-col">
-                          {pLocal.map(t => (
-                            <MobileThreadRow
-                              key={t.id}
-                              thread={t}
-                              project={selectedProject}
-                              readOnly={isCloudOnly}
-                              onOpen={() => openThreadItem(t.id, true)}
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </>
-            );
-          })()}
-        </>
+        <div
+          ref={rootScrollRef}
+          onScroll={e => {
+            scrollByTabRef.current[tab] = e.currentTarget.scrollTop;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface pb-6"
+        >
+          {tab === 'inbox' && (
+            <MobileInboxView
+              projectsCount={listedWorkspace.projects.length}
+              projectById={projectById}
+              worktreeNameById={worktreeNameById}
+              isCloudOnly={isCloudOnly}
+              cloudThreads={cloudThreads}
+              localThreads={localThreads}
+              origin={origin}
+              onOriginChange={handleOriginChange}
+              filter={inboxFilter}
+              onFilterChange={setInboxFilter}
+              recentLimit={recentLimit}
+              onShowMore={() => setRecentLimit(n => n + RECENT_PAGE)}
+              onShowFewer={() => setRecentLimit(RECENT_PAGE)}
+              onOpenThread={id => openThreadItem(id, false)}
+              onNewProject={handleNewProject}
+              onNewThread={() => startNewThread(false)}
+            />
+          )}
+
+          {tab === 'workspaces' && (
+            <MobileWorkspacesView
+              projects={listedWorkspace.projects}
+              threadsByProject={threadsByProject}
+              isCloudOnly={isCloudOnly}
+              cloudThreads={cloudThreads}
+              localThreads={localThreads}
+              origin={origin}
+              onOriginChange={handleOriginChange}
+              onOpenProject={handleOpenProject}
+              onNewThreadInProject={projectId =>
+                startNewThread(false, projectId)
+              }
+              onNewProject={handleNewProject}
+            />
+          )}
+
+          {tab === 'bots' && (
+            <MobileBotsView
+              bots={botsView?.bots ?? []}
+              botThreadById={botThreadById}
+              onOpenBot={handleOpenBot}
+              onBotSettings={handleBotSettings}
+              onNewBot={handleNewBot}
+            />
+          )}
+
+          {tab === 'more' && (
+            <MobileMoreView
+              isCloudOnly={isCloudOnly}
+              memoryPendingCount={memoryPendingCount}
+              usageTotalLabel={usageTotalLabel}
+              onOpenPalette={onOpenPalette}
+              onOpenMemory={handleOpenMemory}
+              onOpenUsage={handleOpenUsage}
+              onOpenSettings={handleOpenSettings}
+            />
+          )}
+        </div>
+
+        <nav
+          aria-label="Primary navigation"
+          className="flex shrink-0 items-center border-t border-hairline-soft bg-surface/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-md"
+        >
+          <BottomTabButton
+            icon={
+              <InboxIcon size={20} strokeWidth={tab === 'inbox' ? 2.1 : 1.75} />
+            }
+            label="Inbox"
+            active={tab === 'inbox'}
+            dot={inboxNeed?.dot ?? null}
+            onClick={() => setTab('inbox')}
+          />
+          <BottomTabButton
+            icon={
+              <FolderIcon
+                size={20}
+                strokeWidth={tab === 'workspaces' ? 2.1 : 1.75}
+              />
+            }
+            label="Workspaces"
+            active={tab === 'workspaces'}
+            onClick={() => setTab('workspaces')}
+          />
+          <BottomTabButton
+            icon={
+              <BotIcon size={20} strokeWidth={tab === 'bots' ? 2.1 : 1.75} />
+            }
+            label="Bots"
+            active={tab === 'bots'}
+            dot={botsNeed?.dot ?? null}
+            onClick={() => setTab('bots')}
+          />
+          <BottomTabButton
+            icon={
+              <EllipsisIcon
+                size={20}
+                strokeWidth={tab === 'more' ? 2.1 : 1.75}
+              />
+            }
+            label="More"
+            active={tab === 'more'}
+            badge={memoryPendingCount}
+            onClick={() => setTab('more')}
+          />
+        </nav>
+      </div>
+
+      {/* ================================================================ */}
+      {/* PROJECT DETAIL SCREEN                                            */}
+      {/* ================================================================ */}
+      {screen === 'project' && viewedProject && (
+        <MobileProjectDetailView
+          project={viewedProject}
+          threads={threadsByProject.get(viewedProject.id) ?? []}
+          worktreeNameById={worktreeNameById}
+          isCloudOnly={isCloudOnly}
+          origin={origin}
+          onOriginChange={handleOriginChange}
+          onBack={() => setScreen('root')}
+          onEditProject={() => {
+            onEditProject(viewedProject);
+            setReturnToProject(true);
+            navigateScreen('content');
+          }}
+          onNewThread={() => startNewThread(true, viewedProject.id)}
+          onOpenThread={id => openThreadItem(id, true)}
+        />
       )}
 
-      {/* CONTENT SCREEN (Thread / Bot Chat / Settings / Memory / Usage / Review / Conflicts) */}
+      {/* ================================================================ */}
+      {/* CONTENT SCREEN (Thread, Bot, Settings, Memory, Usage, Review)    */}
+      {/* ================================================================ */}
       {screen === 'content' && (
-        <>
-          <header className="shrink-0 border-b border-hairline-soft bg-surface pt-[env(safe-area-inset-top)]">
-            <div className="flex h-12 items-center gap-1.5 px-2">
-              <button
-                type="button"
-                onClick={handleBack}
-                aria-label="Back"
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-              >
-                <ChevronLeftIcon size={18} />
-              </button>
+        <div className="flex h-full min-h-0 flex-1 flex-col bg-surface">
+          <header className="flex shrink-0 items-center gap-1 border-b border-hairline-soft bg-surface/95 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur-md">
             <button
               type="button"
-              disabled={!isThreadView || readOnly}
-              onClick={() => isThreadView && !readOnly && setGitSheetOpen(true)}
-              className={cn(
-                'flex min-w-0 flex-1 flex-col items-start text-left',
-                isThreadView && !readOnly && 'cursor-pointer',
-              )}
+              onClick={goBackFromContent}
+              aria-label="Back"
+              className="flex size-10 shrink-0 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink active:bg-floor-hover"
             >
-              <span className="w-full truncate type-small font-medium text-ink">
-                {contentTitle}
-              </span>
-              {headerSubtitle && (
-                <span className="flex w-full items-center gap-1 truncate type-caption text-muted-ink">
-                  {isThreadView &&
-                    (readOnly ? (
-                      <LaptopIcon size={10} className="shrink-0" />
-                    ) : (
-                      <GitBranchIcon size={10} className="shrink-0" />
-                    ))}
-                  <span className="truncate">{headerSubtitle}</span>
-                </span>
-              )}
+              <ChevronLeftIcon size={20} strokeWidth={2} />
             </button>
 
-            {isThreadView && !readOnly && (
-              <div className="flex shrink-0 items-center gap-1">
+            {openBotOf && !anyCoverActive ? (
+              <div className="flex min-w-0 flex-1 items-center gap-2.5 pr-1">
+                <div className="relative shrink-0">
+                  <BotFace
+                    face={openBotOf.face}
+                    mood={moodOf(openBotThread)}
+                    size={30}
+                  />
+                  {openBotState && (
+                    <span
+                      className={cn(
+                        'absolute -right-0.5 -bottom-0.5 ring-2 ring-surface',
+                        NEED_DOT[openBotState],
+                      )}
+                    />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-[15px] leading-tight font-semibold text-ink">
+                    {contentTitle}
+                  </span>
+                  <span className="mt-0.5 w-full truncate text-[11.5px] text-muted-ink">
+                    {openBotSubtitle}
+                  </span>
+                </div>
+              </div>
+            ) : canOpenGitSheet ? (
+              <button
+                type="button"
+                onClick={() => setGitSheetOpen(true)}
+                className="flex min-w-0 flex-1 flex-col items-start rounded-lg px-1 py-0.5 text-left transition-colors active:bg-floor-hover"
+              >
+                <span className="w-full truncate text-[15px] leading-tight font-semibold text-ink">
+                  {contentTitle}
+                </span>
+                {project && (
+                  <span className="mt-0.5 flex w-full items-center gap-1 truncate text-[11.5px] text-muted-ink">
+                    <span className="truncate">{project.name}</span>
+                    {placeLabel && (
+                      <>
+                        <span className="text-muted-soft">·</span>
+                        <span className="truncate font-mono text-[11px]">
+                          {placeLabel}
+                        </span>
+                        <ChevronDownIcon
+                          size={11}
+                          className="shrink-0 text-muted-soft"
+                        />
+                      </>
+                    )}
+                  </span>
+                )}
+              </button>
+            ) : (
+              <div className="flex min-w-0 flex-1 flex-col items-start px-1 py-0.5">
+                <span className="w-full truncate text-[15px] leading-tight font-semibold text-ink">
+                  {contentTitle}
+                </span>
+                {isThreadView && project && (
+                  <span className="mt-0.5 flex w-full items-center gap-1 truncate text-[11.5px] text-muted-ink">
+                    <span className="truncate">{project.name}</span>
+                    {placeLabel && (
+                      <>
+                        <span className="text-muted-soft">·</span>
+                        <span className="truncate font-mono text-[11px]">
+                          {placeLabel}
+                        </span>
+                      </>
+                    )}
+                    {readOnly && (
+                      <>
+                        <span className="text-muted-soft">·</span>
+                        <span>Read-only</span>
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex shrink-0 items-center gap-1 pr-1">
+              {canOpenGitSheet && (
                 <button
                   type="button"
                   onClick={() => setGitSheetOpen(true)}
-                  aria-label="Git & branch actions"
+                  aria-label="Git & branch"
                   className={cn(
-                    'relative flex h-8 items-center gap-1 rounded-lg border px-2 type-caption font-medium transition-colors',
+                    'flex h-9 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors',
                     conflictsCount > 0
-                      ? 'border-destructive/40 bg-destructive/10 text-destructive'
-                      : 'border-hairline bg-surface-soft text-ink hover:bg-floor-hover',
+                      ? 'bg-attention-soft text-attention-ink'
+                      : changesCount > 0
+                        ? 'bg-floor text-ink ring-1 ring-inset ring-hairline-soft'
+                        : 'bg-floor text-muted-ink hover:text-ink',
                   )}
                 >
                   {conflictsCount > 0 ? (
                     <AlertTriangleIcon size={13} />
                   ) : (
-                    <GitBranchIcon size={13} className="text-muted-ink" />
+                    <GitBranchIcon size={13} />
                   )}
-                  {conflictsCount > 0
-                    ? conflictsCount
-                    : changesCount > 0
-                      ? changesCount
-                      : 'Git'}
+                  <span className="tabular-nums">
+                    {conflictsCount > 0
+                      ? conflictsCount
+                      : changesCount > 0
+                        ? changesCount
+                        : 'Git'}
+                  </span>
                 </button>
-                {panelAllowed && (
-                  <button
-                    type="button"
-                    onClick={() => setToolsSheetOpen(true)}
-                    aria-label="Workspace tools"
-                    className="flex size-9 items-center justify-center rounded-lg text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-                  >
-                    <PanelRightIcon size={16} />
-                  </button>
-                )}
-              </div>
-            )}
+              )}
 
-            {isBotChat && openBotOf && (
-              <div className="flex shrink-0 items-center gap-0.5">
-                {botPanelAllowed && (
-                  <button
-                    type="button"
-                    onClick={() => setBotSheetOpen(true)}
-                    aria-label="Bot requests and folders"
-                    className="flex size-9 items-center justify-center rounded-lg text-muted-ink hover:bg-floor-hover hover:text-ink"
-                  >
-                    <PanelRightIcon size={16} />
-                  </button>
-                )}
+              {isThreadView && panelAllowed && shownPanelTabs.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => onBotSettings(openBotOf)}
-                  aria-label="Bot settings"
-                  className="flex size-9 items-center justify-center rounded-lg text-muted-ink hover:bg-floor-hover hover:text-ink"
+                  onClick={() => setToolsSheetOpen(true)}
+                  aria-label="Workspace tools"
+                  className="flex size-9 items-center justify-center rounded-full bg-floor text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                 >
-                  <Settings2Icon size={16} />
+                  <LayersIcon size={16} />
                 </button>
-              </div>
-            )}
+              )}
 
-            {showingMemory && (
-              <button
-                type="button"
-                onClick={() => setMemoryNavOpen(true)}
-                className="flex h-8 shrink-0 items-center rounded-md border border-hairline bg-surface-soft px-2.5 type-caption font-medium text-ink"
-              >
-                Topics
-              </button>
-            )}
+              {botPanelAllowed && openBotOf && (
+                <button
+                  type="button"
+                  onClick={() => setBotSheetOpen(true)}
+                  aria-label="Bot panel"
+                  className="flex size-9 items-center justify-center rounded-full bg-floor text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                >
+                  <LayersIcon size={16} />
+                </button>
+              )}
+
+              {showingMemory && (
+                <button
+                  type="button"
+                  onClick={() => setMemoryNavOpen(true)}
+                  aria-label="Memory topics"
+                  className="flex h-9 items-center gap-1 rounded-full bg-floor px-3 text-[12px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
+                >
+                  Topics
+                </button>
+              )}
+
+              {isThreadView && onOpenContext && thread && !readOnly && (
+                <button
+                  type="button"
+                  onClick={onOpenContext}
+                  aria-label="Context inspector"
+                  className="flex size-9 items-center justify-center rounded-full text-muted-ink transition-colors hover:bg-floor hover:text-ink"
+                >
+                  <EllipsisIcon size={16} />
+                </button>
+              )}
             </div>
           </header>
 
-          {/* Horizontal sub-navigation for Settings & Project Settings */}
-          {showSettings && !showingMemory && (
-            <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline-soft bg-surface px-3 py-1.5 [scrollbar-width:none]">
+          {/* Horizontal tab strip for Settings */}
+          {showSettings && (
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline-soft bg-surface px-3 py-2 [scrollbar-width:none]">
               {settingsTabs.map(t => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => onSettingsTab(t.id)}
                   className={cn(
-                    'flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 type-caption font-medium transition-colors',
+                    'flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
                     settingsTab === t.id
-                      ? 'bg-selected text-ink'
-                      : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
+                      ? 'bg-ink text-surface'
+                      : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
                   )}
                 >
-                  <t.icon size={12} />
-                  {t.label}
+                  <span>{t.label}</span>
                 </button>
               ))}
             </div>
           )}
 
+          {/* Horizontal tab strip for Project settings */}
           {editingProject && (
-            <div className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline-soft bg-surface px-3 py-1.5 [scrollbar-width:none]">
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline-soft bg-surface px-3 py-2 [scrollbar-width:none]">
               {PROJECT_TABS.map(t => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => onProjectTab(t.id)}
                   className={cn(
-                    'flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 type-caption font-medium transition-colors',
+                    'min-h-[34px] shrink-0 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
                     projectTab === t.id
-                      ? 'bg-selected text-ink'
-                      : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
+                      ? 'bg-ink text-surface'
+                      : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
                   )}
                 >
-                  <t.icon size={12} />
                   {t.label}
                 </button>
               ))}
             </div>
           )}
 
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+          {/* Main content area */}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
             {mainContent}
           </div>
-        </>
+        </div>
       )}
 
-      {/* PERSISTENT BOTTOM TAB BAR (shown on Root tabs) */}
-      {screen === 'root' && (
-        <nav
-          aria-label="Primary navigation"
-          className="flex shrink-0 items-stretch border-t border-hairline-soft bg-surface pb-[env(safe-area-inset-bottom)]"
-        >
-          <BottomTabButton
-            active={tab === 'inbox'}
-            icon={<InboxIcon size={18} />}
-            label="Inbox"
-            dot={inboxNeed?.dot}
-            onClick={() => selectRootTab('inbox')}
-          />
-          <BottomTabButton
-            active={tab === 'workspaces'}
-            icon={<FolderIcon size={18} />}
-            label="Workspaces"
-            onClick={() => selectRootTab('workspaces')}
-          />
-          <BottomTabButton
-            active={tab === 'bots'}
-            icon={<BotIcon size={18} />}
-            label="Bots"
-            dot={botsNeed?.dot}
-            onClick={() => selectRootTab('bots')}
-          />
-          <BottomTabButton
-            active={tab === 'more'}
-            icon={<EllipsisIcon size={18} />}
-            label="More"
-            badge={memoryPendingCount > 0 ? memoryPendingCount : undefined}
-            onClick={() => selectRootTab('more')}
-          />
-        </nav>
-      )}
-
-      {/* GIT & BRANCH ACTIONS SHEET */}
+      {/* ================================================================ */}
+      {/* BOTTOM SHEETS (lazy-mounted when closed)                         */}
+      {/* ================================================================ */}
       {project && (
         <MobileGitSheet
           open={gitSheetOpen}
@@ -1118,91 +1009,88 @@ export function MobileShell({
           place={place}
           branchLabel={placeLabel}
           conflictsCount={conflictsCount}
-          onOpenConflicts={place ? () => onOpenConflicts(place) : undefined}
+          onOpenConflicts={
+            onOpenConflicts && place ? () => onOpenConflicts(place) : undefined
+          }
           onReviewAll={onReviewAll}
           sourceControl={sourceControl}
         />
       )}
 
-      {/* WORKSPACE TOOLS SHEET (Files / Changes / Agents / Ports + Context) */}
-      {panelAllowed && (
+      {panelAllowed && shownPanelTabs.length > 0 && (
         <MobileSheet
           open={toolsSheetOpen}
           onClose={() => setToolsSheetOpen(false)}
-          title="Workspace"
-          subtitle={project?.name}
-          tall
-          headerRight={
-            <button
-              type="button"
-              onClick={() => {
-                setToolsSheetOpen(false);
-                onOpenContext();
-              }}
-              className="rounded-md border border-hairline bg-surface-soft px-2 py-1 type-caption font-medium text-muted-ink hover:text-ink"
-            >
-              Context
-            </button>
+          title="Workspace tools"
+          subtitle={
+            project
+              ? `${project.name}${placeLabel ? ` · ${placeLabel}` : ''}`
+              : undefined
           }
+          tall
         >
-          <div className="flex shrink-0 gap-1 border-b border-hairline-soft px-3 py-2">
-            {shownPanelTabs.map(t => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => onPanelTab(t)}
-                className={cn(
-                  'rounded-md px-2.5 py-1 type-caption font-medium transition-colors',
-                  activePanelTab === t
-                    ? 'bg-selected text-ink'
-                    : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
-                )}
-              >
-                {PANEL_TAB_LABELS[t]}
-                {t === 'changes' && changesCount > 0 && (
-                  <span className="ml-1 text-muted-ink tabular-nums">
-                    {changesCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-          <div
-            role="presentation"
-            className="flex min-h-0 flex-1 flex-col overflow-hidden"
-            onClick={e => {
-              // Close sheet automatically if user opens a file from the tree
-              if (
-                activePanelTab === 'files' &&
-                (e.target as HTMLElement).closest('button[data-file-path]')
-              ) {
-                setToolsSheetOpen(false);
-              }
-            }}
-          >
-            {panels[activePanelTab]}
-          </div>
+          {shownPanelTabs.length > 1 && (
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline-soft px-4 py-2.5 [scrollbar-width:none]">
+              {shownPanelTabs.map(t => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => onPanelTab(t)}
+                  className={cn(
+                    'flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
+                    activePanelTab === t
+                      ? 'bg-ink text-surface'
+                      : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
+                  )}
+                >
+                  <span>{PANEL_TAB_LABELS[t]}</span>
+                  {t === 'changes' && changesCount > 0 && (
+                    <span className="tabular-nums opacity-75">
+                      {changesCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {toolsSheetOpen && (
+            <div
+              role="presentation"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              onClick={e => {
+                if (
+                  activePanelTab === 'files' &&
+                  (e.target as HTMLElement).closest('button[data-file-path]')
+                ) {
+                  setToolsSheetOpen(false);
+                }
+              }}
+            >
+              {panels[activePanelTab]}
+            </div>
+          )}
         </MobileSheet>
       )}
 
-      {/* BOT PANEL SHEET */}
       {botPanelAllowed && openBotOf && (
         <MobileSheet
           open={botSheetOpen}
           onClose={() => setBotSheetOpen(false)}
           title={openBotOf.name}
+          subtitle="Requests & folders"
           tall
         >
-          <div className="shrink-0 border-b border-hairline-soft px-2 py-1">
+          <div className="shrink-0 border-b border-hairline-soft px-4 py-2">
             {botPanelHeader}
           </div>
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {botPanelBody}
-          </div>
+          {botSheetOpen && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              {botPanelBody}
+            </div>
+          )}
         </MobileSheet>
       )}
 
-      {/* MEMORY TOPICS SHEET */}
       {showingMemory && (
         <MobileSheet
           open={memoryNavOpen}
@@ -1210,227 +1098,21 @@ export function MobileShell({
           title="Memory"
           tall
         >
-          <div
-            role="presentation"
-            className="flex min-h-0 flex-1 flex-col p-2"
-            onClick={() => setMemoryNavOpen(false)}
-          >
-            {memoryNav}
-          </div>
+          {memoryNavOpen && (
+            <div
+              role="presentation"
+              className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2"
+              onClick={e => {
+                if ((e.target as HTMLElement).closest('button, a')) {
+                  setMemoryNavOpen(false);
+                }
+              }}
+            >
+              {memoryNav}
+            </div>
+          )}
         </MobileSheet>
       )}
     </div>
-  );
-}
-
-function ThreadOriginFilter({
-  value,
-  onChange,
-  cloudCount,
-  localCount,
-  cloudDot,
-  localDot,
-}: {
-  value: 'cloud' | 'local';
-  onChange: (next: 'cloud' | 'local') => void;
-  cloudCount: number;
-  localCount: number;
-  cloudDot?: string;
-  localDot?: string;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Thread location"
-      className="flex w-full items-center gap-1 rounded-lg bg-surface-soft p-0.5"
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={value === 'cloud'}
-        onClick={() => onChange('cloud')}
-        className={cn(
-          'flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 type-caption font-medium transition-colors',
-          value === 'cloud'
-            ? 'bg-surface text-ink shadow-2xs'
-            : 'text-muted-ink hover:text-ink',
-        )}
-      >
-        <CloudIcon size={12} className="shrink-0" />
-        <span>Cloud</span>
-        <span className="text-[11px] text-muted-soft tabular-nums">
-          {cloudCount}
-        </span>
-        {cloudDot && <span className={cn('shrink-0', cloudDot)} aria-hidden />}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={value === 'local'}
-        onClick={() => onChange('local')}
-        className={cn(
-          'flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 type-caption font-medium transition-colors',
-          value === 'local'
-            ? 'bg-surface text-ink shadow-2xs'
-            : 'text-muted-ink hover:text-ink',
-        )}
-      >
-        <LaptopIcon size={12} className="shrink-0" />
-        <span>Local</span>
-        <span className="text-[11px] text-muted-soft tabular-nums">
-          {localCount}
-        </span>
-        {localDot && <span className={cn('shrink-0', localDot)} aria-hidden />}
-      </button>
-    </div>
-  );
-}
-
-function MobileThreadRow({
-  thread,
-  project,
-  readOnly = false,
-  onOpen,
-}: {
-  thread: ThreadSummary;
-  project: Project | undefined;
-  readOnly?: boolean;
-  onOpen: () => void;
-}) {
-  const stateKey = threadStateKey(thread);
-  const worktree = thread.worktreeId
-    ? project?.worktrees.find(w => w.id === thread.worktreeId)
-    : undefined;
-
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="flex min-h-14 w-full items-start gap-3 border-b border-hairline-soft/60 px-4 py-2.5 text-left transition-colors active:bg-floor-hover"
-    >
-      <span className="mt-1.5 flex size-3 shrink-0 items-center justify-center">
-        {stateKey ? (
-          <span className={NEED_DOT[stateKey]} />
-        ) : (
-          <span className="size-1.5 rounded-full bg-hairline-strong/50" />
-        )}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="truncate type-small font-medium text-ink">
-            {thread.title && thread.title !== 'New thread'
-              ? thread.title
-              : 'New thread'}
-          </span>
-          <span className="shrink-0 type-caption text-muted-soft tabular-nums">
-            {relativeTime(thread.updatedAt)}
-          </span>
-        </div>
-        <div className="mt-0.5 flex items-center gap-2 type-caption text-muted-ink">
-          {project && <span className="truncate">{project.name}</span>}
-          {worktree && (
-            <span className="inline-flex min-w-0 items-center gap-0.5 truncate text-muted-soft">
-              <GitBranchIcon size={10} className="shrink-0" />
-              <span className="truncate">{worktree.name}</span>
-            </span>
-          )}
-          {stateKey ? (
-            <span
-              className={cn(
-                'ml-auto shrink-0 rounded-full px-1.5 py-0.25 text-[10px] font-medium',
-                stateKey === 'waiting'
-                  ? 'bg-attention-ring/40 text-attention-ink'
-                  : stateKey === 'interrupted'
-                    ? 'bg-danger/15 text-danger'
-                    : 'bg-surface-soft text-muted-ink',
-              )}
-            >
-              {STATUS_LABEL[stateKey]}
-            </span>
-          ) : readOnly ? (
-            <span className="ml-auto shrink-0 rounded-full bg-surface-soft px-1.5 py-0.25 text-[10px] font-medium text-muted-soft">
-              Read-only
-            </span>
-          ) : null}
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function MoreRow({
-  icon,
-  label,
-  meta,
-  badge,
-  onClick,
-}: {
-  icon: ReactNode;
-  label: string;
-  meta?: string | null;
-  badge?: string | null;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex min-h-12 w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-floor-hover active:bg-selected"
-    >
-      <span className="text-muted-ink">{icon}</span>
-      <span className="min-w-0 flex-1 type-small font-medium text-ink">
-        {label}
-      </span>
-      {meta && (
-        <span className="type-caption text-muted-ink tabular-nums">{meta}</span>
-      )}
-      {badge && (
-        <span className="rounded-full bg-attention px-1.5 py-0.5 text-[10px] font-semibold text-surface tabular-nums">
-          {badge}
-        </span>
-      )}
-      <ChevronRightIcon size={15} className="shrink-0 text-muted-soft" />
-    </button>
-  );
-}
-
-function BottomTabButton({
-  active,
-  icon,
-  label,
-  dot,
-  badge,
-  onClick,
-}: {
-  active: boolean;
-  icon: ReactNode;
-  label: string;
-  dot?: string;
-  badge?: number;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'relative flex flex-1 flex-col items-center justify-center gap-0.5 py-2 transition-colors',
-        active ? 'text-ink' : 'text-muted-ink',
-      )}
-    >
-      <span className="relative">
-        {icon}
-        {dot && (
-          <span className={cn('absolute -top-0.5 -right-1', dot)} aria-hidden />
-        )}
-        {!dot && badge !== undefined && badge > 0 && (
-          <span className="absolute -top-1 -right-2 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-attention px-1 text-[9px] font-semibold text-surface tabular-nums">
-            {badge > 9 ? '9+' : badge}
-          </span>
-        )}
-      </span>
-      <span className="text-[10px] font-medium leading-tight">{label}</span>
-    </button>
   );
 }

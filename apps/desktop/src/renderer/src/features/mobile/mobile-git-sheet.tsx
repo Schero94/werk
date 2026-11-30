@@ -9,7 +9,7 @@ import {
   GitBranchIcon,
   Loader2Icon,
 } from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useMemo} from 'react';
 
 import {GitNotice} from '@/features/sidebar/git-notice';
 import {
@@ -20,29 +20,10 @@ import {
 import {useGitActions} from '@/features/sidebar/use-git-actions';
 import {useWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import type {Place} from '@/lib/places';
-import {cn} from '@/lib/utils';
 
 import {MobileSheet} from './mobile-sheet';
 
-/**
- * Full-power Git & Branch sheet for mobile (<768px):
- * - Top bar: branch-level git actions (Pull, Merge from base, Rebase onto base,
- *   Merge into base, Resolve conflicts, Review all changes).
- * - Body: the real `SourceControl` component (BranchPicker, Fetch, Stage/Unstage/Discard,
- *   Commit, Commit & push, Push/Pull/Sync, AI commit message, PR creation, CI checks, comments).
- */
-export function MobileGitSheet({
-  open,
-  onClose,
-  project,
-  threads,
-  place,
-  branchLabel,
-  conflictsCount,
-  onOpenConflicts,
-  onReviewAll,
-  sourceControl,
-}: {
+interface MobileGitSheetProps {
   open: boolean;
   onClose: () => void;
   project: Project;
@@ -53,12 +34,37 @@ export function MobileGitSheet({
   onOpenConflicts?: () => void;
   onReviewAll?: () => void;
   sourceControl: ReactNode;
-}) {
+}
+
+/**
+ * Lazy wrapper: avoids running `useWorktreeStatus` and `useGitActions` polling
+ * on every mobile screen when the Git sheet is closed.
+ */
+export function MobileGitSheet(props: MobileGitSheetProps): ReactNode {
+  if (!props.open) return null;
+
+  return <MobileGitSheetInner {...props} />;
+}
+
+function MobileGitSheetInner({
+  open,
+  onClose,
+  project,
+  threads,
+  place,
+  branchLabel,
+  conflictsCount,
+  onOpenConflicts,
+  onReviewAll,
+  sourceControl,
+}: MobileGitSheetProps): ReactNode {
   const placement: Placement = place?.placement ?? 'local';
   const worktreeId = place?.worktreeId ?? null;
-  const worktree = worktreeId
-    ? project.worktrees.find(w => w.id === worktreeId)
-    : undefined;
+  const worktree = useMemo(
+    () =>
+      worktreeId ? project.worktrees.find(w => w.id === worktreeId) : undefined,
+    [project.worktrees, worktreeId],
+  );
 
   const [localStatus, reloadLocal] = useWorktreeStatus(
     project.id,
@@ -192,8 +198,10 @@ export function MobileGitSheet({
         tall
         title={
           <span className="flex items-center gap-1.5">
-            <GitBranchIcon size={14} className="shrink-0 text-muted-ink" />
-            <span className="truncate">{branchLabel || 'Git & Branch'}</span>
+            <GitBranchIcon size={15} className="shrink-0 text-muted-ink" />
+            <span className="truncate font-mono text-[14px]">
+              {branchLabel || 'Git & Branch'}
+            </span>
           </span>
         }
         subtitle={
@@ -209,23 +217,23 @@ export function MobileGitSheet({
                 onClose();
                 onReviewAll();
               }}
-              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-hairline bg-surface-soft px-2 type-caption font-medium text-ink transition-colors hover:bg-floor-hover"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-floor px-3 text-[12.5px] font-medium text-ink ring-1 ring-inset ring-hairline-soft transition-colors hover:bg-floor-hover"
             >
-              <FileDiffIcon size={12} className="text-muted-ink" />
+              <FileDiffIcon size={13} className="text-muted-ink" />
               Review
             </button>
           ) : undefined
         }
       >
         {(conflictsCount > 0 || actions.length > 0 || gitActions.activity) && (
-          <div className="shrink-0 border-b border-hairline-soft bg-surface-soft/60 px-3 py-2">
+          <div className="shrink-0 border-b border-hairline-soft bg-canvas/50 px-4 py-2.5">
             {gitActions.activity && (
-              <div className="mb-1.5 flex items-center gap-1.5 type-caption text-muted-ink">
+              <div className="mb-2 flex items-center gap-1.5 type-caption text-muted-ink">
                 <Loader2Icon size={12} className="animate-spin" />
-                <span>{gitActions.activity.text}</span>
+                <span className="truncate">{gitActions.activity.text}</span>
               </div>
             )}
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex flex-wrap gap-1.5">
               {conflictsCount > 0 && onOpenConflicts && (
                 <button
                   type="button"
@@ -233,9 +241,9 @@ export function MobileGitSheet({
                     onClose();
                     onOpenConflicts();
                   }}
-                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 type-caption font-medium text-destructive"
+                  className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-attention-soft px-3 py-1.5 text-[12.5px] font-medium text-attention-ink"
                 >
-                  <AlertTriangleIcon size={12} />
+                  <AlertTriangleIcon size={13} />
                   Resolve {conflictsCount}{' '}
                   {conflictsCount === 1 ? 'conflict' : 'conflicts'}
                 </button>
@@ -247,20 +255,19 @@ export function MobileGitSheet({
                   <button
                     key={action.key}
                     type="button"
-                    disabled={Boolean(action.blocked)}
-                    title={action.blocked ?? action.label}
+                    disabled={
+                      Boolean(action.blocked) || gitActions.busy !== null
+                    }
+                    title={action.blocked}
                     onClick={action.act}
-                    className={cn(
-                      'flex shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-surface px-2.5 py-1.5 type-caption font-medium text-ink transition-colors',
-                      action.blocked
-                        ? 'cursor-not-allowed opacity-45'
-                        : 'hover:bg-floor-hover active:bg-selected',
-                    )}
+                    className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink ring-1 ring-inset ring-hairline-soft transition-colors hover:bg-floor-hover disabled:opacity-40"
                   >
-                    <Icon size={12} className="text-muted-ink" />
+                    <Icon size={13} />
                     <span>{action.label}</span>
                     {action.hint && (
-                      <span className="text-muted-ink">{action.hint}</span>
+                      <span className="text-[11px] text-muted-ink">
+                        {action.hint}
+                      </span>
                     )}
                   </button>
                 );
@@ -268,6 +275,7 @@ export function MobileGitSheet({
             </div>
           </div>
         )}
+
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {sourceControl}
         </div>

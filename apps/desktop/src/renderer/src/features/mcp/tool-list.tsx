@@ -313,7 +313,7 @@ function ToolRow({
         <ChevronDownIcon
           size={13}
           className={cn(
-            'mt-1.5 shrink-0 text-muted-soft opacity-0 transition-[opacity,transform] duration-(--duration-fast) group-hover:opacity-100',
+            'mt-1.5 shrink-0 text-muted-soft opacity-0 transition-[opacity,transform] duration-(--duration-fast) group-hover:opacity-100 [@media(hover:none)]:opacity-100',
             open && 'rotate-180 opacity-100',
           )}
         />

@@ -347,12 +347,18 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
       {catalog.entries.slice(0, SUGGESTED_LIMIT).map(e => (
         <ListRow key={e.id} onClick={onOpenMcpSettings}>
           {e.icon ? (
-            <img src={e.icon} alt="" width={16} height={16} />
+            <img
+              src={e.icon}
+              alt=""
+              width={16}
+              height={16}
+              className="shrink-0"
+            />
           ) : (
-            <PlugIcon size={16} className="text-muted-ink" />
+            <PlugIcon size={16} className="shrink-0 text-muted-ink" />
           )}
-          <span className="flex-1 truncate text-ink">Connect {e.name}</span>
-          <span className="shrink-0 truncate text-muted-ink">
+          <span className="shrink-0 text-ink">Connect {e.name}</span>
+          <span className="min-w-0 flex-1 truncate text-right text-muted-ink">
             {e.description}
           </span>
         </ListRow>

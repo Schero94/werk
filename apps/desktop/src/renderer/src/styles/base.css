@@ -11,6 +11,8 @@ body,
   height: 100%;
   height: 100dvh;
   margin: 0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -46,6 +48,12 @@ body[data-platform='darwin'] {
 :root[data-color-mode='dark'] body[data-platform='darwin'] {
   --color-floor: color-mix(in srgb, var(--floor-solid) 90%, transparent);
   --color-floor-hover: rgb(255 255 255 / 10%);
+}
+
+button,
+a,
+[role='button'] {
+  touch-action: manipulation;
 }
 
 button,
@@ -132,6 +140,12 @@ h3 {
 ::-webkit-scrollbar-thumb:hover,
 [data-scrolling]::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-hairline-strong);
+}
+
+@media (pointer: coarse) {
+  ::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Reduced motion has to beat every component's own animation and transition, hence !important. */

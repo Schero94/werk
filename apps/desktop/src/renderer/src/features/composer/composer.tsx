@@ -36,7 +36,7 @@ export function ComposerDock({
     <div className="@container/chat w-full shrink-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
-          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4 max-md:gap-1.5 max-md:pt-1.5 max-md:pb-2.5',
+          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4 max-md:gap-1.5 max-md:pt-1.5 max-md:pb-[max(0.625rem,env(safe-area-inset-bottom))]',
           COLUMN_GUTTER,
           bot && BOT_GUTTER,
           className,

@@ -15,6 +15,7 @@ import type {CSSProperties, ReactNode} from 'react';
 
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
 import {
   type ArtifactFix,
@@ -123,7 +124,6 @@ import {
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {type StripPage, TabPath, TabStrip} from '@/features/tabs';
-import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
 import {
   canExport,
   ExportDialog,
@@ -199,6 +199,7 @@ export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
   const isMobile = useIsMobile();
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
   // the settings tab, provider page and memory view below, which say where in those pages.
@@ -1267,11 +1268,13 @@ export function App() {
         : project && !botProjectIds.has(project.id)
           ? project
           : listedWorkspace.projects[0];
+
     if (!target) return;
     dispatch({type: 'to-thread'});
     const nextPlacement = workspace.local === false ? 'cloud' : placement;
     const nextWorktree =
       target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
+
     void host.newThread(target.id, nextWorktree, nextPlacement);
   };
 
@@ -1895,7 +1898,11 @@ export function App() {
       // Keyed by thread, so each thread's tree starts at its own project.
       <ProjectTree
         key={explorerKey}
-        active={isMobile || activePanelTab === 'files'}
+        active={
+          isMobile
+            ? mobileToolsOpen && activePanelTab === 'files'
+            : activePanelTab === 'files'
+        }
         reveal={tabs.reveal?.key === explorerKey ? tabs.reveal : null}
         // Re-read when the user made a file, or the agent may have.
         refresh={filesAdded + fileEdits}
@@ -1910,7 +1917,11 @@ export function App() {
     agents: (
       <AgentSessionsPanel
         place={place}
-        active={isMobile || activePanelTab === 'agents'}
+        active={
+          isMobile
+            ? mobileToolsOpen && activePanelTab === 'agents'
+            : activePanelTab === 'agents'
+        }
         hasGit={workspaceHasGit}
         onRun={
           local && !cloudHere
@@ -1942,7 +1953,11 @@ export function App() {
     ports: (
       <PortsPanel
         place={cloudHere ? null : place}
-        active={isMobile || activePanelTab === 'ports'}
+        active={
+          isMobile
+            ? mobileToolsOpen && activePanelTab === 'ports'
+            : activePanelTab === 'ports'
+        }
         onOpenUrl={url => void openInBrowserTab(url)}
       />
     ),
@@ -1950,7 +1965,7 @@ export function App() {
 
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {showingStrip && place && (
+      {showingStrip && place && (!isMobile || openItems.length > 0) && (
         <TabStrip
           items={openItems}
           activeId={showingTab ? activeTabId : null}
@@ -2181,7 +2196,7 @@ export function App() {
       <MentionDirectoryContext.Provider value={mentionDirectory}>
         {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
         <ThreadCommentsContext.Provider value={threadComments}>
-          <QuoteCapture />
+          {!isMobile && <QuoteCapture />}
         </ThreadCommentsContext.Provider>
         {isMobile ? (
           <MobileShell
@@ -2256,6 +2271,7 @@ export function App() {
             onPanelTab={setPanelTab}
             panels={panelContents}
             sourceControl={panelContents.changes}
+            onToolsSheetOpenChange={setMobileToolsOpen}
             botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
             botPanelHeader={
               <BotPanelTabs tab={botPanelTab} onTab={setBotPanelTab} />

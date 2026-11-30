@@ -184,7 +184,7 @@ function ThreadItem({
         )}
 
         <span className="grid w-20 shrink-0 *:col-start-1 *:row-start-1">
-          <span className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within:opacity-100 group-hover:opacity-100">
+          <span className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
             <Button
               type="button"
               variant="ghost"
