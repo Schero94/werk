@@ -123,24 +123,26 @@ export function CloudTab({
             hint="Used for new threads and projects unless a project sets its own override."
           >
             <SettingsCard>
-              <SettingsRow
-                title="New threads run in"
-                description="Where new threads start by default. Projects without a git remote always run locally."
-              >
-                <SettingsSelect
-                  aria-label="New threads run in"
-                  value={placement}
-                  label={
-                    PLACEMENT_OPTIONS.find(o => o.value === placement)?.label
-                  }
-                  options={PLACEMENT_OPTIONS}
-                  onValueChange={value => {
-                    if (value === 'local' || value === 'cloud') {
-                      void onSave({defaultPlacement: value});
+              {isDesktop && (
+                <SettingsRow
+                  title="New threads run in"
+                  description="Where new threads start by default. Projects without a git remote always run locally."
+                >
+                  <SettingsSelect
+                    aria-label="New threads run in"
+                    value={placement}
+                    label={
+                      PLACEMENT_OPTIONS.find(o => o.value === placement)?.label
                     }
-                  }}
-                />
-              </SettingsRow>
+                    options={PLACEMENT_OPTIONS}
+                    onValueChange={value => {
+                      if (value === 'local' || value === 'cloud') {
+                        void onSave({defaultPlacement: value});
+                      }
+                    }}
+                  />
+                </SettingsRow>
+              )}
               <SettingsRow
                 title="Machine size"
                 description={

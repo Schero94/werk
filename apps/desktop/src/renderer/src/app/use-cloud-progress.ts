@@ -25,40 +25,54 @@ export interface CloudProgressState {
  */
 export function useCloudProgress(
   threadId: string | null,
+  enabled = true,
 ): CloudProgressState | null {
-  const [progress, setProgress] = useState<CloudProgressState | null>(null);
+  const [byThread, setByThread] = useState<
+    Record<string, CloudProgressState>
+  >({});
 
   useEffect(() => {
     const offProgress = host.onCloudProgress((p: CloudProgressEvent) =>
-      setProgress(prev => {
+      setByThread(prev => {
         if (!p.message) {
-          return prev && prev.threadId === p.threadId ? null : prev;
+          if (!(p.threadId in prev)) return prev;
+          const next = {...prev};
+          delete next[p.threadId];
+
+          return next;
         }
 
-        const sameRun = prev && prev.threadId === p.threadId;
-        const prevStages = sameRun ? prev.seenStages : [];
+        const existing = prev[p.threadId];
+        const prevStages = existing ? existing.seenStages : [];
         const seenStages =
           p.stage && !prevStages.includes(p.stage)
             ? [...prevStages, p.stage]
             : prevStages;
 
         return {
-          threadId: p.threadId,
-          message: p.message,
-          stage: p.stage,
-          detail: p.detail,
-          step: p.step,
-          totalSteps: p.totalSteps,
-          seenStages,
-          startedAt: sameRun ? prev.startedAt : Date.now(),
+          ...prev,
+          [p.threadId]: {
+            threadId: p.threadId,
+            message: p.message,
+            stage: p.stage,
+            detail: p.detail,
+            step: p.step,
+            totalSteps: p.totalSteps,
+            seenStages,
+            startedAt: existing ? existing.startedAt : Date.now(),
+          },
         };
       }),
     );
 
     const offEvent = host.onEvent(e =>
-      setProgress(p =>
-        p && e.sessionId === p.threadId && e.type !== 'turn.started' ? null : p,
-      ),
+      setByThread(prev => {
+        if (e.type === 'turn.started' || !(e.sessionId in prev)) return prev;
+        const next = {...prev};
+        delete next[e.sessionId];
+
+        return next;
+      }),
     );
 
     return () => {
@@ -67,5 +81,7 @@ export function useCloudProgress(
     };
   }, []);
 
-  return progress && progress.threadId === threadId ? progress : null;
+  if (!enabled || !threadId) return null;
+
+  return byThread[threadId] ?? null;
 }

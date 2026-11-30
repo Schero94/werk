@@ -19,17 +19,34 @@ export function usePlace(
     ? workspace?.threads.find(t => t.id === threadId)
     : undefined;
 
+  const cloudOnly = workspace?.local === false;
+
   // Tool tabs belong to the place the thread works in: its worktree, or Local.
-  const worktreeId = threadId
+  // On a cloud-only host, a synced thread whose worktree only exists on desktop runs in Cloud's main checkout.
+  const rawWorktreeId = threadId
     ? (thread?.worktreeId ?? null)
     : (workspace?.activeWorktreeId ?? null);
 
-  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
-  const placement = threadId
-    ? (thread?.placement ?? 'local')
-    : (workspace?.activePlacement ?? 'local');
+  const project = projectId
+    ? workspace?.projects.find(p => p.id === projectId)
+    : undefined;
+  const rawWorktree = rawWorktreeId
+    ? project?.worktrees.find(w => w.id === rawWorktreeId)
+    : undefined;
+  const worktreeId =
+    cloudOnly && rawWorktreeId && rawWorktree?.placement !== 'cloud'
+      ? null
+      : rawWorktreeId;
 
-  const cloudThread = thread?.placement === 'cloud';
+  // Cloud threads keep their files in a sandbox, so nothing on this computer (terminals, worktrees) applies to them.
+  // On a cloud-only host, every thread runs in the cloud (even synced local threads).
+  const placement = cloudOnly
+    ? 'cloud'
+    : threadId
+      ? (thread?.placement ?? 'local')
+      : (workspace?.activePlacement ?? 'local');
+
+  const cloudThread = cloudOnly ? Boolean(thread) : thread?.placement === 'cloud';
 
   // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
   // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.

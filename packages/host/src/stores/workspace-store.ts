@@ -506,9 +506,14 @@ export class WorkspaceStore {
     await this.files.appendJournal(id, entry);
   }
 
+  /** This host's unique identifier, used for thread ownership and write leases. */
+  get hostId(): string {
+    return this.file.hostId;
+  }
+
   /**
    * Claims ownership of a thread for this host (for example when a cloud host takes over a thread uploaded from a
-   * desktop computer). Returns true when ownership changed.
+   * desktop computer, or when desktop resumes a thread after web/mobile messaged it). Returns true when ownership changed.
    */
   claimThreadOwnership(id: string): boolean {
     const thread = this.thread(id);

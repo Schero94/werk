@@ -157,11 +157,11 @@ export function createHttpServer({
 
     const beat = setInterval(() => {
       if (res.writableEnded || res.destroyed) return;
-      // A revoked device loses its stream at the next beat, not just its next call.
+      // A revoked device or a replaced account host closes the stream so the client reconnects to the live events bus.
       void Promise.resolve(gate.reach(token))
         .then(still => {
           if (res.writableEnded || res.destroyed) return;
-          if (!still) return res.end();
+          if (!still || still.events !== events) return res.end();
           res.write(': beat\n\n');
         })
         .catch(() => {

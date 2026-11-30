@@ -388,6 +388,13 @@ export class AppContext {
           const wasActive = store.activeThreadId === threadId;
           this.threads.discard(threadId);
           this.queue.clear(threadId);
+          // If the withdrawn thread was this project's cloud setup thread, don't leave cloud stuck in 'setting-up'.
+          const cloud = store.project(meta.projectId)?.cloud;
+          if (cloud?.state === 'setting-up' && cloud.setupThreadId === threadId)
+            store.updateCloud(
+              meta.projectId,
+              cloud.boxId ? {state: 'ready', setupThreadId: undefined} : null,
+            );
           void store.deleteThread(threadId);
           // Back to a blank thread in the same place, cloud included.
           if (wasActive)

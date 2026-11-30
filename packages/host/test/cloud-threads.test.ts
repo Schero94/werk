@@ -7,6 +7,7 @@ import {test} from 'node:test';
 
 import {CloudSandbox, localBoxes} from '@n8n-loop/sandbox';
 
+import {memoryStorage} from '../src/data/memory-storage.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
@@ -376,5 +377,177 @@ test('a repository known only by URL is a project for cloud threads', async () =
   const box = ctx.cloud.sandbox(project.id, 't-1');
   const res = await box.exec('git rev-parse --abbrev-ref HEAD');
   assert.match(res.output, /main/);
+  // Direct box creation outside setupCloud must mark project.cloud.state as 'ready', not stuck in 'setting-up'.
+  assert.equal(ctx.store.project(project.id)?.cloud?.state, 'ready');
   host.dispose();
+});
+
+test('project with legacy stuck setting-up box (no setupThreadId) self-heals to ready in public workspace', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-heal-'));
+  const {origin} = checkout(dir);
+  const host = await createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+      cloudOnly: true,
+    },
+    loadCatalog: false,
+  });
+
+  host.context.settings.update({gitToken: 'ghp_test'});
+  await host.handlers.createProject({
+    name: 'Legacy',
+    sources: [{kind: 'repo', url: origin}],
+  });
+
+  const ctx = host.context;
+  const projectId = ctx.store.activeProjectId!;
+  // Simulate a previously persisted broken record: boxId set, state 'setting-up', no setupThreadId.
+  ctx.store.updateCloud(projectId, {
+    state: 'setting-up',
+    boxId: 'box-legacy-1',
+    setupThreadId: undefined,
+  });
+
+  const pub = ctx.workspace().projects.find(p => p.id === projectId);
+  assert.equal(pub?.cloud?.state, 'ready');
+  host.dispose();
+});
+
+test('cloud sandbox progress does not leak to an active local thread on the same project', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-progress-'));
+  const {work} = checkout(dir);
+  const host = await createHost({
+    env: {
+      ...testEnv(join(dir, 'data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+    },
+    loadCatalog: false,
+  });
+
+  host.context.settings.update({
+    gitToken: 'ghp_test',
+    featureFlags: {cloud: true},
+  });
+  const ctx = host.context;
+  const project = ctx.store.createProject({
+    name: 'LocalAndCloud',
+    sources: [{kind: 'folder', path: work}],
+  });
+  const localThread = ctx.store.createThread(
+    project.id,
+    'local work',
+    undefined,
+    undefined,
+    'local',
+  );
+  ctx.activate(project.id, localThread.id);
+
+  const seen: {threadId: string; message: string | null}[] = [];
+  ctx.events.subscribe((name, payload) => {
+    if (name === 'cloudProgress') {
+      seen.push(payload as {threadId: string; message: string | null});
+    }
+  });
+
+  // Trigger cloud sandbox preparation for a background cloud call (e.g. git status) while localThread is active.
+  await ctx.cloud
+    .sandbox(project.id, 'bg-thread')
+    .exec('git rev-parse --abbrev-ref HEAD');
+
+  assert.equal(
+    seen.some(e => e.threadId === localThread.id),
+    false,
+    'active local thread must not receive cloudProgress events',
+  );
+  host.dispose();
+});
+
+test('cloud-only claim clears local-only worktreeId, blocks active remote lease, and desktop can reclaim ownership', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-claim-'));
+  const {work} = checkout(dir);
+  const sharedStorage = memoryStorage();
+
+  // 1. Desktop creates a project with a local worktree and a local thread in it.
+  const desktop = await createHost({
+    env: {
+      ...testEnv(join(dir, 'desktop-data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+    },
+    storage: sharedStorage,
+    loadCatalog: false,
+  });
+  const project = desktop.context.store.createProject({
+    name: 'Shared',
+    sources: [{kind: 'folder', path: work}],
+  });
+  const wtId = 'wt-local-1';
+  desktop.context.store.projectRepo.addWorktree(project.id, {
+    id: wtId,
+    name: 'feat-local',
+    repos: [{repoRoot: work, path: work, branch: 'main', baseBranch: 'main'}],
+    createdAt: Date.now(),
+  });
+  const thread = desktop.context.store.createThread(
+    project.id,
+    'started locally',
+    undefined,
+    wtId,
+    'local',
+  );
+  assert.equal(desktop.context.store.thread(thread.id)?.worktreeId, wtId);
+  await desktop.context.store.flush();
+
+  // 2. Cloud-only host shares the same storage (different hostId). If desktop holds an active turn lease, cloud refuses.
+  const cloud = await createHost({
+    env: {
+      ...testEnv(join(dir, 'cloud-data')),
+      cloudProvider: localBoxes(join(dir, 'boxes')),
+      cloudOnly: true,
+    },
+    storage: sharedStorage,
+    loadCatalog: false,
+  });
+  assert.notEqual(cloud.context.store.hostId, desktop.context.store.hostId);
+  cloud.context.activate(project.id, thread.id);
+
+  await desktop.context.store.acquireThreadLease(thread.id, 30_000);
+  await assert.rejects(
+    async () => {
+      await cloud.handlers.queueMessage({
+        text: 'hello from web',
+        attachments: [],
+      });
+    },
+    /currently running on another device/,
+  );
+  // Thread metadata must be untouched when refused.
+  assert.equal(cloud.context.store.thread(thread.id)?.placement, 'local');
+  assert.equal(cloud.context.store.thread(thread.id)?.worktreeId, wtId);
+
+  // 3. Once desktop releases its lease, cloud-only host claims it: placement -> cloud, local worktreeId -> null.
+  await desktop.context.store.releaseThreadLease(thread.id);
+  await cloud.handlers.queueMessage({text: 'hello from web', attachments: []});
+  await cloud.context.store.flush();
+  const promoted = cloud.context.store.thread(thread.id)!;
+  assert.equal(promoted.placement, 'cloud');
+  assert.equal(promoted.worktreeId, null);
+  await cloud.context.store.saveThread(thread.id, {history: [], events: []});
+
+  // 4. Desktop reloads from storage: without reclaiming, desktop cannot write; messaging reclaims ownership cleanly.
+  await desktop.context.syncFromDisk();
+  await assert.rejects(
+    () =>
+      desktop.context.store.saveThread(thread.id, {history: [], events: []}),
+    /owned by another host|NotThreadOwner/i,
+  );
+  desktop.context.activate(project.id, thread.id);
+  await desktop.handlers.queueMessage({
+    text: 'hello back from desktop',
+    attachments: [],
+  });
+  await desktop.context.store.saveThread(thread.id, {history: [], events: []});
+
+  cloud.dispose();
+  desktop.dispose();
 });

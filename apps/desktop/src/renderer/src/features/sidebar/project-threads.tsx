@@ -123,10 +123,18 @@ export function ProjectThreads({
     w => w.placement === 'cloud',
   );
 
-  // Cloud's state is read from the project's machine, so only once Cloud is set up; read by the row when it's home.
+  /** The machine whose places show: this computer's or Cloud's. */
+  const [side, setSide] = useMachineSide(project.id);
+  const [fallbackLimit, setFallbackLimit] = useState(12);
+  // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
+  const cloudOn = useFeatureFlag('cloud');
+  const viewingCloud = cloudHome || (cloudOn && side === 'cloud');
+
+  // Cloud's state is read from the project's machine, so only when the user is actually viewing Cloud (never wake
+  // the cloud sandbox in the background while working on Local).
   const cloudRead = useWorktreeStatus(
     project.id,
-    open && !cloudHome && project.cloud?.state === 'ready',
+    open && !cloudHome && viewingCloud && project.cloud?.state === 'ready',
     signature,
     'cloud',
   );
@@ -135,7 +143,7 @@ export function ProjectThreads({
 
   const cloudPrs = useWorktreePrs(
     project.id,
-    open && project.cloud?.state === 'ready' && hasCloudWorktrees,
+    open && viewingCloud && project.cloud?.state === 'ready' && hasCloudWorktrees,
     signature,
     'cloud',
   );
@@ -154,11 +162,6 @@ export function ProjectThreads({
   const [removing, setRemoving] = useState<Removing[]>([]);
   /** The worktrees being made: a row each says so where it will appear, until it does (or making it failed). */
   const [creating, setCreating] = useState<Creating[]>([]);
-  /** The machine whose places show: this computer's or Cloud's. */
-  const [side, setSide] = useMachineSide(project.id);
-  const [fallbackLimit, setFallbackLimit] = useState(12);
-  // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
-  const cloudOn = useFeatureFlag('cloud');
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
   const activeSide: Placement | null = active
@@ -250,7 +253,7 @@ export function ProjectThreads({
       .finally(() => {
         dismissNotice(progress);
         setCreating(all => all.filter(c => c !== entry));
-        void reload();
+        void reload(placement);
       });
   };
 
@@ -280,7 +283,7 @@ export function ProjectThreads({
       .catch(err => setNotice({error: ipcErrorMessage(err)}))
       .finally(() => {
         dismissNotice(progress);
-        void reload().finally(() =>
+        void reload(placement).finally(() =>
           setRemoving(all => all.filter(r => r !== entry)),
         );
       });

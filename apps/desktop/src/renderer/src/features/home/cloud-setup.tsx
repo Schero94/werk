@@ -154,7 +154,7 @@ export function CloudSetup({
           ) : (
             <Button onClick={onOpenSettings}>
               <SettingsIcon size={13} />
-              Connect a cloud provider
+              Open Cloud settings
             </Button>
           )}
         </PageActions>

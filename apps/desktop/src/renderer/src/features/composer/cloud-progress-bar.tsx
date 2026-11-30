@@ -54,19 +54,21 @@ export function CloudProgressBar({
 }) {
   const [elapsedMs, setElapsedMs] = useState(0);
 
+  const startedAt = progress?.startedAt ?? null;
+
   useEffect(() => {
-    if (!progress) {
+    if (startedAt === null) {
       setElapsedMs(0);
 
       return;
     }
 
-    const update = () => setElapsedMs(Date.now() - progress.startedAt);
+    const update = () => setElapsedMs(Date.now() - startedAt);
     update();
     const timer = window.setInterval(update, 1000);
 
     return () => window.clearInterval(timer);
-  }, [progress]);
+  }, [startedAt]);
 
   if (!progress) return null;
 

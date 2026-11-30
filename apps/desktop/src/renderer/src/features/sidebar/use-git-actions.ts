@@ -41,8 +41,8 @@ export interface GitActions {
   notice: Notice | null;
   setNotice: Dispatch<SetStateAction<Notice | null>>;
   run: Run;
-  /** Reads every place's git state again. */
-  reload: () => Promise<unknown>;
+  /** Reads a place's git state again (only that placement when given, so local git actions never wake cloud). */
+  reload: (placement?: Placement) => Promise<unknown>;
   /** Goes to a worktree: its latest thread, or a new one there when it has none. */
   goTo: (worktreeId: string) => Promise<void>;
   /** Opens a thread where the conflicts are (a worktree, or a main checkout with null) and asks the agent to fix them. */
@@ -71,7 +71,12 @@ export function useGitActions(
   const [activity, setActivity] = useState<Activity | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
 
-  const reload = () => Promise.all([reloadLocal(), reloadCloud()]);
+  const reload = (target?: Placement) =>
+    target === 'local'
+      ? reloadLocal()
+      : target === 'cloud'
+        ? reloadCloud()
+        : Promise.all([reloadLocal(), reloadCloud()]);
 
   const run: Run = async (
     fn,
@@ -90,7 +95,7 @@ export function useGitActions(
     } catch (err) {
       setNotice({error: ipcErrorMessage(err)});
     } finally {
-      await reload();
+      await reload(placement);
       setActivity(null);
     }
   };

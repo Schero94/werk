@@ -164,7 +164,13 @@ export class CloudThreads {
       worktrees: () => this.cloudWorktrees(projectId, machine),
       files: (): Promise<MachineFile[]> => this.secretFiles(projectId, machine),
       onBox: id => {
-        this.store.updateCloud(projectId, {boxId: id});
+        const existing = this.store.project(projectId)?.cloud;
+        const isRunningSetup =
+          existing?.state === 'setting-up' && Boolean(existing.setupThreadId);
+        this.store.updateCloud(projectId, {
+          boxId: id,
+          ...(isRunningSetup ? {} : {state: 'ready'}),
+        });
         this.syncCloudWorktreePaths(projectId, machine);
       },
       onProgress: progress => {
@@ -174,7 +180,11 @@ export class CloudThreads {
         const targets = new Set(this.listeners.get(projectId) ?? []);
         const activeThread = this.store.activeThreadId;
 
-        if (activeThread && this.store.activeProjectId === projectId) {
+        if (
+          activeThread &&
+          this.store.activeProjectId === projectId &&
+          (this.env.cloudOnly || this.store.placement(activeThread) === 'cloud')
+        ) {
           targets.add(activeThread);
         }
 

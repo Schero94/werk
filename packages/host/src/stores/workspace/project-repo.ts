@@ -68,7 +68,13 @@ export class ProjectRepo {
       })),
       cloud: cloud
         ? {
-            state: cloud.state,
+            // Self-heal records where a box was created outside `setupCloud` (no setup thread): a live box is ready.
+            state:
+              cloud.state === 'setting-up' &&
+              !cloud.setupThreadId &&
+              cloud.boxId
+                ? 'ready'
+                : cloud.state,
             setupThreadId: cloud.setupThreadId ?? null,
             secretFiles: cloud.secretFiles,
           }

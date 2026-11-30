@@ -598,7 +598,8 @@ export class AccountHosts {
 
     const result = await dispatchStorageRpc(target, op, args);
 
-    // Evict any warm web/mobile host on mutating writes so its next call reloads fresh state from Postgres.
+    // Refresh any warm web/mobile host in place on mutating writes instead of evicting it:
+    // evicting kills active cloud turns, stops Daytona sandboxes, and strands open SSE streams.
     if (
       op === 'workspace.write' ||
       op === 'documents.write' ||
@@ -615,8 +616,29 @@ export class AccountHosts {
       const warm = this.hosts.get(accountId);
 
       if (warm) {
-        this.hosts.delete(accountId);
-        void this.disposeEntry(warm.account).catch(() => {});
+        const ctx = warm.account.host.context;
+
+        if (
+          op === 'workspace.write' ||
+          op === 'documents.write' ||
+          op === 'documents.setAside'
+        ) {
+          await ctx.syncFromDisk().catch(() => {});
+          ctx.broadcastWorkspace();
+        } else if (
+          op === 'threadLog.write' ||
+          op === 'threadLog.remove'
+        ) {
+          const threadId = typeof args[0] === 'string' ? args[0] : undefined;
+          if (threadId && !ctx.threads.running(threadId)) {
+            ctx.threads.discard(threadId);
+            if (ctx.store.activeThreadId === threadId) ctx.broadcastSession();
+          }
+
+          ctx.broadcastWorkspace();
+        } else if (op === 'threadLog.writeBatch') {
+          ctx.broadcastWorkspace();
+        }
       }
     }
 

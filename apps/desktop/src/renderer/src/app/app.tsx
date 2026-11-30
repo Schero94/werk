@@ -7,6 +7,7 @@ import {
   FileDiffIcon,
   GaugeIcon,
   GitMergeIcon,
+  LaptopIcon,
   LayersIcon,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -122,6 +123,7 @@ import {
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
 import {type StripPage, TabPath, TabStrip} from '@/features/tabs';
+import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
 import {
   canExport,
   ExportDialog,
@@ -524,9 +526,12 @@ export function App() {
 
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
   const cloudHere = cloudThread || placement === 'cloud';
+  // A synced desktop thread viewed on a cloud-only host is read-only (no sandbox, no edits, no sends).
+  const readOnlyLocal =
+    where.localOnCloud && !(projectId && botProjectIds.has(projectId));
 
   // Terminals for this checkout: on the cloud machine from any app, on this computer only in the desktop app.
-  const shells = terminals(placement);
+  const shells = readOnlyLocal ? null : terminals(placement);
 
   // The path and quick-open switcher name the main checkout's branch, on this computer or the cloud machine;
   // also read when a worktree is open (when the project has local worktrees) so ⌘P knows the main checkout's branch name.
@@ -538,7 +543,8 @@ export function App() {
   const checkoutGit = useCheckoutGit(
     currentProject?.id ?? null,
     placement,
-    !!currentProject &&
+    !readOnlyLocal &&
+      !!currentProject &&
       (placeWorktreeId === null ||
         (placement === 'local' && hasLocalWorktrees)),
     `${currentProject?.worktrees.map(w => w.id).join()}|${transcript.running}`,
@@ -756,11 +762,13 @@ export function App() {
   const draftProjectId = threadId ? null : session?.projectId;
   const gitAt = useMemo<Checkout | null>(
     () =>
-      threadId ??
-      (draftProjectId && !cloudHere
-        ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
-        : null),
-    [threadId, draftProjectId, cloudHere, placeWorktreeId],
+      readOnlyLocal
+        ? null
+        : (threadId ??
+          (draftProjectId && !cloudHere
+            ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
+            : null)),
+    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -785,7 +793,7 @@ export function App() {
   );
 
   const diffs = useFileDiffs(
-    session?.threadId ?? null,
+    readOnlyLocal ? null : (session?.threadId ?? null),
     pageChanges,
     git.version,
   );
@@ -905,7 +913,10 @@ export function App() {
 
   useFindShortcut(findView);
 
-  const cloudProgress = useCloudProgress(session?.threadId ?? null);
+  const cloudProgress = useCloudProgress(
+    session?.threadId ?? null,
+    where.placement === 'cloud',
+  );
 
   // Settings overlays the current view, so closing it returns to where the user was.
   const openSettings = (tab?: SettingsTabId) => {
@@ -1249,13 +1260,19 @@ export function App() {
     />
   );
 
-  const newThread = () => {
-    // A bot's place keeps its one conversation: there's no second thread to start there.
-    if (project && botProjectIds.has(project.id)) return;
-    dispatch({type: 'uncover', kind: 'usage'});
-    // On the branch or worktree the user is on now: the open thread's checkout, or the draft's.
-    if (project)
-      void host.newThread(project.id, placeWorktreeId ?? undefined, placement);
+  const newThread = (targetProjectId?: string) => {
+    const target =
+      typeof targetProjectId === 'string'
+        ? listedWorkspace.projects.find(p => p.id === targetProjectId)
+        : project && !botProjectIds.has(project.id)
+          ? project
+          : listedWorkspace.projects[0];
+    if (!target) return;
+    dispatch({type: 'to-thread'});
+    const nextPlacement = workspace.local === false ? 'cloud' : placement;
+    const nextWorktree =
+      target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
+    void host.newThread(target.id, nextWorktree, nextPlacement);
   };
 
   // The path's place step, for a git checkout only: a project without git never reads of branches.
@@ -2005,6 +2022,8 @@ export function App() {
                   }}
                   threadContext={threadContext}
                   running={transcript.running}
+                  opening={opening}
+                  readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}
                   keyFix={keyFix}
@@ -2078,7 +2097,23 @@ export function App() {
             project &&
             !session.error &&
             (hasItems || opening) &&
-            composer(true)}
+            (readOnlyLocal ? (
+              <ComposerDock bot={false} className="pb-4 max-md:pb-3">
+                <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted">
+                  <LaptopIcon className="size-4 shrink-0 text-muted-soft" />
+                  <div className="min-w-0 flex-1">
+                    <p className="type-caption font-medium text-ink">
+                      Local thread · Read-only on web
+                    </p>
+                    <p className="type-micro text-muted-soft">
+                      Open n8n Loop on your Mac to continue this conversation.
+                    </p>
+                  </div>
+                </div>
+              </ComposerDock>
+            ) : (
+              composer(true)
+            ))}
         </div>
 
         <ThreadTabDeck
@@ -2187,10 +2222,9 @@ export function App() {
             showingContext={showingContextPage}
             onNewThread={newThread}
             onOpenThread={() => {
-              dispatch({type: 'uncover', kind: 'usage'});
-              dispatch({type: 'uncover', kind: 'project'});
-              dispatch({type: 'uncover', kind: 'hub'});
+              dispatch({type: 'to-thread'});
             }}
+            readOnly={readOnlyLocal}
             onNewProject={() => openProject(null)}
             onEditProject={openProject}
             onOpenBot={openBot}
@@ -2212,9 +2246,11 @@ export function App() {
             onOpenTerminal={target => void openArtifactsAt(target)}
             onReviewAll={() => openPage({kind: 'changes', all: true})}
             onOpenContext={() => openPage({kind: 'context'})}
-            changesCount={changes.length}
-            conflictsCount={conflicts.active ? conflicts.count : 0}
-            panelAllowed={panelAllowed}
+            changesCount={readOnlyLocal ? 0 : changes.length}
+            conflictsCount={
+              readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
+            }
+            panelAllowed={panelAllowed && !readOnlyLocal}
             shownPanelTabs={shownPanelTabs}
             activePanelTab={activePanelTab}
             onPanelTab={setPanelTab}
@@ -2698,6 +2734,7 @@ export function App() {
           activeProjectId={workspace.activeProjectId}
           settings={settings}
         />
+        <UnexpectedSignOutDialog />
       </MentionDirectoryContext.Provider>
     </ArtifactsContext.Provider>
   );

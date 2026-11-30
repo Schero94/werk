@@ -97,22 +97,45 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
 
-  /** The user took part in a bot's own thread: it's theirs now, and shows in their lists. */
-  const claim = (threadId: string) => {
-    let changed = false;
+  /**
+   * Takes ownership of a thread before starting or queueing a turn:
+   * - Refuses if another host currently holds an active turn lease (prevents split-brain writes).
+   * - Reclaims ownership for this host (both cloud and desktop), so desktop isn't locked out by NotThreadOwner
+   *   after web/mobile messaged a thread.
+   * - On a cloud-only host, promotes placement to 'cloud' and clears any local-only worktreeId so the turn runs
+   *   cleanly on the project's cloud checkout instead of crashing after mutating metadata.
+   */
+  const claim = async (threadId: string) => {
     const thread = store.thread(threadId);
+    if (!thread) return;
 
-    if (thread?.privateTo) {
+    const leaseOwner = await store.threadLeaseOwner(threadId).catch(() => null);
+    if (leaseOwner && leaseOwner !== store.hostId) {
+      throw new Error('This thread is currently running on another device.');
+    }
+
+    let changed = false;
+
+    if (thread.privateTo) {
       store.updateThread(threadId, {privateTo: undefined});
       changed = true;
     }
 
-    // On a cloud-only host, continuing an uploaded desktop thread hands ownership and placement over to the cloud host.
-    if (ctx.env.cloudOnly && thread) {
-      if (store.claimThreadOwnership(threadId)) changed = true;
+    if (store.claimThreadOwnership(threadId)) changed = true;
 
-      if (thread.placement !== 'cloud') {
-        store.updateThread(threadId, {placement: 'cloud'});
+    if (ctx.env.cloudOnly) {
+      const worktree = thread.worktreeId
+        ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
+        : undefined;
+      const dropLocalWorktree =
+        Boolean(thread.worktreeId) &&
+        (!worktree || worktree.placement !== 'cloud');
+
+      if (thread.placement !== 'cloud' || dropLocalWorktree) {
+        store.updateThread(threadId, {
+          placement: 'cloud',
+          ...(dropLocalWorktree ? {worktreeId: null} : {}),
+        });
         changed = true;
       }
     }
@@ -127,11 +150,18 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       // A bot's place keeps its one conversation.
       if (ctx.bots.ofProject(projectId))
         throw new Error('A bot has just the one conversation.');
-      const worktree = worktreeId
+      const rawWorktree = worktreeId
         ? project.worktrees?.find(w => w.id === worktreeId)
         : undefined;
 
-      if (worktreeId && !worktree) throw new Error('Worktree not found.');
+      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      // On a cloud-only host, drop a local-only worktreeId so starting a new cloud thread from a synced
+      // local-worktree thread opens in the cloud checkout rather than failing on the local worktree.
+      const worktree =
+        ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
+          ? undefined
+          : rawWorktree;
+      const effectiveWorktreeId = worktree ? (worktreeId ?? null) : null;
       // A worktree is on one machine, so its threads run there: the place decides, not the switch.
       const where = worktree
         ? (worktree.placement ?? 'local')
@@ -145,7 +175,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
                 'Cloud threads need a cloud sandbox. Set one up in Settings.')
             : 'Threads on this host run in the cloud.',
         );
-      ctx.activate(projectId, null, worktreeId ?? null, where);
+      ctx.activate(projectId, null, effectiveWorktreeId, where);
     },
 
     openThread(id) {
@@ -308,7 +338,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       }
 
       if (created) ctx.activate(projectId, threadId);
-      else claim(threadId);
+      else await claim(threadId);
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
@@ -329,13 +359,13 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         await prepareAttachments(attachments),
       );
 
+      await claim(threadId);
+
       const id = ctx.queue.add(threadId, {
         text,
         attachments: saved,
         ...(intent ? {intent} : {}),
       });
-
-      claim(threadId);
 
       // What a message sent mid-turn does is the user's choice; plain queueing is the add above. A bot's conversation is
       // a chat: what's sent goes to the bot at once, which answers it while it works. Callers can pass `mode` to force
@@ -447,7 +477,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ...(intent ? {intent} : {}),
       };
 
-      claim(threadId);
+      await claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
