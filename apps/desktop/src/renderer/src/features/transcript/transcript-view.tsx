@@ -284,67 +284,7 @@ export function TranscriptView({
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
-  const [shown, setShown] = useState(FIRST_TURNS);
-  const [shownFor, setShownFor] = useState(threadId);
   const top = useRef<HTMLDivElement>(null);
-
-  // Another thread starts from its latest few turns, set before rendering so the old count is never drawn for it.
-  if (shownFor !== threadId) {
-    setShownFor(threadId);
-    setShown(FIRST_TURNS);
-  }
-
-  // Once those are on screen and the switch has settled, the rest of the first page renders in one go when the main
-  // thread is idle (or sooner, from scrolling up). In one go, not a few turns a frame: each step was its own commit
-  // and scroll fix-up while the user watched, which read as the page jerking into place. The transition yields to
-  // input while it renders.
-  useEffect(() => {
-    if (shown >= TURNS_SHOWN) return;
-    let live = true;
-
-    const fill = () => {
-      if (live) startTransition(() => setShown(n => Math.max(n, TURNS_SHOWN)));
-    };
-
-    if (typeof requestIdleCallback === 'function') {
-      const idle = requestIdleCallback(fill, {timeout: FILL_WAIT_MS});
-
-      return () => {
-        live = false;
-        cancelIdleCallback(idle);
-      };
-    }
-
-    const timer = setTimeout(fill, FILL_WAIT_MS);
-
-    return () => {
-      live = false;
-      clearTimeout(timer);
-    };
-  }, [threadId, shown]);
-
-  // Sending a message or opening another thread jumps to the end, even from up the transcript.
-  const lastUser = items.findLast(item => item.kind === 'user')?.id;
-  const awaiting = awaitingUser(items);
-  // Back at the end, earlier turns brought in by scrolling up are let go again, so a long read doesn't stay mounted.
-  const atEnd = useCallback(
-    () => setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n)),
-    [],
-  );
-
-  const {follow, away} = useFollowEnd(
-    end,
-    items,
-    `${threadId}:${lastUser}`,
-    atEnd,
-  );
-
-  // Earlier turns rendering in above the latest keep the reader at the end, where they were.
-  useLayoutEffect(() => {
-    const scroller = follow.scroller();
-    if (follow.following() && scroller)
-      scroller.scrollTop = scroller.scrollHeight;
-  }, [follow, shown]);
 
   // What the user opened, kept per thread so it survives the fold and coming back to the thread.
   const expanded = useMemo(
@@ -367,20 +307,55 @@ export function TranscriptView({
   );
 
   const lastWorked = grouped.findLast(g => g.kind === 'worked')?.id;
-  // A bot's work is never in view while it runs, so there's no place to keep when it folds.
-  useKeepReading(
-    end,
-    follow,
-    expanded,
-    threadId,
-    isBot ? undefined : lastWorked,
-  );
-
   const lastItem = items.at(-1);
   const streamingId =
     running && lastItem?.kind === 'assistant' ? lastItem.id : undefined;
 
   const segments = useMemo(() => segmentsOf(grouped), [grouped]);
+
+  // Initial turn count for a thread: latest few turns, or enough to include a saved scroll place plus buffer.
+  const initialShownFor = (id: string | null, total: number) => {
+    const saved = id ? places.get(id) : undefined;
+
+    if (saved && total > 0 && saved.turn < total) {
+      return Math.max(FIRST_TURNS, total - saved.turn + KEEP_PLACE_BUFFER);
+    }
+
+    return FIRST_TURNS;
+  };
+
+  const [shown, setShown] = useState(() =>
+    initialShownFor(threadId, segments.length),
+  );
+
+  const [shownFor, setShownFor] = useState(threadId);
+
+  // Another thread starts from its latest few turns (or its saved place), set before rendering so the old count is never drawn for it.
+  if (shownFor !== threadId) {
+    setShownFor(threadId);
+    setShown(initialShownFor(threadId, segments.length));
+  }
+
+  // Sending a message or opening another thread jumps to the end, even from up the transcript.
+  const lastUser = items.findLast(item => item.kind === 'user')?.id;
+  const awaiting = awaitingUser(items);
+  // Back at the end, earlier turns brought in by scrolling up are let go again, so a long read doesn't stay mounted.
+  const atEnd = useCallback(
+    () => setShown(n => (n > TURNS_SHOWN ? TURNS_SHOWN : n)),
+    [],
+  );
+
+  const onJumpToEnd = useCallback(() => {
+    if (threadId) places.delete(threadId);
+  }, [threadId]);
+
+  const {follow, away} = useFollowEnd(
+    end,
+    `${threadId}:${lastUser}`,
+    atEnd,
+    onJumpToEnd,
+  );
+
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
   const askedOpen = useMemo(
     () =>
@@ -433,19 +408,110 @@ export function TranscriptView({
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
-  useKeepPlace(end, follow, threadId, segments.length, setShown);
+  const pendingAnchor = useRef<Place | null>(null);
+  const prevHidden = useRef({threadId, hidden});
+
+  const captureAnchor = useCallback(() => {
+    if (follow.following()) {
+      pendingAnchor.current = null;
+
+      return;
+    }
+
+    const scroller = follow.scroller();
+    if (!scroller) return;
+    pendingAnchor.current = firstVisibleTurn(end.current, scroller);
+  }, [follow]);
+
+  // Runs before the follow/anchor layout effect below so a saved place holds following before paint.
+  useKeepPlace(end, follow, threadId, segments.length, setShown, pendingAnchor);
+
+  // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend above.
+  useLayoutEffect(() => {
+    const prev = prevHidden.current;
+    prevHidden.current = {threadId, hidden};
+
+    const scroller = follow.scroller();
+    if (!scroller) return;
+
+    if (follow.following()) {
+      pendingAnchor.current = null;
+
+      if (!follow.jumping()) {
+        scroller.scrollTop = scroller.scrollHeight;
+        follow.sync();
+      }
+
+      return;
+    }
+
+    if (prev.threadId === threadId && hidden < prev.hidden) {
+      const anchor = pendingAnchor.current;
+      pendingAnchor.current = null;
+      const targetTurn = anchor ? anchor.turn : prev.hidden;
+      const targetOffset = anchor ? anchor.offset : 0;
+      const el = turnEl(end.current, targetTurn);
+
+      if (el) {
+        scroller.scrollTop +=
+          el.getBoundingClientRect().top - viewTop(scroller) - targetOffset;
+
+        follow.sync();
+      }
+    }
+  }, [follow, threadId, hidden, items]);
+
+  // A bot's work is never in view while it runs, so there's no place to keep when it folds.
+  useKeepReading(
+    end,
+    follow,
+    expanded,
+    threadId,
+    isBot ? undefined : lastWorked,
+  );
+
+  // Once the first few turns are on screen and the switch has settled, the rest of the first page renders in one go
+  // when the main thread is idle (or sooner, from scrolling up). Skipped while an uncached thread has no turns yet.
+  useEffect(() => {
+    if (segments.length === 0 || shown >= TURNS_SHOWN) return;
+    let live = true;
+
+    const fill = () => {
+      if (!live) return;
+      captureAnchor();
+      startTransition(() => setShown(n => Math.max(n, TURNS_SHOWN)));
+    };
+
+    if (typeof requestIdleCallback === 'function') {
+      const idle = requestIdleCallback(fill, {timeout: FILL_WAIT_MS});
+
+      return () => {
+        live = false;
+        cancelIdleCallback(idle);
+      };
+    }
+
+    const timer = setTimeout(fill, FILL_WAIT_MS);
+
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [threadId, shown, segments.length, captureAnchor]);
+
   useEffect(() => {
     const el = top.current;
     if (!el || hidden === 0) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry?.isIntersecting)
-        startTransition(() => setShown(n => n + TURNS_SHOWN));
+      if (!entry?.isIntersecting) return;
+      captureAnchor();
+      startTransition(() => setShown(n => n + TURNS_SHOWN));
     });
 
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [hidden]);
+  }, [hidden, captureAnchor]);
 
   return (
     <InBotContext.Provider value={isBot}>
@@ -772,24 +838,34 @@ export function TranscriptView({
                                           )}
                                         </div>
                                       )}
-                                      {away && (
-                                        <div className="pointer-events-none sticky bottom-3 z-20 flex justify-center">
-                                          <button
-                                            type="button"
-                                            onClick={follow.jumpToEnd}
-                                            aria-label="Jump to latest"
-                                            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-colors hover:bg-floor-hover active:scale-95"
-                                          >
-                                            <ArrowDownIcon size={13} />
-                                            <span>
-                                              {running
-                                                ? 'Follow latest'
-                                                : 'Jump to latest'}
-                                            </span>
-                                          </button>
-                                        </div>
-                                      )}
                                       <div ref={end} />
+                                    </div>
+                                    {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
+                                    <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
+                                      <button
+                                        type="button"
+                                        tabIndex={away ? 0 : -1}
+                                        aria-hidden={!away}
+                                        aria-label={
+                                          running
+                                            ? 'Follow latest'
+                                            : 'Jump to latest'
+                                        }
+                                        onClick={follow.jumpToEnd}
+                                        className={cn(
+                                          'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-[opacity,transform,background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover active:scale-95',
+                                          away
+                                            ? 'pointer-events-auto translate-y-0 opacity-100'
+                                            : 'pointer-events-none translate-y-2 opacity-0',
+                                        )}
+                                      >
+                                        <ArrowDownIcon size={13} />
+                                        <span>
+                                          {running
+                                            ? 'Follow latest'
+                                            : 'Jump to latest'}
+                                        </span>
+                                      </button>
                                     </div>
                                   </div>
                                 </LatestWorkedContext.Provider>
@@ -850,8 +926,11 @@ function useKeepReading(
     const first = block.querySelector(':scope > div')?.firstElementChild;
     if (!scroller || !first) return;
     const top = block.getBoundingClientRect().top;
-    if (top < scroller.getBoundingClientRect().top)
+
+    if (top < scroller.getBoundingClientRect().top) {
       scroller.scrollTop += first.getBoundingClientRect().top - top;
+      follow.sync();
+    }
   }, [end, follow, expanded, threadId, lastWorked]);
 }
 
@@ -910,6 +989,9 @@ const TURNS_SHOWN = 20;
 
 /** How many turns a thread opens with, painted first; the rest of `TURNS_SHOWN` follow once the main thread is idle. */
 const FIRST_TURNS = 3;
+
+/** Extra turns rendered above a restored scroll place so the top sentinel isn't immediately in view. */
+const KEEP_PLACE_BUFFER = 2;
 
 /** The longest the rest of the first page waits for an idle moment. */
 const FILL_WAIT_MS = 1000;
@@ -972,6 +1054,43 @@ interface Place {
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 const places = new Map<string, Place>();
 
+function turnEl(endEl: HTMLElement | null, turn: number): HTMLElement | null {
+  return (
+    endEl?.parentElement?.querySelector<HTMLElement>(
+      `:scope > [data-turn="${turn}"]`,
+    ) ?? null
+  );
+}
+
+function viewTop(scroller: Element): number {
+  return scroller === document.scrollingElement
+    ? 0
+    : scroller.getBoundingClientRect().top;
+}
+
+function firstVisibleTurn(
+  endEl: HTMLElement | null,
+  scroller: Element,
+): Place | null {
+  const top = viewTop(scroller);
+  const rows =
+    endEl?.parentElement?.querySelectorAll<HTMLElement>(
+      ':scope > [data-turn]',
+    ) ?? [];
+
+  for (const row of rows) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom <= top) continue;
+
+    return {
+      turn: Number(row.dataset.turn),
+      offset: box.top - top,
+    };
+  }
+
+  return null;
+}
+
 /**
  * Puts the reader back where they were reading when they come back to a thread they had scrolled up in, instead of at
  * its end. Turns are found by index, which stays the same as later turns are added.
@@ -982,50 +1101,79 @@ function useKeepPlace(
   threadId: string | null,
   turns: number,
   setShown: React.Dispatch<React.SetStateAction<number>>,
+  pendingAnchor: React.RefObject<Place | null>,
 ): void {
   const pending = useRef<Place | null>(null);
   const shownId = useRef(threadId);
   shownId.current = threadId;
-  const total = useRef(turns);
-  total.current = turns;
+  const restoredFor = useRef<string | null>(null);
 
-  const turnEl = (turn: number) =>
-    end.current?.parentElement?.querySelector<HTMLElement>(
-      `:scope > [data-turn="${turn}"]`,
-    ) ?? null;
-
-  const viewTop = (scroller: Element) =>
-    scroller === document.scrollingElement
-      ? 0
-      : scroller.getBoundingClientRect().top;
-
-  // Opening a thread: render down from the turn it was left at, and hold off following its end.
+  // Opening a thread (or receiving turns for an uncached one): render down from the saved turn plus a small buffer,
+  // and hold off following its end until it's restored.
   useLayoutEffect(() => {
-    const saved = threadId ? places.get(threadId) : undefined;
-    pending.current = null;
-    if (!saved || saved.turn >= total.current) return;
-    follow.hold();
-    pending.current = saved;
-    setShown(n => Math.max(n, total.current - saved.turn));
-  }, [threadId, follow, setShown]);
+    const switched = restoredFor.current !== threadId;
+
+    if (switched) {
+      restoredFor.current = threadId;
+      pending.current = null;
+      const saved = threadId ? places.get(threadId) : undefined;
+      if (!saved) return;
+
+      if (turns === 0) {
+        // Uncached thread still loading: hold following until turns arrive.
+        follow.hold();
+        pending.current = saved;
+
+        return;
+      }
+
+      if (saved.turn >= turns) {
+        if (threadId) places.delete(threadId);
+
+        return;
+      }
+
+      follow.hold();
+      pending.current = saved;
+      setShown(n => Math.max(n, turns - saved.turn + KEEP_PLACE_BUFFER));
+
+      return;
+    }
+
+    // Turns just arrived for an uncached thread that had a saved place waiting.
+    const want = pending.current;
+    if (!want || turns === 0) return;
+
+    if (want.turn >= turns) {
+      pending.current = null;
+      if (threadId) places.delete(threadId);
+      follow.resume();
+
+      return;
+    }
+
+    setShown(n => Math.max(n, turns - want.turn + KEEP_PLACE_BUFFER));
+  }, [threadId, turns, follow, setShown]);
 
   // Once that turn is on screen, scroll it to where it was. Checked after each render until then.
   useLayoutEffect(() => {
     const want = pending.current;
     const scroller = follow.scroller();
-    if (!want || !scroller) return;
+    if (!want || !scroller || turns === 0) return;
 
-    if (want.turn >= total.current) {
+    if (want.turn >= turns) {
       pending.current = null;
 
       return;
     }
 
-    const el = turnEl(want.turn);
+    const el = turnEl(end.current, want.turn);
     if (!el) return;
     pending.current = null;
     scroller.scrollTop +=
       el.getBoundingClientRect().top - viewTop(scroller) - want.offset;
+
+    follow.sync();
   });
 
   // Note the first turn in view as the reader scrolls, at most once a frame; at the end, forget it.
@@ -1036,11 +1184,13 @@ function useKeepPlace(
       scroller === document.scrollingElement ? window : scroller;
 
     let frame = 0;
+    let frameThread: string | null = null;
 
     const save = () => {
       frame = 0;
       const id = shownId.current;
-      if (!id || pending.current) return;
+      // Ignore a rAF queued before a thread switch, or while restoring a saved place.
+      if (!id || id !== frameThread || pending.current) return;
 
       if (follow.following()) {
         places.delete(id);
@@ -1048,26 +1198,18 @@ function useKeepPlace(
         return;
       }
 
-      const top = viewTop(scroller);
-      const rows =
-        end.current?.parentElement?.querySelectorAll<HTMLElement>(
-          ':scope > [data-turn]',
-        ) ?? [];
-
-      for (const row of rows) {
-        const box = row.getBoundingClientRect();
-        if (box.bottom <= top) continue;
-        places.set(id, {
-          turn: Number(row.dataset.turn),
-          offset: box.top - top,
-        });
-
-        return;
-      }
+      const visible = firstVisibleTurn(end.current, scroller);
+      if (!visible) return;
+      places.set(id, visible);
+      // Keep an in-flight prepend anchor fresh if the reader scrolled during a transition.
+      if (pendingAnchor.current) pendingAnchor.current = visible;
     };
 
     const onScroll = () => {
-      frame ||= requestAnimationFrame(save);
+      if (!frame) {
+        frameThread = shownId.current;
+        frame = requestAnimationFrame(save);
+      }
     };
 
     target.addEventListener('scroll', onScroll, {passive: true});
@@ -1076,16 +1218,21 @@ function useKeepPlace(
       cancelAnimationFrame(frame);
       target.removeEventListener('scroll', onScroll);
     };
-  }, [end, follow]);
+  }, [end, follow, pendingAnchor]);
 }
 
 /** Whether the transcript is following its end, and the element it scrolls in, once found. */
 interface FollowEnd {
   following: () => boolean;
+  jumping: () => boolean;
   scroller: () => Element | null;
   /** Stops following, e.g. to put the reader back where they were reading. */
   hold: () => void;
-  /** Jumps back to the bottom and resumes following. */
+  /** Resumes following when a pending restore turns out to be invalid. */
+  resume: () => void;
+  /** Records the scroller's current position after a programmatic scroll, and refreshes `away`. */
+  sync: () => void;
+  /** Smoothly scrolls back to the bottom and resumes following. */
   jumpToEnd: () => void;
 }
 
@@ -1100,33 +1247,15 @@ const AWAY_THRESHOLD = 280;
  */
 function useFollowEnd(
   end: React.RefObject<HTMLElement | null>,
-  items: unknown,
   restart: string,
   onAtEnd?: () => void,
+  onJump?: () => void,
 ): {follow: FollowEnd; away: boolean} {
   const following = useRef(true);
+  const jumping = useRef(false);
   const scrollerRef = useRef<Element | null>(null);
   const [away, setAway] = useState(false);
   const awayRef = useRef(false);
-  // Read from effects only; one stable object, so effects that take it don't re-run.
-  const [follow] = useState<FollowEnd>(() => ({
-    following: () => following.current,
-    scroller: () => scrollerRef.current,
-    hold: () => {
-      following.current = false;
-    },
-    jumpToEnd: () => {
-      following.current = true;
-      awayRef.current = false;
-      setAway(false);
-      const scroller = scrollerRef.current;
-      if (scroller)
-        scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
-      else end.current?.scrollIntoView({block: 'end', behavior: 'smooth'});
-      atEnd.current?.();
-    },
-  }));
-
   // Whether the reader has clicked or typed in the transcript since it was opened or they last sent. From then on,
   // what grows in it is something they opened (a "Worked for…" fold, a long message), which keeps its place.
   const touched = useRef(false);
@@ -1135,10 +1264,79 @@ function useFollowEnd(
   const lastHeight = useRef(0);
   const atEnd = useRef(onAtEnd);
   atEnd.current = onAtEnd;
+  const jumpCb = useRef(onJump);
+  jumpCb.current = onJump;
+
+  const updateAway = useCallback((scroller: Element) => {
+    const distFromEnd =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+    const isAway =
+      !jumping.current &&
+      distFromEnd > AWAY_THRESHOLD &&
+      (!following.current || touched.current);
+
+    if (isAway !== awayRef.current) {
+      awayRef.current = isAway;
+      setAway(isAway);
+    }
+  }, []);
+
+  // Read from effects only; one stable object, so effects that take it don't re-run.
+  const [follow] = useState<FollowEnd>(() => ({
+    following: () => following.current,
+    jumping: () => jumping.current,
+    scroller: () => scrollerRef.current,
+    hold: () => {
+      following.current = false;
+      jumping.current = false;
+    },
+    resume: () => {
+      following.current = true;
+    },
+    sync: () => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      lastTop.current = scroller.scrollTop;
+      lastHeight.current = scroller.scrollHeight;
+      updateAway(scroller);
+    },
+    jumpToEnd: () => {
+      following.current = true;
+      touched.current = false;
+      jumping.current = true;
+
+      if (awayRef.current) {
+        awayRef.current = false;
+        setAway(false);
+      }
+
+      jumpCb.current?.();
+      const scroller = scrollerRef.current;
+
+      if (scroller) {
+        const dist =
+          scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+
+        if (dist <= FOLLOW_SLACK) {
+          jumping.current = false;
+          atEnd.current?.();
+        } else {
+          scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
+        }
+      } else {
+        jumping.current = false;
+        end.current?.scrollIntoView({block: 'end', behavior: 'smooth'});
+        atEnd.current?.();
+      }
+    },
+  }));
+
   // Before paint and before later layout effects, so one that puts the reader back somewhere can hold it after.
   useLayoutEffect(() => {
     following.current = true;
     touched.current = false;
+    jumping.current = false;
     lastTop.current = -Infinity;
     lastHeight.current = 0;
 
@@ -1148,7 +1346,7 @@ function useFollowEnd(
     }
   }, [restart]);
 
-  // Found once, before the effect below first scrolls, and before paint, so a reader put back somewhere has it.
+  // Found once, before the follow effect first scrolls, and before paint, so a reader put back somewhere has it.
   useLayoutEffect(() => {
     let el = end.current?.parentElement ?? null;
     while (el && !/auto|scroll|overlay/.test(getComputedStyle(el).overflowY))
@@ -1160,40 +1358,57 @@ function useFollowEnd(
 
     // Only the reader moving up lets go. Away from the end without having moved up means rows grew below the view (a
     // page sizing itself, earlier turns rendering in), which isn't the reader leaving; letting go then would also save
-    // that spot as where they were reading, and the thread would open there next time. A move up while the content
-    // changed height is layout too, unless the reader has a hand on it: a page shrinking for a moment before it grows
-    // pulls the view up with it.
+    // that spot as where they were reading, and the thread would open there next time. A shrink in height (e.g. a
+    // "Worked for…" fold collapsing) clamps scrollTop down by the shrink amount and is not the reader scrolling up.
     const onScroll = () => {
       const top = scroller.scrollTop;
       const height = scroller.scrollHeight;
-      const up =
-        top < lastTop.current &&
-        (height === lastHeight.current || touched.current);
+      const shrink = Math.max(0, lastHeight.current - height);
+      const up = top < lastTop.current - shrink;
 
       lastTop.current = top;
       lastHeight.current = height;
       const distFromEnd = height - top - scroller.clientHeight;
+
       if (distFromEnd <= FOLLOW_SLACK) {
         following.current = true;
+        jumping.current = false;
         atEnd.current?.();
-      } else if (up) following.current = false;
-      else if (following.current && !touched.current)
+      } else if (jumping.current) {
+        // Let an active smooth jump-to-end finish without snapping or cancelling it.
+      } else if (up) {
+        following.current = false;
+      } else if (following.current && !touched.current) {
         scroller.scrollTop = height;
-
-      const isAway = !following.current && distFromEnd > AWAY_THRESHOLD;
-
-      if (isAway !== awayRef.current) {
-        awayRef.current = isAway;
-        setAway(isAway);
       }
+
+      updateAway(scroller);
+    };
+
+    const onScrollEnd = () => {
+      if (!jumping.current) return;
+      jumping.current = false;
+
+      if (following.current) {
+        scroller.scrollTop = scroller.scrollHeight;
+        lastTop.current = scroller.scrollTop;
+        lastHeight.current = scroller.scrollHeight;
+        atEnd.current?.();
+      }
+
+      updateAway(scroller);
     };
 
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) following.current = false;
+      if (e.deltaY < 0) {
+        jumping.current = false;
+        following.current = false;
+      }
     };
 
     target.addEventListener('scroll', onScroll, {passive: true});
+    target.addEventListener('scrollend', onScrollEnd, {passive: true});
     target.addEventListener('wheel', onWheel as EventListener, {
       passive: true,
     });
@@ -1204,11 +1419,21 @@ function useFollowEnd(
 
     const onTouch = () => {
       touched.current = true;
+
+      if (jumping.current) {
+        jumping.current = false;
+        following.current = false;
+      }
     };
 
     const resized = new ResizeObserver(() => {
-      if (following.current && !touched.current)
+      if (following.current && !touched.current && !jumping.current) {
         scroller.scrollTop = scroller.scrollHeight;
+      }
+
+      lastTop.current = scroller.scrollTop;
+      lastHeight.current = scroller.scrollHeight;
+      updateAway(scroller);
     });
 
     // On the scroller rather than the content, so dragging its scrollbar counts too.
@@ -1218,20 +1443,13 @@ function useFollowEnd(
 
     return () => {
       target.removeEventListener('scroll', onScroll);
+      target.removeEventListener('scrollend', onScrollEnd);
       target.removeEventListener('wheel', onWheel as EventListener);
       target.removeEventListener('pointerdown', onTouch);
       target.removeEventListener('keydown', onTouch);
       resized.disconnect();
     };
-  }, [end]);
-
-  // Setting the one scroller's position is cheaper than scrollIntoView, which walks and scrolls every ancestor.
-  useEffect(() => {
-    if (!following.current) return;
-    const scroller = scrollerRef.current;
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    else end.current?.scrollIntoView({block: 'end'});
-  }, [items, end]);
+  }, [end, updateAway]);
 
   return {follow, away};
 }
