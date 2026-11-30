@@ -337,7 +337,21 @@ export function TranscriptView({
   }
 
   // Sending a message or opening another thread jumps to the end, even from up the transcript.
+  // Initial load of an uncached thread (`undefined -> lastUser`) is NOT a new message and must not cancel a saved-place restore.
   const lastUser = items.findLast(item => item.kind === 'user')?.id;
+  const [restart, setRestart] = useState({threadId, lastUser, seq: 0});
+
+  if (
+    restart.threadId !== threadId ||
+    (restart.lastUser !== undefined &&
+      lastUser !== undefined &&
+      restart.lastUser !== lastUser)
+  ) {
+    setRestart({threadId, lastUser, seq: restart.seq + 1});
+  } else if (restart.lastUser !== lastUser) {
+    setRestart({...restart, lastUser});
+  }
+
   const awaiting = awaitingUser(items);
   // Back at the end, earlier turns brought in by scrolling up are let go again, so a long read doesn't stay mounted.
   const atEnd = useCallback(
@@ -349,11 +363,29 @@ export function TranscriptView({
     if (threadId) places.delete(threadId);
   }, [threadId]);
 
+  const liveAnchor = useRef<Place | null>(null);
+  const restoredJustNow = useRef(false);
+  const getAnchor = useCallback(() => liveAnchor.current, []);
+
+  const setAnchor = useCallback((place: Place | null) => {
+    liveAnchor.current = place;
+  }, []);
+
+  const onPlaceRestored = useCallback((place: Place) => {
+    liveAnchor.current = place;
+    restoredJustNow.current = true;
+  }, []);
+
+  const onUnfollow = useCallback((scroller: Element) => {
+    liveAnchor.current = firstVisibleTurn(end.current, scroller);
+  }, []);
+
   const {follow, away} = useFollowEnd(
     end,
-    `${threadId}:${lastUser}`,
+    String(restart.seq),
     atEnd,
     onJumpToEnd,
+    onUnfollow,
   );
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
@@ -408,25 +440,33 @@ export function TranscriptView({
 
   // Only the latest turns are rendered; scrolling to the top brings in earlier ones.
   const hidden = Math.max(0, segments.length - shown);
-  const pendingAnchor = useRef<Place | null>(null);
   const prevHidden = useRef({threadId, hidden});
 
   const captureAnchor = useCallback(() => {
     if (follow.following()) {
-      pendingAnchor.current = null;
+      liveAnchor.current = null;
 
       return;
     }
 
     const scroller = follow.scroller();
     if (!scroller) return;
-    pendingAnchor.current = firstVisibleTurn(end.current, scroller);
+    liveAnchor.current = firstVisibleTurn(end.current, scroller);
   }, [follow]);
 
   // Runs before the follow/anchor layout effect below so a saved place holds following before paint.
-  useKeepPlace(end, follow, threadId, segments.length, setShown, pendingAnchor);
+  useKeepPlace(
+    end,
+    follow,
+    threadId,
+    segments.length,
+    setShown,
+    getAnchor,
+    setAnchor,
+    onPlaceRestored,
+  );
 
-  // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend above.
+  // Keeps the viewport pinned to the bottom when following, or anchored to the same turn when earlier turns prepend or unload above.
   useLayoutEffect(() => {
     const prev = prevHidden.current;
     prevHidden.current = {threadId, hidden};
@@ -434,29 +474,53 @@ export function TranscriptView({
     const scroller = follow.scroller();
     if (!scroller) return;
 
-    if (follow.following()) {
-      pendingAnchor.current = null;
-
-      if (!follow.jumping()) {
-        scroller.scrollTop = scroller.scrollHeight;
-        follow.sync();
-      }
+    if (restoredJustNow.current) {
+      restoredJustNow.current = false;
 
       return;
     }
 
-    if (prev.threadId === threadId && hidden < prev.hidden) {
-      const anchor = pendingAnchor.current;
-      pendingAnchor.current = null;
-      const targetTurn = anchor ? anchor.turn : prev.hidden;
-      const targetOffset = anchor ? anchor.offset : 0;
-      const el = turnEl(end.current, targetTurn);
+    if (follow.following()) {
+      liveAnchor.current = null;
 
-      if (el) {
-        scroller.scrollTop +=
-          el.getBoundingClientRect().top - viewTop(scroller) - targetOffset;
+      if (follow.jumping()) {
+        if (prev.threadId === threadId && hidden !== prev.hidden) {
+          scroller.scrollTo({top: scroller.scrollHeight, behavior: 'smooth'});
+        }
 
+        return;
+      }
+
+      scroller.scrollTop = scroller.scrollHeight;
+      follow.sync();
+
+      return;
+    }
+
+    if (prev.threadId === threadId && hidden !== prev.hidden) {
+      const anchor = liveAnchor.current;
+
+      if (anchor) {
+        const el = turnEl(end.current, anchor.turn, anchor.key);
+
+        if (el) {
+          scroller.scrollTop +=
+            el.getBoundingClientRect().top - viewTop(scroller) - anchor.offset;
+
+          follow.sync();
+          liveAnchor.current = firstVisibleTurn(end.current, scroller);
+
+          return;
+        }
+      }
+
+      // Fallback when the anchor element isn't mounted: compensate by scrollHeight delta rather than jumping to prev.hidden.
+      const delta = scroller.scrollHeight - follow.lastHeight();
+
+      if (delta !== 0) {
+        scroller.scrollTop += delta;
         follow.sync();
+        liveAnchor.current = firstVisibleTurn(end.current, scroller);
       }
     }
   }, [follow, threadId, hidden, items]);
@@ -468,6 +532,7 @@ export function TranscriptView({
     expanded,
     threadId,
     isBot ? undefined : lastWorked,
+    setAnchor,
   );
 
   // Once the first few turns are on screen and the switch has settled, the rest of the first page renders in one go
@@ -541,9 +606,10 @@ export function TranscriptView({
                                 <LatestWorkedContext.Provider
                                   value={lastWorked}
                                 >
-                                  {/* The `chat` container: whether a bot's face has room to hang beside the column (BOT_ROW). */}
+                                  {/* The `chat` container: whether a bot's face has room to hang beside the column (BOT_ROW).
+                                      Disable browser scroll anchoring so it never fights our explicit scroll management. */}
                                   <div
-                                    className="@container/chat"
+                                    className="@container/chat [overflow-anchor:none]"
                                     // Whose replies a quote of one is (see features/comments).
                                     data-quote-bot={bot?.name}
                                   >
@@ -671,6 +737,7 @@ export function TranscriptView({
                                             <div
                                               key={seg.key}
                                               data-turn={hidden + i}
+                                              data-turn-key={seg.key}
                                               className="group/turn flex flex-col gap-3"
                                             >
                                               {seg.items.map((item, k) =>
@@ -896,6 +963,7 @@ function useKeepReading(
   expanded: Expanded,
   threadId: string | null,
   lastWorked: string | undefined,
+  setAnchor: (place: Place | null) => void,
 ): void {
   const seen = useRef({threadId, lastWorked});
   useLayoutEffect(() => {
@@ -930,8 +998,9 @@ function useKeepReading(
     if (top < scroller.getBoundingClientRect().top) {
       scroller.scrollTop += first.getBoundingClientRect().top - top;
       follow.sync();
+      setAnchor(firstVisibleTurn(end.current, scroller));
     }
-  }, [end, follow, expanded, threadId, lastWorked]);
+  }, [end, follow, expanded, threadId, lastWorked, setAnchor]);
 }
 
 /** One turn of the transcript, ending at its fork point, so hovering anywhere in it reveals the fork button. */
@@ -1045,20 +1114,34 @@ const GROUP_KINDS = new Set([
   'preview',
 ]);
 
-/** Where the reader was in a thread they scrolled up in: a turn by its index, and how far its top was below the view's. */
+/** Where the reader was in a thread they scrolled up in: a turn by its index (and segment key), and how far its top was below the view's. */
 interface Place {
   turn: number;
+  key?: string;
   offset: number;
 }
 
 /** Where each thread was left, for this session; threads left at the end aren't here and open at the end. */
 const places = new Map<string, Place>();
 
-function turnEl(endEl: HTMLElement | null, turn: number): HTMLElement | null {
+function turnEl(
+  endEl: HTMLElement | null,
+  turn: number,
+  key?: string,
+): HTMLElement | null {
+  const parent = endEl?.parentElement;
+  if (!parent) return null;
+
+  if (key) {
+    const byKey = parent.querySelector<HTMLElement>(
+      `:scope > [data-turn-key="${CSS.escape(key)}"]`,
+    );
+
+    if (byKey) return byKey;
+  }
+
   return (
-    endEl?.parentElement?.querySelector<HTMLElement>(
-      `:scope > [data-turn="${turn}"]`,
-    ) ?? null
+    parent.querySelector<HTMLElement>(`:scope > [data-turn="${turn}"]`) ?? null
   );
 }
 
@@ -1084,6 +1167,7 @@ function firstVisibleTurn(
 
     return {
       turn: Number(row.dataset.turn),
+      key: row.dataset.turnKey,
       offset: box.top - top,
     };
   }
@@ -1101,7 +1185,9 @@ function useKeepPlace(
   threadId: string | null,
   turns: number,
   setShown: React.Dispatch<React.SetStateAction<number>>,
-  pendingAnchor: React.RefObject<Place | null>,
+  getAnchor: () => Place | null,
+  setAnchor: (place: Place | null) => void,
+  onRestored: (place: Place) => void,
 ): void {
   const pending = useRef<Place | null>(null);
   const shownId = useRef(threadId);
@@ -1161,22 +1247,31 @@ function useKeepPlace(
     const scroller = follow.scroller();
     if (!want || !scroller || turns === 0) return;
 
+    // User jumped to end or sent a message before the saved turn rendered: cancel pending restore.
+    if (follow.following()) {
+      pending.current = null;
+
+      return;
+    }
+
     if (want.turn >= turns) {
       pending.current = null;
 
       return;
     }
 
-    const el = turnEl(end.current, want.turn);
+    const el = turnEl(end.current, want.turn, want.key);
     if (!el) return;
     pending.current = null;
     scroller.scrollTop +=
       el.getBoundingClientRect().top - viewTop(scroller) - want.offset;
 
     follow.sync();
+    onRestored(firstVisibleTurn(end.current, scroller) ?? want);
   });
 
-  // Note the first turn in view as the reader scrolls, at most once a frame; at the end, forget it.
+  // Track the live anchor on every scroll so an in-flight prepend transition never snaps back to a stale position,
+  // and persist the place per thread at most once a frame; at the end, forget it.
   useEffect(() => {
     const scroller = follow.scroller();
     if (!scroller) return;
@@ -1198,14 +1293,19 @@ function useKeepPlace(
         return;
       }
 
-      const visible = firstVisibleTurn(end.current, scroller);
+      const visible = getAnchor() ?? firstVisibleTurn(end.current, scroller);
+
       if (!visible) return;
       places.set(id, visible);
-      // Keep an in-flight prepend anchor fresh if the reader scrolled during a transition.
-      if (pendingAnchor.current) pendingAnchor.current = visible;
     };
 
     const onScroll = () => {
+      if (!pending.current) {
+        setAnchor(
+          follow.following() ? null : firstVisibleTurn(end.current, scroller),
+        );
+      }
+
       if (!frame) {
         frameThread = shownId.current;
         frame = requestAnimationFrame(save);
@@ -1218,7 +1318,7 @@ function useKeepPlace(
       cancelAnimationFrame(frame);
       target.removeEventListener('scroll', onScroll);
     };
-  }, [end, follow, pendingAnchor]);
+  }, [end, follow, getAnchor, setAnchor]);
 }
 
 /** Whether the transcript is following its end, and the element it scrolls in, once found. */
@@ -1226,6 +1326,8 @@ interface FollowEnd {
   following: () => boolean;
   jumping: () => boolean;
   scroller: () => Element | null;
+  /** The last recorded scrollHeight of the scroller. */
+  lastHeight: () => number;
   /** Stops following, e.g. to put the reader back where they were reading. */
   hold: () => void;
   /** Resumes following when a pending restore turns out to be invalid. */
@@ -1250,6 +1352,7 @@ function useFollowEnd(
   restart: string,
   onAtEnd?: () => void,
   onJump?: () => void,
+  onUnfollow?: (scroller: Element) => void,
 ): {follow: FollowEnd; away: boolean} {
   const following = useRef(true);
   const jumping = useRef(false);
@@ -1266,6 +1369,8 @@ function useFollowEnd(
   atEnd.current = onAtEnd;
   const jumpCb = useRef(onJump);
   jumpCb.current = onJump;
+  const unfollowCb = useRef(onUnfollow);
+  unfollowCb.current = onUnfollow;
 
   const updateAway = useCallback((scroller: Element) => {
     const distFromEnd =
@@ -1287,6 +1392,7 @@ function useFollowEnd(
     following: () => following.current,
     jumping: () => jumping.current,
     scroller: () => scrollerRef.current,
+    lastHeight: () => lastHeight.current,
     hold: () => {
       following.current = false;
       jumping.current = false;
@@ -1370,14 +1476,18 @@ function useFollowEnd(
       lastHeight.current = height;
       const distFromEnd = height - top - scroller.clientHeight;
 
-      if (distFromEnd <= FOLLOW_SLACK) {
+      if (up && !jumping.current) {
+        if (following.current) {
+          following.current = false;
+          unfollowCb.current?.(scroller);
+        }
+      } else if (distFromEnd <= FOLLOW_SLACK) {
         following.current = true;
+        touched.current = false;
         jumping.current = false;
         atEnd.current?.();
       } else if (jumping.current) {
         // Let an active smooth jump-to-end finish without snapping or cancelling it.
-      } else if (up) {
-        following.current = false;
       } else if (following.current && !touched.current) {
         scroller.scrollTop = height;
       }
@@ -1402,8 +1512,10 @@ function useFollowEnd(
     // A wheel up lets go at once, before an item arriving in the same frame can pull the reader back down.
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY < 0) {
+        const wasFollowing = following.current;
         jumping.current = false;
         following.current = false;
+        if (wasFollowing) unfollowCb.current?.(scroller);
       }
     };
 
@@ -1423,6 +1535,7 @@ function useFollowEnd(
       if (jumping.current) {
         jumping.current = false;
         following.current = false;
+        unfollowCb.current?.(scroller);
       }
     };
 
@@ -1440,6 +1553,7 @@ function useFollowEnd(
     target.addEventListener('pointerdown', onTouch, {passive: true});
     target.addEventListener('keydown', onTouch, {passive: true});
     if (content) resized.observe(content);
+    resized.observe(scroller);
 
     return () => {
       target.removeEventListener('scroll', onScroll);
