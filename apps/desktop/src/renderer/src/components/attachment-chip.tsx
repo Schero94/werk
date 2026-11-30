@@ -110,7 +110,7 @@ export function AttachmentChip({
           type="button"
           onClick={onRemove}
           title={`Remove ${name}`}
-          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block"
+          className="absolute top-0.5 right-0.5 hidden rounded-full bg-ink/70 p-0.5 text-surface group-hover/chip:block focus-visible:block max-md:block"
         >
           <XIcon size={12} />
         </button>
@@ -171,7 +171,7 @@ function FileViewer({
     <DialogContent
       ref={body}
       showCloseButton={false}
-      className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none"
+      className="flex h-[calc(100dvh-6rem)] w-[calc(100vw-6rem)] max-w-none flex-col gap-0 overflow-hidden p-0 max-md:h-[100dvh] max-md:w-screen max-md:rounded-none max-md:border-0 sm:max-w-none"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-hairline bg-surface-soft pr-2 pl-4">
         <FileIcon size={15} className="shrink-0 text-muted-ink" />

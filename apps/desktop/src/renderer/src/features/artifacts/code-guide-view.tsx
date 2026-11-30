@@ -1,11 +1,12 @@
 import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
 import {cn} from 'cn';
-import {ChevronLeftIcon, FileCode2Icon, XIcon} from 'lucide-react';
+import {ChevronLeftIcon, FileCode2Icon, ListIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 
 import {Markdown} from '@/components/markdown';
 import {CodeViewer} from '@/features/changes/lazy-viewers';
+import {MobileSheet} from '@/features/mobile/mobile-sheet';
 import {
   SidebarFrame,
   SidebarLabel,
@@ -17,6 +18,7 @@ import {
   SidebarTop,
 } from '@/features/sidebar';
 import {host} from '@/lib/host';
+import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {activeGuideReference, guideExcerpt} from './code-guide-model';
 import {useArtifacts} from './context';
@@ -197,14 +199,29 @@ function CodeGuideContent({
   }, [active]);
 
   // Back first, like the other pages shown over the conversation, then the walkthrough to jump around in.
+  const isMobile = useIsMobile();
+  const [stepsOpen, setStepsOpen] = useState(false);
+
+  const jumpToStep = (i: number) => {
+    if (isMobile) setStepsOpen(false);
+    sections.current[i]?.scrollIntoView({
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth',
+      block: 'start',
+    });
+  };
+
   const navigator = (
     <>
-      <div className="shrink-0 px-2 pb-2">
-        <SidebarNav onClick={onBack}>
-          <ChevronLeftIcon size={14} />
-          Back to chat
-        </SidebarNav>
-      </div>
+      {!isMobile && (
+        <div className="shrink-0 px-2 pb-2">
+          <SidebarNav onClick={onBack}>
+            <ChevronLeftIcon size={14} />
+            Back to chat
+          </SidebarNav>
+        </div>
+      )}
       <SidebarScroll>
         <SidebarSection>Walkthrough</SidebarSection>
         {/* Rows like the thread list's: step number, title (up to two lines). */}
@@ -222,16 +239,7 @@ function CodeGuideContent({
                   className="items-start py-1.5"
                   aria-current={i === index ? 'step' : undefined}
                   title={`${reference.title}\n${path ?? ''}:${reference.startLine}`}
-                  onClick={() =>
-                    sections.current[i]?.scrollIntoView({
-                      behavior: window.matchMedia(
-                        '(prefers-reduced-motion: reduce)',
-                      ).matches
-                        ? 'instant'
-                        : 'smooth',
-                      block: 'start',
-                    })
-                  }
+                  onClick={() => jumpToStep(i)}
                 >
                   <span
                     className={cn(
@@ -267,25 +275,51 @@ function CodeGuideContent({
         }
       }}
     >
-      {sidebarHost ? (
-        active &&
-        createPortal(
-          <SidebarFrame>
-            <SidebarTop title={guide.title} />
-            {navigator}
-          </SidebarFrame>,
-          sidebarHost,
-        )
-      ) : (
-        <aside className="code-guide-sidebar">{navigator}</aside>
+      {!isMobile &&
+        (sidebarHost ? (
+          active &&
+          createPortal(
+            <SidebarFrame>
+              <SidebarTop title={guide.title} />
+              {navigator}
+            </SidebarFrame>,
+            sidebarHost,
+          )
+        ) : (
+          <aside className="code-guide-sidebar">{navigator}</aside>
+        ))}
+      {isMobile && (
+        <MobileSheet
+          open={stepsOpen}
+          onClose={() => setStepsOpen(false)}
+          title={guide.title}
+          subtitle={`${guide.references.length} walkthrough steps`}
+        >
+          <div className="flex min-h-0 flex-1 flex-col py-2">{navigator}</div>
+        </MobileSheet>
       )}
       <div className="code-guide-main">
         <div className="code-guide-toolbar">
-          <ArtifactIcon kind="code-guide" className="text-muted-ink" />
+          {isMobile && (
+            <IconButton label="Back to chat" onClick={onBack}>
+              <ChevronLeftIcon size={16} />
+            </IconButton>
+          )}
+          <ArtifactIcon kind="code-guide" className="shrink-0 text-muted-ink" />
           <span className="min-w-0 truncate type-small font-medium text-ink">
             {guide.title}
           </span>
-          <KindTag kind="code-guide" />
+          {!isMobile && <KindTag kind="code-guide" />}
+          {isMobile && guide.references.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStepsOpen(true)}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-hairline bg-surface px-2 type-caption font-medium text-ink tabular-nums"
+            >
+              <ListIcon size={12} className="text-muted-ink" />
+              {index + 1}/{guide.references.length}
+            </button>
+          )}
           {artifact.versions.length > 1 && (
             <select
               aria-label="Guide version"

@@ -403,7 +403,9 @@ function Tab({
           }}
           className={cn(
             'ml-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-soft outline-none hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
-            !selected && !unsaved && 'opacity-0 group-hover/tab:opacity-100',
+            !selected &&
+              !unsaved &&
+              'opacity-0 group-hover/tab:opacity-100 max-md:opacity-100',
           )}
         >
           {unsaved ? (

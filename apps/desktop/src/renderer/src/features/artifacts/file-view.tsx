@@ -394,7 +394,7 @@ export function FileView({
     );
   } else if (file.type === 'html') {
     body = (
-      <div className="size-full px-10 pt-1 pb-4">
+      <div className="size-full px-2 pt-1 pb-3 sm:px-10 sm:pb-4">
         <iframe
           title={file.relative}
           src={previewSrc(file.url)}
@@ -407,7 +407,7 @@ export function FileView({
   } else if (file.type === 'pdf') {
     // Unsandboxed, since Chromium won't show its viewer in a sandboxed frame; the PDF itself runs no code.
     body = (
-      <div className="size-full px-10 pt-1 pb-4">
+      <div className="size-full px-2 pt-1 pb-3 sm:px-10 sm:pb-4">
         <iframe
           title={file.relative}
           src={previewSrc(file.url)}
@@ -439,7 +439,7 @@ export function FileView({
   } else if (markdown && view === 'rendered' && !comparing) {
     body = (
       <div className="size-full overflow-y-auto">
-        <article className="mx-auto max-w-3xl px-10 pt-4 pb-16">
+        <article className="mx-auto max-w-3xl px-4 pt-4 pb-16 sm:px-10">
           <Markdown text={shown ?? file.text} />
         </article>
       </div>

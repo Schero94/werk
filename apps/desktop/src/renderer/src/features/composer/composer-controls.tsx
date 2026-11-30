@@ -111,9 +111,54 @@ export function ComposerControls({
             if (m) void selectModel(m, effort);
           }}
           extra={(m, selected) => (selected ? contextMenu(m) : null)}
+          mobileExtra={m => {
+            const current =
+              (threadId ? session.threadContextLimit : null) ??
+              m.contextLimit ??
+              m.contextWindow;
+
+            const sizes = contextLimitOptions(m.contextWindow, current);
+            if (sizes.length < 2) return null;
+
+            return (
+              <div className="flex flex-col gap-1.5">
+                <span className="type-caption font-medium text-muted-ink">
+                  Context window
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {sizes.map(n => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => void setContext(m, String(n))}
+                      className={
+                        n === current
+                          ? 'rounded-md border border-ink bg-ink px-2.5 py-1 type-caption font-medium text-surface'
+                          : 'rounded-md border border-hairline bg-surface px-2.5 py-1 type-caption font-medium text-ink hover:bg-floor-hover'
+                      }
+                    >
+                      {formatTokens(n)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          }}
           footer={
             <DropdownMenuItem onClick={onAddModel}>Add model…</DropdownMenuItem>
           }
+          mobileFooter={close => (
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                onAddModel();
+              }}
+              className="flex w-full items-center rounded-lg px-3 py-2.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-ink"
+            >
+              Add model…
+            </button>
+          )}
         />
       )}
       <ApprovalsPicker

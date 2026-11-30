@@ -77,7 +77,7 @@ function InlinePage({
       <IconButton
         label="Open in a tab"
         onClick={onOpen}
-        className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100"
+        className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
       >
         <Maximize2Icon size={12} />
       </IconButton>
@@ -149,7 +149,7 @@ export function ArtifactCard({callId}: {callId: string}) {
 
   return (
     // As wide as its thumbnails, not the whole transcript; the header doesn't widen it.
-    <div className="w-fit max-w-full min-w-72 rounded-[16px] border border-hairline bg-surface-card">
+    <div className="w-full max-w-full rounded-[16px] border border-hairline bg-surface-card sm:w-fit sm:min-w-72">
       <div className="flex w-0 min-w-full items-center gap-2 px-3.5 pt-2.5 pb-2">
         <ArtifactIcon kind={v.kind} className="text-muted-ink" />
         <span className="min-w-0 truncate type-small font-medium text-ink">
@@ -202,7 +202,7 @@ export function ArtifactCard({callId}: {callId: string}) {
                     onClick={() => onDraft(choiceText(page, v, count))}
                     className={cn(
                       pillClass,
-                      'opacity-0 transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100',
+                      'opacity-0 transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100',
                     )}
                   >
                     Choose

@@ -15,6 +15,7 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   FrameIcon,
+  LayersIcon,
   Maximize2Icon,
   MinusIcon,
   MonitorIcon,
@@ -49,6 +50,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import {MobileSheet} from '@/features/mobile/mobile-sheet';
 import {
   SidebarFrame,
   SidebarNav,
@@ -65,6 +67,7 @@ import {
   notify,
   showNotice,
 } from '@/lib/notify';
+import {useIsMobile} from '@/lib/use-is-mobile';
 
 import {CodeGuideView} from './code-guide-view';
 import {useArtifacts} from './context';
@@ -1194,6 +1197,8 @@ function PageArtifactView({
   onClose,
 }: ArtifactViewProps) {
   const {threadId, onDraft} = useArtifacts();
+  const isMobile = useIsMobile();
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const v = versionAt(artifact, at.n);
   const index = Math.min(at.page, v.pages.length - 1);
   const page = v.pages[index]!;
@@ -1425,9 +1430,22 @@ function PageArtifactView({
       onMode={setMode}
       baseIndex={Math.min(baseIndex, v.pages.length - 1)}
       onBaseIndex={setBaseIndex}
-      onPick={pick}
-      onDraft={onDraft}
-      onBack={onBack}
+      onPick={(next, chosen) => {
+        pick(next, chosen);
+        if (isMobile) setVersionsOpen(false);
+      }}
+      onDraft={
+        onDraft
+          ? text => {
+              onDraft(text);
+              if (isMobile) setVersionsOpen(false);
+            }
+          : undefined
+      }
+      onBack={() => {
+        if (isMobile) setVersionsOpen(false);
+        onBack();
+      }}
     />
   );
 
@@ -1441,35 +1459,74 @@ function PageArtifactView({
       className="absolute inset-0 flex bg-surface-soft outline-none"
     >
       {/* Shown even for one page with no other versions, so every artifact looks the same when opened. */}
-      {sidebarHost ? (
-        active &&
-        createPortal(
-          <SidebarFrame className="animate-in duration-150 fade-in-0">
-            <SidebarTop title={v.title} />
+      {!isMobile &&
+        (sidebarHost ? (
+          active &&
+          createPortal(
+            <SidebarFrame className="animate-in duration-150 fade-in-0">
+              <SidebarTop title={v.title} />
+              {panel}
+            </SidebarFrame>,
+            sidebarHost,
+          )
+        ) : (
+          // The app's sidebar is hidden: the panel takes the view's left edge instead.
+          <aside className="flex w-[248px] shrink-0 flex-col border-r border-hairline-soft pt-3 [background:var(--color-canvas)]">
             {panel}
-          </SidebarFrame>,
-          sidebarHost,
-        )
-      ) : (
-        // The app's sidebar is hidden: the panel takes the view's left edge instead.
-        <aside className="flex w-[248px] shrink-0 flex-col border-r border-hairline-soft pt-3 [background:var(--color-canvas)]">
-          {panel}
-        </aside>
+          </aside>
+        ))}
+      {isMobile && (
+        <MobileSheet
+          open={versionsOpen}
+          onClose={() => setVersionsOpen(false)}
+          title={v.title}
+          subtitle={
+            several
+              ? `v${v.n} · ${v.pages.length} options`
+              : versions > 1
+                ? `v${v.n} of ${versions}`
+                : 'Preview'
+          }
+          tall
+        >
+          <div className="flex min-h-0 flex-1 flex-col pt-2">{panel}</div>
+        </MobileSheet>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 px-4 py-2">
-          <ArtifactIcon kind={v.kind} className="text-muted-ink" />
+        <div className="flex items-center gap-2 px-3 py-2 sm:gap-3 sm:px-4">
+          {isMobile && (
+            <IconButton
+              label="Back to chat"
+              onClick={onBack}
+              className="size-7"
+            >
+              <ChevronLeftIcon size={16} />
+            </IconButton>
+          )}
+          <ArtifactIcon kind={v.kind} className="shrink-0 text-muted-ink" />
           <span className="min-w-0 truncate type-small font-medium text-ink">
             {v.title}
           </span>
-          <KindTag kind={v.kind} />
-          <span className="shrink-0 type-caption text-muted-ink">
-            {versions > 1 && `v${v.n}`}
-            {versions > 1 && at.n !== null && ` of ${versions}`}
-            {versions > 1 && several && ' · '}
-            {several && page.label}
-          </span>
+          {!isMobile && <KindTag kind={v.kind} />}
+          {!isMobile && (
+            <span className="shrink-0 type-caption text-muted-ink">
+              {versions > 1 && `v${v.n}`}
+              {versions > 1 && at.n !== null && ` of ${versions}`}
+              {versions > 1 && several && ' · '}
+              {several && page.label}
+            </span>
+          )}
           <span className="flex-1" />
+          {isMobile && (
+            <button
+              type="button"
+              onClick={() => setVersionsOpen(true)}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-hairline bg-surface px-2 type-caption font-medium text-ink"
+            >
+              <LayersIcon size={12} className="text-muted-ink" />
+              {several ? page.label : `v${v.n}`}
+            </button>
+          )}
           <ViewportMenu
             viewport={viewport}
             page={page}
@@ -1487,8 +1544,8 @@ function PageArtifactView({
         <SaveMenu save={save}>
           <div
             className={cn(
-              'relative min-h-0 flex-1 pt-1 pb-4',
-              several && mode === 'single' ? 'px-10' : 'px-4',
+              'relative min-h-0 flex-1 pt-1 pb-3 sm:pb-4',
+              several && mode === 'single' ? 'px-2 sm:px-10' : 'px-2 sm:px-4',
             )}
           >
             {several && mode === 'single' && (

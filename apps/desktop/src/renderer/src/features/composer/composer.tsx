@@ -33,10 +33,10 @@ export function ComposerDock({
   // The page above always reserves its scrollbar's width on both sides (so its left and right insets match), so the
   // dock reserves it too and both centre alike.
   return (
-    <div className="@container/chat w-full shrink-0 overflow-hidden [scrollbar-gutter:stable_both-edges]">
+    <div className="@container/chat w-full shrink-0 overflow-hidden md:[scrollbar-gutter:stable_both-edges]">
       <div
         className={cn(
-          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4',
+          'mx-auto flex w-full max-w-(--content-width) flex-col gap-2 pt-2 pb-4 max-md:px-3 max-md:pb-3',
           COLUMN_GUTTER,
           bot && BOT_GUTTER,
           className,
@@ -369,11 +369,11 @@ export function Composer({
         />
         <div className="flex items-center justify-between gap-2">
           {/* Pulled left so the chips' text lines up with the text box. */}
-          <div className="-ml-2 flex shrink-0 items-center gap-0">
+          <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0">
             <Button
               variant="ghost"
               size="icon-sm"
-              className="rounded-full text-muted-ink"
+              className="shrink-0 rounded-full text-muted-ink"
               onClick={() => picker.current?.click()}
               disabled={disabled}
               title="Attach files"
@@ -392,7 +392,7 @@ export function Composer({
             />
             {left}
           </div>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
             {right}
             {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
             {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
