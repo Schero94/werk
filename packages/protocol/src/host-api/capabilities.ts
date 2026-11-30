@@ -62,6 +62,7 @@ const LOCAL_ONLY_INVOKES = [
   'accountStatus',
   'accountSignIn',
   'accountSignOut',
+  'accountDismissUnexpectedSignOut',
   'accountSetServerUrl',
   'accountSetAutoSync',
   'accountSyncUpload',

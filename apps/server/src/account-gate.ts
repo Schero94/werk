@@ -20,15 +20,17 @@ import type {AccountHosts} from './account-hosts';
 import type {AccountDirectory} from './accounts';
 import type {Gate} from './http';
 import {
-  bearer,
+  assertSameOriginMutation,
+  clearSessionCookieHeaders,
   HttpError,
-  previewCookieHeader,
   readForm,
   readJson,
   readRawBody,
   redirect,
+  requestToken,
   send,
   sendHtml,
+  sessionCookieHeader,
 } from './respond';
 import {type SignIn, SignInError} from './sign-in';
 
@@ -71,8 +73,9 @@ export function accountGate(
   const withSyncWriteSlot = createSemaphore(3);
   const withBlobWriteSlot = createSemaphore(6);
 
-  const session = async (token: string | undefined) => {
-    const found = await directory.authenticate(token);
+  const session = async (req: import('node:http').IncomingMessage) => {
+    assertSameOriginMutation(req);
+    const found = await directory.authenticate(requestToken(req));
     if (!found) throw new HttpError(401, 'Sign in first.');
 
     return found;
@@ -156,7 +159,7 @@ export function accountGate(
             device,
           );
 
-          res.setHeader('set-cookie', previewCookieHeader(req, token));
+          res.setHeader('set-cookie', sessionCookieHeader(req, token));
           send(res, 200, {token, account, session: made});
 
           return true;
@@ -166,7 +169,9 @@ export function accountGate(
       }
 
       if (method === 'GET' && path === '/api/me') {
-        const found = await session(bearer(req));
+        const token = requestToken(req);
+        const found = await session(req);
+        if (token) res.setHeader('set-cookie', sessionCookieHeader(req, token));
         send(res, 200, {
           account: await directory.account(found.accountId),
           session: found,
@@ -176,23 +181,23 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/sign-out') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         await directory.endSession(found.accountId, found.id);
-        res.setHeader('set-cookie', previewCookieHeader(req, null));
+        res.setHeader('set-cookie', clearSessionCookieHeaders(req));
         send(res, 200, {ok: true});
 
         return true;
       }
 
       if (method === 'GET' && path === '/api/sessions') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         send(res, 200, await directory.sessions(found.accountId));
 
         return true;
       }
 
       if (method === 'GET' && path === '/api/snapshot') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const snapshot = await hosts.exportSnapshot(found.accountId);
         send(res, 200, snapshot, req);
 
@@ -200,7 +205,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/snapshot') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         // Snapshots can contain full thread histories; allow up to 50 MB.
         const body = (await readJson(req, 50 * 1024 * 1024)) as StorageSnapshot;
 
@@ -225,7 +230,7 @@ export function accountGate(
       // --- Chunked, resumable sync protocol (/api/sync/*) ---
 
       if (method === 'GET' && path === '/api/sync/manifest') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const manifest = await hosts.syncManifest(found.accountId);
         send(res, 200, manifest, req);
 
@@ -233,7 +238,7 @@ export function accountGate(
       }
 
       if (method === 'GET' && path === '/api/sync/meta') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const meta = await hosts.exportSyncMeta(found.accountId);
         send(res, 200, meta, req);
 
@@ -241,7 +246,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/sync/meta') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(
           req,
           25 * 1024 * 1024,
@@ -276,7 +281,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/sync/threads/fetch') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
 
         if (!Array.isArray(body?.ids) || body.ids.length > 500) {
@@ -294,7 +299,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/sync/threads') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(
           req,
           Math.max(SYNC_MAX_THREAD_BATCH_BYTES, 30 * 1024 * 1024),
@@ -326,7 +331,7 @@ export function accountGate(
       }
 
       if (path === '/api/sync/blob') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const key = url.searchParams.get('key') ?? '';
 
         if (!isSafeSyncBlobKey(key)) {
@@ -364,7 +369,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === '/api/sync/blobs-batch') {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(
           req,
           25 * 1024 * 1024,
@@ -414,7 +419,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === STORAGE_RPC_PATH) {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(
           req,
           25 * 1024 * 1024,
@@ -444,7 +449,7 @@ export function accountGate(
       }
 
       if (method === 'POST' && path === CLOUD_PROVIDER_RPC_PATH) {
-        const found = await session(bearer(req));
+        const found = await session(req);
         const body = (await readJson(
           req,
           10 * 1024 * 1024,
@@ -476,7 +481,7 @@ export function accountGate(
       const end = /^\/api\/sessions\/([0-9a-f]+)$/.exec(path);
 
       if (method === 'DELETE' && end) {
-        const found = await session(bearer(req));
+        const found = await session(req);
         if (!(await directory.endSession(found.accountId, end[1]!)))
           throw new HttpError(404, 'No such session.');
         send(res, 200, {ok: true});

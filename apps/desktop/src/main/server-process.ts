@@ -28,6 +28,7 @@ export interface ServerBridge {
   images: ImageCodec;
   closePlace(place: unknown): void;
   closeProject(projectId: string): void;
+  onAccountUnauthorized?: () => void;
 }
 
 /** Restarts after a crash wait this long, doubling each time it crashes again soon after starting. */
@@ -201,6 +202,10 @@ export class ServerProcess {
         return;
       case 'closeProject':
         this.bridge.closeProject(payload as string);
+
+        return;
+      case 'accountUnauthorized':
+        this.bridge.onAccountUnauthorized?.();
     }
   }
 

@@ -44,6 +44,8 @@ export interface HostRuntimeDeps {
     'focused' | 'legacyDataDirs' | 'shellPathCache'
   >;
   onRuntimeChanged: () => void;
+  /** Called when a remote storage or cloud provider RPC receives 401 Unauthorized. */
+  onAccountUnauthorized?: () => void;
 }
 
 const mainCallSet = new Set<string>(MAIN_CALLS);
@@ -223,7 +225,11 @@ export class HostRuntime {
     let storage: Storage | undefined;
 
     if (remoteStorage) {
-      const raw = createRemoteStorage(remoteStorage);
+      const raw = createRemoteStorage({
+        ...remoteStorage,
+        onUnauthorized: this.deps.onAccountUnauthorized,
+      });
+
       storage = {
         ...raw,
         workspace: new BindingBackend(
@@ -242,7 +248,10 @@ export class HostRuntime {
           this.host?.context.notificationClicked(threadId),
         ),
         ...(remoteStorage && {
-          cloudProvider: remoteCloudProvider(remoteStorage),
+          cloudProvider: remoteCloudProvider({
+            ...remoteStorage,
+            onUnauthorized: this.deps.onAccountUnauthorized,
+          }),
           featureFlags: {cloud: true},
         }),
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),

@@ -1,6 +1,14 @@
 import type {DeviceStore} from './devices';
 import type {Gate, Reached} from './http';
-import {HttpError, previewCookieHeader, readJson, send} from './respond';
+import {
+  assertSameOriginMutation,
+  clearSessionCookieHeaders,
+  HttpError,
+  readJson,
+  requestToken,
+  send,
+  sessionCookieHeader,
+} from './respond';
 
 /** One person's server: devices pair with a code from the server's log, and all reach the same host. */
 export function deviceGate(devices: DeviceStore, host: Reached): Gate {
@@ -12,13 +20,30 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
       const method = req.method ?? 'GET';
 
       const authed = () => {
-        const token = /^Bearer (.+)$/.exec(
-          req.headers.authorization ?? '',
-        )?.[1];
+        assertSameOriginMutation(req);
+        const token = requestToken(req);
 
-        if (!devices.authenticate(token))
+        if (!token || !devices.authenticate(token))
           throw new HttpError(401, 'Pair this device first.');
+
+        return token;
       };
+
+      if (method === 'GET' && path === '/api/me') {
+        const token = authed();
+        res.setHeader('set-cookie', sessionCookieHeader(req, token));
+        send(res, 200, {paired: true});
+
+        return true;
+      }
+
+      if (method === 'POST' && path === '/api/sign-out') {
+        authed();
+        res.setHeader('set-cookie', clearSessionCookieHeaders(req));
+        send(res, 200, {ok: true});
+
+        return true;
+      }
 
       if (method === 'POST' && path === '/api/pair') {
         const body = (await readJson(req)) as {code?: unknown; name?: unknown};
@@ -31,7 +56,7 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
 
         if (!paired)
           throw new HttpError(403, 'That code is wrong or has expired.');
-        res.setHeader('set-cookie', previewCookieHeader(req, paired.token));
+        res.setHeader('set-cookie', sessionCookieHeader(req, paired.token));
         send(res, 200, paired);
 
         return true;

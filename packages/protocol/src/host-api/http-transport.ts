@@ -15,8 +15,8 @@ export const SSE_STALL_MS = 60_000;
 export interface HttpHostEndpoint {
   /** Base URL (e.g. `https://host.example.com`), or empty string for same-origin browser requests. */
   base: string;
-  /** Bearer token for `/api/call` and `/api/events`. */
-  token: string;
+  /** Optional bearer token for `/api/call` and `/api/events`; omit in browsers using the HttpOnly session cookie. */
+  token?: string;
   /** Custom fetch implementation (defaults to global `fetch`). */
   fetch?: typeof globalThis.fetch;
 }
@@ -56,9 +56,9 @@ interface CallEnvelope {
   error?: string;
 }
 
-function authHeaders(token: string): Record<string, string> {
+function authHeaders(token?: string): Record<string, string> {
   return {
-    authorization: `Bearer ${token}`,
+    ...(token ? {authorization: `Bearer ${token}`} : {}),
     [API_VERSION_HEADER]: String(HOST_API_VERSION),
   };
 }
@@ -86,6 +86,7 @@ export async function callRemoteHost<T = unknown>(
 
   const res = await fetchFn(`${endpoint.base}/api/call`, {
     method: 'POST',
+    ...(endpoint.token ? {} : {credentials: 'same-origin' as const}),
     headers: {
       ...authHeaders(endpoint.token),
       'content-type': 'application/json',
@@ -184,6 +185,7 @@ export class HttpHostTransport {
 
       try {
         const res = await fetchFn(`${this.opts.base}/api/events`, {
+          ...(this.opts.token ? {} : {credentials: 'same-origin' as const}),
           headers: authHeaders(this.opts.token),
           signal: ac.signal,
         });

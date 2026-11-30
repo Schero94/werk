@@ -15,9 +15,9 @@ type Listener = (payload: unknown) => void;
 export interface RemoteHostOptions {
   /** The host's address, e.g. `http://n8n-loop.tailnet:4317`; empty for the page's own origin. */
   base: string;
-  /** This device's token from pairing. */
-  token: string;
-  /** The host no longer knows the token (revoked, or its data was reset). */
+  /** Optional bearer token; omit in browser clients that authenticate via the HttpOnly session cookie. */
+  token?: string;
+  /** The host returned 401 (revoked session, or its data was reset). */
   onUnauthorized: () => void;
   /** The host no longer serves this version of the app; it has to be updated (or the page reloaded) first. */
   onOutdated?: (message: string) => void;

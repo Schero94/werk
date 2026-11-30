@@ -870,3 +870,104 @@ test('manual initial upload rolls back local host and stays unsynced if onSigned
     await srv.close();
   }
 });
+
+test('deferLoad waits for init(), and unreadable encrypted session preserves file and surfaces unexpectedSignOut', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  const sessionPath = join(dir, 'account-session.json');
+  const rawPayload = JSON.stringify({
+    encrypted: Buffer.from('opaque-ciphertext').toString('base64'),
+    serverUrl: 'https://loop.example.com',
+    autoSync: false,
+  });
+
+  writeFileSync(sessionPath, rawPayload);
+
+  const manager = new AccountManager(
+    () => dir,
+    () => {},
+    {deferLoad: true},
+  );
+
+  // Before init(), nothing has been loaded or flagged.
+  assert.equal(manager.status().signedIn, false);
+  assert.equal(manager.status().unexpectedSignOut, undefined);
+
+  // After init(), safeStorage.isEncryptionAvailable() is false in this test harness, so decryption cannot run.
+  manager.init();
+  const st = manager.status();
+  assert.equal(st.signedIn, false);
+  assert.ok(st.unexpectedSignOut?.reason);
+
+  // Calling setServerUrl must NOT overwrite the unreadable session file on disk.
+  manager.setServerUrl('https://other.example.com');
+  const {readFileSync} = await import('node:fs');
+  assert.equal(readFileSync(sessionPath, 'utf8'), rawPayload);
+
+  // Dismissing clears unexpectedSignOut.
+  const afterDismiss = manager.dismissUnexpectedSignOut();
+  assert.equal(afterDismiss.unexpectedSignOut, undefined);
+});
+
+test('handleUnauthorized ignores 500s and only signs out + sets unexpectedSignOut on confirmed 401', async () => {
+  const {AccountManager} = await loadAccount();
+  const dir = makeTempDir();
+  let meStatus = 500;
+
+  const srv = await startFakeServer((req, res) => {
+    if (req.url === '/api/me') {
+      res.writeHead(meStatus, {'content-type': 'application/json'});
+      res.end(
+        JSON.stringify({
+          error: meStatus === 401 ? 'Sign in first.' : 'DB down',
+        }),
+      );
+
+      return;
+    }
+
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify({ok: true}));
+  });
+
+  try {
+    seedSignedInSession(dir, srv.url, {synced: true});
+    const events: AccountStatus[] = [];
+    const manager = new AccountManager(
+      () => dir,
+      s => events.push(s),
+    );
+
+    let signedOutCalls = 0;
+
+    // Transient 500 on /api/me must NOT log the user out.
+    await manager.handleUnauthorized({
+      onSignedOut: async () => {
+        signedOutCalls += 1;
+      },
+    });
+
+    assert.equal(signedOutCalls, 0);
+    assert.equal(manager.status().signedIn, true);
+    assert.equal(manager.status().unexpectedSignOut, undefined);
+
+    // Confirmed 401 on /api/me clears the session, sets unexpectedSignOut, and triggers onSignedOut.
+    meStatus = 401;
+    await manager.handleUnauthorized({
+      onSignedOut: async () => {
+        signedOutCalls += 1;
+      },
+    });
+
+    assert.equal(signedOutCalls, 1);
+    assert.equal(manager.status().signedIn, false);
+    assert.equal(manager.status().unexpectedSignOut?.email, 'user@example.com');
+    assert.ok(manager.status().unexpectedSignOut?.reason);
+
+    // Dismissing clears the notice.
+    const dismissed = manager.dismissUnexpectedSignOut();
+    assert.equal(dismissed.unexpectedSignOut, undefined);
+  } finally {
+    await srv.close();
+  }
+});

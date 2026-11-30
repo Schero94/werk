@@ -901,6 +901,11 @@ export interface AccountStatus {
   syncProgress?: AccountSyncProgress;
   /** Last error from sign-in or sync, if any. */
   error?: string;
+  /** Set when the user was signed out unexpectedly (e.g. session revoked or keychain unlock failed), to surface a modal. */
+  unexpectedSignOut?: {
+    reason: string;
+    email?: string;
+  };
 }
 
 /** Result of syncing local `gh auth token` into settings. */

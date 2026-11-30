@@ -46,7 +46,8 @@ export type ServerPush =
   | 'showItemInFolder'
   | 'notify'
   | 'closePlace'
-  | 'closeProject';
+  | 'closeProject'
+  | 'accountUnauthorized';
 
 /** Calls main makes to the server. */
 export type ServerCall = 'placeFolders' | 'runningJobs' | 'dispose';

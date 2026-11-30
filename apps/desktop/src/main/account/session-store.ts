@@ -46,6 +46,10 @@ export interface LoadedAccountState {
   session: StoredAccountSession | null;
   serverUrl: string;
   autoSync: boolean;
+  /** True when a session file existed on disk but could not be decrypted or parsed; prevents silent overwrites. */
+  hasUnreadableSession?: boolean;
+  /** Human-readable explanation when a saved session failed to load. */
+  loadError?: string;
 }
 
 export const DEFAULT_SERVER_URL =
@@ -83,12 +87,18 @@ export function loadAccountState(dataDir: string): LoadedAccountState {
     if (parsed.serverUrl) state.serverUrl = parsed.serverUrl;
     if (typeof parsed.autoSync === 'boolean') state.autoSync = parsed.autoSync;
 
-    if (parsed.encrypted && safeStorage.isEncryptionAvailable()) {
-      const json = safeStorage.decryptString(
-        Buffer.from(parsed.encrypted, 'base64'),
-      );
+    if (parsed.encrypted) {
+      if (safeStorage.isEncryptionAvailable()) {
+        const json = safeStorage.decryptString(
+          Buffer.from(parsed.encrypted, 'base64'),
+        );
 
-      state.session = JSON.parse(json) as StoredAccountSession;
+        state.session = JSON.parse(json) as StoredAccountSession;
+      } else {
+        state.hasUnreadableSession = true;
+        state.loadError =
+          'Your saved session could not be unlocked because system encryption is unavailable. Sign in again to reconnect.';
+      }
     } else if (parsed.plain) {
       state.session = parsed.plain;
     }
@@ -98,6 +108,9 @@ export function loadAccountState(dataDir: string): LoadedAccountState {
     }
   } catch {
     state.session = null;
+    state.hasUnreadableSession = true;
+    state.loadError =
+      'Your saved session could not be unlocked from the system keychain. Sign in again to reconnect.';
   }
 
   return state;

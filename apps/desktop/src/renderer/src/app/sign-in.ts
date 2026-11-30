@@ -56,6 +56,7 @@ export async function finishSignIn(base: string): Promise<string | undefined> {
 
   const res = await fetch(`${base}/auth/token`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: {'content-type': 'application/json'},
     body: JSON.stringify({code, verifier}),
   });

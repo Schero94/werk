@@ -129,7 +129,13 @@ export async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 export const bearer = (req: IncomingMessage) =>
   /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
 
-/** Cookie carrying the session token for `/_preview/` requests (iframes and images can't set Authorization). */
+/** Persistent HttpOnly session cookie carrying the opaque session token for web clients. */
+export const SESSION_COOKIE = 'rokura_session';
+
+/** 400 days in seconds (the browser cap on cookie Max-Age); refreshed on visits so active users stay signed in. */
+export const SESSION_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
+
+/** Legacy cookie carrying the session token for `/_preview/` requests; still accepted as fallback and cleared on sign-out. */
 export const PREVIEW_COOKIE = 'rokura_preview';
 
 export function cookieValue(
@@ -155,21 +161,71 @@ export function cookieValue(
   return undefined;
 }
 
-/** Sets or clears the preview auth cookie, scoped to `/_preview/` so it isn't sent to `/api/`. */
+/** Resolves the session token from `Authorization: Bearer` (desktop/API) or the `rokura_session` HttpOnly cookie (web). */
+export function requestToken(req: IncomingMessage): string | undefined {
+  return bearer(req) ?? cookieValue(req, SESSION_COOKIE);
+}
+
+/**
+ * Guards cookie-authenticated state-changing requests against cross-site form/beacon CSRF.
+ * Requests with an explicit `Authorization: Bearer` header are already immune.
+ */
+export function assertSameOriginMutation(req: IncomingMessage): void {
+  const method = (req.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+  if (bearer(req)) return;
+
+  const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+  const hasJson = contentType.startsWith('application/json');
+  const hasVersionHeader = Boolean(req.headers[API_VERSION_HEADER]);
+  const fetchSite = String(req.headers['sec-fetch-site'] ?? '').toLowerCase();
+  const sameSiteFetch = fetchSite === 'same-origin' || fetchSite === 'none';
+
+  if (!hasJson && !hasVersionHeader && !sameSiteFetch) {
+    throw new HttpError(403, 'Cross-site request blocked.');
+  }
+}
+
+function isSecureRequest(req: IncomingMessage): boolean {
+  return (
+    req.headers['x-forwarded-proto'] === 'https' ||
+    Boolean((req.socket as {encrypted?: boolean}).encrypted)
+  );
+}
+
+/** Sets or clears the long-lived HttpOnly session cookie (Path=/ so it covers `/api/*` and `/_preview/*`). */
+export function sessionCookieHeader(
+  req: IncomingMessage,
+  token: string | null,
+): string {
+  const attrs = [
+    `${SESSION_COOKIE}=${token ? encodeURIComponent(token) : ''}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    ...(isSecureRequest(req) ? ['Secure'] : []),
+    `Max-Age=${token ? SESSION_COOKIE_MAX_AGE : 0}`,
+  ];
+
+  return attrs.join('; ');
+}
+
+/** Clears both the current session cookie and the legacy `/_preview` cookie. */
+export function clearSessionCookieHeaders(req: IncomingMessage): string[] {
+  return [sessionCookieHeader(req, null), previewCookieHeader(req, null)];
+}
+
+/** Sets or clears the legacy preview auth cookie, scoped to `/_preview/`. */
 export function previewCookieHeader(
   req: IncomingMessage,
   token: string | null,
 ): string {
-  const secure =
-    req.headers['x-forwarded-proto'] === 'https' ||
-    Boolean((req.socket as {encrypted?: boolean}).encrypted);
-
   const attrs = [
     `${PREVIEW_COOKIE}=${token ? encodeURIComponent(token) : ''}`,
     'Path=/_preview',
     'HttpOnly',
     'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
+    ...(isSecureRequest(req) ? ['Secure'] : []),
     ...(token ? [] : ['Max-Age=0']),
   ];
 

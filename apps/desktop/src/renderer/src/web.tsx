@@ -1,22 +1,29 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
+import {ConnectionErrorPage} from '@/app/connection-error-page';
 import {PairPage} from '@/app/pair-page';
 import {finishSignIn} from '@/app/sign-in';
 import {SignInPage} from '@/app/sign-in-page';
 import {HOST_RECONNECTED_EVENT, installHost} from '@/lib/host';
 import {remoteHost} from '@/lib/remote-host';
 import {applyTheme} from '@/lib/theme';
+import {
+  emitUnexpectedWebSignOut,
+  isExplicitWebSignOut,
+} from '@/lib/web-session';
 
 import './styles/index.css';
 
 /** The web client's entry: the desktop renderer, talking to the cloud host that serves this page. */
 
-const TOKEN_KEY = 'rokura.deviceToken';
+const LEGACY_TOKEN_KEY = 'rokura.deviceToken';
 const RELOADED_KEY = 'n8n-loop.reloadedForHost';
 const PRELOAD_RELOAD_KEY = 'n8n-loop.reloadedForAssets';
 // The cloud host serves this page, so its API is on the same origin.
 const BASE = '';
+
+type SignInMode = 'pairing' | 'google' | 'local';
 
 // After a server rebuild, an already-open tab can request a retired hashed chunk (e.g. Monaco or xterm loaded via
 // React.lazy). Reload once so the browser fetches the new HTML and chunk manifest instead of crashing into a blank screen.
@@ -31,15 +38,68 @@ window.addEventListener('vite:preloadError', event => {
 // Clear the guard only after the page has settled so a persistent broken chunk cannot cause a reload loop.
 window.setTimeout(() => sessionStorage.removeItem(reloadKey), 10_000);
 
-function start(token: string): void {
+function readLegacyToken(): string | null {
+  try {
+    return localStorage.getItem(LEGACY_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearLegacyToken(): void {
+  try {
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
+  } catch {
+    // Storage unavailable; nothing to clear.
+  }
+}
+
+async function readCapabilities(): Promise<SignInMode> {
+  const caps = (await fetch(`${BASE}/api/capabilities`)
+    .then(r => (r.ok ? r.json() : {}))
+    .catch(() => ({}))) as {signIn?: SignInMode};
+
+  return caps.signIn === 'google' || caps.signIn === 'local'
+    ? caps.signIn
+    : 'pairing';
+}
+
+function start(signedInEmail?: string): void {
+  let unauthorizedCheck: Promise<void> | null = null;
+  let notified = false;
+
+  const confirmUnauthorized = () => {
+    if (notified || unauthorizedCheck || isExplicitWebSignOut()) return;
+
+    unauthorizedCheck = (async () => {
+      try {
+        const res = await fetch(`${BASE}/api/me`, {credentials: 'same-origin'});
+        if (res.status !== 401) return;
+      } catch {
+        // Network or transient server outage: keep the session alive.
+        return;
+      }
+
+      if (isExplicitWebSignOut() || notified) return;
+      notified = true;
+      clearLegacyToken();
+      const provider = await readCapabilities();
+
+      emitUnexpectedWebSignOut({
+        reason:
+          'Your session is no longer active. It may have been ended from another device or reset on the server.',
+        ...(signedInEmail && {email: signedInEmail}),
+        provider,
+      });
+    })().finally(() => {
+      unauthorizedCheck = null;
+    });
+  };
+
   installHost(
     remoteHost({
       base: BASE,
-      token,
-      onUnauthorized: () => {
-        localStorage.removeItem(TOKEN_KEY);
-        location.reload();
-      },
+      onUnauthorized: confirmUnauthorized,
       // The host serves this page, so a newer host means a newer page: load it once, and don't loop if it's still old.
       onOutdated: message => {
         if (sessionStorage.getItem(RELOADED_KEY)) return console.error(message);
@@ -56,37 +116,23 @@ function start(token: string): void {
   void import('./main');
 }
 
-/** No token yet: pair with a code (one person's server) or sign in (an accounts' server). */
-async function frontDoor(): Promise<void> {
-  const root = createRoot(document.getElementById('root')!);
-  let error: string | undefined;
-
-  try {
-    const signedIn = await finishSignIn(BASE);
-
-    if (signedIn) {
-      localStorage.setItem(TOKEN_KEY, signedIn);
-      root.unmount();
-
-      return start(signedIn);
-    }
-  } catch (err) {
-    error = err instanceof Error ? err.message : String(err);
-  }
-
-  const caps = (await fetch(`${BASE}/api/capabilities`)
-    .then(r => r.json())
-    .catch(() => ({}))) as {signIn?: 'pairing' | 'google' | 'local'};
+/** No valid session yet: pair with a code (one person's server) or sign in (an accounts' server). */
+async function showFrontDoor(
+  root: ReturnType<typeof createRoot>,
+  error?: string,
+): Promise<void> {
+  const mode = await readCapabilities();
 
   root.render(
     <StrictMode>
-      {caps.signIn === 'google' || caps.signIn === 'local' ? (
-        <SignInPage base={BASE} provider={caps.signIn} error={error} />
+      {mode === 'google' || mode === 'local' ? (
+        <SignInPage base={BASE} provider={mode} error={error} />
       ) : (
         <PairPage
           base={BASE}
-          onPaired={paired => {
-            localStorage.setItem(TOKEN_KEY, paired);
+          onPaired={() => {
+            // POST /api/pair already set the HttpOnly session cookie.
+            clearLegacyToken();
             location.reload();
           }}
         />
@@ -95,8 +141,76 @@ async function frontDoor(): Promise<void> {
   );
 }
 
-applyTheme();
-const token = localStorage.getItem(TOKEN_KEY);
+async function boot(): Promise<void> {
+  const root = createRoot(document.getElementById('root')!);
 
-if (token) start(token);
-else void frontDoor();
+  try {
+    const signedIn = await finishSignIn(BASE);
+
+    if (signedIn) {
+      // POST /auth/token already set the HttpOnly session cookie; remove any legacy localStorage token.
+      clearLegacyToken();
+      root.unmount();
+
+      return start();
+    }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+
+    return showFrontDoor(root, error);
+  }
+
+  // Check session via HttpOnly cookie; if a legacy localStorage token exists, send it once so the server promotes it.
+  const legacy = readLegacyToken();
+
+  try {
+    const res = await fetch(`${BASE}/api/me`, {
+      credentials: 'same-origin',
+      ...(legacy ? {headers: {authorization: `Bearer ${legacy}`}} : {}),
+    });
+
+    if (res.ok) {
+      if (legacy) clearLegacyToken();
+      const body = (await res.json().catch(() => ({}))) as {
+        account?: {email?: string};
+      };
+
+      root.unmount();
+
+      return start(body.account?.email);
+    }
+
+    if (res.status === 401) {
+      if (legacy) clearLegacyToken();
+
+      return showFrontDoor(root);
+    }
+
+    root.render(
+      <StrictMode>
+        <ConnectionErrorPage
+          message={`The server returned ${res.status}. Your session is still saved — try again in a moment.`}
+          onRetry={() => {
+            root.unmount();
+            void boot();
+          }}
+        />
+      </StrictMode>,
+    );
+  } catch {
+    root.render(
+      <StrictMode>
+        <ConnectionErrorPage
+          message="Check your internet connection and try again. Your session is still saved."
+          onRetry={() => {
+            root.unmount();
+            void boot();
+          }}
+        />
+      </StrictMode>,
+    );
+  }
+}
+
+applyTheme();
+void boot();

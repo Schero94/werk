@@ -301,13 +301,15 @@ test('serves saved previews, staged files and canvas kit over /_preview/ with co
   assert.equal(kitRes.status, 200);
   assert.match(kitRes.headers.get('content-type') ?? '', /javascript/);
 
-  // Pairing sets the HttpOnly preview cookie scoped to /_preview.
+  // Pairing sets the long-lived HttpOnly session cookie scoped to /.
   const {code} = server.devices!.newPairingCode();
   const paired = await post('/api/pair', {code, name: 'Previewer'});
   const setCookie = paired.headers.get('set-cookie') ?? '';
-  assert.match(setCookie, /rokura_preview=/);
-  assert.match(setCookie, /Path=\/_preview/);
+  assert.match(setCookie, /rokura_session=/);
+  assert.match(setCookie, /Path=\//);
   assert.match(setCookie, /HttpOnly/);
+  assert.match(setCookie, /SameSite=Lax/);
+  assert.match(setCookie, /Max-Age=34560000/);
   const cookie = setCookie.split(';')[0]!;
 
   // With the cookie, the HTML loads with kit and root-relative URLs rewritten and CSP locked to /_preview/.
@@ -500,4 +502,61 @@ test('malformed cookie does not 500, PreviewTickets expire, and SignIn caps pend
   );
 
   assert.match(signIn.local(states.at(-1)!, 'a@example.com', 'A'), /code=/);
+});
+
+test('HttpOnly rokura_session cookie authenticates /api/me, /api/call, blocks cross-site mutations, and clears on sign-out', async () => {
+  const {code} = server.devices!.newPairingCode();
+  const paired = await post('/api/pair', {code, name: 'CookieClient'});
+  assert.equal(paired.status, 200);
+  const {token} = (await paired.json()) as {token: string};
+  const cookie = (paired.headers.get('set-cookie') ?? '').split(';')[0]!;
+  assert.match(cookie, /^rokura_session=/);
+
+  // GET /api/me works with cookie alone and refreshes the 400-day Max-Age.
+  const meCookie = await fetch(`${base}/api/me`, {headers: {cookie}});
+  assert.equal(meCookie.status, 200);
+  assert.match(meCookie.headers.get('set-cookie') ?? '', /Max-Age=34560000/);
+
+  // GET /api/me with Bearer token (legacy migration) also sets the HttpOnly session cookie.
+  const meBearer = await fetch(`${base}/api/me`, {
+    headers: {authorization: `Bearer ${token}`},
+  });
+
+  assert.equal(meBearer.status, 200);
+  assert.match(
+    meBearer.headers.get('set-cookie') ?? '',
+    /rokura_session=.*HttpOnly/,
+  );
+
+  // POST /api/call works with cookie + application/json.
+  const callOk = await fetch(`${base}/api/call`, {
+    method: 'POST',
+    headers: {
+      cookie,
+      'content-type': 'application/json',
+      [API_VERSION_HEADER]: String(HOST_API_VERSION),
+    },
+    body: JSON.stringify({name: 'loadWorkspace', args: []}),
+  });
+
+  assert.equal(callOk.status, 200);
+
+  // Cross-site simple POST with cookie (no JSON, no version header, no same-origin sec-fetch-site) is blocked.
+  const csrfBlocked = await fetch(`${base}/api/sign-out`, {
+    method: 'POST',
+    headers: {cookie, 'content-type': 'text/plain'},
+  });
+
+  assert.equal(csrfBlocked.status, 403);
+
+  // Explicit POST /api/sign-out with cookie + application/json clears both rokura_session and legacy rokura_preview.
+  const signOut = await fetch(`${base}/api/sign-out`, {
+    method: 'POST',
+    headers: {cookie, 'content-type': 'application/json'},
+  });
+
+  assert.equal(signOut.status, 200);
+  const cleared = signOut.headers.getSetCookie();
+  assert.ok(cleared.some(c => /rokura_session=;.*Max-Age=0/.test(c)));
+  assert.ok(cleared.some(c => /rokura_preview=;.*Max-Age=0/.test(c)));
 });

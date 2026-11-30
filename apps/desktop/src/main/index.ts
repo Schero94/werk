@@ -161,10 +161,18 @@ const updater = new Updater(
 );
 
 // Optional cloud account manager; inert when signed out (the default for all existing users).
+// Deferred load: Electron's `safeStorage` (OS keychain) is only guaranteed ready after `app.whenReady()`.
 const account = new AccountManager(
   () => app.getPath('userData'),
   status => events.push('accountChanged', status),
+  {deferLoad: true},
 );
+
+const onAccountUnauthorized = () => {
+  void account.handleUnauthorized({
+    onSignedOut: () => switchToLocalAndReload(50),
+  });
+};
 
 let terminals: Terminals | undefined;
 let tabs: Tabs | undefined;
@@ -182,6 +190,7 @@ const server = useServer
         images: electronImages,
         closePlace: place => tabs?.closePlace(place as Place),
         closeProject: projectId => tabs?.closeProject(projectId),
+        onAccountUnauthorized,
       },
       // A replacement after a crash: the page reloads and reads everything again from what the server saved.
       () => window.browserWindow?.webContents.reload(),
@@ -201,6 +210,7 @@ const runtime = new HostRuntime({
     electronEnv(window, browser.control, onNotificationClick),
   buildServerStartBasics: () => hostBasics(),
   onRuntimeChanged: () => bootApp(),
+  onAccountUnauthorized,
 });
 
 // Every call main serves itself is on the preload's list of calls it sends to main, and the other way round.
@@ -360,6 +370,8 @@ app.whenReady().then(async () => {
     runtime.connectPort(e.sender);
   });
 
+  // Load the persisted cloud session only after Electron is ready so OS keychain (`safeStorage`) is initialized.
+  account.init();
   const signedIn = account.current;
   const remoteStorage =
     signedIn && account.usesRemoteHost

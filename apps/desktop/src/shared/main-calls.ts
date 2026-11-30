@@ -39,6 +39,7 @@ export const MAIN_CALLS = [
   'accountStatus',
   'accountSignIn',
   'accountSignOut',
+  'accountDismissUnexpectedSignOut',
   'accountSetServerUrl',
   'accountSetAutoSync',
   'accountSyncUpload',

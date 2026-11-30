@@ -211,6 +211,7 @@ export const invokeChannels = {
   accountStatus: 'account:status',
   accountSignIn: 'account:sign-in',
   accountSignOut: 'account:sign-out',
+  accountDismissUnexpectedSignOut: 'account:dismiss-unexpected-sign-out',
   accountSetServerUrl: 'account:set-server-url',
   accountSetAutoSync: 'account:set-auto-sync',
   accountSyncUpload: 'account:sync-upload',

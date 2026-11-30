@@ -128,6 +128,7 @@ async function start(config: ServerStart): Promise<void> {
     const raw = createRemoteStorage({
       serverUrl: config.remoteStorage.serverUrl,
       token: config.remoteStorage.token,
+      onUnauthorized: () => tell('accountUnauthorized'),
     });
 
     storage = {
@@ -162,6 +163,7 @@ async function start(config: ServerStart): Promise<void> {
         cloudProvider: remoteCloudProvider({
           serverUrl: config.remoteStorage.serverUrl,
           token: config.remoteStorage.token,
+          onUnauthorized: () => tell('accountUnauthorized'),
         }),
       }),
       desktop,

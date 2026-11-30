@@ -952,6 +952,8 @@ export const invokes = {
   ),
   /** Signs out of the cloud account and switches back to the local host. */
   accountSignOut: returns<AccountStatus>()(none),
+  /** Clears an unexpected sign-out notice once the user has seen or dismissed it. */
+  accountDismissUnexpectedSignOut: returns<AccountStatus>()(none),
   /** Saves the cloud account server URL used when signing in. */
   accountSetServerUrl: returns<AccountStatus>()(
     z.tuple([z.string().url().max(2048)]),

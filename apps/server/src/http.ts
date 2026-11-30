@@ -31,13 +31,16 @@ import {
 } from '@n8n-loop/protocol/host-api/wire';
 
 import {
+  assertSameOriginMutation,
   bearer,
   cookieValue,
   HttpError,
   PREVIEW_COOKIE,
-  previewCookieHeader,
   readJson,
+  requestToken,
   send,
+  SESSION_COOKIE,
+  sessionCookieHeader,
 } from './respond';
 
 /** The host a request reaches. */
@@ -116,21 +119,24 @@ export function createHttpServer({
   healthCheck,
 }: HttpOptions): Server {
   const authed = async (req: IncomingMessage) => {
-    const reached = await gate.reach(bearer(req));
+    assertSameOriginMutation(req);
+    const reached = await gate.reach(requestToken(req));
     if (!reached) throw new HttpError(401, gate.refusal);
 
     return reached;
   };
 
   const stream = async (req: IncomingMessage, res: ServerResponse) => {
-    const token = bearer(req);
+    const token = requestToken(req);
     const {events} = await authed(req);
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-store',
       connection: 'keep-alive',
       [API_VERSION_HEADER]: String(HOST_API_VERSION),
-      ...(token ? {'set-cookie': previewCookieHeader(req, token)} : {}),
+      ...(token && cookieValue(req, SESSION_COOKIE) !== token
+        ? {'set-cookie': sessionCookieHeader(req, token)}
+        : {}),
     });
 
     res.write(': connected\n\n');
@@ -202,10 +208,10 @@ export function createHttpServer({
       return await stream(req, res);
 
     if (method === 'POST' && path === '/api/call') {
-      const token = bearer(req);
+      const token = requestToken(req);
       const {dispatcher} = await authed(req);
-      if (token && cookieValue(req, PREVIEW_COOKIE) !== token)
-        res.setHeader('set-cookie', previewCookieHeader(req, token));
+      if (token && cookieValue(req, SESSION_COOKIE) !== token)
+        res.setHeader('set-cookie', sessionCookieHeader(req, token));
       const body = (await readJson(req)) as {name?: unknown; args?: unknown};
       if (typeof body.name !== 'string' || !Array.isArray(body.args))
         throw new HttpError(400, 'Expected {name, args}.');
@@ -253,7 +259,9 @@ export function createHttpServer({
     // A ticket opens one preview host only, so a page can't read another page's files with it.
     const token = ticketed
       ? tickets.token(ticketed.ticket, host)
-      : (bearer(req) ?? cookieValue(req, PREVIEW_COOKIE));
+      : (bearer(req) ??
+        cookieValue(req, SESSION_COOKIE) ??
+        cookieValue(req, PREVIEW_COOKIE));
 
     const reached = await gate.reach(token);
     if (!reached && !isKit) throw new HttpError(401, gate.refusal);

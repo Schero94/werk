@@ -7,6 +7,7 @@ type AccountHandlers = Pick<
   | 'accountStatus'
   | 'accountSignIn'
   | 'accountSignOut'
+  | 'accountDismissUnexpectedSignOut'
   | 'accountSetServerUrl'
   | 'accountSetAutoSync'
   | 'accountSyncUpload'
@@ -53,6 +54,10 @@ export function accountHandlers(
       return account.signOut({
         onSignedOut: hooks.onSignedOut,
       });
+    },
+
+    accountDismissUnexpectedSignOut() {
+      return account.dismissUnexpectedSignOut();
     },
 
     accountSyncUpload() {

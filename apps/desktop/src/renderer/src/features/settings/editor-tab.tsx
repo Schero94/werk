@@ -34,6 +34,7 @@ import {
   themeMode,
 } from '@/lib/theme';
 import {cn} from '@/lib/utils';
+import {markExplicitWebSignOut} from '@/lib/web-session';
 import {
   isWorkingWords,
   setWorkingWords,
@@ -246,16 +247,8 @@ function WebAccountSection() {
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
-
-    if (!token) {
-      setLoaded(true);
-
-      return;
-    }
-
     let live = true;
-    void fetch('/api/me', {headers: {authorization: `Bearer ${token}`}})
+    void fetch('/api/me', {credentials: 'same-origin'})
       .then(res => (res.ok ? res.json() : null))
       .then((data: {account?: WebAccount} | null) => {
         if (!live) return;
@@ -275,17 +268,21 @@ function WebAccountSection() {
 
   const signOut = async () => {
     setSigningOut(true);
-    const token = localStorage.getItem(TOKEN_KEY);
+    markExplicitWebSignOut();
 
     try {
-      if (token) {
-        await fetch('/api/sign-out', {
-          method: 'POST',
-          headers: {authorization: `Bearer ${token}`},
-        });
-      }
+      await fetch('/api/sign-out', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {'content-type': 'application/json'},
+      });
     } finally {
-      localStorage.removeItem(TOKEN_KEY);
+      try {
+        localStorage.removeItem(TOKEN_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+
       location.reload();
     }
   };

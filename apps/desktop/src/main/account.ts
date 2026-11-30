@@ -92,6 +92,10 @@ export class AccountManager {
   private session: StoredAccountSession | null = null;
   private serverUrl: string = DEFAULT_SERVER_URL;
   private autoSync = false;
+  private loaded = false;
+  private hasUnreadableSession = false;
+  private unexpectedSignOut: {reason: string; email?: string} | undefined;
+  private unauthorizedCheck: Promise<void> | null = null;
   private busy: AccountStatus['busy'] | undefined;
   private syncProgress: AccountSyncProgress | undefined;
   private error: string | undefined;
@@ -109,9 +113,17 @@ export class AccountManager {
   constructor(
     dataDir: () => string,
     onChanged: (status: AccountStatus) => void,
+    options?: {deferLoad?: boolean},
   ) {
     this.dataDir = dataDir;
     this.onChanged = onChanged;
+    if (!options?.deferLoad) this.init();
+  }
+
+  /** Loads the persisted session from disk/keychain once Electron is ready (`app.whenReady()`). */
+  init(): void {
+    if (this.loaded) return;
+    this.loaded = true;
     this.load();
   }
 
@@ -144,7 +156,76 @@ export class AccountManager {
       ...(this.busy && {busy: this.busy}),
       ...(this.syncProgress && {syncProgress: this.syncProgress}),
       ...(this.error && {error: this.error}),
+      ...(this.unexpectedSignOut && {
+        unexpectedSignOut: this.unexpectedSignOut,
+      }),
     };
+  }
+
+  /** Clears the unexpected sign-out notice once the user has dismissed it. */
+  dismissUnexpectedSignOut(): AccountStatus {
+    if (!this.unexpectedSignOut) return this.status();
+    this.unexpectedSignOut = undefined;
+    this.emit();
+
+    return this.status();
+  }
+
+  /**
+   * Called when a cloud RPC returns 401. Confirms against `GET /api/me` so transient proxy/DB blips never log the
+   * user out; only a confirmed 401 clears the local session and surfaces the unexpected sign-out popup.
+   */
+  handleUnauthorized(hooks: {onSignedOut: () => Promise<void>}): Promise<void> {
+    if (this.unauthorizedCheck) return this.unauthorizedCheck;
+    const active = this.session;
+    if (!active || this.busy === 'signing-out') return Promise.resolve();
+
+    const check = (async () => {
+      let confirmed = false;
+
+      try {
+        const res = await fetch(`${active.serverUrl}/api/me`, {
+          headers: {authorization: `Bearer ${active.token}`},
+        });
+
+        confirmed = res.status === 401;
+      } catch {
+        // Network or server outage: keep the session intact.
+        return;
+      }
+
+      if (!confirmed) return;
+      if (this.session?.token !== active.token) return;
+      if (this.busy === 'signing-out') return;
+
+      const wasRemote = this.usesRemoteHost;
+      await this.stopBackgroundSync();
+      this.clearPendingSync();
+
+      this.session = null;
+      this.hasUnreadableSession = false;
+      this.busy = undefined;
+      this.syncProgress = undefined;
+      this.error = undefined;
+      this.unexpectedSignOut = {
+        reason:
+          'Your cloud session is no longer active. It may have been ended from another device or reset on the server.',
+        email: active.email,
+      };
+
+      this.save();
+      this.emit();
+
+      if (wasRemote) {
+        await hooks.onSignedOut();
+      }
+    })().finally(() => {
+      this.unauthorizedCheck = null;
+    });
+
+    this.unauthorizedCheck = check;
+
+    return check;
   }
 
   private setSyncProgress(progress: AccountSyncProgress | undefined): void {
@@ -161,9 +242,17 @@ export class AccountManager {
     this.session = state.session;
     this.serverUrl = state.serverUrl;
     this.autoSync = state.autoSync;
+    this.hasUnreadableSession = Boolean(state.hasUnreadableSession);
+
+    if (state.loadError) {
+      this.unexpectedSignOut = {reason: state.loadError};
+    }
   }
 
   private save(): void {
+    // Never overwrite a session file we couldn't decrypt (e.g. locked keychain); wait for explicit sign-in or sign-out.
+    if (!this.session && this.hasUnreadableSession) return;
+
     saveAccountState(this.dataDir(), {
       session: this.session,
       serverUrl: this.serverUrl,
@@ -392,6 +481,8 @@ export class AccountManager {
             {
               persistSession: () => {
                 this.session = nextSession;
+                this.hasUnreadableSession = false;
+                this.unexpectedSignOut = undefined;
                 this.busy = undefined;
                 this.syncProgress = undefined;
                 this.error = undefined;
@@ -408,6 +499,8 @@ export class AccountManager {
 
           if (!result.switched) {
             this.session = nextSession;
+            this.hasUnreadableSession = false;
+            this.unexpectedSignOut = undefined;
             this.busy = undefined;
             this.syncProgress = undefined;
             this.error = undefined;
@@ -419,6 +512,8 @@ export class AccountManager {
       } else {
         this.clearPendingSync();
         this.session = nextSession;
+        this.hasUnreadableSession = false;
+        this.unexpectedSignOut = undefined;
         this.busy = undefined;
         this.syncProgress = undefined;
         this.error = undefined;
@@ -513,6 +608,8 @@ export class AccountManager {
     }).catch(() => {});
 
     this.session = null;
+    this.hasUnreadableSession = false;
+    this.unexpectedSignOut = undefined;
     this.busy = undefined;
     this.syncProgress = undefined;
     this.error = undefined;
