@@ -178,9 +178,16 @@ export function useOnboarding({
 
   const needsModel = !isMajor(provider);
 
+  // Only include the model picker step once a non-major provider is actually connected (so "Set up later" skips it).
   const steps = useMemo(
-    () => computeSteps({needsModel, showTools, canImport}),
-    [needsModel, showTools, canImport],
+    () =>
+      computeSteps({
+        needsModel:
+          (needsModel && credentialId !== null) || current === 'model',
+        showTools,
+        canImport,
+      }),
+    [needsModel, credentialId, current, showTools, canImport],
   );
 
   const stepIndex = steps.indexOf(current);
@@ -213,14 +220,22 @@ export function useOnboarding({
   );
 
   const shownTabs = useMemo<ProviderRow[]>(() => {
-    if (extra === LOCAL) return [...pinnedRows, CUSTOM_ROW];
-    const extraSummary = extra
-      ? catalogProviders.find(p => p.id === extra)
-      : undefined;
+    const extraSummary =
+      extra && extra !== LOCAL
+        ? catalogProviders.find(p => p.id === extra)
+        : undefined;
 
-    return extraSummary
-      ? [...pinnedRows, providerRow(extraSummary)]
-      : pinnedRows;
+    const extraRow =
+      extra === LOCAL
+        ? CUSTOM_ROW
+        : extraSummary
+          ? providerRow(extraSummary)
+          : null;
+
+    if (!extraRow) return pinnedRows;
+
+    // Keep the segmented control to 4 slots so provider names don't truncate.
+    return [...pinnedRows.slice(0, 3), extraRow];
   }, [pinnedRows, extra, catalogProviders]);
 
   const allProviders = useMemo<ProviderRow[]>(() => {
@@ -256,6 +271,7 @@ export function useOnboarding({
       setProvider(id);
       if (clearKey) setApiKey('');
       if (!PINNED.some(p => p.id === id)) setExtra(id);
+      else if (id === 'openrouter') setExtra(null);
     },
     [provider, resetConnection],
   );

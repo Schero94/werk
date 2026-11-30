@@ -16,6 +16,8 @@ import {saveSecrets} from '@/features/mcp/secrets';
 import {ServerTile} from '@/features/mcp/server-row';
 import type {SignInFile} from '@/features/mcp/sign-in-clients';
 import {SignInFileField} from '@/features/mcp/sign-in-file';
+import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
@@ -30,15 +32,22 @@ const FEATURED_ORDER = [
   'google-drive',
   'google-docs',
   'google-sheets',
+  'n8n',
   'atlassian',
+  'figma',
   'sentry',
   'posthog',
   'stripe',
   'supabase',
-  'figma',
+  'neon',
+  'cloudflare',
+  'langsmith',
+  'miro',
+  'context7',
+  'deepwiki',
+  'playwright',
+  'chrome-devtools',
 ];
-
-const DEFAULT_VISIBLE = 6;
 
 export function ToolsStep({
   entries,
@@ -82,7 +91,14 @@ export function ToolsStep({
     return map;
   }, [view?.servers]);
 
-  // Curated remote/OAuth servers (including Slack & Google Workspace via sign-in file).
+  const trimmedQuery = query.trim();
+  const allowCommand = Boolean(local());
+  const searchCatalog = useMcpCatalog(
+    {query: trimmedQuery},
+    Boolean(trimmedQuery),
+  );
+
+  // All curated servers (including Slack, Google Workspace, and local desktop MCPs like Playwright).
   const available = useMemo(() => {
     const rank = (id: string) => {
       const idx = FEATURED_ORDER.indexOf(id);
@@ -91,32 +107,46 @@ export function ToolsStep({
     };
 
     return entries
-      .filter(e => e.source === 'curated' && !e.config.command)
-      .sort((a, b) => rank(a.id) - rank(b.id));
-  }, [entries]);
-
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return available.slice(0, DEFAULT_VISIBLE);
-
-    return available
       .filter(
-        e =>
-          e.name.toLowerCase().includes(q) ||
-          e.description.toLowerCase().includes(q) ||
-          e.id.toLowerCase().includes(q),
+        e => e.source === 'curated' && (allowCommand || !e.config.command),
       )
-      .slice(0, 10);
-  }, [available, query]);
+      .sort((a, b) => rank(a.id) - rank(b.id));
+  }, [entries, allowCommand]);
+
+  const curatedShown = useMemo(() => {
+    const q = trimmedQuery.toLowerCase();
+    if (!q) return available;
+
+    return available.filter(
+      e =>
+        e.name.toLowerCase().includes(q) ||
+        e.description.toLowerCase().includes(q) ||
+        e.id.toLowerCase().includes(q),
+    );
+  }, [available, trimmedQuery]);
+
+  const registryShown = useMemo(() => {
+    if (!trimmedQuery) return [];
+    const curatedIds = new Set(curatedShown.map(e => e.id));
+
+    return (searchCatalog?.entries ?? []).filter(
+      e =>
+        e.source === 'registry' &&
+        !curatedIds.has(e.id) &&
+        (allowCommand || !e.config.command),
+    );
+  }, [trimmedQuery, searchCatalog?.entries, curatedShown, allowCommand]);
+
+  const totalShown = curatedShown.length + registryShown.length;
+  const searchingRegistry =
+    Boolean(trimmedQuery) && searchCatalog?.registry === 'searching';
 
   const connectedCount = useMemo(
     () =>
-      available.filter(e => {
-        const s = serverByName.get(e.server);
-
-        return s && (s.state === 'connected' || s.state === 'starting');
-      }).length,
-    [available, serverByName],
+      (view?.servers ?? []).filter(
+        s => s.state === 'connected' || s.state === 'starting',
+      ).length,
+    [view?.servers],
   );
 
   const connectEntry = async (
@@ -176,6 +206,155 @@ export function ToolsStep({
     },
   });
 
+  const renderEntry = (entry: McpCatalogEntry) => {
+    const status = serverByName.get(entry.server);
+    const isPending =
+      pendingId === entry.id ||
+      status?.state === 'starting' ||
+      status?.state === 'authorizing';
+
+    const isConnected = status?.state === 'connected';
+    const needsAuth = status?.state === 'needs-auth';
+    const isExpanded = expandedId === entry.id;
+    const missingClient = Boolean(
+      entry.client && !importedClients.has(entry.client),
+    );
+
+    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+    const secretsReady = missingSecrets.every(s =>
+      secretValues[s.name]?.trim(),
+    );
+
+    return (
+      <div
+        key={entry.id}
+        className="rounded-lg px-2.5 py-2 transition-colors hover:bg-floor-hover/60"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <ServerTile server={entry} className="size-7 shrink-0" />
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-medium text-ink">
+                {entry.name}
+              </div>
+              <div className="truncate text-[12px] text-muted-soft">
+                {entry.description}
+              </div>
+            </div>
+          </div>
+
+          {isConnected ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-success-ink">
+              <CheckIcon className="size-3.5" />
+              Connected
+            </span>
+          ) : isPending ? (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-soft">
+              <Loader2Icon className="size-3 animate-spin" />
+              {status?.state === 'authorizing' ? 'Signing in…' : 'Connecting…'}
+            </span>
+          ) : needsAuth ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onSignInServer(entry.server)}
+              className="shrink-0 rounded-md border border-hairline bg-surface px-2.5 py-1 text-[12px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
+            >
+              Sign in
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || Boolean(pendingId)}
+              onClick={() => {
+                if (isExpanded) {
+                  setExpandedId(null);
+                } else {
+                  void connectEntry(entry);
+                }
+              }}
+              className={cn(
+                'shrink-0 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-50',
+                isExpanded
+                  ? 'border-transparent text-muted-soft hover:text-ink'
+                  : 'border-hairline bg-surface text-ink hover:bg-floor-hover',
+              )}
+            >
+              {isExpanded ? 'Cancel' : 'Connect'}
+            </button>
+          )}
+        </div>
+
+        {isExpanded && missingClient && entry.client && (
+          <div className="mt-2.5 ml-10 rounded-lg border border-hairline-soft bg-surface-card/60 p-3">
+            <SignInFileField
+              client={entry.client}
+              file={makeSignInFile(entry)}
+              disabled={Boolean(pendingId)}
+            />
+          </div>
+        )}
+
+        {isExpanded && !missingClient && missingSecrets.length > 0 && (
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              if (secretsReady) void connectEntry(entry);
+            }}
+            className="mt-2.5 ml-10 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3"
+          >
+            {missingSecrets.map(secret => (
+              <div key={secret.name}>
+                <div className="flex items-center justify-between text-[11px]">
+                  <label
+                    htmlFor={`onboarding-secret-${secret.name}`}
+                    className="font-medium text-muted-ink"
+                  >
+                    {secret.label || secret.name}
+                  </label>
+                  {secret.help && (
+                    <a
+                      href={secret.help}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
+                    >
+                      Get token
+                      <ExternalLinkIcon className="size-2.5" />
+                    </a>
+                  )}
+                </div>
+                <input
+                  id={`onboarding-secret-${secret.name}`}
+                  autoFocus
+                  type="password"
+                  value={secretValues[secret.name] ?? ''}
+                  onChange={e =>
+                    setSecretValues(prev => ({
+                      ...prev,
+                      [secret.name]: e.target.value,
+                    }))
+                  }
+                  placeholder="Paste token…"
+                  className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
+                />
+              </div>
+            ))}
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={!secretsReady || Boolean(pendingId)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-3 text-[12px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                Save & connect
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       key="tools"
@@ -191,190 +370,67 @@ export function ToolsStep({
       </div>
 
       <div className="mt-6 overflow-hidden rounded-xl border border-hairline bg-surface shadow-[0_8px_28px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.06)]">
-        {available.length > DEFAULT_VISIBLE && (
-          <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
-            <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
-            <input
-              type="text"
-              value={query}
-              spellCheck={false}
-              aria-label="Search apps"
-              placeholder="Search Slack, Gmail, Linear, Notion…"
-              onChange={e => setQuery(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted-soft focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setQuery('')}
-                className="flex size-5 items-center justify-center rounded text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
-              >
-                <XIcon className="size-3" />
-              </button>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-2.5 border-b border-hairline-soft px-3.5 py-2.5">
+          <SearchIcon className="size-3.5 shrink-0 text-muted-soft" />
+          <input
+            type="text"
+            value={query}
+            spellCheck={false}
+            aria-label="Search apps"
+            placeholder="Search Slack, Gmail, Linear, or the MCP registry…"
+            onChange={e => setQuery(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink placeholder:text-muted-soft focus:outline-none"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+              className="flex size-5 items-center justify-center rounded text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+            >
+              <XIcon className="size-3" />
+            </button>
+          )}
+        </div>
 
-        <div className="max-h-[348px] overflow-y-auto p-1.5">
-          {shown.map(entry => {
-            const status = serverByName.get(entry.server);
-            const isPending =
-              pendingId === entry.id ||
-              status?.state === 'starting' ||
-              status?.state === 'authorizing';
-
-            const isConnected = status?.state === 'connected';
-            const needsAuth = status?.state === 'needs-auth';
-            const isExpanded = expandedId === entry.id;
-            const missingClient = Boolean(
-              entry.client && !importedClients.has(entry.client),
-            );
-
-            const missingSecrets = entry.secrets.filter(
-              s => !savedSecrets.has(s.name),
-            );
-
-            const secretsReady = missingSecrets.every(s =>
-              secretValues[s.name]?.trim(),
-            );
-
-            return (
+        <div className="max-h-[380px] overflow-y-auto p-1.5">
+          {curatedShown.map(renderEntry)}
+          {registryShown.length > 0 && (
+            <>
               <div
-                key={entry.id}
-                className="rounded-lg px-2.5 py-2 transition-colors hover:bg-floor-hover/60"
+                className={cn(
+                  'px-2.5 pb-1 text-[11px] font-medium text-muted-soft',
+                  curatedShown.length > 0
+                    ? 'mt-1.5 border-t border-hairline-soft pt-2.5'
+                    : 'pt-1.5',
+                )}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <ServerTile server={entry} className="size-7 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-medium text-ink">
-                        {entry.name}
-                      </div>
-                      <div className="truncate text-[12px] text-muted-soft">
-                        {entry.description}
-                      </div>
-                    </div>
-                  </div>
-
-                  {isConnected ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-success-ink">
-                      <CheckIcon className="size-3.5" />
-                      Connected
-                    </span>
-                  ) : isPending ? (
-                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-soft">
-                      <Loader2Icon className="size-3 animate-spin" />
-                      {status?.state === 'authorizing'
-                        ? 'Signing in…'
-                        : 'Connecting…'}
-                    </span>
-                  ) : needsAuth ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void onSignInServer(entry.server)}
-                      className="shrink-0 rounded-md border border-hairline bg-surface px-2.5 py-1 text-[12px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
-                    >
-                      Sign in
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy || Boolean(pendingId)}
-                      onClick={() => {
-                        if (isExpanded) {
-                          setExpandedId(null);
-                        } else {
-                          void connectEntry(entry);
-                        }
-                      }}
-                      className={cn(
-                        'shrink-0 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-50',
-                        isExpanded
-                          ? 'border-transparent text-muted-soft hover:text-ink'
-                          : 'border-hairline bg-surface text-ink hover:bg-floor-hover',
-                      )}
-                    >
-                      {isExpanded ? 'Cancel' : 'Connect'}
-                    </button>
-                  )}
-                </div>
-
-                {isExpanded && missingClient && entry.client && (
-                  <div className="mt-2.5 ml-10 rounded-lg border border-hairline-soft bg-surface-card/60 p-3">
-                    <SignInFileField
-                      client={entry.client}
-                      file={makeSignInFile(entry)}
-                      disabled={Boolean(pendingId)}
-                    />
-                  </div>
-                )}
-
-                {isExpanded && !missingClient && missingSecrets.length > 0 && (
-                  <form
-                    onSubmit={e => {
-                      e.preventDefault();
-                      if (secretsReady) void connectEntry(entry);
-                    }}
-                    className="mt-2.5 ml-10 space-y-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3"
-                  >
-                    {missingSecrets.map(secret => (
-                      <div key={secret.name}>
-                        <div className="flex items-center justify-between text-[11px]">
-                          <label
-                            htmlFor={`onboarding-secret-${secret.name}`}
-                            className="font-medium text-muted-ink"
-                          >
-                            {secret.label || secret.name}
-                          </label>
-                          {secret.help && (
-                            <a
-                              href={secret.help}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 text-muted-soft hover:text-ink"
-                            >
-                              Get token
-                              <ExternalLinkIcon className="size-2.5" />
-                            </a>
-                          )}
-                        </div>
-                        <input
-                          id={`onboarding-secret-${secret.name}`}
-                          autoFocus
-                          type="password"
-                          value={secretValues[secret.name] ?? ''}
-                          onChange={e =>
-                            setSecretValues(prev => ({
-                              ...prev,
-                              [secret.name]: e.target.value,
-                            }))
-                          }
-                          placeholder="Paste token…"
-                          className="mt-1 h-8 w-full rounded-md border border-hairline bg-surface px-2.5 font-mono text-[12px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none"
-                        />
-                      </div>
-                    ))}
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={!secretsReady || Boolean(pendingId)}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-3 text-[12px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
-                      >
-                        Save & connect
-                      </button>
-                    </div>
-                  </form>
-                )}
+                From the public MCP registry
               </div>
-            );
-          })}
-          {shown.length === 0 && (
+              {registryShown.map(renderEntry)}
+            </>
+          )}
+          {searchingRegistry && (
+            <div className="flex items-center justify-center gap-1.5 py-3 text-[12px] text-muted-soft">
+              <Loader2Icon className="size-3 animate-spin" />
+              Searching the MCP registry…
+            </div>
+          )}
+          {totalShown === 0 && !searchingRegistry && (
             <p className="py-8 text-center text-[13px] text-muted-soft">
-              No apps match “{query.trim()}”.
+              No apps match “{trimmedQuery}”.
             </p>
           )}
+        </div>
+        <div className="flex items-center justify-between border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
+          <span>
+            {connectedCount > 0
+              ? `${connectedCount} connected`
+              : 'Scroll to browse or search the MCP registry'}
+          </span>
+          <span className="tabular-nums">
+            {totalShown} {totalShown === 1 ? 'app' : 'apps'}
+          </span>
         </div>
       </div>
 

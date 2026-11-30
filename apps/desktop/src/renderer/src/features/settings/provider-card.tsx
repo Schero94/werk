@@ -1,6 +1,6 @@
-import {SparklesIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {Badge} from '@/components/ui/badge';
 import {cn} from '@/lib/utils';
 
 import {ProviderAvatar} from './provider-avatar';
@@ -36,14 +36,20 @@ export function ProviderCard({
         <ProviderAvatar providerId={providerId} name={name} />
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate type-small font-medium text-ink">{name}</span>
-        <span className="truncate type-caption text-muted-ink">{detail}</span>
-        {recommended && (
-          <span className="mt-1 flex items-center gap-1 type-caption text-ink">
-            <SparklesIcon className="size-3 shrink-0 text-cta" />
-            Recommended
+        <span className="flex items-center gap-2">
+          <span className="truncate type-small font-medium text-ink">
+            {name}
           </span>
-        )}
+          {recommended && (
+            <Badge
+              variant="outline"
+              className="h-[19px] rounded-full border-hairline bg-ink/8 px-2 text-[11px] font-medium text-ink"
+            >
+              Recommended
+            </Badge>
+          )}
+        </span>
+        <span className="truncate type-caption text-muted-ink">{detail}</span>
       </span>
     </>
   );

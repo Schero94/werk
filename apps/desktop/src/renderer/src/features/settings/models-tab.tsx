@@ -14,7 +14,6 @@ import {
   CircleAlertIcon,
   RefreshCwIcon,
   SearchIcon,
-  SparklesIcon,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -26,6 +25,7 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -319,39 +319,44 @@ export function ModelsTab({
           </p>
         ) : (
           <SettingsCard>
-            {shown.map(p => (
-              <SettingsRow
-                key={p.id}
-                className={cn(
-                  'min-h-14 py-3',
-                  suggesting &&
-                    quietOthers(available, p.id) &&
-                    'opacity-60 grayscale transition-[opacity,filter] duration-(--duration-fast) focus-within:opacity-100 focus-within:grayscale-0 hover:opacity-100 hover:grayscale-0',
-                )}
-                icon={<ProviderAvatar providerId={p.id} name={p.name} />}
-                title={p.name}
-                description={
-                  <span className="flex items-center gap-1.5">
-                    {p.modelCount} {p.modelCount === 1 ? 'model' : 'models'}
-                    {suggesting && p.id === RECOMMENDED_PROVIDER && (
-                      <>
-                        <span aria-hidden>·</span>
-                        <SparklesIcon className="size-3 shrink-0 text-cta" />
-                        <span className="text-ink">Recommended</span>
-                      </>
-                    )}
-                  </span>
-                }
-              >
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => setConnecting(p.id)}
+            {shown.map(p => {
+              const recommended = suggesting && p.id === RECOMMENDED_PROVIDER;
+
+              return (
+                <SettingsRow
+                  key={p.id}
+                  className={cn(
+                    'min-h-14 py-3',
+                    suggesting &&
+                      quietOthers(available, p.id) &&
+                      'opacity-60 grayscale transition-[opacity,filter] duration-(--duration-fast) focus-within:opacity-100 focus-within:grayscale-0 hover:opacity-100 hover:grayscale-0',
+                  )}
+                  icon={<ProviderAvatar providerId={p.id} name={p.name} />}
+                  title={
+                    <span className="flex items-center gap-2">
+                      <span>{p.name}</span>
+                      {recommended && (
+                        <Badge
+                          variant="outline"
+                          className="h-[19px] rounded-full border-hairline bg-ink/8 px-2 text-[11px] font-medium text-ink"
+                        >
+                          Recommended
+                        </Badge>
+                      )}
+                    </span>
+                  }
+                  description={`${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`}
                 >
-                  Connect
-                </Button>
-              </SettingsRow>
-            ))}
+                  <Button
+                    size="xs"
+                    variant={recommended ? 'default' : 'outline'}
+                    onClick={() => setConnecting(p.id)}
+                  >
+                    Connect
+                  </Button>
+                </SettingsRow>
+              );
+            })}
             {shown.length < available.length && (
               <button
                 type="button"
