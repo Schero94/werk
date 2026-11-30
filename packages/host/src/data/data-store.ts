@@ -74,6 +74,8 @@ export class DataStore {
   private rows = new Map<string, Row[]>();
   /** Serialises backend writes so commits reach Postgres/files in the exact order they happened in memory. */
   private pendingWrite: Promise<void> = Promise.resolve();
+  private batchDepth = 0;
+  private batchDirty = false;
   private loaded = false;
 
   private constructor(
@@ -183,10 +185,47 @@ export class DataStore {
    * need to wait for durability.
    */
   commit(): Change[] {
+    if (this.batchDepth > 0) {
+      this.batchDirty = true;
+
+      return [];
+    }
+
+    return this.commitNow();
+  }
+
+  /**
+   * Runs `fn`, coalescing any `commit()` calls inside it into a single batch when the outermost `batch` exits.
+   * When `after` returns a promise, backend persistence waits for it before writing so interactive reads (like opening
+   * a thread) aren't queued behind metadata writes on single-connection backends like PGlite.
+   */
+  batch<T>(
+    fn: () => T,
+    opts?: {after?: () => Promise<unknown> | undefined},
+  ): T {
+    this.batchDepth++;
+
+    try {
+      return fn();
+    } finally {
+      this.batchDepth--;
+
+      if (this.batchDepth === 0 && this.batchDirty) {
+        this.batchDirty = false;
+        this.commitNow(opts?.after?.());
+      }
+    }
+  }
+
+  private commitNow(after?: Promise<unknown>): Change[] {
     const built = this.buildBatch(false);
     if (!built) return [];
     const {batch, changes, kinds} = built;
-    const next = this.pendingWrite.then(() => this.persistBatch(batch, kinds));
+    const wait = after
+      ? this.pendingWrite.then(() => after.catch(() => undefined))
+      : this.pendingWrite;
+
+    const next = wait.then(() => this.persistBatch(batch, kinds));
 
     this.pendingWrite = next.catch(err => {
       console.error('DataStore write failed:', err);

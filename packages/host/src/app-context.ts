@@ -171,6 +171,8 @@ export class AppContext {
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
   readonly workspaceFeed: WorkspaceFeed;
+  /** Monotonic sequence for `broadcastSession` so a slower earlier read never overwrites a newer switch. */
+  private sessionPushSeq = 0;
   /** Files the user saved in a file tab, which each thread's agent is told about. */
   readonly userEdits = new UserEdits();
   /** Agent reviews of threads' changes, each run in a hidden thread of its own. */
@@ -712,9 +714,14 @@ export class AppContext {
    * Pushes the open session to the windows. `withEvents: false` when only its settings changed (model, policy, a
    * project's options): the thread's whole event log needn't go to the window again and be replayed there.
    */
-  broadcastSession(withEvents = true): void {
-    void this.sessionInfo(withEvents).then(
-      info => this.events.push('sessionChanged', info),
+  broadcastSession(withEvents = true): Promise<void> {
+    const seq = ++this.sessionPushSeq;
+
+    return this.sessionInfo(withEvents).then(
+      info => {
+        if (seq !== this.sessionPushSeq) return;
+        this.events.push('sessionChanged', info);
+      },
       err => console.error("Couldn't build session view:", err),
     );
   }
@@ -730,10 +737,22 @@ export class AppContext {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
   ): void {
-    this.store.setActive(projectId, threadId, worktreeId, placement);
-    this.attention.seen(threadId);
+    // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it on PGlite.
+    let release!: () => void;
+    const sessionReady = new Promise<void>(resolve => {
+      release = resolve;
+    });
+
+    this.store.batch(
+      () => {
+        this.store.setActive(projectId, threadId, worktreeId, placement);
+        this.attention.seen(threadId);
+      },
+      {after: () => sessionReady},
+    );
+
     this.broadcastWorkspace();
-    this.broadcastSession();
+    void this.broadcastSession().finally(release);
   }
 
   /**

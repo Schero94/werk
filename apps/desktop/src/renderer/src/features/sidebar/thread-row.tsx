@@ -23,6 +23,7 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 import {hasMark, NEED_DOT} from './thread-needs';
+import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 
 /**
  * A thread in the sidebar. `depth` indents it under a group header. Memoized on the thread object (kept stable across
@@ -57,6 +58,7 @@ function ThreadRowInner({
   };
 
   const open = () => {
+    cancelThreadPrefetch(thread.id);
     openRef.current?.();
     void host.openThread(thread.id);
   };
@@ -102,6 +104,10 @@ function ThreadRowInner({
               )}
               onClick={open}
               onDoubleClick={startEditing}
+              onMouseEnter={() => {
+                if (!active) scheduleThreadPrefetch(thread.id);
+              }}
+              onMouseLeave={() => cancelThreadPrefetch(thread.id)}
               title={[
                 thread.title,
                 thread.placement === 'cloud' && 'cloud sandbox',

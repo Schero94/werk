@@ -1025,9 +1025,11 @@ export class PgThreadLog implements ThreadLog {
           version: string;
           journal_version: string;
           size: string;
+          has_journal: boolean;
         }>(
-          `select version::text as version, journal_version::text as journal_version, size::text as size
-           from thread_logs where account_id = $1 and thread_id = $2`,
+          `select l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
+                  exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
+           from thread_logs l where l.account_id = $1 and l.thread_id = $2`,
           [this.accountId, id],
         );
 
@@ -1047,7 +1049,9 @@ export class PgThreadLog implements ThreadLog {
           this.kept.delete(id);
         }
 
-        if (latest.journal !== 0) {
+        if (row && !row.has_journal) {
+          this.emptyJournals.add(id);
+        } else if (latest.journal !== 0) {
           this.emptyJournals.delete(id);
         }
 
@@ -1077,22 +1081,25 @@ export class PgThreadLog implements ThreadLog {
         version: string;
         journal_version: string;
         size: string;
+        has_journal: boolean;
       }>(
-        `select thread_id, version::text as version, journal_version::text as journal_version, size::text as size
-         from thread_logs where account_id = $1`,
+        `select l.thread_id, l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
+                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
+         from thread_logs l where l.account_id = $1`,
         [this.accountId],
       );
 
-      const map = new Map(
-        rows.map(r => [
-          r.thread_id,
-          {
-            version: Number(r.version),
-            journal: Number(r.journal_version),
-            size: Number(r.size),
-          },
-        ]),
-      );
+      const map = new Map<string, ThreadMeta>();
+
+      for (const r of rows) {
+        map.set(r.thread_id, {
+          version: Number(r.version),
+          journal: Number(r.journal_version),
+          size: Number(r.size),
+        });
+
+        if (!r.has_journal) this.emptyJournals.add(r.thread_id);
+      }
 
       this.metas = map;
 

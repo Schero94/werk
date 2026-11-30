@@ -12,6 +12,7 @@ import {cn} from '@/lib/utils';
 import {SidebarAction} from './sidebar-parts';
 import {hasMark} from './thread-needs';
 import {threadPlace} from './thread-place';
+import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 
 /** Compact state label and colour for a thread's second line, in a project column and on Home. */
@@ -105,6 +106,7 @@ function ThreadItemInner({
   openRef.current = onOpen;
 
   const open = () => {
+    cancelThreadPrefetch(thread.id);
     openRef.current?.();
     void host.openThread(thread.id);
   };
@@ -138,6 +140,10 @@ function ThreadItemInner({
         <button
           type="button"
           onClick={open}
+          onMouseEnter={() => {
+            if (!active) scheduleThreadPrefetch(thread.id);
+          }}
+          onMouseLeave={() => cancelThreadPrefetch(thread.id)}
           title={
             project && showProject
               ? `${thread.title} · ${project.name}`

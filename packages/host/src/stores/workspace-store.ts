@@ -234,6 +234,14 @@ export class WorkspaceStore {
     this.selection.set(projectId, threadId, worktreeId, placement);
   }
 
+  /** Coalesces multiple mutations into a single commit; see `DataStore.batch`. */
+  batch<T>(
+    fn: () => T,
+    opts?: {after?: () => Promise<unknown> | undefined},
+  ): T {
+    return this.file.batch(fn, opts);
+  }
+
   addWorktree(projectId: string, worktree: StoredWorktree): void {
     this.projectRepo.addWorktree(projectId, worktree);
   }
@@ -463,9 +471,11 @@ export class WorkspaceStore {
     return this.files.load(id, data => this.saveThread(id, data));
   }
 
-  async loadThreadEvents(
-    id: string,
-  ): Promise<{events: CoreEvent[]; history: History | null}> {
+  async loadThreadEvents(id: string): Promise<{
+    events: CoreEvent[];
+    history: History | null;
+    recovered: boolean;
+  }> {
     return this.files.loadEvents(id, data => this.saveThread(id, data));
   }
 

@@ -570,6 +570,12 @@ export class ThreadRegistry {
     return changed;
   }
 
+  /** Warms a thread's events into memory ahead of a click; a no-op if already loaded or any load is in flight. */
+  prefetch(id: string): void {
+    if (this.live.has(id) || this.loading.size > 0) return;
+    void this.get(id).catch(() => {});
+  }
+
   /** Concurrent loads of the same thread share one read so two callers never race on recovery. */
   private readonly loading = new Map<string, Promise<LiveThread>>();
 
@@ -595,12 +601,18 @@ export class ThreadRegistry {
     if (inflight) return inflight;
 
     const load = (async (): Promise<LiveThread> => {
-      const version = await this.deps.store.threadVersion(id);
-      const data = await this.deps.store.loadThreadEvents(id);
-      const [latestVersion, bytes] = await Promise.all([
+      const [version, data, initialBytes] = await Promise.all([
         this.deps.store.threadVersion(id),
+        this.deps.store.loadThreadEvents(id),
         this.deps.store.threadSize(id),
       ]);
+
+      const [latestVersion, bytes] = data.recovered
+        ? await Promise.all([
+            this.deps.store.threadVersion(id),
+            this.deps.store.threadSize(id),
+          ])
+        : [version, initialBytes];
 
       const t: LiveThread = {
         session: null,

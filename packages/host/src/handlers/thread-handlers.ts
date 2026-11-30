@@ -45,6 +45,7 @@ type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
   | 'openThread'
+  | 'prefetchThread'
   | 'coverThread'
   | 'renameThread'
   | 'deleteThread'
@@ -110,6 +111,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     if (!thread) return;
 
     const leaseOwner = await store.threadLeaseOwner(threadId).catch(() => null);
+
     if (leaseOwner && leaseOwner !== store.hostId) {
       throw new Error('This thread is currently running on another device.');
     }
@@ -127,6 +129,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       const worktree = thread.worktreeId
         ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
         : undefined;
+
       const dropLocalWorktree =
         Boolean(thread.worktreeId) &&
         (!worktree || worktree.placement !== 'cloud');
@@ -136,6 +139,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           placement: 'cloud',
           ...(dropLocalWorktree ? {worktreeId: null} : {}),
         });
+
         changed = true;
       }
     }
@@ -161,6 +165,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
           ? undefined
           : rawWorktree;
+
       const effectiveWorktreeId = worktree ? (worktreeId ?? null) : null;
       // A worktree is on one machine, so its threads run there: the place decides, not the switch.
       const where = worktree
@@ -183,6 +188,12 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
+    },
+
+    prefetchThread(id) {
+      const meta = store.thread(id);
+      if (!meta || ctx.cloudHidden(meta)) return;
+      ctx.threads.prefetch(id);
     },
 
     coverThread(covered) {

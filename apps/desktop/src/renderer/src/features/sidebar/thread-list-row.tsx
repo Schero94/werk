@@ -16,6 +16,7 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 import {hasMark} from './thread-needs';
+import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 
 /**
@@ -37,6 +38,7 @@ export function ThreadListRow({
   onOpen?: () => void;
 }): React.JSX.Element {
   const open = () => {
+    cancelThreadPrefetch(thread.id);
     onOpen?.();
     void host.openThread(thread.id);
   };
@@ -44,7 +46,15 @@ export function ThreadListRow({
   return (
     <li data-archive-row={thread.id}>
       <SidebarRow active={active}>
-        <SidebarRowMain className="gap-2 pr-1" title={title} onClick={open}>
+        <SidebarRowMain
+          className="gap-2 pr-1"
+          title={title}
+          onClick={open}
+          onMouseEnter={() => {
+            if (!active) scheduleThreadPrefetch(thread.id);
+          }}
+          onMouseLeave={() => cancelThreadPrefetch(thread.id)}
+        >
           {icon && (
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}

@@ -112,6 +112,11 @@ export class UsageLedger {
     return this.spends.get(threadId) ?? null;
   }
 
+  /** Whether the ledger has already been loaded from storage. */
+  get isLoaded(): boolean {
+    return this.loaded;
+  }
+
   /** A meter that prices calls with `priceOf` and records them here. */
   meter(priceOf: UsageMeter['priceOf']): UsageMeter {
     return {priceOf, record: r => this.record(r)};

@@ -132,3 +132,31 @@ test('readers follow changes from a cursor, and start over when it is from anoth
 
   assert.equal(store.changesSince(since.cursor).reset, true);
 });
+
+test('batch coalesces commits into one write and can wait for an after-promise before persisting', async () => {
+  const backend = new MemoryBackend();
+  const store = await DataStore.open(backend, specs);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  store.batch(
+    () => {
+      store.records<Item>('items').push({id: 'a', name: 'A'});
+      store.commit();
+      store.records<Item>('local').push({id: 'sel', name: 'S'});
+      store.commit();
+    },
+    {after: () => gate},
+  );
+
+  // Let microtasks drain: the backend write must not run before `gate` resolves.
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(backend.writes, 0, 'persistence waits for after-promise');
+
+  release();
+  await store.flush();
+  assert.equal(backend.writes, 1, 'both commits coalesced into one write');
+});

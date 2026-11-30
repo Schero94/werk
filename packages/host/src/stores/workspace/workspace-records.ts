@@ -90,6 +90,13 @@ export class WorkspaceRecords {
     this.store.commit();
   }
 
+  batch<T>(
+    fn: () => T,
+    opts?: {after?: () => Promise<unknown> | undefined},
+  ): T {
+    return this.store.batch(fn, opts);
+  }
+
   async flush(): Promise<void> {
     await this.store.flush();
   }

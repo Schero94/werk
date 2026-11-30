@@ -84,22 +84,39 @@ export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
   ];
 }
 
+const warmingUsage = new WeakSet<AppContext['usage']>();
+
 /** The open session; `withEvents: false` leaves out the thread's events (see `SessionInfo.eventsOmitted`). */
 export async function sessionView(
   ctx: Pick<
     AppContext,
     'settings' | 'store' | 'threads' | 'queue' | 'runtime' | 'catalog' | 'usage'
-  >,
+  > & {broadcastSession?: AppContext['broadcastSession']},
   withEvents = true,
 ): Promise<SessionInfo> {
   const {settings, store} = ctx;
   const projectId = store.activeProjectId;
   const threadId = store.activeThreadId;
   const own = threadId ? store.thread(threadId) : undefined;
-  const [spend, events] = await Promise.all([
-    threadId ? ctx.usage.spend(threadId) : Promise.resolve(null),
-    threadId && withEvents ? ctx.threads.events(threadId) : Promise.resolve([]),
-  ]);
+  const events =
+    threadId && withEvents ? await ctx.threads.events(threadId) : [];
+
+  // Don't block opening a thread on loading months of usage logs from PGlite; warm once in the background and refresh the cost badge.
+  if (threadId && !ctx.usage.isLoaded && !warmingUsage.has(ctx.usage)) {
+    warmingUsage.add(ctx.usage);
+    void ctx.usage.load().then(
+      () => {
+        const active = ctx.store.activeThreadId;
+        if (active && ctx.usage.peekSpend(active))
+          void ctx.broadcastSession?.(false);
+      },
+      () => {
+        warmingUsage.delete(ctx.usage);
+      },
+    );
+  }
+
+  const spend = threadId ? ctx.usage.peekSpend(threadId) : null;
 
   const info: SessionInfo = {
     projectId,

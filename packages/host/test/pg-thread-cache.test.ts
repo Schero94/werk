@@ -209,7 +209,7 @@ test('readEvents skips thread_messages and empty journals skip thread_journal', 
   assert.deepEqual(await fresh.journal('t'), []);
   assert.equal(db.queries(), beforeJournal);
 
-  // After append + clear, journal_version is non-zero; fresh checks once, remembers empty, then skips SQL.
+  // After append + clear, journal_version is non-zero; a fresh instance still knows from allMetas() that the journal is empty.
   await fresh.appendJournal('t', {seq: 5} as never);
   assert.equal((await fresh.journal('t')).length, 1);
   await fresh.clearJournal('t');
@@ -221,7 +221,15 @@ test('readEvents skips thread_messages and empty journals skip thread_journal', 
   await fresh2.version('t');
   const q1 = db.queries();
   assert.deepEqual(await fresh2.journal('t'), []);
-  assert.equal(db.queries(), q1 + 1, 'checks once when journal_version > 0');
-  assert.deepEqual(await fresh2.journal('t'), []);
-  assert.equal(db.queries(), q1 + 1, 'remembers empty journal');
+  assert.equal(
+    db.queries(),
+    q1,
+    'allMetas() seeds emptyJournals even when journal_version > 0',
+  );
+
+  // When a journal actually has rows on disk, a fresh instance still reads them.
+  await fresh2.appendJournal('t', {seq: 6} as never);
+  const fresh3 = new PgThreadLog(db.sql);
+  await fresh3.version('t');
+  assert.equal((await fresh3.journal('t')).length, 1);
 });

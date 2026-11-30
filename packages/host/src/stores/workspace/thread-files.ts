@@ -151,7 +151,11 @@ export class ThreadFiles {
     id: string,
     save: (data: ThreadData) => void | Promise<void> = data =>
       this.write(id, data),
-  ): Promise<{events: CoreEvent[]; history: History | null}> {
+  ): Promise<{
+    events: CoreEvent[];
+    history: History | null;
+    recovered: boolean;
+  }> {
     const journal = await this.log.journal(id);
 
     if (
@@ -159,15 +163,19 @@ export class ThreadFiles {
       (await this.log.writtenElsewhere(id, journal))
     ) {
       if (this.log.readEvents)
-        return {events: await this.log.readEvents(id), history: null};
+        return {
+          events: await this.log.readEvents(id),
+          history: null,
+          recovered: false,
+        };
       const saved = await this.log.read(id);
 
-      return {events: saved.events, history: saved.history};
+      return {events: saved.events, history: saved.history, recovered: false};
     }
 
     const data = await this.load(id, save);
 
-    return {events: data.events, history: data.history};
+    return {events: data.events, history: data.history, recovered: true};
   }
 
   /** The thread's events with a running turn's journal, read only: nothing is recovered or saved. */
