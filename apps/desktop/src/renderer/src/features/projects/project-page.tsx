@@ -239,19 +239,21 @@ export function ProjectPage({
                   title="Name and icon"
                   description="Shown in the sidebar and the title bar."
                 >
-                  <ProjectIconPicker value={icon} onChange={setIcon} />
-                  <Input
-                    id="project-name"
-                    aria-label="Workspace name"
-                    className="h-8 w-64"
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    placeholder={
-                      drafts[0]?.name ??
-                      (pending ? draftName(pending) : 'My workspace')
-                    }
-                    autoFocus
-                  />
+                  <div className="flex items-center gap-2 max-md:w-full">
+                    <ProjectIconPicker value={icon} onChange={setIcon} />
+                    <Input
+                      id="project-name"
+                      aria-label="Workspace name"
+                      className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                      value={name}
+                      onChange={e => setName(e.target.value)}
+                      placeholder={
+                        drafts[0]?.name ??
+                        (pending ? draftName(pending) : 'My workspace')
+                      }
+                      autoFocus
+                    />
+                  </div>
                 </SettingsRow>
               </SettingsCard>
             </SettingsGroup>
@@ -350,15 +352,17 @@ export function ProjectPage({
                     title="Name and icon"
                     description="Shown in the sidebar and the title bar."
                   >
-                    <ProjectIconPicker value={icon} onChange={setIcon} />
-                    <Input
-                      id="project-name"
-                      aria-label="Workspace name"
-                      className="h-8 w-64"
-                      value={name}
-                      onChange={e => setName(e.target.value)}
-                      placeholder={drafts[0]?.name ?? 'My workspace'}
-                    />
+                    <div className="flex items-center gap-2 max-md:w-full">
+                      <ProjectIconPicker value={icon} onChange={setIcon} />
+                      <Input
+                        id="project-name"
+                        aria-label="Workspace name"
+                        className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                        value={name}
+                        onChange={e => setName(e.target.value)}
+                        placeholder={drafts[0]?.name ?? 'My workspace'}
+                      />
+                    </div>
                   </SettingsRow>
                 </SettingsCard>
               </SettingsGroup>
@@ -439,7 +443,7 @@ export function ProjectPage({
                     {copyMode !== 'default' && (
                       <Input
                         aria-label="This workspace's patterns"
-                        className="h-8 w-48 font-mono text-xs"
+                        className="h-8 w-48 font-mono text-xs max-md:w-full"
                         value={ownCopy}
                         placeholder={
                           copyMode === 'add' ? 'Nothing more' : 'Nothing'
@@ -717,13 +721,18 @@ function RepoUrlForm({
   };
 
   return (
-    <div className={cn('flex items-center gap-2', className)}>
+    <div
+      className={cn(
+        'flex items-center gap-2 max-md:w-full max-md:flex-wrap',
+        className,
+      )}
+    >
       <Input
         autoFocus
         value={url}
         placeholder="https://github.com/owner/repo"
         aria-label="Repository URL"
-        className="h-8 min-w-64"
+        className="h-8 min-w-64 max-md:min-w-0 max-md:flex-1"
         onChange={e => setUrl(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter') {

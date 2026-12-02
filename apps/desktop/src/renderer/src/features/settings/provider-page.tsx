@@ -545,7 +545,10 @@ function EditableRow({
 
   return (
     <SettingsRow title={title} description={description}>
-      <form className="flex items-center gap-2" onSubmit={submit}>
+      <form
+        className="flex items-center gap-2 max-md:w-full max-md:flex-wrap"
+        onSubmit={submit}
+      >
         <Input
           autoFocus
           type={secret ? 'password' : 'text'}
@@ -560,7 +563,7 @@ function EditableRow({
           aria-label={title}
           autoComplete="off"
           spellCheck={false}
-          className="h-8 w-60"
+          className="h-8 w-60 max-md:min-w-0 max-md:flex-1"
         />
         <Button
           type="button"

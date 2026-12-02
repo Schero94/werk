@@ -716,7 +716,7 @@ function SecretRow({
           </Button>
         </>
       ) : (
-        <div className="flex w-80 items-center gap-2">
+        <div className="flex w-80 max-w-full items-center gap-2 max-md:w-full">
           <Input
             type="password"
             autoComplete="off"

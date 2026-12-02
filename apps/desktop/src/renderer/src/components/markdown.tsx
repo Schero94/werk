@@ -378,7 +378,7 @@ export const Markdown = memo(function Markdown({
 
   // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
   return (
-    <div className="[&>:first-child]:mt-0 [&>:last-child]:mb-0">
+    <div className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
       {blocks.map((block, i) => (
         <MarkdownBlock
           key={i}

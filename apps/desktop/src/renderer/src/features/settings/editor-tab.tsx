@@ -177,7 +177,7 @@ function ThemePicker() {
           The app's colours and surfaces.
         </div>
       </div>
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2">
         {tiles.map(t => {
           const on = t.id === themeId;
 

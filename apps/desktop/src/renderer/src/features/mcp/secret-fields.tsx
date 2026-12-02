@@ -24,7 +24,10 @@ export function SecretFields({
   return (
     <div className="flex flex-col gap-2.5">
       {asks.map(s => (
-        <div key={s.name} className="flex items-center gap-3">
+        <div
+          key={s.name}
+          className="flex items-center gap-3 max-md:flex-col max-md:items-stretch max-md:gap-2"
+        >
           <div className="flex min-w-0 flex-1 items-start gap-1.5">
             <KeyIcon size={13} className="mt-0.75 shrink-0 text-muted-ink" />
             <span className="flex min-w-0 flex-col gap-px">
@@ -60,7 +63,7 @@ export function SecretFields({
           <Input
             id={`secret-${s.name}`}
             type="password"
-            className="w-64"
+            className="w-64 max-md:w-full"
             value={values[s.name] ?? ''}
             onChange={e => onChange({...values, [s.name]: e.target.value})}
             placeholder={

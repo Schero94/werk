@@ -312,8 +312,10 @@ function CallChart({
       </div>
 
       <div
-        className="-mx-1.5 grid gap-1"
-        style={{gridTemplateColumns: `repeat(${segments.length}, 1fr)`}}
+        className="-mx-1.5 grid gap-1 max-md:grid-cols-2!"
+        style={{
+          gridTemplateColumns: `repeat(${segments.length}, minmax(0, 1fr))`,
+        }}
       >
         {segments.map(s => (
           <button
@@ -322,7 +324,7 @@ function CallChart({
             aria-pressed={focus === s.key}
             onClick={() => onFocus(s.key)}
             className={cn(
-              'flex cursor-pointer flex-col items-start gap-0.5 rounded-(--radius-sm) px-1.5 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+              'flex min-w-0 cursor-pointer flex-col items-start gap-0.5 rounded-(--radius-sm) px-1.5 py-1.5 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
               focus === s.key && 'bg-selected',
             )}
           >

@@ -151,7 +151,7 @@ export function ChangesPage({
       <div
         className={cn(
           TOOLBAR,
-          'sticky top-0 z-30 @container/toolbar flex min-w-0 items-center gap-3 bg-surface px-4',
+          'sticky top-0 z-30 @container/toolbar flex min-w-0 items-center gap-3 bg-surface px-4 max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:py-2',
         )}
       >
         <ModeTabs mode={mode} onMode={openMode} />

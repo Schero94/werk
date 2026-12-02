@@ -503,7 +503,7 @@ function PatternsInput({
   return (
     <Input
       aria-label="Copy into new worktrees"
-      className="h-8 w-64 font-mono text-xs"
+      className="h-8 w-64 font-mono text-xs max-md:w-full"
       value={value}
       placeholder="Nothing"
       spellCheck={false}

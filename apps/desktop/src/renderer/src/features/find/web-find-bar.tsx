@@ -301,7 +301,10 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
   const stepDisabled = !query || !result?.matches;
 
   return (
-    <div data-web-find-bar="" className="fixed top-2 right-3 z-50 w-80">
+    <div
+      data-web-find-bar=""
+      className="fixed top-2 right-3 z-50 w-80 max-w-[calc(100vw-1.5rem)]"
+    >
       <div
         className={cn(
           floatShadowClass,

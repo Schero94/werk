@@ -32,7 +32,7 @@ export function BrowserPeek({
 
   return (
     <div
-      className={`pointer-events-auto flex animate-in flex-col overflow-hidden rounded-[12px] bg-surface text-left shadow-(--shadow-md) ring-1 ring-hairline-soft duration-200 fade-in-0 zoom-in-95 hover:ring-hairline-strong ${minimized ? 'w-56' : 'w-80'}`}
+      className={`pointer-events-auto flex max-w-[calc(100vw-2rem)] animate-in flex-col overflow-hidden rounded-[12px] bg-surface text-left shadow-(--shadow-md) ring-1 ring-hairline-soft duration-200 fade-in-0 zoom-in-95 hover:ring-hairline-strong ${minimized ? 'w-56' : 'w-80'}`}
     >
       <div className="flex items-center gap-2 py-1 pr-1 pl-3">
         <button

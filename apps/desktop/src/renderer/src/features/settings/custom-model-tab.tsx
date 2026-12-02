@@ -197,7 +197,7 @@ export function CustomTab({
       </Field>
       <Field>
         <FieldLabel>Price per 1M tokens</FieldLabel>
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-4 gap-2 max-md:grid-cols-2">
           {PRICE_FIELDS.map(f => (
             <label key={f.key} className="grid gap-1">
               <span className="type-caption text-muted-ink">{f.label}</span>

@@ -2045,12 +2045,12 @@ export function App() {
         {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
         <div
           className={cn(
-            'flex min-h-0 flex-1 flex-col',
+            'flex min-h-0 min-w-0 flex-1 flex-col',
             showingTab && 'invisible',
           )}
           inert={showingTab}
         >
-          <div className="relative flex min-h-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               ref={setBackdropHost}
               aria-hidden

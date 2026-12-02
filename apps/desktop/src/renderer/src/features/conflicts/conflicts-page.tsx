@@ -107,7 +107,7 @@ export function ConflictsPage({
 
   return (
     <div className="min-h-full text-[14px] text-ink">
-      <div className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-3 bg-surface px-4 pb-4">
+      <div className="sticky top-0 z-30 flex h-16 min-w-0 items-center gap-3 bg-surface px-4 pb-4 max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:py-2">
         <GitMergeIcon size={16} className="shrink-0 text-muted-ink" />
         <span className="shrink-0 font-semibold whitespace-nowrap">
           Resolve conflicts

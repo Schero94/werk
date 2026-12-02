@@ -75,7 +75,9 @@ function SettingsSection({
         )}
       </div>
       <div className="flex min-w-0 flex-col gap-3">
-        {actions && <div className="flex items-center gap-2">{actions}</div>}
+        {actions && (
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        )}
         {children}
       </div>
     </section>
@@ -141,7 +143,9 @@ function SettingsRow({
         )}
       </div>
       {children && (
-        <div className="flex shrink-0 items-center gap-2">{children}</div>
+        <div className="flex shrink-0 items-center gap-2 max-md:min-w-0 max-md:max-w-full max-md:flex-wrap">
+          {children}
+        </div>
       )}
     </div>
   );
@@ -174,7 +178,7 @@ function SettingsHeader({
           Back
         </button>
       )}
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 max-md:flex-wrap">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h1 className="type-body-strong text-ink">{title}</h1>
           {description && (

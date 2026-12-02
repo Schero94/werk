@@ -780,7 +780,7 @@ export function BotEditPage({
     // Laid out like Settings: each section's title in a rail beside its controls, stacking when the window is narrow.
     <Page
       wide
-      className="@container/settings flex min-h-full max-w-[1040px] flex-col px-10 pb-0"
+      className="@container/settings flex min-h-full max-w-[1040px] flex-col px-10 pb-0 max-md:px-4"
     >
       <PageBody className="flex-1 gap-0">
         <SettingsHeader
@@ -1109,7 +1109,7 @@ export function BotEditPage({
 
         <PageActions
           data-sticky-footer
-          className="sticky bottom-0 z-10 -mx-10 mt-auto bg-surface px-10 py-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-surface"
+          className="sticky bottom-0 z-10 -mx-10 mt-auto bg-surface px-10 py-4 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-t before:from-surface max-md:-mx-4 max-md:px-4"
         >
           {existing && (
             <Button

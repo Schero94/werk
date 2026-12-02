@@ -112,7 +112,11 @@ export function SearchSelect({
           className="isolate z-50"
         >
           <Combobox.Popup
-            className={cn(selectPopupClass, 'min-w-60', command && 'w-85')}
+            className={cn(
+              selectPopupClass,
+              'min-w-60 max-w-[calc(100vw-2rem)]',
+              command && 'w-85',
+            )}
             aria-label={placeholder}
           >
             <div className={menuSearchClass}>
