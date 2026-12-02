@@ -206,12 +206,16 @@ export function runCommandTool({background}: {background: boolean}) {
           const why = runInBackground
             ? `Started as job ${job.id}.`
             : woken
-              ? `The user sent a message while it ran, so it keeps running as job ${job.id}; read the message before waiting on it.`
+              ? `The user sent a message while it ran, so it keeps running as job ${job.id} (output goes to ${job.logFile}). Address and reply to their message first instead of immediately waiting on this job again.`
               : `Still running after ${clock(limit)}, so it keeps running as job ${job.id}.`;
+
+          const followUp = woken
+            ? ''
+            : ` The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.`;
 
           return {
             ok: true,
-            output: `${why} The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.${
+            output: `${why}${followUp}${
               so.trim()
                 ? `\n\nOutput so far:\n${await shownOutput(so, callId, false)}`
                 : ''

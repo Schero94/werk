@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {STEERED} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolSet} from 'ai';
 
 import {modelHarnessFor} from '../../src/index.ts';
@@ -8,6 +9,7 @@ import {
   composeModelHarness,
   type ModelHarnessLayer,
 } from '../../src/intelligence/models/harness/harness.ts';
+import {STEER_TURN_SEPARATOR} from '../../src/intelligence/models/harness/steer-turns.ts';
 
 const call = {sessionId: 's', cacheKey: 'k', step: 0};
 
@@ -300,4 +302,71 @@ test('gemini layer appends anti-micro-read guidance across direct and OpenRouter
   assert.match(direct.system('BASE', call), /read_file.*300–500 lines/);
   assert.match(viaOpenRouter.system('BASE', call), /read_file.*300–500 lines/);
   assert.equal(claude.system('BASE', call), 'BASE');
+});
+
+test('anthropic layer splits tool results from steered user messages without mutating history', () => {
+  const claude = modelHarnessFor({
+    adapter: 'anthropic',
+    providerId: 'anthropic',
+    modelId: 'claude-fable-5-2',
+  });
+
+  const gpt = modelHarnessFor({
+    adapter: 'openai',
+    providerId: 'openai',
+    modelId: 'gpt-6-astra',
+  });
+
+  const messages: ModelMessage[] = [
+    {role: 'user', content: 'run tests'},
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'run_command',
+          input: {},
+        },
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'run_command',
+          output: {type: 'text', value: 'still running'},
+        },
+      ],
+    },
+    {
+      role: 'user',
+      content: 'what is taking so long?',
+      providerOptions: STEERED,
+    },
+  ];
+
+  const shaped = claude.messages(messages, call);
+  assert.equal(shaped.length, 5);
+  assert.equal(shaped[2]?.role, 'tool');
+  assert.deepEqual(shaped[3], {
+    role: 'assistant',
+    content: STEER_TURN_SEPARATOR,
+  });
+
+  assert.equal(shaped[4], messages[3]);
+  // Original array untouched.
+  assert.equal(messages.length, 4);
+
+  // Other adapters and non-steered messages pass through unchanged.
+  assert.strictEqual(gpt.messages(messages, call), messages);
+  const plain: ModelMessage[] = [
+    messages[0]!,
+    {role: 'assistant', content: 'done'},
+    {role: 'user', content: 'next', providerOptions: STEERED},
+  ];
+
+  assert.strictEqual(claude.messages(plain, call), plain);
 });

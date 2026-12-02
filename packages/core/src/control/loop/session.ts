@@ -1184,6 +1184,15 @@ export class Session {
           ...(attachments.length ? {attachments} : {}),
           ...(intent && {intent}),
         });
+
+        // A steered message arrives mid-turn after tool results, so models often treat it as passive context and
+        // continue calling tools without answering the user.
+        if (!intent) {
+          content =
+            typeof content === 'string'
+              ? `${content}${STEER_REMINDER}`
+              : [...content, {type: PART.text, text: STEER_REMINDER}];
+        }
       }
 
       this.messages.push(
@@ -1655,6 +1664,10 @@ function mergeTold(
 
   return out;
 }
+
+/** Tells the agent to answer a mid-turn user message right away rather than silently continuing tool calls. */
+const STEER_REMINDER =
+  '\n\n<system_reminder>The user just interrupted your running turn with the message above. Your next response MUST include visible text replying directly to the user. If you can already answer them from what you know, reply in plain text without calling any tools. If you must run a tool to act on their message, write a 1–2 sentence reply to them first in the same message before calling the tool.</system_reminder>';
 
 /** Tells the agent what it already said to a message while it was busy, so it carries on rather than repeating it. */
 function repliedNote(reply: string | undefined): string {

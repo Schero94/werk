@@ -258,9 +258,21 @@ test('a steered message joins the running turn after the current calls, without 
   assert.equal(types.filter(t => t === 'turn.started').length, 1);
   assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
   assert.match(JSON.stringify(model.doStreamCalls[1]?.prompt), /use tabs/);
+  assert.match(
+    JSON.stringify(model.doStreamCalls[1]?.prompt),
+    /Your next response MUST include visible text/,
+  );
+
   const users = session.history.filter(m => m.role === 'user');
   assert.equal(users.length, 2);
   assert.ok(isSteered(users[1]!) && !isSteered(users[0]!));
+  // The transcript event carries only what the user typed, without the system reminder.
+  const steeredEvent = events.find(e => e.type === 'turn.steered');
+  assert.equal(
+    steeredEvent?.type === 'turn.steered' && steeredEvent.text,
+    'use tabs',
+  );
+
   const finished = events.at(-1);
   assert.equal(
     finished?.type === 'turn.finished' && finished.status,
@@ -288,6 +300,11 @@ test('a steered message keeps who sent it, for the transcript to show', async ()
 
   const steered = events.find(e => e.type === 'turn.steered');
   assert.deepEqual(steered?.type === 'turn.steered' && steered.intent, intent);
+  assert.doesNotMatch(
+    JSON.stringify(session.history),
+    /Your next response MUST include visible text/,
+    'app/thread-routed steers do not get the interactive user reply reminder',
+  );
 });
 
 test('a turn stopped while a steered message waits leaves the message untaken', async () => {

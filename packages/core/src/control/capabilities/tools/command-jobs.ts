@@ -113,7 +113,7 @@ export const commandOutput = toolFromDef({
         r === 'quiet'
           ? `It's still running but has printed nothing for ${clock(QUIET_MS)}; it may be waiting for input it can't get.`
           : r === 'woken'
-            ? 'Stopped waiting because the user sent a message; read it before waiting again.'
+            ? 'Stopped waiting because the user sent a message. Address and reply to their message first instead of immediately waiting on this job again.'
             : r === 'aborted'
               ? 'Stopped waiting because the turn was stopped. The command keeps running.'
               : '';

@@ -149,6 +149,12 @@ test('a foreground command moves to the background when the user steers, so the 
     /The user sent a message while it ran, so it keeps running as job/,
   );
 
+  assert.doesNotMatch(
+    r.output,
+    /Wait for it once with command_output/,
+    'a woken command does not nudge the model to immediately call command_output before replying',
+  );
+
   assert.ok(jobs.get(jobId(r.output))?.running);
   jobs.stopAll();
 });
