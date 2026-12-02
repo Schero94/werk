@@ -204,21 +204,15 @@ export function ProjectColumn({
     shown.map(t => t.id),
   );
 
-  // A new thread starts where the user is in this project: the open thread's checkout, or the draft's.
+  // A new thread from the list's own menu starts in the main checkout of the machine the list shows, whichever
+  // worktree is open: each worktree has New thread in its own menu.
   const newThread = () => {
     onOpenThread?.();
-    if (workspace.activeProjectId !== project.id)
-      return void host.newThread(project.id);
-    const open = workspace.threads.find(t => t.id === workspace.activeThreadId);
-    const worktreeId = open
-      ? (open.worktreeId ?? undefined)
-      : (workspace.activeWorktreeId ?? undefined);
-
-    const placement = open
-      ? (open.placement ?? home)
-      : (workspace.activePlacement ?? home);
-
-    void host.newThread(project.id, worktreeId, placement);
+    void host.newThread(
+      project.id,
+      undefined,
+      !plain && cloudOn && switchable ? side : home,
+    );
   };
 
   // The new thread view, open in this project, keeps the New thread button lit.

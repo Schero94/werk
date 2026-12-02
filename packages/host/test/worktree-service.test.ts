@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -509,6 +510,33 @@ test('status calls made together share one read, but never one from before a git
   while (!finish) await new Promise(r => setTimeout(r, 5));
   finish();
   await Promise.all([running, during]);
+
+  host.dispose();
+});
+
+test('a worktree made before its repository was moved can still be removed', async () => {
+  const {h, ctx, dir, projectId, work, worktree, stored, host} = await setup();
+  const kept = await worktree('kept');
+  const gone = await worktree('gone');
+
+  // The repository moves, git is told (`git worktree repair`), and the project is pointed at the new folder.
+  mkdirSync(join(dir, 'moved'));
+  const moved = join(dir, 'moved', 'app');
+  renameSync(work, moved);
+  git(moved, 'worktree', 'repair', kept.path, gone.path);
+  git(moved, 'worktree', 'remove', '--force', gone.path);
+  const source = ctx.store.project(projectId)!.sources[0]!.id;
+  ctx.store.bindFolder(projectId, source, moved);
+
+  await h.getWorktreeStatus(projectId);
+  assert.equal(stored(kept.id)!.repos[0]!.repoRoot, moved);
+  assert.equal(stored(gone.id)!.repos[0]!.repoRoot, moved);
+
+  for (const {id, path} of [kept, gone]) {
+    await h.removeWorktree(projectId, id, {threads: 'archive', force: false});
+    assert.equal(stored(id), undefined);
+    assert.ok(!existsSync(path));
+  }
 
   host.dispose();
 });

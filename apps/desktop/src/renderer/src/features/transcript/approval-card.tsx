@@ -17,6 +17,7 @@ import {
 import {Button} from '@/components/ui/button';
 import {type ArtifactFix, useArtifacts} from '@/features/artifacts/context';
 import {McpLogo} from '@/features/mcp';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 import type {Answer, Item} from './transcript-reducer';
@@ -222,7 +223,7 @@ export function ApprovalCard({
           <Button variant="ghost" size="sm" onClick={reject}>
             Reject
           </Button>
-          <Button size="sm" onClick={approve} autoFocus>
+          <Button size="sm" onClick={approve} ref={el => focusArrived(el)}>
             {remember.length > 0 ? 'Always allow' : 'Approve'}
           </Button>
         </div>

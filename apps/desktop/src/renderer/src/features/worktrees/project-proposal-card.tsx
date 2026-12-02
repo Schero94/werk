@@ -7,6 +7,7 @@ import {
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 type ProjectProposal = Extract<AppProposal, {domain: 'project'}>;
@@ -38,7 +39,7 @@ export function ProjectProposalCard({
   const card = useRef<HTMLDivElement>(null);
   const pending = status === 'pending';
   useEffect(() => {
-    if (pending) card.current?.focus({preventScroll: true});
+    if (pending) focusArrived(card.current);
   }, [pending]);
 
   if (status === 'rejected')

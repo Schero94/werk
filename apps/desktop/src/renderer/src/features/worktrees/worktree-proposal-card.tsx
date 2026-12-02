@@ -9,6 +9,7 @@ import {
   ProposalNote,
 } from '@/components/proposal-card';
 import {BranchLine, RunCard, RunMark} from '@/features/threads/started-card';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 type WorktreeProposal = Extract<AppProposal, {domain: 'worktree'}>;
@@ -43,7 +44,7 @@ export function WorktreeProposalCard({
   const card = useRef<HTMLDivElement>(null);
   const pending = status === 'pending';
   useEffect(() => {
-    if (pending) card.current?.focus({preventScroll: true});
+    if (pending) focusArrived(card.current);
   }, [pending]);
 
   if (status === 'rejected')

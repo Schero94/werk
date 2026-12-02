@@ -20,6 +20,7 @@ import {
   ProposalNote,
 } from '@/components/proposal-card';
 import {Mark} from '@/features/transcript/question-card';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 import {StartedThreadsCard} from './started-card';
@@ -120,7 +121,7 @@ function PendingMessage({
   // A thread at work reads it once it's done; one idle starts on it at once.
   const working = target?.status === 'running' || target?.status === 'waiting';
   useEffect(() => {
-    card.current?.focus({preventScroll: true});
+    focusArrived(card.current);
   }, []);
 
   const send = async (approved: boolean) => {
@@ -242,7 +243,7 @@ function Pending({
   useEffect(() => () => clearTimeout(timer.current), []);
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    card.current?.focus({preventScroll: true});
+    focusArrived(card.current);
   }, [step]);
 
   const inProject = (id: string) => places.filter(p => p.projectId === id);

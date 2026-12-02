@@ -22,6 +22,7 @@ import {
 import {Markdown} from '@/components/markdown';
 import {Kbd} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
+import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
 import type {ApprovalItem} from './group-items';
@@ -190,7 +191,7 @@ function Pending({
   useEffect(() => {
     const el = card.current;
     const field = el?.querySelector<HTMLElement>('input, textarea');
-    (field ?? el)?.focus({preventScroll: true});
+    focusArrived(field ?? el, el);
   }, [step]);
 
   const go = (i: number) => {

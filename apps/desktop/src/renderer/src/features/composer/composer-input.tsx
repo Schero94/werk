@@ -3,6 +3,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -394,6 +395,14 @@ const BTW_COMMAND: SkillInfo = {
  * The composer's text box. Rich enough to hold link chips among the text; the DOM is the source of truth while
  * typing and is read back into segments on every change.
  */
+/**
+ * When a box that held the focus was last taken down. The app puts up another in its place as a thread changes state
+ * (a new thread's first message moves the composer to the dock, under the thread's own key), and that one takes the
+ * focus back so the user can go on typing.
+ */
+let focusTakenDownAt = -Infinity;
+const CARRY_FOCUS_MS = 500;
+
 export const ComposerInput = forwardRef<
   ComposerInputHandle,
   {
@@ -682,8 +691,19 @@ export const ComposerInput = forwardRef<
       }
     }
 
-    if (autoFocus) node?.focus();
+    if (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
+      node?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A layout effect: its cleanup runs while the box is still in the page, so it can tell whether it had the focus.
+  useLayoutEffect(() => {
+    const node = el.current;
+
+    return () => {
+      if (node && document.activeElement === node)
+        focusTakenDownAt = performance.now();
+    };
   }, []);
 
   // Renumber the chips as images come and go, and take out the chip of an image removed from the strip, from the
