@@ -165,6 +165,36 @@ h3 {
   }
 }
 
+/*
+ * Mobile Safari zooms the viewport when focusing any editable control whose computed font-size is
+ * under 16px. Scoped to mobile web only so desktop Electron and desktop web keep their type scale,
+ * while preserving pinch-to-zoom accessibility (unlike viewport maximum-scale=1).
+ * Uses !important to beat component-level type utilities (e.g. type-small, text-[14.5px]).
+ */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  body[data-platform='web']
+    :is(
+      input:not(
+        [type='checkbox'],
+        [type='radio'],
+        [type='range'],
+        [type='file'],
+        [type='hidden'],
+        [type='submit'],
+        [type='button'],
+        [type='reset'],
+        [type='color'],
+        [type='image']
+      ),
+      textarea,
+      select,
+      [contenteditable]:not([contenteditable='false'])
+    ) {
+    font-size: 16px !important;
+    touch-action: manipulation;
+  }
+}
+
 /* Reduced motion has to beat every component's own animation and transition, hence !important. */
 @media (prefers-reduced-motion: reduce) {
   *,
