@@ -418,16 +418,14 @@ export function ConnectStep({
                 {error ? 'Try again' : 'Connect'}
               </button>
             )}
-            {!connected && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onSkipConnect}
-                className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-              >
-                {error ? 'Continue without a key' : 'Set up later'}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onSkipConnect}
+              className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+            >
+              Skip this step
+            </button>
           </div>
         </>
       )}

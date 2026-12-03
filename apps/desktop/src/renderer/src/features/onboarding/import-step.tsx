@@ -27,9 +27,9 @@ import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {
-  allChosen,
   appsWithItems,
   chosenItems,
+  emptyChoices,
   IMPORT_KINDS,
   type ImportKind,
   importSummary,
@@ -106,7 +106,7 @@ export function ImportStep({
   editing: ImportKind | null;
   onEditingChange: (next: ImportKind | null) => void;
 }) {
-  const [choices, setChoices] = useState(() => allChosen(scan));
+  const [choices, setChoices] = useState(emptyChoices);
 
   const setEditing = onEditingChange;
 
@@ -403,14 +403,16 @@ export function ImportStep({
       <div className="mt-8 flex flex-col items-center gap-3">
         <button
           type="button"
-          disabled={busy || nothing}
-          onClick={runImport}
+          disabled={busy}
+          onClick={() => void (nothing ? run(onFinish) : runImport())}
           className="inline-flex h-10 w-[240px] items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {importing ? (
             <>
               <Loader2Icon className="size-4 animate-spin" /> Importing…
             </>
+          ) : nothing ? (
+            'Continue'
           ) : (
             'Import and continue'
           )}
@@ -421,7 +423,7 @@ export function ImportStep({
           onClick={() => void run(onFinish)}
           className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
         >
-          Skip for now
+          Skip this step
         </button>
       </div>
     </div>

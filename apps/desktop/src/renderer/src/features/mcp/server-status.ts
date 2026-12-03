@@ -31,7 +31,7 @@ export function serverRowActions(
       }),
     edit: () => edit(s),
     remove: () =>
-      confirm(`Remove the MCP server "${s.name}"?`) &&
+      confirm(`Remove the connection "${s.name}"?`) &&
       void run({type: 'mcp.remove', ...ref}),
   };
 }
@@ -68,11 +68,19 @@ export function describe(s: McpServerStatus): {
     case 'needs-auth':
       return {
         tone: s.error ? 'bad' : 'attention',
-        label: s.error ? "Sign-in didn't finish" : 'Sign in to connect',
+        label: s.error
+          ? "Sign-in didn't finish"
+          : s.signedIn
+            ? 'Sign-in expired'
+            : 'Needs sign-in',
         hint: s.error ?? `n8n Loop needs your permission to use ${s.name}`,
       };
     case 'authorizing':
-      return {tone: 'attention', label: 'Finish signing in in your browser'};
+      return {
+        tone: 'attention',
+        label: 'Signing in…',
+        hint: 'Finish signing in in your browser',
+      };
     case 'error':
       return {
         tone: 'bad',

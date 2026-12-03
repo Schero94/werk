@@ -1,9 +1,14 @@
 import type {McpServerConfig, McpServerStatus} from '@n8n-loop/protocol';
-import {EllipsisIcon, GlobeIcon, LogOutIcon, RotateCwIcon} from 'lucide-react';
+import {
+  EllipsisIcon,
+  GlobeIcon,
+  LogOutIcon,
+  PowerIcon,
+  RotateCwIcon,
+} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {PencilIcon, TerminalIcon, XIcon} from '@/components/icons';
-import {InfoHint} from '@/components/info-hint';
 import {
   ItemIcon,
   ItemMain,
@@ -19,7 +24,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {Switch} from '@/components/ui/switch';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -31,6 +36,8 @@ import {
   type ServerRowActions,
   type Tone,
 } from './server-status';
+import type {SignInFile} from './sign-in-clients';
+import {SignInFileField} from './sign-in-file';
 import {ToolList} from './tool-list';
 
 /** Whether the "More" menu would show anything; an empty one opens as a blank sliver. */
@@ -38,6 +45,7 @@ function hasMenuItems(s: McpServerStatus, actions: ServerRowActions) {
   return (
     s.state === 'connected' ||
     (s.signedIn && s.state !== 'authorizing') ||
+    Boolean(actions.toggle) ||
     Boolean(actions.edit) ||
     Boolean(actions.remove)
   );
@@ -105,17 +113,26 @@ export function ServerTile({
 
 export function ServerRow({
   server: s,
+  title,
+  description,
   actions,
   canSaveSecrets = false,
+  signInFile,
   readOnly = false,
   trailing,
   idleHint,
   className,
 }: {
   server: McpServerStatus;
+  /** Human-readable name (e.g. from the catalog), falling back to `server.name`. */
+  title?: string;
+  /** Short description shown under the title; falls back to the server URL or command. */
+  description?: string;
   actions: ServerRowActions;
   /** Ask for missing `${NAME}` values right in the row. */
   canSaveSecrets?: boolean;
+  /** The n8n sign-in file, so servers needing it can prompt inline instead of failing. */
+  signInFile?: SignInFile;
   /** Show the state only, with no buttons: another card is the place to act. */
   readOnly?: boolean;
   /** Replaces the on/off switch and the More menu, for a page that uses the server rather than manages it. */
@@ -124,7 +141,10 @@ export function ServerRow({
   idleHint?: string;
   className?: string;
 }) {
-  const [open, setOpen] = useState<'tools' | 'details' | null>(null);
+  const [open, setOpen] = useState<'tools' | 'details' | 'sign-in-file' | null>(
+    null,
+  );
+
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [savingSecrets, setSavingSecrets] = useState(false);
   const asks =
@@ -133,6 +153,9 @@ export function ServerRow({
       : [];
 
   const needsSecrets = asks.length > 0;
+  const missingClient = Boolean(
+    s.client && signInFile && !signInFile.imported.includes(s.client),
+  );
 
   const submitSecrets = async () => {
     setSavingSecrets(true);
@@ -146,7 +169,7 @@ export function ServerRow({
     }
   };
 
-  const toggleOpen = (what: 'tools' | 'details') =>
+  const toggleOpen = (what: 'tools' | 'details' | 'sign-in-file') =>
     setOpen(o => (o === what ? null : what));
 
   const described = describe(s);
@@ -174,36 +197,34 @@ export function ServerRow({
 
   const primary =
     s.state === 'needs-auth'
-      ? {label: 'Sign in', run: actions.signIn}
+      ? missingClient
+        ? {
+            label: open === 'sign-in-file' ? 'Cancel' : 'Sign in',
+            run: () => toggleOpen('sign-in-file'),
+          }
+        : {label: 'Sign in', run: actions.signIn}
       : s.state === 'error' && !needsSecrets
         ? {label: 'Try again', run: actions.restart}
         : null;
 
+  const subtitle = description ?? where;
+
   return (
     <ItemRow className={className}>
       <ItemMain>
-        <ServerTile server={s} off={off} />
+        <ServerTile server={s} off={off} className="size-8" />
         <ItemText>
-          <ItemName className={off ? 'text-muted-ink' : undefined}>
-            {s.name}
+          <ItemName className={cn('font-medium', off && 'text-muted-ink')}>
+            {title ?? s.name}
           </ItemName>
           <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-            <StatusDot
-              tone={DOT_TONE[tone]}
-              pulse={s.state === 'starting' || s.state === 'authorizing'}
-            />
-            <span
-              className={cn('truncate', tone === 'bad' && 'text-error-ink')}
-            >
-              {label}
-            </span>
-            {hint && <InfoHint size={12}>{hint}</InfoHint>}
+            {subtitle && <span className="truncate">{subtitle}</span>}
             {s.state === 'error' && s.error && !needsSecrets && (
               <>
-                <span aria-hidden>·</span>
+                {subtitle && <span aria-hidden>·</span>}
                 <button
                   type="button"
-                  className={LINK}
+                  className={cn('shrink-0', LINK)}
                   aria-expanded={open === 'details'}
                   onClick={() => toggleOpen('details')}
                 >
@@ -213,10 +234,10 @@ export function ServerRow({
             )}
             {s.state === 'connected' && s.tools.length > 0 && (
               <>
-                <span aria-hidden>·</span>
+                {subtitle && <span aria-hidden>·</span>}
                 <button
                   type="button"
-                  className={LINK}
+                  className={cn('shrink-0', LINK)}
                   aria-expanded={open === 'tools'}
                   onClick={() => toggleOpen('tools')}
                 >
@@ -226,20 +247,20 @@ export function ServerRow({
             )}
             {s.state === 'authorizing' && !readOnly && (
               <>
-                <span aria-hidden>·</span>
+                {subtitle && <span aria-hidden>·</span>}
                 {s.authorizationUrl ? (
                   <a
                     href={s.authorizationUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className={LINK}
+                    className={cn('shrink-0', LINK)}
                   >
                     Open sign-in page
                   </a>
                 ) : (
                   <button
                     type="button"
-                    className={LINK}
+                    className={cn('shrink-0', LINK)}
                     onClick={actions.signIn}
                   >
                     Open it again
@@ -249,19 +270,31 @@ export function ServerRow({
             )}
           </span>
         </ItemText>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                role="img"
+                aria-label={label}
+                className="inline-flex shrink-0 items-center"
+              />
+            }
+          >
+            <StatusDot
+              tone={DOT_TONE[tone]}
+              pulse={s.state === 'starting' || s.state === 'authorizing'}
+            />
+          </TooltipTrigger>
+          <TooltipContent className="max-w-64">
+            {hint ? `${label} — ${hint}` : label}
+          </TooltipContent>
+        </Tooltip>
         {primary && !readOnly && (
-          <Button size="sm" variant="outline" onClick={primary.run}>
+          <Button size="xs" variant="outline" onClick={primary.run}>
             {primary.label}
           </Button>
         )}
         {trailing}
-        {!trailing && actions.toggle && !readOnly && (
-          <Switch
-            checked={!off}
-            aria-label={`${s.name} on`}
-            onCheckedChange={actions.toggle}
-          />
-        )}
         {!trailing && !readOnly && hasMenuItems(s, actions) && (
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -277,6 +310,12 @@ export function ServerRow({
               <EllipsisIcon size={15} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
+              {actions.toggle && (
+                <DropdownMenuItem onClick={actions.toggle}>
+                  <PowerIcon />
+                  {off ? 'Enable' : 'Disable'}
+                </DropdownMenuItem>
+              )}
               {s.state === 'connected' && (
                 <DropdownMenuItem onClick={actions.restart}>
                   <RotateCwIcon />
@@ -311,7 +350,7 @@ export function ServerRow({
 
       {needsSecrets && (
         <form
-          className="ml-12 flex flex-col gap-2.5"
+          className="ml-11 flex flex-col gap-2.5"
           onSubmit={e => {
             e.preventDefault();
             void submitSecrets();
@@ -337,14 +376,34 @@ export function ServerRow({
         </form>
       )}
 
+      {open === 'sign-in-file' &&
+        missingClient &&
+        s.client &&
+        signInFile &&
+        !readOnly && (
+          <div className="ml-11">
+            <SignInFileField
+              client={s.client}
+              file={{
+                ...signInFile,
+                import: async content => {
+                  await signInFile.import(content);
+                  setOpen(null);
+                  actions.signIn();
+                },
+              }}
+            />
+          </div>
+        )}
+
       {open === 'details' && s.error && (
-        <pre className="ml-12 max-h-40 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
+        <pre className="ml-11 max-h-40 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
           {where ? `${where}\n\n` : ''}
           {s.error}
         </pre>
       )}
 
-      {open === 'tools' && <ToolList tools={s.tools} className="ml-12" />}
+      {open === 'tools' && <ToolList tools={s.tools} className="ml-11" />}
     </ItemRow>
   );
 }

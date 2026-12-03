@@ -553,3 +553,19 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   const body = sections?.[0]?.context ?? '';
   assert.match(body, /- broken: couldn't start \(Command not found.*loop_mcp/);
 });
+
+test('sign-in errors are surfaced in view() even before a server has connected', async () => {
+  const {globalFile, service} = setup();
+  writeJson(globalFile, {
+    mcpServers: {slack: {url: 'https://mcp.slack.com/mcp'}},
+  });
+
+  await assert.rejects(
+    () => service.signIn('slack'),
+    /Import the n8n sign-in file first/,
+  );
+
+  const slack = service.view().servers.find(s => s.name === 'slack');
+  assert.equal(slack?.state, 'needs-auth');
+  assert.match(slack?.error ?? '', /Import the n8n sign-in file first/);
+});

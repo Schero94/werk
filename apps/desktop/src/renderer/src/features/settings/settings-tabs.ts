@@ -46,7 +46,7 @@ export const SETTINGS_TABS = [
     label: 'MCP',
     icon: PlugIcon,
     blurb:
-      'Connect MCP servers to give the agent more tools. Workspaces can add their own or turn these off.',
+      'Add connections to give the agent more tools. Workspaces can add their own or turn these off.',
     keywords:
       'connect connections integrations tools servers slack notion linear github sentry jira google drive',
   },

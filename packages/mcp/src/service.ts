@@ -794,6 +794,7 @@ export class McpService {
           url && !base.signedIn && wantsSignIn(this.auth, p.launch.config)
             ? 'needs-auth'
             : 'idle',
+        error: signIn?.error,
       };
 
     // A server signing in with n8n's client is only usable signed in, whatever its connection says.

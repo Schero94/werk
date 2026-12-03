@@ -1,6 +1,11 @@
-import type {McpRequest, McpServerStatus, McpView} from '@n8n-loop/protocol';
-import {CircleAlertIcon} from 'lucide-react';
-import {useState} from 'react';
+import type {
+  McpCatalogEntry,
+  McpRequest,
+  McpServerStatus,
+  McpView,
+} from '@n8n-loop/protocol';
+import {ChevronRightIcon, CircleAlertIcon, SearchIcon} from 'lucide-react';
+import {useMemo, useState} from 'react';
 
 import {PlusIcon, XIcon} from '@/components/icons';
 import {
@@ -12,17 +17,104 @@ import {
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
+import {local} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {SecretFields} from './secret-fields';
+import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
-import {ServerRow} from './server-row';
+import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
 import {signInFileOf} from './sign-in-clients';
+import {SignInFileField} from './sign-in-file';
+import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
+
+/** How many catalog apps to show before "Show all", matching Settings → Models. */
+const PREVIEW_COUNT = 6;
 
 /** The MCP servers every project uses, and the secrets their configs refer to. */
 export function McpPanel() {
   const {view, error, send, run} = useMcpView();
-  const [dialog, setDialog] = useState<{server?: McpServerStatus} | null>(null);
+  const [dialog, setDialog] = useState<{
+    server?: McpServerStatus;
+    custom?: boolean;
+  } | null>(null);
+
+  const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
+
+  const trimmed = query.trim();
+  const curated = useMcpCatalog({});
+  const catalog = useMcpCatalog({query: trimmed || undefined});
+  const allowCommand = Boolean(local());
+
+  const catalogByServer = useMemo(() => {
+    const byName = new Map<string, McpCatalogEntry>();
+    const byUrl = new Map<string, McpCatalogEntry>();
+
+    for (const entry of curated?.entries ?? []) {
+      byName.set(entry.server, entry);
+      if (entry.config.url) byUrl.set(entry.config.url, entry);
+    }
+
+    return {byName, byUrl};
+  }, [curated]);
+
+  const servers = useMemo(() => view?.servers ?? [], [view?.servers]);
+
+  const addedNames = useMemo(
+    () => new Set(servers.map(s => s.name)),
+    [servers],
+  );
+
+  const addedUrls = useMemo(
+    () =>
+      new Set(
+        servers.map(s => s.config.url).filter((u): u is string => Boolean(u)),
+      ),
+    [servers],
+  );
+
+  const savedSecrets = useMemo(
+    () => new Set(view?.secrets ?? []),
+    [view?.secrets],
+  );
+
+  const filteredServers = useMemo(() => {
+    if (!trimmed) return servers;
+    const needle = trimmed.toLowerCase();
+
+    return servers.filter(s => {
+      const entry =
+        catalogByServer.byName.get(s.name) ??
+        (s.config.url ? catalogByServer.byUrl.get(s.config.url) : undefined);
+
+      return (
+        s.name.toLowerCase().includes(needle) ||
+        entry?.name.toLowerCase().includes(needle) ||
+        entry?.description.toLowerCase().includes(needle) ||
+        s.config.url?.toLowerCase().includes(needle) ||
+        s.config.command?.toLowerCase().includes(needle)
+      );
+    });
+  }, [servers, trimmed, catalogByServer]);
+
+  const available = useMemo(
+    () =>
+      (catalog?.entries ?? []).filter(entry => {
+        if (!allowCommand && 'command' in entry.config) return false;
+        if (addedNames.has(entry.server)) return false;
+        if (entry.config.url && addedUrls.has(entry.config.url)) return false;
+
+        return true;
+      }),
+    [catalog, allowCommand, addedNames, addedUrls],
+  );
 
   if (!view) return null;
 
@@ -38,44 +130,240 @@ export function McpPanel() {
   const rowActions = (s: McpServerStatus) =>
     serverRowActions(s, run, server => setDialog({server}));
 
-  const servers = view.servers;
+  const signInFile = signInFileOf(view, send);
+  const shown =
+    trimmed || showAll ? available : available.slice(0, PREVIEW_COUNT);
+
+  const connect = async (
+    entry: McpCatalogEntry,
+    opts?: {skipClientCheck?: boolean},
+  ) => {
+    setConnectError(null);
+    const missingClient =
+      !opts?.skipClientCheck &&
+      Boolean(entry.client && !signInFile.imported.includes(entry.client));
+
+    if (missingClient) {
+      setExpandedId(id => (id === entry.id ? null : entry.id));
+
+      return;
+    }
+
+    const missingSecrets = entry.secrets.filter(s => !savedSecrets.has(s.name));
+
+    if (missingSecrets.length > 0 && view.canSaveSecrets) {
+      const filled = missingSecrets.every(s => secretValues[s.name]?.trim());
+
+      if (!filled) {
+        setExpandedId(entry.id);
+
+        return;
+      }
+    }
+
+    setPendingId(entry.id);
+
+    try {
+      if (missingSecrets.length > 0 && view.canSaveSecrets) {
+        await saveSecrets(missingSecrets, secretValues);
+        setSecretValues({});
+      }
+
+      await send({type: 'mcp.save', name: entry.server, config: entry.config});
+      setExpandedId(null);
+
+      if (entry.auth === 'oauth' || entry.client) {
+        await send({type: 'mcp.signIn', name: entry.server}).catch(() => {});
+      }
+    } catch (err) {
+      setConnectError(ipcErrorMessage(err));
+    } finally {
+      setPendingId(null);
+    }
+  };
+
+  const hasRows = filteredServers.length > 0 || shown.length > 0;
 
   return (
     <>
       <SettingsSection
         title={
           <>
-            Servers <SettingsCount>{servers.length}</SettingsCount>
+            Connections <SettingsCount>{servers.length}</SettingsCount>
           </>
         }
         hint="Every workspace can use these."
         hintTitle={view.globalFile}
         actions={
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={() => setDialog({})}
-          >
-            <PlusIcon size={13} />
-            Add server
-          </Button>
+          <>
+            <div className="relative flex-1">
+              <SearchIcon
+                size={13}
+                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+              />
+              <Input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search"
+                aria-label="Search connections"
+                className="h-8 pl-8"
+                spellCheck={false}
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDialog({custom: true})}
+            >
+              <PlusIcon size={13} />
+              Custom connection
+            </Button>
+          </>
         }
       >
-        <SettingsCard>
-          {servers.length === 0 ? (
-            <p className="py-5 type-small text-muted-ink">No servers yet.</p>
-          ) : (
-            servers.map(s => (
-              <ServerRow
-                key={s.name}
-                server={s}
-                actions={rowActions(s)}
-                canSaveSecrets={view.canSaveSecrets}
-              />
-            ))
-          )}
-        </SettingsCard>
+        {connectError && (
+          <Alert variant="destructive">
+            <CircleAlertIcon />
+            <AlertDescription>{connectError}</AlertDescription>
+          </Alert>
+        )}
+
+        {!hasRows ? (
+          <p className="type-small text-muted-ink">
+            {trimmed
+              ? `No connections match “${trimmed}”.`
+              : 'No connections yet.'}
+          </p>
+        ) : (
+          <SettingsCard>
+            {filteredServers.map(s => {
+              const entry =
+                catalogByServer.byName.get(s.name) ??
+                (s.config.url
+                  ? catalogByServer.byUrl.get(s.config.url)
+                  : undefined);
+
+              return (
+                <ServerRow
+                  key={s.name}
+                  server={s}
+                  title={entry?.name}
+                  description={entry?.description}
+                  actions={rowActions(s)}
+                  canSaveSecrets={view.canSaveSecrets}
+                  signInFile={signInFile}
+                  className="!py-3"
+                />
+              );
+            })}
+
+            {shown.map(entry => {
+              const isExpanded = expandedId === entry.id;
+              const isPending = pendingId === entry.id;
+              const missingClient = Boolean(
+                entry.client && !signInFile.imported.includes(entry.client),
+              );
+
+              const missingSecrets = entry.secrets.filter(
+                s => !savedSecrets.has(s.name),
+              );
+
+              let buttonLabel = 'Connect';
+              if (isPending) buttonLabel = 'Connecting…';
+              else if (isExpanded) buttonLabel = 'Cancel';
+
+              return (
+                <div
+                  key={entry.id}
+                  className="flex flex-col gap-3 border-t border-hairline-soft py-3 first:border-t-0"
+                >
+                  <div className="flex items-center gap-3">
+                    <ServerTile server={entry} className="size-8" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate type-small font-medium text-ink">
+                        {entry.name}
+                      </span>
+                      <span className="truncate type-caption text-muted-ink [--text-caption-size:11px]">
+                        {entry.description}
+                      </span>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={Boolean(pendingId)}
+                      onClick={() =>
+                        isExpanded ? setExpandedId(null) : void connect(entry)
+                      }
+                    >
+                      {buttonLabel}
+                    </Button>
+                  </div>
+
+                  {isExpanded && missingClient && entry.client && (
+                    <div className="ml-11">
+                      <SignInFileField
+                        client={entry.client}
+                        file={{
+                          ...signInFile,
+                          import: async raw => {
+                            await signInFile.import(raw);
+                            void connect(entry, {skipClientCheck: true});
+                          },
+                        }}
+                        disabled={Boolean(pendingId)}
+                      />
+                    </div>
+                  )}
+
+                  {isExpanded &&
+                    !missingClient &&
+                    missingSecrets.length > 0 &&
+                    view.canSaveSecrets && (
+                      <form
+                        className="ml-11 flex flex-col gap-2.5"
+                        onSubmit={e => {
+                          e.preventDefault();
+                          void connect(entry);
+                        }}
+                      >
+                        <SecretFields
+                          asks={missingSecrets}
+                          values={secretValues}
+                          onChange={setSecretValues}
+                          disabled={isPending}
+                        />
+                        <div>
+                          <Button
+                            type="submit"
+                            size="xs"
+                            disabled={
+                              isPending ||
+                              !missingSecrets.every(s =>
+                                secretValues[s.name]?.trim(),
+                              )
+                            }
+                          >
+                            Save and connect
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                </div>
+              );
+            })}
+
+            {shown.length < available.length && (
+              <button
+                type="button"
+                onClick={() => setShowAll(true)}
+                className="flex h-11 items-center gap-1 border-t border-hairline-soft type-small text-muted-ink transition-colors hover:text-ink"
+              >
+                Show all {available.length} more
+                <ChevronRightIcon size={13} />
+              </button>
+            )}
+          </SettingsCard>
+        )}
       </SettingsSection>
 
       <Secrets view={view} run={run} />
@@ -95,11 +383,12 @@ export function McpPanel() {
       {dialog && (
         <ServerDialog
           server={dialog.server}
+          initialStep={dialog.custom ? 'form' : undefined}
           where="in every workspace"
           onClose={() => setDialog(null)}
           onSave={entries => save(entries, dialog.server?.name)}
           secrets={{saved: view.secrets, canSave: view.canSaveSecrets}}
-          signInFile={signInFileOf(view, send)}
+          signInFile={signInFile}
           taken={servers.map(s => s.name)}
         />
       )}

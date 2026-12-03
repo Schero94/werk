@@ -7,6 +7,7 @@ import {
   allChosen,
   appsWithItems,
   chosenItems,
+  emptyChoices,
   hasNewItems,
   importSummary,
   kindPreview,
@@ -32,6 +33,24 @@ const scan: ImportScan = {
   ],
   skills: [{id: 'hex', name: 'hex', from: ['cursor']}],
 };
+
+test('emptyChoices starts with no apps selected and nothing queued to import', () => {
+  const choices = emptyChoices();
+
+  assert.equal(choices.apps.size, 0);
+  assert.deepEqual(toSelection(scan, choices), {
+    connections: [],
+    projects: [],
+    skills: [],
+  });
+
+  const withClaude = {...choices, apps: new Set(['claude-code'] as const)};
+  assert.deepEqual(toSelection(scan, withClaude), {
+    connections: ['morph'],
+    projects: ['/p/app'],
+    skills: [],
+  });
+});
 
 test('everything found is chosen to start with, from the apps that have something', () => {
   const choices = allChosen(scan);

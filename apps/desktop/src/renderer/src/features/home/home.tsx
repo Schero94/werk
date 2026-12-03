@@ -1,4 +1,8 @@
-import type {McpRequest, McpServerStatus} from '@n8n-loop/protocol';
+import type {
+  McpRequest,
+  McpServerStatus,
+  McpSignInClient,
+} from '@n8n-loop/protocol';
 import type {
   Placement,
   Project,
@@ -268,16 +272,22 @@ function StartingPoints({
  * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
  * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
  */
-function homeAction(s: McpServerStatus): {
+function homeAction(
+  s: McpServerStatus,
+  importedClients: McpSignInClient[],
+): {
   label: string | null;
   request?: McpRequest;
+  openSettings?: boolean;
 } {
   switch (s.state) {
     case 'needs-auth':
-      return {
-        label: 'Sign in',
-        request: {type: 'mcp.signIn', name: s.name},
-      };
+      return s.client && !importedClients.includes(s.client)
+        ? {label: 'Sign in', openSettings: true}
+        : {
+            label: 'Sign in',
+            request: {type: 'mcp.signIn', name: s.name},
+          };
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
@@ -309,7 +319,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
     return (
       <ListSection label="Tools">
         {shown.map(s => {
-          const {label, request} = homeAction(s);
+          const {label, request, openSettings} = homeAction(s, view.clients);
 
           return (
             <ListRow
@@ -322,7 +332,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
                 <span
                   className={cn(
                     'shrink-0 truncate',
-                    request ? 'text-ink' : 'text-muted-ink',
+                    request || openSettings ? 'text-ink' : 'text-muted-ink',
                   )}
                 >
                   {label}

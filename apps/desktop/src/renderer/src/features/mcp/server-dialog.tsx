@@ -46,6 +46,7 @@ const LINK = 'underline decoration-dotted underline-offset-2 hover:text-ink';
 /** Adds servers, or edits `server` (a saved one, or one the agent proposed) when given. Saving several at once is possible by pasting an `mcpServers` object. */
 export function ServerDialog({
   server,
+  initialStep,
   where,
   onClose,
   onSave,
@@ -54,6 +55,8 @@ export function ServerDialog({
   taken = [],
 }: {
   server?: ServerEntry;
+  /** Where to open when adding a new server; defaults to the catalog. */
+  initialStep?: 'catalog' | 'form';
   /** "for every project" or "for this project", for the description. */
   where: string;
   onClose: () => void;
@@ -67,7 +70,10 @@ export function ServerDialog({
 }) {
   const allowCommand = Boolean(local());
   const config = server?.config;
-  const [step, setStep] = useState<Step>(server ? 'form' : 'catalog');
+  const [step, setStep] = useState<Step>(
+    server ? 'form' : (initialStep ?? 'catalog'),
+  );
+
   const [entry, setEntry] = useState<McpCatalogEntry | null>(null);
   const [details, setDetails] = useState(false);
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
@@ -449,7 +455,7 @@ export function ServerDialog({
           )}
           {step !== 'catalog' && (
             <DialogFooter>
-              {!server && (
+              {!server && initialStep !== 'form' && (
                 <Button
                   variant="ghost"
                   size="sm"

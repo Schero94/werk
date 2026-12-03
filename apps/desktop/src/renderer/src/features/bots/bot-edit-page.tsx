@@ -57,7 +57,12 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {ServerRow, serverRowActions, useMcpView} from '@/features/mcp';
+import {
+  ServerRow,
+  serverRowActions,
+  signInFileOf,
+  useMcpView,
+} from '@/features/mcp';
 import {POLICIES} from '@/features/settings/policies';
 import {useSettings} from '@/features/settings/use-settings';
 import {useLatest} from '@/lib/hooks';
@@ -695,7 +700,7 @@ export function BotEditPage({
   const [d, setD] = useState(() => toDraft(existing, taken, start));
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<Draft>) => setD(prev => ({...prev, ...patch}));
-  const {view: mcp, run} = useMcpView();
+  const {view: mcp, send, run} = useMcpView();
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
   const isNew = !existing;
   const policy = POLICIES.find(p => p.value === d.policy)!;
@@ -1027,6 +1032,7 @@ export function BotEditPage({
                 server={s}
                 actions={serverRowActions(s, run, () => {})}
                 canSaveSecrets={mcp?.canSaveSecrets}
+                signInFile={mcp ? signInFileOf(mcp, send) : undefined}
                 idleHint="Connects when the bot needs it"
                 trailing={
                   <AccessPicker

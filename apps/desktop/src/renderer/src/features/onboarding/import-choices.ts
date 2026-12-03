@@ -30,6 +30,15 @@ export function appsWithItems(scan: ImportScan): Set<ImportAppId> {
   );
 }
 
+/** Nothing chosen yet: no apps picked, with all kinds ready once an app is selected. */
+export function emptyChoices(): ImportChoices {
+  return {
+    apps: new Set(),
+    kinds: {connections: true, projects: true, skills: true},
+    skipped: {connections: new Set(), projects: new Set(), skills: new Set()},
+  };
+}
+
 /** Everything a scan found, chosen. */
 export function allChosen(scan: ImportScan): ImportChoices {
   return {
