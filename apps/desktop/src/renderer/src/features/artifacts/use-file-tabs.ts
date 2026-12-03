@@ -75,13 +75,6 @@ export function useFileTabs(threadId: string | null) {
     ): string => {
       const id = fileTabId(path, diff, base);
       const name = path.split('/').filter(Boolean).at(-1) ?? path;
-      // A partly staged file can have both open, and its branch diff too.
-      const title =
-        diff === 'staged'
-          ? `${name} (staged)`
-          : diff === 'branch'
-            ? `${name} (vs ${base})`
-            : name;
 
       const fromTree = from === 'tree';
       update(list => {
@@ -96,7 +89,7 @@ export function useFileTabs(threadId: string | null) {
           kind: 'file',
           id,
           path,
-          title,
+          title: name,
           diff,
           base,
           fromTree,

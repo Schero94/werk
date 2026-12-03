@@ -16,6 +16,22 @@ export interface BuildStripItemsOptions {
   createdPaths: ReadonlySet<string>;
 }
 
+function fileTabHint(
+  t: ThreadTabsState['fileTabs']['tabs'][number],
+): string | undefined {
+  if (t.diff === 'staged') return 'staged';
+  if (t.diff === 'branch') return t.base ? `vs ${t.base}` : 'branch';
+  const slash = t.path.lastIndexOf('/');
+
+  return slash > 0 ? t.path.slice(0, slash) : undefined;
+}
+
+function fileTabTitle(t: ThreadTabsState['fileTabs']['tabs'][number]): string {
+  if (t.pick) return t.title;
+
+  return t.path.split('/').filter(Boolean).at(-1) ?? t.title;
+}
+
 /**
  * Builds the ordered list of tab-strip items open alongside a thread's conversation: artifacts, project files,
  * commands, browser tabs, and terminals, in the order they were opened.
@@ -57,12 +73,13 @@ export function buildStripItems({
   }
 
   for (const t of tabs.fileTabs.tabs) {
-    const slash = t.path.lastIndexOf('/');
+    const hint = fileTabHint(t);
+
     stripItems.set(t.id, {
       id: t.id,
-      title: t.title,
+      title: fileTabTitle(t),
       kind: t.pick ? 'explorer' : 'file',
-      ...(slash > 0 && {hint: t.path.slice(0, slash)}),
+      ...(hint && {hint}),
       ...(!t.pick && unsavedPaths.has(t.path) && {unsaved: true}),
       ...(!t.pick &&
         localFiles && {

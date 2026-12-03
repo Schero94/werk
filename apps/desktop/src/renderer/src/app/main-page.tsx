@@ -469,7 +469,9 @@ function NewArtifact({
   for (const t of fileTabs.tabs)
     open.set(t.id, {
       id: t.id,
-      title: t.title,
+      title: t.pick
+        ? t.title
+        : (t.path.split('/').filter(Boolean).at(-1) ?? t.title),
       kind: t.pick ? 'explorer' : 'file',
     });
   for (const t of commandTabs.tabs)
