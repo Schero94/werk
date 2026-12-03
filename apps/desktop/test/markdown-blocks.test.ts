@@ -3,6 +3,8 @@ import {test} from 'node:test';
 
 import {openableUrl} from '../src/renderer/src/components/file-paths';
 import {
+  type HastNode,
+  isBoldLead,
   markdownBlocks,
   separateOrderedLists,
 } from '../src/renderer/src/components/markdown-blocks';
@@ -84,5 +86,40 @@ test('leaves 1. lists, existing lists, headings, code fences and years alone', (
 
   for (const text of cases) {
     assert.equal(separateOrderedLists(text), text);
+  }
+});
+
+const strong = (text: string): HastNode => ({
+  type: 'element',
+  tagName: 'strong',
+  children: [{type: 'text', value: text}],
+});
+
+const textNode = (value: string): HastNode => ({type: 'text', value});
+
+test('isBoldLead promotes bold titles and labels to their own line', () => {
+  const cases: [string, string][] = [
+    ['For engineers:', ' We changed it.'],
+    ['Split Settings.', ' Move tabs out.'],
+    ['Title (P1)', ' The route skips auth.'],
+    ['Missing auth check', '\nThe route skips auth.'],
+    ['工程师注意：', '我们修改了逻辑。'],
+  ];
+
+  for (const [lead, rest] of cases) {
+    assert.equal(isBoldLead([strong(lead), textNode(rest)]), true);
+  }
+});
+
+test('isBoldLead stays inline when punctuation is attached right after strong', () => {
+  const cases: [string, string][] = [
+    ['DevHub review findings (all resolved)', ':\n'],
+    ['Title (P1)', ': Details follow.'],
+    ['Add a button (optional)', ', and wire it.'],
+    ['Rebase & conflict resolution', ': Rebased'],
+  ];
+
+  for (const [lead, rest] of cases) {
+    assert.equal(isBoldLead([strong(lead), textNode(rest)]), false);
   }
 });

@@ -59,6 +59,11 @@ export interface ThreadMeta {
   unread?: boolean;
   /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
   interrupted?: boolean;
+  /**
+   * Its last turn ended in an error (the provider failing, a dropped stream) while the user wasn't looking, and they
+   * haven't opened it since. Set with `unread`, so the thread reads as failed rather than finished.
+   */
+  failed?: boolean;
   /** The thread this one was forked from, if it was. */
   forkedFrom?: string;
   /** How many of its first turns were copied from the thread it was forked from; their usage counts there. */

@@ -22,7 +22,12 @@ import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
 import {FileLink} from './file-link';
 import {hrefPath, looksLikePath, openableUrl} from './file-paths';
-import {endsInOpenFence, markdownBlocks} from './markdown-blocks';
+import {
+  endsInOpenFence,
+  type HastNode,
+  isBoldLead,
+  markdownBlocks,
+} from './markdown-blocks';
 import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
@@ -47,21 +52,9 @@ const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
 const FILE_LINK =
   'decoration-solid decoration-current/55 decoration-1 underline-offset-[3px] hover:decoration-current';
 
-interface HastNode {
-  type: string;
-  value?: string;
-  children?: HastNode[];
-}
-
 const textLength = (node: HastNode): number =>
   (node.value?.length ?? 0) +
   (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0);
-
-const textOf = (node: HastNode): string =>
-  (node.value ?? '') + (node.children ?? []).map(textOf).join('');
-
-/** A bold phrase that ends like a title or label ("For engineers:", "Split Settings."), not mid-sentence. */
-const LEAD_END = /[.:!?)。：！？]\s*$/;
 
 /** A list with a point over this many characters (about 1.5 lines) is a list of findings, not a short list. */
 const LONG_POINT = 100;
@@ -240,16 +233,7 @@ const components: Components = {
   ol: list('ol', 'list-decimal'),
   // In a roomy list (see `list`), a point opening with a bold title gets it as a line of its own.
   li: ({node, className, ...props}) => {
-    const first = node?.children.find(c => c.type !== 'text' || c.value.trim());
-    // Only a lead that ends its own thought: one that runs on ("**Add a button**, and…") stays inline, else the
-    // sentence is split across lines and its rest reads as a stray fragment.
-    // A title the author put on its own line ("**Missing auth check**\nThe route…") is one too.
-    const after = first && node?.children[node.children.indexOf(first) + 1];
-    const lead =
-      first?.type === 'element' &&
-      first.tagName === 'strong' &&
-      (LEAD_END.test(textOf(first)) ||
-        (after?.type === 'text' && after.value.startsWith('\n')));
+    const lead = isBoldLead(node?.children);
 
     return (
       <li

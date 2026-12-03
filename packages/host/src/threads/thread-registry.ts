@@ -725,6 +725,7 @@ export class ThreadRegistry {
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
         interrupted: false,
+        failed: undefined,
       });
 
       this.startLease(threadId, t);

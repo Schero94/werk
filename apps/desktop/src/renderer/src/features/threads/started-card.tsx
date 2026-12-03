@@ -147,7 +147,7 @@ export interface Started {
 function stateOf(thread: ThreadSummary | undefined): RunState {
   if (thread?.status === 'running') return 'running';
   if (thread?.status === 'waiting') return 'waiting';
-  if (thread?.interrupted) return 'stopped';
+  if (thread?.interrupted || thread?.failed) return 'stopped';
 
   return 'done';
 }

@@ -36,6 +36,7 @@ import {explorerCommands, type ProjectFiles} from './explorer-commands';
 function statusWords(t: ThreadSummary) {
   if (t.status === 'waiting') return 'waiting';
   if (t.status === 'running') return 'running working';
+  if (t.failed) return 'failed error';
   if (t.interrupted) return 'interrupted';
   if (t.unread) return 'unread';
 

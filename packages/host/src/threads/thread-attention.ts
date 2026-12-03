@@ -27,23 +27,33 @@ export class ThreadAttention {
 
   /**
    * Marks the thread unread unless the user is looking at it right now; the renderer chimes when a thread turns
-   * unread. Returns whether it was marked, so the caller knows to push the workspace.
+   * unread. `failed` says whether the turn ended in an error, so the thread says so instead of reading as finished. Returns
+   * whether it was marked, so the caller knows to push the workspace.
    */
-  markUnread(threadId: string): boolean {
+  markUnread(threadId: string, failed?: boolean): boolean {
     if (this.isWatching(threadId)) return false;
-    this.store.updateThread(threadId, {unread: true});
+    this.store.updateThread(threadId, {
+      unread: true,
+      // Left as it is when not given: news between turns (a command failing) doesn't change how the turn ended.
+      ...(failed !== undefined && {failed: failed || undefined}),
+    });
 
     return true;
   }
 
   /**
-   * The user is now seeing the thread: what happened is no longer news, and an interrupted turn says so in the
-   * transcript. Returns whether anything changed.
+   * The user is now seeing the thread: what happened is no longer news, and an interrupted or failed turn says so in
+   * the transcript. Returns whether anything changed.
    */
   seen(threadId: string | null): boolean {
     const meta = threadId ? this.store.thread(threadId) : undefined;
-    if (!threadId || !(meta?.unread || meta?.interrupted)) return false;
-    this.store.updateThread(threadId, {unread: false, interrupted: false});
+    if (!threadId || !(meta?.unread || meta?.interrupted || meta?.failed))
+      return false;
+    this.store.updateThread(threadId, {
+      unread: false,
+      interrupted: false,
+      failed: undefined,
+    });
 
     return true;
   }

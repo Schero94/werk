@@ -283,6 +283,8 @@ export interface ThreadSummary {
   unread: boolean;
   /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
   interrupted: boolean;
+  /** Its last turn ended in an error while the user wasn't looking, and they haven't opened it since; `unread` too. */
+  failed: boolean;
   /** How the most recent turn ended, when it ended in this host run; used to pick the finish chime. */
   lastTurnStatus?: TurnStatus;
   /** Where it came from, when it was imported from someone's `.loopthread` file (or forked from such a thread). */

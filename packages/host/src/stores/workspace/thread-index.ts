@@ -20,6 +20,7 @@ export type ThreadPatch = Partial<
     | 'archivedAt'
     | 'unread'
     | 'interrupted'
+    | 'failed'
     | 'cloudBoxId'
     | 'policy'
     | 'network'

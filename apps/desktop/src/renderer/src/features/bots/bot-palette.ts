@@ -66,7 +66,7 @@ export function moodOf(thread: ThreadSummary | undefined): BotMood {
   if (!thread) return 'idle';
   if (thread.status === 'waiting') return 'waiting';
   if (thread.status === 'running') return 'working';
-  if (thread.interrupted) return 'stuck';
+  if (thread.interrupted || thread.failed) return 'stuck';
   if (thread.unread) return 'done';
 
   return 'idle';

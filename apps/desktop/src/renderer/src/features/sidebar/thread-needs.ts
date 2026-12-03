@@ -8,6 +8,8 @@ export const NEED_DOT = {
     'size-1.5 rounded-full bg-muted-ink shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-muted-ink)_45%,transparent)]',
   interrupted:
     'size-1.5 rounded-full bg-danger shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]',
+  failed:
+    'size-1.5 rounded-full bg-danger shadow-[0_0_0_2px_color-mix(in_oklab,var(--color-danger)_45%,transparent)]',
   unread:
     'size-1.5 rounded-full bg-unread shadow-[0_0_0_2px_var(--color-unread-ring)]',
 } as const;
@@ -32,6 +34,13 @@ export function sideNeed(threads: ThreadSummary[]) {
       tone: 'text-muted-soft',
       text: 'a thread is running',
     };
+  if (threads.some(t => t.failed))
+    return {
+      dot: NEED_DOT.interrupted,
+      label: 'Failed',
+      tone: 'text-danger',
+      text: 'a thread failed',
+    };
   if (threads.some(t => t.interrupted))
     return {
       dot: NEED_DOT.interrupted,
@@ -55,6 +64,7 @@ export function neediest(threads: ThreadSummary[]): ThreadSummary | null {
   return (
     threads.find(t => t.status === 'waiting') ??
     threads.find(t => t.status === 'running') ??
+    threads.find(t => t.failed) ??
     threads.find(t => t.interrupted) ??
     threads.find(t => t.unread) ??
     null

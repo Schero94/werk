@@ -371,7 +371,11 @@ export class AppContext {
         )
           store.updateCloud(meta.projectId, {state: 'ready'});
         // The status change that follows pushes the workspace. A review's news shows in its thread's Files view.
-        if (!meta?.reviewOf) this.attention.markUnread(threadId);
+        if (!meta?.reviewOf)
+          this.attention.markUnread(
+            threadId,
+            this.threads.lastTurnStatus(threadId) === 'failed',
+          );
         // A bot that finished work another bot handed it sends the answer back.
         void this.bots.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);

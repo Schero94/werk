@@ -497,7 +497,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
 
     markThreadsRead(ids, read) {
       // One write for the lot, and nothing to tell the windows when none changed.
-      if (store.updateThreads(ids, {unread: !read})) ctx.broadcastWorkspace();
+      // Read clears a failed turn's flag with it; marking unread again just makes it news.
+      const patch = read ? {unread: false, failed: undefined} : {unread: true};
+      if (store.updateThreads(ids, patch)) ctx.broadcastWorkspace();
     },
 
     getThreadContext(threadId) {

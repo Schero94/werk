@@ -19,6 +19,7 @@ function makeThread(overrides: Partial<ThreadSummary> = {}): ThreadSummary {
     status: 'idle',
     unread: false,
     interrupted: false,
+    failed: false,
     createdAt: 1000,
     updatedAt: 1000,
     ...overrides,
@@ -43,6 +44,12 @@ test('threadStateKey prioritises waiting > running > interrupted > unread', () =
   assert.equal(
     threadStateKey(makeThread({interrupted: true, unread: true})),
     'interrupted',
+  );
+
+  // A turn that ended in an error reads as failed, not finished.
+  assert.equal(
+    threadStateKey(makeThread({failed: true, unread: true})),
+    'failed',
   );
 
   assert.equal(threadStateKey(makeThread({unread: true})), 'unread');

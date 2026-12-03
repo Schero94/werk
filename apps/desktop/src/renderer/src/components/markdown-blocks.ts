@@ -119,6 +119,46 @@ export function markdownBlocks(text: string): string[] {
   return blocks;
 }
 
+/** A bold phrase that ends like a title or label ("For engineers:", "Split Settings."), not mid-sentence. */
+const LEAD_END = /[.:!?)。：！？]\s*$/;
+/** Punctuation that attaches to the preceding word and should never be stranded on a new line after `</strong>`. */
+const ATTACHED_PUNCT = /^[,.;:!?)\]—–'’”。，、；：！？）」】]/;
+
+export interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNode[];
+}
+
+const textOf = (node: HastNode): string =>
+  (node.value ?? '') + (node.children ?? []).map(textOf).join('');
+
+/**
+ * Whether a list item opens with a bold title/label that should sit on its own line in a roomy list.
+ * Stays inline when the bold phrase runs on mid-sentence ("**Add a button**, and…") or when punctuation
+ * is attached right after the closing `**` ("**Findings (resolved)**:"), so it isn't stranded on its own line.
+ */
+export function isBoldLead(children: HastNode[] | undefined): boolean {
+  if (!children) return false;
+  const firstIndex = children.findIndex(
+    c => c.type !== 'text' || c.value?.trim(),
+  );
+
+  const first = firstIndex === -1 ? undefined : children[firstIndex];
+  if (!first || first.type !== 'element' || first.tagName !== 'strong')
+    return false;
+
+  const after = children[firstIndex + 1];
+  if (after?.type === 'text' && after.value && ATTACHED_PUNCT.test(after.value))
+    return false;
+
+  return (
+    LEAD_END.test(textOf(first)) ||
+    (after?.type === 'text' && (after.value?.startsWith('\n') ?? false))
+  );
+}
+
 /** Whether a block ends inside a code fence that hasn't been closed yet, as one being streamed does. */
 export function endsInOpenFence(block: string): boolean {
   let fence: string | null = null;

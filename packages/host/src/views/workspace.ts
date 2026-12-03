@@ -52,6 +52,7 @@ export function workspaceView(
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
           interrupted: t.interrupted ?? false,
+          failed: t.failed ?? false,
           ...(lastTurnStatus && {lastTurnStatus}),
           ...(waitingFrom.length && {waitingFrom}),
         };

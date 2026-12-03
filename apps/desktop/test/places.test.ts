@@ -30,6 +30,7 @@ const t = (
   archivedAt: null,
   unread: false,
   interrupted: false,
+  failed: false,
   ...extra,
 });
 

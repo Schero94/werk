@@ -21,6 +21,7 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
     return {label: 'Running', tone: 'text-muted-soft'};
   if (thread.status === 'waiting')
     return {label: 'Needs input', tone: 'font-medium text-attention-ink'};
+  if (thread.failed) return {label: 'Failed', tone: 'font-medium text-danger'};
   if (thread.interrupted)
     return {label: 'Interrupted', tone: 'font-medium text-danger'};
   if (thread.unread) return {label: 'Finished', tone: 'text-muted-soft'};

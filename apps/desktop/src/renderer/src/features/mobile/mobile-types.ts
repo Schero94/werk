@@ -8,13 +8,19 @@ export type MobileTab = 'inbox' | 'workspaces' | 'bots' | 'more';
 export type MobileScreen = 'root' | 'project' | 'content';
 export type InboxFilter = 'all' | 'waiting' | 'running' | 'unread';
 export type ThreadOrigin = 'cloud' | 'local';
-export type ThreadStateKey = 'waiting' | 'running' | 'interrupted' | 'unread';
+export type ThreadStateKey =
+  | 'waiting'
+  | 'running'
+  | 'failed'
+  | 'interrupted'
+  | 'unread';
 
 export const RECENT_PAGE = 15;
 
 export const STATUS_LABEL: Record<ThreadStateKey, string> = {
   waiting: 'Needs input',
   running: 'Running',
+  failed: 'Failed',
   interrupted: 'Interrupted',
   unread: 'Finished',
 };
@@ -36,6 +42,7 @@ export const TAB_TITLES: Record<MobileTab, string> = {
 export function threadStateKey(t: ThreadSummary): ThreadStateKey | null {
   if (t.status === 'waiting') return 'waiting';
   if (t.status === 'running') return 'running';
+  if (t.failed) return 'failed';
   if (t.interrupted) return 'interrupted';
   if (t.unread) return 'unread';
 

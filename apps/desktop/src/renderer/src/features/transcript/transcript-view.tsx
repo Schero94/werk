@@ -6,6 +6,7 @@ import {
   ArrowDownIcon,
   BotIcon,
   CalendarClockIcon,
+  CircleAlertIcon,
   GaugeIcon,
   SquareIcon,
   ZapIcon,
@@ -2386,7 +2387,8 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
 
 /**
  * A turn that failed in the model call (a dropped stream, a provider error): the provider's reason with Continue beside
- * it, and once continued, the resolved state.
+ * it. Once continued it stays a failure, since the attempt it describes did fail, and only the pill says it was
+ * continued: a check mark there would read a 503 as a success.
  */
 function FailedNotice({
   text,
@@ -2403,7 +2405,8 @@ function FailedNotice({
   return (
     <TranscriptNotice
       status={resumed ? 'done' : 'error'}
-      title={resumed ? 'Turn resumed' : 'Turn failed'}
+      title="Turn failed"
+      icon={<CircleAlertIcon />}
       pill={resumed ? 'Continued' : undefined}
       action={onRetry && {label: 'Continue', onClick: onRetry}}
     >

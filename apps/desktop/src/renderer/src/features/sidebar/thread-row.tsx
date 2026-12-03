@@ -202,6 +202,13 @@ export function ThreadStatusMark({
         title={title('Needs approval')}
       />
     );
+  if (thread.failed)
+    return (
+      <span
+        className={cn('shrink-0', NEED_DOT.interrupted)}
+        title={title('Failed with an error. Open it to see why')}
+      />
+    );
   if (thread.interrupted)
     return (
       <span
