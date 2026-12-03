@@ -149,13 +149,27 @@ export function FileView({
         host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
           d => {
             if (!current()) return;
+
             // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
-            setDiff(d.binary ? null : d);
-            setError(
-              d.binary
-                ? "Binary file changed; there's no text diff to show."
-                : null,
+            if (d.binary) {
+              setDiff(null);
+              setError("Binary file changed; there's no text diff to show.");
+
+              return;
+            }
+
+            // Keep the previous object when the diff hasn't changed so DiffViewer doesn't tear down and rebuild Monaco.
+            setDiff(prev =>
+              prev &&
+              prev.original === d.original &&
+              prev.modified === d.modified &&
+              prev.additions === d.additions &&
+              prev.deletions === d.deletions
+                ? prev
+                : d,
             );
+
+            setError(null);
           },
           (err: Error) => current() && setError(err.message),
         );
@@ -340,14 +354,18 @@ export function FileView({
   if (error) {
     body = <Notice>{error}</Notice>;
   } else if (tab.diff) {
-    // The editor grows to fit the diff, so the tab scrolls.
-    body = diff && (
-      <div className="size-full overflow-y-auto bg-surface">
-        <DiffViewer
-          path={tab.path}
-          original={diff.original}
-          modified={diff.modified}
-        />
+    // The editor grows to fit the diff, so the tab scrolls. Reserve the scrollbar gutter so mounting a tall diff
+    // doesn't narrow the container by a scrollbar width and trigger a second word-wrap pass, and keep the surface
+    // backdrop up while the diff loads so the pane doesn't flash from surface-soft to surface.
+    body = (
+      <div className="size-full overflow-y-auto bg-surface [scrollbar-gutter:stable]">
+        {diff && (
+          <DiffViewer
+            path={tab.path}
+            original={diff.original}
+            modified={diff.modified}
+          />
+        )}
       </div>
     );
   } else if (!file) {

@@ -116,17 +116,36 @@ export function DiffViewer(props: Props) {
     const commentSide = whole === 'deleted' ? 'old' : 'new';
     let diff: monaco.editor.IStandaloneDiffEditor | null = null;
     let side: monaco.editor.ICodeEditor;
-    // Until the diff is worked out the editor holds the whole file, with nothing folded away yet. Growing to fit
-    // that made Monaco draw every line of a long file, only to fold nearly all of them a moment later.
+    let revealFrame = 0;
+    let revealed = false;
+    // Until the diff is worked out the editor holds the whole file, with nothing folded away yet. Keep it hidden
+    // until folding lands (or, for whole-file added/deleted views, until Monaco has painted its first frame at real
+    // width) so the user never sees an empty/unfolded/0-line intermediate frame or scrollbar reflow.
     let folded = true;
+    const hostEl = host.current!;
+    hostEl.style.visibility = 'hidden';
+
+    const reveal = () => {
+      if (revealed || !folded || hostEl.clientWidth === 0) return;
+      if (revealFrame) return;
+      revealFrame = requestAnimationFrame(() => {
+        revealFrame = 0;
+        revealed = true;
+        hostEl.style.visibility = '';
+      });
+    };
+
+    // `automaticLayout: false`: we drive layout from our own ResizeObserver and skip 0x0 hidden tabs, so hiding a
+    // tab (`display: none`) doesn't make Monaco re-wrap every line to 0px and then snap back when reopened.
     const options: monaco.editor.IEditorOptions = {
       ...EDITOR_OPTIONS,
       ...codeEditorOptions(),
+      automaticLayout: false,
       ...(lineNumbers ? {} : {lineNumbers: 'off'}),
     };
 
     if (whole) {
-      const plain = monaco.editor.create(host.current!, {
+      const plain = monaco.editor.create(hostEl, {
         ...options,
         model: shownModel,
       });
@@ -164,7 +183,7 @@ export function DiffViewer(props: Props) {
 
       side = plain;
     } else {
-      diff = monaco.editor.createDiffEditor(host.current!, {
+      diff = monaco.editor.createDiffEditor(hostEl, {
         ...options,
         originalEditable: false,
         renderSideBySide: false,
@@ -188,6 +207,13 @@ export function DiffViewer(props: Props) {
         if (folded) return;
         folded = true;
         fit();
+
+        // Force Monaco to lay out at the folded height, then wait one animation frame for its async view
+        // render to paint the folded lines before revealing so the first visible frame is final.
+        if (hostEl.clientWidth > 0) {
+          layout();
+          reveal();
+        }
       });
 
       // In the unified view the modified editor shows everything, so it sets the height and takes comments.
@@ -226,14 +252,45 @@ export function DiffViewer(props: Props) {
       }
     }
 
-    const fit = () => {
+    const layout = () => {
       if (!host.current) return;
-      const height = Math.max(side.getContentHeight(), 20);
-      host.current.style.height = `${folded ? height : Math.min(height, UNFOLDED_HEIGHT)}px`;
+      const {clientWidth: width, clientHeight: height} = host.current;
+      if (width === 0 || height === 0) return;
+      (diff ?? side).layout({width, height});
     };
 
+    const fit = () => {
+      if (!host.current) return;
+      // While the tab is hidden (`display: none`, width 0), Monaco can't measure wrapped lines. Skip sizing until
+      // the host has real width.
+      if (host.current.clientWidth === 0) return;
+      const height = Math.max(side.getContentHeight(), 20);
+      const next = folded ? height : Math.min(height, UNFOLDED_HEIGHT);
+      const px = `${next}px`;
+
+      if (host.current.style.height !== px) {
+        host.current.style.height = px;
+        layout();
+      }
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!host.current || host.current.clientWidth === 0) return;
+      layout();
+      fit();
+      reveal();
+    });
+
+    resizeObserver.observe(hostEl);
     side.onDidContentSizeChange(fit);
     fit();
+
+    // Whole-file added/deleted views are already "folded" and don't wait on the diff worker; lay out and reveal
+    // once Monaco has painted its first frame at real width.
+    if (whole && hostEl.clientWidth > 0) {
+      layout();
+      reveal();
+    }
 
     // The editor is as tall as its content, so Monaco's own reveal (find's next/previous match) has nothing to
     // scroll. When the selection lands outside what the page shows, the page scrolls to it instead.
@@ -548,6 +605,7 @@ export function DiffViewer(props: Props) {
     setEditor(side);
 
     return () => {
+      resizeObserver.disconnect();
       document.removeEventListener('copy', onCopy);
       el.removeEventListener('mousemove', onMove);
       el.removeEventListener('mouseleave', onLeave);
@@ -557,6 +615,8 @@ export function DiffViewer(props: Props) {
       setRemovedPlus(null);
       setEditor(null);
       setLineChanges(null);
+      if (revealFrame) cancelAnimationFrame(revealFrame);
+      hostEl.style.visibility = '';
       (diff ?? side).dispose();
       originalModel.dispose();
       modifiedModel.dispose();
