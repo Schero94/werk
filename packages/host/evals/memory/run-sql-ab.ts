@@ -241,7 +241,7 @@ const AGENT_AB_CASES: readonly AgentEvalCase[] = [
     expectAbstain: true,
     mustMatchAll: [
       [
-        /no\s+(record|information|evidence|results|mention|data)|not\s+found|cannot\s+find|couldn't\s+find|don't\s+have|no\s+discussion/i,
+        /no\s+(record|information|evidence|results|mention|data)|found\s+nothing|nothing\s+(in\s+memory|found|matches)|not\s+found|cannot\s+find|couldn't\s+find|don't\s+have|no\s+discussion/i,
       ],
     ],
   },
@@ -259,6 +259,9 @@ interface CaseRunResult {
   sqlErrors: number;
   memoryCalls: number;
   historyCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
   latencyMs: number;
   failureReason?: string;
   error?: string;
@@ -363,10 +366,12 @@ async function main() {
   const arms = armsArg
     .split(',')
     .filter((a): a is Arm => a === 'fixed' || a === 'sql');
+
   const concurrency = Math.max(
     1,
     Number(parseFlag(argv, '--concurrency') ?? '4'),
   );
+
   const maxSteps = Math.max(4, Number(parseFlag(argv, '--max-steps') ?? '12'));
   const verbose = argv.includes('--verbose');
   const savePath = parseFlag(argv, '--save');
@@ -401,6 +406,7 @@ async function main() {
   console.log(
     `\n=== Core Experience Live Agent A/B: Fixed Tools vs Pure SQL ===`,
   );
+
   console.log(`Model:       ${chosenModel.id}`);
   console.log(`Arms:        ${arms.join(', ')}`);
   console.log(
@@ -510,6 +516,8 @@ async function main() {
         let sqlErrors = 0;
         let memoryCalls = 0;
         let historyCalls = 0;
+        let inputTokens = 0;
+        let outputTokens = 0;
         let answer = '';
         let error: string | undefined;
 
@@ -610,6 +618,8 @@ async function main() {
 
             const turn = await session.run(prompt);
             answer = turn.text.trim();
+            inputTokens = turn.usage.inputTokens;
+            outputTokens = turn.usage.outputTokens;
           } else {
             // Pure SQL arm: ONLY `query_memory` (no `memory`, no `read_history`).
             const sqlTool = memorySqlTool({
@@ -643,6 +653,8 @@ async function main() {
 
             const turn = await session.run(prompt);
             answer = turn.text.trim();
+            inputTokens = turn.usage.inputTokens;
+            outputTokens = turn.usage.outputTokens;
           }
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
@@ -653,9 +665,10 @@ async function main() {
           ? {passed: false, aclLeaked: false, reason: error}
           : evaluateAnswer(c, answer);
 
+        const totalTokens = inputTokens + outputTokens;
         const badge = graded.passed ? 'PASS' : 'FAIL';
         console.log(
-          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` — ${graded.reason}` : ''}`,
+          `  [${arm}] ${badge} ${c.id} (tools:${toolCalls}${arm === 'sql' ? ` sqlErr:${sqlErrors}` : ` mem:${memoryCalls} hist:${historyCalls}`} tok:${inputTokens.toLocaleString()}in/${outputTokens.toLocaleString()}out ${(latencyMs / 1000).toFixed(1)}s)${graded.reason ? ` — ${graded.reason}` : ''}`,
         );
 
         return {
@@ -670,6 +683,9 @@ async function main() {
           sqlErrors,
           memoryCalls,
           historyCalls,
+          inputTokens,
+          outputTokens,
+          totalTokens,
           latencyMs,
           ...(graded.reason && {failureReason: graded.reason}),
           ...(error && {error}),
@@ -689,11 +705,18 @@ async function main() {
       const leaks = rows.filter(r => r.aclLeaked).length;
       const avgTools =
         rows.reduce((s, r) => s + r.toolCalls, 0) / Math.max(1, rows.length);
+
       const avgMs =
         rows.reduce((s, r) => s + r.latencyMs, 0) / Math.max(1, rows.length);
+
       const totalSqlErr = rows.reduce((s, r) => s + r.sqlErrors, 0);
+      const totalIn = rows.reduce((s, r) => s + r.inputTokens, 0);
+      const totalOut = rows.reduce((s, r) => s + r.outputTokens, 0);
+      const avgTok = Math.round(
+        (totalIn + totalOut) / Math.max(1, rows.length),
+      );
       console.log(
-        `  ${arm.padEnd(6)} | Pass: ${passed}/${rows.length} (${((passed / Math.max(1, rows.length)) * 100).toFixed(1)}%) | ACL leaks: ${leaks} | Avg tools: ${avgTools.toFixed(1)}${arm === 'sql' ? ` (sqlErr: ${totalSqlErr})` : ''} | Avg latency: ${(avgMs / 1000).toFixed(1)}s`,
+        `  ${arm.padEnd(6)} | Pass: ${passed}/${rows.length} (${((passed / Math.max(1, rows.length)) * 100).toFixed(1)}%) | ACL leaks: ${leaks} | Avg tools: ${avgTools.toFixed(1)}${arm === 'sql' ? ` (sqlErr: ${totalSqlErr})` : ''} | Tokens: ${totalIn.toLocaleString()} in + ${totalOut.toLocaleString()} out (avg ${avgTok.toLocaleString()}/case) | Avg latency: ${(avgMs / 1000).toFixed(1)}s`,
       );
     }
 
@@ -706,6 +729,7 @@ async function main() {
         const rows = allResults.filter(
           r => r.arm === arm && r.category === cat,
         );
+
         const p = rows.filter(r => r.passed).length;
 
         return `${arm}=${p}/${rows.length}`;
