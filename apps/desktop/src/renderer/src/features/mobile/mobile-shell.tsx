@@ -98,6 +98,7 @@ export function MobileShell({
   showingChanges,
   showingConflicts,
   showingContext,
+  showingNewArtifact,
   // Navigation & actions
   onNewThread,
   onOpenThread,
@@ -126,6 +127,7 @@ export function MobileShell({
   onPanelTab,
   panels,
   sourceControl,
+  toolsSheetOpen: controlledToolsSheetOpen,
   onToolsSheetOpenChange,
   // Bot panel state
   botPanelAllowed,
@@ -160,6 +162,7 @@ export function MobileShell({
   showingChanges: boolean;
   showingConflicts: boolean;
   showingContext: boolean;
+  showingNewArtifact: boolean;
   onNewThread: (
     projectId?: string,
     worktreeId?: string,
@@ -191,6 +194,7 @@ export function MobileShell({
   onPanelTab: (tab: PanelTab) => void;
   panels: Record<PanelTab, ReactNode>;
   sourceControl: ReactNode;
+  toolsSheetOpen?: boolean;
   onToolsSheetOpenChange?: (open: boolean) => void;
   botPanelAllowed: boolean;
   botPanelHeader?: ReactNode;
@@ -206,7 +210,19 @@ export function MobileShell({
   const [inboxFilter, setInboxFilter] = useState<InboxFilter>('all');
 
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
-  const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [uncontrolledToolsSheetOpen, setUncontrolledToolsSheetOpen] =
+    useState(false);
+
+  const toolsSheetOpen = controlledToolsSheetOpen ?? uncontrolledToolsSheetOpen;
+
+  const setToolsSheetOpen = useCallback(
+    (open: boolean) => {
+      setUncontrolledToolsSheetOpen(open);
+      onToolsSheetOpenChange?.(open);
+    },
+    [onToolsSheetOpenChange],
+  );
+
   const [toolsTabOverride, setToolsTabOverride] = useState<'artifacts' | null>(
     null,
   );
@@ -237,12 +253,8 @@ export function MobileShell({
 
   const isCloudOnly = !host.capabilities.local;
 
-  // Notify App so heavy panels (files/agents/ports) don't poll while closed.
-  useEffect(() => {
-    onToolsSheetOpenChange?.(toolsSheetOpen);
-  }, [toolsSheetOpen, onToolsSheetOpenChange]);
-
-  const isThreadSubPage = showingChanges || showingConflicts || showingContext;
+  const isThreadSubPage =
+    showingChanges || showingConflicts || showingContext || showingNewArtifact;
 
   const anyCoverActive =
     showSettings ||
@@ -335,6 +347,7 @@ export function MobileShell({
     viewedProjectId,
     gitSheetOpen,
     toolsSheetOpen,
+    setToolsSheetOpen,
     botSheetOpen,
     memoryNavOpen,
     actionsTarget,
@@ -544,6 +557,7 @@ export function MobileShell({
     onLeaveCovers,
     returnToProject,
     viewedProject,
+    setToolsSheetOpen,
   ]);
 
   const handleOpenProject = useCallback(
@@ -622,6 +636,7 @@ export function MobileShell({
     if (showingChanges) return 'Review changes';
     if (showingConflicts) return 'Resolve conflicts';
     if (showingContext) return 'Context';
+    if (showingNewArtifact) return 'New artefact';
     if (openBotOf) return openBotOf.name;
     if (thread?.title && thread.title !== 'New thread') return thread.title;
 
@@ -1326,8 +1341,8 @@ export function MobileShell({
         }
         onArchive={async t => {
           const wasViewing = Boolean(actionsTarget?.fromThreadView);
-          setActionsTarget(null);
           await archiveThreads([t.id]);
+          setActionsTarget(null);
           if (wasViewing) goBackFromContent();
         }}
         onDelete={async t => {

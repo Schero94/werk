@@ -142,11 +142,17 @@ export function openRow(row: HTMLElement): () => void {
  */
 export async function closeRows(ids: readonly string[]): Promise<void> {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const rows = ids.flatMap(id => [
-    ...document.querySelectorAll<HTMLElement>(
-      `[data-archive-row="${CSS.escape(id)}"]`,
-    ),
-  ]);
+  const rows = ids
+    .flatMap(id => [
+      ...document.querySelectorAll<HTMLElement>(
+        `[data-archive-row="${CSS.escape(id)}"]`,
+      ),
+    ])
+    // Skip rows inside hidden/unlaid-out containers (e.g. mobile's kept-mounted root screen):
+    // animating a display:none element can hang `Animation.finished` on WebKit/mobile browsers.
+    .filter(row => row.offsetHeight > 0);
+
+  if (rows.length === 0) return;
 
   await Promise.all(
     rows.map(row => {
@@ -160,7 +166,7 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
       const shut =
         row.nextElementSibling || row.previousElementSibling ? gap : 0;
 
-      return row
+      const finished = row
         .animate(
           [
             {height: `${row.offsetHeight}px`, opacity: 1, [side]: '0px'},
@@ -173,6 +179,14 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
           },
         )
         .finished.catch(() => undefined);
+
+      // Guard against a stalled Web Animations finish promise blocking the archive RPC.
+      return Promise.race([
+        finished,
+        new Promise<void>(resolve =>
+          setTimeout(resolve, ROW_MOTION_DURATION + 150),
+        ),
+      ]);
     }),
   );
 

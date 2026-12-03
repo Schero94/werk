@@ -1674,9 +1674,10 @@ export function App() {
     />
   );
 
-  /** Opens the right panel on the file tree, with the folder ("folder-name/rest") shown when given. */
+  /** Opens the right panel (or mobile tools sheet) on the file tree, with the folder ("folder-name/rest") shown when given. */
   const showFiles = (dir?: string) => {
-    setPanelOpen(true);
+    if (isMobile) setMobileToolsOpen(true);
+    else setPanelOpen(true);
     setPanelTab('files');
     if (dir) tabs.revealPath(dir, true);
   };
@@ -2007,7 +2008,7 @@ export function App() {
 
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {showingStrip && place && (!isMobile || openItems.length > 0) && (
+      {showingStrip && place && (
         <TabStrip
           items={openItems}
           activeId={showingTab ? activeTabId : null}
@@ -2296,6 +2297,7 @@ export function App() {
             showingChanges={showingChanges}
             showingConflicts={showingConflicts}
             showingContext={showingContextPage}
+            showingNewArtifact={showingNewArtifact}
             onNewThread={newThread}
             onOpenThread={() => {
               dispatch({type: 'to-thread'});
@@ -2317,6 +2319,7 @@ export function App() {
               if (showingChanges) closePage('changes');
               if (showingConflicts) closePage('conflicts');
               if (showingContextPage) closePage('context');
+              if (showingNewArtifact) closePage('new-artifact');
             }}
             onOpenConflicts={openConflicts}
             onOpenTerminal={target => void openArtifactsAt(target)}
@@ -2334,6 +2337,7 @@ export function App() {
             onPanelTab={setPanelTab}
             panels={panelContents}
             sourceControl={panelContents.changes}
+            toolsSheetOpen={mobileToolsOpen}
             onToolsSheetOpenChange={setMobileToolsOpen}
             botPanelAllowed={requestsAllowed && Boolean(openBotOf)}
             botPanelHeader={
