@@ -98,6 +98,10 @@ export interface CallTiming {
   received: boolean;
   /** Time since the last part of the reply arrived (or since the call started, when nothing did). */
   quietMs: number;
+  /** How many attempts were made when the session handled retries itself. */
+  tries?: number;
+  /** Set when our own first-response timeout aborted the attempt before any part arrived. */
+  firstResponseTimeoutMs?: number;
 }
 
 /** A model call's error, with how the call went, so the turn's error can say whether the model ever answered. */
@@ -237,8 +241,17 @@ export function turnErrorMessage(err: unknown): string {
   }
 
   // After retries the SDK wraps the last attempt's error.
-  const retries = RetryError.isInstance(err) ? err.errors.length : 0;
+  const retries = RetryError.isInstance(err)
+    ? err.errors.length
+    : (timing?.tries ?? 0);
+
   if (RetryError.isInstance(err)) err = err.lastError;
+
+  if (timing?.firstResponseTimeoutMs !== undefined) {
+    const tries = retries > 1 ? ` (tried ${retries} times)` : '';
+
+    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded — try again or switch models.`;
+  }
 
   const chain = causes(err);
   const network = networkReason(chain);

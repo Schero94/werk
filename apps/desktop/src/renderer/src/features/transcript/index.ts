@@ -10,6 +10,7 @@ export {EditDiff, FileExcerpt} from './tool-row';
 export {
   type Action,
   type Answer,
+  type ModelStatus,
   type Transcript,
   awaitingUser,
   emptyTranscript,

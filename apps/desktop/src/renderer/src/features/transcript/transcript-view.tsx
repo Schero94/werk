@@ -86,7 +86,12 @@ import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
 import {ThreadReportCard} from './thread-report-card';
 import {TranscriptNotice} from './transcript-notice';
-import {type Answer, awaitingUser, type Item} from './transcript-reducer';
+import {
+  type Answer,
+  awaitingUser,
+  type Item,
+  type ModelStatus,
+} from './transcript-reducer';
 import {useLearned} from './use-learned';
 import {UserMessageText} from './user-message-text';
 
@@ -153,6 +158,68 @@ function WorkingLabel() {
   return (
     <span className="animate-thinking">
       {words === 'plain' ? 'Thinking…' : WORKING_LINES[index]}
+    </span>
+  );
+}
+
+const SLOW_WAIT_MS = 20_000;
+
+/** Inline note next to `Thinking…` when a model request is slow to answer or retrying. */
+function ModelStatusNote({status}: {status: ModelStatus}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1_000);
+
+    return () => clearInterval(id);
+  }, [status.at, status.phase, status.attempt]);
+
+  const elapsedMs = Math.max(0, now - status.at);
+
+  if (status.phase === 'retrying') {
+    const remainingSec = Math.max(
+      0,
+      Math.ceil(((status.delayMs ?? 0) - elapsedMs) / 1_000),
+    );
+
+    const reason = status.reason ? `${status.reason} · ` : '';
+    const timing =
+      remainingSec > 0 ? `retrying in ${remainingSec}s` : 'retrying';
+
+    return (
+      <span className="inline-flex items-center gap-1.5 text-warn tabular-nums">
+        <span aria-hidden="true" className="text-muted-soft">
+          ·
+        </span>
+        <span>
+          {reason}
+          {timing} ({status.attempt}/{status.maxAttempts})
+        </span>
+      </span>
+    );
+  }
+
+  if (status.attempt > 1) {
+    const secs = Math.floor(elapsedMs / 1_000);
+    const suffix = elapsedMs >= SLOW_WAIT_MS ? ` · ${secs}s` : '';
+
+    return (
+      <span className="inline-flex items-center gap-1.5 text-muted-soft tabular-nums">
+        <span aria-hidden="true">·</span>
+        <span>
+          Retrying ({status.attempt}/{status.maxAttempts}){suffix}
+        </span>
+      </span>
+    );
+  }
+
+  if (elapsedMs < SLOW_WAIT_MS) return null;
+
+  return (
+    <span className="inline-flex items-center gap-1.5 text-muted-soft tabular-nums">
+      <span aria-hidden="true">·</span>
+      <span>Waiting for response ({Math.floor(elapsedMs / 1_000)}s)</span>
     </span>
   );
 }
@@ -231,6 +298,7 @@ export function TranscriptView({
   threadId = null,
   items,
   running,
+  modelStatus = null,
   pricing,
   onShowCost,
   onFork,
@@ -252,6 +320,8 @@ export function TranscriptView({
   threadId?: string | null;
   items: Item[];
   running: boolean;
+  /** Live wait/retry state for the in-flight model call, shown inline next to Thinking… */
+  modelStatus?: ModelStatus | null;
   /** Prices for showing what each turn cost; null hides costs. */
   pricing: ModelPricing | null;
   /** Opens the cost breakdown of the turn that has `turnsAfter` turns after it. */
@@ -877,6 +947,7 @@ export function TranscriptView({
                                           bot={bot}
                                           items={items}
                                           awaiting={awaiting}
+                                          modelStatus={modelStatus}
                                         />
                                       )}
                                       {running && !bot && (
@@ -900,11 +971,17 @@ export function TranscriptView({
                                                 expression="thinking"
                                               />
                                               <WorkingLabel />
-                                              {onEditWorkingWords && (
-                                                <WorkingWordsHint
-                                                  onEdit={onEditWorkingWords}
+                                              {modelStatus && (
+                                                <ModelStatusNote
+                                                  status={modelStatus}
                                                 />
                                               )}
+                                              {!modelStatus &&
+                                                onEditWorkingWords && (
+                                                  <WorkingWordsHint
+                                                    onEdit={onEditWorkingWords}
+                                                  />
+                                                )}
                                             </>
                                           )}
                                         </div>
@@ -2161,10 +2238,12 @@ function BotStatusLine({
   bot,
   items,
   awaiting,
+  modelStatus,
 }: {
   bot: BotLook;
   items: Item[];
   awaiting: 'answers' | 'approval' | null;
+  modelStatus?: ModelStatus | null;
 }) {
   const steps = useMemo(() => botSteps(items), [items]);
   const text = awaiting
@@ -2206,6 +2285,11 @@ function BotStatusLine({
           )}
         </TooltipContent>
       </Tooltip>
+      {!awaiting && modelStatus && (
+        <span className="type-small">
+          <ModelStatusNote status={modelStatus} />
+        </span>
+      )}
     </div>
   );
 }

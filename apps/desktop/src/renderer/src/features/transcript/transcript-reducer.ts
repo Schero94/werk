@@ -191,9 +191,20 @@ export function awaitingUser(
   return pending.action.kind === 'question' ? 'answers' : 'approval';
 }
 
+export interface ModelStatus {
+  phase: 'waiting' | 'retrying';
+  attempt: number;
+  maxAttempts: number;
+  reason?: string;
+  delayMs?: number;
+  at: number;
+}
+
 export interface Transcript {
   items: Item[];
   running: boolean;
+  /** Transient model call status (e.g. retrying after a 503), shown beside the working label while active. */
+  modelStatus?: ModelStatus;
   /** Token totals for the whole chat. */
   usage: Usage;
   /** Usage of the most recent finished turn. */
@@ -535,6 +546,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       return {
         ...state,
         running: true,
+        modelStatus: undefined,
         turnSteps: [],
         turnRecalled: undefined,
         turnStartedAt: e.at,
@@ -650,6 +662,19 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       return {...state, items};
     }
 
+    case 'model.status':
+      return {
+        ...state,
+        modelStatus: {
+          phase: e.phase,
+          attempt: e.attempt,
+          maxAttempts: e.maxAttempts,
+          ...(e.reason && {reason: e.reason}),
+          ...(e.delayMs !== undefined && {delayMs: e.delayMs}),
+          at: e.at,
+        },
+      };
+
     case 'assistant.delta': {
       const last = state.items.at(-1);
 
@@ -657,7 +682,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         const items = own(state.items);
         items[items.length - 1] = {...last, text: last.text + e.text};
 
-        return {...state, items};
+        return {...state, modelStatus: undefined, items};
       }
 
       const items = own(state.items);
@@ -697,21 +722,25 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
 
       items.push({kind: 'assistant', id: localId(), text: e.text});
 
-      return {...state, items};
+      return {...state, modelStatus: undefined, items};
     }
 
     case 'tool.started': {
       const writing = !('input' in e);
       // A call shown while it was being written gets its input, and its final name, when it runs.
       if (hasTool(state.items, e.callId))
-        return update(state, e.callId, item =>
-          item.kind === 'tool' && !writing
-            ? {...item, tool: e.tool, input: e.input, writing: undefined}
-            : item,
-        );
+        return {
+          ...update(state, e.callId, item =>
+            item.kind === 'tool' && !writing
+              ? {...item, tool: e.tool, input: e.input, writing: undefined}
+              : item,
+          ),
+          modelStatus: undefined,
+        };
 
       return {
         ...state,
+        modelStatus: undefined,
         items: append(state.items, {
           kind: 'tool',
           id: e.callId,
@@ -925,6 +954,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         return {
           ...state,
           running: false,
+          modelStatus: undefined,
           turnSteps: [],
           turnRecalled: undefined,
           items,
@@ -1060,6 +1090,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         ...state,
         items,
         running: false,
+        modelStatus: undefined,
         usage,
         lastTurn: e.usage,
         turnSteps: [],

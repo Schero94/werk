@@ -109,6 +109,12 @@ import {
 } from './history.ts';
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
+import {
+  decideModelRetry,
+  FIRST_RESPONSE_TIMEOUT_MS,
+  MAX_MODEL_TRIES,
+  SLOW_WAIT_MS,
+} from './model-retry.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
 import {repairToolCall} from './repair-tool-call.ts';
 import type {SessionOptions} from './session-options.ts';
@@ -1350,6 +1356,8 @@ export class Session {
     retried = false,
     imageRetries = 0,
     retryHint?: string,
+    tries = 1,
+    firstStart?: number,
   ): Promise<{
     calls: PendingCall[];
     answered: boolean;
@@ -1362,10 +1370,60 @@ export class Session {
   }> {
     const {params, names} = await this.request(step, retryHint);
     const callStart = Date.now();
+    const overallStart = firstStart ?? callStart;
+    const responseCapMs =
+      this.opts.firstResponseTimeoutMs ?? FIRST_RESPONSE_TIMEOUT_MS;
+
+    const responseAbort = new AbortController();
+    let timedOutOnFirstResponse = false;
+    let responseTimer: ReturnType<typeof setTimeout> | undefined =
+      responseCapMs > 0
+        ? setTimeout(() => {
+            timedOutOnFirstResponse = true;
+            responseAbort.abort();
+          }, responseCapMs)
+        : undefined;
+
+    // Only emit an attempt-1 `waiting` status once the wait is noticeably slow, so fast turns stay quiet.
+    let slowWaitTimer: ReturnType<typeof setTimeout> | undefined =
+      tries === 1 && (responseCapMs === 0 || responseCapMs > SLOW_WAIT_MS)
+        ? setTimeout(() => {
+            slowWaitTimer = undefined;
+
+            if (!signal.aborted && !timedOutOnFirstResponse) {
+              this.emit({
+                type: 'model.status',
+                phase: 'waiting',
+                attempt: 1,
+                maxAttempts: MAX_MODEL_TRIES,
+                at: callStart,
+              });
+            }
+          }, SLOW_WAIT_MS)
+        : undefined;
+
+    const clearResponseTimer = () => {
+      if (responseTimer !== undefined) {
+        clearTimeout(responseTimer);
+        responseTimer = undefined;
+      }
+
+      if (slowWaitTimer !== undefined) {
+        clearTimeout(slowWaitTimer);
+        slowWaitTimer = undefined;
+      }
+    };
+
+    const callSignal =
+      responseCapMs > 0
+        ? AbortSignal.any([signal, responseAbort.signal])
+        : signal;
+
     const result = streamText({
       ...params,
+      maxRetries: 0,
       repairToolCall,
-      abortSignal: signal,
+      abortSignal: callSignal,
     });
 
     const calls: PendingCall[] = [];
@@ -1405,7 +1463,10 @@ export class Session {
 
     try {
       for await (const part of result.fullStream) {
-        if (!SILENT_PARTS.has(part.type)) lastPartAt = Date.now();
+        if (!SILENT_PARTS.has(part.type)) {
+          lastPartAt = Date.now();
+          clearResponseTimer();
+        }
 
         switch (part.type) {
           case 'reasoning-delta':
@@ -1499,6 +1560,8 @@ export class Session {
       }
     } catch (err) {
       if (!signal.aborted) streamError ??= err;
+    } finally {
+      clearResponseTimer();
     }
 
     if (signal.aborted) {
@@ -1507,6 +1570,10 @@ export class Session {
       if (written.trim())
         this.messages.push({role: ROLE.assistant, content: written});
       throw new Error('aborted');
+    }
+
+    if (timedOutOnFirstResponse && lastPartAt === undefined) {
+      streamError ??= new Error('First response timed out');
     }
 
     if (streamError) {
@@ -1553,12 +1620,71 @@ export class Session {
         );
       }
 
-      finishDangling(new Set(), 'Interrupted', () => errorMessage(streamError));
+      // Transient provider failure that came back quickly before anything arrived: retry with backoff and tell the UI.
       const now = Date.now();
+      const decision =
+        !timedOutOnFirstResponse &&
+        !written &&
+        calls.length === 0 &&
+        lastPartAt === undefined
+          ? decideModelRetry(streamError, {
+              tries,
+              attemptMs: now - callStart,
+              elapsedMs: now - overallStart,
+            })
+          : undefined;
+
+      if (decision?.retry) {
+        const nextAttempt = tries + 1;
+
+        this.budget.unmeasure();
+
+        if (decision.delayMs > 0) {
+          this.emit({
+            type: 'model.status',
+            phase: 'retrying',
+            attempt: nextAttempt,
+            maxAttempts: MAX_MODEL_TRIES,
+            ...(decision.reason && {reason: decision.reason}),
+            delayMs: decision.delayMs,
+            at: Date.now(),
+          });
+
+          await sleepAbortable(decision.delayMs, signal);
+
+          if (signal.aborted) throw new Error('aborted');
+        }
+
+        this.emit({
+          type: 'model.status',
+          phase: 'waiting',
+          attempt: nextAttempt,
+          maxAttempts: MAX_MODEL_TRIES,
+          ...(decision.reason && {reason: decision.reason}),
+          at: Date.now(),
+        });
+
+        return this.modelStep(
+          signal,
+          usage,
+          step,
+          retried,
+          imageRetries,
+          retryHint,
+          nextAttempt,
+          overallStart,
+        );
+      }
+
+      finishDangling(new Set(), 'Interrupted', () => errorMessage(streamError));
       throw new ModelCallError(streamError, {
-        ms: now - callStart,
+        ms: now - overallStart,
         received: lastPartAt !== undefined,
         quietMs: now - (lastPartAt ?? callStart),
+        tries,
+        ...(timedOutOnFirstResponse && lastPartAt === undefined
+          ? {firstResponseTimeoutMs: responseCapMs}
+          : {}),
       });
     }
 

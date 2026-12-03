@@ -26,6 +26,7 @@ const BACKGROUND = new Set<CoreEvent['type']>([
   'agent.tool',
   'agent.step',
   'context.updated',
+  'model.status',
 ]);
 
 /** Whether the shell can see an action a moment late: it streams text or reports subagents' progress. */

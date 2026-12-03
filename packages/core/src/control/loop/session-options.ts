@@ -126,6 +126,11 @@ export interface SessionOptions {
   middleware?: Middleware[];
   /** Saved allow and deny rules, checked after the policy and middleware. Subagents get the same. */
   permissions?: Permissions;
+  /**
+   * Max ms a single model attempt may sit without emitting any response part before aborting. Defaults to
+   * `FIRST_RESPONSE_TIMEOUT_MS` (90s). Mostly overridden in tests.
+   */
+  firstResponseTimeoutMs?: number;
   onEvent: (event: CoreEvent) => void;
   /**
    * Called each time the conversation moves on: the user's message, each model reply, each tool result. A host that

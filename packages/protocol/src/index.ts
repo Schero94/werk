@@ -487,6 +487,24 @@ export const CoreEvent = z.discriminatedUnion('type', [
     entries: z.array(RecalledEntry).min(1).max(10),
   }),
   z.object({...base, type: z.literal('assistant.delta'), text: z.string()}),
+  /**
+   * Transient status for the current model call while the user is waiting: e.g. a retry after a quick 503/429.
+   * Shown beside the working label until the reply starts or the turn ends.
+   */
+  z.object({
+    ...base,
+    type: z.literal('model.status'),
+    phase: z.enum(['waiting', 'retrying']),
+    /** Current attempt (1-based) and total attempts allowed. */
+    attempt: z.number().int().positive(),
+    maxAttempts: z.number().int().positive(),
+    /** Short reason from the failed attempt, e.g. "503 overloaded" or "429 rate limited". */
+    reason: z.string().optional(),
+    /** Milliseconds until the next attempt starts, when `phase === 'waiting'`. */
+    delayMs: z.number().int().nonnegative().optional(),
+    /** Epoch ms when this status was emitted, so a live countdown stays accurate. */
+    at: z.number().int().nonnegative(),
+  }),
   z.object({
     ...base,
     type: z.literal('tool.started'),

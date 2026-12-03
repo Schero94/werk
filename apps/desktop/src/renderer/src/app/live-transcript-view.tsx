@@ -12,7 +12,7 @@ import {type TranscriptStore, useLiveTranscript} from './transcript-store';
 
 type ViewProps = ComponentProps<typeof TranscriptView>;
 
-type Props = Omit<ViewProps, 'items' | 'running'> & {
+type Props = Omit<ViewProps, 'items' | 'running' | 'modelStatus'> & {
   store: TranscriptStore;
 };
 
@@ -25,10 +25,17 @@ type Props = Omit<ViewProps, 'items' | 'running'> & {
  * forwarders, and objects and elements are compared by what's in them.
  */
 export function LiveTranscriptView({store, ...props}: Props) {
-  const {items, running} = useLiveTranscript(store);
+  const {items, running, modelStatus} = useLiveTranscript(store);
   const steady = useSteadyCallbacks(props);
 
-  return <SteadyTranscriptView {...steady} items={items} running={running} />;
+  return (
+    <SteadyTranscriptView
+      {...steady}
+      items={items}
+      running={running}
+      modelStatus={modelStatus}
+    />
+  );
 }
 
 const SteadyTranscriptView = memo(TranscriptView, (a, b) => {
