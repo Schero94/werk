@@ -482,7 +482,18 @@ export function App() {
   );
 
   const usage = useUsage(workspace);
-  const memory = useMemory();
+  const memoryProjects = useMemo(
+    () => workspace?.projects ?? [],
+    [workspace?.projects],
+  );
+
+  const memory = useMemory({
+    projects: memoryProjects,
+    projectId: session?.projectId ?? null,
+    threadId: session?.threadId ?? null,
+    active: showingMemory,
+  });
+
   const contextThread =
     showContext && !showSettings && !showUsage && editor === undefined
       ? (session?.threadId ?? null)
