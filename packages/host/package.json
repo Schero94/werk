@@ -13,8 +13,7 @@
     "memory:replay": "node --import tsx --import ./raw-loader.mjs scripts/memory-replay.ts",
     "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts",
     "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts",
-    "eval:memory:retrieval": "node --import tsx --import ./raw-loader.mjs evals/memory/run-retrieval.ts",
-    "eval:memory:beam": "node --import tsx --import ./raw-loader.mjs evals/memory/run-beam.ts"
+    "eval:memory:retrieval": "node --import tsx --import ./raw-loader.mjs evals/memory/run-retrieval.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.17",

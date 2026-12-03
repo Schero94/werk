@@ -1046,8 +1046,8 @@ export class Session {
       Boolean(this.opts.loadTools),
     );
 
-    // Always offered when memory is on, so the tool list doesn't change (and break the cache) on a resume.
-    if (this.memory.settings)
+    // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
+    if (this.memory.settings || this.opts.loadThreadHistory)
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
       catalog: Boolean(this.opts.loadTools),
