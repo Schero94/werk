@@ -279,7 +279,8 @@ export async function launch({fresh = false} = {}) {
     if (
       SERVICE_ENV.test(key) &&
       !MODEL_ENV.test(key) &&
-      key !== 'N8N_LOOP_FLAGS'
+      key !== 'N8N_LOOP_FLAGS' &&
+      key !== 'N8N_LOOP_LOCAL_PG_URL'
     )
       delete env[key];
   env.PATH = [

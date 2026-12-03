@@ -464,7 +464,7 @@ async function main() {
           const t = slice[j]!;
           await tx.query(
             `insert into records (account_id, kind, id, rev, pos, data)
-             values ($1, 'thread', $2, 1, $3, $4::json)
+             values ($1, 'threads', $2, 1, $3, $4::json)
              on conflict (account_id, kind, id) do update set data = excluded.data`,
             [
               pgStorage.accountId,
@@ -715,6 +715,7 @@ async function main() {
       const avgTok = Math.round(
         (totalIn + totalOut) / Math.max(1, rows.length),
       );
+
       console.log(
         `  ${arm.padEnd(6)} | Pass: ${passed}/${rows.length} (${((passed / Math.max(1, rows.length)) * 100).toFixed(1)}%) | ACL leaks: ${leaks} | Avg tools: ${avgTools.toFixed(1)}${arm === 'sql' ? ` (sqlErr: ${totalSqlErr})` : ''} | Tokens: ${totalIn.toLocaleString()} in + ${totalOut.toLocaleString()} out (avg ${avgTok.toLocaleString()}/case) | Avg latency: ${(avgMs / 1000).toFixed(1)}s`,
       );

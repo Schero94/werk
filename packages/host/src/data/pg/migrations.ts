@@ -443,7 +443,72 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
       from thread_messages m
       join records r
         on r.account_id = m.account_id
-       and r.kind = 'thread'
+       and r.kind = 'threads'
+       and r.id = m.thread_id
+      where m.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+        )
+      union all
+      select
+        e.id,
+        e.source_type,
+        coalesce(e.external_id, e.id) as container_id,
+        null::integer as turn_num,
+        0::integer as seq,
+        null::text as role,
+        e.title,
+        e.body,
+        e.author_id,
+        null::text as project_id,
+        e.team,
+        e.visibility,
+        e.source_url,
+        e.occurred_at,
+        to_char(
+          to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        e.search_tsv
+      from org_events e
+      where e.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+    `,
+  },
+  {
+    id: 8,
+    name: 'fix_memory_events_view_threads_kind',
+    sql: `
+      create or replace view memory_events_view
+      with (security_invoker = true) as
+      select
+        (m.thread_id || ':' || m.idx::text) as id,
+        'thread'::text as source_type,
+        m.thread_id as container_id,
+        m.turn_num,
+        m.idx as seq,
+        coalesce(m.body->>'role', '') as role,
+        coalesce(r.data->>'title', '') as title,
+        coalesce(m.search_text, '') as body,
+        null::text as author_id,
+        coalesce(r.data->>'projectId', '') as project_id,
+        null::text as team,
+        coalesce(r.data->>'visibility', 'private') as visibility,
+        null::text as source_url,
+        coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
+        to_char(
+          to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        m.search_tsv
+      from thread_messages m
+      join records r
+        on r.account_id = m.account_id
+       and r.kind = 'threads'
        and r.id = m.thread_id
       where m.account_id = current_setting('app.account_id', true)
         and (

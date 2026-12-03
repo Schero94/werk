@@ -241,8 +241,8 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       // Seed thread records so `memory_events_view` joins `records` natively.
       await pgStorage.sql.query(
         `insert into records (account_id, kind, id, rev, pos, data)
-         values ($1, 'thread', 't-new', 1, 1, $2::json),
-                ($1, 'thread', 't-secret', 1, 2, $3::json)`,
+         values ($1, 'threads', 't-new', 1, 1, $2::json),
+                ($1, 'threads', 't-secret', 1, 2, $3::json)`,
         [
           pgStorage.accountId,
           JSON.stringify({
@@ -302,6 +302,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.ok(
         orgSql.rows.some(r => r.kind === 'linear' && r.id === 'P-RLY-1556'),
       );
+
       assert.ok(orgSql.rows.some(r => r.kind === 'thread' && r.id === 't-new'));
 
       // Staff caller: sees both org and team:coreex-staff rows across memories, threads, and org_events.
@@ -321,11 +322,13 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           r => r.kind === 'memory' && r.visibility === 'team:coreex-staff',
         ),
       );
+
       assert.ok(
         staffSql.rows.some(
           r => r.kind === 'notion' && r.id === 'page-meridian',
         ),
       );
+
       assert.ok(
         staffSql.rows.some(r => r.kind === 'thread' && r.id === 't-secret'),
       );
