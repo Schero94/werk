@@ -8,6 +8,7 @@ import type {ImportKind} from './import-choices';
 import {ImportStep} from './import-step';
 import {ModelStep} from './model-step';
 import {Progress} from './progress';
+import {ShowcaseStep} from './showcase-step';
 import type {StepId} from './steps';
 import {ToolsStep} from './tools-step';
 import {useOnboarding} from './use-onboarding';
@@ -32,7 +33,7 @@ export function Onboarding({
 }) {
   const ob = useOnboarding({settings, onSettings, onDone, initialStep});
   const [editingImport, setEditingImport] = useState<ImportKind | null>(null);
-  const {busy, current, setCurrent, goBack} = ob;
+  const {busy, current, setCurrent, goBack, run, finish} = ob;
   const activeImportEdit = current === 'import' ? editingImport : null;
 
   const handleBack = () => {
@@ -60,6 +61,9 @@ export function Onboarding({
         } else if (current === 'appearance') {
           e.preventDefault();
           setCurrent('connect');
+        } else if (current === 'showcase') {
+          e.preventDefault();
+          void run(finish);
         }
       } else if (e.key === 'Escape' && current !== 'welcome') {
         e.preventDefault();
@@ -77,7 +81,7 @@ export function Onboarding({
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, current, setCurrent, goBack, activeImportEdit]);
+  }, [busy, current, setCurrent, goBack, activeImportEdit, run, finish]);
 
   const isLastStep = ob.stepIndex === ob.steps.length - 1;
 
@@ -175,11 +179,18 @@ export function Onboarding({
             >
               <ImportStep
                 scan={ob.scan}
-                onFinish={ob.finish}
+                onFinish={() => ob.advanceFrom('import')}
                 editing={activeImportEdit}
                 onEditingChange={setEditingImport}
               />
             </div>
+          )}
+
+          {ob.current === 'showcase' && (
+            <ShowcaseStep
+              busy={ob.busy}
+              onFinish={() => void ob.run(ob.finish)}
+            />
           )}
         </div>
       </main>
@@ -209,14 +220,16 @@ export function Onboarding({
             />
           </div>
           <div className="flex items-center justify-end">
-            <button
-              type="button"
-              disabled={ob.busy}
-              onClick={() => void ob.skip()}
-              className="-mr-2 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
-            >
-              Skip setup
-            </button>
+            {ob.current !== 'showcase' && (
+              <button
+                type="button"
+                disabled={ob.busy}
+                onClick={() => void ob.skip()}
+                className="-mr-2 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:opacity-50"
+              >
+                Skip setup
+              </button>
+            )}
           </div>
         </div>
       </footer>

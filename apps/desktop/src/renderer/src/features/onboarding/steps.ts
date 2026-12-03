@@ -4,7 +4,8 @@ export type StepId =
   | 'connect'
   | 'model'
   | 'tools'
-  | 'import';
+  | 'import'
+  | 'showcase';
 
 export const STEP_INFO: Record<StepId, {label: string}> = {
   welcome: {label: 'Welcome'},
@@ -13,6 +14,7 @@ export const STEP_INFO: Record<StepId, {label: string}> = {
   model: {label: 'Default model'},
   tools: {label: 'Apps'},
   import: {label: 'Import'},
+  showcase: {label: 'Features'},
 };
 
 /**
@@ -20,6 +22,7 @@ export const STEP_INFO: Record<StepId, {label: string}> = {
  * - `model` is included only for providers whose default model isn't auto-picked (OpenRouter, other catalog providers, Custom).
  * - `tools` is included when the curated MCP catalog has apps to connect.
  * - `import` is included on local hosts when other coding agents have new items to bring over.
+ * - `showcase` is always the final step, introducing Loop's core features before entering the app.
  */
 export function computeSteps({
   needsModel,
@@ -37,6 +40,7 @@ export function computeSteps({
     ...(needsModel ? (['model'] as const) : []),
     ...(showTools ? (['tools'] as const) : []),
     ...(canImport ? (['import'] as const) : []),
+    'showcase',
   ];
 }
 

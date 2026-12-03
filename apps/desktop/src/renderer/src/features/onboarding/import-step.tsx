@@ -412,7 +412,7 @@ export function ImportStep({
               <Loader2Icon className="size-4 animate-spin" /> Importing…
             </>
           ) : (
-            'Import and open Loop'
+            'Import and continue'
           )}
         </button>
         <button
