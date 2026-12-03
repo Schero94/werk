@@ -71,3 +71,52 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
   const viewsSection = provider.sections?.find(s => s.title === 'Views');
   assert.doesNotMatch(viewsSection?.body ?? '', /display namespace/);
 });
+
+test('show_page attaches inspector screenshots to ToolResult.images for dir previews', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-page-shot-'));
+  const pageDir = path.join(dir, '.n8n-loop', 'pages', 't1', 'demo');
+  const fs = await import('node:fs');
+  fs.mkdirSync(pageDir, {recursive: true});
+  fs.writeFileSync(
+    path.join(pageDir, 'index.html'),
+    '<!doctype html><html><body><h1>Demo</h1></body></html>',
+  );
+
+  const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+  let capturedOpt: boolean | undefined;
+
+  const provider = pageTools({
+    threadId: 't1',
+    threadDir: path.join(dir, 'thread'),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    projectKey: 'p1',
+    choices: new ThemeChoices(path.join(dir, 'themes.json')),
+    inspect: async opts => {
+      capturedOpt = opts.capture;
+
+      return {
+        errors: [],
+        issues: [],
+        text: 'Demo',
+        screenshot: fakePng,
+      };
+    },
+  });
+
+  const tool = provider.tools.show_page!;
+  const result = await tool.run(
+    {title: 'Demo', dir: '.n8n-loop/pages/t1/demo'},
+    {
+      callId: 'call-1',
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      signal: new AbortController().signal,
+    } as never,
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(capturedOpt, true);
+  assert.equal(result.images?.length, 1);
+  assert.equal(result.images?.[0]?.mediaType, 'image/png');
+  assert.deepEqual(result.images?.[0]?.data, fakePng);
+  assert.match(result.output, /Inspect the attached screenshot/);
+});

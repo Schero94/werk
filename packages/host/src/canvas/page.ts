@@ -6,6 +6,7 @@ import {
   type ExtraTools,
   fail,
   ok,
+  type ToolImage,
   type ToolResult,
   toolFromDef,
 } from '@n8n-loop/core';
@@ -272,6 +273,7 @@ export function pageTools({
       url: inline ? pageFrameUrl(url, {mode: 'light', inline: true}) : url,
       width: page.width ?? (inline ? INLINE_WIDTH : DESKTOP_WIDTH),
       script,
+      capture: !inline,
     }).catch(() => null);
   };
 
@@ -444,6 +446,7 @@ export function pageTools({
     );
 
     const lines: string[] = [];
+    const images: ToolImage[] = [];
     let problems = false;
 
     pages.forEach((page, i) => {
@@ -458,17 +461,29 @@ export function pageTools({
         lines.push(
           `${what}${what ? 'its' : 'Its'} text as rendered:\n${text.length > MAX_PAGE_TEXT ? `${text.slice(0, MAX_PAGE_TEXT)}…` : text}`,
         );
+
+      if (result?.screenshot?.byteLength) {
+        images.push({
+          data: result.screenshot,
+          mediaType: 'image/png',
+        });
+      }
     });
+
+    const withImages = (res: ToolResult): ToolResult =>
+      images.length > 0 ? {...res, images} : res;
 
     if (problems && holdBack(input.group?.trim() || input.title, false)) {
       await rm(dest, {recursive: true, force: true}).catch(() => {});
 
-      return fail(
-        [
-          HELD,
-          ...lines,
-          `Fix them, rebuild, and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
-        ].join('\n\n'),
+      return withImages(
+        fail(
+          [
+            HELD,
+            ...lines,
+            `Fix them, rebuild, and call ${SHOW_PAGE} again. If the same call would only repeat these, it's shown as it is.`,
+          ].join('\n\n'),
+        ),
       );
     }
 
@@ -495,12 +510,16 @@ export function pageTools({
       lines.push(
         "It couldn't be loaded here to check, so ask the user if it looks right.",
       );
+    else if (images.length > 0)
+      lines.push(
+        'It was loaded and checked: no errors. Inspect the attached screenshot(s) to make sure the layout, theme, proportions and copy look like the real app — if anything looks off, clipped or fake, fix it and call show_page again with the same group.',
+      );
     else
       lines.push(
         'It was loaded and checked: no errors. Make sure the text above is what the user should see.',
       );
 
-    return ok(lines.join('\n\n'), input.title);
+    return withImages(ok(lines.join('\n\n'), input.title));
   }
 
   const tool = toolFromDef({

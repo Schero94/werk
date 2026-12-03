@@ -9,6 +9,8 @@ export interface PageInspection {
   errors: string[];
   issues: string[];
   text?: string;
+  /** Screenshot of the settled page, when the inspector captured one (PNG bytes). */
+  screenshot?: Uint8Array;
 }
 
 /** Draws a page out of sight and runs `script` in it; null when it can't. Only the desktop app has one. */
@@ -16,6 +18,8 @@ export type PageInspector = (opts: {
   url: string;
   width: number;
   script: string;
+  /** Also capture a PNG of the settled page so the agent can visually inspect what it rendered. */
+  capture?: boolean;
 }) => Promise<PageInspection | null>;
 
 /** Most boxes one picture can hold and still be read at the chat's width. */

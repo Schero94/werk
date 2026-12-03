@@ -20,6 +20,8 @@ Build each prototype into its own folder in this thread's pages folder, which th
 ## Render the real thing
 
 - Render the project's real components with fake data rather than redrawing them, whatever the stack. Work out how this project renders first: read its build config and its entry point.
+- Never redraw existing neighbouring app chrome (fake sidebars, navbars, composers, headers, or phone frames). If a component sits next to another part of the app, import that real part or boot the app shell around it.
+- Keep the frame free of demo scaffolding: no in-page scenario headers, variant tab bars, theme toggles, or raw hex colour tables. Use `pages` on `show_page` for variants, use the project's own theme tokens, and pass `width` when previewing a narrow surface (a sidebar, sheet or card) so it doesn't float in an oversized empty window.
 - Build with the project's own tools through run_command: its bundler and config, its CSS pipeline (Tailwind, Sass…), Storybook, or plain HTML for a quick mockup. Reuse the config (load it and change only the entry and output) so its aliases, styles and plugins apply. Don't start the app or its dev server; build static files.
 - Wrap components in the same providers the entry sets up (router, store, translations, theme, data client), or boot the whole app. When it has stories (Storybook, Ladle, Histoire), start from those.
 - Fake only what's outside the UI, where the app reaches it: its network calls (answer fetch, XHR and sockets from fixtures in the page), IPC or app globals, env vars, auth. Shape the data like the real thing: from the API's types or spec, the project's test fixtures, or responses read from a running instance.
@@ -28,7 +30,7 @@ Build each prototype into its own folder in this thread's pages folder, which th
 
 ## Keep at it until it renders
 
-`show_page` loads every page out of sight before the user sees it and reports script errors, a blank page, files that didn't load, requests blocked for having no network, and missing styles, with the text the page rendered. A page with problems is held back the first time, so the user doesn't see a broken try: fix what it reports and call `show_page` again with the same group. If the same problems are all that's left on the next call, it's shown as it is. Don't settle for a hand-drawn imitation or stop at the first failed build; when a part can't run offline, stub it and say what you stubbed.
+`show_page` loads every page out of sight before the user sees it and reports script errors, a blank page, files that didn't load, requests blocked for having no network, and missing styles, along with the rendered text and a screenshot of the page. A page with problems is held back the first time, so the user doesn't see a broken try: fix what it reports and call `show_page` again with the same group. Even when there are no script errors, inspect the attached screenshot carefully — if anything looks clipped, misaligned, unstyled, poorly framed, or unlike the real app, fix it and call `show_page` again with the same group (the superseded try in the same turn is hidden from the user). Don't settle for a hand-drawn imitation or stop at the first failed build; when a part can't run offline, stub it and say what you stubbed.
 
 ## Showing it
 
