@@ -54,6 +54,7 @@ export const invokeChannels = {
   listBots: 'bot:list',
   saveBot: 'bot:save',
   deleteBot: 'bot:delete',
+  muteBot: 'bot:mute',
   runBotRoutine: 'bot:run-routine',
   draftBot: 'bot:draft',
   botActivity: 'bot:activity',

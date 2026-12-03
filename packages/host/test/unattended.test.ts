@@ -263,9 +263,13 @@ test('work another bot handed over during its routine counts as unattended; work
   assert.equal(startedByRoutine('t-chief', undefined, src), false);
 });
 
-function notices(watching: boolean, events: CoreEvent[] = []) {
+function notices(
+  watching: boolean,
+  events: CoreEvent[] = [],
+  extra: Partial<StoredBot> = {},
+) {
   const sent: {title: string; body: string; threadId?: string}[] = [];
-  const mail = bot('mail', 'Mail');
+  const mail = {...bot('mail', 'Mail'), ...extra};
 
   return {
     sent,
@@ -324,4 +328,12 @@ test("a routine's run that ends while the user is away says so once, naming what
   const watched = notices(true, routine);
   await watched.notices.onTurnFinished('t-mail');
   assert.deepEqual([...typed.sent, ...watched.sent], []);
+});
+
+test('a muted bot sends neither approval nor routine-finished notifications', async () => {
+  const routine = [started({kind: 'routine', routineId: 'r'}), card];
+  const muted = notices(false, routine, {muted: true});
+  muted.notices.onThreadEvent('t-mail', card);
+  await muted.notices.onTurnFinished('t-mail');
+  assert.deepEqual(muted.sent, []);
 });

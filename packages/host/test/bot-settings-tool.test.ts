@@ -295,3 +295,30 @@ test('show reads without a card', async () => {
   const w = world(bot('a', 'Bro Bot'));
   assert.equal(await w.approval({action: 'show'}), null);
 });
+
+test('a bot can mute and unmute its own notifications', async () => {
+  const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
+  const muted = await w.approval({action: 'update', muted: true});
+  assert.ok(
+    muted?.action.kind === 'app' && muted.action.proposal.domain === 'bot',
+  );
+
+  assert.equal(muted.decision, 'allow');
+  assert.deepEqual(muted.action.proposal.changes, [
+    {label: 'Notifications', before: 'On', after: 'Muted'},
+  ]);
+
+  assert.equal(muted.action.proposal.input.muted, true);
+
+  const w2 = world(bot('a', 'Bro Bot', {policy: 'auto', muted: true}));
+  const unmuted = await w2.approval({action: 'update', muted: false});
+  assert.ok(
+    unmuted?.action.kind === 'app' && unmuted.action.proposal.domain === 'bot',
+  );
+
+  assert.deepEqual(unmuted.action.proposal.changes, [
+    {label: 'Notifications', before: 'Muted', after: 'On'},
+  ]);
+
+  assert.equal(unmuted.action.proposal.input.muted, undefined);
+});

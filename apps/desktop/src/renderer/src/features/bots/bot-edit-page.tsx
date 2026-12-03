@@ -141,6 +141,7 @@ interface Draft {
   routines: BotRoutineInput[];
   triggers: BotTriggerInput[];
   canCreateBots: boolean;
+  muted: boolean;
 }
 
 /** The other bots' looks, so a new bot starts on a colour and shape they use least. */
@@ -165,6 +166,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       routines: start.routines,
       triggers: start.triggers ?? [],
       canCreateBots: start.canCreateBots ?? false,
+      muted: start.muted ?? false,
     };
   if (!bot)
     return {
@@ -181,6 +183,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       routines: [],
       triggers: [],
       canCreateBots: false,
+      muted: false,
     };
 
   return {
@@ -210,6 +213,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       }),
     ),
     canCreateBots: bot.canCreateBots ?? false,
+    muted: bot.muted ?? false,
   };
 }
 
@@ -770,6 +774,7 @@ export function BotEditPage({
         routines: d.routines,
         triggers: d.triggers,
         ...(d.canCreateBots && {canCreateBots: true}),
+        ...(d.muted && {muted: true}),
       });
     } finally {
       setSaving(false);
@@ -866,6 +871,16 @@ export function BotEditPage({
                 checked={d.canCreateBots}
                 onCheckedChange={canCreateBots => set({canCreateBots})}
                 aria-label="Makes other bots"
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Mute notifications"
+              description="Silences desktop banners and finish chimes from this bot. Unread dots stay."
+            >
+              <Switch
+                checked={d.muted}
+                onCheckedChange={muted => set({muted})}
+                aria-label="Mute notifications"
               />
             </SettingsRow>
             {d.folders.map(f => (

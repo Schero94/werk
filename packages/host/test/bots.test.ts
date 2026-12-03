@@ -677,3 +677,17 @@ test('the view reads each bot once on cold start and reuses cached requests whil
   assert.equal(reads.get(mira.threadId), undefined);
   assert.equal(reads.get(ops.threadId), undefined);
 });
+
+test('setMuted toggles muted on a bot and throws for an unknown id', async () => {
+  const {bots} = await makeBots({t: NINE});
+  const mira = bots.save(null, input);
+  assert.equal(mira.muted, undefined);
+
+  bots.setMuted(mira.id, true);
+  assert.equal(bots.all().find(b => b.id === mira.id)?.muted, true);
+
+  bots.setMuted(mira.id, false);
+  assert.equal(bots.all().find(b => b.id === mira.id)?.muted, undefined);
+
+  assert.throws(() => bots.setMuted('missing', true), /Bot not found/);
+});

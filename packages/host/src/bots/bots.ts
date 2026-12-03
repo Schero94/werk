@@ -569,6 +569,22 @@ export class Bots {
     return changed;
   }
 
+  /** Mutes or unmutes a bot's notifications without re-syncing its place. */
+  setMuted(botId: string, muted: boolean): void {
+    let changed = false;
+    this.update(data => {
+      const bot = data.bots.find(b => b.id === botId);
+      if (!bot) throw new Error('Bot not found.');
+      if (Boolean(bot.muted) === muted) return;
+      if (muted) bot.muted = true;
+      else delete bot.muted;
+      bot.updatedAt = this.now();
+      changed = true;
+    });
+
+    if (changed) this.deps.changed();
+  }
+
   /** Adds standing answers given on one of the bot's approval cards to its own rules, newest first. */
   remember(botId: string, rules: readonly PermissionRule[]): void {
     if (!rules.length) return;

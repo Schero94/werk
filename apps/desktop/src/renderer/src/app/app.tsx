@@ -2608,6 +2608,11 @@ export function App() {
                         onOpenBot={openBot}
                         onNewBot={() => openHub({page: 'bot', id: null})}
                         onSettings={bot => openHub({page: 'bot', id: bot.id})}
+                        onToggleMute={bot =>
+                          void host
+                            .muteBot(bot.id, !bot.muted)
+                            .catch((err: unknown) => console.error(err))
+                        }
                         // Deleting the bot in front moves to another; any other leaves the page as it is.
                         onDelete={bot =>
                           confirmDeleteBot(bot, () => {

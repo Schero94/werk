@@ -1,6 +1,6 @@
 import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {Settings2Icon} from 'lucide-react';
+import {BellIcon, BellOffIcon, Settings2Icon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {MoreIcon, PlusIcon, TrashIcon} from '@/components/icons';
@@ -37,6 +37,7 @@ export function BotsNav({
   onOpenBot,
   onNewBot,
   onSettings,
+  onToggleMute,
   onDelete,
 }: {
   view: BotsView | null;
@@ -48,6 +49,7 @@ export function BotsNav({
   onOpenBot: (bot: Bot) => void;
   onNewBot: () => void;
   onSettings: (bot: Bot) => void;
+  onToggleMute: (bot: Bot) => void;
   onDelete: (bot: Bot) => void;
 }): ReactNode {
   const bots = view?.bots ?? [];
@@ -77,6 +79,7 @@ export function BotsNav({
                 active={bot.id === botId}
                 onOpen={() => onOpenBot(bot)}
                 onSettings={() => onSettings(bot)}
+                onToggleMute={() => onToggleMute(bot)}
                 onDelete={() => onDelete(bot)}
               />
             ))}
@@ -94,6 +97,7 @@ function BotRow({
   active,
   onOpen,
   onSettings,
+  onToggleMute,
   onDelete,
 }: {
   bot: Bot;
@@ -103,6 +107,7 @@ function BotRow({
   active: boolean;
   onOpen: () => void;
   onSettings: () => void;
+  onToggleMute: () => void;
   onDelete: () => void;
 }) {
   const unread = Boolean(thread?.unread) && !active;
@@ -124,7 +129,16 @@ function BotRow({
             seed={bot.id}
           />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate font-medium text-ink">{bot.name}</span>
+            <span className="flex items-center gap-1.5">
+              <span className="truncate font-medium text-ink">{bot.name}</span>
+              {bot.muted && (
+                <BellOffIcon
+                  size={12}
+                  aria-label="Notifications muted"
+                  className="shrink-0 text-muted-soft"
+                />
+              )}
+            </span>
             <span
               className={cn(
                 'truncate type-caption text-muted-ink',
@@ -152,6 +166,10 @@ function BotRow({
               sideOffset={6}
               className="min-w-44"
             >
+              <DropdownMenuItem onClick={onToggleMute}>
+                {bot.muted ? <BellIcon size={13} /> : <BellOffIcon size={13} />}
+                {bot.muted ? 'Unmute notifications' : 'Mute notifications'}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={onSettings}>
                 <Settings2Icon size={13} />
                 Settings

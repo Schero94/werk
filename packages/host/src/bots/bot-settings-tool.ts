@@ -170,6 +170,12 @@ const Input = z.object({
     .boolean()
     .optional()
     .describe('Whether it may make other bots without being asked to'),
+  muted: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether notifications (banners and finish chimes) for this bot are muted',
+    ),
   reason: z
     .string()
     .max(500)
@@ -398,6 +404,13 @@ function describe(
       usual: !input.canCreateBots,
     },
     {
+      key: 'muted',
+      label: 'Notifications',
+      text: input.muted ? 'Muted' : 'On',
+      sensitive: false,
+      usual: !input.muted,
+    },
+    {
       key: 'model',
       label: 'Model',
       text: input.model ?? 'Default',
@@ -508,6 +521,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         routines: routinesOf(input.routines) ?? [],
         ...(input.triggers?.length && {triggers: triggersOf(input.triggers)}),
         ...(input.canCreateBots && {canCreateBots: true}),
+        ...(input.muted && {muted: true}),
       });
 
       return {
@@ -547,6 +561,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       ...(input.canCreateBots !== undefined && {
         canCreateBots: input.canCreateBots,
       }),
+      ...(input.muted !== undefined && {muted: input.muted || undefined}),
     });
 
     const was = new Map(describe(before, projectName).map(d => [d.key, d]));

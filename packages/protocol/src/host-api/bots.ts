@@ -196,6 +196,8 @@ export const BotInput = z.object({
    * one only when the user asks for it, and always on a card.
    */
   canCreateBots: z.boolean().optional(),
+  /** Suppresses OS notification banners and finish chimes for this bot; unread dots stay. */
+  muted: z.boolean().optional(),
 });
 export type BotInput = z.infer<typeof BotInput>;
 

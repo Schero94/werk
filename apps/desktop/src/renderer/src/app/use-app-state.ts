@@ -98,6 +98,8 @@ export function useAppState(callbacks: Callbacks) {
   const lastWorkspace = useRef<Workspace | null>(null);
   // The projects that are bots' places: a turn finishing there chimes as a bot.
   const botProjects = useRef<ReadonlySet<string>>(new Set());
+  const mutedBotProjects = useRef<ReadonlySet<string>>(new Set());
+  const mutedBotIds = useRef<ReadonlySet<string>>(new Set());
   // A message on its way to starting a turn, before the transcript shows the agent running.
   const [sending, setSending] = useState(false);
   const attemptRef = useRef<{stopped: boolean} | null>(null);
@@ -221,6 +223,13 @@ export function useAppState(callbacks: Callbacks) {
         .listBots()
         .then(v => {
           botProjects.current = new Set(v.bots.map(b => b.projectId));
+          mutedBotProjects.current = new Set(
+            v.bots.filter(b => b.muted).map(b => b.projectId),
+          );
+
+          mutedBotIds.current = new Set(
+            v.bots.filter(b => b.muted).map(b => b.id),
+          );
         })
         .catch(() => {});
 
@@ -485,7 +494,9 @@ export function useAppState(callbacks: Callbacks) {
           t.status === 'idle' &&
           prev &&
           !prev.unread &&
-          prev.status !== 'idle'
+          prev.status !== 'idle' &&
+          !mutedBotProjects.current.has(t.projectId) &&
+          !(t.privateTo && mutedBotIds.current.has(t.privateTo))
         );
       });
 

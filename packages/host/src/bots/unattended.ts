@@ -94,7 +94,7 @@ export class BotNotices {
   onThreadEvent(threadId: string, event: CoreEvent): void {
     if (event.type !== 'approval.request' || !this.deps.notify) return;
     const bot = this.botOf(threadId);
-    if (!bot || this.deps.watching(threadId)) return;
+    if (!bot || bot.muted || this.deps.watching(threadId)) return;
     this.deps.notify({
       title:
         event.action.kind === 'question'
@@ -109,7 +109,7 @@ export class BotNotices {
   async onTurnFinished(threadId: string): Promise<void> {
     if (!this.deps.notify) return;
     const bot = this.botOf(threadId);
-    if (!bot || this.deps.watching(threadId)) return;
+    if (!bot || bot.muted || this.deps.watching(threadId)) return;
     const events = this.deps.events(threadId);
     const turn = events.slice(
       events.findLastIndex(e => e.type === 'turn.started'),

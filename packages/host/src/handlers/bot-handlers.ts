@@ -12,6 +12,7 @@ type BotHandlers = Pick<
   | 'listBots'
   | 'saveBot'
   | 'deleteBot'
+  | 'muteBot'
   | 'runBotRoutine'
   | 'draftBot'
   | 'botActivity'
@@ -25,6 +26,7 @@ export function botHandlers(
     listBots: () => ctx.bots.view(),
     saveBot: (id, input) => ctx.bots.save(id, input),
     deleteBot: id => ctx.bots.delete(id),
+    muteBot: (id, muted) => ctx.bots.setMuted(id, muted),
     runBotRoutine: (botId, routineId) => ctx.bots.runRoutine(botId, routineId),
     draftBot: need => draftBot(ctx, need),
     botActivity: async id => {
