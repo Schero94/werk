@@ -613,6 +613,56 @@ async function main() {
   console.log(`Cache dir:        ${cacheDir}\n`);
 
   const allResults: QuestionResult[] = [];
+  const completedKeys = new Set<string>();
+
+  const resultKey = (
+    arm: Arm,
+    split: BeamSplit,
+    chatId: number,
+    category: BeamCategory,
+    index: number,
+  ) => `${arm}:${split}:${chatId}:${category}:${index}`;
+
+  const flushReport = () => {
+    if (!savePath) return;
+    const report: BeamReport = {
+      timestamp: new Date().toISOString(),
+      modelId: chosenModel.id,
+      judgeModelId: judgeConfig.id,
+      arms,
+      targets,
+      maxPerCat,
+      summaries: arms.map(a => summarizeArm(a, allResults)),
+      results: allResults,
+    };
+
+    writeFileSync(savePath, JSON.stringify(report, null, 2), 'utf8');
+  };
+
+  if (savePath && existsSync(savePath)) {
+    try {
+      const prev = JSON.parse(readFileSync(savePath, 'utf8')) as BeamReport;
+
+      if (Array.isArray(prev.results) && prev.modelId === chosenModel.id) {
+        for (const r of prev.results) {
+          if (!r.error) {
+            allResults.push(r);
+            completedKeys.add(
+              resultKey(r.arm, r.split, r.chatId, r.category, r.index),
+            );
+          }
+        }
+
+        if (allResults.length > 0) {
+          console.log(
+            `Resuming from ${savePath}: ${allResults.length} completed questions loaded.\n`,
+          );
+        }
+      }
+    } catch {
+      // Ignore corrupt/incompatible previous file.
+    }
+  }
 
   try {
     for (const target of targets) {
@@ -629,8 +679,51 @@ async function main() {
         fetchCached(pqUrl, join(chatCache, 'probing_questions.json')),
       ]);
 
-      const batches = extractBatches(JSON.parse(chatRaw));
       const probingByCat = JSON.parse(pqRaw) as Record<string, BeamQuestion[]>;
+
+      // Check whether any work remains for this chat before spinning up Postgres.
+      const pendingByArm = new Map<
+        Arm,
+        Array<{category: BeamCategory; index: number; q: BeamQuestion}>
+      >();
+
+      let totalPendingForChat = 0;
+
+      for (const arm of arms) {
+        const items: Array<{
+          category: BeamCategory;
+          index: number;
+          q: BeamQuestion;
+        }> = [];
+
+        for (const cat of BEAM_CATEGORIES) {
+          const list = probingByCat[cat] ?? [];
+          const capped = maxPerCat > 0 ? list.slice(0, maxPerCat) : list;
+
+          for (let i = 0; i < capped.length; i++) {
+            if (
+              !completedKeys.has(
+                resultKey(arm, target.split, target.chatId, cat, i),
+              )
+            ) {
+              items.push({category: cat, index: i, q: capped[i]!});
+            }
+          }
+        }
+
+        pendingByArm.set(arm, items);
+        totalPendingForChat += items.length;
+      }
+
+      if (totalPendingForChat === 0) {
+        console.log(
+          `  [${target.split}/${target.chatId}] Already completed in checkpoint, skipping.`,
+        );
+
+        continue;
+      }
+
+      const batches = extractBatches(JSON.parse(chatRaw));
 
       const pgDir = mkdtempSync(
         join(tmpdir(), `beam-pg-${target.split}-${target.chatId}-`),
@@ -764,22 +857,10 @@ async function main() {
             pgStorage.threadLog.listTurnSummaries!(id, offset, limit),
         };
 
-        const workItems: Array<{
-          category: BeamCategory;
-          index: number;
-          q: BeamQuestion;
-        }> = [];
-
-        for (const cat of BEAM_CATEGORIES) {
-          const list = probingByCat[cat] ?? [];
-          const capped = maxPerCat > 0 ? list.slice(0, maxPerCat) : list;
-
-          for (let i = 0; i < capped.length; i++) {
-            workItems.push({category: cat, index: i, q: capped[i]!});
-          }
-        }
-
         for (const arm of arms) {
+          const workItems = pendingByArm.get(arm) ?? [];
+          if (workItems.length === 0) continue;
+
           console.log(
             `\n  >> [${target.split}/${target.chatId}] Arm: ${arm.toUpperCase()} (${workItems.length} questions)`,
           );
@@ -968,6 +1049,21 @@ async function main() {
           );
 
           allResults.push(...chatResults);
+
+          for (const r of chatResults) {
+            if (!r.error) {
+              completedKeys.add(
+                resultKey(r.arm, r.split, r.chatId, r.category, r.index),
+              );
+            }
+          }
+
+          flushReport();
+
+          const running = summarizeArm(arm, allResults);
+          console.log(
+            `  == Running ${arm.toUpperCase()} total: ${(running.avgScore * 100).toFixed(1)}% (${running.totalQuestions} q, sqlErr:${running.sqlErrors}, totalTok:${running.totalTokens.toLocaleString()})`,
+          );
         }
       } finally {
         await pgStorage.close();
@@ -1010,18 +1106,7 @@ async function main() {
   }
 
   if (savePath) {
-    const report: BeamReport = {
-      timestamp: new Date().toISOString(),
-      modelId: chosenModel.id,
-      judgeModelId: judgeConfig.id,
-      arms,
-      targets,
-      maxPerCat,
-      summaries,
-      results: allResults,
-    };
-
-    writeFileSync(savePath, JSON.stringify(report, null, 2), 'utf8');
+    flushReport();
     console.log(`\nSaved BEAM report to ${savePath}`);
   }
 }
