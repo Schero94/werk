@@ -10,13 +10,15 @@ export {
 export {startNewFile, useCreatedPaths, useDirtyPaths} from './file-drafts';
 export {FileView, PickFileView} from './file-view';
 export {
+  type ArtifactAt,
   type Artifacts,
   collectArtifacts,
   isArtifactTabId,
+  latest,
   shapesArtifacts,
   versionAt,
 } from './model';
-export {ArtifactIcon} from './parts';
+export {ArtifactIcon, KindTag} from './parts';
 export {ProjectTree} from './project-tree';
 export {useArtifactTabs} from './use-artifact-tabs';
 export {isCommandTabId, useCommandTabs} from './use-command-tabs';

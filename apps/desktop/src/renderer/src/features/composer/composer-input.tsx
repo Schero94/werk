@@ -850,7 +850,7 @@ export const ComposerInput = forwardRef<
           minLines === 4
             ? 'min-h-[calc(4lh+0.5rem)]'
             : 'min-h-[calc(2lh+0.5rem)]',
-          ' py-1 text-[14.5px]/[1.5] whitespace-pre-wrap wrap-break-word text-ink outline-none',
+          ' py-1 text-[14.5px]/[1.5] max-md:text-[16px]/[1.45] whitespace-pre-wrap wrap-break-word text-ink outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
           disabled && 'cursor-not-allowed opacity-50',
         )}

@@ -16,13 +16,13 @@ export const SectionHeader = memo(function SectionHeader({
   right?: ReactNode;
 }) {
   return (
-    <div className="sticky top-0 z-[5] flex items-center justify-between bg-surface/95 px-4 py-1.5 backdrop-blur-sm">
-      <div className="flex items-center gap-1.5">
-        <h2 className="text-[11px] font-semibold tracking-[0.04em] text-muted-ink uppercase">
+    <div className="sticky top-0 z-[5] flex items-center justify-between border-b border-hairline-soft/60 bg-surface/95 px-4 py-1.5 backdrop-blur-sm">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <h2 className="truncate text-[11px] font-semibold tracking-[0.04em] text-muted-ink uppercase">
           {label}
         </h2>
         {count !== undefined && (
-          <span className="text-[11px] font-medium text-muted-soft tabular-nums">
+          <span className="shrink-0 text-[11px] font-medium text-muted-soft tabular-nums">
             {count}
           </span>
         )}
@@ -199,7 +199,7 @@ export const BottomTabButton = memo(function BottomTabButton({
           />
         )}
         {badge !== undefined && badge > 0 && !dot && (
-          <span className="absolute -top-0.5 right-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-attention px-1 text-[9.5px] font-bold text-white ring-2 ring-surface tabular-nums">
+          <span className="absolute -top-0.5 right-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-ink px-1 text-[9.5px] font-semibold text-surface ring-2 ring-surface tabular-nums">
             {badge > 99 ? '99+' : badge}
           </span>
         )}

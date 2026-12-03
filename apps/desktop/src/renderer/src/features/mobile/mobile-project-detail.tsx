@@ -109,7 +109,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
         </button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         {isCloudOnly && (
           <div className="px-4 pt-3 pb-1.5">
             <ThreadOriginFilter
@@ -135,7 +135,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
                 <button
                   type="button"
                   onClick={onNewThread}
-                  className="flex min-h-[38px] items-center gap-1.5 rounded-full bg-ink px-4 py-1.5 text-[12.5px] font-medium text-surface"
+                  className="flex min-h-[38px] items-center gap-1.5 rounded-[var(--radius-control)] bg-ink px-4 py-1.5 text-[12.5px] font-medium text-surface transition-colors hover:bg-ink/85"
                 >
                   <PlusIcon size={14} />
                   <span>New thread</span>
@@ -145,7 +145,7 @@ export const MobileProjectDetailView = memo(function MobileProjectDetailView({
                 <button
                   type="button"
                   onClick={() => onOriginChange('local')}
-                  className="min-h-[38px] rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-muted-ink hover:bg-floor-hover hover:text-ink"
+                  className="min-h-[38px] rounded-[var(--radius-control)] border border-hairline bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-floor-hover"
                 >
                   View {localThreads.length}{' '}
                   {localThreads.length === 1 ? 'local thread' : 'local threads'}

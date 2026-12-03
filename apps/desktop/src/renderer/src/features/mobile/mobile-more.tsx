@@ -60,7 +60,7 @@ export const MobileMoreView = memo(function MobileMoreView({
             }
             trailing={
               memoryPendingCount > 0 ? (
-                <span className="rounded-full bg-attention/15 px-2 py-0.5 text-[11px] font-semibold text-attention-ink tabular-nums">
+                <span className="rounded-full bg-floor px-2 py-0.5 text-[11px] font-semibold text-ink tabular-nums">
                   {memoryPendingCount}
                 </span>
               ) : undefined

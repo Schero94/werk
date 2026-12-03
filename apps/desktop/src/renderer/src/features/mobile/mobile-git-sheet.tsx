@@ -217,7 +217,7 @@ function MobileGitSheetInner({
                 onClose();
                 onReviewAll();
               }}
-              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-floor px-3 text-[12.5px] font-medium text-ink ring-1 ring-inset ring-hairline-soft transition-colors hover:bg-floor-hover"
+              className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-hairline bg-surface px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-floor-hover"
             >
               <FileDiffIcon size={13} className="text-muted-ink" />
               Review
@@ -241,7 +241,7 @@ function MobileGitSheetInner({
                     onClose();
                     onOpenConflicts();
                   }}
-                  className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-attention-soft px-3 py-1.5 text-[12.5px] font-medium text-attention-ink"
+                  className="flex min-h-[34px] items-center gap-1.5 rounded-[var(--radius-control)] bg-ink px-3 py-1.5 text-[12.5px] font-medium text-surface transition-colors hover:bg-ink/85"
                 >
                   <AlertTriangleIcon size={13} />
                   Resolve {conflictsCount}{' '}
@@ -260,7 +260,7 @@ function MobileGitSheetInner({
                     }
                     title={action.blocked}
                     onClick={action.act}
-                    className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink ring-1 ring-inset ring-hairline-soft transition-colors hover:bg-floor-hover disabled:opacity-40"
+                    className="flex min-h-[34px] items-center gap-1.5 rounded-[var(--radius-control)] border border-hairline bg-surface px-3 py-1.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-40"
                   >
                     <Icon size={13} />
                     <span>{action.label}</span>

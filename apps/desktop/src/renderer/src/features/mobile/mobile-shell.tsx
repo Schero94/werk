@@ -9,6 +9,7 @@ import {
   BotIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
   EllipsisIcon,
   FolderIcon,
   GitBranchIcon,
@@ -28,6 +29,13 @@ import {
 
 import type {PanelTab} from '@/app/panel-state';
 import {ComposeIcon} from '@/components/icons';
+import {
+  type ArtifactAt,
+  ArtifactIcon,
+  type Artifacts,
+  KindTag,
+  latest,
+} from '@/features/artifacts';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
@@ -106,6 +114,8 @@ export function MobileShell({
   onReviewAll,
   onOpenContext,
   // Workspace tools & Git state
+  artifacts,
+  onOpenArtifact,
   changesCount,
   conflictsCount,
   panelAllowed,
@@ -169,6 +179,8 @@ export function MobileShell({
   onOpenTerminal?: (target: Place) => void;
   onReviewAll?: () => void;
   onOpenContext?: () => void;
+  artifacts?: Artifacts;
+  onOpenArtifact?: (at: ArtifactAt) => void;
   changesCount: number;
   conflictsCount: number;
   panelAllowed: boolean;
@@ -193,8 +205,23 @@ export function MobileShell({
 
   const [gitSheetOpen, setGitSheetOpen] = useState(false);
   const [toolsSheetOpen, setToolsSheetOpen] = useState(false);
+  const [toolsTabOverride, setToolsTabOverride] = useState<'artifacts' | null>(
+    null,
+  );
+
   const [botSheetOpen, setBotSheetOpen] = useState(false);
   const [memoryNavOpen, setMemoryNavOpen] = useState(false);
+
+  const artifactList = useMemo(
+    () => (artifacts ? Array.from(artifacts.byGroup.values()) : []),
+    [artifacts],
+  );
+
+  const showingArtifactsTab =
+    toolsTabOverride === 'artifacts' && artifactList.length > 0;
+
+  const hasToolsSheet =
+    (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
 
   // Preserve scroll position of each root tab when navigating away & back.
   const rootScrollRef = useRef<HTMLDivElement>(null);
@@ -584,7 +611,7 @@ export function MobileShell({
               {TAB_TITLES[tab]}
             </h1>
             {tab === 'inbox' && inboxAttentionCount > 0 && (
-              <span className="rounded-full bg-attention/15 px-2 py-0.5 text-[11px] font-semibold text-attention-ink tabular-nums">
+              <span className="rounded-full bg-floor px-2 py-0.5 text-[11px] font-medium text-ink tabular-nums">
                 {inboxAttentionCount}
               </span>
             )}
@@ -644,7 +671,7 @@ export function MobileShell({
           onScroll={e => {
             scrollByTabRef.current[tab] = e.currentTarget.scrollTop;
           }}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface pb-6"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-surface pb-6"
         >
           {tab === 'inbox' && (
             <MobileInboxView
@@ -902,14 +929,28 @@ export function MobileShell({
                 </button>
               )}
 
-              {isThreadView && panelAllowed && shownPanelTabs.length > 0 && (
+              {isThreadView && hasToolsSheet && (
                 <button
                   type="button"
-                  onClick={() => setToolsSheetOpen(true)}
-                  aria-label="Workspace tools"
-                  className="flex size-9 items-center justify-center rounded-full bg-floor text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                  onClick={() => {
+                    if (
+                      artifactList.length > 0 &&
+                      (!panelAllowed || shownPanelTabs.length === 0)
+                    ) {
+                      setToolsTabOverride('artifacts');
+                    }
+
+                    setToolsSheetOpen(true);
+                  }}
+                  aria-label="Workspace tools & artifacts"
+                  className="relative flex h-9 min-w-9 items-center justify-center gap-1 rounded-full bg-floor px-2.5 text-[12px] font-medium text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
                 >
-                  <LayersIcon size={16} />
+                  <LayersIcon size={15} />
+                  {artifactList.length > 0 && (
+                    <span className="text-ink tabular-nums">
+                      {artifactList.length}
+                    </span>
+                  )}
                 </button>
               )}
 
@@ -1017,11 +1058,11 @@ export function MobileShell({
         />
       )}
 
-      {panelAllowed && shownPanelTabs.length > 0 && (
+      {hasToolsSheet && (
         <MobileSheet
           open={toolsSheetOpen}
           onClose={() => setToolsSheetOpen(false)}
-          title="Workspace tools"
+          title="Workspace"
           subtitle={
             project
               ? `${project.name}${placeLabel ? ` · ${placeLabel}` : ''}`
@@ -1029,28 +1070,49 @@ export function MobileShell({
           }
           tall
         >
-          {shownPanelTabs.length > 1 && (
+          {(artifactList.length > 0 || shownPanelTabs.length > 1) && (
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline-soft px-4 py-2.5 [scrollbar-width:none]">
-              {shownPanelTabs.map(t => (
+              {artifactList.length > 0 && (
                 <button
-                  key={t}
                   type="button"
-                  onClick={() => onPanelTab(t)}
+                  onClick={() => setToolsTabOverride('artifacts')}
                   className={cn(
                     'flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
-                    activePanelTab === t
+                    showingArtifactsTab
                       ? 'bg-ink text-surface'
                       : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
                   )}
                 >
-                  <span>{PANEL_TAB_LABELS[t]}</span>
-                  {t === 'changes' && changesCount > 0 && (
-                    <span className="tabular-nums opacity-75">
-                      {changesCount}
-                    </span>
-                  )}
+                  <span>Artifacts</span>
+                  <span className="tabular-nums opacity-75">
+                    {artifactList.length}
+                  </span>
                 </button>
-              ))}
+              )}
+              {panelAllowed &&
+                shownPanelTabs.map(t => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setToolsTabOverride(null);
+                      onPanelTab(t);
+                    }}
+                    className={cn(
+                      'flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] font-medium transition-colors',
+                      !showingArtifactsTab && activePanelTab === t
+                        ? 'bg-ink text-surface'
+                        : 'bg-floor text-muted-ink hover:bg-floor-hover hover:text-ink',
+                    )}
+                  >
+                    <span>{PANEL_TAB_LABELS[t]}</span>
+                    {t === 'changes' && changesCount > 0 && (
+                      <span className="tabular-nums opacity-75">
+                        {changesCount}
+                      </span>
+                    )}
+                  </button>
+                ))}
             </div>
           )}
           {toolsSheetOpen && (
@@ -1059,6 +1121,7 @@ export function MobileShell({
               className="flex min-h-0 flex-1 flex-col overflow-hidden"
               onClick={e => {
                 if (
+                  !showingArtifactsTab &&
                   activePanelTab === 'files' &&
                   (e.target as HTMLElement).closest('button[data-file-path]')
                 ) {
@@ -1066,7 +1129,66 @@ export function MobileShell({
                 }
               }}
             >
-              {panels[activePanelTab]}
+              {showingArtifactsTab ? (
+                <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
+                  {artifactList.map((artifact, i) => {
+                    const v = latest(artifact);
+                    const count = artifact.versions.length;
+
+                    return (
+                      <button
+                        key={artifact.group}
+                        type="button"
+                        onClick={() => {
+                          setToolsSheetOpen(false);
+                          onOpenArtifact?.({
+                            group: artifact.group,
+                            n: null,
+                            page: 0,
+                          });
+                        }}
+                        className="relative flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left transition-colors active:bg-floor-hover"
+                      >
+                        {i < artifactList.length - 1 && (
+                          <span
+                            aria-hidden
+                            className="pointer-events-none absolute right-4 bottom-0 left-[52px] h-px bg-hairline-soft"
+                          />
+                        )}
+                        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-floor text-muted-ink">
+                          <ArtifactIcon kind={v.kind} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[14px] font-medium text-ink">
+                              {v.title}
+                            </span>
+                            {count > 1 && (
+                              <span className="shrink-0 rounded-full bg-floor px-1.5 text-[11px] text-muted-ink tabular-nums">
+                                v{v.n}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5">
+                            <KindTag kind={v.kind} />
+                            {v.pages.length > 1 && (
+                              <span className="text-[11.5px] text-muted-soft tabular-nums">
+                                {v.pages.length} pages
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <ChevronRightIcon
+                          size={15}
+                          className="shrink-0 text-muted-soft"
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                panels[activePanelTab]
+              )}
             </div>
           )}
         </MobileSheet>

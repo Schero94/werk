@@ -149,7 +149,7 @@ export function ArtifactCard({callId}: {callId: string}) {
 
   return (
     // As wide as its thumbnails, not the whole transcript; the header doesn't widen it.
-    <div className="w-full max-w-full rounded-[16px] border border-hairline bg-surface-card sm:w-fit sm:min-w-72">
+    <div className="w-full max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card sm:w-fit sm:min-w-72">
       <div className="flex w-0 min-w-full items-center gap-2 px-3.5 pt-2.5 pb-2">
         <ArtifactIcon kind={v.kind} className="text-muted-ink" />
         <span className="min-w-0 truncate type-small font-medium text-ink">
@@ -166,11 +166,11 @@ export function ArtifactCard({callId}: {callId: string}) {
           <Maximize2Icon size={12} />
         </IconButton>
       </div>
-      <div className="flex gap-2 overflow-x-auto px-2.5 pb-2.5">
+      <div className="flex gap-2 overflow-x-auto px-2.5 pb-2.5 [scrollbar-width:none]">
         {v.pages.map((page, i) => (
           <div
             key={page.file}
-            className="group/page flex shrink-0 flex-col gap-1.5"
+            className="group/page flex max-w-full shrink-0 flex-col gap-1.5"
             // Sized by height, so a narrow page stays a narrow card instead of a tall one.
             style={{
               width:

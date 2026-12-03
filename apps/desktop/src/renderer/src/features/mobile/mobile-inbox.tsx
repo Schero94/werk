@@ -193,7 +193,7 @@ export const MobileInboxView = memo(function MobileInboxView({
                 <button
                   type="button"
                   onClick={() => onFilterChange('all')}
-                  className="min-h-[36px] rounded-full bg-floor px-3.5 py-1.5 text-[12.5px] font-medium text-ink ring-1 ring-inset ring-hairline-soft"
+                  className="min-h-[36px] rounded-[var(--radius-control)] border border-hairline bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-floor-hover"
                 >
                   Show all threads
                 </button>
@@ -207,7 +207,7 @@ export const MobileInboxView = memo(function MobileInboxView({
                       onClick={() =>
                         projectsCount === 0 ? onNewProject() : onNewThread()
                       }
-                      className="min-h-[36px] rounded-full bg-ink px-4 py-1.5 text-[12.5px] font-medium text-surface"
+                      className="min-h-[36px] rounded-[var(--radius-control)] bg-ink px-4 py-1.5 text-[12.5px] font-medium text-surface transition-colors hover:bg-ink/85"
                     >
                       {projectsCount === 0
                         ? 'Add workspace'
@@ -222,7 +222,7 @@ export const MobileInboxView = memo(function MobileInboxView({
                       <button
                         type="button"
                         onClick={() => onOriginChange('local')}
-                        className="min-h-[36px] rounded-full px-3.5 py-1.5 text-[12.5px] font-medium text-muted-ink hover:bg-floor-hover hover:text-ink"
+                        className="min-h-[36px] rounded-[var(--radius-control)] border border-hairline bg-surface px-3.5 py-1.5 text-[12.5px] font-medium text-ink transition-colors hover:bg-floor-hover"
                       >
                         View {localThreads.length}{' '}
                         {localThreads.length === 1

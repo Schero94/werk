@@ -45,7 +45,7 @@ export const MobileThreadRow = memo(function MobileThreadRow({
     <button
       type="button"
       onClick={() => onOpen(thread.id)}
-      className="group relative flex w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-floor-hover"
+      className="group relative flex w-full min-w-0 items-center gap-3 overflow-hidden px-4 py-3 text-left transition-colors active:bg-floor-hover"
     >
       {divider && (
         <span

@@ -2000,7 +2000,7 @@ export function App() {
               <main
                 ref={pageRef}
                 style={pageFade}
-                className="min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
+                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
               >
                 <MainPage
                   kind={mainKind}
@@ -2261,6 +2261,8 @@ export function App() {
             onOpenTerminal={target => void openArtifactsAt(target)}
             onReviewAll={() => openPage({kind: 'changes', all: true})}
             onOpenContext={() => openPage({kind: 'context'})}
+            artifacts={artifacts}
+            onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
             changesCount={readOnlyLocal ? 0 : changes.length}
             conflictsCount={
               readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0

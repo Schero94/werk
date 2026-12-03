@@ -89,7 +89,7 @@ export const MobileWorkspacesView = memo(function MobileWorkspacesView({
           <button
             type="button"
             onClick={onNewProject}
-            className="mt-1 min-h-[38px] rounded-full bg-ink px-4 py-1.5 text-[13px] font-medium text-surface"
+            className="mt-1 min-h-[38px] rounded-[var(--radius-control)] bg-ink px-4 py-1.5 text-[13px] font-medium text-surface transition-colors hover:bg-ink/85"
           >
             Add workspace
           </button>
