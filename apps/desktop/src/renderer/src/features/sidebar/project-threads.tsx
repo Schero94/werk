@@ -190,21 +190,28 @@ export function ProjectThreads({
     setSwitchable(project.id, switchable);
   }, [project.id, switchable]);
 
-  // The palette's "New worktree…" opens this project's dialog, on the machine holding its own checkout. Its status is
-  // cached, so a folded project still knows it's a git repository. A non-git folder with a cloud scratch machine has no
-  // git repository to branch from.
+  // The palette's "New worktree…" opens this project's dialog on the checkout currently being viewed. Its status is
+  // cached, so a folded project still knows it's a git repository. A non-git checkout (even on a synced project with a
+  // remote repo recorded elsewhere) has no git repository here to branch from.
+  const targetPlacement: Placement = cloudHome
+    ? 'cloud'
+    : switchable && side === 'cloud'
+      ? 'cloud'
+      : 'local';
+
   const canWorktree =
-    (cloudHome ? cloudStatus : localStatus)?.git === true ||
-    project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
+    targetPlacement === 'cloud'
+      ? cloudStatus?.git === true
+      : localStatus?.git === true;
 
   useEffect(() => {
     if (!canWorktree) return;
 
     return registerNewWorktree(project.id, () => {
       setGoAfter(true);
-      setNaming(cloudHome ? 'cloud' : 'local');
+      setNaming(targetPlacement);
     });
-  }, [project.id, canWorktree, cloudHome]);
+  }, [project.id, canWorktree, targetPlacement]);
 
   /**
    * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says

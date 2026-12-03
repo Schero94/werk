@@ -38,6 +38,7 @@ import {requestNewWorktree} from './new-worktree-request';
 import {worktreeFinished} from './place-format';
 import {
   cloudFallbackThreads,
+  hasProjectCloudGit,
   homePlacement,
   isPlainProject,
   placesSignature,
@@ -166,13 +167,18 @@ export function ProjectColumn({
   );
 
   const plain = isPlainProject(local[0], project);
-  // Only git projects can create worktrees; a non-git folder with a cloud machine still shouldn't offer New worktree.
-  const canCreateWorktree =
-    local[0]?.git === true ||
-    project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
-
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
   const [side, setSide] = useMachineSide(project.id);
+  const cloudOn = useFeatureFlag('cloud');
+  // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
+  const switchable = useSwitchable(project.id);
+  // Only checkouts backed by git can create worktrees. When viewing Cloud on a local host, Cloud has its own git clone
+  // once ready; on Local (or cloud-only home) the active checkout's status decides.
+  const viewingCloud = !plain && cloudOn && switchable && side === 'cloud';
+  const canCreateWorktree = viewingCloud
+    ? project.cloud?.state === 'ready' && hasProjectCloudGit(project)
+    : local[0]?.git === true;
+
   const order = useMemo(() => {
     if (plain) return own;
 
@@ -227,10 +233,6 @@ export function ProjectColumn({
   const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
 
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
-
-  // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
-  const switchable = useSwitchable(project.id);
-  const cloudOn = useFeatureFlag('cloud');
 
   return (
     <>

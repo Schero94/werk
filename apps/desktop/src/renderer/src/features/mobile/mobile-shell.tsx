@@ -103,6 +103,7 @@ export function MobileShell({
   onNewThread,
   onOpenThread,
   readOnly = false,
+  hasGit = true,
   onNewProject,
   onEditProject,
   onOpenBot,
@@ -170,6 +171,7 @@ export function MobileShell({
   ) => void;
   onOpenThread: (threadId?: string) => void;
   readOnly?: boolean;
+  hasGit?: boolean;
   onNewProject: () => void;
   onEditProject: (project: Project) => void;
   onOpenBot: (bot: Bot) => void;
@@ -664,7 +666,9 @@ export function MobileShell({
     return parts.join(' · ') || 'Bot';
   })();
 
-  const canOpenGitSheet = Boolean(isThreadView && project && !readOnly);
+  const canOpenGitSheet = Boolean(
+    isThreadView && project && !readOnly && hasGit,
+  );
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-surface text-ink">
@@ -1123,7 +1127,7 @@ export function MobileShell({
       {/* ================================================================ */}
       {/* BOTTOM SHEETS (lazy-mounted when closed)                         */}
       {/* ================================================================ */}
-      {project && (
+      {project && hasGit && (
         <MobileGitSheet
           open={gitSheetOpen}
           onClose={() => setGitSheetOpen(false)}

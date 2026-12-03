@@ -49,6 +49,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {useSettings} from '@/features/settings';
+import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -154,6 +155,47 @@ export function ProjectPage({
   const onLaptop = !!local();
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
+  const [hasGit, setHasGit] = useState<boolean>(() => {
+    if (!project) return false;
+    if (
+      project.worktrees.length > 0 ||
+      project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
+    )
+      return true;
+    const cached = cachedWorktreeStatus(
+      project.id,
+      onLaptop ? 'local' : 'cloud',
+    );
+
+    return cached?.git === true;
+  });
+
+  useEffect(() => {
+    if (!project) return;
+
+    if (
+      project.worktrees.length > 0 ||
+      project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
+    ) {
+      setHasGit(true);
+
+      return;
+    }
+
+    let cancelled = false;
+    void host
+      .getWorktreeStatus(project.id, onLaptop ? 'local' : 'cloud')
+      .then(status => {
+        if (!cancelled) setHasGit(status.git);
+      })
+      .catch(() => {
+        if (!cancelled) setHasGit(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [project, onLaptop]);
 
   const add = (inputs: SourceInput[]) =>
     setDrafts(current => {
@@ -400,21 +442,25 @@ export function ProjectPage({
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <SettingsGroupTitle>Behaviour</SettingsGroupTitle>
                     <SettingsGroupHint>
-                      How threads in this workspace commit and remember.
+                      {hasGit
+                        ? 'How threads in this workspace commit and remember.'
+                        : 'How threads in this workspace use memory.'}
                     </SettingsGroupHint>
                   </div>
                 </SettingsGroupHead>
                 <SettingsCard>
-                  <SettingsRow
-                    title="Warn about files other threads changed"
-                    description="Threads in the same checkout can touch the same files. Before committing, list them and ask whether to commit only this thread's edits, include everything, or leave them out."
-                  >
-                    <Switch
-                      aria-label="Warn about files other threads changed"
-                      checked={warnShared}
-                      onCheckedChange={setWarnShared}
-                    />
-                  </SettingsRow>
+                  {hasGit && (
+                    <SettingsRow
+                      title="Warn about files other threads changed"
+                      description="Threads in the same checkout can touch the same files. Before committing, list them and ask whether to commit only this thread's edits, include everything, or leave them out."
+                    >
+                      <Switch
+                        aria-label="Warn about files other threads changed"
+                        checked={warnShared}
+                        onCheckedChange={setWarnShared}
+                      />
+                    </SettingsRow>
+                  )}
                   <SettingsRow
                     title="Use long-term memory"
                     description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this workspace's threads out of memory entirely."
@@ -425,42 +471,46 @@ export function ProjectPage({
                       onCheckedChange={setMemoryOn}
                     />
                   </SettingsRow>
-                  <SettingsRow
-                    title="Copy into new worktrees"
-                    description={
-                      copied.length ? (
-                        <>
-                          New worktrees get{' '}
-                          <span className="font-mono text-xs text-ink">
-                            {copied.join(', ')}
-                          </span>
-                        </>
-                      ) : (
-                        'New worktrees get no copied files.'
-                      )
-                    }
-                  >
-                    {copyMode !== 'default' && (
-                      <Input
-                        aria-label="This workspace's patterns"
-                        className="h-8 w-48 font-mono text-xs max-md:w-full"
-                        value={ownCopy}
-                        placeholder={
-                          copyMode === 'add' ? 'Nothing more' : 'Nothing'
-                        }
-                        spellCheck={false}
-                        onChange={e => setOwnCopy(e.target.value)}
-                      />
-                    )}
-                    <SettingsSelect
+                  {hasGit && (
+                    <SettingsRow
                       title="Copy into new worktrees"
-                      aria-label="How this workspace uses the default"
-                      label={COPY_MODES.find(m => m.value === copyMode)!.label}
-                      value={copyMode}
-                      onValueChange={v => setCopyMode(v as CopyMode)}
-                      options={COPY_MODES}
-                    />
-                  </SettingsRow>
+                      description={
+                        copied.length ? (
+                          <>
+                            New worktrees get{' '}
+                            <span className="font-mono text-xs text-ink">
+                              {copied.join(', ')}
+                            </span>
+                          </>
+                        ) : (
+                          'New worktrees get no copied files.'
+                        )
+                      }
+                    >
+                      {copyMode !== 'default' && (
+                        <Input
+                          aria-label="This workspace's patterns"
+                          className="h-8 w-48 font-mono text-xs max-md:w-full"
+                          value={ownCopy}
+                          placeholder={
+                            copyMode === 'add' ? 'Nothing more' : 'Nothing'
+                          }
+                          spellCheck={false}
+                          onChange={e => setOwnCopy(e.target.value)}
+                        />
+                      )}
+                      <SettingsSelect
+                        title="Copy into new worktrees"
+                        aria-label="How this workspace uses the default"
+                        label={
+                          COPY_MODES.find(m => m.value === copyMode)!.label
+                        }
+                        value={copyMode}
+                        onValueChange={v => setCopyMode(v as CopyMode)}
+                        options={COPY_MODES}
+                      />
+                    </SettingsRow>
+                  )}
                 </SettingsCard>
               </SettingsGroup>
 

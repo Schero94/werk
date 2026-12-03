@@ -347,7 +347,9 @@ export function PlaceTree({
                   openConflicts:
                     openConflicts && (() => openConflicts(null, pl)),
                   onNewThread: localNewThread,
-                  onNewWorktree: () => shared.onNewWorktree(pl),
+                  onNewWorktree: hasGit
+                    ? () => shared.onNewWorktree(pl)
+                    : undefined,
                 })}
               />
             )

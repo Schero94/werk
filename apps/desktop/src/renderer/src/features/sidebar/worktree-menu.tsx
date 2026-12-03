@@ -189,7 +189,7 @@ export function mainMenu({
   cloudItems: ReactNode;
   openConflicts?: () => void;
   onNewThread: () => void;
-  onNewWorktree: () => void;
+  onNewWorktree?: () => void;
 }): ReactNode {
   const pl = placement;
 
@@ -201,10 +201,12 @@ export function mainMenu({
             <ComposeIcon size={13} />
             New thread
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={onNewWorktree}>
-            <PlusIcon size={13} />
-            New worktree…
-          </DropdownMenuItem>
+          {onNewWorktree && (
+            <DropdownMenuItem onClick={onNewWorktree}>
+              <PlusIcon size={13} />
+              New worktree…
+            </DropdownMenuItem>
+          )}
           {status?.branch && (
             <DropdownMenuItem
               onClick={() =>

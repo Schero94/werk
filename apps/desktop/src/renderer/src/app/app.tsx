@@ -2304,6 +2304,7 @@ export function App() {
               dispatch({type: 'to-thread'});
             }}
             readOnly={readOnlyLocal}
+            hasGit={workspaceHasGit}
             onNewProject={() => openProject(null)}
             onEditProject={openProject}
             onOpenBot={openBot}
