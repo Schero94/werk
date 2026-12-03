@@ -562,6 +562,8 @@ function Transcript({
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
+  const archived = Boolean(thread?.archivedAt);
+  const frozen = Boolean(readOnly || archived);
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
@@ -582,12 +584,12 @@ function Transcript({
               : undefined
           }
           onResume={
-            readOnly
+            frozen
               ? undefined
               : () => void send(RESUME_MESSAGE, [], {kind: 'resume'})
           }
           onContinue={
-            readOnly
+            frozen
               ? undefined
               : () =>
                   void send(CONTINUE_MESSAGE, [], {
@@ -596,7 +598,7 @@ function Transcript({
                   })
           }
           onRetry={
-            readOnly
+            frozen
               ? undefined
               : () =>
                   void send(RETRY_MESSAGE, [], {
@@ -605,7 +607,7 @@ function Transcript({
                   })
           }
           onCondense={
-            readOnly
+            frozen
               ? undefined
               : () =>
                   void send(CONDENSE_MESSAGE, [], {
@@ -614,14 +616,23 @@ function Transcript({
                   })
           }
           onRetryMemory={
-            session.threadId && !readOnly
+            session.threadId && !frozen
               ? () => void host.send({type: 'memory.retry'})
               : undefined
           }
-          keyFix={readOnly ? undefined : keyFix}
+          keyFix={frozen ? undefined : keyFix}
           onEditWorkingWords={() => nav.openSettings('editor')}
-          onAnswer={readOnly ? async () => {} : answer}
+          onAnswer={frozen ? async () => {} : answer}
           bot={bot ? botLook(bot, bots ?? null, queued) : undefined}
+          footer={
+            archived ? (
+              <div className="mt-6 flex items-center justify-center gap-3 type-caption text-muted-soft select-none">
+                <span className="h-px flex-1 bg-hairline-soft" />
+                <span>Read-only archived thread</span>
+                <span className="h-px flex-1 bg-hairline-soft" />
+              </div>
+            ) : undefined
+          }
           pinned={
             bot && (
               <BotHeader

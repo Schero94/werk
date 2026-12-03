@@ -242,6 +242,7 @@ export function TranscriptView({
   onAnswer,
   header,
   pinned,
+  footer,
   onEditWorkingWords,
   bot,
   loading = false,
@@ -273,6 +274,8 @@ export function TranscriptView({
   header?: ReactNode;
   /** Stays stuck to the top of the scroll area over the turns, e.g. a bot's name; shown however far back it's loaded. */
   pinned?: ReactNode;
+  /** Shown after the last turn, e.g. a quiet marker at the end of a read-only archived thread. */
+  footer?: ReactNode;
   /** Opens the setting for what the working row says; absent hides its one-time hint. */
   onEditWorkingWords?: () => void;
   /** A bot's conversation: its turns read as messages, with one line saying what it's doing (see `bot-turns.ts`). */
@@ -905,6 +908,7 @@ export function TranscriptView({
                                           )}
                                         </div>
                                       )}
+                                      {footer}
                                       <div ref={end} />
                                     </div>
                                     {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}

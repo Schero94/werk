@@ -1,9 +1,12 @@
 import {
   ArchiveIcon,
+  ArchiveRestoreIcon,
   ChevronDownIcon,
   CopyIcon,
+  GitForkIcon,
   GitMergeIcon,
   LifeBuoyIcon,
+  Trash2Icon,
 } from 'lucide-react';
 import {useState} from 'react';
 
@@ -15,8 +18,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {canExport, openExport} from '@/features/thread-bundle';
 import {archiveThreads} from '@/lib/archive';
+import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -40,6 +45,11 @@ export function TabPath({
   onConversation,
   onNewThread,
   archivable = true,
+  archivedAt = null,
+  onViewArchived,
+  onRestore,
+  onFork,
+  onDelete,
   conflicts,
 }: {
   /** The thread's id, for renaming it. Absent for a new thread. */
@@ -53,6 +63,16 @@ export function TabPath({
   onNewThread?: () => void;
   /** Whether the thread's menu offers to archive it; a bot's conversation can't be. */
   archivable?: boolean;
+  /** When the thread was archived, or null for an active thread. */
+  archivedAt?: number | null;
+  /** Opens the project's threads list so the user can browse archived threads. */
+  onViewArchived?: () => void;
+  /** Restores an archived thread to active. */
+  onRestore?: () => void;
+  /** Forks the full thread into a new active thread. */
+  onFork?: () => void;
+  /** Permanently deletes an archived thread (after confirmation). */
+  onDelete?: () => void;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
 }) {
@@ -65,6 +85,11 @@ export function TabPath({
         onConversation={onConversation}
         onNewThread={onNewThread}
         archivable={archivable}
+        archivedAt={archivedAt}
+        onViewArchived={onViewArchived}
+        onRestore={onRestore}
+        onFork={onFork}
+        onDelete={onDelete}
       />
       {conflicts && <Separator />}
       {conflicts && (
@@ -105,6 +130,11 @@ function ThreadStep({
   onConversation,
   onNewThread,
   archivable,
+  archivedAt,
+  onViewArchived,
+  onRestore,
+  onFork,
+  onDelete,
 }: {
   title: string;
   threadId?: string;
@@ -112,8 +142,14 @@ function ThreadStep({
   onConversation: () => void;
   onNewThread?: () => void;
   archivable: boolean;
+  archivedAt: number | null;
+  onViewArchived?: () => void;
+  onRestore?: () => void;
+  onFork?: () => void;
+  onDelete?: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const isArchived = archivedAt !== null;
 
   if (renaming && threadId)
     return (
@@ -159,44 +195,124 @@ function ThreadStep({
 
   if (!threadId) return step;
 
+  const badgeClass =
+    'inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-hairline bg-surface px-2 text-[11px] font-medium text-muted-ink [-webkit-app-region:no-drag]';
+
   return (
     <>
       {step}
+      {isArchived && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              onViewArchived ? (
+                <button
+                  type="button"
+                  aria-label="Archived thread — view all threads"
+                  onClick={onViewArchived}
+                  className={cn(
+                    badgeClass,
+                    'cursor-pointer transition-colors hover:bg-floor-hover hover:text-ink',
+                  )}
+                />
+              ) : (
+                <span className={badgeClass} />
+              )
+            }
+          >
+            <ArchiveIcon size={11} />
+            Archived
+          </TooltipTrigger>
+          <TooltipContent>
+            Archived {formatArchiveAge(archivedAt)}
+            {onViewArchived ? ' · View all threads' : ''}
+          </TooltipContent>
+        </Tooltip>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger
-          className={cn(ITEM, LINK, '-ml-1.5 px-1')}
+          className={cn(ITEM, LINK, isArchived ? 'px-1' : '-ml-1.5 px-1')}
           title="Thread actions"
           aria-label="Thread actions"
         >
           <ChevronDownIcon size={14} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" sideOffset={6} className="min-w-48">
-          {onNewThread && (
+          {isArchived ? (
             <>
-              <DropdownMenuItem onClick={onNewThread}>
-                <ComposeIcon size={13} />
-                New thread
+              {onFork && (
+                <>
+                  <DropdownMenuItem onClick={onFork}>
+                    <GitForkIcon size={13} />
+                    Fork to new thread
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onClick={() => void navigator.clipboard.writeText(threadId)}
+              >
+                <CopyIcon size={13} />
+                Copy thread ID
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
+              {canExport() && (
+                <DropdownMenuItem onClick={() => openExport(threadId)}>
+                  <LifeBuoyIcon size={13} />
+                  Report a problem…
+                </DropdownMenuItem>
+              )}
+              {(onRestore || onDelete) && <DropdownMenuSeparator />}
+              {onRestore && (
+                <DropdownMenuItem onClick={onRestore}>
+                  <ArchiveRestoreIcon size={13} />
+                  Restore thread
+                </DropdownMenuItem>
+              )}
+              {onDelete && (
+                <DropdownMenuItem
+                  className="text-danger focus:text-danger"
+                  onClick={() => {
+                    if (confirm(`Delete "${title}"? This can't be undone.`))
+                      onDelete();
+                  }}
+                >
+                  <Trash2Icon size={13} />
+                  Delete permanently
+                </DropdownMenuItem>
+              )}
             </>
-          )}
-          <DropdownMenuItem
-            onClick={() => void navigator.clipboard.writeText(threadId)}
-          >
-            <CopyIcon size={13} />
-            Copy thread ID
-          </DropdownMenuItem>
-          {canExport() && (
-            <DropdownMenuItem onClick={() => openExport(threadId)}>
-              <LifeBuoyIcon size={13} />
-              Report a problem…
-            </DropdownMenuItem>
-          )}
-          {archivable && (
-            <DropdownMenuItem onClick={() => void archiveThreads([threadId])}>
-              <ArchiveIcon size={13} />
-              Archive
-            </DropdownMenuItem>
+          ) : (
+            <>
+              {onNewThread && (
+                <>
+                  <DropdownMenuItem onClick={onNewThread}>
+                    <ComposeIcon size={13} />
+                    New thread
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onClick={() => void navigator.clipboard.writeText(threadId)}
+              >
+                <CopyIcon size={13} />
+                Copy thread ID
+              </DropdownMenuItem>
+              {canExport() && (
+                <DropdownMenuItem onClick={() => openExport(threadId)}>
+                  <LifeBuoyIcon size={13} />
+                  Report a problem…
+                </DropdownMenuItem>
+              )}
+              {archivable && (
+                <DropdownMenuItem
+                  onClick={() => void archiveThreads([threadId])}
+                >
+                  <ArchiveIcon size={13} />
+                  Archive
+                </DropdownMenuItem>
+              )}
+            </>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

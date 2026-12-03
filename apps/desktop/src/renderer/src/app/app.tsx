@@ -123,7 +123,12 @@ import {
   useSidebarWidth,
 } from '@/features/sidebar';
 import {useSkills} from '@/features/skills';
-import {type StripPage, TabPath, TabStrip} from '@/features/tabs';
+import {
+  ArchivedThreadBar,
+  type StripPage,
+  TabPath,
+  TabStrip,
+} from '@/features/tabs';
 import {
   canExport,
   ExportDialog,
@@ -137,9 +142,10 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
-import {useArchiveWorkspace} from '@/lib/archive';
+import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {host, local as localApi, NEW_THREAD_EVENT, terminals} from '@/lib/host';
+import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
   type Place,
@@ -1032,8 +1038,13 @@ export function App() {
     showingContextPage ||
     showingChanges;
 
-  const canAttach = ready && !showingProjectPage && !showingTab;
+  const archivedAt = thread?.archivedAt ?? null;
+  const isArchived = archivedAt !== null;
+  const canAttach = ready && !showingProjectPage && !showingTab && !isArchived;
   const hasItems = transcript.items.length > 0;
+  const finishedTurns = isArchived
+    ? transcript.items.filter(item => item.kind === 'turn-end').length
+    : 0;
 
   const mainKind = ((): MainPageKind => {
     if (showingMemory) return 'memory';
@@ -1084,6 +1095,37 @@ export function App() {
   const openBotOf =
     thread && botProjectIds.has(thread.projectId)
       ? botsView?.bots.find(b => b.threadId === thread.id)
+      : undefined;
+
+  const restoreArchivedThread =
+    isArchived && thread
+      ? () => {
+          void archiveThreads([thread.id], false);
+          showNotice({
+            tone: 'done',
+            title: 'Thread restored',
+            lines: [thread.title],
+          });
+        }
+      : undefined;
+
+  const forkArchivedThread =
+    isArchived && thread && !openBotOf && !readOnlyLocal && finishedTurns > 0
+      ? () => {
+          void fork(finishedTurns);
+        }
+      : undefined;
+
+  const deleteArchivedThread =
+    isArchived && thread && !openBotOf
+      ? () => {
+          void host.deleteThread(thread.id);
+          showNotice({
+            tone: 'done',
+            title: 'Thread deleted',
+            lines: [thread.title],
+          });
+        }
       : undefined;
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
@@ -1981,6 +2023,24 @@ export function App() {
           onClose={closeStripTab}
         />
       )}
+      {isArchived &&
+        thread &&
+        archivedAt !== null &&
+        showingThreadArea &&
+        !showingProjectPage &&
+        !showSettings &&
+        editingProject === undefined &&
+        restoreArchivedThread &&
+        deleteArchivedThread && (
+          <ArchivedThreadBar
+            key={thread.id}
+            archivedAt={archivedAt}
+            retentionDays={settings.archiveRetentionDays}
+            onRestore={restoreArchivedThread}
+            onFork={forkArchivedThread}
+            onDelete={deleteArchivedThread}
+          />
+        )}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* The conversation stays laid out under a tool tab, so it comes back exactly where it was. */}
         <div
@@ -2111,6 +2171,7 @@ export function App() {
           {!showingProjectPage &&
             project &&
             !session.error &&
+            !isArchived &&
             (hasItems || opening) &&
             (readOnlyLocal ? (
               <ComposerDock bot={false} className="pb-4 max-md:pb-3">
@@ -2196,7 +2257,7 @@ export function App() {
       <MentionDirectoryContext.Provider value={mentionDirectory}>
         {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
         <ThreadCommentsContext.Provider value={threadComments}>
-          {!isMobile && <QuoteCapture />}
+          {!isMobile && !isArchived && <QuoteCapture />}
         </ThreadCommentsContext.Provider>
         {isMobile ? (
           <MobileShell
@@ -2388,6 +2449,15 @@ export function App() {
                       // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
                       onNewThread={openBotOf ? undefined : newThread}
                       archivable={!openBotOf}
+                      archivedAt={archivedAt}
+                      onViewArchived={
+                        project
+                          ? () => openProject(project, 'threads')
+                          : undefined
+                      }
+                      onRestore={restoreArchivedThread}
+                      onFork={forkArchivedThread}
+                      onDelete={deleteArchivedThread}
                       conflicts={
                         conflicts.active && !showingConflicts
                           ? {

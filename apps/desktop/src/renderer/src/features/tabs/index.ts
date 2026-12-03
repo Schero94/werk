@@ -1,3 +1,4 @@
+export {ArchivedThreadBar} from './archived-thread-bar';
 export {
   type ArtifactChoice,
   NewArtifactPage,
