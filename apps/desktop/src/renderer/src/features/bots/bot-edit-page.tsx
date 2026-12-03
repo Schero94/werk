@@ -63,7 +63,6 @@ import {useSettings} from '@/features/settings/use-settings';
 import {useLatest} from '@/lib/hooks';
 import {relativeTime} from '@/lib/relative-time';
 
-import {BotActivityList} from './bot-activity';
 import {BotFacePicker} from './bot-face';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
@@ -1110,15 +1109,6 @@ export function BotEditPage({
                 </SettingsRow>
               ))}
             </SettingsCard>
-          </SettingsSection>
-        )}
-
-        {existing && (
-          <SettingsSection
-            title="What it did"
-            hint="What it did and tried in its conversation, newest first."
-          >
-            <BotActivityList bot={existing} />
           </SettingsSection>
         )}
 
