@@ -710,6 +710,7 @@ export class MemoryScheduler {
       ...(reflectError !== undefined && {reflectError}),
       usage,
       durable,
+      ...(memoryState.observations && {observations: memoryState.observations}),
     });
 
     return true;

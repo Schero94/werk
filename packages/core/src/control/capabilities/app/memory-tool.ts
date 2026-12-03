@@ -182,6 +182,11 @@ export interface MemoryToolsOptions {
    */
   subject?: () => string | undefined;
   /**
+   * Optional allowed visibility tags (e.g. `['org', 'team:agent']`) enforced on every `store.find(...)`
+   * and linked-entry lookup so private/team memories never leak across callers.
+   */
+  visibilities?: readonly string[];
+  /**
    * Optional full-text search over past thread transcripts, combined with long-term memory inside `memory(action: "search")`.
    */
   searchThreads?: (query: {
@@ -248,7 +253,11 @@ const POOL_FRESH_MS = 60_000;
 export async function memoryTools(
   opts: MemoryToolsOptions,
 ): Promise<ToolProvider> {
-  const {store, threadId, project} = opts;
+  const {store, threadId, project, visibilities} = opts;
+  const visFilter = visibilities ? {visibilities: [...visibilities]} : {};
+  const visAllowed = (e: MemoryEntry) =>
+    !visibilities || visibilities.includes(e.visibility ?? 'private');
+
   const user: MemoryScope = {kind: 'user'};
   const scopes = [user, project, ...(opts.alsoRead ?? [])].filter(
     (s, i, all) =>
@@ -267,7 +276,9 @@ export async function memoryTools(
     Promise.all(
       scopes.map(async scope => ({
         title: titleOf(scope),
-        entries: remember(await store.find({scopes: [scope], limit: 200})),
+        entries: remember(
+          await store.find({scopes: [scope], ...visFilter, limit: 200}),
+        ),
       })),
     );
 
@@ -327,6 +338,7 @@ export async function memoryTools(
         found.push(
           ...(await store.find({
             scopes: systemScopes.slice(i, i + 10),
+            ...visFilter,
             limit: 500,
           })),
         );
@@ -613,7 +625,11 @@ export async function memoryTools(
         const found: MemoryEntry[] = [];
         for (let i = 0; i < all.length; i += 10)
           found.push(
-            ...(await store.find({scopes: all.slice(i, i + 10), limit: 500})),
+            ...(await store.find({
+              scopes: all.slice(i, i + 10),
+              ...visFilter,
+              limit: 500,
+            })),
           );
 
         const entries = remember(found.filter(e => e.topic === topic));
@@ -648,6 +664,7 @@ export async function memoryTools(
               await store.find({
                 scopes: searched,
                 ...(input.query && {text: input.query}),
+                ...visFilter,
                 limit: 30,
               }),
             )
@@ -661,7 +678,7 @@ export async function memoryTools(
           if (!ids.has(id) && linked.length < 10) {
             const e = await store.get(id);
 
-            if (e?.status === 'active') {
+            if (e?.status === 'active' && visAllowed(e)) {
               ids.add(id);
               linked.push(e);
             }

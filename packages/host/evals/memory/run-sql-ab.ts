@@ -584,6 +584,7 @@ async function main() {
               store: pgMem,
               threadId: `ab-fixed-${c.id}`,
               project: projectScope,
+              visibilities: c.callerAcls,
               searchThreads: async q =>
                 searchThreads(pgStorage, fakeStore, `ab-fixed-${c.id}`, {
                   ...q,

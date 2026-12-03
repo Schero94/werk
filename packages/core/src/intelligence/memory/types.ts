@@ -136,6 +136,8 @@ export type MemoryEvent =
       usage: MemoryUsage;
       /** Facts the Observer found worth keeping beyond the thread, for the host to propose to long-term memory. */
       durable: DurableCandidate[];
+      /** The full observation log written by the Observer/Reflector, for persisting compact session summaries. */
+      observations?: string;
     }
   | {
       type: typeof MEMORY_EVENT.resumed;

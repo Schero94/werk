@@ -4,7 +4,7 @@ import {z} from 'zod';
 import type {Sql} from '../data/pg/sql';
 
 const MAX_ROWS = 100;
-const MAX_OUTPUT_CHARS = 24_000;
+const MAX_OUTPUT_CHARS = 12_000;
 const STATEMENT_TIMEOUT_MS = 3_000;
 
 /**
@@ -176,6 +176,7 @@ export async function runMemorySql(
     await tx.query("select set_config('app.account_id', $1, true)", [
       accountId,
     ]);
+
     await tx.query("select set_config('app.visibilities', $1, true)", [visCsv]);
     await tx.query(
       `set local statement_timeout = '${Math.floor(timeoutMs)}ms'`,
@@ -236,23 +237,24 @@ function formatRows(
   return lines.join('\n') + suffix;
 }
 
-export const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories and events (RLS + ACL enforced, 3s timeout, max 100 rows).
+export const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories and events (RLS + ACL enforced, 3s timeout, max 100 rows, 12k chars).
 
 Available views (SELECT / WITH only):
 1. memories(id text, scope_key text, topic text, text text, visibility text, author_id text, source_url text, occurred_at bigint, occurred_iso text, superseded_by text, updated_at bigint, search_tsv tsvector)
    Curated durable facts and preferences.
 2. events(id text, source_type text, container_id text, turn_num int, seq int, role text, title text, body text, author_id text, project_id text, team text, visibility text, source_url text, occurred_at bigint, occurred_iso text, search_tsv tsvector)
-   Unified org event log: Loop thread messages (source_type = 'thread', container_id = thread_id, turn_num = 1-based user turn) plus external events ('linear', 'notion', 'slack', 'github').
+   Unified org event log: Loop thread messages (source_type = 'thread', container_id = thread_id, turn_num = 1-based user turn), per-session chronological summaries (source_type = 'session_summary', container_id = thread_id), plus external events ('linear', 'notion', 'slack', 'github').
 
 Tips:
+- For timelines, event ordering, or broad multi-session summaries, scan \`events WHERE source_type = 'session_summary' ORDER BY occurred_at\` first (1 compact row per session), then drill into \`source_type = 'thread'\` only for exact quotes/dates.
 - Search both views in a single query with UNION ALL when you aren't sure whether a fact is in \`memories\` or \`events\`.
 - Use \`search_tsv @@ websearch_to_tsquery('english', '...')\` for fast GIN full-text search, or \`title ILIKE '%...%'\` for thread/doc title scans.
 - Always check \`ORDER BY occurred_at DESC\` (and \`turn_num DESC\` inside a thread) to find the latest/final decision in a reversal chain or long thread.
 - To read surrounding context in a long thread, query \`events WHERE source_type = 'thread' AND container_id = '...' AND turn_num BETWEEN 180 AND 195 ORDER BY seq\`.
-- Project compact columns (e.g. \`left(body, 300)\`) and use \`LIMIT 20\` to scan cheaply.`;
+- Project compact columns (e.g. \`left(body, 250)\`) and use \`LIMIT 20\` to scan cheaply.`;
 
 export const MEMORY_SQL_GUIDANCE =
-  'When recalling decisions, timelines, reversals, or cross-thread/org history, prefer `query_memory` over `memories` and `events` (supports FTS, title scans, date/turn ordering, and joins in one call). Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.';
+  "When recalling decisions, timelines, reversals, or cross-thread/org history, prefer `query_memory` over `memories` and `events` (supports FTS, title scans, `source_type = 'session_summary'` chronological scans, date/turn ordering, and joins in one call). Use `memory` to remember, update, or forget durable facts, or for simple topic lookups.";
 
 /** Creates the read-only `query_memory` SQL tool for an agent session. */
 export function memorySqlTool(opts: MemorySqlOptions): Tool {

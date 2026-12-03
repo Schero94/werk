@@ -93,6 +93,13 @@ export interface ThreadRegistryDeps {
       threadId: string,
       candidates: readonly DurableCandidate[],
     ): void;
+    /** Optional sink for compact per-thread Observer summaries (e.g. `session_summary` rows in `org_events`). */
+    sessionSummary?(
+      projectId: string,
+      threadId: string,
+      title: string,
+      observations: string,
+    ): void;
   };
   /**
    * Rules of the project's own, kept apart from the app-wide ones, e.g. a bot's: read with them, and where "always
@@ -407,6 +414,16 @@ export class ThreadRegistry {
 
         if (event.type === MEMORY_EVENT.observed && event.durable.length)
           this.deps.longTerm?.durable(meta.projectId, threadId, event.durable);
+
+        if (event.type === MEMORY_EVENT.observed && event.observations) {
+          const title = this.deps.store.thread(threadId)?.title ?? meta.title;
+          this.deps.longTerm?.sessionSummary?.(
+            meta.projectId,
+            threadId,
+            title,
+            event.observations,
+          );
+        }
 
         // An observation lands after its turn was saved; save it too, unless the next turn is running and will.
         if (

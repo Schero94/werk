@@ -8,7 +8,8 @@ export type OrgEventSource =
   | 'notion'
   | 'slack'
   | 'github'
-  | 'thread';
+  | 'thread'
+  | 'session_summary';
 
 export interface OrgEventInput {
   id?: string;

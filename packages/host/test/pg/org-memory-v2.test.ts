@@ -333,6 +333,45 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         staffSql.rows.some(r => r.kind === 'thread' && r.id === 't-secret'),
       );
 
+      // Session summaries stored in org_events appear in `events` with source_type = 'session_summary'
+      // and respect visibility ACLs + chronological ordering.
+      await orgEvents.upsert({
+        id: 'session_summary:t-new',
+        sourceType: 'session_summary',
+        externalId: 't-new',
+        title: 'P-RLY-1556 canceled',
+        body: 'Session 1 summary: Decided to cancel P-RLY-1556 and move approvals to shared harness.',
+        visibility: 'org',
+        occurredAt: Date.now() - 2 * 86_400_000,
+        metadata: {projectId: 'p1'},
+      });
+
+      await orgEvents.upsert({
+        id: 'session_summary:t-secret',
+        sourceType: 'session_summary',
+        externalId: 't-secret',
+        title: 'Staff-only Meridian thread',
+        body: 'Session 2 summary: Confidential Meridian headcount plan.',
+        visibility: 'team:coreex-staff',
+        occurredAt: Date.now() - 1 * 86_400_000,
+        metadata: {projectId: 'p1'},
+      });
+
+      const summaryOrgSql = await runMemorySql(
+        {
+          sql: pgStorage.sql,
+          accountId: pgStorage.accountId,
+          visibilities: ['org'],
+        },
+        `SELECT container_id, title, body FROM events
+         WHERE source_type = 'session_summary'
+         ORDER BY occurred_at ASC`,
+      );
+
+      assert.equal(summaryOrgSql.rows.length, 1);
+      assert.equal(summaryOrgSql.rows[0]?.container_id, 't-new');
+      assert.match(String(summaryOrgSql.rows[0]?.body), /P-RLY-1556/);
+
       // Telemetry hook fires on both success and SQL errors.
       const telemetryEvents: Array<{ok: boolean; rows: number}> = [];
       const qTool = memorySqlTool({

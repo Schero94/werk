@@ -46,6 +46,8 @@ import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
 import {composeUsage} from './composition/usage';
 import {fileStorage} from './data/file-storage';
+import {PgOrgEventStore} from './data/pg/pg-org-events';
+import {isPgStorage} from './data/pg/pg-storage';
 import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
@@ -321,6 +323,33 @@ export class AppContext {
                 projectMemoryScopes(store, projectId),
               ),
         durable: () => {},
+        sessionSummary: (projectId, threadId, title, observations) => {
+          if (!memoryOn(store, projectId) || !isPgStorage(this.storage)) return;
+          const summaryBody = observations.trim().slice(0, 4000);
+          if (!summaryBody) return;
+          const eventStore = new PgOrgEventStore(
+            this.storage.sql,
+            this.storage.accountId,
+          );
+
+          void eventStore
+            .upsert({
+              id: `session_summary:${threadId}`,
+              sourceType: 'session_summary',
+              externalId: threadId,
+              title: title || 'Untitled session',
+              body: summaryBody,
+              visibility: 'private',
+              occurredAt: Date.now(),
+              metadata: {projectId},
+            })
+            .catch(err => {
+              console.warn(
+                `[memory] failed to persist session summary for ${threadId}:`,
+                err,
+              );
+            });
+        },
       },
       extraTools: sessionTools(this),
       ownRules: projectId => {
