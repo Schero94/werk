@@ -207,6 +207,10 @@ export function SourceControl({
     isBoolean,
   );
 
+  const [showStaged, setShowStaged] = useState(true);
+  const [showWorking, setShowWorking] = useState(true);
+  const [showBranch, setShowBranch] = useState(true);
+  const [showUnpushed, setShowUnpushed] = useState(true);
   const [showOrigin, setShowOrigin] = useState(false);
   const [message, setMessage] = useState('');
   const [note, setNote] = useState<string | null>(null);
@@ -540,6 +544,7 @@ export function SourceControl({
 
   const defaultBranch =
     placeStatus?.defaultBranch ?? log?.defaultBranch ?? null;
+
   const currentBranch = log?.branch ?? placeStatus?.branch ?? null;
   const isBusy = git.busy !== null || actionBusy || fetching;
 
@@ -1282,6 +1287,9 @@ export function SourceControl({
                   <SectionHeading
                     title="Staged"
                     count={shownStaged.length}
+                    collapsible
+                    open={showStaged || !!query}
+                    onToggle={() => setShowStaged(o => !o)}
                     right={
                       <Tooltip>
                         <TooltipTrigger
@@ -1301,16 +1309,17 @@ export function SourceControl({
                       </Tooltip>
                     }
                   />
-                  {grouped ? (
-                    <FolderGroupedList
-                      items={shownStaged}
-                      renderItem={item => renderStagedRow(item, 'none')}
-                    />
-                  ) : (
-                    <div className="space-y-0.5">
-                      {shownStaged.map(s => renderStagedRow(s))}
-                    </div>
-                  )}
+                  {(showStaged || !!query) &&
+                    (grouped ? (
+                      <FolderGroupedList
+                        items={shownStaged}
+                        renderItem={item => renderStagedRow(item, 'none')}
+                      />
+                    ) : (
+                      <div className="space-y-0.5">
+                        {shownStaged.map(s => renderStagedRow(s))}
+                      </div>
+                    ))}
                 </section>
               )}
 
@@ -1319,6 +1328,9 @@ export function SourceControl({
                   <SectionHeading
                     title="Working tree"
                     count={shownUnstaged.length}
+                    collapsible
+                    open={showWorking || !!query}
+                    onToggle={() => setShowWorking(o => !o)}
                     right={
                       <div className="flex items-center gap-0.5">
                         {!cloud && unstaged.length > 0 && (
@@ -1368,16 +1380,17 @@ export function SourceControl({
                       </div>
                     }
                   />
-                  {grouped ? (
-                    <FolderGroupedList
-                      items={files}
-                      renderItem={item => renderUnstagedRow(item, 'none')}
-                    />
-                  ) : (
-                    <div className="space-y-0.5">
-                      {files.map(c => renderUnstagedRow(c))}
-                    </div>
-                  )}
+                  {(showWorking || !!query) &&
+                    (grouped ? (
+                      <FolderGroupedList
+                        items={files}
+                        renderItem={item => renderUnstagedRow(item, 'none')}
+                      />
+                    ) : (
+                      <div className="space-y-0.5">
+                        {files.map(c => renderUnstagedRow(c))}
+                      </div>
+                    ))}
                 </section>
               )}
 
@@ -1386,6 +1399,9 @@ export function SourceControl({
                   <SectionHeading
                     title="Changed on branch"
                     count={branchFiles.length}
+                    collapsible
+                    open={showBranch || !!query}
+                    onToggle={() => setShowBranch(o => !o)}
                     countTitle={
                       query
                         ? undefined
@@ -1403,16 +1419,17 @@ export function SourceControl({
                       ) : undefined
                     }
                   />
-                  {grouped ? (
-                    <FolderGroupedList
-                      items={branchFiles}
-                      renderItem={item => renderBranchFileRow(item, 'none')}
-                    />
-                  ) : (
-                    <div className="space-y-0.5">
-                      {branchFiles.map(f => renderBranchFileRow(f))}
-                    </div>
-                  )}
+                  {(showBranch || !!query) &&
+                    (grouped ? (
+                      <FolderGroupedList
+                        items={branchFiles}
+                        renderItem={item => renderBranchFileRow(item, 'none')}
+                      />
+                    ) : (
+                      <div className="space-y-0.5">
+                        {branchFiles.map(f => renderBranchFileRow(f))}
+                      </div>
+                    ))}
                 </section>
               )}
 
@@ -1440,6 +1457,8 @@ export function SourceControl({
               <CommitTimeline
                 log={log}
                 query={query}
+                showUnpushed={showUnpushed}
+                onToggleUnpushed={() => setShowUnpushed(o => !o)}
                 showOrigin={showOrigin}
                 onToggleOrigin={() => setShowOrigin(o => !o)}
                 onRefresh={log.reload}
@@ -1637,7 +1656,12 @@ function SectionHeading({
   );
 
   return (
-    <div className="mb-1.5 flex items-center justify-between px-1.5">
+    <div
+      className={cn(
+        'flex items-center justify-between px-1.5',
+        (!collapsible || open) && 'mb-1.5',
+      )}
+    >
       {collapsible ? (
         <button
           type="button"
@@ -1894,12 +1918,16 @@ function age(time: number): string {
 function CommitTimeline({
   log,
   query,
+  showUnpushed,
+  onToggleUnpushed,
   showOrigin,
   onToggleOrigin,
   onRefresh,
 }: {
   log: BranchLog;
   query: string;
+  showUnpushed: boolean;
+  onToggleUnpushed: () => void;
   showOrigin: boolean;
   onToggleOrigin: () => void;
   onRefresh: () => void;
@@ -1949,6 +1977,9 @@ function CommitTimeline({
           <SectionHeading
             title="Not pushed"
             count={unpushed.length}
+            collapsible
+            open={showUnpushed || !!query}
+            onToggle={onToggleUnpushed}
             right={
               <Tooltip>
                 <TooltipTrigger
@@ -1965,11 +1996,13 @@ function CommitTimeline({
               </Tooltip>
             }
           />
-          <ol className="relative ml-2.5 border-l border-hairline pl-3.5">
-            {unpushed.map((c, idx) => (
-              <TimelineCommitRow key={c.hash} commit={c} isHead={idx === 0} />
-            ))}
-          </ol>
+          {(showUnpushed || !!query) && (
+            <ol className="relative ml-2.5 border-l border-hairline pl-3.5">
+              {unpushed.map((c, idx) => (
+                <TimelineCommitRow key={c.hash} commit={c} isHead={idx === 0} />
+              ))}
+            </ol>
+          )}
         </section>
       )}
 
@@ -1978,9 +2011,9 @@ function CommitTimeline({
           <SectionHeading
             title={tracked ? `Already on ${base}` : 'Commits'}
             count={onBase.length}
-            collapsible={tracked}
-            open={tracked ? showOrigin || !!query : true}
-            onToggle={onToggleOrigin}
+            collapsible
+            open={tracked ? showOrigin || !!query : showUnpushed || !!query}
+            onToggle={tracked ? onToggleOrigin : onToggleUnpushed}
             right={
               unpushed.length === 0 ? (
                 <Tooltip>
@@ -1999,7 +2032,7 @@ function CommitTimeline({
               ) : undefined
             }
           />
-          {(!tracked || showOrigin || !!query) && (
+          {(tracked ? showOrigin || !!query : showUnpushed || !!query) && (
             <ol className="mt-1.5 space-y-0.5">
               {onBase.map(c => (
                 <li
