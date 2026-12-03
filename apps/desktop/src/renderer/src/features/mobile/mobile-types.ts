@@ -6,7 +6,7 @@ import type {PanelTab} from '@/app/panel-state';
 
 export type MobileTab = 'inbox' | 'workspaces' | 'bots' | 'more';
 export type MobileScreen = 'root' | 'project' | 'content';
-export type InboxFilter = 'all' | 'waiting' | 'running' | 'unread';
+export type InboxFilter = 'all' | 'waiting' | 'running' | 'failed' | 'unread';
 export type ThreadOrigin = 'cloud' | 'local';
 export type ThreadStateKey =
   | 'waiting'
@@ -66,7 +66,7 @@ export function indexThreadsById(
   return map;
 }
 
-/** Splits threads into attention (waiting/running/interrupted/unread) and recent. */
+/** Splits threads into attention (waiting/running/failed/interrupted/unread) and recent. */
 export function partitionThreads(threads: ThreadSummary[]): {
   attention: ThreadSummary[];
   recent: ThreadSummary[];
@@ -78,6 +78,7 @@ export function partitionThreads(threads: ThreadSummary[]): {
     if (
       t.status === 'waiting' ||
       t.status === 'running' ||
+      t.failed ||
       t.interrupted ||
       t.unread
     ) {

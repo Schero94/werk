@@ -42,7 +42,8 @@ export const MobileThreadRow = memo(function MobileThreadRow({
   const title =
     thread.title && thread.title !== 'New thread' ? thread.title : 'New thread';
 
-  const isHighlighted = stateKey === 'waiting' || stateKey === 'unread';
+  const isHighlighted =
+    stateKey === 'waiting' || stateKey === 'failed' || stateKey === 'unread';
 
   return (
     <div
@@ -267,7 +268,9 @@ export const MobileBotRow = memo(function MobileBotRow({
             <span
               className={cn(
                 'truncate text-[14.5px]',
-                stateKey === 'waiting' || stateKey === 'unread'
+                stateKey === 'waiting' ||
+                  stateKey === 'failed' ||
+                  stateKey === 'unread'
                   ? 'font-semibold text-ink'
                   : 'font-medium text-ink',
               )}

@@ -14,6 +14,7 @@ import {
   partitionThreads,
   RECENT_PAGE,
   type ThreadOrigin,
+  threadStateKey,
 } from './mobile-types';
 
 export const MobileInboxView = memo(function MobileInboxView({
@@ -66,31 +67,24 @@ export const MobileInboxView = memo(function MobileInboxView({
   const counts = useMemo(() => {
     let waiting = 0;
     let running = 0;
+    let failed = 0;
     let unread = 0;
 
     for (const t of filteredByOrigin) {
-      if (t.status === 'waiting') waiting += 1;
-      if (t.status === 'running') running += 1;
-      if (t.unread) unread += 1;
+      const state = threadStateKey(t);
+      if (state === 'waiting') waiting += 1;
+      else if (state === 'running') running += 1;
+      else if (state === 'failed') failed += 1;
+      else if (state === 'unread') unread += 1;
     }
 
-    return {waiting, running, unread};
+    return {waiting, running, failed, unread};
   }, [filteredByOrigin]);
 
   const filteredThreads = useMemo(() => {
-    if (filter === 'waiting') {
-      return filteredByOrigin.filter(t => t.status === 'waiting');
-    }
+    if (filter === 'all') return filteredByOrigin;
 
-    if (filter === 'running') {
-      return filteredByOrigin.filter(t => t.status === 'running');
-    }
-
-    if (filter === 'unread') {
-      return filteredByOrigin.filter(t => t.unread);
-    }
-
-    return filteredByOrigin;
+    return filteredByOrigin.filter(t => threadStateKey(t) === filter);
   }, [filteredByOrigin, filter]);
 
   const {attention, recent} = useMemo(
@@ -151,6 +145,15 @@ export const MobileInboxView = memo(function MobileInboxView({
               dot={NEED_DOT.running}
               active={filter === 'running'}
               onClick={() => onFilterChange('running')}
+            />
+          )}
+          {counts.failed > 0 && (
+            <FilterChip
+              label="Failed"
+              count={counts.failed}
+              dot={NEED_DOT.failed}
+              active={filter === 'failed'}
+              onClick={() => onFilterChange('failed')}
             />
           )}
           {counts.unread > 0 && (

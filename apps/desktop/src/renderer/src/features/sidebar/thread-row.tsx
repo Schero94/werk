@@ -205,7 +205,7 @@ export function ThreadStatusMark({
   if (thread.failed)
     return (
       <span
-        className={cn('shrink-0', NEED_DOT.interrupted)}
+        className={cn('shrink-0', NEED_DOT.failed)}
         title={title('Failed with an error. Open it to see why')}
       />
     );

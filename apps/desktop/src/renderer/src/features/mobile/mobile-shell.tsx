@@ -476,6 +476,7 @@ export function MobileShell({
       if (
         t.status === 'waiting' ||
         t.status === 'running' ||
+        t.failed ||
         t.interrupted ||
         t.unread
       ) {

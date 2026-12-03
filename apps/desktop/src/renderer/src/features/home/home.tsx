@@ -702,12 +702,13 @@ export function NewThread({
 
               return {
                 hasThreads: own.length > 0,
-                // Only what needs you or just finished: running, waiting, interrupted, or done and not yet read.
+                // Only what needs you or just finished: running, waiting, failed, interrupted, or done and not yet read.
                 threads: own
                   .filter(
                     t =>
                       t.status === 'running' ||
                       t.status === 'waiting' ||
+                      t.failed ||
                       t.interrupted ||
                       t.unread,
                   )

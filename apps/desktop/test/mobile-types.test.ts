@@ -56,11 +56,12 @@ test('threadStateKey prioritises waiting > running > interrupted > unread', () =
   assert.equal(threadStateKey(makeThread()), null);
 });
 
-test('partitionThreads splits attention (waiting/running/interrupted/unread) and recent cleanly', () => {
+test('partitionThreads splits attention (waiting/running/failed/interrupted/unread) and recent cleanly', () => {
   const threads = [
     makeThread({id: 'idle-1'}),
     makeThread({id: 'wait-1', status: 'waiting'}),
     makeThread({id: 'run-1', status: 'running'}),
+    makeThread({id: 'fail-1', failed: true}),
     makeThread({id: 'int-1', interrupted: true}),
     makeThread({id: 'unread-1', unread: true}),
   ];
@@ -69,7 +70,7 @@ test('partitionThreads splits attention (waiting/running/interrupted/unread) and
 
   assert.deepEqual(
     attention.map(t => t.id),
-    ['wait-1', 'run-1', 'int-1', 'unread-1'],
+    ['wait-1', 'run-1', 'fail-1', 'int-1', 'unread-1'],
   );
 
   assert.deepEqual(
