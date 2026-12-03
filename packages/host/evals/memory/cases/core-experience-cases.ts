@@ -27,7 +27,7 @@ export interface RetrievalEvalCase {
   category: EvalCategory;
   description: string;
   query: string;
-  /** Optional filters matching `searchThreadArchive` / `memory(action: "search")`. */
+  /** Optional filters matching `searchThreads` / `memory(action: "search")`. */
   project?: string;
   since?: string;
   until?: string;

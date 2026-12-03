@@ -361,6 +361,124 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         with check (account_id = current_setting('app.account_id', true));
     `,
   },
+  {
+    id: 7,
+    name: 'memory_sql_views_and_visibility_rls',
+    sql: `
+      -- Visibility-aware RLS helper: when app.visibilities is unset/empty (single-user desktop or admin writes),
+      -- all rows for the tenant remain visible; when set to a comma-separated list (e.g. 'org,team:agent'),
+      -- reads are restricted at the database layer.
+      drop policy if exists tenant_isolation on memories;
+      create policy tenant_isolation on memories
+        using (
+          account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+        )
+        with check (account_id = current_setting('app.account_id', true));
+
+      drop policy if exists tenant_isolation on org_events;
+      create policy tenant_isolation on org_events
+        using (
+          account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+        )
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- Permanent read-only SQL views for the agent's query_memory tool (security_invoker so RLS applies,
+      -- plus explicit account_id / app.visibilities predicates for defense-in-depth on superuser local PG).
+      create or replace view memory_entries_view
+      with (security_invoker = true) as
+      select
+        id,
+        scope_key,
+        topic,
+        coalesce(data->>'text', search_text) as text,
+        visibility,
+        author_id,
+        source_url,
+        coalesce(occurred_at, updated_at) as occurred_at,
+        to_char(
+          to_timestamp(coalesce(occurred_at, updated_at) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        superseded_by,
+        updated_at,
+        search_tsv
+      from memories
+      where status = 'active'
+        and account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+
+      create or replace view memory_events_view
+      with (security_invoker = true) as
+      select
+        (m.thread_id || ':' || m.idx::text) as id,
+        'thread'::text as source_type,
+        m.thread_id as container_id,
+        m.turn_num,
+        m.idx as seq,
+        coalesce(m.body->>'role', '') as role,
+        coalesce(r.data->>'title', '') as title,
+        coalesce(m.search_text, '') as body,
+        null::text as author_id,
+        coalesce(r.data->>'projectId', '') as project_id,
+        null::text as team,
+        coalesce(r.data->>'visibility', 'private') as visibility,
+        null::text as source_url,
+        coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
+        to_char(
+          to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        m.search_tsv
+      from thread_messages m
+      join records r
+        on r.account_id = m.account_id
+       and r.kind = 'thread'
+       and r.id = m.thread_id
+      where m.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+        )
+      union all
+      select
+        e.id,
+        e.source_type,
+        coalesce(e.external_id, e.id) as container_id,
+        null::integer as turn_num,
+        0::integer as seq,
+        null::text as role,
+        e.title,
+        e.body,
+        e.author_id,
+        null::text as project_id,
+        e.team,
+        e.visibility,
+        e.source_url,
+        e.occurred_at,
+        to_char(
+          to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        e.search_tsv
+      from org_events e
+      where e.account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

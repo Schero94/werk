@@ -11,7 +11,7 @@ export {
 export {appTools} from './control/capabilities/app/app-tools.ts';
 export {
   memoryTools,
-  type ThreadArchiveHit,
+  type ThreadSearchHit,
 } from './control/capabilities/app/memory-tool.ts';
 export type {
   OtherPlace,

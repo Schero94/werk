@@ -1708,6 +1708,15 @@ export class PgThreadLog implements ThreadLog {
   }
 }
 
+/** True when `storage` is Postgres-backed (`PgStorage`). */
+export function isPgStorage(storage: Storage): storage is PgStorage {
+  return (
+    'sql' in storage &&
+    'accountId' in storage &&
+    typeof (storage as PgStorage).sql?.transaction === 'function'
+  );
+}
+
 /** Postgres storage on `sql`: every part in one database, scoped to `accountId` (default `'local'`). */
 export interface PgStorage extends Storage {
   workspace: DataBackend;

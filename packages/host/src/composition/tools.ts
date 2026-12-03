@@ -18,8 +18,10 @@ import {codeGuideTools} from '../canvas/code-guide';
 import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
+import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
-import {searchThreadArchive} from '../memory/thread-search';
+import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
+import {searchThreads} from '../memory/thread-search';
 import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
@@ -70,7 +72,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             threadId,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
-              searchThreadArchive(ctx.storage, store, threadId, query),
+              searchThreads(ctx.storage, store, threadId, query),
             ...projectMemoryScopes(store, projectId),
           })
         : undefined,
@@ -210,6 +212,32 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         },
       }),
       ...(memory ? [memory] : []),
+      ...(memory && isPgStorage(ctx.storage)
+        ? [
+            {
+              tools: {
+                query_memory: memorySqlTool({
+                  sql: ctx.storage.sql,
+                  accountId: ctx.storage.accountId,
+                  onQuery: stats => {
+                    if (!stats.ok) {
+                      console.warn(
+                        `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
+                      );
+                    } else if (stats.elapsedMs > 500) {
+                      console.info(
+                        `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
+                      );
+                    }
+                  },
+                }),
+              },
+              sections: [
+                {heading: 'Querying org memory', body: MEMORY_SQL_GUIDANCE},
+              ],
+            },
+          ]
+        : []),
     );
   };
 }

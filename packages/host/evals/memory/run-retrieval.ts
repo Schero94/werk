@@ -8,7 +8,7 @@ import type {MemoryScope} from '@n8n-loop/protocol';
 import {historyTool} from '../../../core/src/control/capabilities/history-tool.ts';
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
-import {searchThreadArchive} from '../../src/memory/thread-search';
+import {searchThreads} from '../../src/memory/thread-search';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 import {
   CORE_EXPERIENCE_CASES,
@@ -189,7 +189,7 @@ async function main() {
       const t0 = performance.now();
       const callerAcls = c.callerAcls ?? ['org'];
 
-      const threadHits = await searchThreadArchive(
+      const threadHits = await searchThreads(
         storage,
         fullStore,
         't-eval-current',

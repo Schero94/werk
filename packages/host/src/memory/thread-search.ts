@@ -1,9 +1,9 @@
-import type {ThreadArchiveHit} from '@n8n-loop/core';
+import type {ThreadSearchHit} from '@n8n-loop/core';
 
 import type {Storage} from '../data/storage';
 import type {WorkspaceStore} from '../stores/workspace-store';
 
-export interface SearchArchiveQuery {
+export interface SearchThreadsQuery {
   query?: string;
   project?: string;
   since?: string;
@@ -21,12 +21,12 @@ export interface SearchArchiveQuery {
  * (title, project name, updatedAt, turn) from `WorkspaceStore`. Excludes the calling thread so results point to other
  * conversations.
  */
-export async function searchThreadArchive(
+export async function searchThreads(
   storage: Storage,
   store: WorkspaceStore,
   currentThreadId: string,
-  input: SearchArchiveQuery,
-): Promise<ThreadArchiveHit[]> {
+  input: SearchThreadsQuery,
+): Promise<ThreadSearchHit[]> {
   const limit = Math.max(1, Math.min(input.limit ?? 12, 30));
   const sinceMs = parseIsoDate(input.since, 'start');
   const untilMs = parseIsoDate(input.until, 'end');

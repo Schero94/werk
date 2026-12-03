@@ -190,11 +190,11 @@ export interface MemoryToolsOptions {
     since?: string;
     until?: string;
     limit?: number;
-  }) => Promise<readonly ThreadArchiveHit[]>;
+  }) => Promise<readonly ThreadSearchHit[]>;
 }
 
 /** One matching past-thread hit returned by `searchThreads` in `memory(action: "search")`. */
-export interface ThreadArchiveHit {
+export interface ThreadSearchHit {
   threadId: string;
   title: string;
   project?: string;
@@ -673,7 +673,7 @@ export async function memoryTools(
             .then(() => store.noteReads([...ids]))
             .catch(() => undefined);
 
-        // Search past thread transcripts alongside explicit memories when the host provides an archive index.
+        // Search past thread transcripts alongside explicit memories when the host provides a thread index.
         const wantThreads =
           Boolean(opts.searchThreads) &&
           (Boolean(input.query) ||
@@ -688,7 +688,7 @@ export async function memoryTools(
               ...(input.since && {since: input.since}),
               ...(input.until && {until: input.until}),
               limit: 12,
-            }).catch(() => [] as ThreadArchiveHit[])
+            }).catch(() => [] as ThreadSearchHit[])
           : [];
 
         const sections: string[] = [];

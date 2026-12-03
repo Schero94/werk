@@ -8,7 +8,13 @@ import {historyTool} from '../../../core/src/control/capabilities/history-tool.t
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
-import {searchThreadArchive} from '../../src/memory/thread-search';
+import {
+  memorySqlTool,
+  rewriteRelationNames,
+  runMemorySql,
+  validateMemorySql,
+} from '../../src/memory/memory-sql-tool';
+import {searchThreads} from '../../src/memory/thread-search';
 import type {WorkspaceStore} from '../../src/stores/workspace-store';
 
 describe('org memory v2: giant threads, ACL visibility, recency, and org_events', () => {
@@ -136,7 +142,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.equal(staffVisible.length, 1);
       assert.equal(staffVisible[0]!.visibility, 'team:coreex-staff');
 
-      // 3. Title search + recency boost in searchThreadArchive
+      // 3. Title search + recency boost in searchThreads
       await storage.threadLog.write('t-old', {
         events: [],
         history: [
@@ -171,7 +177,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         ],
       } as unknown as WorkspaceStore;
 
-      const ranked = await searchThreadArchive(storage, fakeStore, 't-cur', {
+      const ranked = await searchThreads(storage, fakeStore, 't-cur', {
         query: 'P-RLY-1556 Relay OAuth proxy',
       });
 
@@ -230,6 +236,124 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       });
 
       assert.equal(allowedMeridian.length, 1);
+
+      // 5. Migration 7 permanent views (`memory_entries_view` / `memory_events_view`) + `app.visibilities` RLS via `query_memory`
+      // Seed thread records so `memory_events_view` joins `records` natively.
+      await pgStorage.sql.query(
+        `insert into records (account_id, kind, id, rev, pos, data)
+         values ($1, 'thread', 't-new', 1, 1, $2::json),
+                ($1, 'thread', 't-secret', 1, 2, $3::json)`,
+        [
+          pgStorage.accountId,
+          JSON.stringify({
+            id: 't-new',
+            title: 'P-RLY-1556 canceled',
+            projectId: 'p1',
+            updatedAt: Date.now() - 2 * 86_400_000,
+            visibility: 'org',
+          }),
+          JSON.stringify({
+            id: 't-secret',
+            title: 'Staff-only Meridian thread',
+            projectId: 'p1',
+            updatedAt: Date.now() - 1 * 86_400_000,
+            visibility: 'team:coreex-staff',
+          }),
+        ],
+      );
+
+      await storage.threadLog.write('t-secret', {
+        events: [],
+        history: [
+          {role: 'user', content: 'Meridian headcount breakdown'},
+          {role: 'assistant', content: 'Confidential staff headcount.'},
+        ],
+      });
+
+      // Validation & relation rewriting checks
+      assert.ok(validateMemorySql('SELECT * FROM records'));
+      assert.ok(validateMemorySql('SELECT * FROM documents'));
+      assert.ok(validateMemorySql('DELETE FROM memories'));
+      assert.ok(validateMemorySql("SELECT current_setting('app.account_id')"));
+      assert.equal(validateMemorySql('SELECT id FROM memories LIMIT 5'), null);
+      assert.match(
+        rewriteRelationNames('SELECT id FROM memories JOIN events ON true'),
+        /FROM memory_entries_view JOIN memory_events_view/,
+      );
+
+      // Org-only caller: sees `t-new` and `P-RLY-1556` linear event, but NOT `team:coreex-staff` rows across memories/threads/org_events.
+      const orgSql = await runMemorySql(
+        {
+          sql: pgStorage.sql,
+          accountId: pgStorage.accountId,
+          visibilities: ['org'],
+        },
+        `SELECT 'memory' AS kind, id, visibility FROM memories
+         UNION ALL
+         SELECT source_type AS kind, container_id AS id, visibility FROM events
+         ORDER BY kind, id`,
+      );
+
+      assert.ok(
+        orgSql.rows.every(r => r.visibility === 'org'),
+        `expected only org rows, got ${JSON.stringify(orgSql.rows)}`,
+      );
+
+      assert.ok(
+        orgSql.rows.some(r => r.kind === 'linear' && r.id === 'P-RLY-1556'),
+      );
+      assert.ok(orgSql.rows.some(r => r.kind === 'thread' && r.id === 't-new'));
+
+      // Staff caller: sees both org and team:coreex-staff rows across memories, threads, and org_events.
+      const staffSql = await runMemorySql(
+        {
+          sql: pgStorage.sql,
+          accountId: pgStorage.accountId,
+          visibilities: ['org', 'team:coreex-staff'],
+        },
+        `SELECT 'memory' AS kind, id, visibility FROM memories
+         UNION ALL
+         SELECT source_type AS kind, container_id AS id, visibility FROM events`,
+      );
+
+      assert.ok(
+        staffSql.rows.some(
+          r => r.kind === 'memory' && r.visibility === 'team:coreex-staff',
+        ),
+      );
+      assert.ok(
+        staffSql.rows.some(
+          r => r.kind === 'notion' && r.id === 'page-meridian',
+        ),
+      );
+      assert.ok(
+        staffSql.rows.some(r => r.kind === 'thread' && r.id === 't-secret'),
+      );
+
+      // Telemetry hook fires on both success and SQL errors.
+      const telemetryEvents: Array<{ok: boolean; rows: number}> = [];
+      const qTool = memorySqlTool({
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: ['org'],
+        onQuery: s => telemetryEvents.push({ok: s.ok, rows: s.rows}),
+      });
+
+      const okRes = await qTool.run(
+        {sql: 'SELECT count(*)::int AS n FROM events'},
+        {} as never,
+      );
+
+      assert.equal(okRes.ok, true);
+      const errRes = await qTool.run(
+        {sql: 'SELECT * FROM pg_tables'},
+        {} as never,
+      );
+
+      assert.equal(errRes.ok, false);
+      assert.equal(telemetryEvents.length, 2);
+      assert.equal(telemetryEvents[0]?.ok, true);
+      assert.equal(telemetryEvents[1]?.ok, false);
     } finally {
       await storage.close?.();
       rmSync(dir, {recursive: true, force: true});
