@@ -12,7 +12,12 @@ import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import type {PlaceAction} from './place-actions';
 import {PLACE_ICON_BUTTON} from './place-format';
 
-/** A place's actions as popover rows, for a command picker; `at` is the keyboard-highlighted one, if any. */
+const GROUP_LABEL: Record<PlaceAction['group'], string> = {
+  sync: 'Sync',
+  branch: 'Branch',
+};
+
+/** A place's actions as grouped popover rows (`Sync` and `Branch`), for a command picker; `at` is the keyboard-highlighted one. */
 export function ActionRows({
   actions,
   at,
@@ -27,45 +32,66 @@ export function ActionRows({
   onHover: (i: number) => void;
   onRun: (a: PlaceAction) => void;
 }): ReactNode {
+  let lastGroup: PlaceAction['group'] | null = null;
+
   return actions.map((a, n) => {
     const i = first + n;
+    const showGroup = a.group !== lastGroup;
+    lastGroup = a.group;
 
     return (
-      <CommandItem
-        key={a.key}
-        data-item={i}
-        active={i === at}
-        disabled={!!a.blocked}
-        data-disabled={a.blocked ? '' : undefined}
-        title={a.blocked ?? a.label}
-        onMouseMove={() => i !== at && onHover(i)}
-        onClick={() => onRun(a)}
-      >
-        <a.icon size={14} className="shrink-0 text-muted-ink" />
-        <span className="min-w-0 flex-1 truncate">{a.label}</span>
-        {a.hint && <CommandMeta>{a.hint}</CommandMeta>}
-      </CommandItem>
+      <div key={a.key}>
+        {showGroup && (
+          <CommandLabel className={n > 0 ? 'mt-1' : undefined}>
+            {GROUP_LABEL[a.group]}
+          </CommandLabel>
+        )}
+        <CommandItem
+          data-item={i}
+          active={i === at}
+          disabled={!!a.blocked}
+          data-disabled={a.blocked ? '' : undefined}
+          title={a.blocked ?? a.label}
+          onMouseMove={() => i !== at && onHover(i)}
+          onClick={() => onRun(a)}
+        >
+          <a.icon size={14} className="shrink-0 text-muted-ink" />
+          <span className="min-w-0 flex-1 truncate">{a.label}</span>
+          {a.hint && <CommandMeta>{a.hint}</CommandMeta>}
+        </CommandItem>
+      </div>
     );
   });
 }
 
 /**
- * A place's git actions, opened from the row's own icon as a small command picker, like Local's branch picker: arrows
- * to move, Enter to run. Without actions, just the icon.
+ * A place's git actions, opened from a row icon or a custom trigger (right Git panel, composer bar) as a uniform
+ * command picker: arrows to move, Enter to run. Without actions, renders just the trigger/icon.
  */
 export function PlaceActionsPicker({
   name,
   actions,
   icon,
+  trigger,
+  triggerClassName,
+  triggerTitle,
+  side,
+  align = 'start',
 }: {
   name: string;
   actions: PlaceAction[];
   /** The row's icon, drawn as the picker's trigger. */
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** Custom trigger label; when given, replaces the default icon button. */
+  trigger?: ReactNode;
+  triggerClassName?: string;
+  triggerTitle?: string;
+  side?: 'top' | 'bottom';
+  align?: 'start' | 'end' | 'center';
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  if (actions.length === 0) return icon;
+  if (actions.length === 0) return trigger ?? icon ?? null;
   const at = Math.min(active, actions.length - 1);
 
   const run = (a: PlaceAction | undefined) => {
@@ -89,15 +115,26 @@ export function PlaceActionsPicker({
           );
       }}
     >
-      <PopoverTrigger
-        className={PLACE_ICON_BUTTON}
-        title={`Git actions for ${name}`}
-        aria-label={`Git actions for ${name}`}
-      >
-        {icon}
-      </PopoverTrigger>
+      {trigger ? (
+        <PopoverTrigger
+          className={triggerClassName}
+          title={triggerTitle ?? `Git actions for ${name}`}
+          aria-label={triggerTitle ?? `Git actions for ${name}`}
+        >
+          {trigger}
+        </PopoverTrigger>
+      ) : (
+        <PopoverTrigger
+          className={PLACE_ICON_BUTTON}
+          title={triggerTitle ?? `Git actions for ${name}`}
+          aria-label={triggerTitle ?? `Git actions for ${name}`}
+        >
+          {icon}
+        </PopoverTrigger>
+      )}
       <PopoverContent
-        align="start"
+        align={align}
+        side={side}
         sideOffset={4}
         className={commandPanelClass}
       >
@@ -117,7 +154,6 @@ export function PlaceActionsPicker({
             }
           }}
         >
-          <CommandLabel>{name}</CommandLabel>
           <ActionRows
             actions={actions}
             at={at}

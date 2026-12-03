@@ -443,7 +443,6 @@ export function BranchPicker({
           </div>
           {!pending && (
             <>
-              <CommandLabel>Actions</CommandLabel>
               <ActionRows
                 actions={actions}
                 at={at}
@@ -451,6 +450,7 @@ export function BranchPicker({
                 onHover={setActive}
                 onRun={a => run({kind: 'action', action: a})}
               />
+              <div className="my-1 border-t border-hairline-soft" />
               <button
                 type="button"
                 {...hover(items.length - 1)}

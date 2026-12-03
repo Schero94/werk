@@ -6,8 +6,10 @@ import type {
   ChangeStage,
   LineCount,
   LogCommit,
+  Project,
   StagedChange,
   UnstagedChange,
+  WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
@@ -63,7 +65,16 @@ import {menuItemClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useChecks} from '@/features/checks/use-checks';
-import {BranchPicker, SidebarAction} from '@/features/sidebar';
+import {
+  BranchPicker,
+  GitNotice,
+  mainActions,
+  type Notice,
+  type PlaceAction,
+  PlaceActionsPicker,
+  SidebarAction,
+  worktreeActions,
+} from '@/features/sidebar';
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -149,6 +160,7 @@ function groupByFolder<T extends {path: string}>(items: T[]) {
  */
 export function SourceControl({
   at,
+  project,
   place,
   changes,
   diffs,
@@ -165,6 +177,8 @@ export function SourceControl({
 }: {
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
+  /** The project this checkout belongs to, so the branch menu can offer unified sync and branch actions. */
+  project?: Project;
   /** The thread's project and worktree, so the remote can be fetched; the branch row shows no Fetch button without it. */
   place?: Place;
   changes: FileChange[];
@@ -196,6 +210,8 @@ export function SourceControl({
   const [showOrigin, setShowOrigin] = useState(false);
   const [message, setMessage] = useState('');
   const [note, setNote] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<Notice | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [writing, setWriting] = useState(false);
   const [filter, setFilter] = useState('');
@@ -215,7 +231,12 @@ export function SourceControl({
 
   const log = useBranchLog(at, git, base, changes, checkoutKey);
   const {staged, working} = useIndex(at, changes, git, cloud, checkoutKey);
-  const dirty = useLocalDirty(place, git);
+  const {status: placeStatus, reload: reloadPlaceStatus} = usePlaceStatus(
+    place,
+    git,
+  );
+
+  const dirty = placeStatus?.current.dirty ?? 0;
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
   const branchPr = useBranchPr(
@@ -480,6 +501,124 @@ export function SourceControl({
     await host.sendMessage({text, attachments: []});
   };
 
+  /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
+  const runPlaceAction = async (
+    fn: () => Promise<
+      import('@n8n-loop/protocol/host-api/types').WorktreeResult
+    >,
+    options: {
+      worktreeId?: string | null;
+      inLocal?: boolean;
+      again?: Notice['again'];
+      placement?: import('@n8n-loop/protocol/host-api/types').Placement;
+    },
+  ) => {
+    setActionBusy(true);
+
+    try {
+      const result = await fn();
+      setActionNotice({
+        result,
+        worktreeId: options.worktreeId ?? null,
+        inLocal: options.inLocal ?? false,
+        again: options.again,
+        placement: options.placement ?? pl,
+      });
+    } catch (err) {
+      setActionNotice({error: ipcErrorMessage(err)});
+    } finally {
+      await Promise.all([git.refresh(), reloadPlaceStatus()]);
+      log?.reload();
+      setActionBusy(false);
+    }
+  };
+
+  const panelWorktree =
+    project && local?.worktreeId
+      ? project.worktrees.find(w => w.id === local.worktreeId)
+      : undefined;
+
+  const defaultBranch =
+    placeStatus?.defaultBranch ?? log?.defaultBranch ?? null;
+  const currentBranch = log?.branch ?? placeStatus?.branch ?? null;
+  const isBusy = git.busy !== null || actionBusy || fetching;
+
+  const panelActions: PlaceAction[] = useMemo(() => {
+    if (!project || !local || !currentBranch) return [];
+    const onPull = () => void git.pull();
+    const onPush = () => void git.push();
+    const onFetch = () => void fetchRemote();
+
+    if (panelWorktree) {
+      const wtBase =
+        panelWorktree.repos[0]?.baseBranch ?? log?.base ?? defaultBranch;
+
+      const blocked =
+        !!defaultBranch &&
+        placeStatus?.branch !== defaultBranch &&
+        !panelWorktree.problem &&
+        panelWorktree.repos.some(r => r.branch === defaultBranch);
+
+      return worktreeActions({
+        project,
+        worktree: panelWorktree,
+        branch: currentBranch,
+        base: wtBase,
+        defaultBranch,
+        busy: isBusy,
+        ws: placeStatus?.worktrees[panelWorktree.id],
+        run: (fn, opts) => runPlaceAction(fn, opts),
+        blocked,
+        placement: pl,
+        hasUpstream,
+        onPull,
+        onPush,
+        onFetch,
+      });
+    }
+
+    const localBase =
+      currentBranch && defaultBranch && currentBranch !== defaultBranch
+        ? defaultBranch
+        : null;
+
+    const mergeBlocked = project.worktrees.some(
+      w =>
+        (w.placement ?? 'local') === pl &&
+        !!defaultBranch &&
+        currentBranch !== defaultBranch &&
+        !w.problem &&
+        w.repos.some(r => r.branch === defaultBranch),
+    );
+
+    return mainActions({
+      project,
+      placement: pl,
+      status: placeStatus?.current,
+      branch: currentBranch,
+      base: localBase,
+      busy: isBusy,
+      run: (fn, opts) => runPlaceAction(fn, opts),
+      mergeBlocked,
+      hasUpstream,
+      onPull,
+      onPush,
+      onFetch,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- action closures invoke latest handlers
+  }, [
+    project,
+    local,
+    currentBranch,
+    panelWorktree,
+    defaultBranch,
+    placeStatus,
+    isBusy,
+    hasUpstream,
+    pl,
+    log?.base,
+  ]);
+
   const discard = async (paths: string[]) => {
     const what =
       paths.length === 1
@@ -709,7 +848,7 @@ export function SourceControl({
                     placement={pl}
                     current={log.branch}
                     dirty={dirty}
-                    disabled={git.busy !== null}
+                    disabled={isBusy}
                     triggerTitle={log.branch ?? 'Detached HEAD'}
                     triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[13px] font-semibold text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
                     trigger={
@@ -740,6 +879,29 @@ export function SourceControl({
                     onGoTo={goTo}
                     onNewWorktree={() =>
                       void host.createWorktree(local.projectId, {placement: pl})
+                    }
+                    actions={panelActions}
+                  />
+                ) : panelWorktree && panelActions.length > 0 ? (
+                  <PlaceActionsPicker
+                    name={panelWorktree.name}
+                    actions={panelActions}
+                    triggerTitle={`Git actions for ${log.branch ?? panelWorktree.name}`}
+                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[13px] font-semibold text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
+                    trigger={
+                      <>
+                        <GitBranchIcon
+                          size={13}
+                          className="shrink-0 text-muted-soft"
+                        />
+                        <span className="truncate">
+                          {log.branch ?? 'Detached HEAD'}
+                        </span>
+                        <ChevronDownIcon
+                          size={12}
+                          className="shrink-0 text-muted-soft"
+                        />
+                      </>
                     }
                   />
                 ) : (
@@ -1324,6 +1486,28 @@ export function SourceControl({
           />
         )}
       </div>
+
+      {actionNotice && (
+        <GitNotice
+          notice={actionNotice}
+          onDismiss={gone => setActionNotice(n => (n === gone ? null : n))}
+          onFix={
+            actionNotice.result?.blocked && actionNotice.again
+              ? () => {
+                  const blocked = actionNotice.result?.blocked;
+                  const again = actionNotice.again;
+                  if (!blocked || !again) return;
+                  void runPlaceAction(() => again.run(blocked), {
+                    worktreeId: actionNotice.worktreeId,
+                    inLocal: actionNotice.inLocal,
+                    again,
+                    placement: actionNotice.placement,
+                  });
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }
@@ -2176,9 +2360,10 @@ function useBranchLog(
   return at && log ? {...log, reload: () => setReloads(n => n + 1)} : null;
 }
 
-/** How many uncommitted files Local has, which the branch picker says come along when it switches. */
-function useLocalDirty(place: Place | undefined, git: GitActions) {
-  const [dirty, setDirty] = useState(0);
+/** The project's git status (dirty count, ahead/behind, defaultBranch), refreshed alongside the panel's git state. */
+function usePlaceStatus(place: Place | undefined, git: GitActions) {
+  const [status, setStatus] = useState<WorktreeStatus | null>(null);
+  const [reloads, setReloads] = useState(0);
   const projectId = place?.projectId;
   const pl = place?.placement;
 
@@ -2186,16 +2371,19 @@ function useLocalDirty(place: Place | undefined, git: GitActions) {
     if (!projectId) return;
     let live = true;
     host.getWorktreeStatus(projectId, pl).then(
-      s => live && setDirty(s.current.dirty),
+      s => live && setStatus(s),
       () => undefined,
     );
 
     return () => {
       live = false;
     };
-  }, [projectId, pl, git.version, git.indexVersion]);
+  }, [projectId, pl, git.version, git.indexVersion, reloads]);
 
-  return dirty;
+  return {
+    status,
+    reload: () => setReloads(n => n + 1),
+  };
 }
 
 /** Last loaded PR per checkout+branch so switching threads doesn't hide and re-show the PR glance strip. */

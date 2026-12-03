@@ -1,5 +1,7 @@
 export {BranchPicker} from './branch-picker';
-export type {PlaceAction} from './place-actions';
+export {GitNotice, type Notice} from './git-notice';
+export {mainActions, type PlaceAction, worktreeActions} from './place-actions';
+export {PlaceActionsPicker} from './place-actions-picker';
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
 export {Sidebar} from './sidebar';
 export {

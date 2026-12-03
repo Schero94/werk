@@ -7,6 +7,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowDownToLineIcon,
+  ArrowUpFromLineIcon,
   GitMergeIcon,
   GitPullRequestArrowIcon,
   type LucideIcon,
@@ -19,14 +20,15 @@ import type {Activity} from './activity-line';
 import type {Run} from './use-git-actions';
 
 /**
- * A git action a place offers on its branch: pull it, merge its base in (or rebase onto it), merge it into its base.
- * They live in the place's git popover: Local's branch picker, or a worktree's actions.
+ * A git action a place offers on its branch, grouped into Sync (remote) and Branch (base) sections.
+ * Shown in the unified git popover across the sidebar, right Git panel, and composer bar.
  */
 export interface PlaceAction {
-  key: 'pull' | 'update' | 'rebase' | 'merge';
+  key: 'pull' | 'push' | 'fetch' | 'update' | 'rebase' | 'merge';
+  group: 'sync' | 'branch';
   label: string;
   icon: LucideIcon;
-  /** Muted on the right in the popover, e.g. "3 new". */
+  /** Muted on the right in the popover, e.g. "3 new" or "↑2". */
   hint?: string;
   /** Why it can't run now, when it can't. */
   blocked?: string;
@@ -72,6 +74,7 @@ function updates({
   return [
     {
       key: 'update',
+      group: 'branch',
       label: `Merge from ${base}`,
       icon: RefreshCwIcon,
       hint,
@@ -80,6 +83,7 @@ function updates({
     },
     {
       key: 'rebase',
+      group: 'branch',
       label: `Rebase onto ${base}`,
       icon: GitPullRequestArrowIcon,
       hint,
@@ -97,7 +101,70 @@ function updates({
   ];
 }
 
-/** Local's (or Cloud's main checkout's) actions: pull its branch, and merge from, rebase onto and merge into its base. */
+/** Remote sync actions shared by main checkouts and worktrees: pull, push/publish, and fetch. */
+function syncActions({
+  branch,
+  unpushed,
+  hasUpstream,
+  why,
+  onPull,
+  onPush,
+  onFetch,
+}: {
+  branch: string;
+  unpushed: number | undefined;
+  /** When explicitly false, the branch has no upstream yet so Push is shown as "Publish branch". */
+  hasUpstream?: boolean;
+  why: string | undefined;
+  onPull?: () => void;
+  onPush?: () => void;
+  onFetch?: () => void;
+}): PlaceAction[] {
+  const actions: PlaceAction[] = [];
+
+  if (onPull) {
+    actions.push({
+      key: 'pull',
+      group: 'sync',
+      label: `Pull ${branch}`,
+      icon: ArrowDownToLineIcon,
+      blocked: why,
+      act: onPull,
+    });
+  }
+
+  if (onPush) {
+    const publish = hasUpstream === false;
+    const count = unpushed ?? 0;
+    const pushWhy =
+      why ?? (!publish && count === 0 ? 'Nothing to push' : undefined);
+
+    actions.push({
+      key: 'push',
+      group: 'sync',
+      label: publish ? 'Publish branch' : `Push ${branch}`,
+      icon: ArrowUpFromLineIcon,
+      hint: count > 0 ? `↑${count}` : undefined,
+      blocked: pushWhy,
+      act: onPush,
+    });
+  }
+
+  if (onFetch) {
+    actions.push({
+      key: 'fetch',
+      group: 'sync',
+      label: 'Fetch all remotes',
+      icon: RefreshCwIcon,
+      blocked: why,
+      act: onFetch,
+    });
+  }
+
+  return actions;
+}
+
+/** Local's (or Cloud's main checkout's) actions: sync with remote, and merge from, rebase onto and merge into its base. */
 export function mainActions({
   project,
   placement: pl,
@@ -107,7 +174,10 @@ export function mainActions({
   busy,
   run,
   mergeBlocked,
+  hasUpstream,
   onPull,
+  onPush,
+  onFetch,
 }: {
   project: Project;
   placement: Placement;
@@ -120,20 +190,23 @@ export function mainActions({
   run: Run;
   /** A worktree holds the default branch, so nothing can be merged into it yet. */
   mergeBlocked: boolean;
+  hasUpstream?: boolean;
   onPull: (branch: string) => void;
+  onPush?: (branch: string) => void;
+  onFetch?: () => void;
 }): PlaceAction[] {
   if (!branch) return [];
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const why = busy ? BUSY : undefined;
-  const actions: PlaceAction[] = [
-    {
-      key: 'pull',
-      label: `Pull ${branch}`,
-      icon: ArrowDownToLineIcon,
-      blocked: why,
-      act: () => onPull(branch),
-    },
-  ];
+  const actions: PlaceAction[] = syncActions({
+    branch,
+    unpushed: status?.unpushed,
+    hasUpstream,
+    why,
+    onPull: () => onPull(branch),
+    onPush: onPush ? () => onPush(branch) : undefined,
+    onFetch,
+  });
 
   if (!base || !status) return actions;
   let mergeWhy = why;
@@ -165,6 +238,7 @@ export function mainActions({
     }),
     {
       key: 'merge',
+      group: 'branch',
       label: `Merge into ${base}`,
       icon: GitMergeIcon,
       hint: commits(status.ahead),
@@ -197,7 +271,7 @@ export function mainActions({
 }
 
 /**
- * A worktree's actions: merge from or rebase onto its base, and merge into it. A worktree made from
+ * A worktree's actions: sync with remote, merge from or rebase onto its base, and merge into it. A worktree made from
  * another branch (stacked) merges into that branch; one without a base, or made from a remote one, into the default.
  */
 export function worktreeActions({
@@ -211,6 +285,10 @@ export function worktreeActions({
   run,
   blocked,
   placement,
+  hasUpstream,
+  onPull,
+  onPush,
+  onFetch,
 }: {
   project: Project;
   worktree: Worktree;
@@ -224,6 +302,10 @@ export function worktreeActions({
   /** It holds the default branch, so nothing can be merged into it until it swaps with Local. */
   blocked: boolean;
   placement: Placement;
+  hasUpstream?: boolean;
+  onPull?: (branch: string) => void;
+  onPush?: (branch: string) => void;
+  onFetch?: () => void;
 }): PlaceAction[] {
   const why = busy ? BUSY : (worktree.problem ?? undefined);
   // As the host picks it: the base while it's a local branch, which a remote one (`origin/x`) isn't.
@@ -238,7 +320,15 @@ export function worktreeActions({
       w.repos.some(r => r.branch === target),
   );
 
-  const actions: PlaceAction[] = [];
+  const actions: PlaceAction[] = syncActions({
+    branch,
+    unpushed: ws?.unpushed,
+    hasUpstream,
+    why,
+    onPull: onPull ? () => onPull(branch) : undefined,
+    onPush: onPush ? () => onPush(branch) : undefined,
+    onFetch,
+  });
 
   if (base)
     actions.push(
@@ -273,6 +363,7 @@ export function worktreeActions({
   if (!blocked)
     actions.push({
       key: 'merge',
+      group: 'branch',
       label: `Merge into ${target}`,
       icon: GitMergeIcon,
       hint: target === base ? commits(ws?.ahead ?? 0) : undefined,

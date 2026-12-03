@@ -1976,6 +1976,7 @@ export function App() {
     changes: (
       <SourceControl
         at={gitAt}
+        project={project ?? undefined}
         place={cloudHere ? undefined : (place ?? undefined)}
         changes={changes}
         diffs={diffs}

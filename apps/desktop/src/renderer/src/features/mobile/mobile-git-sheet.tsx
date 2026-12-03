@@ -108,6 +108,9 @@ function MobileGitSheetInner({
         run: gitActions.run,
         blocked,
         placement,
+        onPull: b => void gitActions.pullWorktree(worktree.id, b, placement),
+        onPush: b => void gitActions.pushPlace(worktree.id, b, placement),
+        onFetch: () => void gitActions.fetchAll(worktree.id, placement),
       });
     }
 
@@ -135,6 +138,10 @@ function MobileGitSheetInner({
       onPull: b => {
         if (b) void gitActions.pullLocal(b, placement);
       },
+      onPush: b => {
+        if (b) void gitActions.pushPlace(null, b, placement);
+      },
+      onFetch: () => void gitActions.fetchAll(placement, placement),
     });
   })();
 

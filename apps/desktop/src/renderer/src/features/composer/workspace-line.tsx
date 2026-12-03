@@ -1,10 +1,10 @@
 import type {
   Placement,
   Project,
+  WorktreeResult,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ArrowDownToLineIcon,
   ChevronDownIcon,
   CloudIcon,
   GitBranchIcon,
@@ -19,7 +19,15 @@ import {PlaceMenu} from '@/components/place-menu';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SourceIcon, sourceDetail} from '@/features/projects';
-import {BranchPicker, type PlaceAction} from '@/features/sidebar';
+import {
+  BranchPicker,
+  GitNotice,
+  mainActions,
+  type Notice,
+  type PlaceAction,
+  PlaceActionsPicker,
+  worktreeActions,
+} from '@/features/sidebar';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -64,22 +72,19 @@ export function WorkspaceLine({
 }) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const cloud = placement === 'cloud';
 
   const loadStatus = useCallback(() => {
-    if (worktreeId) return Promise.resolve();
-
     return host
       .getWorktreeStatus(project.id, placement)
       .then(s => setStatus(s))
       .catch(() => setStatus(null));
-  }, [project.id, worktreeId, placement]);
+  }, [project.id, placement]);
 
-  // The main checkout's branch, on this computer or the cloud machine, can change outside the app (a terminal, another
-  // thread), so it's read again when the window comes back into focus. Before Cloud has a machine, the host answers
-  // with the branch it will check out.
+  // The project's branch/worktree status can change outside the app (a terminal, another thread), so it's read again
+  // when the window comes back into focus. Before Cloud has a machine, the host answers with the branch it will check out.
   useEffect(() => {
-    if (worktreeId) return;
     let live = true;
     const load = () =>
       host
@@ -94,7 +99,7 @@ export function WorkspaceLine({
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, worktreeId, placement]);
+  }, [project.id, placement]);
 
   const currentBranch = status?.git ? status.branch : null;
   const localDirty = status?.git ? status.current.dirty : 0;
@@ -188,17 +193,157 @@ export function WorkspaceLine({
     );
   };
 
-  const branchActions: PlaceAction[] = currentBranch
-    ? [
-        {
-          key: 'pull',
-          label: `Pull ${currentBranch}`,
-          icon: ArrowDownToLineIcon,
-          blocked: busy ? 'Another git change is running' : undefined,
-          act: () => void pullBranch(currentBranch),
+  const runAction = async (
+    fn: () => Promise<WorktreeResult>,
+    options: {
+      worktreeId?: string | null;
+      inLocal?: boolean;
+      again?: Notice['again'];
+      placement?: Placement;
+    },
+  ) => {
+    setBusy(true);
+
+    try {
+      const result = await fn();
+      setNotice({
+        result,
+        worktreeId: options.worktreeId ?? null,
+        inLocal: options.inLocal ?? false,
+        again: options.again,
+        placement: options.placement ?? placement,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err)});
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+  };
+
+  const pullWorktree = async (wtId: string, target: string) => {
+    setBusy(true);
+
+    try {
+      await host.pullChanges(
+        {projectId: project.id, worktreeId: wtId, placement},
+        [],
+      );
+      setNotice({
+        result: {
+          message: `Pulled ${target}.`,
+          blocked: null,
+          warnings: [],
+          conflicts: [],
+          worktreeId: wtId,
         },
-      ]
+        worktreeId: wtId,
+        placement,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), worktreeId: wtId, placement});
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+  };
+
+  const pushPlace = async (wtId: string | null, target: string) => {
+    setBusy(true);
+
+    try {
+      await host.pushChanges(
+        {projectId: project.id, worktreeId: wtId, placement},
+        [],
+      );
+      setNotice({
+        result: {
+          message: `Pushed ${target}.`,
+          blocked: null,
+          warnings: [],
+          conflicts: [],
+          worktreeId: wtId,
+        },
+        worktreeId: wtId,
+        placement,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), worktreeId: wtId, placement});
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+  };
+
+  const fetchAll = async () => {
+    setBusy(true);
+
+    try {
+      await host.fetchBranches(project.id, placement);
+      setNotice({
+        result: {
+          message: 'Fetched all remotes.',
+          blocked: null,
+          warnings: [],
+          conflicts: [],
+          worktreeId: null,
+        },
+        placement,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), placement});
+    } finally {
+      await loadStatus();
+      setBusy(false);
+    }
+  };
+
+  const defaultBranch = status?.defaultBranch ?? null;
+  const localBase =
+    currentBranch && defaultBranch && currentBranch !== defaultBranch
+      ? defaultBranch
+      : null;
+
+  const stuckWorktree = (w: Project['worktrees'][number]) =>
+    !!defaultBranch &&
+    currentBranch !== defaultBranch &&
+    !w.problem &&
+    w.repos.some(r => r.branch === defaultBranch);
+
+  const branchActions: PlaceAction[] = currentBranch
+    ? mainActions({
+        project,
+        placement,
+        status: status?.current,
+        branch: currentBranch,
+        base: localBase,
+        busy,
+        run: (fn, opts) => runAction(fn, opts),
+        mergeBlocked: worktrees.some(stuckWorktree),
+        onPull: target => void pullBranch(target),
+        onPush: target => void pushPlace(null, target),
+        onFetch: () => void fetchAll(),
+      })
     : [];
+
+  const wtActions: PlaceAction[] =
+    worktree && branch
+      ? worktreeActions({
+          project,
+          worktree,
+          branch,
+          base,
+          defaultBranch,
+          busy,
+          ws: status?.worktrees[worktree.id],
+          run: (fn, opts) => runAction(fn, opts),
+          blocked: stuckWorktree(worktree),
+          placement,
+          onPull: target => void pullWorktree(worktree.id, target),
+          onPush: target => void pushPlace(worktree.id, target),
+          onFetch: () => void fetchAll(),
+        })
+      : [];
 
   const where = worktree
     ? `${worktree.name}, on ${branch}${base ? `, made from ${base}` : ''}`
@@ -288,6 +433,20 @@ export function WorkspaceLine({
               }}
               actions={branchActions}
             />
+          ) : worktree && wtActions.length > 0 ? (
+            <PlaceActionsPicker
+              name={worktree.name}
+              actions={wtActions}
+              side="top"
+              triggerTitle={`Git actions for ${worktree.name}`}
+              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
+              trigger={
+                <>
+                  {branchContent}
+                  <ChevronDownIcon size={11} className="shrink-0" />
+                </>
+              }
+            />
           ) : (
             <span
               className="inline-flex items-center gap-[5px]"
@@ -322,6 +481,27 @@ export function WorkspaceLine({
         >
           <TerminalIcon size={16} />
         </Button>
+      )}
+      {notice && (
+        <GitNotice
+          notice={notice}
+          onDismiss={gone => setNotice(n => (n === gone ? null : n))}
+          onFix={
+            notice.result?.blocked && notice.again
+              ? () => {
+                  const blocked = notice.result?.blocked;
+                  const again = notice.again;
+                  if (!blocked || !again) return;
+                  void runAction(() => again.run(blocked), {
+                    worktreeId: notice.worktreeId,
+                    inLocal: notice.inLocal,
+                    again,
+                    placement: notice.placement,
+                  });
+                }
+              : undefined
+          }
+        />
       )}
     </div>
   );

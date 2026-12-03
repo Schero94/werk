@@ -49,6 +49,20 @@ export interface GitActions {
   askAgent: (worktreeId: string | null, placement: Placement) => Promise<void>;
   /** Pulls a main checkout's branch; if git fails, hands the error to the agent in a new thread there. */
   pullLocal: (branch: string, placement: Placement) => Promise<void>;
+  /** Pulls a worktree's branch from its remote. */
+  pullWorktree: (
+    worktreeId: string,
+    branch: string,
+    placement: Placement,
+  ) => Promise<void>;
+  /** Pushes (or publishes) a main checkout or worktree's branch to its remote. */
+  pushPlace: (
+    worktreeId: string | null,
+    branch: string,
+    placement: Placement,
+  ) => Promise<void>;
+  /** Fetches all remotes for the project on this machine. */
+  fetchAll: (at: string, placement: Placement) => Promise<void>;
   /** Hands a git job in a main checkout to the agent, in a new thread there. */
   askAgentHere: (placement: Placement, text: string) => Promise<void>;
   /** Checks a branch out in a main checkout; if git refuses (a clash with uncommitted work…), the agent takes over. */
@@ -59,6 +73,17 @@ export interface GitActions {
     create?: boolean,
   ) => Promise<void>;
 }
+
+const okResult = (
+  message: string,
+  worktreeId: string | null = null,
+): WorktreeResult => ({
+  message,
+  blocked: null,
+  warnings: [],
+  conflicts: [],
+  worktreeId,
+});
 
 /** The git actions a project's places offer, and the busy state and result notice they share. */
 export function useGitActions(
@@ -191,6 +216,87 @@ export function useGitActions(
     });
   };
 
+  const pullWorktree = async (
+    worktreeId: string,
+    branch: string,
+    pl: Placement,
+  ) => {
+    setActivity({
+      at: worktreeId,
+      text: `Pulling ${branch}…`,
+      title: `Pulling ${branch}`,
+    });
+
+    try {
+      await host.pullChanges(
+        {projectId: project.id, worktreeId, placement: pl},
+        [],
+      );
+
+      setNotice({
+        result: okResult(`Pulled ${branch}.`, worktreeId),
+        worktreeId,
+        placement: pl,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), worktreeId, placement: pl});
+    } finally {
+      await reload(pl);
+      setActivity(null);
+    }
+  };
+
+  const pushPlace = async (
+    worktreeId: string | null,
+    branch: string,
+    pl: Placement,
+  ) => {
+    setActivity({
+      at: worktreeId ?? pl,
+      text: `Pushing ${branch}…`,
+      title: `Pushing ${branch}`,
+    });
+
+    try {
+      await host.pushChanges(
+        {projectId: project.id, worktreeId, placement: pl},
+        [],
+      );
+
+      setNotice({
+        result: okResult(`Pushed ${branch}.`, worktreeId),
+        worktreeId,
+        placement: pl,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), worktreeId, placement: pl});
+    } finally {
+      await reload(pl);
+      setActivity(null);
+    }
+  };
+
+  const fetchAll = async (at: string, pl: Placement) => {
+    setActivity({
+      at,
+      text: 'Fetching remotes…',
+      title: 'Fetching all remotes',
+    });
+
+    try {
+      await host.fetchBranches(project.id, pl);
+      setNotice({
+        result: okResult('Fetched all remotes.'),
+        placement: pl,
+      });
+    } catch (err) {
+      setNotice({error: ipcErrorMessage(err), placement: pl});
+    } finally {
+      await reload(pl);
+      setActivity(null);
+    }
+  };
+
   const askAgentHere = async (pl: Placement, text: string) => {
     setNotice(null);
     await host.newThread(project.id, undefined, pl);
@@ -252,6 +358,9 @@ export function useGitActions(
     goTo,
     askAgent,
     pullLocal,
+    pullWorktree,
+    pushPlace,
+    fetchAll,
     askAgentHere,
     switchLocal,
   };

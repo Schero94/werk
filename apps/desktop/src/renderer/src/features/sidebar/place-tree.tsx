@@ -194,6 +194,8 @@ export function PlaceTree({
     run,
     mergeBlocked: worktrees.some(stuck),
     onPull: branch => void git.pullLocal(branch, pl),
+    onPush: branch => void git.pushPlace(null, branch, pl),
+    onFetch: () => void git.fetchAll(pl, pl),
   });
 
   const hasGit = status?.git === true;
@@ -429,6 +431,9 @@ export function PlaceTree({
       run,
       blocked,
       placement: pl,
+      onPull: b => void git.pullWorktree(w.id, b, pl),
+      onPush: b => void git.pushPlace(w.id, b, pl),
+      onFetch: () => void git.fetchAll(w.id, pl),
     });
 
     const finishedLine =
