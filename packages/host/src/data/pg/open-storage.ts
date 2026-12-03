@@ -14,9 +14,9 @@ import {copyStorage, type CopyCount} from '../copy-storage';
 import {fileStorage, FileDocuments} from '../file-storage';
 import {BindingBackend} from '../host-bindings';
 import type {Storage} from '../storage';
+import {LOCAL_PG_URL_ENV, openLocalPostgres} from './local-pg';
 import {migrate} from './migrations';
 import {type PgStorage, pgStorage} from './pg-storage';
-import {openPglite} from './sql';
 
 /** The database's folder, inside the data folder. */
 export const DATABASE_DIR = 'database';
@@ -120,13 +120,21 @@ function watched(dataDir: string): InUseMark['files'] {
 export async function openDatabase(dataDir: string): Promise<PgStorage> {
   const dir = join(dataDir, DATABASE_DIR);
   mkdirSync(dir, {recursive: true, mode: 0o700});
-  const sql = await openPglite(join(dir, 'pg'));
-  await migrate(sql);
+  const pgDir = join(dir, 'pg');
+  const sharedLocalPg = Boolean(process.env[LOCAL_PG_URL_ENV]?.trim());
+  const sql = await openLocalPostgres(pgDir);
+
+  try {
+    await migrate(sql);
+  } catch (err) {
+    await sql.close().catch(() => {});
+    throw err;
+  }
 
   return pgStorage(sql, {
     workspace: records => new BindingBackend(records, hostId(dataDir)),
     mirror: {names: MIRRORED, to: new FileDocuments(dataDir)},
-    canFullVacuum: true,
+    canFullVacuum: !sharedLocalPg,
   });
 }
 

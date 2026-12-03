@@ -4,10 +4,11 @@ import {describe, it} from 'node:test';
 
 import {DataStore, type CollectionSpec} from '../src/data/data-store';
 import {BindingBackend} from '../src/data/host-bindings';
+import {openLocalPostgres} from '../src/data/pg/local-pg';
 import {migrate} from '../src/data/pg/migrations';
 import {pgStorage} from '../src/data/pg/pg-storage';
 import {ServerSql, SharedPgPool} from '../src/data/pg/server-sql';
-import {openPglite, type Sql} from '../src/data/pg/sql';
+import type {Sql} from '../src/data/pg/sql';
 import {RevConflict} from '../src/data/record';
 
 const SPECS: readonly CollectionSpec[] = [
@@ -256,8 +257,8 @@ function suite(
   });
 }
 
-suite('pglite', async () => {
-  const sql = await openPglite();
+suite('embedded-postgres', async () => {
+  const sql = await openLocalPostgres();
 
   return {sql, close: () => sql.close()};
 });

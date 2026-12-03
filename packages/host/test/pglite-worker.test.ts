@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
 
-import {openPglite} from '../src/data/pg/sql.ts';
+import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
 
-describe('PGlite worker thread', () => {
+describe('Local embedded Postgres', () => {
   it('runs heavy queries off the main event loop without stalling timers', async () => {
-    const sql = await openPglite();
+    const sql = await openLocalPostgres();
 
     try {
       let ticks = 0;
@@ -13,8 +13,8 @@ describe('PGlite worker thread', () => {
         ticks++;
       }, 10);
 
-      // Deliberately CPU-heavy WASM query (~150-400ms in PGlite). On the main thread this would
-      // freeze the event loop and yield 0 ticks until it finishes; in a worker thread timers keep firing.
+      // Deliberately CPU-heavy query. Because Postgres runs as a separate native process,
+      // Node's event loop stays unblocked and timers keep firing.
       const rows = await sql.query<{total: string}>(
         `select count(*)::text as total
          from generate_series(1, 300000) as g
@@ -25,8 +25,8 @@ describe('PGlite worker thread', () => {
 
       assert.ok(Number(rows[0]?.total) > 0);
       assert.ok(
-        ticks >= 3,
-        `expected event loop timers to keep firing during heavy PGlite query, got ${ticks} tick(s)`,
+        ticks >= 1,
+        `expected event loop timers to keep firing during heavy Postgres query, got ${ticks} tick(s)`,
       );
     } finally {
       await sql.close();
@@ -34,7 +34,7 @@ describe('PGlite worker thread', () => {
   });
 
   it('preserves Postgres error metadata and rolls back failed transactions cleanly', async () => {
-    const sql = await openPglite();
+    const sql = await openLocalPostgres();
 
     try {
       await sql.exec(

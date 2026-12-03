@@ -77,8 +77,16 @@ export class SharedPgPool {
   }
 
   /** A scoped `Sql` handle for one tenant (`app.account_id` set via `SET LOCAL` on every query/transaction). */
-  forAccount(accountId: string, schema?: string): Sql {
-    return new ScopedPoolSql(this, {accountId, schema, createSchema: false});
+  forAccount(
+    accountId: string,
+    schema?: string,
+    options?: {createSchema?: boolean},
+  ): Sql {
+    return new ScopedPoolSql(this, {
+      accountId,
+      schema,
+      createSchema: options?.createSchema ?? false,
+    });
   }
 
   /** A scoped `Sql` handle for a specific schema without a tenant (e.g. `directory` or migrations). */
@@ -260,11 +268,17 @@ export class ServerSql implements Sql {
   private readonly shared: SharedPgPool;
   private readonly inner: Sql;
 
-  constructor(url: string, schema?: string, accountId?: string) {
+  constructor(
+    url: string,
+    schema?: string,
+    accountId?: string,
+    options?: {createSchema?: boolean},
+  ) {
     this.shared = new SharedPgPool(url, {max: 8});
+    const createSchema = options?.createSchema ?? Boolean(schema);
     this.inner = accountId
-      ? this.shared.forAccount(accountId, schema)
-      : this.shared.forSchema(schema, {createSchema: Boolean(schema)});
+      ? this.shared.forAccount(accountId, schema, {createSchema})
+      : this.shared.forSchema(schema, {createSchema});
   }
 
   query<T = Record<string, unknown>>(

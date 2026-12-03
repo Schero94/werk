@@ -15,6 +15,8 @@ const ALLOWED: Record<string, string> = {
   'stores/json-file.ts': 'file backend',
   'stores/workspace/workspace-file.ts': 'file backend',
   'stores/workspace/thread-log.ts': 'file backend',
+  'data/pg/local-pg.ts':
+    'database backend: manages the local embedded Postgres cluster directory and pid file',
   'data/pg/open-storage.ts':
     'database backend: its folder and the mark saying it holds the newest data',
   'data/blob-store.ts': 'blobs: file-backed blob store',

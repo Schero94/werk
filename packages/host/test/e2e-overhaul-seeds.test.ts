@@ -13,8 +13,8 @@ import {describe, it} from 'node:test';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
+import {openLocalPostgres} from '../src/data/pg/local-pg';
 import {migrate} from '../src/data/pg/migrations';
-import {openPglite} from '../src/data/pg/sql';
 import {
   createRemoteStorage,
   dispatchStorageRpc,
@@ -88,7 +88,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
     const dbDir = join(dir, 'pg');
 
     // 1. Open PGlite, write simple seed, close (runs CHECKPOINT), reopen and verify durability.
-    const pg1 = await openPglite(dbDir);
+    const pg1 = await openLocalPostgres(dbDir);
     await migrate(pg1);
 
     try {
@@ -113,7 +113,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
       await pg1.close();
     }
 
-    const pg2 = await openPglite(dbDir);
+    const pg2 = await openLocalPostgres(dbDir);
     await migrate(pg2);
 
     try {
@@ -274,7 +274,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
   it('Complex seed: 10 projects, 120 threads, 3,600+ events — PGlite throughput, defensive cache cloning, clock_timestamp leases, and multi-device sync', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'loop-e2e-complex-'));
     const dbDir = join(dir, 'pg');
-    const pg = await openPglite(dbDir);
+    const pg = await openLocalPostgres(dbDir);
     await migrate(pg);
 
     try {

@@ -172,6 +172,12 @@ export {
   SharedPgPool,
   type SharedPoolOptions,
 } from './data/pg/server-sql.ts';
+export {
+  LOCAL_PG_URL_ENV,
+  localPgSchema,
+  openLocalPostgres,
+  startEmbeddedPostgres,
+} from './data/pg/local-pg.ts';
 export {type Sql, type SqlValue} from './data/pg/sql.ts';
 export {
   type BlobMeta,

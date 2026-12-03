@@ -2,20 +2,28 @@ import assert from 'node:assert/strict';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {describe, test} from 'node:test';
+import {afterEach, describe, test} from 'node:test';
 
 import {DataStore} from '../src/data/data-store.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
+import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
 import {ServerSql} from '../src/data/pg/server-sql.ts';
-import {openPglite} from '../src/data/pg/sql.ts';
 import type {Storage} from '../src/data/storage.ts';
 
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
 /**
- * What every backend must do, run against each: files (what the app has always kept), memory (the reference) and,
- * from Phase 3, PGlite. `reopen` gives the same data as a fresh start would see it.
+ * What every backend must do, run against each: files (what the app has always kept), memory (the reference) and
+ * Postgres. `reopen` gives the same data as a fresh start would see it.
  */
 interface Backend {
   name: string;
@@ -42,7 +50,8 @@ const backends: Backend[] = [
   {
     name: 'postgres',
     async open() {
-      const sql = await openPglite();
+      const sql = await openLocalPostgres();
+      cleanups.push(() => sql.close());
       await migrate(sql);
 
       // A fresh start has none of the last one's caches; the rows are all it gets.
@@ -57,6 +66,7 @@ const backends: Backend[] = [
           async open() {
             const schema = `t_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
             const sql = new ServerSql(process.env.LOOP_TEST_PG_URL!, schema);
+            cleanups.push(() => sql.close());
             await migrate(sql);
 
             return {storage: pgStorage(sql), reopen: () => pgStorage(sql)};
@@ -126,6 +136,7 @@ for (const backend of backends)
       await storage.workspace.write({
         projects: {put: [project('c')], delete: []},
       });
+
       assert.deepEqual(ids(await storage.workspace.load('projects')), [
         'a',
         'b',
@@ -135,6 +146,7 @@ for (const backend of backends)
       const loaded = (await storage.workspace.load('projects')) as {
         name: string;
       }[];
+
       loaded[0]!.name = 'changed by a caller';
       assert.equal(
         ((await storage.workspace.load('projects'))[0] as {name: string}).name,

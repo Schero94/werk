@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
-import {test} from 'node:test';
+import {afterEach, test} from 'node:test';
 
+import {openLocalPostgres} from '../src/data/pg/local-pg.ts';
 import {migrate} from '../src/data/pg/migrations.ts';
 import {PgThreadLog} from '../src/data/pg/pg-storage.ts';
-import {openPglite, type Sql} from '../src/data/pg/sql.ts';
+import type {Sql} from '../src/data/pg/sql.ts';
+
+const openDbs: Sql[] = [];
+
+afterEach(async () => {
+  while (openDbs.length > 0) {
+    await openDbs.pop()!.close();
+  }
+});
 
 /** The database, counting the queries that reach it, and failing the next one that matches `failNext` if set. */
 async function counted(): Promise<{
@@ -11,7 +20,8 @@ async function counted(): Promise<{
   queries: () => number;
   failNext: (match: string) => void;
 }> {
-  const sql = await openPglite();
+  const sql = await openLocalPostgres();
+  openDbs.push(sql);
   await migrate(sql);
   let queries = 0;
   let fail: string | undefined;
@@ -150,7 +160,7 @@ test('the cache keeps to its budget, dropping the least recently used thread fir
   assert.ok(db.queries() > before);
 
   // One thread bigger than the whole budget is read, not held.
-  const small = new PgThreadLog(db.sql, 10);
+  const small = new PgThreadLog(db.sql, 1);
   await small.read('a');
   assert.equal(small.cacheStats().threads, 0);
 });
