@@ -104,8 +104,21 @@ export class WorkspaceStore {
     const interruptedIds = new Set<string>();
     const clearInterruptedIds = new Set<string>();
 
+    // When the backend can list journaled threads in one query, skip N+1 per-thread journal checks for clean threads.
+    const journaled = files.log.journalIds
+      ? new Set(await files.log.journalIds())
+      : null;
+
     await Promise.all(
       store.threads.map(async t => {
+        if (journaled && !journaled.has(t.id)) {
+          if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
+            clearInterruptedIds.add(t.id);
+          }
+
+          return;
+        }
+
         if (await files.interrupted(t.id)) {
           interruptedIds.add(t.id);
         } else if (t.interrupted && !(await files.lastTurnInterrupted(t.id))) {
@@ -475,6 +488,8 @@ export class WorkspaceStore {
     events: CoreEvent[];
     history: History | null;
     recovered: boolean;
+    version?: number;
+    size?: number;
   }> {
     return this.files.loadEvents(id, data => this.saveThread(id, data));
   }

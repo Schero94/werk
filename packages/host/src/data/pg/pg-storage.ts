@@ -1002,10 +1002,114 @@ export class PgThreadLog implements ThreadLog {
     this.sharedMetaPending.clear();
   }
 
+  async readEventsWithMeta(id: string): Promise<{
+    events: CoreEvent[];
+    journal: JournalEntry[];
+    version: number;
+    size: number;
+  }> {
+    if (!this.sharedWriter) {
+      const [m, events, journal] = await Promise.all([
+        this.meta(id),
+        this.readEvents(id),
+        this.journal(id),
+      ]);
+
+      return {events, journal, version: m.version, size: m.size};
+    }
+
+    // In shared-writer mode (Cloud Run / Postgres), read metadata, journal, and (on cache miss) events inside one
+    // transaction so we pay one BEGIN/SET LOCAL/COMMIT instead of 3-4 separate transactions.
+    return this.sql.transaction(async tx => {
+      const metaRows = await tx.query<{
+        version: string;
+        journal_version: string;
+        size: string;
+        has_journal: boolean;
+      }>(
+        `select l.version::text as version, l.journal_version::text as journal_version, l.size::text as size,
+                exists (select 1 from thread_journal j where j.account_id = l.account_id and j.thread_id = l.thread_id) as has_journal
+         from thread_logs l where l.account_id = $1 and l.thread_id = $2`,
+        [this.accountId, id],
+      );
+
+      const row = metaRows[0];
+      const version = row ? Number(row.version) : 0;
+      const journalVersion = row ? Number(row.journal_version) : 0;
+      const size = row ? Number(row.size) : 0;
+      const hasJournal = row?.has_journal ?? false;
+
+      const existing = this.texts.get(id);
+
+      if (existing && existing.version !== version) {
+        this.dropText(id);
+        this.kept.delete(id);
+      }
+
+      if (row && !hasJournal) {
+        this.emptyJournals.add(id);
+      } else if (journalVersion !== 0) {
+        this.emptyJournals.delete(id);
+      }
+
+      let events: CoreEvent[];
+
+      if (version === 0) {
+        events = [];
+      } else {
+        const cached = this.cachedText(id, version);
+
+        if (cached?.events !== undefined) {
+          events = JSON.parse(cached.events) as CoreEvent[];
+        } else {
+          const eventRows = await tx.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events where account_id = $1 and thread_id = $2`,
+            [this.accountId, id],
+          );
+
+          const rawEvents = eventRows[0]!.body;
+          const latest = this.texts.get(id);
+          this.keepText(id, {
+            version,
+            ...(latest?.version === version &&
+              latest.messages !== undefined && {messages: latest.messages}),
+            events: rawEvents,
+          });
+
+          events = JSON.parse(rawEvents) as CoreEvent[];
+        }
+      }
+
+      const journal = hasJournal
+        ? (
+            await tx.query<{body: JournalEntry}>(
+              'select body from thread_journal where account_id = $1 and thread_id = $2 order by idx',
+              [this.accountId, id],
+            )
+          ).map(r => r.body)
+        : [];
+
+      if (journal.length === 0) this.emptyJournals.add(id);
+
+      return {events, journal, version, size};
+    });
+  }
+
   /** Every thread with a saved conversation or journal, for copying out. */
   async ids(): Promise<string[]> {
     const rows = await this.sql.query<{thread_id: string}>(
       'select thread_id from thread_logs where account_id = $1 order by thread_id',
+      [this.accountId],
+    );
+
+    return rows.map(r => r.thread_id);
+  }
+
+  /** Every thread that currently has a non-empty running-turn journal, in one query. */
+  async journalIds(): Promise<string[]> {
+    const rows = await this.sql.query<{thread_id: string}>(
+      'select distinct thread_id from thread_journal where account_id = $1',
       [this.accountId],
     );
 
@@ -1426,6 +1530,7 @@ export function pgStorage(
     accountId,
     sharedWriter,
   );
+
   const logs = new PgEntryLog(sql, accountId);
   const threadLog = new PgThreadLog(sql, undefined, accountId, sharedWriter);
 

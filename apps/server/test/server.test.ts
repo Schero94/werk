@@ -560,3 +560,124 @@ test('HttpOnly rokura_session cookie authenticates /api/me, /api/call, blocks cr
   assert.ok(cleared.some(c => /rokura_session=;.*Max-Age=0/.test(c)));
   assert.ok(cleared.some(c => /rokura_preview=;.*Max-Age=0/.test(c)));
 });
+
+test('POST /api/call gzips large responses when Accept-Encoding: gzip is sent, and SSE omits events on sessionChanged', async () => {
+  const {token} = await pair('GzipClient');
+  const {request: httpRequest} = await import('node:http');
+  const {gunzipSync} = await import('node:zlib');
+
+  // Seed a project + thread with enough events to exceed the 1 KiB gzip threshold.
+  const project = server.host!.context.store.createProject({
+    name: 'GzipProj',
+    sources: [{kind: 'repo', url: 'https://github.com/example/gzip-test.git'}],
+  });
+
+  const thread = server.host!.context.store.createThread(
+    project.id,
+    'Gzip Thread',
+  );
+
+  await server.host!.context.store.saveThread(thread.id, {
+    history: [],
+    events: Array.from({length: 40}, (_, i) => ({
+      type: 'assistant.delta' as const,
+      seq: i,
+      sessionId: thread.id,
+      text: `chunk-${i}-${'x'.repeat(60)}`,
+    })),
+  });
+
+  server.host!.context.store.setActive(project.id, thread.id, null, 'cloud');
+
+  const raw = await new Promise<{
+    status: number;
+    encoding: string | undefined;
+    body: Buffer;
+  }>((resolve, reject) => {
+    const req = httpRequest(
+      `${base}/api/call`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'accept-encoding': 'gzip',
+          authorization: `Bearer ${token}`,
+          [API_VERSION_HEADER]: String(HOST_API_VERSION),
+        },
+      },
+      res => {
+        const chunks: Buffer[] = [];
+        res.on('data', c => chunks.push(c as Buffer));
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            encoding: res.headers['content-encoding'],
+            body: Buffer.concat(chunks),
+          }),
+        );
+      },
+    );
+
+    req.on('error', reject);
+    req.end(JSON.stringify({name: 'getSession', args: []}));
+  });
+
+  assert.equal(raw.status, 200);
+  assert.equal(raw.encoding, 'gzip');
+  const parsed = JSON.parse(gunzipSync(raw.body).toString('utf8')) as {
+    ok: boolean;
+    value: unknown;
+  };
+
+  assert.equal(parsed.ok, true);
+  assert.ok(parsed.value);
+
+  // Verify SSE strips non-empty events arrays from sessionChanged and marks eventsOmitted: true.
+  const sse = await fetch(`${base}/api/events`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...version,
+    },
+  });
+
+  assert.equal(sse.status, 200);
+  const reader = sse.body!.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+
+  const nextData = async () => {
+    while (true) {
+      const idx = buf.indexOf('\n\n');
+
+      if (idx >= 0) {
+        const frame = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        if (frame.startsWith('data: ')) return JSON.parse(frame.slice(6));
+        continue;
+      }
+
+      const {value, done} = await reader.read();
+      if (done) throw new Error('SSE stream ended early');
+      buf += decoder.decode(value, {stream: true});
+    }
+  };
+
+  // Push a synthetic sessionChanged with events directly on the host's events bus.
+  server.host!.events.push('sessionChanged', {
+    threadId: 't-1',
+    projectId: 'p-1',
+    events: [{type: 'turn.started', seq: 0, sessionId: 't-1'}],
+    queued: [],
+  } as never);
+
+  const msg = (await nextData()) as {
+    name: string;
+    payload: {events: unknown[]; eventsOmitted?: boolean; threadId: string};
+  };
+
+  assert.equal(msg.name, 'sessionChanged');
+  assert.equal(msg.payload.threadId, 't-1');
+  assert.deepEqual(msg.payload.events, []);
+  assert.equal(msg.payload.eventsOmitted, true);
+  await reader.cancel();
+});

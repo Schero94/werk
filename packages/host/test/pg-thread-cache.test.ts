@@ -243,3 +243,40 @@ test('readEvents skips thread_messages and empty journals skip thread_journal', 
   await fresh3.version('t');
   assert.equal((await fresh3.journal('t')).length, 1);
 });
+
+test('readEventsWithMeta batches meta + events + journal in one transaction and journalIds returns only journaled threads', async () => {
+  const db = await counted();
+  const log = new PgThreadLog(db.sql, undefined, 'default', {
+    sharedWriter: true,
+  });
+
+  await log.write('clean', {history: [], events: events(3)});
+  await log.write('dirty', {history: [], events: events(2)});
+  await log.appendJournal('dirty', {seq: 9} as never);
+
+  assert.deepEqual(await log.journalIds(), ['dirty']);
+
+  const reader = new PgThreadLog(db.sql, undefined, 'default', {
+    sharedWriter: true,
+  });
+
+  const q0 = db.queries();
+  const clean = await reader.readEventsWithMeta('clean');
+  assert.equal(clean.events.length, 3);
+  assert.deepEqual(clean.journal, []);
+  assert.ok(clean.version > 0);
+  assert.ok(clean.size > 0);
+  // 1 meta query + 1 events query (skipped thread_journal because has_journal=false), inside a single tx.
+  assert.equal(db.queries() - q0, 2);
+
+  // Second read hits the cached events text: only 1 meta query to validate version.
+  const q1 = db.queries();
+  const cleanCached = await reader.readEventsWithMeta('clean');
+  assert.equal(cleanCached.events.length, 3);
+  assert.equal(db.queries() - q1, 1);
+
+  // Thread with a journal reads meta + events + journal.
+  const dirty = await reader.readEventsWithMeta('dirty');
+  assert.equal(dirty.events.length, 2);
+  assert.equal(dirty.journal.length, 1);
+});

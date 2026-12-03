@@ -86,31 +86,19 @@ export function repoName(scope: MemoryScope): string {
 
 /**
  * Everything the Memory page and its sidebar share: the places, how many active entries each holds, what waits for
- * approval, and the open thread. Refreshes whenever memory, the workspace or the session changes.
+ * approval, and the open thread. Reuses the workspace and session already loaded by `App`, and defers fetching the
+ * full entry counts until the Memory page is actually opened so it doesn't compete with initial thread boot.
  */
-export function useMemory() {
-  const [projects, setProjects] = useState<Project[]>([]);
+export function useMemory(options: {
+  projects: Project[];
+  projectId: string | null;
+  threadId: string | null;
+  active: boolean;
+}) {
+  const {projects, projectId, threadId, active} = options;
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [pending, setPending] = useState<MemoryProposal[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [session, setSession] = useState<{
-    projectId: string | null;
-    threadId: string | null;
-  }>({projectId: null, threadId: null});
-
-  useEffect(() => {
-    void host.getWorkspace().then(w => setProjects(w.projects));
-    void host.getSession().then(setSession);
-    const offWorkspace = host.onWorkspaceChanged(w => setProjects(w.projects));
-
-    const offSession = host.onSessionChanged(setSession);
-
-    return () => {
-      offWorkspace();
-      offSession();
-    };
-  }, []);
-
   const [systems, setSystems] = useState<string[]>([]);
   const places = useMemo(
     () => placesOf(projects, systems),
@@ -126,9 +114,22 @@ export function useMemory() {
     [scopesKey],
   );
 
-  const refresh = useCallback(async () => {
+  const refreshPending = useCallback(async () => {
     try {
-      const entries = await findAll(scopes);
+      setPending(await host.memoryProposals());
+    } catch {
+      // Badge count is non-critical; the Memory page surfaces errors when opened.
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    try {
+      const [entries, proposals, storedScopes] = await Promise.all([
+        findAll(scopes),
+        host.memoryProposals(),
+        host.memoryScopes(),
+      ]);
+
       const next = new Map<string, number>();
 
       for (const e of entries) {
@@ -137,12 +138,11 @@ export function useMemory() {
       }
 
       setCounts(next);
-      const pending = await host.memoryProposals();
-      setPending(pending);
+      setPending(proposals);
       // Systems that have entries, or a change waiting to start one.
       const names = [
-        ...(await host.memoryScopes()).map(s => s.scope),
-        ...pending.map(p => p.scope),
+        ...storedScopes.map(s => s.scope),
+        ...proposals.map(p => p.scope),
       ].flatMap(s => (s.kind === 'system' ? [s.name] : []));
 
       const unique = [...new Set(names)].sort();
@@ -154,12 +154,24 @@ export function useMemory() {
   }, [scopes]);
 
   useEffect(() => {
-    void refresh();
+    if (active) {
+      void refreshAll();
 
-    return host.onMemoryChanged(() => void refresh());
-  }, [refresh]);
+      return host.onMemoryChanged(() => void refreshAll());
+    }
 
-  const threadProject = projects.find(p => p.id === session.projectId);
+    // While Memory is closed, only keep the pending-proposals badge updated, deferred slightly so it doesn't
+    // compete with the initial thread boot burst.
+    const timer = setTimeout(() => void refreshPending(), 1_500);
+    const off = host.onMemoryChanged(() => void refreshPending());
+
+    return () => {
+      clearTimeout(timer);
+      off();
+    };
+  }, [active, refreshAll, refreshPending]);
+
+  const threadProject = projects.find(p => p.id === projectId);
 
   return {
     projects,
@@ -167,7 +179,7 @@ export function useMemory() {
     counts,
     pending,
     error,
-    threadId: threadProject?.memoryOff ? null : session.threadId,
+    threadId: threadProject?.memoryOff ? null : threadId,
     threadProject,
   };
 }

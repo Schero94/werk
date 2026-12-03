@@ -158,7 +158,30 @@ export function createHttpServer({
         events: batch => write('event', batch),
         push: (name, payload) => {
           // Terminals and tabs live on the desktop; a remote client has nothing to show them in.
-          if (pushCapability(name) !== 'local-only') write(name, payload);
+          if (pushCapability(name) === 'local-only') return;
+
+          // Session snapshots can carry megabytes of thread events, which SSE pushes uncompressed. Strip them on the
+          // stream so the client fetches the full session over gzipped POST /api/call when it actually needs events
+          // (switching threads, or another tab opened a different thread).
+          if (
+            name === 'sessionChanged' &&
+            payload &&
+            typeof payload === 'object' &&
+            'events' in payload &&
+            Array.isArray((payload as {events?: unknown}).events) &&
+            (payload as {events: unknown[]}).events.length > 0
+          ) {
+            // Strip large event arrays from uncompressed SSE pushes; the client fetches them over gzipped POST /api/call.
+            write(name, {
+              ...payload,
+              events: [],
+              eventsOmitted: true,
+            });
+
+            return;
+          }
+
+          write(name, payload);
         },
       },
       // No open-thread filter: each device may be showing a different thread, so none of them is dropped.
@@ -226,13 +249,23 @@ export function createHttpServer({
           {remote: true},
         );
 
-        return send(res, 200, {ok: true, value: encodeWire(value ?? null)});
+        return send(
+          res,
+          200,
+          {ok: true, value: encodeWire(value ?? null)},
+          req,
+        );
       } catch (err) {
         // A failed call is an answer, not a transport error: the client rethrows it like Electron IPC does.
-        return send(res, 200, {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        });
+        return send(
+          res,
+          200,
+          {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+          },
+          req,
+        );
       }
     }
 

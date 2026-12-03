@@ -331,16 +331,22 @@ export function useAppState(callbacks: Callbacks) {
         info.projectId === openProject.current &&
         (!before || !!before.archivedAt);
 
-      // Only settings changed: the transcript shown is still right, and output streaming into it carries on.
+      // Only settings changed, or a remote SSE push omitted a large event log: reuse the transcript when we already
+      // have this thread open, otherwise fetch the full session over gzipped HTTP (which also handles switching).
       if (info.eventsOmitted) {
+        const expectedThread = opening.current?.thread ?? info.threadId;
+
         if (!navigated && seenSession.current && !opening.current) {
           setSession(info);
           setQueued(info.queued);
         } else {
-          // Not the thread shown here: its events come with the whole session.
-          void host
-            .getSession()
-            .then(full => showSession(full, navigated, replaced));
+          // Not the thread shown here (or we just switched to it): its events come with the whole session.
+          void host.getSession().then(full => {
+            if (opening.current && full.threadId !== opening.current.thread)
+              return;
+            if (!opening.current && full.threadId !== expectedThread) return;
+            showSession(full, navigated, replaced);
+          });
         }
 
         return;

@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
 import type {ThreadData} from '../stores/workspace/types';
@@ -139,6 +140,27 @@ export async function dispatchStorageRpc(
       return null;
     case 'threadLog.ids':
       return storage.threadLog.ids ? storage.threadLog.ids() : [];
+    case 'threadLog.journalIds':
+      return storage.threadLog.journalIds
+        ? storage.threadLog.journalIds()
+        : null;
+
+    case 'threadLog.readEventsWithMeta': {
+      const id = String(args[0]);
+      if (storage.threadLog.readEventsWithMeta)
+        return storage.threadLog.readEventsWithMeta(id);
+      const [events, journal, version, size] = await Promise.all([
+        storage.threadLog.readEvents
+          ? storage.threadLog.readEvents(id)
+          : storage.threadLog.read(id).then(d => d.events),
+        storage.threadLog.journal(id),
+        storage.threadLog.version(id),
+        storage.threadLog.size(id),
+      ]);
+
+      return {events, journal, version, size};
+    }
+
     case 'threadLog.acquireLease':
       return storage.threadLog.acquireLease
         ? storage.threadLog.acquireLease(
@@ -575,6 +597,14 @@ export function createRemoteStorage(
         await call('threadLog.remove', id);
       },
       ids: () => readCall<string[]>('threadLog.ids', true),
+      journalIds: () => readCall<string[]>('threadLog.journalIds', false),
+      readEventsWithMeta: id =>
+        readCall<{
+          events: CoreEvent[];
+          journal: JournalEntry[];
+          version: number;
+          size: number;
+        }>('threadLog.readEventsWithMeta', false, id),
       acquireLease: (id, owner, ttlMs, now) =>
         call<boolean>('threadLog.acquireLease', id, owner, ttlMs, now),
       releaseLease: async (id, owner) => {

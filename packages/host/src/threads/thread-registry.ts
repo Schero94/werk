@@ -610,18 +610,15 @@ export class ThreadRegistry {
     if (inflight) return inflight;
 
     const load = (async (): Promise<LiveThread> => {
-      const [version, data, initialBytes] = await Promise.all([
-        this.deps.store.threadVersion(id),
-        this.deps.store.loadThreadEvents(id),
-        this.deps.store.threadSize(id),
-      ]);
+      const data = await this.deps.store.loadThreadEvents(id);
 
-      const [latestVersion, bytes] = data.recovered
-        ? await Promise.all([
-            this.deps.store.threadVersion(id),
-            this.deps.store.threadSize(id),
-          ])
-        : [version, initialBytes];
+      const [version, bytes] =
+        !data.recovered && data.version !== undefined && data.size !== undefined
+          ? [data.version, data.size]
+          : await Promise.all([
+              this.deps.store.threadVersion(id),
+              this.deps.store.threadSize(id),
+            ]);
 
       const t: LiveThread = {
         session: null,
@@ -631,7 +628,7 @@ export class ThreadRegistry {
         asking: new Set(),
         stale: false,
         // Loading may have recovered an interrupted turn and saved it, changing the file.
-        version: Math.max(version, latestVersion),
+        version,
         saved: data.events.length,
         bytes,
         writeQueue: Promise.resolve(),

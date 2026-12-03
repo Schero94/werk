@@ -146,6 +146,7 @@ export class ThreadFiles {
   /**
    * Like `load`, but skips reading and unpacking `history` when there's no journal to recover and the log supports
    * reading events alone. Opening a thread to read it only needs events; history loads on demand when a turn starts.
+   * When the log supports `readEventsWithMeta`, reads events, journal, version, and size in a single round-trip.
    */
   async loadEvents(
     id: string,
@@ -155,22 +156,43 @@ export class ThreadFiles {
     events: CoreEvent[];
     history: History | null;
     recovered: boolean;
+    version?: number;
+    size?: number;
   }> {
-    const journal = await this.log.journal(id);
+    if (this.log.readEventsWithMeta) {
+      const {events, journal, version, size} =
+        await this.log.readEventsWithMeta(id);
+
+      if (
+        journal.length === 0 ||
+        (await this.log.writtenElsewhere(id, journal))
+      ) {
+        return {events, history: null, recovered: false, version, size};
+      }
+
+      const data = await this.load(id, save);
+
+      return {events: data.events, history: data.history, recovered: true};
+    }
+
+    const [journal, readResult] = await Promise.all([
+      this.log.journal(id),
+      this.log.readEvents
+        ? this.log.readEvents(id).then(events => ({events, history: null}))
+        : this.log
+            .read(id)
+            .then(saved => ({events: saved.events, history: saved.history})),
+    ]);
 
     if (
       journal.length === 0 ||
       (await this.log.writtenElsewhere(id, journal))
     ) {
-      if (this.log.readEvents)
-        return {
-          events: await this.log.readEvents(id),
-          history: null,
-          recovered: false,
-        };
-      const saved = await this.log.read(id);
-
-      return {events: saved.events, history: saved.history, recovered: false};
+      return {
+        events: readResult.events,
+        history: readResult.history,
+        recovered: false,
+      };
     }
 
     const data = await this.load(id, save);

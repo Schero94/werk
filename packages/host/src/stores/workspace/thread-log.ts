@@ -57,6 +57,18 @@ export interface ThreadLog {
   remove(id: string): Promise<void>;
   /** Every thread with a saved conversation or journal, for copying everything out. */
   ids?(): Promise<string[]>;
+  /** Every thread that currently has a non-empty running-turn journal, avoiding N+1 checks on startup. */
+  journalIds?(): Promise<string[]>;
+  /**
+   * Reads a thread's saved events, running-turn journal, version and size together in a single round-trip / transaction
+   * when supported by the backend.
+   */
+  readEventsWithMeta?(id: string): Promise<{
+    events: CoreEvent[];
+    journal: JournalEntry[];
+    version: number;
+    size: number;
+  }>;
   /** Batched `{id, version, events}` summary for every saved thread (`version > 0`), avoiding N+1 full reads. */
   manifestSummary?(): Promise<
     Array<{id: string; version: number; events: number}>
