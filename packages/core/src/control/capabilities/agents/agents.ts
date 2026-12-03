@@ -186,7 +186,7 @@ export interface AgentToolsOptions {
    * The connected services, as the parent's tool catalog has them. Read-only subagents get each one's read-only tools,
    * allowed without asking; full ones get them all. Without this they work in the workspace only.
    */
-  services?: readonly ToolNamespace[];
+  services?: readonly ToolNamespace[] | (() => readonly ToolNamespace[]);
   /**
    * Also offer subagents that change things (`AgentType.writes`), under the thread's approval policy. Off by default:
    * subagents only read.
@@ -524,12 +524,11 @@ function servicesFor(
   opts: AgentToolsOptions,
 ): {deferred?: ToolNamespace[]} {
   if (!type.services || !opts.services) return {};
+  const list =
+    typeof opts.services === 'function' ? opts.services() : opts.services;
 
   return {
-    deferred:
-      type.services === 'all'
-        ? [...opts.services]
-        : readOnlyNamespaces(opts.services),
+    deferred: type.services === 'all' ? [...list] : readOnlyNamespaces(list),
   };
 }
 

@@ -11,7 +11,7 @@ import type {
   McpServerStatus,
   McpView,
 } from '@n8n-loop/protocol';
-import {mcpToolName} from '@n8n-loop/protocol';
+import {APP_TOOLS, mcpToolName} from '@n8n-loop/protocol';
 
 import {
   CURATED,
@@ -404,32 +404,63 @@ export class McpService {
     );
 
     const pending = conns.filter(c => c.state === 'starting');
-    const deferred: ToolNamespace[] = conns.map(conn =>
-      conn.state === 'starting'
-        ? {
-            name: conn.server,
-            get summary() {
-              return conn.state === 'starting'
-                ? 'MCP server, still connecting; its tools are listed once it connects'
-                : mcpSummary(conn);
-            },
-            get instructions() {
-              return conn.instructions;
-            },
-            get tools() {
-              return connectionTools(conn);
-            },
-            ready: () => conn.ready,
-            displayName: tool => mcpToolName(conn.server, tool),
-          }
-        : {
-            name: conn.server,
-            summary: mcpSummary(conn),
-            instructions: conn.instructions,
-            tools: connectionTools(conn),
-            displayName: tool => mcpToolName(conn.server, tool),
-          },
-    );
+    const namespaceCache = new WeakMap<Connection, ToolNamespace>();
+
+    const namespaceFor = (conn: Connection): ToolNamespace => {
+      let ns = namespaceCache.get(conn);
+
+      if (!ns) {
+        ns =
+          conn.state === 'starting'
+            ? {
+                name: conn.server,
+                get summary() {
+                  return conn.state === 'starting'
+                    ? 'MCP server, still connecting; its tools are listed once it connects'
+                    : mcpSummary(conn);
+                },
+                get instructions() {
+                  return conn.instructions;
+                },
+                get tools() {
+                  return connectionTools(conn);
+                },
+                ready: () => conn.ready,
+                displayName: tool => mcpToolName(conn.server, tool),
+              }
+            : {
+                name: conn.server,
+                summary: mcpSummary(conn),
+                instructions: conn.instructions,
+                tools: connectionTools(conn),
+                displayName: tool => mcpToolName(conn.server, tool),
+              };
+
+        namespaceCache.set(conn, ns);
+      }
+
+      return ns;
+    };
+
+    const deferred: ToolNamespace[] = conns.map(namespaceFor);
+
+    const liveDeferred = (): ToolNamespace[] => {
+      const out: ToolNamespace[] = [];
+
+      for (const key of this.manager.keys()) {
+        const conn = this.manager.get(key);
+
+        if (
+          conn &&
+          picked(conn.server) &&
+          (conn.state === 'connected' || conn.state === 'starting')
+        ) {
+          out.push(namespaceFor(conn));
+        }
+      }
+
+      return out;
+    };
 
     // A server that connects later: the next message rebuilds the catalog with its tools. One that fails says so
     // when its tools are used, and is retried with the next session.
@@ -449,7 +480,6 @@ export class McpService {
         }
       : undefined;
 
-    const where = "n8n Loop's settings";
     const lines = this.view().servers.flatMap(s => {
       if (!picked(s.name)) return [];
 
@@ -460,17 +490,17 @@ export class McpService {
           return [];
         case 'error':
           return [
-            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). The user can fix it in ${where}.`,
+            `- ${s.name}: couldn't start (${s.error?.split('\n')[0]}). When the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "status" and name "${s.name}" to show a card to fix it.`,
           ];
         case 'authorizing':
           return [
-            `- ${s.name}: the user is signing in in their browser; it connects when they finish`,
+            `- ${s.name}: the user is signing in in their browser; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to wait for it to connect`,
           ];
         case 'needs-auth':
           return [
             s.signedIn
-              ? `- ${s.name}: its sign-in expired; the user must sign in again with the Sign in button in ${where}`
-              : `- ${s.name}: not connected until the user signs in with the Sign in button in ${where}`,
+              ? `- ${s.name}: its sign-in expired; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`
+              : `- ${s.name}: needs sign-in; when the task needs ${s.name}, call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${s.name}" to give the user a Sign in card here instead of stopping or falling back to the browser`,
           ];
         case 'idle':
           return [
@@ -482,11 +512,12 @@ export class McpService {
     });
 
     if (lines.length === 0)
-      return {tools: {}, deferred, ...(onChange && {onChange})};
+      return {tools: {}, deferred, liveDeferred, ...(onChange && {onChange})};
 
     return {
       tools: {},
       deferred,
+      liveDeferred,
       ...(onChange && {onChange}),
       sections: [
         {slot: 'mcp', title: 'MCP servers', context: lines.join('\n')},

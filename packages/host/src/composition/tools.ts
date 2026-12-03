@@ -119,8 +119,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         providerOptions,
         modelHarness,
         sandbox,
-        // The MCP servers this thread has; read-only subagents get their read-only tools, full ones all of them.
-        services: mcp.deferred ?? [],
+        // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
+        services: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
         // A change rebuilds the session, so it applies from the thread's next message.
         fullAgents: settings.subagentAccess === 'thread',
         maxSteps: settings.subagentMaxSteps,

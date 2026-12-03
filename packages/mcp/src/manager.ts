@@ -20,7 +20,11 @@ import {
   type ToolResult,
   type Tools,
 } from '@n8n-loop/core';
-import type {McpServerConfig, McpServerState} from '@n8n-loop/protocol';
+import {
+  APP_TOOLS,
+  type McpServerConfig,
+  type McpServerState,
+} from '@n8n-loop/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
 const CONNECT_TIMEOUT_MS = 60_000;
@@ -395,7 +399,11 @@ export async function callTool(
 ): Promise<ToolResult> {
   const client = conn.client;
   if (conn.state !== 'connected' || !client)
-    return fail(`The ${conn.server} MCP server isn't connected.`);
+    return fail(
+      conn.state === 'needs-auth'
+        ? `The ${conn.server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${conn.server}" to give the user a Sign in card here, then retry once it connects.`
+        : `The ${conn.server} MCP server isn't connected.`,
+    );
   const label = `${conn.server} › ${tool}`;
   let result: CallToolResult;
 
@@ -410,7 +418,7 @@ export async function callTool(
     conn.lostSignIn();
 
     return fail(
-      `The ${conn.server} MCP server turned the call away: it needs a sign-in. Ask the user to sign in to ${conn.server}.`,
+      `The ${conn.server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${conn.server}" to give the user a Sign in card here, then retry once it connects.`,
     );
   }
 

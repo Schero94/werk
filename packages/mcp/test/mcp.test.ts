@@ -254,7 +254,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
       (await service.forSession()).sections?.[0]?.context ?? '',
-      /oauth: not connected until the user signs in/,
+      /oauth: needs sign-in;.*loop_mcp.*sign_in/,
     );
   } finally {
     http.close();
@@ -551,8 +551,5 @@ test("the agent is told about servers that couldn't start, so it can explain ins
   assert.deepEqual(deferred, []);
   assert.equal(sections?.[0]?.body, undefined);
   const body = sections?.[0]?.context ?? '';
-  assert.match(
-    body,
-    /- broken: couldn't start \(Command not found.*n8n Loop's settings/,
-  );
+  assert.match(body, /- broken: couldn't start \(Command not found.*loop_mcp/);
 });

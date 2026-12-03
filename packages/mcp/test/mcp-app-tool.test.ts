@@ -235,7 +235,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
 
   assert.match(
     result?.output ?? '',
-    /Connected with 2 tools: echo, shout.*next message/,
+    /Connected with 2 tools: echo, shout.*right now/,
   );
 
   assert.doesNotMatch(JSON.stringify(events), /"> "/);
@@ -546,4 +546,153 @@ test('when the card already saved the server and it connected, approving keeps t
   assert.match(result?.output ?? '', /saved it from the card/);
   assert.match(result?.output ?? '', /Connected with 2 tools/);
   assert.equal(service.server('fx')?.state, 'connected');
+});
+
+test('a server that connects via sign_in mid-turn is immediately usable in the same turn', async () => {
+  let authed = false;
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      if (!authed)
+        return res
+          .writeHead(401, {'content-type': 'text/plain'})
+          .end('No token provided');
+      const msg = JSON.parse(body || '{}') as {
+        id?: number;
+        method?: string;
+        params?: {name?: string};
+      };
+
+      if (msg.id === undefined) return res.writeHead(202).end();
+      const result =
+        msg.method === 'initialize'
+          ? {
+              protocolVersion: '2025-06-18',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'linear', version: '1'},
+            }
+          : msg.method === 'tools/list'
+            ? {
+                tools: [
+                  {
+                    name: 'list_issues',
+                    description: 'List issues',
+                    inputSchema: {type: 'object'},
+                    annotations: {readOnlyHint: true},
+                  },
+                ],
+              }
+            : {content: [{type: 'text', text: '3 lab tickets'}]};
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const base = mkdtempSync(path.join(tmpdir(), 'rokura-reauth-'));
+    const dir = path.join(base, 'api');
+    mkdirSync(dir);
+    const service = new McpService({
+      globalFile: path.join(base, 'home', 'mcp.json'),
+      auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
+    });
+
+    services.push(service);
+    await service.handle({type: 'mcp.save', name: 'linear', config: {url}});
+    assert.equal((await service.settle('linear', 10_000))?.state, 'needs-auth');
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        call({action: 'sign_in', name: 'linear'}, 'c1'),
+        step([
+          {
+            type: 'tool-call',
+            toolCallId: 'c2',
+            toolName: 'find_tools',
+            input: JSON.stringify({namespace: 'linear'}),
+          },
+          {
+            type: 'finish',
+            usage,
+            finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+          },
+        ]),
+        step([
+          {
+            type: 'tool-call',
+            toolCallId: 'c3',
+            toolName: 'call_tool',
+            input: JSON.stringify({
+              namespace: 'linear',
+              tool: 'list_issues',
+              arguments: {},
+            }),
+          },
+          {
+            type: 'finish',
+            usage,
+            finishReason: {unified: 'tool-calls', raw: 'tool_use'},
+          },
+        ]),
+        done(),
+      ],
+    });
+
+    const events: CoreEvent[] = [];
+    const session: Session = new Session({
+      model,
+      policy: 'auto',
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      loadTools: async () =>
+        mergeProviders(
+          await service.forSession(),
+          appTools({
+            mcp: mcpAppTool({service, connectTimeoutMs: 10_000}),
+          }),
+        ),
+      onEvent: e => {
+        events.push(e);
+
+        if (e.type === 'approval.request') {
+          void (async () => {
+            // Simulate the user signing in from the card before it auto-approves.
+            authed = true;
+            await service.handle({type: 'mcp.restart', name: 'linear'});
+            assert.equal(
+              (await service.settle('linear', 10_000))?.state,
+              'connected',
+            );
+
+            await session.handle({
+              type: 'approval.respond',
+              requestId: e.requestId,
+              decision: 'approve',
+            });
+          })();
+        }
+      },
+    });
+
+    await session.handle({
+      type: 'session.message',
+      text: 'how many tickets in lab team does this solve?',
+    });
+
+    const results = finished(events);
+    assert.equal(results.length, 3);
+    assert.equal(results[0]?.ok, true);
+    assert.match(results[0]?.output ?? '', /right now as the linear namespace/);
+    assert.equal(results[1]?.ok, true);
+    assert.match(results[1]?.output ?? '', /list_issues/);
+    assert.equal(results[2]?.ok, true);
+    assert.match(results[2]?.output ?? '', /3 lab tickets/);
+  } finally {
+    http.close();
+  }
 });

@@ -564,7 +564,9 @@ function PendingSignIn({
                   : failed
                     ? "Sign-in didn't finish. Try again, edit the server, or cancel to go on without it."
                     : server.state === 'needs-auth'
-                      ? 'The agent is waiting for you to sign in.'
+                      ? server.signedIn
+                        ? 'Your sign-in expired. Sign in again to continue.'
+                        : 'The agent is waiting for you to sign in.'
                       : 'Connecting…';
 
   const primary =

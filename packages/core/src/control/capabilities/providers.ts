@@ -13,6 +13,11 @@ export interface ToolProvider {
   tools: Tools;
   /** Loaded only when the model looks them up in the tool catalog. */
   deferred?: ToolNamespace[];
+  /**
+   * Live lookup for deferred namespaces that connect or reconnect mid-turn (e.g. after signing in to an MCP server),
+   * so `find_tools` and `call_tool` can reach them right away without changing the turn's prompt or tool list.
+   */
+  liveDeferred?: () => readonly ToolNamespace[];
   /** What the model should know about these tools: guidance for the system prompt, facts for the context. */
   sections?: PromptSection[];
   /**
@@ -64,12 +69,19 @@ export function mergeProviders(...parts: ToolProvider[]): ToolProvider {
   if (dupes.length) throw new ToolNameClash(dupes);
   const sections = parts.flatMap(p => p.sections ?? []);
   const deferred = parts.flatMap(p => p.deferred ?? []);
+  const liveDeferreds = parts.flatMap(p =>
+    p.liveDeferred ? [p.liveDeferred] : [],
+  );
+
   const notes = parts.flatMap(p => p.notes ?? []);
   const watchers = parts.flatMap(p => (p.onChange ? [p.onChange] : []));
 
   return {
     tools: Object.assign({}, ...parts.map(p => p.tools)),
     ...(deferred.length ? {deferred} : {}),
+    ...(liveDeferreds.length
+      ? {liveDeferred: () => liveDeferreds.flatMap(fn => fn())}
+      : {}),
     ...(sections.length ? {sections} : {}),
     ...(notes.length ? {notes} : {}),
     ...(watchers.length
@@ -96,7 +108,10 @@ export function assembleTools(
   builtins: Tools,
   withCatalog: boolean,
 ): Tools {
-  const catalog = withCatalog ? catalogTools(provider.deferred ?? []) : {};
+  const catalog = withCatalog
+    ? catalogTools(provider.deferred ?? [], provider.liveDeferred)
+    : {};
+
   const sets = [provider.tools, catalog, builtins];
   const dupes = clashes(sets);
   if (dupes.length) throw new ToolNameClash(dupes);

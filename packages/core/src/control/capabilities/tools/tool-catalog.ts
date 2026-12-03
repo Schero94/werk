@@ -41,10 +41,24 @@ const MAX_INSTRUCTIONS = 20_000;
 /** Most tools a keyword search returns, best matches first. */
 const MAX_QUERY_RESULTS = FULL_UP_TO;
 
-/** `find_tools` and `call_tool` over `namespaces`. */
-export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
-  const byName = new Map(namespaces.map(ns => [ns.name, ns]));
-  const namespaceList = () => [...byName.keys()].join(', ') || '(none)';
+/** `find_tools` and `call_tool` over `namespaces`, plus any live namespaces that connect mid-turn. */
+export function catalogTools(
+  namespaces: readonly ToolNamespace[],
+  live?: () => readonly ToolNamespace[],
+): Tools {
+  const staticByName = new Map(namespaces.map(ns => [ns.name, ns]));
+
+  const currentByName = () => {
+    if (!live) return staticByName;
+    const map = new Map(staticByName);
+    for (const ns of live()) map.set(ns.name, ns);
+
+    return map;
+  };
+
+  const namespaceList = () =>
+    [...currentByName().keys()].join(', ') || '(none)';
+
   /** Namespaces whose instructions the model already got from this session. */
   const instructed = new Set<string>();
   /** Namespaces whose tools have finished loading. */
@@ -53,8 +67,13 @@ export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
   async function load(scope: readonly ToolNamespace[]): Promise<void> {
     await Promise.all(
       scope.map(async ns => {
-        if (loaded.has(ns)) return;
-        await ns.ready?.();
+        if (loaded.has(ns) || !ns.ready) {
+          loaded.add(ns);
+
+          return;
+        }
+
+        await ns.ready();
         loaded.add(ns);
       }),
     );
@@ -63,13 +82,13 @@ export function catalogTools(namespaces: readonly ToolNamespace[]): Tools {
   const namespaceOf = (input: unknown) => {
     const name = (input as {namespace?: unknown} | null)?.namespace;
 
-    return typeof name === 'string' ? byName.get(name) : undefined;
+    return typeof name === 'string' ? currentByName().get(name) : undefined;
   };
 
   const stillLoading = (input: unknown) => {
     const ns = namespaceOf(input);
 
-    return Boolean(ns && !loaded.has(ns));
+    return Boolean(ns && ns.ready && !loaded.has(ns));
   };
 
   /** Waits for the namespace a `call_tool` input names, if it's still loading. */
@@ -109,6 +128,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
         ),
     }),
     async run({namespace, tools, query, pattern}) {
+      const byName = currentByName();
       const scope =
         namespace === undefined
           ? [...byName.values()]
@@ -245,7 +265,7 @@ A lookup that lists ${FULL_UP_TO} tools or fewer gives their full schemas. The f
       return {ok: false, error: 'Pass the namespace and tool to call.'};
     }
 
-    const ns = byName.get(namespace);
+    const ns = currentByName().get(namespace);
     if (!ns)
       return {
         ok: false,
