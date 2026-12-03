@@ -344,8 +344,9 @@ export function ProjectThreads({
         j =>
           j.projectId === project.id &&
           (key === 'local' || key === 'cloud'
-            ? j.worktreeId === null && j.placement === key
-            : j.worktreeId === key),
+            ? j.placement === key &&
+              (j.worktreeId === null || Boolean(j.also?.includes(null)))
+            : j.worktreeId === key || Boolean(j.also?.includes(key))),
       ),
     }),
     openConflicts,

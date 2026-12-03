@@ -113,3 +113,46 @@ test('a job in a quiet place runs at once', async () => {
   await tick();
   assert.deepEqual(state.ran, ['pull']);
 });
+
+test('a job with `also` waits for busy threads in both places, holds both, and releases both', async () => {
+  const {state, queue, idle} = setup();
+  state.threads.get('l')!.busy = true;
+
+  const job = queue.add(
+    {
+      ...W1,
+      also: [null],
+      kind: 'merge',
+      label: 'Merge into main',
+      place: 'w',
+    },
+    async () => {
+      state.ran.push('merge');
+
+      return ok('merged');
+    },
+  );
+
+  assert.ok(queue.holds('c'), 'holds threads in the primary place');
+  assert.ok(queue.holds('l'), 'holds threads in the `also` place');
+  assert.ok(queue.pending(W1));
+  assert.ok(queue.pending(LOCAL));
+
+  // Worktree goes quiet, but Local is still busy: must keep waiting.
+  idle('a');
+  idle('b');
+  await tick();
+  assert.deepEqual(state.ran, []);
+
+  // Cancelling stops busy threads in both places.
+  queue.runNow(job.id);
+  assert.deepEqual(state.cancelled, ['l']);
+
+  // Once Local goes quiet too, the merge runs and releases both places.
+  idle('l');
+  await tick();
+  assert.deepEqual(state.ran, ['merge']);
+  assert.deepEqual(state.released, [W1, LOCAL]);
+  assert.ok(!queue.holds('c'));
+  assert.ok(!queue.holds('l'));
+});

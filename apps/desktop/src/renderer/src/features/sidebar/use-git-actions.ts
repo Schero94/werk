@@ -149,10 +149,26 @@ export function useGitActions(
             : {
                 result,
                 worktreeId,
-                inLocal: worktreeId === null,
+                inLocal: worktreeId === null || job.kind === 'merge',
                 placement,
                 ...(job.kind === 'update' && {
                   again: {verb: 'update', run: b => sync(b.commit)},
+                }),
+                ...(job.kind === 'merge' && {
+                  again: {
+                    verb: 'merge',
+                    run: b =>
+                      worktreeId
+                        ? host.mergeWorktree(project.id, worktreeId, {
+                            commit: b.commit,
+                            switchMain: b.switchTo !== null,
+                          })
+                        : host.mergeCurrent(
+                            project.id,
+                            {commit: b.commit},
+                            placement,
+                          ),
+                  },
                 }),
               },
         );

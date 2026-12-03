@@ -199,7 +199,7 @@ export function Toaster() {
                     maxHeight: frontSize.height,
                     maxWidth: frontSize.width,
                     overflow: 'hidden' as const,
-                    borderRadius: frontIsSmall ? '9999px' : '0.75rem',
+                    borderRadius: frontIsSmall ? '1.125rem' : '0.75rem',
                   }
                 : undefined;
 

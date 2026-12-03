@@ -95,31 +95,37 @@ export function usePlace(
     );
   }, [workspace]);
 
-  // Git changes waiting in the open thread's place, and the threads there they wait for.
+  // Git changes waiting in the open thread's place, and the threads there (and in any other place a job waits on).
   const gitJobs = useMemo(
     () =>
       (workspace?.gitJobs ?? []).filter(
         j =>
           j.projectId === projectId &&
-          j.worktreeId === worktreeId &&
-          (worktreeId !== null || j.placement === placement),
+          ((j.worktreeId === worktreeId &&
+            (worktreeId !== null || j.placement === placement)) ||
+            (j.also?.includes(worktreeId) &&
+              (worktreeId !== null || j.placement === placement))),
       ),
     [workspace?.gitJobs, projectId, worktreeId, placement],
   );
 
-  const gitThreads = useMemo(
-    () =>
-      gitJobs.length
-        ? (workspace?.threads ?? []).filter(
-            t =>
-              t.projectId === projectId &&
-              t.worktreeId === worktreeId &&
-              (worktreeId !== null || t.placement === placement),
-          )
-        : [],
+  const gitThreads = useMemo(() => {
+    if (!gitJobs.length) return [];
+    const ids = new Set<string | null>([worktreeId]);
+
+    for (const j of gitJobs) {
+      ids.add(j.worktreeId);
+      for (const a of j.also ?? []) ids.add(a);
+    }
+
+    return (workspace?.threads ?? []).filter(
+      t =>
+        t.projectId === projectId &&
+        ids.has(t.worktreeId ?? null) &&
+        (t.worktreeId !== null || t.placement === placement),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- read again only when the jobs change, as before
-    [gitJobs, workspace?.threads, projectId],
-  );
+  }, [gitJobs, workspace?.threads, projectId]);
 
   // One object per checkout, so effects keyed on it run when it changes, not on every render.
   const place = useMemo(

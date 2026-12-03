@@ -131,17 +131,21 @@ export function Notice({
     window.setTimeout(() => setCopied(false), 1200);
   };
 
-  // ── SMALL: content-hugging halo-dot capsule ────────────────────────────────
+  // ── SMALL: content-hugging halo-dot capsule (expands up to 4 lines before truncating) ──
   if (isSmall) {
     return (
       <div
         role={role}
-        className="relative inline-flex w-fit max-w-[24rem] items-center gap-2 overflow-hidden rounded-full border border-hairline bg-surface-card py-1.5 pr-2.5 pl-3.5 type-small text-ink shadow-md [-webkit-app-region:no-drag]"
+        className="relative inline-flex w-fit max-w-[24rem] items-start gap-2 overflow-hidden rounded-[1.125rem] border border-hairline bg-surface-card py-2 pr-2.5 pl-3.5 type-small text-ink shadow-md [-webkit-app-region:no-drag]"
       >
-        <StatusIndicator tone={tone} size={12} />
-        <span className="truncate font-medium text-ink">{title}</span>
+        <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+          <StatusIndicator tone={tone} size={12} />
+        </span>
+        <span className="line-clamp-4 min-w-0 font-medium leading-snug wrap-break-word whitespace-normal text-ink">
+          {title}
+        </span>
         {count !== undefined && count > 1 && (
-          <span className="shrink-0 rounded-full bg-surface-strong px-1.5 py-px text-[11px] font-medium text-muted-soft tabular-nums">
+          <span className="mt-0.5 shrink-0 rounded-full bg-surface-strong px-1.5 py-px text-[11px] font-medium text-muted-soft tabular-nums">
             {count}
           </span>
         )}

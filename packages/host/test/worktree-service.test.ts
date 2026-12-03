@@ -568,3 +568,49 @@ test('branch lists follow the branches and worktrees the user makes', async () =
 
   host.dispose();
 });
+
+test('merging a worktree while a thread is working in Local or the worktree queues and runs once idle', async () => {
+  const {h, ctx, projectId, work, worktree, thread, stored, host} =
+    await setup();
+
+  const {id, path} = await worktree('feat');
+  const localThread = thread('working on main');
+  commit(path, 'b.txt', 'feature\n');
+
+  // Simulate an active turn in Local by overriding status for that thread.
+  let busy = true;
+  const origStatus = ctx.threads.status.bind(ctx.threads);
+  ctx.threads.status = (tid: string) =>
+    tid === localThread && busy ? 'running' : origStatus(tid);
+
+  const queued = await h.mergeWorktree(projectId, id, {
+    commit: false,
+    switchMain: false,
+  });
+
+  assert.ok(queued.queued, 'merge is queued instead of throwing');
+  assert.equal(queued.queued.busy, 1);
+  assert.match(queued.message, /Merge into main queued/);
+  assert.ok(stored(id), 'worktree is still open while queued');
+  assert.ok(ctx.gitQueue.holds(localThread), 'Local threads are held');
+
+  // Wait for the queued job to finish once Local goes idle.
+  const finished = new Promise<void>(resolve => {
+    const off = ctx.events.subscribe(name => {
+      if (name === 'gitJobFinished') {
+        off();
+        resolve();
+      }
+    });
+  });
+
+  busy = false;
+  ctx.gitQueue.check();
+  await finished;
+
+  assert.equal(readFileSync(join(work, 'b.txt'), 'utf8'), 'feature\n');
+  assert.equal(stored(id), undefined);
+  assert.ok(!existsSync(path));
+
+  host.dispose();
+});

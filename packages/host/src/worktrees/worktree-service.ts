@@ -182,13 +182,15 @@ export function worktreePlaces(ctx: AppContext) {
   }
 
   /**
-   * Runs a git change now when its place is quiet, or else puts it in the git queue to run once every thread there has
-   * finished its turn: the result then says it's queued, and the real one arrives as `gitJobFinished`.
+   * Runs a git change now when its place(s) are quiet, or else puts it in the git queue to run once every thread there
+   * has finished its turn: the result then says it's queued, and the real one arrives as `gitJobFinished`.
    */
   async function nowOrQueued(
     place: GitPlace,
     job: {
       kind: GitJob['kind'];
+      /** Extra places in the same project/placement this job also touches and waits for. */
+      also?: (string | null)[];
       /** What it does; worked out only when it queues, as it may take git to name. */
       label: () => Promise<string>;
       /** Where it runs; worked out only when it queues when it takes git to name. */
@@ -196,12 +198,32 @@ export function worktreePlaces(ctx: AppContext) {
     },
     run: () => Promise<WorktreeResult>,
   ): Promise<WorktreeResult> {
-    const busyNow = () =>
-      threadsIn(place.projectId, place.worktreeId, place.placement).filter(
-        t => ctx.threads.status(t.id) !== 'idle',
-      ).length;
+    const places: GitPlace[] = [
+      place,
+      ...(job.also ?? [])
+        .filter(id => id !== place.worktreeId)
+        .map(worktreeId => ({
+          projectId: place.projectId,
+          worktreeId,
+          placement: place.placement,
+        })),
+    ];
 
-    if (busyNow() === 0 && !ctx.gitQueue.pending(place)) return run();
+    const busyNow = () => {
+      let n = 0;
+
+      for (const p of places) {
+        n += threadsIn(p.projectId, p.worktreeId, p.placement).filter(
+          t => ctx.threads.status(t.id) !== 'idle',
+        ).length;
+      }
+
+      return n;
+    };
+
+    const anyPending = () => places.some(p => ctx.gitQueue.pending(p));
+
+    if (busyNow() === 0 && !anyPending()) return run();
     const [label, placeName] = await Promise.all([
       job.label().catch(() => 'Git update'),
       typeof job.place === 'function'
@@ -211,9 +233,15 @@ export function worktreePlaces(ctx: AppContext) {
 
     // Naming it took a moment, in which the place may have gone quiet.
     const busy = busyNow();
-    if (busy === 0 && !ctx.gitQueue.pending(place)) return run();
+    if (busy === 0 && !anyPending()) return run();
     const queued = ctx.gitQueue.add(
-      {...place, kind: job.kind, label, place: placeName},
+      {
+        ...place,
+        ...(job.also?.length && {also: job.also}),
+        kind: job.kind,
+        label,
+        place: placeName,
+      },
       run,
     );
 
@@ -1117,50 +1145,85 @@ export function worktreeService(ctx: AppContext) {
   };
 
   const merge: Handlers['mergeWorktree'] = (projectId, worktreeId, input) => {
-    const placement = placementOf(worktree(project(projectId), worktreeId));
+    const w = worktree(project(projectId), worktreeId);
+    const placement = placementOf(w);
+    const job = {
+      kind: 'merge' as const,
+      also: [null] as (string | null)[],
+      label: async () => {
+        const m = machineFor(projectId, placement);
+        const repo = w.repos[0];
+        const base = repo?.baseBranch;
+        const local = base && !base.startsWith('origin/') ? base : null;
+        const target =
+          local ??
+          (repo ? await m.g.defaultBranch(repo.repoRoot) : null) ??
+          'the default branch';
 
-    return exclusive(projectId, placement, () =>
-      land(projectId, worktreeId, input),
+        return `Merge into ${target}`;
+      },
+      place: nameOf(w),
+    };
+
+    return nowOrQueued({projectId, worktreeId, placement}, job, () =>
+      exclusive(projectId, placement, () => land(projectId, worktreeId, input)),
     );
   };
 
   const mergeMain: Handlers['mergeCurrent'] = (projectId, input, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+    const job = {
+      kind: 'merge' as const,
+      label: async () => {
+        const m = machineFor(projectId, effective);
+        const [root] = await requireRoots(m);
+        const target =
+          (root && (await m.g.defaultBranch(root))) || 'the default branch';
 
-    return exclusive(projectId, effective, async () => {
-      const m = machineFor(projectId, effective);
-      const roots = await requireRoots(m);
-      assertIdle(projectId, [null], effective);
-      let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
+        return `Merge into ${target}`;
+      },
+      place: () => mainPlace(projectId, effective),
+    };
 
-      try {
-        report = await wt.mergeCurrent(roots, input, m.g);
-      } catch (err) {
-        if (err instanceof wt.MergeBlockedError) {
-          return result(err.message, {
-            blocked: {commit: err.commit, switchTo: err.switchTo},
-          });
-        }
+    return nowOrQueued(
+      {projectId, worktreeId: null, placement: effective},
+      job,
+      () =>
+        exclusive(projectId, effective, async () => {
+          const m = machineFor(projectId, effective);
+          const roots = await requireRoots(m);
+          assertIdle(projectId, [null], effective);
+          let report: Awaited<ReturnType<typeof wt.mergeCurrent>>;
 
-        throw err;
-      }
+          try {
+            report = await wt.mergeCurrent(roots, input, m.g);
+          } catch (err) {
+            if (err instanceof wt.MergeBlockedError) {
+              return result(err.message, {
+                blocked: {commit: err.commit, switchTo: err.switchTo},
+              });
+            }
 
-      changed(threadsIn(projectId, null, effective).map(t => t.id));
+            throw err;
+          }
 
-      if (report.conflicts.length) {
-        return result(
-          `The merge hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
-          report,
-        );
-      }
+          changed(threadsIn(projectId, null, effective).map(t => t.id));
 
-      const target = report.target ?? 'the default branch';
-      const message = report.merged
-        ? `Merged ${report.branch} into ${target}. ${m.label} is on ${target} now.`
-        : `${target} already has everything.`;
+          if (report.conflicts.length) {
+            return result(
+              `The merge hit conflicts. Resolve them in ${m.label}, or ask the agent to.`,
+              report,
+            );
+          }
 
-      return result(message, report);
-    });
+          const target = report.target ?? 'the default branch';
+          const message = report.merged
+            ? `Merged ${report.branch} into ${target}. ${m.label} is on ${target} now.`
+            : `${target} already has everything.`;
+
+          return result(message, report);
+        }),
+    );
   };
 
   const conflictState: Handlers['getConflicts'] = async place => {

@@ -341,8 +341,13 @@ export interface GitJob {
   /** Its place: a worktree, or null for the main checkout on `placement`. */
   worktreeId: string | null;
   placement: Placement;
-  kind: 'update' | 'pull';
-  /** What it does, e.g. "Git pull" or "Git update from main". */
+  /**
+   * Other places in the same project/placement this job also touches and waits for (e.g. merging a worktree touches
+   * both the worktree and the main checkout).
+   */
+  also?: (string | null)[];
+  kind: 'update' | 'pull' | 'merge';
+  /** What it does, e.g. "Git pull", "Git update from main", or "Merge into main". */
   label: string;
   /** Where it runs: the worktree's name, or the main checkout's branch (or project name). */
   place: string;

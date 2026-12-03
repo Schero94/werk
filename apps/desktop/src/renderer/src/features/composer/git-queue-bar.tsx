@@ -4,6 +4,7 @@ import {
   ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  GitMergeIcon,
   LoaderIcon,
   RefreshCwIcon,
   XIcon,
@@ -26,6 +27,8 @@ const JobIcon = ({job}: {job: GitJob}) =>
     <LoaderIcon size={12} className="shrink-0 animate-spin" />
   ) : job.kind === 'pull' ? (
     <ArrowDownToLineIcon size={12} className="shrink-0" />
+  ) : job.kind === 'merge' ? (
+    <GitMergeIcon size={12} className="shrink-0" />
   ) : (
     <RefreshCwIcon size={12} className="shrink-0" />
   );
