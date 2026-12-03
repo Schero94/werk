@@ -192,6 +192,18 @@ export class AppContext {
     policyFor: threadId =>
       (threadId ? this.store.thread(threadId)?.policy : undefined) ??
       this.settings.policy,
+    threadSettingsFor: threadId => {
+      const t = threadId ? this.store.thread(threadId) : undefined;
+      if (!t) return null;
+
+      return {
+        network: t.network,
+        ...(t.effort !== undefined && {effort: t.effort}),
+        contextLimit: t.contextLimit ?? null,
+        subagentModelId: t.subagentModelId ?? null,
+        subagentEffort: t.subagentEffort ?? null,
+      };
+    },
     catalog: () => this.catalog,
     themes: () =>
       readThemes(themesDir(this.env)).map(({id, name}) => ({id, name})),
