@@ -82,8 +82,7 @@ export const CURATED: readonly Curated[] = [
     id: 'slack',
     server: 'slack',
     name: 'Slack',
-    description:
-      "Slack's own server: search, read and send messages, canvases and files.",
+    description: 'Search, read and send messages, canvases and files.',
     homepage: 'https://docs.slack.dev/ai/mcp-server/',
     site: 'slack.com',
     tags: ['chat', 'messages', 'channels'],
@@ -99,8 +98,7 @@ export const CURATED: readonly Curated[] = [
     id: 'gmail',
     server: 'gmail',
     name: 'Gmail',
-    description:
-      "Google's own server: search and read mail, write drafts, send.",
+    description: 'Search and read mail, write drafts, send.',
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'mail.google.com',
@@ -114,7 +112,7 @@ export const CURATED: readonly Curated[] = [
     id: 'google-drive',
     server: 'google-drive',
     name: 'Google Drive',
-    description: "Google's own server: find, read and create Drive files.",
+    description: 'Find, read and create Drive files.',
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'drive.google.com',
@@ -128,7 +126,7 @@ export const CURATED: readonly Curated[] = [
     id: 'google-calendar',
     server: 'google-calendar',
     name: 'Google Calendar',
-    description: "Google's own server: events, free time and invitations.",
+    description: 'Events, free time and invitations.',
     homepage:
       'https://developers.google.com/workspace/guides/configure-mcp-servers',
     site: 'calendar.google.com',
@@ -142,7 +140,7 @@ export const CURATED: readonly Curated[] = [
     id: 'google-docs',
     server: 'google-docs',
     name: 'Google Docs',
-    description: "Google's own server: read and edit Google Docs.",
+    description: 'Read and edit Google Docs.',
     homepage:
       'https://developers.google.com/workspace/docs/api/guides/configure-mcp-server',
     site: 'docs.google.com',
@@ -156,8 +154,7 @@ export const CURATED: readonly Curated[] = [
     id: 'google-sheets',
     server: 'google-sheets',
     name: 'Google Sheets',
-    description:
-      "Google's own server: read spreadsheets, write values and formulas.",
+    description: 'Read spreadsheets, write values and formulas.',
     homepage:
       'https://developers.google.com/workspace/sheets/api/guides/configure-mcp-server',
     site: 'sheets.google.com',
@@ -182,8 +179,7 @@ export const CURATED: readonly Curated[] = [
     id: 'n8n',
     server: 'n8n',
     name: 'n8n',
-    description:
-      "Your n8n instance's own server: find, run and build workflows.",
+    description: 'Find, run and build workflows.',
     homepage: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
     site: 'n8n.io',
     tags: ['workflows', 'automation'],
