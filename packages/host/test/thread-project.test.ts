@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, realpathSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
+
+import {MAX_PROJECT_IMAGE_CHARS} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
@@ -104,7 +106,7 @@ test('plan names both projects and refuses the one the thread is in', async () =
   const host = threadProjectHost(ctx, thread.id);
 
   assert.deepEqual(
-    {...host.plan({action: 'move', to: 'ROKURA'}), projectId: '…'},
+    {...(await host.plan({action: 'move', to: 'ROKURA'})), projectId: '…'},
     {
       action: 'move',
       projectId: '…',
@@ -114,13 +116,13 @@ test('plan names both projects and refuses the one the thread is in', async () =
     },
   );
 
-  assert.throws(
-    () => host.plan({action: 'move', to: 'Data Exploration'}),
+  await assert.rejects(
+    async () => host.plan({action: 'move', to: 'Data Exploration'}),
     /already in/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'move', to: 'nope'}),
+  await assert.rejects(
+    async () => host.plan({action: 'move', to: 'nope'}),
     /No workspace is called "nope"/,
   );
 });
@@ -131,7 +133,7 @@ test('moving points the thread, its sandbox and the open view at the new project
 
   const text = await host.apply({
     domain: 'project',
-    ...host.plan({action: 'move', to: 'rokura'}),
+    ...(await host.plan({action: 'move', to: 'rokura'})),
   });
 
   assert.equal(store.thread(thread.id)?.projectId, rokura.id);
@@ -156,7 +158,7 @@ test("a thread that isn't open moves without opening it", async () => {
 
   await host.apply({
     domain: 'project',
-    ...host.plan({action: 'move', to: 'rokura'}),
+    ...(await host.plan({action: 'move', to: 'rokura'})),
   });
 
   assert.equal(store.activeThreadId, other.id);
@@ -175,7 +177,7 @@ test('a failed sandbox move leaves the thread where it was', async () => {
   await assert.rejects(
     host.apply({
       domain: 'project',
-      ...host.plan({action: 'move', to: 'rokura'}),
+      ...(await host.plan({action: 'move', to: 'rokura'})),
     }),
     /Couldn't move this thread: bad folder/,
   );
@@ -188,7 +190,7 @@ test('create plans a new local project, validates paths, and defaults the name',
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'new-proj-')));
   const host = threadProjectHost(ctx, thread.id);
 
-  assert.deepEqual(host.plan({action: 'create', dirs: [newDir]}), {
+  assert.deepEqual(await host.plan({action: 'create', dirs: [newDir]}), {
     action: 'create',
     from: 'Data Exploration',
     to: path.basename(newDir),
@@ -198,7 +200,12 @@ test('create plans a new local project, validates paths, and defaults the name',
   });
 
   assert.deepEqual(
-    host.plan({action: 'create', name: 'My App', dirs: [newDir], move: true}),
+    await host.plan({
+      action: 'create',
+      name: 'My App',
+      dirs: [newDir],
+      move: true,
+    }),
     {
       action: 'create',
       from: 'Data Exploration',
@@ -209,23 +216,24 @@ test('create plans a new local project, validates paths, and defaults the name',
     },
   );
 
-  assert.throws(
-    () => host.plan({action: 'create'}),
+  await assert.rejects(
+    async () => host.plan({action: 'create'}),
     /needs at least one folder/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'create', dirs: ['relative/path']}),
+  await assert.rejects(
+    async () => host.plan({action: 'create', dirs: ['relative/path']}),
     /must be absolute/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'create', dirs: ['/definitely/not/existing/dir']}),
+  await assert.rejects(
+    async () =>
+      host.plan({action: 'create', dirs: ['/definitely/not/existing/dir']}),
     /does not exist/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'create', dirs: [rokuraDir]}),
+  await assert.rejects(
+    async () => host.plan({action: 'create', dirs: [rokuraDir]}),
     /already exists: "rokura"/,
   );
 });
@@ -238,7 +246,7 @@ test('create registers a project without moving, or with moving when requested',
 
   const stayText = await host.apply({
     domain: 'project',
-    ...host.plan({action: 'create', name: 'Alpha', dirs: [dirA]}),
+    ...(await host.plan({action: 'create', name: 'Alpha', dirs: [dirA]})),
   });
 
   const alpha = store.projects.find(p => p.name === 'Alpha');
@@ -250,7 +258,12 @@ test('create registers a project without moving, or with moving when requested',
 
   const moveText = await host.apply({
     domain: 'project',
-    ...host.plan({action: 'create', name: 'Beta', dirs: [dirB], move: true}),
+    ...(await host.plan({
+      action: 'create',
+      name: 'Beta',
+      dirs: [dirB],
+      move: true,
+    })),
   });
 
   const beta = store.projects.find(p => p.name === 'Beta');
@@ -266,17 +279,17 @@ test('create respects cloud-only mode and supports git repos', async () => {
   const newDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'cloud-deny-')));
   const host = threadProjectHost(ctx, thread.id);
 
-  assert.throws(
-    () => host.plan({action: 'create', dirs: [newDir]}),
+  await assert.rejects(
+    async () => host.plan({action: 'create', dirs: [newDir]}),
     /in the cloud/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'create', repos: [{url: 'not-a-url'}]}),
+  await assert.rejects(
+    async () => host.plan({action: 'create', repos: [{url: 'not-a-url'}]}),
     /https or ssh URL/,
   );
 
-  const plan = host.plan({
+  const plan = await host.plan({
     action: 'create',
     repos: [{url: 'https://github.com/n8n-io/n8n.git', branch: 'main'}],
     move: true,
@@ -309,7 +322,7 @@ test('show includes current workspace settings and update applies changes', asyn
   assert.match(shown, /Long-term memory: On/);
   assert.match(shown, /Warn about shared commits: Off/);
 
-  const plan = host.plan({
+  const plan = await host.plan({
     action: 'update',
     name: 'Analytics',
     icon: {glyph: 'rocket', color: 'blue', background: false},
@@ -349,24 +362,24 @@ test('show includes current workspace settings and update applies changes', asyn
   assert.equal(updated.machineSize, 'large');
 
   // Re-applying identical values fails as a no-op.
-  assert.throws(
-    () => host.plan({action: 'update', name: 'Analytics', memory: false}),
+  await assert.rejects(
+    async () => host.plan({action: 'update', name: 'Analytics', memory: false}),
     /Nothing would change/,
   );
 
   // Invalid icon glyph/color and removing the last folder are refused.
-  assert.throws(
-    () => host.plan({action: 'update', icon: {glyph: 'not-a-glyph'}}),
+  await assert.rejects(
+    async () => host.plan({action: 'update', icon: {glyph: 'not-a-glyph'}}),
     /Unknown icon glyph/,
   );
 
-  assert.throws(
-    () => host.plan({action: 'update', icon: {color: 'not-a-color'}}),
+  await assert.rejects(
+    async () => host.plan({action: 'update', icon: {color: 'not-a-color'}}),
     /Unknown icon color/,
   );
 
-  assert.throws(
-    () =>
+  await assert.rejects(
+    async () =>
       host.plan({
         action: 'update',
         remove_dirs: updated.sources
@@ -374,5 +387,161 @@ test('show includes current workspace settings and update applies changes', asyn
           .map(s => s.path),
       }),
     /must keep at least one/,
+  );
+});
+
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+);
+
+const TINY_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>';
+
+test('update supports custom image icons from relative/absolute paths and data URLs, and switches cleanly to glyph or null', async () => {
+  const {store, ctx, data, thread, dataDir} = await setup();
+  mkdirSync(path.join(dataDir, 'public'), {recursive: true});
+  const svgRel = 'public/logo.svg';
+  const svgAbs = path.join(dataDir, svgRel);
+  writeFileSync(svgAbs, TINY_SVG);
+  const pngAbs = path.join(dataDir, 'public', 'icon.png');
+  writeFileSync(pngAbs, TINY_PNG);
+
+  // Track downscale requests through ctx.env.images.
+  const scaledCalls: Array<{file: string; edge?: number}> = [];
+  (ctx as {env?: unknown}).env = {
+    images: {
+      downscale: async (
+        bytes: Buffer,
+        mediaType: 'image/png' | 'image/jpeg',
+      ) => ({
+        bytes,
+        mediaType,
+      }),
+      dataUrl: async (file: string, edge?: number) => {
+        scaledCalls.push({file, edge});
+
+        return `data:image/png;base64,${TINY_PNG.toString('base64')}`;
+      },
+    },
+  };
+
+  const host = threadProjectHost(ctx, thread.id);
+
+  // 1. Relative SVG path inside workspace.
+  const svgPlan = await host.plan({action: 'update', icon: {image: svgRel}});
+  assert.equal(svgPlan.action, 'update');
+  assert.equal(svgPlan.changes?.[0]?.label, 'Icon');
+  assert.equal(svgPlan.changes?.[0]?.after, 'Custom image (logo.svg)');
+  assert.match(
+    svgPlan.update?.icon?.image ?? '',
+    /^data:image\/svg\+xml;base64,/,
+  );
+
+  assert.equal(svgPlan.update?.icon?.background, undefined);
+
+  await host.apply({domain: 'project', ...svgPlan});
+  assert.match(
+    store.project(data.id)?.icon?.image ?? '',
+    /^data:image\/svg\+xml;base64,/,
+  );
+
+  assert.match(host.show(), /Icon: Custom image/);
+
+  // Re-applying the exact same image is a no-op.
+  await assert.rejects(
+    async () => host.plan({action: 'update', icon: {image: svgRel}}),
+    /Nothing would change/,
+  );
+
+  // 2. Absolute PNG path goes through env.images.dataUrl with edge 128.
+  const pngPlan = await host.plan({action: 'update', icon: {image: pngAbs}});
+  assert.equal(scaledCalls.length, 1);
+  assert.equal(scaledCalls[0]?.file, pngAbs);
+  assert.equal(scaledCalls[0]?.edge, 128);
+  assert.equal(pngPlan.changes?.[0]?.after, 'Custom image (icon.png)');
+  assert.match(pngPlan.update?.icon?.image ?? '', /^data:image\/png;base64,/);
+
+  await host.apply({domain: 'project', ...pngPlan});
+  assert.match(
+    store.project(data.id)?.icon?.image ?? '',
+    /^data:image\/png;base64,/,
+  );
+
+  // 3. Base64 data URL directly.
+  const dataUrl = `data:image/svg+xml;base64,${Buffer.from(TINY_SVG).toString('base64')}`;
+  const urlPlan = await host.plan({action: 'update', icon: {image: dataUrl}});
+  assert.equal(urlPlan.changes?.[0]?.after, 'Custom image (data URL)');
+  assert.equal(urlPlan.update?.icon?.image, dataUrl);
+  await host.apply({domain: 'project', ...urlPlan});
+  assert.equal(store.project(data.id)?.icon?.image, dataUrl);
+
+  // 4. Switching back to a glyph clears the stale image field cleanly.
+  const glyphPlan = await host.plan({
+    action: 'update',
+    icon: {glyph: 'rocket', color: 'teal'},
+  });
+
+  assert.equal(glyphPlan.update?.icon?.image, undefined);
+  assert.equal(glyphPlan.update?.icon?.glyph, 'rocket');
+  assert.equal(glyphPlan.update?.icon?.color, 'teal');
+  assert.equal(glyphPlan.changes?.[0]?.before, 'Custom image');
+  assert.equal(glyphPlan.changes?.[0]?.after, 'rocket (teal)');
+  await host.apply({domain: 'project', ...glyphPlan});
+  assert.equal(store.project(data.id)?.icon?.image, undefined);
+  assert.equal(store.project(data.id)?.icon?.glyph, 'rocket');
+
+  // 5. Explicitly removing image with image: null restores glyph/color.
+  await host.apply({
+    domain: 'project',
+    ...(await host.plan({action: 'update', icon: {image: pngAbs}})),
+  });
+
+  assert.ok(store.project(data.id)?.icon?.image);
+  const removeImgPlan = await host.plan({
+    action: 'update',
+    icon: {image: null},
+  });
+
+  assert.equal(removeImgPlan.update?.icon?.image, undefined);
+  assert.equal(removeImgPlan.update?.icon?.glyph, 'rocket');
+  await host.apply({domain: 'project', ...removeImgPlan});
+  assert.equal(store.project(data.id)?.icon?.image, undefined);
+
+  // 6. Resetting to null clears icon completely.
+  const resetPlan = await host.plan({action: 'update', icon: null});
+  assert.equal(resetPlan.update?.icon, null);
+  await host.apply({domain: 'project', ...resetPlan});
+  assert.equal(store.project(data.id)?.icon, undefined);
+
+  // 7. Validation errors: missing file, unsupported format, bad data URL, oversized SVG.
+  await assert.rejects(
+    async () =>
+      host.plan({action: 'update', icon: {image: 'public/missing.png'}}),
+    /not found/,
+  );
+
+  const txtFile = path.join(dataDir, 'notes.txt');
+  writeFileSync(txtFile, 'hello world');
+  await assert.rejects(
+    async () => host.plan({action: 'update', icon: {image: txtFile}}),
+    /Unsupported image format/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        icon: {image: 'data:text/plain;base64,SGk='},
+      }),
+    /Unsupported image data URL/,
+  );
+
+  const hugeSvg = `<svg xmlns="http://www.w3.org/2000/svg">${'a'.repeat(MAX_PROJECT_IMAGE_CHARS)}</svg>`;
+  const hugeSvgPath = path.join(dataDir, 'huge.svg');
+  writeFileSync(hugeSvgPath, hugeSvg);
+  await assert.rejects(
+    async () => host.plan({action: 'update', icon: {image: hugeSvgPath}}),
+    /too large/,
   );
 });

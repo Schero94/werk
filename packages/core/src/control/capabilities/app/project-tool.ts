@@ -35,7 +35,12 @@ export type ProjectPlanInput =
       action: 'update';
       workspace?: string;
       name?: string;
-      icon?: {glyph?: string; color?: string; background?: boolean} | null;
+      icon?: {
+        glyph?: string;
+        color?: string;
+        background?: boolean;
+        image?: string | null;
+      } | null;
       add_dirs?: string[];
       remove_dirs?: string[];
       add_repos?: Array<{url: string; branch?: string}>;
@@ -69,7 +74,7 @@ export interface ProjectHost {
   /** The project this thread is in and the user's other projects, as text for the agent. */
   show(): string;
   /** The move or project creation a call would make; throws, saying why, when it can't be made. */
-  plan(input: ProjectPlanInput): ProjectPlan;
+  plan(input: ProjectPlanInput): ProjectPlan | Promise<ProjectPlan>;
   /** Applies the move or project creation the user approved, mid-turn; returns what the agent should know after. */
   apply(proposal: Proposal): Promise<string>;
   /**
@@ -144,11 +149,19 @@ const Input = z.object({
         .boolean()
         .optional()
         .describe('Show a tinted background behind the icon (default true).'),
+      image: z
+        .string()
+        .max(200_000)
+        .nullable()
+        .optional()
+        .describe(
+          'Custom icon image: a local file path (relative to the workspace, absolute, or ~/...) or a base64 data URL (PNG, JPEG, WebP, GIF, or SVG). Shown instead of the glyph when set. Pass null (or omit while setting glyph/color) to remove a custom image.',
+        ),
     })
     .nullable()
     .optional()
     .describe(
-      'update: set the workspace icon (glyph, color, background), or null to reset to the default icon.',
+      'update: set the workspace icon (glyph/color/background, or a custom image file path / data URL), or null to reset to the default icon.',
     ),
   add_dirs: z
     .array(z.string().max(4096))
@@ -244,12 +257,12 @@ export function projectAppTool(host: ProjectHost) {
     needs: {move: ['to']},
     description: DESCRIPTION,
     schema: Input,
-    propose(input) {
+    async propose(input) {
       if (input.action === 'show') return null;
 
       const plan =
         input.action === 'create'
-          ? host.plan({
+          ? await host.plan({
               action: 'create',
               ...(input.name !== undefined && {name: input.name}),
               ...(input.dirs !== undefined && {dirs: input.dirs}),
@@ -257,7 +270,7 @@ export function projectAppTool(host: ProjectHost) {
               ...(input.move !== undefined && {move: input.move}),
             })
           : input.action === 'update'
-            ? host.plan({
+            ? await host.plan({
                 action: 'update',
                 ...(input.workspace !== undefined && {
                   workspace: input.workspace,
@@ -291,7 +304,7 @@ export function projectAppTool(host: ProjectHost) {
                   cloud_secret_files: input.cloud_secret_files,
                 }),
               })
-            : host.plan({action: 'move', to: input.to!});
+            : await host.plan({action: 'move', to: input.to!});
 
       return {
         domain: 'project',

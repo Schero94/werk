@@ -190,3 +190,47 @@ test('projectAppTool proposes create, allows revising name and move, and applies
   assert.equal(res.summary, 'Added My App and moved there');
   assert.equal(applied.length, 1);
 });
+
+test('projectAppTool forwards icon.image in update action', async () => {
+  const seen: unknown[] = [];
+  const host: ProjectHost = {
+    show: () => '',
+    async plan(input) {
+      seen.push(input);
+
+      return {
+        action: 'update',
+        projectId: 'p1',
+        from: 'Data',
+        to: 'Data',
+        folders: ['/p1'],
+        changes: [{label: 'Icon', after: 'Custom image (logo.svg)'}],
+        update: {
+          icon: {
+            glyph: 'stack',
+            color: 'gray',
+            image: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+          },
+        },
+      };
+    },
+    async apply() {
+      return "Updated Data's settings";
+    },
+    placeOf: () => undefined,
+  };
+
+  const tool = projectAppTool(host);
+  const input = {
+    action: 'update' as const,
+    icon: {image: 'public/logo.svg'},
+  };
+
+  const approval = await tool.policy.approval?.(input, {} as never);
+  assert.ok(approval && approval.action.kind === 'app');
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], {
+    action: 'update',
+    icon: {image: 'public/logo.svg'},
+  });
+});
