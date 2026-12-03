@@ -1009,7 +1009,7 @@ function PendingView({
         {cleanupProject && (
           <SettingsRow
             title="Tidy up"
-            description={`Tidy what's saved for ${cleanupProject.name}, your own memory and shared memories: file entries under topics, note when each applies, merge duplicates and mark what the code no longer has. One-off details and facts about other work show up here to dismiss or keep.`}
+            description="Organize memories into topics, merge duplicates, and flag anything outdated for review."
           >
             <Button
               type="button"
