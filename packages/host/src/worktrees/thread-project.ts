@@ -1,8 +1,10 @@
 import {existsSync, realpathSync, statSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {
   basename,
   dirname,
+  extname,
   isAbsolute,
   join,
   relative,
@@ -14,8 +16,12 @@ import type {ProjectUpdatePatch, ProposalChange} from '@n8n-loop/protocol';
 import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import {PROJECT_GLYPHS} from '@n8n-loop/protocol/host-api/project-icons';
 import {
+  MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
+  PROJECT_ICON_RASTER_SIZE,
+  PROJECT_IMAGE_DATA_URL_RE,
   type ProjectColor,
+  type ProjectIcon,
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
@@ -52,6 +58,59 @@ interface Place {
 }
 
 const REPO_URL_RE = /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/;
+
+const ICON_IMAGE_EXT_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+};
+
+/** Sniff an image file's MIME type from its bytes or extension, for the formats project icons accept. */
+function sniffIconImageType(bytes: Buffer, file: string): string | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  )
+    return 'image/png';
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  )
+    return 'image/jpeg';
+  if (
+    bytes.length >= 6 &&
+    bytes.subarray(0, 6).toString('ascii').startsWith('GIF8')
+  )
+    return 'image/gif';
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+  )
+    return 'image/webp';
+
+  const byExt = ICON_IMAGE_EXT_TYPES[extname(file).toLowerCase()];
+
+  if (byExt === 'image/svg+xml') {
+    const head = bytes.subarray(0, 2048).toString('utf8').trimStart();
+    if (head.includes('<svg')) return 'image/svg+xml';
+
+    return null;
+  }
+
+  return byExt ?? null;
+}
+
+/** Max raw file size we'll read for a workspace icon (10 MB) before downscaling/checking. */
+const MAX_ICON_SOURCE_BYTES = 10 * 1024 * 1024;
 
 function expandHome(raw: string): string {
   const trimmed = raw.trim();
@@ -204,13 +263,149 @@ export function threadProjectHost(
 
   const formatIcon = (
     icon:
-      | {glyph: string; color: string; background?: boolean}
+      | {glyph: string; color: string; image?: string; background?: boolean}
       | null
       | undefined,
+    imageLabel?: string,
   ) =>
     !icon
       ? 'Default'
-      : `${icon.glyph} (${icon.color}${icon.background === false ? ', no background' : ''})`;
+      : icon.image
+        ? imageLabel
+          ? `Custom image (${imageLabel})`
+          : 'Custom image'
+        : `${icon.glyph} (${icon.color}${icon.background === false ? ', no background' : ''})`;
+
+  /**
+   * Resolves a workspace icon image from either a data URL or a local file path (relative to the target workspace's
+   * folders, the thread's current checkout, or absolute / `~`). Returns the validated data URL and a short label for
+   * the proposal card.
+   */
+  async function loadIconImage(
+    raw: string,
+    targetProjectId: string,
+  ): Promise<{dataUrl: string; label: string}> {
+    const trimmed = raw.trim();
+    if (!trimmed)
+      throw new Error(
+        'Icon image must be a file path or a base64 data URL (PNG, JPEG, WebP, GIF, or SVG).',
+      );
+
+    if (trimmed.startsWith('data:')) {
+      if (trimmed.length > MAX_PROJECT_IMAGE_CHARS)
+        throw new Error(
+          'That image is too large to save as a workspace icon; keep it under 150 KB.',
+        );
+      if (!PROJECT_IMAGE_DATA_URL_RE.test(trimmed))
+        throw new Error(
+          'Unsupported image data URL. Use a base64 PNG, JPEG, WebP, GIF, or SVG data URL.',
+        );
+
+      return {dataUrl: trimmed, label: 'data URL'};
+    }
+
+    const expanded = expandHome(trimmed);
+    let resolvedPath: string | undefined;
+
+    if (isAbsolute(expanded)) {
+      resolvedPath = resolve(expanded);
+    } else {
+      // Search candidate roots: the thread's own checkout (if editing this workspace), then the target's folders, then
+      // this thread's folders.
+      const candidates: string[] = [];
+      const current = store.thread(threadId);
+      const targetMounts = store
+        .mounts(
+          targetProjectId,
+          current?.projectId === targetProjectId ? threadId : null,
+        )
+        .map(m => m.path);
+
+      candidates.push(...targetMounts);
+
+      if (current && current.projectId !== targetProjectId) {
+        candidates.push(
+          ...store.mounts(current.projectId, threadId).map(m => m.path),
+        );
+      }
+
+      for (const root of candidates) {
+        const candidate = resolve(root, expanded);
+
+        if (existsSync(candidate)) {
+          resolvedPath = candidate;
+          break;
+        }
+      }
+
+      if (!resolvedPath) {
+        if (candidates.length === 0)
+          throw new Error(
+            `Relative image path "${trimmed}" cannot be resolved because this workspace has no local folders. Pass an absolute path or a base64 data URL.`,
+          );
+
+        throw new Error(
+          `Icon image file not found: "${trimmed}" (looked in ${candidates.join(', ')}).`,
+        );
+      }
+    }
+
+    if (!existsSync(resolvedPath))
+      throw new Error(`Icon image file does not exist: "${resolvedPath}".`);
+
+    let st;
+
+    try {
+      st = statSync(resolvedPath);
+    } catch {
+      throw new Error(`Couldn't read icon image file: "${resolvedPath}".`);
+    }
+
+    if (!st.isFile())
+      throw new Error(`Icon image path is not a file: "${resolvedPath}".`);
+    if (st.size === 0)
+      throw new Error(`Icon image file is empty: "${resolvedPath}".`);
+    if (st.size > MAX_ICON_SOURCE_BYTES)
+      throw new Error(
+        `Icon image file is too large (${Math.round(st.size / (1024 * 1024))} MB): "${resolvedPath}".`,
+      );
+
+    const bytes = await readFile(resolvedPath);
+    const mime = sniffIconImageType(bytes, resolvedPath);
+
+    if (!mime)
+      throw new Error(
+        `Unsupported image format for "${basename(resolvedPath)}". Use a PNG, JPEG, WebP, GIF, or SVG.`,
+      );
+
+    let dataUrl: string;
+
+    if (mime === 'image/svg+xml') {
+      dataUrl = `data:image/svg+xml;base64,${bytes.toString('base64')}`;
+      if (dataUrl.length > MAX_PROJECT_IMAGE_CHARS)
+        throw new Error(
+          `That SVG is too large to save as a workspace icon; keep it under 150 KB ("${basename(resolvedPath)}").`,
+        );
+    } else {
+      // Scale raster images down to PROJECT_ICON_RASTER_SIZE (128px) via the host's image codec when available
+      // (Electron nativeImage on desktop), falling back to the raw bytes in headless/test hosts.
+      const scaled = await ctx.env?.images
+        ?.dataUrl(resolvedPath, PROJECT_ICON_RASTER_SIZE)
+        .catch(() => null);
+
+      dataUrl =
+        scaled && PROJECT_IMAGE_DATA_URL_RE.test(scaled)
+          ? scaled
+          : `data:${mime};base64,${bytes.toString('base64')}`;
+
+      if (dataUrl.length > MAX_PROJECT_IMAGE_CHARS)
+        throw new Error(
+          `That image is too large to save as a workspace icon; keep it under 150 KB ("${basename(resolvedPath)}").`,
+        );
+    }
+
+    return {dataUrl, label: basename(resolvedPath)};
+  }
 
   const describeSettings = (
     proj: NonNullable<ReturnType<typeof store.project>>,
@@ -251,7 +446,7 @@ export function threadProjectHost(
       ].join('\n');
     },
 
-    plan(input) {
+    async plan(input) {
       const {t, p} = here();
 
       if (input.action === 'move') {
@@ -325,6 +520,17 @@ export function threadProjectHost(
               });
             }
           } else {
+            const settingImage =
+              typeof input.icon.image === 'string' &&
+              input.icon.image.trim() !== '';
+
+            const clearingImage =
+              input.icon.image === null ||
+              (input.icon.image === undefined &&
+                (input.icon.glyph !== undefined ||
+                  input.icon.color !== undefined ||
+                  input.icon.background !== undefined));
+
             const glyph = (
               input.icon.glyph?.trim() ||
               target.icon?.glyph ||
@@ -345,28 +551,49 @@ export function threadProjectHost(
               throw new Error(
                 `Unknown icon color "${color}". Pick one of: ${PROJECT_COLORS.join(', ')}.`,
               );
-            const background =
-              input.icon.background ?? target.icon?.background ?? true;
 
-            const nextIcon = {
+            let nextImage: string | undefined;
+            let imageLabel: string | undefined;
+
+            if (settingImage) {
+              const loaded = await loadIconImage(input.icon.image!, target.id);
+
+              nextImage = loaded.dataUrl;
+              imageLabel = loaded.label;
+            } else if (!clearingImage) {
+              nextImage = target.icon?.image;
+            }
+
+            const background = nextImage
+              ? undefined
+              : (input.icon.background ?? target.icon?.background ?? true);
+
+            const nextIcon: ProjectIcon = {
               glyph,
               color: color as ProjectColor,
-              background,
+              ...(nextImage ? {image: nextImage} : {}),
+              ...(background !== undefined ? {background} : {}),
             };
 
             const cur = target.icon;
 
-            if (
-              !cur ||
-              cur.glyph !== nextIcon.glyph ||
-              cur.color !== nextIcon.color ||
-              (cur.background ?? true) !== nextIcon.background
-            ) {
+            const same =
+              cur !== undefined &&
+              cur.glyph === nextIcon.glyph &&
+              cur.color === nextIcon.color &&
+              (cur.image ?? undefined) === (nextIcon.image ?? undefined) &&
+              Boolean(
+                cur.image
+                  ? true
+                  : (cur.background ?? true) === (nextIcon.background ?? true),
+              );
+
+            if (!same) {
               update.icon = nextIcon;
               changes.push({
                 label: 'Icon',
                 before: formatIcon(cur),
-                after: formatIcon(nextIcon),
+                after: formatIcon(nextIcon, imageLabel),
               });
             }
           }
@@ -785,6 +1012,9 @@ export function threadProjectHost(
                 : {
                     glyph: patch.icon.glyph,
                     color: patch.icon.color as ProjectColor,
+                    ...(patch.icon.image !== undefined && {
+                      image: patch.icon.image,
+                    }),
                     ...(patch.icon.background !== undefined && {
                       background: patch.icon.background,
                     }),

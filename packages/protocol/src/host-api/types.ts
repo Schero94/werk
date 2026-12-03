@@ -125,6 +125,13 @@ export type ProjectColor = (typeof PROJECT_COLORS)[number];
 /** An uploaded project icon is kept inline in workspace.json, so it stays small: about 150 KB once decoded. */
 export const MAX_PROJECT_IMAGE_CHARS = 200_000;
 
+/** Largest side, in pixels, a raster project icon is scaled down to; keeps tiles sharp on 2x/3x displays. */
+export const PROJECT_ICON_RASTER_SIZE = 128;
+
+/** Data URLs allowed for a project's custom icon image (PNG, JPEG, WebP, GIF or SVG). */
+export const PROJECT_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/;
+
 /** What new worktrees copy from the main checkout until the account-wide setting is changed. */
 export const DEFAULT_WORKTREE_COPY: readonly string[] = ['.env*'];
 

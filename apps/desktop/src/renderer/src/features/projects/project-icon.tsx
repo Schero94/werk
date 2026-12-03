@@ -2,6 +2,7 @@ import type {ProjectGlyphId} from '@n8n-loop/protocol/host-api/project-icons';
 import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
+  PROJECT_ICON_RASTER_SIZE,
   type ProjectColor,
   type ProjectIcon,
 } from '@n8n-loop/protocol/host-api/types';
@@ -372,9 +373,6 @@ function firstEmoji(text: string): string | null {
   return null;
 }
 
-/** Largest side, in pixels, an uploaded raster image is scaled down to; keeps tiles sharp on 2x/3x displays. */
-const RASTER_SIZE = 128;
-
 const IMAGE_TYPES = [
   'image/png',
   'image/jpeg',
@@ -411,7 +409,7 @@ async function iconImage(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(
     1,
-    RASTER_SIZE / Math.max(bitmap.width, bitmap.height),
+    PROJECT_ICON_RASTER_SIZE / Math.max(bitmap.width, bitmap.height),
   );
 
   const canvas = document.createElement('canvas');

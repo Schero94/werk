@@ -7,6 +7,7 @@ import {
   type ProposalCardProps,
   ProposalNote,
 } from '@/components/proposal-card';
+import {ProjectTile} from '@/features/projects/project-icon';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
@@ -240,22 +241,37 @@ export function ProjectProposalCard({
 
       {updating && proposal.changes && proposal.changes.length > 0 && (
         <dl className="mx-3 mt-1.5 overflow-hidden rounded-(--radius-control) border border-hairline-soft bg-surface-soft">
-          {proposal.changes.map(c => (
-            <div
-              key={c.label}
-              className="flex flex-col gap-0.5 border-t border-hairline-soft px-3 py-2 first:border-t-0"
-            >
-              <dt className="type-caption text-muted-soft">{c.label}</dt>
-              {c.before !== undefined && (
-                <dd className="type-caption whitespace-pre-wrap text-muted-soft line-through">
-                  {c.before}
-                </dd>
-              )}
-              <dd className="type-small whitespace-pre-wrap text-ink">
-                {c.after}
-              </dd>
-            </div>
-          ))}
+          {proposal.changes.map(c => {
+            const iconPreview =
+              c.label === 'Icon' && proposal.update?.icon !== undefined;
+
+            return (
+              <div
+                key={c.label}
+                className="flex flex-col gap-0.5 border-t border-hairline-soft px-3 py-2 first:border-t-0"
+              >
+                <dt className="type-caption text-muted-soft">{c.label}</dt>
+                {c.before !== undefined && (
+                  <dd className="type-caption whitespace-pre-wrap text-muted-soft line-through">
+                    {c.before}
+                  </dd>
+                )}
+                {iconPreview ? (
+                  <dd className="flex items-center gap-2 pt-0.5 type-small text-ink">
+                    <ProjectTile
+                      icon={proposal.update?.icon ?? undefined}
+                      size={28}
+                    />
+                    <span className="min-w-0 truncate">{c.after}</span>
+                  </dd>
+                ) : (
+                  <dd className="type-small whitespace-pre-wrap text-ink">
+                    {c.after}
+                  </dd>
+                )}
+              </div>
+            );
+          })}
         </dl>
       )}
 

@@ -1,6 +1,11 @@
 import {z} from 'zod';
 
 import type {BotInput} from './host-api/bots.ts';
+import {
+  MAX_PROJECT_IMAGE_CHARS,
+  PROJECT_COLORS,
+  PROJECT_IMAGE_DATA_URL_RE,
+} from './host-api/types.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
@@ -28,7 +33,12 @@ const ProjectUpdatePatch = z.object({
   icon: z
     .object({
       glyph: z.string().max(40),
-      color: z.string().max(40),
+      color: z.enum(PROJECT_COLORS),
+      image: z
+        .string()
+        .max(MAX_PROJECT_IMAGE_CHARS)
+        .regex(PROJECT_IMAGE_DATA_URL_RE, 'Not a supported image.')
+        .optional(),
       background: z.boolean().optional(),
     })
     .nullable()

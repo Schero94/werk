@@ -11,7 +11,11 @@ import {
   SubagentAccess,
   ThreadPlacementDefault,
 } from '../index.ts';
-import {MAX_PROJECT_IMAGE_CHARS, PROJECT_COLORS} from './types.ts';
+import {
+  MAX_PROJECT_IMAGE_CHARS,
+  PROJECT_COLORS,
+  PROJECT_IMAGE_DATA_URL_RE,
+} from './types.ts';
 
 export {
   AddModelInput,
@@ -164,10 +168,7 @@ export const ProjectIconInput = z.strictObject({
   image: z
     .string()
     .max(MAX_PROJECT_IMAGE_CHARS)
-    .regex(
-      /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/,
-      'Not a supported image.',
-    )
+    .regex(PROJECT_IMAGE_DATA_URL_RE, 'Not a supported image.')
     .optional(),
   background: z.boolean().optional(),
 });
