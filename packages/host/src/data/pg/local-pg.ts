@@ -13,6 +13,7 @@ import {join, resolve} from 'node:path';
 
 import EmbeddedPostgresImport from 'embedded-postgres';
 
+import {migratePgliteCluster, needsPgliteMigration} from './migrate-pglite';
 import {ServerSql} from './server-sql';
 import type {Sql, SqlValue} from './sql';
 
@@ -92,6 +93,7 @@ function clearStalePid(pgDir: string): void {
     const firstLine = readFileSync(pidFile, 'utf8')
       .split(/\r?\n/, 1)[0]
       ?.trim();
+
     const pid = Number(firstLine);
     if (!isProcessAlive(pid)) unlinkSync(pidFile);
   } catch {
@@ -206,6 +208,13 @@ export async function openLocalPostgres(dir?: string): Promise<Sql> {
 
   const persistent = Boolean(dir);
   const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-loop-pg-'));
+
+  if (persistent && needsPgliteMigration(databaseDir)) {
+    await migratePgliteCluster(databaseDir, stagingDir =>
+      startEmbeddedPostgres({databaseDir: stagingDir, persistent: true}),
+    );
+  }
+
   const cluster = await startEmbeddedPostgres({databaseDir, persistent});
 
   try {
