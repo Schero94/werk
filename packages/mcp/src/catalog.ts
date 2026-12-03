@@ -30,6 +30,14 @@ const N8N_ICON = `data:image/svg+xml;base64,${Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -72 240 240"><path fill="#EA4B71" d="M48 96C52.5 96 54 94.5 54 90V78C54 60 60 54 78 54H90C108 54 114 60 114 78V90C114 94.5 115.5 96 120 96C124.5 96 126 94.5 126 90V78C126 60 132 54 150 54H162C180 54 186 60 186 78V90C186 94.5 187.5 96 192 96C196.5 96 198 94.5 198 90V78C198 60 204 54 222 54H234C238.5 54 240 52.5 240 48C240 43.5 238.5 42 234 42H222C204 42 198 36 198 18V6C198 1.5 196.5 0 192 0C187.5 0 186 1.5 186 6V18C186 36 180 42 162 42H150C132 42 126 36 126 18V6C126 1.5 124.5 0 120 0C115.5 0 114 1.5 114 6V18C114 36 108 42 90 42H78C60 42 54 36 54 18V6C54 1.5 52.5 0 48 0C43.5 0 42 1.5 42 6V18C42 36 36 42 18 42H6C1.5 42 0 43.5 0 48C0 52.5 1.5 54 6 54H18C36 54 42 60 42 78V90C42 94.5 43.5 96 48 96Z"/></svg>',
 ).toString('base64')}`;
 
+/**
+ * Todoist's mark in brand red (#E44332), bundled because its MCP server lives on ai.todoist.net,
+ * which has no site logo to fetch.
+ */
+const TODOIST_ICON = `data:image/svg+xml;base64,${Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 290 290"><rect x="4" y="4" width="282" height="282" rx="35" fill="#fff"/><path fill="#E44332" d="m277 2839c-117-28-223-126-257-237-19-61-20-90-18-317l3-250 253-144c206-117 261-144 292-144 32 0 125 49 549 288 572 322 526 304 631 241 57-33 76-70 48-93-7-6-274-159-593-339-566-320-581-328-635-328-52 0-66 6-270 123-118 68-230 132-248 143l-33 20 3-107 3-108 245-140c233-134 248-141 300-141 54 0 67 7 516 261 529 300 535 303 566 303 13 0 52-17 88-38 57-33 65-41 65-67 0-27-9-34-105-89-926-524-1096-616-1130-616-28 0-92 32-286 141-137 78-252 143-256 146-5 2-8-49-8-114v-119l253-144c221-127 257-144 297-144s96 28 545 282c375 211 509 282 534 282 19 0 59-15 97-36 55-31 64-40 64-64 0-27-28-44-577-353-318-179-592-332-610-341-61-30-55-33-382 153-116 67-213 121-216 121s-5-114-5-254c0-227 2-261 20-320 27-87 103-171 192-212l63-29h1170 1170l67 32c81 38 142 97 177 172l26 56v1135 1135l-26 56c-35 75-96 134-177 172l-67 32-1150 2c-649 1-1166-3-1188-8z" transform="matrix(.1 0 0 -.1 0 290)"/></svg>',
+).toString('base64')}`;
+
 /** The bundled logo of the curated server a config came from, matched by its URL. */
 export function curatedIcon(config: McpServerConfig): string | undefined {
   if (!config.url) return undefined;
@@ -208,6 +216,19 @@ export const CURATED: readonly Curated[] = [
     site: 'notion.com',
     tags: ['docs', 'wiki', 'notes'],
     config: {url: 'https://mcp.notion.com/mcp'},
+    ...oauth,
+  },
+  {
+    id: 'todoist',
+    server: 'todoist',
+    name: 'Todoist',
+    description: 'Create, read and update your Todoist tasks and projects.',
+    homepage:
+      'https://www.todoist.com/help/todoist/todoist-and-ai/use-todoist-in-claude-code-b1USJ4HB3',
+    site: 'todoist.com',
+    icon: TODOIST_ICON,
+    tags: ['tasks', 'todos', 'productivity', 'projects'],
+    config: {url: 'https://ai.todoist.net/mcp'},
     ...oauth,
   },
   {

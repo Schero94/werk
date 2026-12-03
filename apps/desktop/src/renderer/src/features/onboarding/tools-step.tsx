@@ -28,6 +28,7 @@ const FEATURED_ORDER = [
   'slack',
   'gmail',
   'google-calendar',
+  'todoist',
   'github',
   'google-drive',
   'google-docs',
