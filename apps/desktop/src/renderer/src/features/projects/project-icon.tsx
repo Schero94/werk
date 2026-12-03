@@ -26,6 +26,7 @@ import {
   Gem,
   Globe,
   Heart,
+  Image as ImageIcon,
   LayoutDashboard,
   Leaf,
   Lock,
@@ -39,17 +40,19 @@ import {
   Search as SearchIcon,
   Server,
   ShoppingCart,
+  Shuffle,
   Smartphone,
   Sparkles,
   Star,
   Target,
   Terminal,
+  Trash2,
   Upload as UploadIcon,
   Users,
   Wrench,
   Zap,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {type DragEvent, useCallback, useEffect, useRef, useState} from 'react';
 
 import {StackIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
@@ -128,6 +131,50 @@ const GLYPHS: Record<ProjectGlyphId, LucideIcon | typeof StackIcon> = {
   gem: Gem,
 };
 
+/** Search keywords per glyph so searching by concept (e.g. "ai", "api", "mobile") finds matching icons. */
+const GLYPH_KEYWORDS: Record<ProjectGlyphId, string> = {
+  stack: 'layers project default workspace',
+  box: 'package cube container',
+  package: 'npm bundle library module',
+  rocket: 'launch ship deploy release',
+  code: 'dev software engineering repo',
+  terminal: 'cli shell bash console',
+  globe: 'web internet site domain',
+  server: 'backend api host infra',
+  database: 'sql data storage postgres',
+  cloud: 'infra aws gcp hosting',
+  cpu: 'hardware ai compute chip',
+  smartphone: 'mobile ios android app',
+  layout: 'ui dashboard frontend',
+  bot: 'agent ai automation',
+  brain: 'memory intelligence llm',
+  sparkles: 'ai magic assistant',
+  zap: 'fast bolt energy automation',
+  bug: 'debug issue fix qa',
+  wrench: 'tools settings maintenance',
+  puzzle: 'plugin extension integration',
+  flask: 'lab experiment test research',
+  book: 'docs wiki knowledge',
+  pen: 'design write content',
+  palette: 'theme brand color art',
+  camera: 'media photo video',
+  music: 'audio sound voice',
+  gamepad: 'game play fun',
+  cart: 'shop store billing commerce',
+  briefcase: 'work business enterprise',
+  users: 'team people org community',
+  target: 'goal growth marketing',
+  compass: 'explore nav strategy',
+  anchor: 'stable core platform',
+  lock: 'auth security privacy',
+  heart: 'love health wellness',
+  star: 'favorite highlight',
+  flame: 'hot inference trending',
+  leaf: 'eco green sustainability',
+  feather: 'light blog writing',
+  gem: 'ruby craft quality',
+};
+
 const colorOf = (color: string | undefined) =>
   COLOR_HEX[color as ProjectColor] ?? COLOR_HEX.gray;
 
@@ -171,31 +218,47 @@ export function ProjectGlyph({
 }
 
 /**
- * A project's icon on a soft tile tinted with its color, for the app rail and the project column's header. An uploaded
- * image fills the tile instead; a project with no icon gets the muted stack on a grey tint.
+ * A project's icon on an elevated neutral tile with a hairline border and a luminous glyph, for the app rail and mobile
+ * workspace rows. An uploaded image fills the tile instead; a project with no icon gets the muted stack. When `active`,
+ * the tile highlights with a crisp border tinted by its color (or an outer ink ring for uploaded images).
  */
 export function ProjectTile({
   icon,
   size = 26,
+  active = false,
   className,
 }: {
   icon: ProjectIcon | undefined;
   size?: number;
+  active?: boolean;
   className?: string;
 }) {
   const color = colorOf(icon?.color);
+  // Mix toward --color-ink so glyphs brighten on dark tiles (--color-ink is white) and deepen on light tiles.
+  const glyphColor =
+    icon?.color === 'white'
+      ? 'var(--color-ink)'
+      : `color-mix(in srgb, ${color} 82%, var(--color-ink))`;
+
   const style = {
     width: size,
     height: size,
-    borderRadius: Math.round(size * 0.27),
+    borderRadius: Math.round(size * 0.28),
   };
 
   if (icon?.image)
     return (
       <span
         aria-hidden="true"
-        className={cn('inline-flex shrink-0 overflow-hidden', className)}
-        style={style}
+        className={cn(
+          'inline-flex shrink-0 overflow-hidden transition-shadow duration-(--duration-fast) ease-(--ease-out)',
+          active && 'ring-2 ring-ink/45 ring-offset-2 ring-offset-floor',
+          className,
+        )}
+        style={{
+          ...style,
+          boxShadow: active ? undefined : 'var(--shadow-card-edge)',
+        }}
       >
         <img
           src={icon.image}
@@ -210,19 +273,32 @@ export function ProjectTile({
     <span
       aria-hidden="true"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center',
+        'inline-flex shrink-0 items-center justify-center bg-surface transition-[background-color,box-shadow] duration-(--duration-fast) ease-(--ease-out)',
         className,
       )}
       style={{
         ...style,
-        backgroundColor: `color-mix(in srgb, ${color} 17%, transparent)`,
-        color,
+        backgroundColor: active
+          ? 'color-mix(in oklab, var(--color-surface), var(--color-ink) 5%)'
+          : undefined,
+        boxShadow: active
+          ? `inset 0 0 0 1.25px color-mix(in srgb, ${glyphColor} 70%, transparent), var(--shadow-sm)`
+          : 'inset 0 0 0 1px var(--color-hairline), var(--shadow-sm)',
+        color: glyphColor,
       }}
     >
       {icon ? (
-        <GlyphMark icon={icon} size={Math.round(size * 0.58)} />
+        <GlyphMark
+          icon={icon}
+          size={Math.round(size * 0.58)}
+          colorOverride={glyphColor}
+          strokeWidth={2.1}
+        />
       ) : (
-        <StackIcon size={Math.round(size * 0.58)} className="shrink-0" />
+        <StackIcon
+          size={Math.round(size * 0.58)}
+          className="shrink-0 text-muted-ink"
+        />
       )}
     </span>
   );
@@ -233,10 +309,14 @@ function GlyphMark({
   icon,
   size,
   onTile = false,
+  colorOverride,
+  strokeWidth,
 }: {
   icon: ProjectIcon;
   size: number;
   onTile?: boolean;
+  colorOverride?: string;
+  strokeWidth?: number;
 }) {
   if (icon.image)
     return (
@@ -255,14 +335,16 @@ function GlyphMark({
     return (
       <Glyph
         size={size}
-        strokeWidth={onTile ? 2.25 : 2}
+        strokeWidth={strokeWidth ?? (onTile ? 2.25 : 2)}
         className="shrink-0"
         style={{
-          color: !onTile
-            ? colorOf(icon.color)
-            : LIGHT_COLORS.has(icon.color)
-              ? ON_LIGHT
-              : '#ffffff',
+          color:
+            colorOverride ??
+            (!onTile
+              ? colorOf(icon.color)
+              : LIGHT_COLORS.has(icon.color)
+                ? ON_LIGHT
+                : '#ffffff'),
         }}
       />
     );
@@ -290,8 +372,8 @@ function firstEmoji(text: string): string | null {
   return null;
 }
 
-/** Largest side, in pixels, an uploaded raster image is scaled down to; icons are shown at 14 to 16px. */
-const RASTER_SIZE = 64;
+/** Largest side, in pixels, an uploaded raster image is scaled down to; keeps tiles sharp on 2x/3x displays. */
+const RASTER_SIZE = 128;
 
 const IMAGE_TYPES = [
   'image/png',
@@ -341,10 +423,14 @@ async function iconImage(file: File): Promise<string> {
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
 
-  return canvas.toDataURL('image/png');
+  const url = canvas.toDataURL('image/png');
+  if (url.length > MAX_PROJECT_IMAGE_CHARS)
+    throw new Error('That image is too large to save as a workspace icon.');
+
+  return url;
 }
 
-/** A button showing the project's icon that opens a Linear-style picker: a color, then an icon or an emoji. */
+/** A tile showing the project's icon that opens a tabbed picker: searchable icons & emoji, or image upload dropzone. */
 export function ProjectIconPicker({
   value,
   onChange,
@@ -353,26 +439,98 @@ export function ProjectIconPicker({
   /** Null goes back to the default icon. */
   onChange: (icon: ProjectIcon | null) => void;
 }) {
-  const [query, setQuery] = useState('');
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
-  const color: ProjectColor = value?.color ?? 'gray';
-  const background = value?.background ?? false;
-  const needle = query.trim().toLowerCase();
-  const glyphs = Object.entries(GLYPHS).filter(([id]) =>
-    id.toLowerCase().includes(needle),
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'icon' | 'image'>(
+    value?.image ? 'image' : 'icon',
   );
 
-  const setBackground = (on: boolean) =>
-    onChange({
-      ...value,
-      glyph: value?.glyph ?? 'stack',
-      color,
-      background: on,
-    });
+  const [query, setQuery] = useState('');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const color: ProjectColor = value?.color ?? 'gray';
+  const needle = query.trim().toLowerCase();
+  const glyphs = (
+    Object.entries(GLYPHS) as [ProjectGlyphId, LucideIcon | typeof StackIcon][]
+  ).filter(
+    ([id]) =>
+      id.includes(needle) || GLYPH_KEYWORDS[id].toLowerCase().includes(needle),
+  );
+
+  const glyphPreviewColor =
+    color === 'white'
+      ? 'var(--color-ink)'
+      : `color-mix(in srgb, ${COLOR_HEX[color]} 82%, var(--color-ink))`;
+
+  const handleImageFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
+      setUploadError(null);
+      iconImage(file)
+        .then(image =>
+          onChange({
+            glyph: value?.glyph ?? 'stack',
+            color,
+            image,
+          }),
+        )
+        .catch((err: Error) => setUploadError(err.message));
+    },
+    [color, onChange, value?.glyph],
+  );
+
+  // Support ⌘V image paste anywhere while the popover is open on the Upload image tab.
+  useEffect(() => {
+    if (!open || tab !== 'image') return;
+
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const item = [...(e.clipboardData?.items ?? [])].find(i =>
+        i.type.startsWith('image/'),
+      );
+
+      if (!item) return;
+      e.preventDefault();
+      handleImageFile(item.getAsFile() ?? undefined);
+    };
+
+    window.addEventListener('paste', onWindowPaste);
+
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [open, tab, handleImageFile]);
+
+  const onDropFile = (e: DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    handleImageFile(e.dataTransfer.files[0]);
+  };
+
+  const shuffle = () => {
+    const ids = Object.keys(GLYPHS) as ProjectGlyphId[];
+    const randomGlyph = ids[Math.floor(Math.random() * ids.length)]!;
+    // Pick from the vibrant hues (exclude gray and white at the end of PROJECT_COLORS).
+    const vividColors = PROJECT_COLORS.filter(
+      c => c !== 'gray' && c !== 'white',
+    );
+
+    const randomColor =
+      vividColors[Math.floor(Math.random() * vividColors.length)]!;
+
+    onChange({glyph: randomGlyph, color: randomColor});
+  };
 
   return (
-    <Popover>
+    <Popover
+      open={open}
+      onOpenChange={nextOpen => {
+        setOpen(nextOpen);
+
+        if (nextOpen) {
+          setUploadError(null);
+          setTab(value?.image ? 'image' : 'icon');
+        }
+      }}
+    >
       {/* Outside the popup, so a pick still lands if the popup closes while the file dialog is open. */}
       <input
         ref={fileInput}
@@ -382,163 +540,243 @@ export function ProjectIconPicker({
         onChange={e => {
           const file = e.target.files?.[0];
           e.target.value = '';
-          if (!file) return;
-          setUploadError(null);
-          iconImage(file)
-            .then(image =>
-              onChange({
-                glyph: value?.glyph ?? 'stack',
-                color,
-                image,
-                background,
-              }),
-            )
-            .catch((err: Error) => setUploadError(err.message));
+          handleImageFile(file);
         }}
       />
       <PopoverTrigger
         render={
-          <Button
+          <button
             type="button"
-            variant="outline"
-            size="icon"
-            title="Change icon"
+            title="Change workspace icon"
             aria-label="Change workspace icon"
-            className="text-muted-ink"
+            onDragOver={e => e.preventDefault()}
+            onDrop={onDropFile}
+            className="group relative flex cursor-pointer items-center justify-center rounded-[10px] transition-transform duration-(--duration-fast) ease-(--ease-out) hover:scale-[1.04] focus-visible:outline-2 focus-visible:outline-focus-ring"
           />
         }
       >
-        <ProjectGlyph icon={value ?? undefined} size={16} />
+        <ProjectTile icon={value ?? undefined} size={32} />
       </PopoverTrigger>
       <PopoverContent
         align="start"
         sideOffset={8}
-        className="w-[340px] gap-0 p-0"
+        className="w-[332px] gap-0 p-0"
       >
-        <div className="relative px-4 pt-4 pb-3">
-          <SearchIcon
-            size={14}
-            className="pointer-events-none absolute top-1/2 left-6.5 mt-0.5 -translate-y-1/2 text-muted-ink"
-          />
-          <Input
-            autoFocus
-            value={query}
-            placeholder="Search icons or paste an emoji"
-            aria-label="Search icons or paste an emoji"
-            className="h-8 pl-7.5"
-            onChange={e => {
-              const picked = firstEmoji(e.target.value);
-
-              if (picked) {
-                onChange({glyph: picked, color, background});
-                setQuery('');
-
-                return;
-              }
-
-              setQuery(e.target.value);
-            }}
-          />
-        </div>
-
-        <div className="grid grid-cols-8 justify-items-center gap-y-2.5 px-4 pb-3">
-          {PROJECT_COLORS.map(c => (
-            <button
-              key={c}
-              type="button"
-              title={c[0]!.toUpperCase() + c.slice(1)}
-              aria-label={`${c} color`}
-              aria-pressed={color === c}
-              className={cn(
-                'size-5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]',
-                c === 'white' && 'border border-black/15',
-              )}
-              style={{
-                backgroundColor: COLOR_HEX[c],
-                ['--tw-ring-color' as string]:
-                  c === 'white' ? COLOR_HEX.gray : COLOR_HEX[c],
-              }}
-              onClick={() =>
-                onChange({...value, glyph: value?.glyph ?? 'stack', color: c})
-              }
-            />
-          ))}
-        </div>
-
-        <div className="flex items-center justify-between px-5 pb-3">
-          <span className="type-caption text-muted-ink">Style</span>
+        <div className="flex flex-col gap-3 p-3">
           <div
-            role="radiogroup"
-            aria-label="Icon style"
-            className="flex gap-0.5"
+            role="tablist"
+            aria-label="Icon type"
+            className="flex items-center gap-1 rounded-lg bg-floor p-1"
           >
-            {[
-              {on: false, label: 'Outline'},
-              {on: true, label: 'Filled'},
-            ].map(opt => (
-              <button
-                key={opt.label}
-                type="button"
-                role="radio"
-                aria-checked={background === opt.on}
-                className={cn(
-                  'flex cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 py-1 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink aria-checked:bg-selected aria-checked:text-ink',
-                )}
-                onClick={() => setBackground(opt.on)}
-              >
-                <ProjectGlyph
-                  icon={{
-                    glyph: value?.glyph ?? 'stack',
-                    color,
-                    image: value?.image,
-                    background: opt.on,
-                  }}
-                  size={12}
-                />
-                {opt.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'icon'}
+              onClick={() => setTab('icon')}
+              className={cn(
+                'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition-colors duration-(--duration-fast)',
+                tab === 'icon'
+                  ? 'bg-selected text-ink shadow-(--shadow-sm)'
+                  : 'text-muted-soft hover:text-ink',
+              )}
+            >
+              <Sparkles size={13} />
+              Icon &amp; Emoji
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'image'}
+              onClick={() => setTab('image')}
+              className={cn(
+                'flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition-colors duration-(--duration-fast)',
+                tab === 'image'
+                  ? 'bg-selected text-ink shadow-(--shadow-sm)'
+                  : 'text-muted-soft hover:text-ink',
+              )}
+            >
+              <ImageIcon size={13} />
+              Upload image
+            </button>
           </div>
-        </div>
 
-        <div className="grid max-h-[216px] grid-cols-8 gap-1.5 overflow-y-auto px-4 pb-3">
-          {glyphs.length === 0 && (
-            <p className="col-span-8 py-6 text-center type-caption text-muted-ink">
-              No icons match. Paste an emoji or upload an image.
-            </p>
-          )}
-          {glyphs.map(([id, Glyph]) => {
-            const selected = !value?.image && value?.glyph === id;
+          {tab === 'icon' ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center gap-1.5">
+                <div className="relative flex-1">
+                  <SearchIcon
+                    size={13}
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
+                  />
+                  <Input
+                    autoFocus
+                    value={query}
+                    placeholder="Search icons or paste emoji…"
+                    aria-label="Search icons or paste emoji"
+                    className="h-8 pl-7.5"
+                    onChange={e => {
+                      const picked = firstEmoji(e.target.value);
 
-            return (
-              <button
-                key={id}
-                type="button"
-                title={id}
-                aria-label={`${id} icon`}
-                aria-pressed={selected}
-                className={cn(
-                  'flex size-8 cursor-pointer items-center justify-center rounded-(--radius-sm) text-muted-ink hover:bg-floor-hover',
-                  selected && 'bg-selected',
+                      if (picked) {
+                        onChange({glyph: picked, color});
+                        setQuery('');
+
+                        return;
+                      }
+
+                      setQuery(e.target.value);
+                    }}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  title="Random icon & color"
+                  aria-label="Random icon and color"
+                  className="size-8 shrink-0 text-muted-ink"
+                  onClick={shuffle}
+                >
+                  <Shuffle size={13} />
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-8 justify-items-center gap-y-2">
+                {PROJECT_COLORS.map(c => (
+                  <button
+                    key={c}
+                    type="button"
+                    title={c[0]!.toUpperCase() + c.slice(1)}
+                    aria-label={`${c} color`}
+                    aria-pressed={color === c}
+                    className={cn(
+                      'size-4.5 cursor-pointer rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-110 aria-pressed:ring-[1.5px]',
+                      c === 'white' && 'border border-black/15',
+                    )}
+                    style={{
+                      backgroundColor: COLOR_HEX[c],
+                      ['--tw-ring-color' as string]:
+                        c === 'white' ? COLOR_HEX.gray : COLOR_HEX[c],
+                    }}
+                    onClick={() =>
+                      onChange({
+                        glyph: value?.glyph ?? 'stack',
+                        color: c,
+                      })
+                    }
+                  />
+                ))}
+              </div>
+
+              <div className="grid max-h-[184px] grid-cols-8 gap-1 overflow-y-auto pr-0.5">
+                {glyphs.length === 0 && (
+                  <p className="col-span-8 py-6 text-center type-caption text-muted-soft">
+                    No icons match. Paste an emoji or switch to Upload image.
+                  </p>
                 )}
-                onClick={() => onChange({glyph: id, color, background})}
+                {glyphs.map(([id, Glyph]) => {
+                  const selected = !value?.image && value?.glyph === id;
+
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      title={id}
+                      aria-label={`${id} icon`}
+                      aria-pressed={selected}
+                      className={cn(
+                        'flex size-8 cursor-pointer items-center justify-center rounded-md transition-colors duration-(--duration-fast) hover:bg-floor-hover',
+                        selected && 'bg-selected ring-1 ring-ink/30',
+                      )}
+                      onClick={() => onChange({glyph: id, color})}
+                    >
+                      <Glyph
+                        size={15}
+                        strokeWidth={2.1}
+                        style={{color: glyphPreviewColor}}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInput.current?.click()}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    fileInput.current?.click();
+                  }
+                }}
+                onDragOver={e => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={onDropFile}
+                className={cn(
+                  'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-5 text-center transition-colors duration-(--duration-fast) outline-none focus-visible:outline-2 focus-visible:outline-focus-ring',
+                  dragging
+                    ? 'border-ink bg-selected'
+                    : 'border-hairline-strong bg-floor/50 hover:bg-floor-hover',
+                )}
               >
-                <Glyph size={16} style={{color: COLOR_HEX[color]}} />
-              </button>
-            );
-          })}
+                {value?.image ? (
+                  <>
+                    <ProjectTile icon={value} size={44} />
+                    <div className="text-[12px] font-medium text-ink">
+                      Drop or click to replace
+                    </div>
+                    <div className="text-[11px] text-muted-soft">
+                      PNG, SVG, WebP, or GIF · or paste ⌘V
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="flex size-8 items-center justify-center rounded-lg bg-surface text-muted-ink shadow-(--shadow-card-edge)">
+                      <UploadIcon size={15} />
+                    </span>
+                    <div className="text-[12px] font-medium text-ink">
+                      Drop an image, click to browse, or paste ⌘V
+                    </div>
+                    <div className="text-[11px] text-balance text-muted-soft">
+                      PNG, SVG, WebP, or GIF — scaled to a crisp square tile
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {uploadError && (
+                <p className="type-caption text-error-ink">{uploadError}</p>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between border-t border-hairline px-2 py-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => fileInput.current?.click()}
-          >
-            <UploadIcon size={13} />
-            Upload image
-          </Button>
+          {value?.image ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-muted-ink"
+              onClick={() =>
+                onChange({
+                  glyph: value.glyph,
+                  color,
+                })
+              }
+            >
+              <Trash2 size={12} />
+              Remove image
+            </Button>
+          ) : (
+            <span />
+          )}
           <Button
             type="button"
             variant="ghost"
@@ -549,9 +787,6 @@ export function ProjectIconPicker({
             Reset
           </Button>
         </div>
-        {uploadError && (
-          <p className="px-4 pb-3 type-caption text-error-ink">{uploadError}</p>
-        )}
       </PopoverContent>
     </Popover>
   );

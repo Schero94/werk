@@ -226,10 +226,11 @@ export function AppRail({
                     label={p.name}
                     status={need?.text}
                     active={active}
+                    tile
                     onClick={() => onProject(id)}
                     dot={need?.dot ?? null}
                   >
-                    <ProjectTile icon={p.icon} size={26} />
+                    <ProjectTile icon={p.icon} size={28} active={active} />
                   </RailButton>
                 </div>
               );
@@ -345,6 +346,7 @@ function ActiveBar() {
  */
 function RailButton({
   active,
+  tile = false,
   label,
   status,
   shortcut,
@@ -354,6 +356,8 @@ function RailButton({
   ...props
 }: Omit<ComponentProps<'button'>, 'children'> & {
   active: boolean;
+  /** The child already draws its own elevated tile and active highlight, so skip the button's outer halo. */
+  tile?: boolean;
   label: string;
   /** Optional secondary status line shown under the label in the tooltip. */
   status?: string;
@@ -373,9 +377,14 @@ function RailButton({
             aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
-              active &&
-                'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
+              'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
+              tile
+                ? 'hover:scale-[1.04]'
+                : cn(
+                    'hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink',
+                    active &&
+                      'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
+                  ),
               className,
             )}
             {...props}
@@ -384,8 +393,14 @@ function RailButton({
       >
         {children}
         {dot && (
-          <span aria-hidden className="absolute top-1.5 right-1.5 flex">
-            <span className={dot} />
+          <span
+            aria-hidden
+            className={cn(
+              'absolute flex',
+              tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
+            )}
+          >
+            <span className={cn(dot, tile && 'ring-2 ring-floor')} />
           </span>
         )}
       </TooltipTrigger>
