@@ -272,11 +272,12 @@ export function ServerRow({
         </ItemText>
         <Tooltip>
           <TooltipTrigger
+            delay={150}
             render={
               <span
                 role="img"
                 aria-label={label}
-                className="inline-flex shrink-0 items-center"
+                className="-m-1 inline-flex shrink-0 items-center p-1"
               />
             }
           >
