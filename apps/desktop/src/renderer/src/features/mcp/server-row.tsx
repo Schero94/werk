@@ -286,7 +286,7 @@ export function ServerRow({
             />
           </TooltipTrigger>
           <TooltipContent className="max-w-64">
-            {hint ? `${label} — ${hint}` : label}
+            {hint ? `${label}: ${hint}` : label}
           </TooltipContent>
         </Tooltip>
         {primary && !readOnly && (
