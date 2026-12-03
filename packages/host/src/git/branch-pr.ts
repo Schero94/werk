@@ -32,7 +32,13 @@ function ghPr(root: string, branch: string): Promise<BranchPr | null> {
   return new Promise(done =>
     execFile(
       'gh',
-      ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft'],
+      [
+        'pr',
+        'view',
+        branch,
+        '--json',
+        'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt',
+      ],
       {cwd: root, timeout: GH_TIMEOUT_MS},
       (error, stdout) => done(error ? null : parsePr(stdout)),
     ),
@@ -72,7 +78,7 @@ async function fetchGitHubPr(
   if (!owner || !repo) return {pr: null, failed: false};
   const url =
     `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls` +
-    `?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=1&sort=updated&direction=desc`;
+    `?state=all&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=10&sort=updated&direction=desc`;
 
   try {
     const res = await fetch(url, {
@@ -92,9 +98,15 @@ async function fetchGitHubPr(
       state?: unknown;
       draft?: unknown;
       merged_at?: unknown;
+      closed_at?: unknown;
+      head?: {sha?: unknown};
     }[];
 
-    const first = Array.isArray(list) ? list[0] : undefined;
+    // Prefer an open PR over a recently commented-on closed/merged PR, matching `gh pr view`.
+    const first = Array.isArray(list)
+      ? (list.find(p => p.state === 'open') ?? list[0])
+      : undefined;
+
     if (
       !first ||
       typeof first.number !== 'number' ||
@@ -108,12 +120,24 @@ async function fetchGitHubPr(
     if (first.merged_at) state = 'merged';
     else if (first.state === 'closed') state = 'closed';
 
+    const headSha =
+      typeof first.head?.sha === 'string' && first.head.sha
+        ? first.head.sha
+        : undefined;
+
+    const closedAt =
+      state === 'merged' || state === 'closed'
+        ? parseTimestamp(first.merged_at ?? first.closed_at)
+        : undefined;
+
     return {
       pr: {
         number: first.number,
         title: first.title,
         url: first.html_url,
         state,
+        ...(headSha && {headSha}),
+        ...(closedAt != null && {closedAt}),
       },
       failed: false,
     };
@@ -130,6 +154,9 @@ export function parsePr(json: string): BranchPr | null {
       url?: unknown;
       state?: unknown;
       isDraft?: unknown;
+      headRefOid?: unknown;
+      mergedAt?: unknown;
+      closedAt?: unknown;
     };
 
     if (
@@ -144,8 +171,74 @@ export function parsePr(json: string): BranchPr | null {
     if (raw.state === 'MERGED') state = 'merged';
     else if (raw.state === 'CLOSED') state = 'closed';
 
-    return {number: raw.number, title: raw.title, url: raw.url, state};
+    const headSha =
+      typeof raw.headRefOid === 'string' && raw.headRefOid
+        ? raw.headRefOid
+        : undefined;
+
+    const closedAt =
+      state === 'merged' || state === 'closed'
+        ? parseTimestamp(raw.mergedAt ?? raw.closedAt)
+        : undefined;
+
+    return {
+      number: raw.number,
+      title: raw.title,
+      url: raw.url,
+      state,
+      ...(headSha && {headSha}),
+      ...(closedAt != null && {closedAt}),
+    };
   } catch {
     return null;
   }
+}
+
+function parseTimestamp(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  const ms = Date.parse(value);
+
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+export interface PrCheckoutContext {
+  /** Current HEAD commit SHA of the branch, when readable. */
+  headSha?: string | null;
+  /** Committer timestamp of HEAD in Unix ms, when readable. */
+  headCommitAt?: number | null;
+  /** Unix ms when the worktree was created, if this is a worktree. */
+  worktreeCreatedAt?: number | null;
+}
+
+/**
+ * Whether a pull request looked up by branch name actually belongs to this checkout, rather than an older merged or
+ * closed PR from a previously deleted branch of the same name, or a PR that ended before new commits were made here.
+ */
+export function prMatchesCheckout(
+  pr: BranchPr,
+  ctx: PrCheckoutContext,
+): boolean {
+  if (pr.state === 'open' || pr.state === 'draft') return true;
+
+  const endedAt = pr.closedAt;
+
+  if (
+    endedAt != null &&
+    ctx.worktreeCreatedAt != null &&
+    endedAt < ctx.worktreeCreatedAt
+  ) {
+    return false;
+  }
+
+  if (pr.headSha && ctx.headSha && ctx.headSha === pr.headSha) return true;
+
+  if (
+    endedAt != null &&
+    ctx.headCommitAt != null &&
+    ctx.headCommitAt > endedAt
+  ) {
+    return false;
+  }
+
+  return true;
 }

@@ -330,6 +330,22 @@ export class Git {
     return (await this.git(cwd, ['rev-parse', 'HEAD'])).trim();
   }
 
+  /** The checked-out commit's SHA and committer timestamp (Unix ms), or null when HEAD is unborn/unreadable. */
+  async headInfo(cwd: string): Promise<{sha: string; commitAt: number} | null> {
+    const out = await this.git(cwd, [
+      'show',
+      '-s',
+      '--format=%H%n%ct',
+      'HEAD',
+    ]).catch(() => '');
+
+    const [sha, sec] = out.trim().split('\n');
+    const seconds = Number(sec);
+    if (!sha || !Number.isFinite(seconds)) return null;
+
+    return {sha, commitAt: seconds * 1000};
+  }
+
   /** Files left with conflicts, by a merge, rebase or stash apply. */
   async unmergedFiles(cwd: string): Promise<string[]> {
     return (

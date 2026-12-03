@@ -593,6 +593,10 @@ export interface BranchPr {
   title: string;
   url: string;
   state: 'open' | 'draft' | 'merged' | 'closed';
+  /** Head commit SHA the PR points at, when known. */
+  headSha?: string;
+  /** Unix ms when the PR was merged or closed, when in a terminal state. */
+  closedAt?: number;
 }
 
 /** A file a thread changed that another thread working in the same checkout changed too. */

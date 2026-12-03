@@ -9,7 +9,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {CloudSandbox} from '@n8n-loop/sandbox';
 
-import {branchPrFromGitHub} from '../git/branch-pr';
+import {branchPrFromGitHub, prMatchesCheckout} from '../git/branch-pr';
 import {Git} from '../git/git';
 import {GitLocks} from '../git/git-locks';
 import {LOG_FORMAT, parseLog} from '../git/parse';
@@ -401,18 +401,26 @@ export class CloudGit {
 
     for (const m of this.box.mounts) {
       if (!(await g.isRepo(m.path))) continue;
-      const [branch, base, remoteUrl] = await Promise.all([
+      const [branch, base, remoteUrl, head] = await Promise.all([
         g.currentBranch(m.path),
         g.defaultBranch(m.path),
         this.git(m.path, ['remote', 'get-url', 'origin']).catch(() => ''),
+        g.headInfo(m.path),
       ]);
 
       if (!branch || branch === base || !remoteUrl.trim()) return null;
       const canonical = canonicalRemote(remoteUrl);
       if (!canonical.startsWith('github.com/')) return null;
       const slug = canonical.slice('github.com/'.length);
+      const pr = await branchPrFromGitHub(slug, branch, token);
 
-      return branchPrFromGitHub(slug, branch, token);
+      return pr &&
+        prMatchesCheckout(pr, {
+          headSha: head?.sha,
+          headCommitAt: head?.commitAt,
+        })
+        ? pr
+        : null;
     }
 
     return null;

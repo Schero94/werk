@@ -15,10 +15,14 @@ import type {
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
-import {branchPr, branchPrFromGitHub} from '../git/branch-pr';
+import {
+  branchPr,
+  branchPrFromGitHub,
+  prMatchesCheckout,
+} from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
 import * as conflicts from '../git/conflicts';
-import {type Git, splitRemoteRef} from '../git/git';
+import {type Git, localRepos, splitRemoteRef} from '../git/git';
 import {GitLocks} from '../git/git-locks';
 import type {GitPlace} from '../git/git-queue';
 import {byRefs} from '../git/ref-cache';
@@ -1221,7 +1225,13 @@ export function worktreeService(ctx: AppContext) {
         const repo = w.repos[0];
         if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-        return branchPrFromGitHub(slug, repo.branch, token).catch(() => null);
+        const pr = await branchPrFromGitHub(slug, repo.branch, token).catch(
+          () => null,
+        );
+
+        return pr && prMatchesCheckout(pr, {worktreeCreatedAt: w.createdAt})
+          ? pr
+          : null;
       });
 
       return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));
@@ -1231,7 +1241,19 @@ export function worktreeService(ctx: AppContext) {
       const repo = w.repos[0];
       if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-      return branchPr(repo.repoRoot, repo.branch);
+      const [pr, head] = await Promise.all([
+        branchPr(repo.repoRoot, repo.branch),
+        localRepos.headInfo(repo.path),
+      ]);
+
+      return pr &&
+        prMatchesCheckout(pr, {
+          headSha: head?.sha,
+          headCommitAt: head?.commitAt,
+          worktreeCreatedAt: w.createdAt,
+        })
+        ? pr
+        : null;
     });
 
     return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));

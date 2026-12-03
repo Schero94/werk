@@ -55,6 +55,30 @@ test('worktree with a merged PR is marked merged even when still ahead locally',
   );
 });
 
+test('worktree with uncommitted changes or conflicts is not marked merged even with a merged PR', () => {
+  assert.equal(
+    worktreeFinished(worktree, status({dirty: 18}), mergedPr, true),
+    null,
+  );
+
+  assert.equal(
+    worktreeFinished(worktree, status({conflicts: 1}), mergedPr, true),
+    null,
+  );
+});
+
+test('worktree created after a PR was already merged is not marked merged', () => {
+  const newerWorktree: Worktree = {...worktree, createdAt: 2_000};
+  const olderPr: BranchPr = {...mergedPr, closedAt: 1_000};
+  const newerPr: BranchPr = {...mergedPr, closedAt: 3_000};
+
+  assert.equal(worktreeFinished(newerWorktree, status(), olderPr, true), null);
+  assert.equal(
+    worktreeFinished(newerWorktree, status(), newerPr, true),
+    'merged',
+  );
+});
+
 test('worktree with uncommitted changes or conflicts is not locally merged', () => {
   assert.equal(
     worktreeFinished(

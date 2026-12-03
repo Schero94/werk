@@ -54,17 +54,22 @@ export function worktreeFinished(
 ): 'merged' | 'deleted' | null {
   if (ws?.missing) return 'deleted';
   const base = worktree.repos[0]?.baseBranch ?? null;
+  const clean = !ws || (ws.dirty === 0 && !hasConflicts(ws));
   const localMerged =
     !!base &&
     !!ws &&
     !ws.missing &&
     !!ws.movedFromBase &&
     ws.ahead === 0 &&
-    ws.dirty === 0 &&
-    !hasConflicts(ws) &&
+    clean &&
     hasThreads;
 
-  if (localMerged || pr?.state === 'merged') return 'merged';
+  const prMerged =
+    pr?.state === 'merged' &&
+    clean &&
+    (pr.closedAt == null || pr.closedAt >= worktree.createdAt);
+
+  if (localMerged || prMerged) return 'merged';
 
   return null;
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {parsePr} from '../src/git/branch-pr';
+import {parsePr, prMatchesCheckout} from '../src/git/branch-pr';
 
 const pr = (fields: Record<string, unknown>): string =>
   JSON.stringify({
@@ -24,6 +24,19 @@ test('reads the pull request gh reports, with draft, merged and closed told apar
   assert.equal(parsePr(pr({isDraft: true}))?.state, 'draft');
   assert.equal(parsePr(pr({state: 'MERGED'}))?.state, 'merged');
   assert.equal(parsePr(pr({state: 'CLOSED', isDraft: true}))?.state, 'closed');
+
+  const mergedAt = '2026-10-05T16:20:53Z';
+  assert.deepEqual(
+    parsePr(pr({state: 'MERGED', headRefOid: 'abc123', mergedAt})),
+    {
+      number: 13,
+      title: 'Right panel',
+      url: 'https://github.com/o/r/pull/13',
+      state: 'merged',
+      headSha: 'abc123',
+      closedAt: Date.parse(mergedAt),
+    },
+  );
 });
 
 test('gives null for anything that is not a pull request with a web link', () => {
@@ -31,4 +44,77 @@ test('gives null for anything that is not a pull request with a web link', () =>
   assert.equal(parsePr('no pull requests found'), null);
   assert.equal(parsePr(pr({url: 'javascript:alert(1)'})), null);
   assert.equal(parsePr(pr({number: '13'})), null);
+});
+
+test('prMatchesCheckout rejects stale merged/closed PRs on reused branches or after new commits', () => {
+  const oct5 = Date.parse('2026-10-05T16:20:53Z');
+  const dec3 = Date.parse('2026-12-03T10:00:00Z');
+  const merged = {
+    number: 126,
+    title: 'Old tasks PR',
+    url: 'https://github.com/o/r/pull/126',
+    state: 'merged' as const,
+    headSha: 'oldsha',
+    closedAt: oct5,
+  };
+
+  // Reused branch name in a newer worktree (even if main hasn't moved).
+  assert.equal(
+    prMatchesCheckout(merged, {
+      headSha: 'oldsha',
+      headCommitAt: oct5 - 1000,
+      worktreeCreatedAt: dec3,
+    }),
+    false,
+  );
+
+  // Reused branch name in a non-worktree checkout whose HEAD is newer than the old PR.
+  assert.equal(
+    prMatchesCheckout(merged, {
+      headSha: 'newmain',
+      headCommitAt: dec3,
+    }),
+    false,
+  );
+
+  // New commit added on the same worktree after the PR merged.
+  assert.equal(
+    prMatchesCheckout(merged, {
+      headSha: 'followup',
+      headCommitAt: oct5 + 60_000,
+      worktreeCreatedAt: oct5 - 3_600_000,
+    }),
+    false,
+  );
+
+  // Squash-merged PR from this worktree, local HEAD still at PR tip.
+  assert.equal(
+    prMatchesCheckout(merged, {
+      headSha: 'oldsha',
+      headCommitAt: oct5 - 60_000,
+      worktreeCreatedAt: oct5 - 3_600_000,
+    }),
+    true,
+  );
+
+  // PR merged after a GitHub UI suggestion commit (HEAD differs, but predates the merge).
+  assert.equal(
+    prMatchesCheckout(merged, {
+      headSha: 'local-before-suggestion',
+      headCommitAt: oct5 - 60_000,
+      worktreeCreatedAt: oct5 - 3_600_000,
+    }),
+    true,
+  );
+
+  // Open and draft PRs always match.
+  assert.equal(
+    prMatchesCheckout({...merged, state: 'open'}, {worktreeCreatedAt: dec3}),
+    true,
+  );
+
+  assert.equal(
+    prMatchesCheckout({...merged, state: 'draft'}, {worktreeCreatedAt: dec3}),
+    true,
+  );
 });

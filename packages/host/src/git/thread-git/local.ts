@@ -18,7 +18,7 @@ import type {
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
-import {branchPr} from '../branch-pr';
+import {branchPr, prMatchesCheckout} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch,
@@ -309,13 +309,23 @@ export class LocalThreadGit implements ThreadGit {
   async branchPr(): Promise<BranchPr | null> {
     for (const f of this.folders) {
       if (!(await isRepo(f.path))) continue;
-      const [branch, base] = await Promise.all([
+      const [branch, base, head] = await Promise.all([
         currentBranch(f.path),
         defaultBranch(f.path),
+        localRepos.headInfo(f.path),
       ]);
 
       // The default branch is what pull requests go into, not where one comes from.
-      return branch && branch !== base ? branchPr(f.path, branch) : null;
+      if (!branch || branch === base) return null;
+      const pr = await branchPr(f.path, branch);
+
+      return pr &&
+        prMatchesCheckout(pr, {
+          headSha: head?.sha,
+          headCommitAt: head?.commitAt,
+        })
+        ? pr
+        : null;
     }
 
     return null;
