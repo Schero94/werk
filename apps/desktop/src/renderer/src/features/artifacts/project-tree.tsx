@@ -125,6 +125,7 @@ function nameProblem(
  */
 export function ProjectTree({
   active,
+  hasGit = true,
   reveal,
   refresh,
   askNew,
@@ -136,6 +137,8 @@ export function ProjectTree({
 }: {
   /** Whether the tree is on screen, so a revealed file can be scrolled to. */
   active: boolean;
+  /** Whether the workspace has git (`null` while still loading); gitless folders hide dotfiles by default and show a friendlier empty state. */
+  hasGit?: boolean | null;
   /** n changes on each request, so the same path can be revealed again; `open` opens a revealed folder too. */
   reveal?: {path: string; open?: boolean; n: number} | null;
   /** Changes when files were added, so the open folders are read again. */
@@ -168,12 +171,24 @@ export function ProjectTree({
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  // Both default true, so the tree shows what it always has until a user opts into hiding either.
-  const [showDotfiles, setShowDotfiles] = useStoredState(
+  // Git repos default to showing dotfiles and git-ignored files; gitless folders hide dotfiles unless opted in,
+  // using a separate storage key so toggling dotfiles in one doesn't flip the other.
+  const [gitDotfiles, setGitDotfiles] = useStoredState(
     'n8n-loop.explorer.show-dotfiles',
     true,
     isBoolean,
   );
+
+  const [gitlessDotfiles, setGitlessDotfiles] = useStoredState(
+    'n8n-loop.explorer.show-dotfiles-gitless',
+    false,
+    isBoolean,
+  );
+
+  const gitKnown = hasGit !== null;
+  const isGit = hasGit !== false;
+  const showDotfiles = isGit ? gitDotfiles : gitlessDotfiles;
+  const setShowDotfiles = isGit ? setGitDotfiles : setGitlessDotfiles;
 
   const [showIgnored, setShowIgnored] = useStoredState(
     'n8n-loop.explorer.show-ignored',
@@ -181,7 +196,12 @@ export function ProjectTree({
     isBoolean,
   );
 
-  const filtersRef = useRef({dotfiles: showDotfiles, ignored: showIgnored});
+  // While `hasGit` is still unknown (`null`), omit explicit options so the host decides from `.git` on disk without flashing dotfiles.
+  const filtersRef = useRef<{dotfiles: boolean; ignored: boolean} | undefined>(
+    gitKnown
+      ? {dotfiles: showDotfiles, ignored: isGit ? showIgnored : true}
+      : undefined,
+  );
 
   // A new file being named: the folder it goes in, what's typed, and whether Enter was pressed (problems show then).
   const [creating, setCreating] = useState<string | null>(null);
@@ -202,6 +222,24 @@ export function ProjectTree({
   }, []);
 
   useEffect(() => load(''), [load]);
+
+  // `hasGit` can settle from null/true to false after mount (once git status loads); re-read with the new filters.
+  const prevHasGitRef = useRef(hasGit);
+  useEffect(() => {
+    const nextFilters = gitKnown
+      ? {dotfiles: showDotfiles, ignored: isGit ? showIgnored : true}
+      : undefined;
+
+    const changed =
+      prevHasGitRef.current !== hasGit ||
+      filtersRef.current?.dotfiles !== nextFilters?.dotfiles ||
+      filtersRef.current?.ignored !== nextFilters?.ignored;
+
+    prevHasGitRef.current = hasGit;
+    filtersRef.current = nextFilters;
+    if (!changed) return;
+    for (const dir of listingsRef.current.keys()) load(dir);
+  }, [hasGit, gitKnown, isGit, showDotfiles, showIgnored, load]);
 
   // One folder: its contents are the tree's top level, as an editor shows a workspace with one root.
   const top = listings.get('');
@@ -248,13 +286,21 @@ export function ProjectTree({
   };
 
   const toggleDotfiles = (next: boolean) => {
-    filtersRef.current = {...filtersRef.current, dotfiles: next};
+    filtersRef.current = {
+      dotfiles: next,
+      ignored: isGit ? showIgnored : true,
+    };
+
     setShowDotfiles(next);
     reload();
   };
 
   const toggleIgnored = (next: boolean) => {
-    filtersRef.current = {...filtersRef.current, ignored: next};
+    filtersRef.current = {
+      dotfiles: showDotfiles,
+      ignored: next,
+    };
+
     setShowIgnored(next);
     reload();
   };
@@ -793,6 +839,14 @@ export function ProjectTree({
       />
     );
 
+  const rootListing = listings.get(rootDir);
+  const showGitlessEmpty =
+    hasGit === false &&
+    creating !== rootDir &&
+    !(editing?.kind !== 'rename' && editing?.dir === rootDir) &&
+    Array.isArray(rootListing) &&
+    rootListing.length === 0;
+
   return (
     <>
       <div className="flex shrink-0 items-center gap-0.5 pr-3">
@@ -852,12 +906,14 @@ export function ProjectTree({
             >
               Show dotfiles
             </DropdownMenuCheckboxItem>
-            <DropdownMenuCheckboxItem
-              checked={showIgnored}
-              onCheckedChange={toggleIgnored}
-            >
-              Show git-ignored files
-            </DropdownMenuCheckboxItem>
+            {isGit && (
+              <DropdownMenuCheckboxItem
+                checked={showIgnored}
+                onCheckedChange={toggleIgnored}
+              >
+                Show git-ignored files
+              </DropdownMenuCheckboxItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -883,12 +939,23 @@ export function ProjectTree({
           }
         >
           <div ref={treeRef}>
-            <VirtualRows
-              rows={rows}
-              rowHeight={ROW_HEIGHT}
-              rowKey={rowKey}
-              renderRow={renderRow}
-            />
+            {showGitlessEmpty ? (
+              <div className="px-4 py-10 text-center">
+                <p className="type-small font-medium text-muted-ink">
+                  No files yet
+                </p>
+                <p className="mt-1 type-caption leading-relaxed text-muted-soft">
+                  Files you add or ask the agent to create will show up here.
+                </p>
+              </div>
+            ) : (
+              <VirtualRows
+                rows={rows}
+                rowHeight={ROW_HEIGHT}
+                rowKey={rowKey}
+                renderRow={renderRow}
+              />
+            )}
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent finalFocus={false}>

@@ -28,8 +28,13 @@ export function splitGlobs(list: string): string[] {
 /**
  * ripgrep's arguments for a content search from cwd. Without `options` it's plain text, smart-case. The query goes
  * after -e so it can't be read as a flag. `!.git` comes last among the globs, since the last one that matches wins.
+ * Pass `hidden: false` on gitless folders so dotfiles (like `.n8n-loop/...`) stay out of search results.
  */
-export function ripgrepArgs(query: string, options?: SearchOptions): string[] {
+export function ripgrepArgs(
+  query: string,
+  options?: SearchOptions,
+  {hidden = true}: {hidden?: boolean} = {},
+): string[] {
   const args = [
     '--line-number',
     '--no-heading',
@@ -37,7 +42,7 @@ export function ripgrepArgs(query: string, options?: SearchOptions): string[] {
     '--color=never',
     '--max-columns=300',
     '--max-count=20',
-    '--hidden',
+    ...(hidden ? ['--hidden'] : []),
   ];
 
   if (!options) args.push('--fixed-strings', '--smart-case');

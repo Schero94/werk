@@ -45,6 +45,7 @@ import {
   anchor,
   ChangesBar,
   fileChanges,
+  isDotfilePath,
   touchesFiles,
   fileStatus,
   GuideNav,
@@ -560,6 +561,13 @@ export function App() {
   // Source Control and Ports only appear in workspaces that have git.
   // While a project's git status is still loading (`checkoutGit === null`), keep git tabs mounted so switching
   // projects doesn't unmount and remount Source Control.
+  const workspaceGitKnown =
+    placeWorktreeId !== null ||
+    placement === 'cloud' ||
+    (currentProject?.worktrees.length ?? 0) > 0 ||
+    !currentProject ||
+    checkoutGit !== null;
+
   const workspaceHasGit =
     placeWorktreeId !== null ||
     placement === 'cloud' ||
@@ -749,8 +757,9 @@ export function App() {
     const at = path.lastIndexOf('/');
     const name = path.slice(at + 1);
     // Its folder may not exist yet (the name made it); then nothing in it can be in the way.
+    // Pass `dotfiles: true` so creating a dotfile that already exists on disk is still caught on gitless folders.
     const there = await host
-      .listDir(path.slice(0, Math.max(at, 0)))
+      .listDir(path.slice(0, Math.max(at, 0)), {dotfiles: true, ignored: true})
       .then(list => list.find(e => e.name === name))
       .catch(() => undefined);
 
@@ -781,12 +790,19 @@ export function App() {
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
 
   // Only what changed since the last commit: committed files drop out, and come back when edited again.
+  // On gitless folders (and while git status is still loading, to avoid a flash), hide dotfile/dotfolder edits
+  // (e.g. `.n8n-loop/...`) from the changes bar and review view.
   const changes = useMemo(() => {
-    if (!git.state) return allChanges;
+    const visible =
+      workspaceGitKnown && workspaceHasGit
+        ? allChanges
+        : allChanges.filter(c => !isDotfilePath(c.path));
+
+    if (!git.state) return visible;
     const pending = new Set(git.state.uncommittedPaths);
 
-    return allChanges.filter(c => pending.has(c.path));
-  }, [allChanges, git.state]);
+    return visible.filter(c => pending.has(c.path));
+  }, [allChanges, git.state, workspaceGitKnown, workspaceHasGit]);
 
   // "View all" lists the checkout's other uncommitted files after the thread's; only then are they loaded.
   const pageAll = view.page.kind === 'changes' && view.page.all === true;
@@ -1946,6 +1962,7 @@ export function App() {
             ? mobileToolsOpen && activePanelTab === 'files'
             : activePanelTab === 'files'
         }
+        hasGit={workspaceGitKnown ? workspaceHasGit : null}
         reveal={tabs.reveal?.key === explorerKey ? tabs.reveal : null}
         // Re-read when the user made a file, or the agent may have.
         refresh={filesAdded + fileEdits}

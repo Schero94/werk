@@ -197,9 +197,10 @@ function ripgrep(
   cwd: string,
   query: string,
   options?: SearchOptions,
+  hidden = true,
 ): Promise<CodeMatch[]> {
   return new Promise((resolve, reject) => {
-    const rg = spawn('rg', ripgrepArgs(query, options), {
+    const rg = spawn('rg', ripgrepArgs(query, options, {hidden}), {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -248,8 +249,12 @@ function ripgrep(
 }
 
 /** Runs `rg --files`; entries in `globs` are -g globs, except '--no-ignore'. */
-function rgFiles(cwd: string, globs: string[]): Promise<string[]> {
-  const args = ['--files', '--hidden', '--color=never'];
+function rgFiles(
+  cwd: string,
+  globs: string[],
+  hidden = true,
+): Promise<string[]> {
+  const args = ['--files', ...(hidden ? ['--hidden'] : []), '--color=never'];
 
   for (const g of globs)
     if (g === '--no-ignore') args.push(g);
@@ -305,11 +310,12 @@ function rgFiles(cwd: string, globs: string[]): Promise<string[]> {
 }
 
 /**
- * Every file in a local folder, as ripgrep sees them (honouring .gitignore, hidden files in, .git out), plus
- * gitignored .env* files (.env.local and friends), which people look for but never live in git.
+ * Every file in a local folder, as ripgrep sees them (honouring .gitignore, .git out). Git folders include hidden files
+ * plus gitignored `.env*` files; gitless folders skip dotfiles/dotfolders so internal state like `.n8n-loop` stays hidden.
  */
-async function listLocalFiles(cwd: string): Promise<string[]> {
-  const files = await rgFiles(cwd, ['!.git']);
+async function listLocalFiles(cwd: string, hidden = true): Promise<string[]> {
+  const files = await rgFiles(cwd, ['!.git'], hidden);
+  if (!hidden) return files;
   const seen = new Set(files);
   const env = await rgFiles(cwd, [
     '--no-ignore',
@@ -324,6 +330,18 @@ async function listLocalFiles(cwd: string): Promise<string[]> {
   for (const f of env) if (!seen.has(f)) files.push(f);
 
   return files;
+}
+
+/** True when `dir` (or an ancestor) has a `.git` entry (repo or worktree). */
+function isInGitRepo(dir: string): boolean {
+  let cur = dir;
+
+  while (true) {
+    if (existsSync(join(cur, '.git'))) return true;
+    const parent = dirname(cur);
+    if (parent === cur) return false;
+    cur = parent;
+  }
 }
 
 /**
@@ -478,8 +496,9 @@ export class LocalWorkspaceFS implements WorkspaceFS {
     const entries = await readdir(abs, {withFileTypes: true});
     let kept = entries.filter(e => e.name !== '.git' && e.name !== '.DS_Store');
 
-    if (options?.dotfiles === false)
-      kept = kept.filter(e => !e.name.startsWith('.'));
+    // Default to hiding dotfiles on gitless folders when callers don't specify `options.dotfiles` (e.g. command palette).
+    const showDotfiles = options?.dotfiles ?? isInGitRepo(abs);
+    if (!showDotfiles) kept = kept.filter(e => !e.name.startsWith('.'));
 
     const ignored =
       options?.ignored === false
@@ -518,7 +537,8 @@ export class LocalWorkspaceFS implements WorkspaceFS {
 
     for (const {name, abs} of this.searchDirs(path)) {
       if (out.length >= MAX_MATCHES) break;
-      for (const m of await ripgrep(abs, query, options))
+      const hidden = isInGitRepo(abs);
+      for (const m of await ripgrep(abs, query, options, hidden))
         out.push({...m, path: `${name}/${m.path.split('\\').join('/')}`});
     }
 
@@ -529,7 +549,9 @@ export class LocalWorkspaceFS implements WorkspaceFS {
     const scored: {path: string; s: number}[] = [];
 
     for (const {name, abs} of this.searchDirs(path)) {
-      for (const f of await listLocalFiles(abs)) {
+      const hidden = isInGitRepo(abs);
+
+      for (const f of await listLocalFiles(abs, hidden)) {
         const s = pathScore(query, f);
         if (s >= 0) scored.push({path: `${name}/${f}`, s});
       }

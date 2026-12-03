@@ -112,6 +112,13 @@ export function fileChanges(items: Item[]): FileChange[] {
   return [...byPath.values()];
 }
 
+/** True when any segment of a workspace-relative path starts with `.` (e.g. `.n8n-loop/foo` or `.env`). */
+export function isDotfilePath(path: string): boolean {
+  return path
+    .split(/[\\/]/)
+    .some(part => part.startsWith('.') && part !== '.' && part !== '..');
+}
+
 /** The thread's changes, then the checkout's other uncommitted files, each listed once, as "View all" shows them. */
 export function withOtherFiles(
   changes: FileChange[],

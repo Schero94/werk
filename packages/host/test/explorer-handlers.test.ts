@@ -184,6 +184,56 @@ test('listDir shows dotfiles and git-ignored files by default, and can hide eith
   await host.dispose(0);
 });
 
+test('gitless folders hide dotfiles in listDir, searchFiles, and searchCode by default, while git repos include them', async () => {
+  const {host, app} = await setup();
+
+  await host.handlers.createEntry('app/notes.txt', 'file');
+  writeFileSync(join(app, 'notes.txt'), 'needle in notes\n');
+  await host.handlers.createEntry('app/.n8n-loop/state.json', 'file');
+  writeFileSync(join(app, '.n8n-loop', 'state.json'), 'needle in hidden\n');
+  await host.handlers.createEntry('app/.env', 'file');
+  writeFileSync(join(app, '.env'), 'needle in env\n');
+
+  const names = (es: {name: string}[]) => es.map(e => e.name).sort();
+
+  // Gitless: dotfiles stay hidden unless explicitly requested.
+  assert.deepEqual(names(await host.handlers.listDir('app')), ['notes.txt']);
+  assert.deepEqual(
+    names(await host.handlers.listDir('app', {dotfiles: true, ignored: true})),
+    ['.env', '.n8n-loop', 'notes.txt'],
+  );
+
+  assert.deepEqual(await host.handlers.searchFiles('', 'state'), []);
+  assert.deepEqual(await host.handlers.searchFiles('', 'env'), []);
+  assert.deepEqual(await host.handlers.searchFiles('', 'notes'), [
+    'app/notes.txt',
+  ]);
+
+  assert.deepEqual(
+    (await host.handlers.searchCode('', 'needle')).map(m => m.path),
+    ['app/notes.txt'],
+  );
+
+  // Once it's a git repo, dotfiles are included by default across all three.
+  execFileSync('git', ['init', '-q'], {cwd: app});
+  assert.deepEqual(names(await host.handlers.listDir('app')), [
+    '.env',
+    '.n8n-loop',
+    'notes.txt',
+  ]);
+
+  assert.deepEqual(await host.handlers.searchFiles('', 'state'), [
+    'app/.n8n-loop/state.json',
+  ]);
+
+  assert.deepEqual(
+    (await host.handlers.searchCode('', 'needle')).map(m => m.path).sort(),
+    ['app/.env', 'app/.n8n-loop/state.json', 'app/notes.txt'],
+  );
+
+  await host.dispose(0);
+});
+
 test('deletePath removes a file for good when there is no desktop shell to trash it', async () => {
   const {host, app} = await setup();
 

@@ -1,7 +1,12 @@
 export {ChangesBar} from './changes-bar';
 export {anchor} from './anchors';
 export {ChangesPage, ERROR_BANNER} from './changes-page';
-export {fileChanges, touchesFiles, withOtherFiles} from './file-changes';
+export {
+  fileChanges,
+  isDotfilePath,
+  touchesFiles,
+  withOtherFiles,
+} from './file-changes';
 export {GuideNav, type ReviewMode} from './guide-view';
 export {SourceControl} from './source-control';
 export {useIndex} from './use-index';
