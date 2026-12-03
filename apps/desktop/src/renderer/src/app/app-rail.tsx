@@ -171,6 +171,7 @@ export function AppRail({
                   active={active}
                   onClick={() => onBot(b.id)}
                   dot={need?.dot ?? null}
+                  cutout
                 >
                   <BotFace
                     face={b.face}
@@ -351,6 +352,7 @@ function RailButton({
   status,
   shortcut,
   dot,
+  cutout = false,
   children,
   className,
   ...props
@@ -364,6 +366,8 @@ function RailButton({
   shortcut?: string;
   /** One of NEED_DOT's classes, drawn in the top right corner. */
   dot?: string | null;
+  /** Rings the dot in the floor's colour, a gap that sets it apart from an icon that reaches the corner, like a bot's face. */
+  cutout?: boolean;
   children: ReactNode;
 }) {
   const ariaLabel = status ? `${label} · ${status}` : label;
@@ -400,7 +404,9 @@ function RailButton({
               tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
             )}
           >
-            <span className={cn(dot, tile && 'ring-2 ring-floor')} />
+            <span
+              className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')}
+            />
           </span>
         )}
       </TooltipTrigger>

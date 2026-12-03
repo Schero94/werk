@@ -36,7 +36,8 @@ function puffPath(bumps: number, radius: number): string {
 
 /**
  * Each shape's outline on the 100×100 face, how far its eyes sit below the middle, and where its highlight catches the
- * light.
+ * light. Every outline fills the same 88-unit box, centred, so a row of mixed shapes reads as one size; the bottom 6
+ * units are left for the contact shadow.
  */
 const SHAPES: Record<
   BotShape,
@@ -44,34 +45,34 @@ const SHAPES: Record<
 > = {
   orb: {
     name: 'Orb',
-    d: 'M50 0A50 50 0 1 1 50 100A50 50 0 1 1 50 0Z',
+    d: 'M50 6A44 44 0 1 1 50 94A44 44 0 1 1 50 6Z',
     eyeDy: 0,
-    glint: [34, 21],
+    glint: [36, 24],
   },
   cushion: {
     name: 'Cushion',
-    d: 'M50 3C86 3 97 14 97 50C97 86 86 97 50 97C14 97 3 86 3 50C3 14 14 3 50 3Z',
+    d: 'M50 6C82 6 94 18 94 50C94 82 82 94 50 94C18 94 6 82 6 50C6 18 18 6 50 6Z',
     eyeDy: 0,
-    glint: [30, 20],
+    glint: [32, 22],
   },
   drop: {
     name: 'Drop',
-    d: 'M50 1C60 20 90 38 90 62C90 84 72 99 50 99C28 99 10 84 10 62C10 38 40 20 50 1Z',
-    eyeDy: 10,
-    glint: [34, 42],
+    d: 'M50 6C56 18 88 36 88 60C88 80 71 94 50 94C29 94 12 80 12 60C12 36 44 18 50 6Z',
+    eyeDy: 9,
+    glint: [37, 46],
   },
-  puff: {name: 'Puff', d: puffPath(9, 37), eyeDy: 1, glint: [34, 24]},
+  puff: {name: 'Puff', d: puffPath(8, 34.5), eyeDy: 1, glint: [36, 27]},
   kitty: {
     name: 'Kitty',
-    d: 'M10 58C10 42 14 32 19 26L17 9C16.5 4 20 2.5 24 5L40 17C46 15.5 54 15.5 60 17L76 5C80 2.5 83.5 4 83 9L81 26C86 32 90 42 90 58C90 82 73 97 50 97C27 97 10 82 10 58Z',
+    d: 'M10 58C10 45 14 36 19 30L18 15C18 10.5 21.5 9 25 11.5L39 21C46 19.5 54 19.5 61 21L75 11.5C78.5 9 82 10.5 82 15L81 30C86 36 90 45 90 58C90 80 73 94 50 94C27 94 10 80 10 58Z',
     eyeDy: 8,
-    glint: [32, 38],
+    glint: [33, 41],
   },
   ghost: {
     name: 'Ghost',
-    d: 'M50 3C76 3 91 21 91 46V86Q91 97 82 94Q76 91 70 95.5Q63 100 57 95Q50 90.5 43 95Q37 100 30 95.5Q24 91 18 94Q9 97 9 86V46C9 21 24 3 50 3Z',
-    eyeDy: -3,
-    glint: [32, 20],
+    d: 'M50 6C74 6 89 23 89 47V83C89 92 81 95 75 90.5C70 86.5 66 86.5 62 90.5C56 96 44 96 38 90.5C34 86.5 30 86.5 25 90.5C19 95 11 92 11 83V47C11 23 26 6 50 6Z',
+    eyeDy: -2,
+    glint: [33, 22],
   },
 };
 
@@ -188,9 +189,10 @@ function hash(s: string): number {
 }
 
 /**
- * A bot's face: a softly lit orb in its colours, with eyes whose expression says what it's doing. Detail follows size:
- * under 28px the eyes go bolder and lose their glints and the orb its rim, under 20px its highlight too, so a 16px face
- * still reads as a face.
+ * A bot's face: a softly lit body in its colours, with eyes whose expression says what it's doing. The light comes from
+ * the top left: one highlight, a rim bright on top and shaded below, and a soft shadow underneath. Detail follows size:
+ * under 34px the eyes go bolder and under 32px lose their glints, under 20px the highlight and shadow go too, so a 16px
+ * face still reads as a face.
  */
 export function BotFace({
   face,
@@ -215,8 +217,9 @@ export function BotFace({
   const s = SHAPES[shape ?? 'orb'] ?? SHAPES.orb;
   const small = size < 28;
   const tiny = size < 20;
-  const eyeColor = p.eyes ?? mix(p.deep, '#0c0b1d', 0.78);
-  const m = eyesFor(mood, small, size >= 40);
+  const eyeColor = p.eyes ?? mix(p.deep, '#0c0b1d', 0.8);
+  const m = eyesFor(mood, size < 34, size >= 32);
+  const clip = `url(#${id}c)`;
   const style = {
     '--blink-delay': `${((hash(seed) % 500) / 100).toFixed(2)}s`,
   } as CSSProperties;
@@ -231,64 +234,60 @@ export function BotFace({
       style={{...style, flexShrink: 0, overflow: 'visible'}}
     >
       <defs>
-        <radialGradient id={`${id}b`} cx="36%" cy="28%" r="82%">
+        {/* The body stops short of its darkest shade, so dark colours stay clear instead of muddy. */}
+        <radialGradient id={`${id}b`} cx="38%" cy="28%" r="78%">
           <stop offset="0" stopColor={p.light} />
-          <stop offset=".5" stopColor={p.mid} />
-          <stop offset="1" stopColor={p.deep} />
-        </radialGradient>
-        <radialGradient id={`${id}s`} cx="62%" cy="108%" r="62%">
-          <stop
-            offset="0"
-            stopColor={mix(p.deep, '#000000', 0.25)}
-            stopOpacity=".55"
-          />
-          <stop offset="1" stopColor={p.deep} stopOpacity="0" />
+          <stop offset=".55" stopColor={p.mid} />
+          <stop offset="1" stopColor={mix(p.mid, p.deep, 0.6)} />
         </radialGradient>
         <radialGradient id={`${id}h`} cx="50%" cy="50%" r="50%">
-          <stop offset="0" stopColor="#fff" stopOpacity=".7" />
+          <stop offset="0" stopColor="#fff" stopOpacity=".8" />
+          <stop offset=".6" stopColor="#fff" stopOpacity=".25" />
           <stop offset="1" stopColor="#fff" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={`${id}r`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fff" stopOpacity=".45" />
-          <stop offset=".5" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0" stopColor="#fff" stopOpacity=".5" />
+          <stop offset=".45" stopColor="#fff" stopOpacity="0" />
+          <stop offset="1" stopColor={p.deep} stopOpacity=".35" />
         </linearGradient>
         <clipPath id={`${id}c`}>
           <path d={s.d} />
         </clipPath>
       </defs>
+      {!tiny && (
+        <ellipse cx="50" cy="97" rx="28" ry="3" fill="#000" opacity=".12" />
+      )}
       <path d={s.d} fill={`url(#${id}b)`} />
-      <path d={s.d} fill={`url(#${id}s)`} />
       {!tiny && (
         <ellipse
           cx={s.glint[0]}
           cy={s.glint[1]}
-          rx={small ? 15 : 17}
-          ry={small ? 8 : 9}
-          transform={`rotate(-24 ${s.glint[0]} ${s.glint[1]})`}
+          rx="15"
+          ry="7.5"
+          transform={`rotate(-28 ${s.glint[0]} ${s.glint[1]})`}
           fill={`url(#${id}h)`}
+          clipPath={clip}
         />
       )}
-      {/* The rim: the outline stroked twice as wide and clipped to the inside. */}
-      {!small && (
-        <path
-          d={s.d}
-          fill="none"
-          stroke={`url(#${id}r)`}
-          strokeWidth="3.2"
-          clipPath={`url(#${id}c)`}
-        />
-      )}
+      {/* The rim: the outline stroked twice as wide and clipped to the inside, bright on top and shaded below. */}
+      <path
+        d={s.d}
+        fill="none"
+        stroke={`url(#${id}r)`}
+        strokeWidth={small ? 5 : 3.5}
+        clipPath={clip}
+      />
       <g transform={s.eyeDy ? `translate(0 ${s.eyeDy})` : undefined}>
         {m.blush &&
           EYE_X.map(x => (
             <ellipse
               key={x}
-              cx={x + (x < 50 ? -6 : 6)}
+              cx={x + (x < 50 ? -7 : 7)}
               cy="66"
-              rx="7.5"
-              ry="4.2"
-              fill={mix(p.deep, '#ff4f7a', 0.55)}
-              opacity=".38"
+              rx="6.5"
+              ry="3.6"
+              fill={mix(p.deep, '#ff4f7a', 0.6)}
+              opacity=".35"
             />
           ))}
         <g
@@ -324,8 +323,8 @@ function Choice({
       title={title}
       onClick={onPick}
       className={cn(
-        'flex size-11 cursor-pointer items-center justify-center rounded-full ring-offset-2 ring-offset-popover transition-[box-shadow,scale] duration-(--duration-fast) hover:scale-105',
-        picked && 'ring-[1.5px] ring-ink',
+        'flex size-11 cursor-pointer items-center justify-center rounded-[10px] transition-colors duration-(--duration-fast) hover:bg-floor-hover',
+        picked && 'bg-selected hover:bg-selected',
       )}
     >
       {children}
@@ -357,22 +356,22 @@ export function BotFacePicker({
             type="button"
             title="Change look"
             aria-label="Change the bot's shape and colour"
-            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform duration-(--duration-fast) hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] transition-colors duration-(--duration-fast) hover:bg-floor-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           />
         }
       >
-        <BotFace face={face} shape={shape} size={36} seed="picker" />
+        <BotFace face={face} shape={shape} size={32} seed="picker" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
         sideOffset={8}
-        className="w-auto gap-2.5 p-3"
+        className="w-auto gap-1.5 p-3"
       >
         <span className="px-0.5 type-caption text-muted-soft">Shape</span>
         <div
           role="radiogroup"
           aria-label="Shape"
-          className="grid grid-cols-8 gap-2"
+          className="grid grid-cols-8 gap-1"
         >
           {BOT_SHAPES.map(s => (
             <Choice
@@ -384,18 +383,20 @@ export function BotFacePicker({
               <BotFace
                 face={face}
                 shape={s}
-                size={36}
+                size={32}
                 mood={shown === s ? 'done' : 'idle'}
                 seed={s}
               />
             </Choice>
           ))}
         </div>
-        <span className="mt-1 px-0.5 type-caption text-muted-soft">Colour</span>
+        <span className="mt-1.5 px-0.5 type-caption text-muted-soft">
+          Colour
+        </span>
         <div
           role="radiogroup"
           aria-label="Colour"
-          className="grid grid-cols-8 gap-2"
+          className="grid grid-cols-8 gap-1"
         >
           {(Object.keys(BOT_PALETTES) as BotFaceId[]).map(f => (
             <Choice
@@ -407,7 +408,7 @@ export function BotFacePicker({
               <BotFace
                 face={f}
                 shape={shape}
-                size={36}
+                size={32}
                 mood={face === f ? 'done' : 'idle'}
                 seed={f}
               />
