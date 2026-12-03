@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {after, test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 
@@ -242,6 +243,85 @@ test('findSetups finds nothing in a home folder without the agents', () => {
     projects: [],
     skills: [],
   });
+});
+
+test('findSetups reads opencode projects from SQLite databases and legacy storage', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-oc-')));
+  dirs.push(home);
+
+  const folder = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  const active = folder('Projects', 'active');
+  const archived = folder('Projects', 'archived');
+  const beta = folder('Projects', 'beta');
+  const legacy = folder('Projects', 'legacy');
+  const configDir = folder('.config', 'opencode');
+  const dataDir = folder('.local', 'share', 'opencode');
+
+  // Primary SQLite database with `time_archived`.
+  const db = new DatabaseSync(join(dataDir, 'opencode.db'));
+  db.exec(
+    'CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL, time_archived INTEGER)',
+  );
+
+  const insert = db.prepare(
+    'INSERT INTO project (id, worktree, time_archived) VALUES (?, ?, ?)',
+  );
+
+  insert.run('p1', active, null);
+  insert.run('p2', archived, 1700000000);
+  insert.run('p3', home, null);
+  insert.run('p4', configDir, null);
+  insert.run('p5', join(home, 'Projects', 'missing'), null);
+  db.close();
+
+  // Channel database with an older schema (no `time_archived` column).
+  const betaDb = new DatabaseSync(join(dataDir, 'opencode-beta.db'));
+  betaDb.exec(
+    'CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT NOT NULL)',
+  );
+
+  betaDb
+    .prepare('INSERT INTO project (id, worktree) VALUES (?, ?)')
+    .run('b1', beta);
+
+  betaDb.close();
+
+  // Corrupt database is skipped without breaking the scan.
+  writeFileSync(join(dataDir, 'opencode-broken.db'), 'not a sqlite file');
+
+  // Legacy JSON storage from older opencode versions.
+  const legacyDir = folder('.local', 'share', 'opencode', 'storage', 'project');
+  writeFileSync(
+    join(legacyDir, 'legacy.json'),
+    JSON.stringify({id: 'l1', worktree: legacy}),
+  );
+
+  writeFileSync(
+    join(legacyDir, 'global.json'),
+    JSON.stringify({id: 'global', worktree: '/'}),
+  );
+
+  const found = findSetups(home);
+
+  assert.deepEqual(
+    found.apps.map(a => a.id),
+    ['opencode'],
+  );
+
+  assert.deepEqual(
+    found.projects.map(p => [p.path, p.from]),
+    [
+      [active, ['opencode']],
+      [beta, ['opencode']],
+      [legacy, ['opencode']],
+    ],
+  );
 });
 
 test('runImport brings over the chosen items, and a second scan lists them as existing and leaves them alone', async () => {

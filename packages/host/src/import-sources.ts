@@ -1,6 +1,7 @@
 import {readdirSync, readFileSync, realpathSync, statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import type {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath} from 'node:url';
 
 import {parseSkill} from '@n8n-loop/core';
@@ -70,7 +71,13 @@ type Json = Record<string, unknown>;
 const isObject = (v: unknown): v is Json =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-const exists = (file: string) => statSync(file, {throwIfNoEntry: false});
+const exists = (file: string) => {
+  try {
+    return statSync(file, {throwIfNoEntry: false});
+  } catch {
+    return undefined;
+  }
+};
 
 /** A file's text, or undefined when it can't be read. */
 function read(file: string): string | undefined {
@@ -331,6 +338,97 @@ function cursorUserData(home: string, platform: NodeJS.Platform): string {
   return path.join(home, '.config', 'Cursor');
 }
 
+interface SqliteModule {
+  DatabaseSync: typeof DatabaseSync;
+}
+
+/** Loads Node's built-in SQLite module when the runtime provides it; undefined otherwise. */
+function loadSqlite(): SqliteModule | undefined {
+  try {
+    const mod = process.getBuiltinModule?.('node:sqlite') as
+      | Partial<SqliteModule>
+      | undefined;
+
+    return typeof mod?.DatabaseSync === 'function'
+      ? (mod as SqliteModule)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The project folders opencode knows about: rows in its SQLite databases (`opencode.db`, or channel databases such as
+ * `opencode-beta.db`), and legacy per-project JSON files under `storage/project` from older versions.
+ */
+function opencodeProjects(dataDir: string): string[] {
+  const folders: string[] = [];
+  let entries: string[];
+
+  try {
+    entries = readdirSync(dataDir);
+  } catch {
+    return folders;
+  }
+
+  const sqlite = loadSqlite();
+
+  if (sqlite) {
+    for (const entry of entries) {
+      if (!/^opencode(?:-[^.]+)?\.db$/.test(entry)) continue;
+      let db: DatabaseSync | undefined;
+
+      try {
+        db = new sqlite.DatabaseSync(path.join(dataDir, entry), {
+          readOnly: true,
+          timeout: 500,
+        });
+
+        const columns = new Set(
+          (
+            db.prepare('PRAGMA table_info(project)').all() as {name?: unknown}[]
+          ).map(c => c.name),
+        );
+
+        if (!columns.has('worktree')) continue;
+
+        const sql = columns.has('time_archived')
+          ? 'SELECT worktree FROM project WHERE time_archived IS NULL'
+          : 'SELECT worktree FROM project';
+
+        for (const row of db.prepare(sql).all() as {worktree?: unknown}[])
+          if (typeof row.worktree === 'string') folders.push(row.worktree);
+      } catch {
+        // Missing table, locked or corrupt database: skip it rather than breaking the scan.
+      } finally {
+        try {
+          db?.close();
+        } catch {
+          // Ignore close errors.
+        }
+      }
+    }
+  }
+
+  // Older opencode versions stored one JSON file per project under `storage/project`.
+  const legacyDir = path.join(dataDir, 'storage', 'project');
+  let legacyFiles: string[];
+
+  try {
+    legacyFiles = readdirSync(legacyDir);
+  } catch {
+    return folders;
+  }
+
+  for (const file of legacyFiles) {
+    if (!file.endsWith('.json')) continue;
+    const worktree = readObject(path.join(legacyDir, file))?.worktree;
+    if (typeof worktree === 'string') folders.push(worktree);
+  }
+
+  return folders;
+}
+
 const APP_NAMES: Record<ImportAppId, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
@@ -395,10 +493,10 @@ function readApps(
     ]);
   }
 
-  // opencode keeps its projects in a database, which isn't read: only its servers and skills come over.
   const opencode = at('.config', 'opencode');
+  const opencodeData = at('.local', 'share', 'opencode');
 
-  if (exists(opencode) || exists(at('.local', 'share', 'opencode'))) {
+  if (exists(opencode) || exists(opencodeData)) {
     const config = ['opencode.json', 'opencode.jsonc', 'config.json']
       .map(file => readObject(path.join(opencode, file), parseJsonc))
       .find(Boolean);
@@ -408,7 +506,7 @@ function readApps(
       {
         servers: isObject(config?.mcp) ? config.mcp : {},
         dialect: 'opencode',
-        projects: [],
+        projects: opencodeProjects(opencodeData),
         skillDirs: [
           path.join(opencode, 'skills'),
           path.join(opencode, 'skill'),
