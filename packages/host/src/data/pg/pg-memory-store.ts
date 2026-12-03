@@ -188,15 +188,26 @@ export class PgMemoryStore implements MemoryStore {
       ? ''
       : `and status = 'active' and (expires is null or expires > ${now})`;
 
+    const visibilities = query.visibilities;
+    const hasVisFilter = visibilities !== undefined;
+    if (hasVisFilter && visibilities.length === 0) return [];
+
     if (!text) {
+      const params: SqlValue[] = [this.accountId, JSON.stringify(keys)];
+      const visClause = hasVisFilter
+        ? `and visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
+        : '';
+
+      const limitParam = params.push(limit);
       const rows = await this.sql.query<{data: MemoryEntry}>(
         `select data from memories
          where account_id = $1
            and scope_key in (select json_array_elements_text($2::json))
            ${activeClause}
+           ${visClause}
          order by pinned desc, updated_at desc
-         limit $3`,
-        [this.accountId, JSON.stringify(keys), limit],
+         limit $${limitParam}`,
+        params,
       );
 
       return rows.map(r => r.data);
@@ -206,6 +217,12 @@ export class PgMemoryStore implements MemoryStore {
       tsExpr: string,
       tsArg: string,
     ): Promise<MemoryEntry[]> => {
+      const params: SqlValue[] = [this.accountId, JSON.stringify(keys), tsArg];
+      const visClause = hasVisFilter
+        ? `and m.visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
+        : '';
+
+      const limitParam = params.push(limit);
       const rows = await this.sql.query<{data: MemoryEntry}>(
         `with q as (select ${tsExpr} as tsq)
          select m.data
@@ -213,10 +230,11 @@ export class PgMemoryStore implements MemoryStore {
          where m.account_id = $1
            and m.scope_key in (select json_array_elements_text($2::json))
            ${activeClause}
+           ${visClause}
            and m.search_tsv @@ q.tsq
          order by ts_rank_cd(m.search_tsv, q.tsq) desc, m.pinned desc, m.updated_at desc
-         limit $4`,
-        [this.accountId, JSON.stringify(keys), tsArg, limit],
+         limit $${limitParam}`,
+        params,
       );
 
       return rows.map(r => r.data);
@@ -229,14 +247,21 @@ export class PgMemoryStore implements MemoryStore {
 
     if (!orQuery) {
       // Stop-word-only query: list entries like JsonMemoryStore does.
+      const params: SqlValue[] = [this.accountId, JSON.stringify(keys)];
+      const visClause = hasVisFilter
+        ? `and visibility = any($${params.push(pgTextArray(visibilities!))}::text[])`
+        : '';
+
+      const limitParam = params.push(limit);
       const rows = await this.sql.query<{data: MemoryEntry}>(
         `select data from memories
          where account_id = $1
            and scope_key in (select json_array_elements_text($2::json))
            ${activeClause}
+           ${visClause}
          order by pinned desc, updated_at desc
-         limit $3`,
-        [this.accountId, JSON.stringify(keys), limit],
+         limit $${limitParam}`,
+        params,
       );
 
       return rows.map(r => r.data);
@@ -710,10 +735,18 @@ export class PgMemoryStore implements MemoryStore {
   }
 
   private async upsertEntry(entry: MemoryEntry): Promise<void> {
+    const defaultVisibility =
+      entry.scope.kind === 'org'
+        ? 'org'
+        : entry.scope.kind === 'team'
+          ? `team:${entry.scope.teamId}`
+          : 'private';
+
     await this.sql.query(
       `insert into memories (
-         account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text
-       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::json, $10)
+         account_id, id, scope_key, topic, status, pinned, expires, updated_at, data, search_text,
+         visibility, author_id, source_url, occurred_at, superseded_by
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::json, $10, $11, $12, $13, $14, $15)
        on conflict (account_id, id) do update set
          scope_key = excluded.scope_key,
          topic = excluded.topic,
@@ -722,7 +755,12 @@ export class PgMemoryStore implements MemoryStore {
          expires = excluded.expires,
          updated_at = excluded.updated_at,
          data = excluded.data,
-         search_text = excluded.search_text`,
+         search_text = excluded.search_text,
+         visibility = excluded.visibility,
+         author_id = excluded.author_id,
+         source_url = excluded.source_url,
+         occurred_at = excluded.occurred_at,
+         superseded_by = excluded.superseded_by`,
       [
         this.accountId,
         entry.id,
@@ -734,6 +772,11 @@ export class PgMemoryStore implements MemoryStore {
         entry.updatedAt,
         JSON.stringify(entry),
         memorySearchText(entry),
+        entry.visibility ?? defaultVisibility,
+        entry.authorId ?? null,
+        entry.sourceUrl ?? null,
+        entry.occurredAt ?? null,
+        entry.supersededBy ?? null,
       ] as SqlValue[],
     );
   }

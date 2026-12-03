@@ -541,8 +541,13 @@ export async function memoryTools(
     if (!text) return undefined;
 
     const from = change.fields.evidence?.from ?? entry?.evidence?.from;
+    const gateScope =
+      proposal.scope.kind === 'user' || proposal.scope.kind === 'system'
+        ? proposal.scope.kind
+        : 'project';
+
     const outcome = await opts.gate({
-      scope: proposal.scope.kind === 'repo' ? 'project' : proposal.scope.kind,
+      scope: gateScope,
       ...(proposal.scope.kind === 'system' && {system: proposal.scope.name}),
       ...(from && {from}),
       text,
@@ -572,7 +577,7 @@ export async function memoryTools(
     domain: 'memory',
     needs: NEEDS,
     description:
-      'Search long-term memory, or remember, change or forget an entry. Changes are saved at once, or shown to the user as a card when they asked to approve them first.',
+      'Search long-term memory AND past thread transcripts (with project/since/until filters and turn pointers for read_history), or remember, change or forget an entry. Changes are saved at once, or shown to the user as a card when they asked to approve them first.',
     schema: Input,
     propose,
     autoApprove: () => !opts.askFirst?.(),

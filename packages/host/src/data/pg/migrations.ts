@@ -305,6 +305,62 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         on thread_messages using gin (search_tsv);
     `,
   },
+  {
+    id: 6,
+    name: 'org_memory_v2_and_turn_index',
+    sql: `
+      -- 1-based user turn number on thread_messages so FTS hits point directly to read_history(thread_id, turn)
+      -- and giant-thread reads can fetch a single turn window without loading the entire thread into RAM.
+      alter table thread_messages add column if not exists turn_num integer;
+      create index if not exists thread_messages_turn_idx
+        on thread_messages (account_id, thread_id, turn_num, idx);
+
+      -- Multi-tenant org/team visibility & lightweight provenance on memories (additive, defaults to private).
+      alter table memories add column if not exists visibility text not null default 'private';
+      alter table memories add column if not exists author_id text;
+      alter table memories add column if not exists source_url text;
+      alter table memories add column if not exists occurred_at bigint;
+      alter table memories add column if not exists superseded_by text;
+      create index if not exists memories_visibility_idx
+        on memories (account_id, visibility, updated_at desc);
+
+      -- Append-only L2 org event log (Linear, Notion, Slack, GitHub, etc.) with lossless metadata + FTS.
+      create table if not exists org_events (
+        account_id text not null default 'local',
+        id text not null,
+        source_type text not null,
+        external_id text not null,
+        team text,
+        visibility text not null default 'org',
+        author_id text,
+        title text not null default '',
+        body text not null default '',
+        source_url text,
+        occurred_at bigint not null,
+        ingested_at bigint not null,
+        metadata json not null default '{}',
+        search_tsv tsvector generated always as (
+          setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+          setweight(to_tsvector('english', coalesce(body, '')), 'B')
+        ) stored,
+        primary key (account_id, id)
+      );
+      create unique index if not exists org_events_source_ext_idx
+        on org_events (account_id, source_type, external_id);
+      create index if not exists org_events_search_tsv_idx
+        on org_events using gin (search_tsv);
+      create index if not exists org_events_occurred_idx
+        on org_events (account_id, occurred_at desc);
+      create index if not exists org_events_team_idx
+        on org_events (account_id, team, occurred_at desc);
+
+      alter table org_events enable row level security;
+      alter table org_events force row level security;
+      create policy tenant_isolation on org_events
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

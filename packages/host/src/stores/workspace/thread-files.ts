@@ -79,6 +79,30 @@ export class ThreadFiles {
     return new TurnHistory(this.turnsDir(id), id);
   }
 
+  /** Windowed read of a single 1-based turn when backed by Postgres/PGlite. */
+  async readTurnWindow(
+    id: string,
+    turn: number,
+  ): Promise<{messages: History; totalTurns: number} | null> {
+    if (!this.log.readTurnWindow) return null;
+
+    return this.log.readTurnWindow(id, turn);
+  }
+
+  /** Paged turn summary list when backed by Postgres/PGlite. */
+  async listTurnSummaries(
+    id: string,
+    offset?: number,
+    limit?: number,
+  ): Promise<{
+    totalTurns: number;
+    turns: {turn: number; preview: string; messages: number}[];
+  } | null> {
+    if (!this.log.listTurnSummaries) return null;
+
+    return this.log.listTurnSummaries(id, offset, limit);
+  }
+
   /** Whether a turn was running when the app last stopped, in this copy of the app: its journal is still there. */
   async interrupted(id: string): Promise<boolean> {
     const journal = await this.log.journal(id);

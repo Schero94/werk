@@ -91,6 +91,20 @@ export interface ThreadLog {
   search?(options: ThreadSearchOptions): Promise<ThreadSearchHit[]>;
   /** Backfills missing `search_text` values on existing `thread_messages` rows (idempotent). */
   backfillSearchText?(batchSize?: number): Promise<number>;
+  /** Windowed read of a single 1-based user turn without loading the whole thread (Postgres/PGlite). */
+  readTurnWindow?(
+    id: string,
+    turn: number,
+  ): Promise<{messages: History; totalTurns: number} | null>;
+  /** Paged turn summary list directly from Postgres without loading full bodies. */
+  listTurnSummaries?(
+    id: string,
+    offset?: number,
+    limit?: number,
+  ): Promise<{
+    totalTurns: number;
+    turns: {turn: number; preview: string; messages: number}[];
+  } | null>;
 }
 
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */

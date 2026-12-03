@@ -502,6 +502,24 @@ export class WorkspaceStore {
     return this.files.peekHistory(id);
   }
 
+  async readTurnWindow(
+    id: string,
+    turn: number,
+  ): Promise<{messages: History; totalTurns: number} | null> {
+    return this.files.readTurnWindow(id, turn);
+  }
+
+  async listTurnSummaries(
+    id: string,
+    offset?: number,
+    limit?: number,
+  ): Promise<{
+    totalTurns: number;
+    turns: {turn: number; preview: string; messages: number}[];
+  } | null> {
+    return this.files.listTurnSummaries(id, offset, limit);
+  }
+
   async threadVersion(id: string): Promise<number> {
     return this.files.version(id);
   }

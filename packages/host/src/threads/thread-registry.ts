@@ -343,14 +343,38 @@ export class ThreadRegistry {
               ),
       },
       history: [...(await this.ensureHistory(threadId, t))],
-      loadThreadHistory: async otherId => {
-        if (!this.deps.store.thread(otherId)) return null;
+      loadThreadHistory: {
+        readTurn: async (otherId, turn) => {
+          if (!this.deps.store.thread(otherId)) return null;
 
-        try {
-          return await this.peekHistory(otherId);
-        } catch {
-          return null;
-        }
+          try {
+            return await this.deps.store.readTurnWindow(otherId, turn);
+          } catch {
+            return null;
+          }
+        },
+        listTurns: async (otherId, offset, limit) => {
+          if (!this.deps.store.thread(otherId)) return null;
+
+          try {
+            return await this.deps.store.listTurnSummaries(
+              otherId,
+              offset,
+              limit,
+            );
+          } catch {
+            return null;
+          }
+        },
+        loadFull: async otherId => {
+          if (!this.deps.store.thread(otherId)) return null;
+
+          try {
+            return await this.peekHistory(otherId);
+          } catch {
+            return null;
+          }
+        },
       },
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.

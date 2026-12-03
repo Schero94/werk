@@ -59,6 +59,14 @@ export const MemoryScope = z.discriminatedUnion('kind', [
     kind: z.literal('system'),
     name: z.string().min(1).max(60).regex(SYSTEM_NAME),
   }),
+  z.object({
+    kind: z.literal('team'),
+    teamId: z.string().min(1).max(80).regex(SYSTEM_NAME),
+  }),
+  z.object({
+    kind: z.literal('org'),
+    orgId: z.string().min(1).max(80).regex(SYSTEM_NAME),
+  }),
 ]);
 export type MemoryScope = z.infer<typeof MemoryScope>;
 
@@ -67,6 +75,8 @@ export function memoryScopeKey(scope: MemoryScope): string {
   if (scope.kind === 'user') return 'user';
   if (scope.kind === 'repo') return `repo:${scope.remote}`;
   if (scope.kind === 'system') return `system:${scope.name}`;
+  if (scope.kind === 'team') return `team:${scope.teamId}`;
+  if (scope.kind === 'org') return `org:${scope.orgId}`;
 
   return `project:${scope.projectId}`;
 }
@@ -214,6 +224,13 @@ export const MemoryFields = z.object({
    * pull request, e.g. "after a UI change, show a preview".
    */
   when: z.array(MemoryMoment).max(MEMORY_MOMENTS.length).optional(),
+  /** Visibility / ACL tag for multi-tenant org memory: `'private'`, `'org'`, or `'team:<id>'`. */
+  visibility: z.string().trim().min(1).max(100).optional(),
+  /** Lightweight provenance: author user/actor id, canonical source URL, original event time, and superseding id. */
+  authorId: z.string().trim().min(1).max(120).optional(),
+  sourceUrl: z.string().trim().min(1).max(500).optional(),
+  occurredAt: z.number().int().positive().optional(),
+  supersededBy: z.string().trim().min(1).max(100).optional(),
 });
 export type MemoryFields = z.infer<typeof MemoryFields>;
 
@@ -317,6 +334,8 @@ export const MemoryQuery = z.object({
   text: z.string().max(500).optional(),
   /** Includes stale and expired entries. */
   all: z.boolean().optional(),
+  /** Optional caller ACL tags (e.g. `['org', 'team:coreex-staff']`). When given, only entries whose visibility is in this set are returned. */
+  visibilities: z.array(z.string().min(1).max(100)).max(50).optional(),
   limit: z.number().int().min(1).max(500).optional(),
 });
 export type MemoryQuery = z.infer<typeof MemoryQuery>;

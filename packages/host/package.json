@@ -12,7 +12,9 @@
     "test": "node --import tsx --import ./raw-loader.mjs --test 'test/**/*.test.ts'",
     "memory:replay": "node --import tsx --import ./raw-loader.mjs scripts/memory-replay.ts",
     "bench:storage": "node --import tsx --import ./raw-loader.mjs scripts/bench-storage.ts",
-    "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts"
+    "seed:heavy": "node --import tsx --import ./raw-loader.mjs scripts/seed-heavy.ts",
+    "eval:memory:retrieval": "node --import tsx --import ./raw-loader.mjs evals/memory/run-retrieval.ts",
+    "eval:memory:beam": "node --import tsx --import ./raw-loader.mjs evals/memory/run-beam.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.17",
@@ -22,6 +24,7 @@
     "@n8n-loop/protocol": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*",
     "elkjs": "^0.12.1",
+    "embedded-postgres": "17.12.0-beta.19",
     "fflate": "^0.8.3",
     "mermaid": "^11.17.2",
     "pg": "^8.23.1",

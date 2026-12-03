@@ -18,6 +18,7 @@ import type {AgentRole} from '../../intelligence/context/system-prompt.ts';
 import type {MemoryEvent} from '../../intelligence/memory/index.ts';
 import type {ModelHarness} from '../../intelligence/models/harness/harness.ts';
 import type {ProviderOptions} from '../../intelligence/models/model-config.ts';
+import type {ThreadHistoryReader} from '../capabilities/history-tool.ts';
 import type {ToolProvider} from '../capabilities/providers.ts';
 import type {ToolImage} from '../capabilities/tools/define-tool.ts';
 import type {Tools} from '../capabilities/tools/registry.ts';
@@ -146,11 +147,12 @@ export interface SessionOptions {
   askApproval?: AskApproval;
   /**
    * Loads another thread's saved message history so `read_history(thread_id)` can inspect past threads returned by
-   * `memory(action: "search")`.
+   * `memory(action: "search")`. Accepts either a simple full-history loader or a `ThreadHistoryReader` with windowed
+   * SQL turn reads for giant threads.
    */
-  loadThreadHistory?: (
-    threadId: string,
-  ) => Promise<readonly ModelMessage[] | null>;
+  loadThreadHistory?:
+    | ((threadId: string) => Promise<readonly ModelMessage[] | null>)
+    | ThreadHistoryReader;
   /**
    * How long a card (an approval or a question) of a turn started by `intent` waits for an answer before its call is
    * skipped, or undefined to wait for as long as it takes. For runs nobody watches, e.g. a bot's routine, which would

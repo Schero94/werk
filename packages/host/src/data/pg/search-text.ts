@@ -1,18 +1,27 @@
 import type {ModelMessage} from 'ai';
 
 const MAX_MESSAGE_SEARCH_CHARS = 32_000;
+const MAX_TOOL_CALL_CHARS = 400;
+const MAX_TOOL_RESULT_CHARS = 600;
 
 /**
- * Extracts plain searchable text from a single `ModelMessage` (user prompt, assistant text, tool calls & results)
- * while skipping system-injected `<context>` / `<system_reminder>` blocks so FTS matches real conversation content.
+ * Extracts plain searchable text from a single `ModelMessage` (user prompt, assistant text, and compact summaries of
+ * tool calls & results) while skipping system-injected `<context>` / `<system_reminder>` blocks so FTS matches real
+ * conversation content rather than 30KB raw tool dumps.
  */
 export function extractMessageSearchText(message: ModelMessage): string {
   const parts: string[] = [];
 
-  const push = (value: unknown) => {
+  const push = (value: unknown, cap?: number) => {
     if (typeof value !== 'string') return;
-    const cleaned = stripInjectedBlocks(value).trim();
-    if (cleaned) parts.push(cleaned);
+    let cleaned = stripInjectedBlocks(value).replace(/\s+/g, ' ').trim();
+    if (!cleaned) return;
+
+    if (cap !== undefined && cleaned.length > cap) {
+      cleaned = cleaned.slice(0, cap);
+    }
+
+    parts.push(cleaned);
   };
 
   if (typeof message.content === 'string') {
@@ -33,12 +42,13 @@ export function extractMessageSearchText(message: ModelMessage): string {
               ? safeJson(input)
               : '';
 
-        if (name || inputText) push(`${name} ${inputText}`);
+        if (name || inputText)
+          push(`${name} ${inputText}`, MAX_TOOL_CALL_CHARS);
       } else if (type === 'tool-result') {
         const name = typeof raw.toolName === 'string' ? raw.toolName : '';
         const output = raw.output ?? raw.result;
         const outText = extractToolOutput(output);
-        if (name || outText) push(`${name} ${outText}`);
+        if (name || outText) push(`${name} ${outText}`, MAX_TOOL_RESULT_CHARS);
       }
     }
   }
@@ -103,6 +113,19 @@ export function buildOrTsQuery(query: string): string | null {
   return unique.join(' | ');
 }
 
+/** Computes the 1-based user turn number for each message in a thread's history. */
+export function computeMessageTurnNumbers(
+  history: readonly ModelMessage[],
+): number[] {
+  let turn = 0;
+
+  return history.map(m => {
+    if (m.role === 'user') turn++;
+
+    return Math.max(1, turn);
+  });
+}
+
 export interface ThreadSearchOptions {
   /** Free-text query. When omitted, returns recent matching threads filtered by `threadIds`. */
   query?: string;
@@ -114,6 +137,8 @@ export interface ThreadSearchOptions {
 export interface ThreadSearchHit {
   threadId: string;
   idx: number;
+  /** 1-based user turn number in the thread, when known. */
+  turn?: number;
   snippet: string;
   rank: number;
 }
