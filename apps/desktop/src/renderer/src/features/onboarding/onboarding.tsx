@@ -165,6 +165,9 @@ export function Onboarding({
               view={ob.mcpView}
               onSaveServer={ob.saveMcpServer}
               onSignInServer={ob.signInMcpServer}
+              onRestartServer={ob.restartMcpServer}
+              onSignOutServer={ob.signOutMcpServer}
+              onRemoveServer={ob.removeMcpServer}
               onImportSignInFile={ob.importSignInFile}
               isLastStep={isLastStep}
               busy={ob.busy}

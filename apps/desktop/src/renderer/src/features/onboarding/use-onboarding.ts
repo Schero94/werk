@@ -542,6 +542,27 @@ export function useOnboarding({
     [mcp],
   );
 
+  const restartMcpServer = useCallback(
+    async (name: string) => {
+      await mcp.send({type: 'mcp.restart', name});
+    },
+    [mcp],
+  );
+
+  const signOutMcpServer = useCallback(
+    async (name: string) => {
+      await mcp.send({type: 'mcp.signOut', name});
+    },
+    [mcp],
+  );
+
+  const removeMcpServer = useCallback(
+    async (name: string) => {
+      await mcp.send({type: 'mcp.remove', name});
+    },
+    [mcp],
+  );
+
   const importSignInFile = useCallback(
     async (file: string) => {
       await mcp.send({type: 'mcp.importClients', file});
@@ -613,6 +634,9 @@ export function useOnboarding({
     mcpView: mcp.view,
     saveMcpServer,
     signInMcpServer,
+    restartMcpServer,
+    signOutMcpServer,
+    removeMcpServer,
     importSignInFile,
 
     // Import

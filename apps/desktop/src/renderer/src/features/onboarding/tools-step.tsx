@@ -4,14 +4,24 @@ import type {
   McpView,
 } from '@n8n-loop/protocol';
 import {
-  CheckIcon,
+  EllipsisIcon,
   ExternalLinkIcon,
   Loader2Icon,
+  LogOutIcon,
+  RotateCwIcon,
   SearchIcon,
   XIcon,
 } from 'lucide-react';
 import {useMemo, useState} from 'react';
 
+import {StatusDot} from '@/components/status-dot';
+import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {saveSecrets} from '@/features/mcp/secrets';
 import {ServerTile} from '@/features/mcp/server-row';
 import type {SignInFile} from '@/features/mcp/sign-in-clients';
@@ -50,11 +60,240 @@ const FEATURED_ORDER = [
   'chrome-devtools',
 ];
 
+function ActionButton({
+  label,
+  isExpanded,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  isExpanded: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'shrink-0 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-50',
+        isExpanded
+          ? 'border-transparent text-muted-soft hover:text-ink'
+          : 'border-hairline bg-surface text-ink hover:bg-floor-hover',
+      )}
+    >
+      {isExpanded ? 'Cancel' : label}
+    </button>
+  );
+}
+
+function ServerOverflowMenu({
+  entryName,
+  disabled,
+  onReconnect,
+  onSignOut,
+  onDisconnect,
+}: {
+  entryName: string;
+  disabled: boolean;
+  onReconnect?: () => void;
+  onSignOut?: () => void;
+  onDisconnect?: () => void;
+}) {
+  if (!onReconnect && !onSignOut && !onDisconnect) return null;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            title="More"
+            aria-label={`More for ${entryName}`}
+            disabled={disabled}
+          />
+        }
+      >
+        <EllipsisIcon size={15} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-40">
+        {onReconnect && (
+          <DropdownMenuItem onClick={onReconnect}>
+            <RotateCwIcon />
+            Reconnect
+          </DropdownMenuItem>
+        )}
+        {onSignOut && (
+          <DropdownMenuItem onClick={onSignOut}>
+            <LogOutIcon />
+            Sign out
+          </DropdownMenuItem>
+        )}
+        {onDisconnect && (
+          <DropdownMenuItem variant="destructive" onClick={onDisconnect}>
+            <XIcon size={13} />
+            Disconnect
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function EntryTrailing({
+  entry,
+  status,
+  isPending,
+  isExpanded,
+  busy,
+  hasPending,
+  canRestart,
+  onConnect,
+  onSignIn,
+  onCancel,
+  onRestartServer,
+  onSignOutServer,
+  onRemoveServer,
+}: {
+  entry: McpCatalogEntry;
+  status: McpServerStatus | undefined;
+  isPending: boolean;
+  isExpanded: boolean;
+  busy: boolean;
+  hasPending: boolean;
+  canRestart: boolean;
+  onConnect: () => void;
+  onSignIn: () => void;
+  onCancel: () => void;
+  onRestartServer?: (name: string) => Promise<void>;
+  onSignOutServer?: (name: string) => Promise<void>;
+  onRemoveServer?: (name: string) => Promise<void>;
+}) {
+  if (status?.state === 'connected') {
+    return (
+      <div className="flex shrink-0 items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-ink">
+          <StatusDot tone="good" />
+          Connected
+        </span>
+        <ServerOverflowMenu
+          entryName={entry.name}
+          disabled={busy}
+          onReconnect={
+            onRestartServer
+              ? () => void onRestartServer(entry.server)
+              : undefined
+          }
+          onSignOut={
+            status.signedIn && onSignOutServer
+              ? () => void onSignOutServer(entry.server)
+              : undefined
+          }
+          onDisconnect={
+            onRemoveServer ? () => void onRemoveServer(entry.server) : undefined
+          }
+        />
+      </div>
+    );
+  }
+
+  if (isPending) {
+    const authorizing = status?.state === 'authorizing';
+
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-ink">
+        <StatusDot tone={authorizing ? 'warn' : 'idle'} pulse />
+        {authorizing ? 'Signing in…' : 'Connecting…'}
+      </span>
+    );
+  }
+
+  if (status?.state === 'needs-auth') {
+    let label = 'Needs sign-in';
+    if (status.error) label = "Sign-in didn't finish";
+    else if (status.signedIn) label = 'Sign-in expired';
+
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        <span
+          className={cn(
+            'inline-flex items-center gap-1.5 text-[12px]',
+            status.error ? 'text-error-ink' : 'text-muted-ink',
+          )}
+        >
+          <StatusDot tone={status.error ? 'bad' : 'warn'} />
+          {label}
+        </span>
+        <ActionButton
+          label="Sign in"
+          isExpanded={isExpanded}
+          disabled={busy || hasPending}
+          onClick={isExpanded ? onCancel : onSignIn}
+        />
+      </div>
+    );
+  }
+
+  if (status?.state === 'error') {
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-error-ink">
+          <StatusDot tone="bad" />
+          Couldn&apos;t connect
+        </span>
+        <ActionButton
+          label="Try again"
+          isExpanded={isExpanded}
+          disabled={busy || hasPending}
+          onClick={() => {
+            if (isExpanded) onCancel();
+            else if (canRestart && onRestartServer)
+              void onRestartServer(entry.server);
+            else onConnect();
+          }}
+        />
+      </div>
+    );
+  }
+
+  if (status?.state === 'idle') {
+    return (
+      <div className="flex shrink-0 items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 text-[12px] text-muted-ink">
+          <StatusDot tone="idle" />
+          Ready
+        </span>
+        <ServerOverflowMenu
+          entryName={entry.name}
+          disabled={busy}
+          onDisconnect={
+            onRemoveServer ? () => void onRemoveServer(entry.server) : undefined
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <ActionButton
+      label="Connect"
+      isExpanded={isExpanded}
+      disabled={busy || hasPending}
+      onClick={isExpanded ? onCancel : onConnect}
+    />
+  );
+}
+
 export function ToolsStep({
   entries,
   view,
   onSaveServer,
   onSignInServer,
+  onRestartServer,
+  onSignOutServer,
+  onRemoveServer,
   onImportSignInFile,
   isLastStep,
   busy,
@@ -64,6 +303,9 @@ export function ToolsStep({
   view: McpView | null;
   onSaveServer: (entry: McpCatalogEntry) => Promise<void>;
   onSignInServer: (name: string) => Promise<void>;
+  onRestartServer?: (name: string) => Promise<void>;
+  onSignOutServer?: (name: string) => Promise<void>;
+  onRemoveServer?: (name: string) => Promise<void>;
   onImportSignInFile: (file: string) => Promise<void>;
   isLastStep: boolean;
   busy: boolean;
@@ -143,10 +385,20 @@ export function ToolsStep({
     Boolean(trimmedQuery) && searchCatalog?.registry === 'searching';
 
   const connectedCount = useMemo(
+    () => (view?.servers ?? []).filter(s => s.state === 'connected').length,
+    [view?.servers],
+  );
+
+  const needsAuthCount = useMemo(
+    () => (view?.servers ?? []).filter(s => s.state === 'needs-auth').length,
+    [view?.servers],
+  );
+
+  const hasConnectedOrStarting = useMemo(
     () =>
-      (view?.servers ?? []).filter(
+      (view?.servers ?? []).some(
         s => s.state === 'connected' || s.state === 'starting',
-      ).length,
+      ),
     [view?.servers],
   );
 
@@ -192,10 +444,44 @@ export function ToolsStep({
     }
   };
 
+  const signInEntry = async (
+    entry: McpCatalogEntry,
+    {skipClientCheck = false}: {skipClientCheck?: boolean} = {},
+  ) => {
+    setError(null);
+    const missingClient =
+      !skipClientCheck &&
+      Boolean(entry.client && !importedClients.has(entry.client));
+
+    if (missingClient) {
+      setExpandedId(entry.id);
+
+      return;
+    }
+
+    setPendingId(entry.id);
+
+    try {
+      setExpandedId(null);
+      await onSignInServer(entry.server);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setPendingId(null);
+    }
+  };
+
   const makeSignInFile = (entry: McpCatalogEntry): SignInFile => ({
     imported: view?.clients ?? [],
     import: async (raw: string) => {
       await onImportSignInFile(raw);
+
+      if (serverByName.get(entry.server)?.state === 'needs-auth') {
+        void signInEntry(entry, {skipClientCheck: true});
+
+        return;
+      }
+
       // Once imported, if no extra secrets are needed, proceed directly to sign-in.
       const missingSecrets = entry.secrets.filter(
         s => !savedSecrets.has(s.name),
@@ -215,7 +501,6 @@ export function ToolsStep({
       status?.state === 'authorizing';
 
     const isConnected = status?.state === 'connected';
-    const needsAuth = status?.state === 'needs-auth';
     const isExpanded = expandedId === entry.id;
     const missingClient = Boolean(
       entry.client && !importedClients.has(entry.client),
@@ -244,47 +529,28 @@ export function ToolsStep({
             </div>
           </div>
 
-          {isConnected ? (
-            <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-success-ink">
-              <CheckIcon className="size-3.5" />
-              Connected
-            </span>
-          ) : isPending ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-soft">
-              <Loader2Icon className="size-3 animate-spin" />
-              {status?.state === 'authorizing' ? 'Signing in…' : 'Connecting…'}
-            </span>
-          ) : needsAuth ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onSignInServer(entry.server)}
-              className="shrink-0 rounded-md border border-hairline bg-surface px-2.5 py-1 text-[12px] font-medium text-ink transition-colors hover:bg-floor-hover disabled:opacity-50"
-            >
-              Sign in
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy || Boolean(pendingId)}
-              onClick={() => {
-                if (isExpanded) {
-                  setExpandedId(null);
-                } else {
-                  void connectEntry(entry);
-                }
-              }}
-              className={cn(
-                'shrink-0 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors disabled:opacity-50',
-                isExpanded
-                  ? 'border-transparent text-muted-soft hover:text-ink'
-                  : 'border-hairline bg-surface text-ink hover:bg-floor-hover',
-              )}
-            >
-              {isExpanded ? 'Cancel' : 'Connect'}
-            </button>
-          )}
+          <EntryTrailing
+            entry={entry}
+            status={status}
+            isPending={isPending}
+            isExpanded={isExpanded}
+            busy={busy}
+            hasPending={Boolean(pendingId)}
+            canRestart={missingSecrets.length === 0 && !missingClient}
+            onConnect={() => void connectEntry(entry)}
+            onSignIn={() => void signInEntry(entry)}
+            onCancel={() => setExpandedId(null)}
+            onRestartServer={onRestartServer}
+            onSignOutServer={onSignOutServer}
+            onRemoveServer={onRemoveServer}
+          />
         </div>
+
+        {!isConnected && !isPending && !isExpanded && status?.error && (
+          <p className="mt-1.5 text-[11px] text-error-ink sm:ml-10">
+            {status.error}
+          </p>
+        )}
 
         {isExpanded && missingClient && entry.client && (
           <div className="mt-2.5 rounded-lg border border-hairline-soft bg-surface-card/60 p-3 sm:ml-10">
@@ -424,11 +690,28 @@ export function ToolsStep({
           )}
         </div>
         <div className="flex items-center justify-between gap-2 border-t border-hairline-soft bg-surface-card/60 px-3.5 py-2 text-[11px] text-muted-soft">
-          <span className="min-w-0 truncate">
-            {connectedCount > 0
-              ? `${connectedCount} connected`
-              : 'Scroll to browse or search the MCP registry'}
-          </span>
+          <div className="flex min-w-0 items-center gap-3">
+            {connectedCount > 0 || needsAuthCount > 0 ? (
+              <>
+                {connectedCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <StatusDot tone="good" />
+                    {connectedCount} connected
+                  </span>
+                )}
+                {needsAuthCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <StatusDot tone="warn" />
+                    {needsAuthCount} needs sign-in
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="min-w-0 truncate">
+                Scroll to browse or search the MCP registry
+              </span>
+            )}
+          </div>
           <span className="shrink-0 tabular-nums">
             {totalShown} {totalShown === 1 ? 'app' : 'apps'}
           </span>
@@ -448,21 +731,19 @@ export function ToolsStep({
         >
           {busy && <Loader2Icon className="size-4 animate-spin" />}
           {isLastStep
-            ? connectedCount > 0
+            ? hasConnectedOrStarting
               ? 'Open Loop'
               : 'Continue to Loop'
             : 'Continue'}
         </button>
-        {connectedCount === 0 && !isLastStep && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onContinue}
-            className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-          >
-            Skip for now
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onContinue}
+          className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+        >
+          Skip this step
+        </button>
       </div>
     </div>
   );
