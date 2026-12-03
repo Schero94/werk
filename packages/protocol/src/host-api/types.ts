@@ -340,9 +340,9 @@ export interface GitJob {
   worktreeId: string | null;
   placement: Placement;
   kind: 'update' | 'pull';
-  /** What it does, e.g. "Update from main". */
+  /** What it does, e.g. "Git pull" or "Git update from main". */
   label: string;
-  /** What its place is called: the worktree's name, Local or Cloud. */
+  /** Where it runs: the worktree's name, or the main checkout's branch (or project name). */
   place: string;
   /** Its place went quiet and it's running now. */
   running: boolean;

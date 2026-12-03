@@ -187,7 +187,8 @@ export function worktreePlaces(ctx: AppContext) {
       kind: GitJob['kind'];
       /** What it does; worked out only when it queues, as it may take git to name. */
       label: () => Promise<string>;
-      place: string;
+      /** Where it runs; worked out only when it queues when it takes git to name. */
+      place: string | (() => Promise<string>);
     },
     run: () => Promise<WorktreeResult>,
   ): Promise<WorktreeResult> {
@@ -197,18 +198,27 @@ export function worktreePlaces(ctx: AppContext) {
       ).length;
 
     if (busyNow() === 0 && !ctx.gitQueue.pending(place)) return run();
-    const label = await job.label().catch(() => 'Update');
+    const [label, placeName] = await Promise.all([
+      job.label().catch(() => 'Git update'),
+      typeof job.place === 'function'
+        ? job.place().catch(() => project(place.projectId).name)
+        : Promise.resolve(job.place),
+    ]);
+
     // Naming it took a moment, in which the place may have gone quiet.
     const busy = busyNow();
     if (busy === 0 && !ctx.gitQueue.pending(place)) return run();
-    const queued = ctx.gitQueue.add({...place, ...job, label}, run);
+    const queued = ctx.gitQueue.add(
+      {...place, kind: job.kind, label, place: placeName},
+      run,
+    );
 
     return result(
       busy === 1
-        ? `${label} queued. It runs in ${job.place} once its working thread finishes.`
+        ? `${label} queued. It will run on ${placeName} once its active thread finishes.`
         : busy > 1
-          ? `${label} queued. It runs in ${job.place} once its ${busy} working threads finish.`
-          : `${label} queued. It runs in ${job.place} after the git changes before it.`,
+          ? `${label} queued. It will run on ${placeName} once its ${busy} active threads finish.`
+          : `${label} queued. It will run on ${placeName} after the queued git operations before it.`,
       {queued: {jobId: queued.id, busy}},
     );
   }
@@ -917,6 +927,32 @@ export function worktreeService(ctx: AppContext) {
     return out.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
   };
 
+  /** Names the main checkout by its checked-out branch when all repos share one, else the project name. */
+  async function mainPlace(
+    projectId: string,
+    effective: Placement,
+  ): Promise<string> {
+    const p = project(projectId);
+    const fallback = effective === 'cloud' ? `${p.name} (Cloud)` : p.name;
+
+    try {
+      const m = machineFor(projectId, effective);
+      const roots = await requireRoots(m);
+      const branches = new Set(
+        (await Promise.all(roots.map(r => m.g.currentBranch(r)))).filter(
+          (b): b is string => Boolean(b),
+        ),
+      );
+
+      const [branch] = branches.size === 1 ? branches : [];
+      if (!branch) return fallback;
+
+      return effective === 'cloud' ? `${branch} (Cloud)` : branch;
+    } catch {
+      return fallback;
+    }
+  }
+
   const sync: Handlers['syncWorktree'] = (projectId, worktreeId, input) => {
     const w = worktree(project(projectId), worktreeId);
     const placement = placementOf(w);
@@ -924,7 +960,7 @@ export function worktreeService(ctx: AppContext) {
     const job = {
       kind: 'update' as const,
       label: async () =>
-        base ? `Update from ${base}` : 'Update from the base branch',
+        base ? `Git update from ${base}` : 'Git update from the base branch',
       place: nameOf(w),
     };
 
@@ -958,9 +994,11 @@ export function worktreeService(ctx: AppContext) {
         const [root] = await requireRoots(m);
         const base = root && (await m.g.defaultBranch(root));
 
-        return base ? `Update from ${base}` : 'Update from the default branch';
+        return base
+          ? `Git update from ${base}`
+          : 'Git update from the default branch';
       },
-      place: effective === 'local' ? 'Local' : 'Cloud',
+      place: () => mainPlace(projectId, effective),
     };
 
     return nowOrQueued(
@@ -987,8 +1025,8 @@ export function worktreeService(ctx: AppContext) {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'pull' as const,
-      label: async () => 'Pull',
-      place: effective === 'local' ? 'Local' : 'Cloud',
+      label: async () => 'Git pull',
+      place: () => mainPlace(projectId, effective),
     };
 
     return nowOrQueued(

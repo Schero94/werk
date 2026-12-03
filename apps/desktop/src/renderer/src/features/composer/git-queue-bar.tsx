@@ -61,17 +61,17 @@ export function GitQueueBar({
   const when = running
     ? 'running now'
     : busy.length === 0
-      ? 'starting'
+      ? 'starting now'
       : meBusy
         ? others === 0
-          ? 'when this turn ends'
-          : `when this and ${others} other ${others === 1 ? 'thread finish' : 'threads finish'}`
+          ? 'waiting for this thread to finish'
+          : `waiting for this and ${others} other ${others === 1 ? 'thread' : 'threads'} to finish`
         : busy.length === 1
-          ? `after ${busy[0]!.title}`
-          : `when ${busy.length} threads finish`;
+          ? `waiting for thread "${busy[0]!.title}" to finish`
+          : `waiting for ${busy.length} threads to finish`;
 
   const waitingFor =
-    busy.length > 1 && !running ? (
+    busy.length > 0 && !running ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -80,13 +80,22 @@ export function GitQueueBar({
         >
           {when}
         </TooltipTrigger>
-        <TooltipContent className="flex-col items-start gap-0.5 py-2">
-          <span className="font-medium">Waiting for {busy.length} threads</span>
+        <TooltipContent className="max-w-72 flex-col items-start gap-1 py-2">
+          <span className="font-medium">
+            Waiting for{' '}
+            {busy.length === 1
+              ? '1 active thread'
+              : `${busy.length} active threads`}
+          </span>
+          <span className="text-muted-ink">
+            Git operations wait for active threads on {first.place} to finish so
+            files don&apos;t change mid-turn.
+          </span>
           {busy.map(t => (
             <span key={t.id}>
               {t.title}
               {t.id === threadId && (
-                <span className="opacity-70"> · this thread</span>
+                <span className="text-muted-soft"> · this thread</span>
               )}
             </span>
           ))}
@@ -121,7 +130,8 @@ export function GitQueueBar({
           </span>
         )}
         <span className="min-w-0 flex-1 truncate py-1">
-          {many ? `${jobs.length} git changes` : first.label} in{' '}
+          {!running && <span className="text-muted-ink">Queued: </span>}
+          {many ? `${jobs.length} git operations` : first.label} on{' '}
           <span className="font-medium">{first.place}</span>
           <span className="text-muted-ink"> · {waitingFor}</span>
         </span>
@@ -145,8 +155,8 @@ export function GitQueueBar({
           <TabIconAction
             label={
               waiting.length > 1
-                ? `Remove all ${waiting.length} from the queue`
-                : 'Remove from the queue'
+                ? `Cancel all ${waiting.length} queued git operations`
+                : 'Cancel queued git operation'
             }
             className={TAB_ICON_ACTION_LAST}
             onClick={() => waiting.forEach(j => onAction(j.id, 'remove'))}
@@ -168,7 +178,7 @@ export function GitQueueBar({
             <span className="min-w-0 flex-1 truncate py-1">{j.label}</span>
             {!j.running && (
               <TabIconAction
-                label="Remove from the queue"
+                label="Cancel queued git operation"
                 className={TAB_ICON_ACTION_LAST}
                 onClick={() => onAction(j.id, 'remove')}
               >
