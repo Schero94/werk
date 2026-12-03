@@ -352,7 +352,12 @@ export function MainPage(props: Props): ReactNode {
     }
 
     case 'welcome':
-      return <Welcome onCreateProject={() => nav.openProject(null)} />;
+      return (
+        <Welcome
+          onCreateProject={() => nav.openProject(null)}
+          onCreateBot={draft => nav.openHub({page: 'bot', id: null, draft})}
+        />
+      );
 
     case 'start-error':
       return (

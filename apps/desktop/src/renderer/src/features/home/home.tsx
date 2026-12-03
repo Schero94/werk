@@ -18,38 +18,9 @@ import {
 import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 
-import {
-  BranchIcon,
-  CheckIcon,
-  ComposeIcon,
-  FolderIcon,
-  PlusIcon,
-} from '@/components/icons';
-import {
-  ItemDetail,
-  ItemIcon,
-  ItemMain,
-  ItemName,
-  ItemRow,
-  ItemText,
-} from '@/components/item-row';
-import {Logo} from '@/components/logo';
+import {CheckIcon, PlusIcon} from '@/components/icons';
 import {Mascot} from '@/components/mascot';
-import {
-  Page,
-  PageActions,
-  PageBody,
-  PageDescription,
-  PageHeader,
-  PageTitle,
-} from '@/components/page';
 import {PlaceMenu} from '@/components/place-menu';
-import {
-  SettingsCard,
-  SettingsGroup,
-  SettingsGroupHead,
-  SettingsGroupTitle,
-} from '@/components/settings-group';
 import {StatusDot} from '@/components/status-dot';
 import {Button} from '@/components/ui/button';
 import {
@@ -65,110 +36,12 @@ import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {ProjectGlyph} from '@/features/projects';
 import {ThreadStatusMark} from '@/features/sidebar/thread-row';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
-import {host, local} from '@/lib/host';
+import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {BackdropHostContext} from './backdrop-host';
-
-interface Step {
-  title: string;
-  detail: string;
-  icon: typeof FolderIcon;
-}
-
-const DESCRIBE: Step = {
-  title: 'Describe a task',
-  detail: 'Say what you want done, in plain language.',
-  icon: ComposeIcon,
-};
-
-/** On this computer: n8n Loop works in folders you pick. */
-const LOCAL_INTRO = {
-  title: 'Start with a folder.',
-  description:
-    'n8n Loop reads and edits code only inside the folders you give it.',
-  steps: [
-    {
-      title: 'Add folders',
-      detail: 'Choose the folders n8n Loop can read and edit.',
-      icon: FolderIcon,
-    },
-    DESCRIBE,
-    {
-      title: 'Review the changes',
-      detail: 'Look over what n8n Loop changed before you keep it.',
-      icon: CheckIcon,
-    },
-  ] satisfies Step[],
-};
-
-/** On a cloud host: each thread clones a repository into its own sandbox, and nothing runs on this device. */
-const CLOUD_INTRO = {
-  title: 'Start with a repository.',
-  description:
-    'Each thread works on its own copy of your repository in a cloud sandbox, so nothing runs on this device.',
-  steps: [
-    {
-      title: 'Add a repository',
-      detail:
-        'Paste its git URL. Add your GitHub token in Settings → Account & Cloud first.',
-      icon: BranchIcon,
-    },
-    DESCRIBE,
-    {
-      title: 'Review, then push',
-      detail:
-        'n8n Loop commits on a branch of its own. Look it over before you push it.',
-      icon: CheckIcon,
-    },
-  ] satisfies Step[],
-};
-
-export function Welcome({onCreateProject}: {onCreateProject: () => void}) {
-  const intro = local() ? LOCAL_INTRO : CLOUD_INTRO;
-
-  return (
-    <Page>
-      <PageBody>
-        <PageHeader>
-          <Logo size={80} animated className="mb-2" />
-          <PageTitle>{intro.title}</PageTitle>
-          <PageDescription>{intro.description}</PageDescription>
-        </PageHeader>
-
-        <SettingsGroup>
-          <SettingsGroupHead>
-            <SettingsGroupTitle>How it works</SettingsGroupTitle>
-          </SettingsGroupHead>
-          <SettingsCard>
-            {intro.steps.map(({title, detail, icon: Icon}) => (
-              <ItemRow key={title}>
-                <ItemMain>
-                  <ItemIcon>
-                    <Icon size={16} />
-                  </ItemIcon>
-                  <ItemText>
-                    <ItemName>{title}</ItemName>
-                    <ItemDetail>{detail}</ItemDetail>
-                  </ItemText>
-                </ItemMain>
-              </ItemRow>
-            ))}
-          </SettingsCard>
-        </SettingsGroup>
-
-        <PageActions>
-          <Button onClick={onCreateProject}>
-            <PlusIcon size={13} />
-            New workspace
-          </Button>
-        </PageActions>
-      </PageBody>
-    </Page>
-  );
-}
 
 export function StartError({
   error,

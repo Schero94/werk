@@ -4,4 +4,5 @@ export {
   CloudSetup,
 } from './cloud-setup';
 export {BackdropHostContext} from './backdrop-host';
-export {NewThread, StartError, Welcome} from './home';
+export {NewThread, StartError} from './home';
+export {Welcome} from './welcome';
