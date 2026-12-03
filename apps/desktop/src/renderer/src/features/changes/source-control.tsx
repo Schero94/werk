@@ -68,6 +68,7 @@ import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {DiffMeter, LineStat} from './diff-meter';
 import type {FileChange} from './file-changes';
 import {buildTree, treeOrder} from './file-tree';
 import {GitErrorCard} from './git-error';
@@ -80,6 +81,10 @@ import {PrGlanceStrip, SourceControlPrTab} from './source-control-pr';
 import {type FileStatus, type LoadedDiff, lineStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 import {useIndex} from './use-index';
+
+const preloadDiffViewer = () => {
+  void import('./diff-viewer');
+};
 
 /** A file's status is its icon, so the row needs no letter column. */
 const STATUS: Record<
@@ -815,43 +820,17 @@ export function SourceControl({
               log.behind > 0) && (
               <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted-soft">
                 <div className="flex items-center gap-2">
-                  {log.lines &&
-                    (log.lines.additions > 0 || log.lines.deletions > 0) && (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <span
-                              className="inline-flex items-center py-0.5"
-                              aria-label={formatLineStat(
-                                log.lines.additions,
-                                log.lines.deletions,
-                              )}
-                            />
-                          }
-                        >
-                          <DiffBar
-                            additions={log.lines.additions}
-                            deletions={log.lines.deletions}
-                            scale="magnitude"
-                          />
-                        </TooltipTrigger>
-                        <TooltipContent
-                          align="start"
-                          className="flex-col items-start gap-0.5 py-1.5"
-                        >
-                          <LineStat
-                            additions={log.lines.additions}
-                            deletions={log.lines.deletions}
-                            className="text-[11px]"
-                          />
-                          {log.base && (
-                            <span className="text-[11px] font-normal text-muted-soft">
-                              Since {log.base}, uncommitted included
-                            </span>
-                          )}
-                        </TooltipContent>
-                      </Tooltip>
-                    )}
+                  {log.lines && (
+                    <DiffMeter
+                      additions={log.lines.additions}
+                      deletions={log.lines.deletions}
+                      detail={
+                        log.base
+                          ? `Since ${log.base}, uncommitted included`
+                          : undefined
+                      }
+                    />
+                  )}
                 </div>
                 {aheadBehind && (
                   <Tooltip>
@@ -1394,88 +1373,6 @@ function formatAheadBehind(log: BranchLog): {
   return {summary, detail};
 }
 
-/** Plain-text "+N −M" label for tooltips and screen readers. */
-function formatLineStat(additions: number, deletions: number): string {
-  const parts: string[] = [];
-  if (additions > 0) parts.push(`+${additions}`);
-  if (deletions > 0) parts.push(`−${deletions}`);
-
-  return parts.join(' ');
-}
-
-/** Log-scaled 1..5 bucket for how large a diff is. */
-function diffMagnitude(total: number): number {
-  if (total <= 8) return 1;
-  if (total <= 25) return 2;
-  if (total <= 80) return 3;
-  if (total <= 220) return 4;
-
-  return 5;
-}
-
-function diffBlockColor(
-  index: number,
-  addBlocks: number,
-  delBlocks: number,
-): string {
-  if (index < addBlocks) return 'bg-diff-insert-ink';
-  if (index < addBlocks + delBlocks) return 'bg-diff-delete-ink';
-
-  return 'bg-hairline/75';
-}
-
-function DiffBar({
-  additions,
-  deletions,
-  scale = 'ratio',
-}: {
-  additions: number;
-  deletions: number;
-  scale?: 'ratio' | 'magnitude';
-}) {
-  const total = additions + deletions;
-  if (total === 0) return null;
-  const blocks = 5;
-  const lit = scale === 'magnitude' ? diffMagnitude(total) : blocks;
-
-  let addBlocks = Math.round((additions / total) * lit);
-  let delBlocks = lit - addBlocks;
-
-  if (lit >= 2) {
-    if (additions > 0 && addBlocks === 0) {
-      addBlocks = 1;
-      delBlocks = lit - 1;
-    } else if (deletions > 0 && delBlocks === 0) {
-      delBlocks = 1;
-      addBlocks = lit - 1;
-    }
-  } else if (scale === 'ratio') {
-    addBlocks = Math.max(
-      additions > 0 ? 1 : 0,
-      Math.round((additions / total) * blocks),
-    );
-
-    delBlocks = Math.min(
-      blocks - addBlocks,
-      deletions > 0 ? Math.max(1, blocks - addBlocks) : 0,
-    );
-  }
-
-  return (
-    <span className="inline-flex shrink-0 items-center gap-[2px]" aria-hidden>
-      {Array.from({length: blocks}).map((_, i) => (
-        <span
-          key={i}
-          className={cn(
-            'size-[5px] rounded-[1px]',
-            diffBlockColor(i, addBlocks, delBlocks),
-          )}
-        />
-      ))}
-    </span>
-  );
-}
-
 function InlineFilterBar({
   value,
   onChange,
@@ -1606,6 +1503,7 @@ function FileRow({
     >
       <button
         type="button"
+        onPointerEnter={preloadDiffViewer}
         onClick={onSelect}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
       >
@@ -1657,26 +1555,7 @@ function FileRow({
           {actions}
         </div>
       )}
-      {lines && (lines.additions > 0 || lines.deletions > 0) && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                className="inline-flex shrink-0 items-center py-1"
-                aria-label={formatLineStat(lines.additions, lines.deletions)}
-              />
-            }
-          >
-            <DiffBar {...lines} scale="magnitude" />
-          </TooltipTrigger>
-          <TooltipContent
-            side="left"
-            className="font-mono text-[11px] tabular-nums"
-          >
-            <LineStat {...lines} className="text-[11px]" />
-          </TooltipContent>
-        </Tooltip>
-      )}
+      {lines && <DiffMeter {...lines} side="left" align="center" />}
     </div>
   );
 }
@@ -2003,24 +1882,7 @@ function TimelineCommitRow({
   );
 }
 
-/** A file's lines added and removed, at the end of its row or a diff tab's title; a side with none is left out. */
-export function LineStat({
-  additions,
-  deletions,
-  className = 'text-[12px]',
-}: LineCount & {className?: string}) {
-  return (
-    <span className={cn('shrink-0 font-mono tabular-nums', className)}>
-      {additions > 0 && (
-        <span className="text-diff-insert-ink">+{additions}</span>
-      )}
-      {additions > 0 && deletions > 0 && ' '}
-      {deletions > 0 && (
-        <span className="text-diff-delete-ink">−{deletions}</span>
-      )}
-    </span>
-  );
-}
+export {LineStat};
 
 /** The base the branch is compared against: a command-menu popover over the project's remote branches, remembered per project. */
 function CompareBase({

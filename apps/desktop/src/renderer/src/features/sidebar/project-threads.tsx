@@ -143,7 +143,10 @@ export function ProjectThreads({
 
   const cloudPrs = useWorktreePrs(
     project.id,
-    open && viewingCloud && project.cloud?.state === 'ready' && hasCloudWorktrees,
+    open &&
+      viewingCloud &&
+      project.cloud?.state === 'ready' &&
+      hasCloudWorktrees,
     signature,
     'cloud',
   );
@@ -188,15 +191,20 @@ export function ProjectThreads({
   }, [project.id, switchable]);
 
   // The palette's "New worktree…" opens this project's dialog, on the machine holding its own checkout. Its status is
-  // cached, so a folded project still knows it's a git repository.
+  // cached, so a folded project still knows it's a git repository. A non-git folder with a cloud scratch machine has no
+  // git repository to branch from.
+  const canWorktree =
+    (cloudHome ? cloudStatus : localStatus)?.git === true ||
+    project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
+
   useEffect(() => {
-    if (!hasGit) return;
+    if (!canWorktree) return;
 
     return registerNewWorktree(project.id, () => {
       setGoAfter(true);
       setNaming(cloudHome ? 'cloud' : 'local');
     });
-  }, [project.id, hasGit, cloudHome]);
+  }, [project.id, canWorktree, cloudHome]);
 
   /**
    * Makes a worktree behind the scenes. Its row appears where it will land, saying it's being made, and a notice says
@@ -307,7 +315,10 @@ export function ProjectThreads({
 
   /** The project's first bound folder: Local's path, where its terminal opens. */
   const folder =
-    project.sources.find(a => a.kind === 'folder' && a.path)?.path ?? null;
+    project.sources.find(
+      (a): a is Extract<Project['sources'][number], {kind: 'folder'}> =>
+        a.kind === 'folder' && Boolean(a.path),
+    )?.path ?? null;
 
   const shared: PlaceShared = {
     project,

@@ -166,6 +166,10 @@ export function ProjectColumn({
   );
 
   const plain = isPlainProject(local[0], project);
+  // Only git projects can create worktrees; a non-git folder with a cloud machine still shouldn't offer New worktree.
+  const canCreateWorktree =
+    local[0]?.git === true ||
+    project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote));
 
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
   const [side, setSide] = useMachineSide(project.id);
@@ -307,7 +311,7 @@ export function ProjectColumn({
                     <ComposeIcon size={13} />
                     New thread
                   </DropdownMenuItem>
-                  {!plain && (
+                  {canCreateWorktree && (
                     <DropdownMenuItem
                       onClick={() => requestNewWorktree(project.id)}
                     >

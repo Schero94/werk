@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  Project,
+  ThreadSummary,
+  WorktreeStatus,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {
   cloudFallbackThreads,
   cloudSidebarView,
   isPlainProject,
+  showMainPlaceHeader,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   latestThreadIn,
@@ -224,4 +229,15 @@ test('unbound synced project with a remote repo or cloud machine is not treated 
   } as unknown as Project;
 
   assert.equal(isPlainProject(null, plainFolder), true);
+});
+
+test('main place header is hidden for non-git folders with no worktrees', () => {
+  const nonGit = {git: false} as WorktreeStatus;
+  const git = {git: true} as WorktreeStatus;
+
+  assert.equal(showMainPlaceHeader(null, 0, 0), false);
+  assert.equal(showMainPlaceHeader(nonGit, 0, 0), false);
+  assert.equal(showMainPlaceHeader(git, 0, 0), true);
+  assert.equal(showMainPlaceHeader(nonGit, 1, 0), true);
+  assert.equal(showMainPlaceHeader(nonGit, 0, 1), true);
 });

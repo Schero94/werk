@@ -59,6 +59,13 @@ export const isPlainProject = (
   project.worktrees.length === 0 &&
   !hasProjectCloudGit(project);
 
+/** Whether a place tree's main checkout needs its own collapsible header row. Without git or worktrees, the top machine switch already names Local vs Cloud. */
+export const showMainPlaceHeader = (
+  status: WorktreeStatus | null,
+  worktreeCount: number,
+  pendingCount: number,
+): boolean => status?.git === true || worktreeCount > 0 || pendingCount > 0;
+
 export type CloudSidebarView = 'none' | 'tree' | 'setup';
 
 /**

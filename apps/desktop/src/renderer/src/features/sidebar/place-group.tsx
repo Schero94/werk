@@ -47,8 +47,8 @@ export function PlaceGroup({
   /** Folded by default unless the user explicitly opened it (used for finished worktrees). */
   defaultFolded?: boolean;
   onOpenThread?: () => void;
-  /** The place's row, given how it folds. */
-  header: (fold: PlaceFold) => ReactNode;
+  /** The place's row, given how it folds; omit for a flat list without a collapsible header. */
+  header?: (fold: PlaceFold) => ReactNode;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
@@ -56,9 +56,12 @@ export function PlaceGroup({
   const hasActiveThread =
     activeThreadId !== null && threads.some(t => t.id === activeThreadId);
 
-  const folded = defaultFolded
-    ? !openedHere && !hasActiveThread && !drafting
-    : folds.has(place);
+  let folded = false;
+  if (header) {
+    folded = defaultFolded
+      ? !openedHere && !hasActiveThread && !drafting
+      : folds.has(place);
+  }
 
   const own = [...threads].sort(byRecent);
   const worktree = project.worktrees.find(w => w.id === place);
@@ -141,7 +144,7 @@ export function PlaceGroup({
   return (
     // A gap and quiet hairline between places, so each reads as its own group.
     <div className="mb-2.5 not-first:border-t not-first:border-hairline-soft not-first:pt-2.5">
-      {header({
+      {header?.({
         folded,
         onToggle: () => {
           if (defaultFolded) setOpenedHere(v => !v);

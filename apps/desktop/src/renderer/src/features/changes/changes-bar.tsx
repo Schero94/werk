@@ -21,6 +21,7 @@ import {archiveThreads} from '@/lib/archive';
 import {cn} from '@/lib/utils';
 
 import {CommitWarning} from './commit-flow';
+import {DiffMeter} from './diff-meter';
 import type {FileChange} from './file-changes';
 import {GitErrorStrip} from './git-error';
 import {useCommitFlow} from './use-commit-flow';
@@ -162,22 +163,25 @@ export function ChangesBar({
     <ComposerTab>
       <div className="flex items-center gap-1.5 py-1 pr-2 pl-4">
         {changes.length > 0 ? (
-          <button
-            type="button"
-            onClick={onOpen}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 py-1 text-left"
-          >
-            <FileDiffIcon size={12} className="shrink-0 text-muted-ink" />
-            <span className="font-medium">
-              {changes.length} {changes.length === 1 ? 'file' : 'files'} changed
-            </span>
-            <span className="font-mono text-[11px] text-diff-insert-ink">
-              +{additions}
-            </span>
-            <span className="font-mono text-[11px] text-diff-delete-ink">
-              −{deletions}
-            </span>
-          </button>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpen}
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left"
+            >
+              <FileDiffIcon size={12} className="shrink-0 text-muted-ink" />
+              <span className="truncate font-medium">
+                {changes.length} {changes.length === 1 ? 'file' : 'files'}{' '}
+                changed
+              </span>
+            </button>
+            <DiffMeter
+              additions={additions}
+              deletions={deletions}
+              detail="Uncommitted changes in this thread"
+              onClick={onOpen}
+            />
+          </div>
         ) : (
           // Everything is committed; all that's left is pushing it.
           // Same height as the changes row, so the bar doesn't jump between states.

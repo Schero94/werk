@@ -44,6 +44,7 @@ import {
 } from './place-format';
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
+import {showMainPlaceHeader} from './project-places';
 import {SidebarAction} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
 import {mainMenu, worktreeMenu} from './worktree-menu';
@@ -227,6 +228,19 @@ export function PlaceTree({
     />
   );
 
+  // Worktrees being made stand where they will appear, last, until they're in the list.
+  const pendingCreating = shared.creating.filter(
+    c =>
+      c.placement === pl &&
+      !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
+  );
+
+  const showMainHeader = showMainPlaceHeader(
+    status,
+    worktrees.length,
+    pendingCreating.length,
+  );
+
   const localGroup = (
     <PlaceGroup
       key={pl}
@@ -236,100 +250,107 @@ export function PlaceTree({
       activeThreadId={shared.activeThreadId}
       drafting={shared.draftPlace === pl}
       onOpenThread={shared.onOpenThread}
-      header={fold => (
-        <PlaceHeader
-          fold={fold}
-          kind={pl}
-          name={main}
-          // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
-          // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
-          title={
-            !hasGit || split ? undefined : (
-              <>
-                {localBranch ?? 'detached HEAD'}
-                {repos.length > 1 && (
-                  <span className="text-muted-soft">
-                    {' '}
-                    · {repos.length} repos
-                  </span>
-                )}
-              </>
-            )
-          }
-          iconPicker={
-            !hasGit
-              ? undefined
-              : icon =>
-                  split ? (
-                    // No picker for all repositories to hold them, so the actions get their own.
-                    <PlaceActionsPicker
-                      name={main}
-                      actions={localActions}
-                      icon={icon}
-                    />
-                  ) : (
-                    picker(undefined, icon)
+      header={
+        showMainHeader
+          ? fold => (
+              <PlaceHeader
+                fold={fold}
+                kind={pl}
+                name={main}
+                // One branch for all repositories: the branch stands in for the name, like a worktree's, and the row's icon
+                // opens its picker, so a click on the name goes to the place as it does on a worktree's row.
+                title={
+                  !hasGit || split ? undefined : (
+                    <>
+                      {localBranch ?? 'detached HEAD'}
+                      {repos.length > 1 && (
+                        <span className="text-muted-soft">
+                          {' '}
+                          · {repos.length} repos
+                        </span>
+                      )}
+                    </>
                   )
-          }
-          tooltip={[
-            pl === 'cloud'
-              ? "Cloud · the workspace's cloud machine"
-              : `Local · ${folder ? displayPath(folder) : 'no local folder linked on this computer'}`,
-            pl === 'cloud'
-              ? 'Its own checkout, kept between threads. Threads here run on the machine.'
-              : folder
-                ? 'Your own checkout: what your terminal and editor see.'
-                : 'Edit the project to link a local folder on this computer, or switch to Cloud.',
-            ...(repos.length
-              ? repos.map(repoLine)
-              : hasGit
-                ? [
-                    localBranch
-                      ? `On ${localBranch}.`
-                      : 'Not on a branch (detached HEAD).',
-                  ]
-                : []),
-          ].join('\n')}
-          branchTooltip={
-            hasGit ? (
-              <BranchTooltip
-                displayName={split ? main : (localBranch ?? 'detached HEAD')}
-                branch={localBranch}
-                repos={
-                  split
-                    ? repos.map(r => ({name: r.name, branch: r.branch}))
-                    : undefined
                 }
+                iconPicker={
+                  !hasGit
+                    ? undefined
+                    : icon =>
+                        split ? (
+                          // No picker for all repositories to hold them, so the actions get their own.
+                          <PlaceActionsPicker
+                            name={main}
+                            actions={localActions}
+                            icon={icon}
+                          />
+                        ) : (
+                          picker(undefined, icon)
+                        )
+                }
+                tooltip={[
+                  pl === 'cloud'
+                    ? "Cloud · the workspace's cloud machine"
+                    : `Local · ${folder ? displayPath(folder) : 'no local folder linked on this computer'}`,
+                  pl === 'cloud'
+                    ? 'Its own checkout, kept between threads. Threads here run on the machine.'
+                    : folder
+                      ? 'Your own checkout: what your terminal and editor see.'
+                      : 'Edit the project to link a local folder on this computer, or switch to Cloud.',
+                  ...(repos.length
+                    ? repos.map(repoLine)
+                    : hasGit
+                      ? [
+                          localBranch
+                            ? `On ${localBranch}.`
+                            : 'Not on a branch (detached HEAD).',
+                        ]
+                      : []),
+                ].join('\n')}
+                branchTooltip={
+                  hasGit ? (
+                    <BranchTooltip
+                      displayName={
+                        split ? main : (localBranch ?? 'detached HEAD')
+                      }
+                      branch={localBranch}
+                      repos={
+                        split
+                          ? repos.map(r => ({name: r.name, branch: r.branch}))
+                          : undefined
+                      }
+                    />
+                  ) : undefined
+                }
+                alwaysShowBranchTooltip={hasGit && split}
+                branch={
+                  // Repositories on different branches get a line and a picker each under the name.
+                  split && (
+                    <div className="flex min-w-0 flex-col">
+                      {repos.map(r => picker(r))}
+                    </div>
+                  )
+                }
+                {...placeOf(pl, mainThreads)}
+                status={status?.current}
+                base={localBase}
+                merged={false}
+                onConflicts={openConflicts && (() => openConflicts(null, pl))}
+                onNewThread={localNewThread}
+                menu={mainMenu({
+                  project,
+                  placement: pl,
+                  status,
+                  folder,
+                  cloudItems,
+                  openConflicts:
+                    openConflicts && (() => openConflicts(null, pl)),
+                  onNewThread: localNewThread,
+                  onNewWorktree: () => shared.onNewWorktree(pl),
+                })}
               />
-            ) : undefined
-          }
-          alwaysShowBranchTooltip={hasGit && split}
-          branch={
-            // Repositories on different branches get a line and a picker each under the name.
-            split && (
-              <div className="flex min-w-0 flex-col">
-                {repos.map(r => picker(r))}
-              </div>
             )
-          }
-          {...placeOf(pl, mainThreads)}
-          status={status?.current}
-          base={localBase}
-          merged={false}
-          onConflicts={openConflicts && (() => openConflicts(null, pl))}
-          onNewThread={localNewThread}
-          menu={mainMenu({
-            project,
-            placement: pl,
-            status,
-            folder,
-            cloudItems,
-            openConflicts: openConflicts && (() => openConflicts(null, pl)),
-            onNewThread: localNewThread,
-            onNewWorktree: () => shared.onNewWorktree(pl),
-          })}
-        />
-      )}
+          : undefined
+      }
     />
   );
 
@@ -593,30 +614,23 @@ export function PlaceTree({
     }
   };
 
-  // Worktrees being made stand where they will appear, last, until they're in the list.
-  const pending = shared.creating
-    .filter(
-      c =>
-        c.placement === pl &&
-        !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
-    )
-    .map(c => (
-      <div key={`creating-${c.turn}`}>
-        <PlaceHeader
-          kind="worktree"
-          name={c.name}
-          tooltip={`${c.name} · worktree, being made`}
-          branch={null}
-          pending={
-            <CreatingLine creating={c} waiting={waits(shared, pl, c.turn)} />
-          }
-          base={null}
-          merged={false}
-          menu={null}
-          onNewThread={() => {}}
-        />
-      </div>
-    ));
+  const pending = pendingCreating.map(c => (
+    <div key={`creating-${c.turn}`}>
+      <PlaceHeader
+        kind="worktree"
+        name={c.name}
+        tooltip={`${c.name} · worktree, being made`}
+        branch={null}
+        pending={
+          <CreatingLine creating={c} waiting={waits(shared, pl, c.turn)} />
+        }
+        base={null}
+        merged={false}
+        menu={null}
+        onNewThread={() => {}}
+      />
+    </div>
+  ));
 
   return (
     <>
