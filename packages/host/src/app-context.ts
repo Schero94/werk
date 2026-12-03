@@ -320,8 +320,7 @@ export class AppContext {
                 this.memory,
                 projectMemoryScopes(store, projectId),
               ),
-        durable: (projectId, threadId, candidates) =>
-          this.memoryWatch.observed(projectId, threadId, candidates),
+        durable: () => {},
       },
       extraTools: sessionTools(this),
       ownRules: projectId => {
@@ -355,7 +354,6 @@ export class AppContext {
           return;
         }
 
-        this.memoryWatch.onEvent(threadId, event);
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);

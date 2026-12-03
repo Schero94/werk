@@ -343,6 +343,15 @@ export class ThreadRegistry {
               ),
       },
       history: [...(await this.ensureHistory(threadId, t))],
+      loadThreadHistory: async otherId => {
+        if (!this.deps.store.thread(otherId)) return null;
+
+        try {
+          return await this.peekHistory(otherId);
+        } catch {
+          return null;
+        }
+      },
       firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>

@@ -10,13 +10,13 @@ import {
  * the records; this is only their view in the prompt.
  */
 
-/** About 1k tokens: what memory may take of every request. The rest is a search away. */
-export const MEMORY_CONTEXT_CHARS = 4000;
+/** About 500 tokens: what working memory may take of every request. Everything else is a search away. */
+export const MEMORY_CONTEXT_CHARS = 2000;
 
 /**
  * How many entries of a topic the context lists; the rest are a topic away, so memory stays a short index as it grows.
  */
-const TOPIC_PREVIEW = 3;
+const TOPIC_PREVIEW = 2;
 
 export interface MemorySection {
   /** Heading for the entries, e.g. "Yours" or "github.com/acme/api". */

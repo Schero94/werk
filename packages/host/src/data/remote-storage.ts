@@ -6,6 +6,7 @@ import type {ThreadData} from '../stores/workspace/types';
 import type {JournalEntry} from '../threads/thread-recovery';
 import type {Batch} from './backend';
 import type {BlobStore} from './blob-store';
+import type {ThreadSearchHit, ThreadSearchOptions} from './pg/search-text';
 import {RevConflict} from './record';
 import type {Storage} from './storage';
 
@@ -160,6 +161,16 @@ export async function dispatchStorageRpc(
             args[1] !== undefined ? Number(args[1]) : undefined,
           )
         : null;
+    case 'threadLog.search':
+      return storage.threadLog.search
+        ? storage.threadLog.search(args[0] as ThreadSearchOptions)
+        : [];
+    case 'threadLog.backfillSearchText':
+      return storage.threadLog.backfillSearchText
+        ? storage.threadLog.backfillSearchText(
+            args[0] !== undefined ? Number(args[0]) : undefined,
+          )
+        : 0;
 
     // --- documents: DocumentStore ---
     case 'documents.read':
@@ -571,6 +582,10 @@ export function createRemoteStorage(
       },
       leaseOwner: (id, now) =>
         call<string | null>('threadLog.leaseOwner', id, now),
+      search: options =>
+        readCall<ThreadSearchHit[]>('threadLog.search', false, options),
+      backfillSearchText: batchSize =>
+        call<number>('threadLog.backfillSearchText', batchSize),
     },
     documents: {
       read: name => readCall<string | undefined>('documents.read', true, name),

@@ -9,7 +9,10 @@ export {
   type ProposalOf,
 } from './control/capabilities/app/app-tool.ts';
 export {appTools} from './control/capabilities/app/app-tools.ts';
-export {memoryTools} from './control/capabilities/app/memory-tool.ts';
+export {
+  memoryTools,
+  type ThreadArchiveHit,
+} from './control/capabilities/app/memory-tool.ts';
 export type {
   OtherPlace,
   ProjectHost,

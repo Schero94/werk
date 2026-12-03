@@ -246,6 +246,65 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         on thread_leases (expires_at);
     `,
   },
+  {
+    id: 5,
+    name: 'memories_and_thread_search',
+    sql: `
+      -- Dedicated table for explicit long-term memories (row-level writes + Postgres FTS), replacing whole-blob
+      -- documents['memory/memory.json'] rewrites.
+      create table if not exists memories (
+        account_id text not null default 'local',
+        id text not null,
+        scope_key text not null,
+        topic text not null,
+        status text not null,
+        pinned boolean not null default false,
+        expires bigint,
+        updated_at bigint not null,
+        data json not null,
+        search_text text not null default '',
+        search_tsv tsvector generated always as (to_tsvector('english', coalesce(search_text, ''))) stored,
+        primary key (account_id, id)
+      );
+      create index if not exists memories_scope_order_idx
+        on memories (account_id, scope_key, pinned desc, updated_at desc);
+      create index if not exists memories_search_tsv_idx
+        on memories using gin (search_tsv);
+
+      alter table memories enable row level security;
+      alter table memories force row level security;
+      create policy tenant_isolation on memories
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- Pending and recent memory proposals (row-level, RLS-isolated).
+      create table if not exists memory_proposals (
+        account_id text not null default 'local',
+        id text not null,
+        scope_key text not null,
+        status text not null,
+        created_at bigint not null,
+        decided_at bigint,
+        data json not null,
+        primary key (account_id, id)
+      );
+      create index if not exists memory_proposals_status_idx
+        on memory_proposals (account_id, status, created_at desc);
+
+      alter table memory_proposals enable row level security;
+      alter table memory_proposals force row level security;
+      create policy tenant_isolation on memory_proposals
+        using (account_id = current_setting('app.account_id', true))
+        with check (account_id = current_setting('app.account_id', true));
+
+      -- Full-text search index over raw thread messages (additive nullable columns so older servers still run).
+      alter table thread_messages add column if not exists search_text text;
+      alter table thread_messages add column if not exists search_tsv tsvector
+        generated always as (to_tsvector('english', coalesce(search_text, ''))) stored;
+      create index if not exists thread_messages_search_tsv_idx
+        on thread_messages using gin (search_tsv);
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

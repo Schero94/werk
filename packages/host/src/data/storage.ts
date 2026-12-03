@@ -61,6 +61,26 @@ export interface Storage {
    * `'standard'` runs plain `VACUUM` (best-effort).
    */
   compact?(mode?: 'standard' | 'full'): Promise<void>;
+  /**
+   * Optional Postgres-backed `MemoryStore` factory (present on `PgStorage`). When absent (file/memory/remote storage),
+   * callers fall back to `JsonMemoryStore` over `documents` and `logs`.
+   */
+  memories?(
+    knownSecrets?: () => Iterable<string>,
+  ): import('@n8n-loop/protocol').MemoryStore & {
+    adopt?(
+      entries: readonly import('@n8n-loop/protocol').MemoryEntry[],
+      reason: string,
+    ): Promise<import('@n8n-loop/protocol').MemoryEntry[]>;
+    rescope?(
+      from: import('@n8n-loop/protocol').MemoryScope,
+      to: import('@n8n-loop/protocol').MemoryScope,
+      reason: string,
+    ): Promise<number>;
+    ensureMigrated?(): Promise<void>;
+    exportSnapshot?(): Promise<string>;
+    forget?(): void;
+  };
   /** Saves what's queued and lets go. */
   close(): Promise<void>;
 }

@@ -9,6 +9,13 @@ import type {JournalEntry} from '../../threads/thread-recovery';
 import type {Batch, DataBackend} from '../backend';
 import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog, Storage} from '../storage';
+import {PgMemoryStore} from './pg-memory-store';
+import {
+  buildOrTsQuery,
+  extractMessageSearchText,
+  type ThreadSearchHit,
+  type ThreadSearchOptions,
+} from './search-text';
 import type {Sql, SqlValue} from './sql';
 
 /** Rows per multi-row VALUES insert statement; well under Postgres' 65,535 parameters. */
@@ -595,6 +602,7 @@ export class PgThreadLog implements ThreadLog {
   }
 
   async write(id: string, data: ThreadData): Promise<void> {
+    const searchTexts = data.history.map(extractMessageSearchText);
     const messages = rowsOf(packHistory(data.history));
     const compacted = compactEvents(data.events);
     const events = rowsOf(compacted);
@@ -613,6 +621,7 @@ export class PgThreadLog implements ThreadLog {
           tx,
           id,
           messages,
+          searchTexts,
           events,
           compacted,
           size,
@@ -664,6 +673,7 @@ export class PgThreadLog implements ThreadLog {
     if (entries.length === 0) return;
 
     const prepared = entries.map(({id, data}) => {
+      const searchTexts = data.history.map(extractMessageSearchText);
       const messages = rowsOf(packHistory(data.history));
       const compacted = compactEvents(data.events);
       const events = rowsOf(compacted);
@@ -672,7 +682,7 @@ export class PgThreadLog implements ThreadLog {
         0,
       );
 
-      return {id, messages, events, compacted, size};
+      return {id, messages, searchTexts, events, compacted, size};
     });
 
     for (const entry of prepared) this.dropText(entry.id);
@@ -698,6 +708,7 @@ export class PgThreadLog implements ThreadLog {
         const msgIdxs: number[] = [];
         const msgHashes: string[] = [];
         const msgBodies: string[] = [];
+        const msgSearch: string[] = [];
 
         const evtTids: string[] = [];
         const evtIdxs: number[] = [];
@@ -712,6 +723,7 @@ export class PgThreadLog implements ThreadLog {
             msgIdxs.push(i);
             msgHashes.push(r.hash);
             msgBodies.push(r.json);
+            msgSearch.push(entry.searchTexts[i] ?? '');
           }
 
           for (let i = 0; i < entry.events.length; i++) {
@@ -729,15 +741,16 @@ export class PgThreadLog implements ThreadLog {
         for (let i = 0; i < msgTids.length; i += UNNEST_CHUNK) {
           const end = i + UNNEST_CHUNK;
           await tx.query(
-            `insert into thread_messages (account_id, thread_id, idx, hash, body)
-             select $1, u.tid, u.idx, u.hash, u.body::json
-             from unnest($2::text[], $3::int[], $4::text[], $5::text[]) as u(tid, idx, hash, body)`,
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text)
+             select $1, u.tid, u.idx, u.hash, u.body::json, u.search_text
+             from unnest($2::text[], $3::int[], $4::text[], $5::text[], $6::text[]) as u(tid, idx, hash, body, search_text)`,
             [
               this.accountId,
               pgTextArray(msgTids.slice(i, end)),
               pgIntArray(msgIdxs.slice(i, end)),
               pgTextArray(msgHashes.slice(i, end)),
               pgTextArray(msgBodies.slice(i, end)),
+              pgTextArray(msgSearch.slice(i, end)),
             ],
           );
         }
@@ -803,6 +816,7 @@ export class PgThreadLog implements ThreadLog {
     tx: Sql,
     id: string,
     messages: readonly Row[],
+    searchTexts: readonly string[],
     events: readonly Row[],
     compacted: readonly CoreEvent[],
     size: number,
@@ -814,7 +828,7 @@ export class PgThreadLog implements ThreadLog {
       id,
       kept.messages,
       messages,
-      () => [],
+      i => [searchTexts[i] ?? ''],
     );
 
     await this.rewrite(tx, 'thread_events', id, kept.events, events, i => [
@@ -1229,28 +1243,152 @@ export class PgThreadLog implements ThreadLog {
         const idxs: number[] = [];
         const hashes: string[] = [];
         const bodies: string[] = [];
+        const searches: string[] = [];
 
         for (let j = 0; j < chunk.length; j++) {
           const r = chunk[j]!;
-          idxs.push(from + i + j);
+          const idx = from + i + j;
+          idxs.push(idx);
           hashes.push(r.hash);
           bodies.push(r.json);
+          const s = extra(idx)[0];
+          searches.push(typeof s === 'string' ? s : '');
         }
 
         await tx.query(
-          `insert into thread_messages (account_id, thread_id, idx, hash, body)
-           select $1, $2, u.idx, u.hash, u.body::json
-           from unnest($3::int[], $4::text[], $5::text[]) as u(idx, hash, body)`,
+          `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text)
+           select $1, $2, u.idx, u.hash, u.body::json, u.search_text
+           from unnest($3::int[], $4::text[], $5::text[], $6::text[]) as u(idx, hash, body, search_text)`,
           [
             this.accountId,
             id,
             pgIntArray(idxs),
             pgTextArray(hashes),
             pgTextArray(bodies),
+            pgTextArray(searches),
           ],
         );
       }
     }
+  }
+
+  /**
+   * Full-text search over `thread_messages` using strict `websearch_to_tsquery` first, falling back to ranked OR
+   * matching when strict returns 0 hits. Scoped by `account_id` (and RLS).
+   */
+  async search(options: ThreadSearchOptions): Promise<ThreadSearchHit[]> {
+    const limit = Math.max(1, Math.min(options.limit ?? 20, 50));
+    const query = options.query?.trim() ?? '';
+    const hasFilter = options.threadIds !== undefined;
+    if (hasFilter && options.threadIds!.length === 0) return [];
+
+    if (!query) return [];
+
+    const run = async (
+      tsExpr: string,
+      tsArg: string,
+    ): Promise<ThreadSearchHit[]> => {
+      const params: SqlValue[] = [this.accountId, tsArg];
+      const threadClause = hasFilter
+        ? `and thread_id = any($${params.push(pgTextArray(options.threadIds!))}::text[])`
+        : '';
+
+      const limitParam = params.push(limit);
+      const rows = await this.sql.query<{
+        thread_id: string;
+        idx: number;
+        snippet: string;
+        rank: number;
+      }>(
+        `with q as (select ${tsExpr} as tsq)
+         select
+           m.thread_id,
+           m.idx,
+           ts_headline(
+             'english',
+             coalesce(m.search_text, ''),
+             q.tsq,
+             'MaxFragments=2, MaxWords=30, MinWords=10, StartSel=<<, StopSel=>>'
+           ) as snippet,
+           ts_rank_cd(m.search_tsv, q.tsq) as rank
+         from thread_messages m, q
+         where m.account_id = $1
+           ${threadClause}
+           and m.search_tsv @@ q.tsq
+         order by rank desc, m.idx desc
+         limit $${limitParam}`,
+        params,
+      );
+
+      return rows.map(r => ({
+        threadId: r.thread_id,
+        idx: Number(r.idx),
+        snippet: r.snippet ?? '',
+        rank: Number(r.rank),
+      }));
+    };
+
+    const strict = await run("websearch_to_tsquery('english', $2)", query);
+    if (strict.length > 0) return strict;
+
+    const orQuery = buildOrTsQuery(query);
+    if (!orQuery) return [];
+
+    return run("to_tsquery('english', $2)", orQuery);
+  }
+
+  /**
+   * Backfills `search_text` on existing `thread_messages` rows where it is NULL (idempotent).
+   * Runs inside the caller's tenant-scoped `Sql` so RLS permits reading and updating the account's rows.
+   */
+  async backfillSearchText(batchSize = 200): Promise<number> {
+    let updated = 0;
+
+    for (;;) {
+      const pending = await this.sql.query<{
+        thread_id: string;
+        idx: number;
+        body: unknown;
+      }>(
+        `select thread_id, idx, body
+         from thread_messages
+         where account_id = $1 and search_text is null
+         order by thread_id, idx
+         limit $2`,
+        [this.accountId, batchSize],
+      );
+
+      if (pending.length === 0) break;
+
+      const tids: string[] = [];
+      const idxs: number[] = [];
+      const texts: string[] = [];
+
+      for (const row of pending) {
+        tids.push(row.thread_id);
+        idxs.push(Number(row.idx));
+        texts.push(extractMessageSearchText(row.body as History[number]));
+      }
+
+      await this.sql.query(
+        `update thread_messages m
+         set search_text = u.search_text
+         from unnest($2::text[], $3::int[], $4::text[]) as u(tid, idx, search_text)
+         where m.account_id = $1
+           and m.thread_id = u.tid
+           and m.idx = u.idx`,
+        [
+          this.accountId,
+          pgTextArray(tids),
+          pgIntArray(idxs),
+          pgTextArray(texts),
+        ],
+      );
+
+      updated += pending.length;
+    }
+
+    return updated;
   }
 }
 
@@ -1261,6 +1399,7 @@ export interface PgStorage extends Storage {
   documents: PgDocuments;
   logs: PgEntryLog;
   threadLog: PgThreadLog;
+  memories(knownSecrets?: () => Iterable<string>): PgMemoryStore;
   sql: Sql;
   accountId: string;
 }
@@ -1281,22 +1420,32 @@ export function pgStorage(
   const accountId = options.accountId ?? LOCAL_ACCOUNT_ID;
   const sharedWriter = options.sharedWriter ?? false;
   const records = new PgRecords(sql, accountId);
+  const documents = new PgDocuments(
+    sql,
+    options.mirror,
+    accountId,
+    sharedWriter,
+  );
+  const logs = new PgEntryLog(sql, accountId);
+  const threadLog = new PgThreadLog(sql, undefined, accountId, sharedWriter);
 
   return {
     sql,
     accountId,
     records,
     workspace: options.workspace?.(records) ?? records,
-    documents: new PgDocuments(sql, options.mirror, accountId, sharedWriter),
-    logs: new PgEntryLog(sql, accountId),
-    threadLog: new PgThreadLog(sql, undefined, accountId, sharedWriter),
+    documents,
+    logs,
+    threadLog,
+    memories: (knownSecrets?: () => Iterable<string>) =>
+      new PgMemoryStore(sql, documents, logs, accountId, knownSecrets),
     tombstones: kind => records.tombstones(kind),
     pruneTombstones: olderThanMs => records.pruneTombstones(olderThanMs),
     async compact(mode = 'standard') {
       const cmd =
         mode === 'full' && options.canFullVacuum
-          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records'
-          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records';
+          ? 'vacuum full thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals'
+          : 'vacuum thread_logs, thread_messages, thread_events, thread_journal, thread_leases, records, memories, memory_proposals';
 
       try {
         await sql.query(cmd);

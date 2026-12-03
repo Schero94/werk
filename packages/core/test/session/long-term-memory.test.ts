@@ -135,7 +135,7 @@ test('rendering puts current goals first, core entries in full, and the rest as 
   assert.doesNotMatch(text, /Finished goal/);
 });
 
-test('the index shows three entries per topic, then a pointer to open the rest', () => {
+test('the index shows two entries per topic, then a pointer to open the rest', () => {
   const text = renderMemory(
     [
       {
@@ -145,12 +145,12 @@ test('the index shows three entries per topic, then a pointer to open the rest',
         ),
       },
     ],
-    4000,
+    2000,
   );
 
-  assert.match(text, /Fact c/);
-  assert.doesNotMatch(text, /Fact d|Fact e/);
-  assert.match(text, /- \(2 more: open topic testing\)/);
+  assert.match(text, /Fact b/);
+  assert.doesNotMatch(text, /Fact c|Fact d|Fact e/);
+  assert.match(text, /- \(3 more: open topic testing\)/);
 });
 
 test('a saved file shows by name in the index and in full when read', () => {

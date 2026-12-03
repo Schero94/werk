@@ -140,6 +140,13 @@ export interface SessionOptions {
    */
   askApproval?: AskApproval;
   /**
+   * Loads another thread's saved message history so `read_history(thread_id)` can inspect past threads returned by
+   * `memory(action: "search")`.
+   */
+  loadThreadHistory?: (
+    threadId: string,
+  ) => Promise<readonly ModelMessage[] | null>;
+  /**
    * How long a card (an approval or a question) of a turn started by `intent` waits for an answer before its call is
    * skipped, or undefined to wait for as long as it takes. For runs nobody watches, e.g. a bot's routine, which would
    * otherwise wait for ever. Asked when each card is shown.

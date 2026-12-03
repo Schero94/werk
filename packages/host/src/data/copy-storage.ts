@@ -69,10 +69,23 @@ export async function copyStorage(
   ]);
 
   for (const name of names) {
-    const text = await from.documents.read(name);
+    let text = await from.documents.read(name);
+
+    // When copying out of Postgres (`memories` table is authoritative), export the table snapshot as `memory/memory.json`.
+    if (name === 'memory/memory.json' && from.memories) {
+      const mem = from.memories();
+      if (mem.exportSnapshot) text = await mem.exportSnapshot();
+    }
+
     if (text === undefined) continue;
     await to.documents.write(name, text);
     count.documents++;
+  }
+
+  // If `to` is Postgres and `memory/memory.json` was copied into `to.documents`, populate the `memories` table too.
+  if (to.memories) {
+    const mem = to.memories();
+    await mem.ensureMigrated?.();
   }
 
   const streamLists = await Promise.all(

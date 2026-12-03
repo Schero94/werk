@@ -1,5 +1,10 @@
 import {scanSkills} from '@n8n-loop/core';
-import {memoryScopeKey} from '@n8n-loop/protocol';
+import {
+  type MemoryEntry,
+  type MemoryScope,
+  type MemoryStore,
+  memoryScopeKey,
+} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Storage} from '../data/storage';
@@ -17,9 +22,6 @@ import {JsonMemoryStore} from '../stores/memory-store';
 import type {SettingsStore} from '../stores/settings-store';
 import {SkillStores} from '../stores/skill-store';
 import type {WorkspaceStore} from '../stores/workspace-store';
-
-/** Recent threads read once to start the counts of everyday words in messages and commands. */
-const WORD_COUNT_THREADS = 150;
 
 /** What memory's parts ask of the host, all asked later than they're made. */
 export interface MemoryDeps {
@@ -39,9 +41,19 @@ export interface MemoryDeps {
   learnedFor(projectId: string): ReturnType<AppContext['learnedFor']>;
 }
 
+/** Long-term memory store implemented by either `PgMemoryStore` (Postgres/PGlite) or `JsonMemoryStore` (files/memory). */
+export type HostMemoryStore = MemoryStore & {
+  adopt(
+    entries: readonly MemoryEntry[],
+    reason: string,
+  ): Promise<MemoryEntry[]>;
+  rescope(from: MemoryScope, to: MemoryScope, reason: string): Promise<number>;
+  ensureMigrated?(): Promise<void>;
+};
+
 /** Long-term memory and what keeps it: the daily pass, the watch over threads, and learned skills. */
 export interface MemoryParts {
-  memory: JsonMemoryStore;
+  memory: HostMemoryStore;
   memoryCalls: MemoryCallLog;
   learnedSkills: SkillStores;
   skillWatch: SkillWatch;
@@ -49,17 +61,25 @@ export interface MemoryParts {
   memoryWatch: MemoryWatch;
 }
 
-/** Makes memory's parts and starts them: the daily pass, the first count of everyday words, legacy memory taken in. */
+/** Makes memory's parts and starts them: legacy memory migration, Postgres FTS backfill, and learned skills. */
 export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
   const {env, settings, store} = deps;
   const push = deps.events.push.bind(deps.events);
 
   const memoryCalls = await MemoryCallLog.open(deps.storage);
-  const memory = new JsonMemoryStore(
-    env,
-    () => settings.secretValues(),
-    deps.storage,
-  );
+  const memory: HostMemoryStore = deps.storage.memories
+    ? (deps.storage.memories(() => settings.secretValues()) as HostMemoryStore)
+    : new JsonMemoryStore(env, () => settings.secretValues(), deps.storage);
+
+  // Idempotently migrate any existing `documents['memory/memory.json']` rows into `memories` table on first open.
+  await memory.ensureMigrated?.();
+
+  // Backfill `thread_messages.search_text` in the background so older threads become searchable via Postgres FTS.
+  if (deps.storage.threadLog.backfillSearchText) {
+    void deps.storage.threadLog.backfillSearchText().catch(err => {
+      console.warn('Thread search_text backfill skipped:', err);
+    });
+  }
 
   const learnedSkills = new SkillStores(env.dataDir, () =>
     settings.secretValues(),
@@ -170,8 +190,8 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
-  dreamer.start();
-  countWords(store, memoryWatch);
+  // Background Dreamer scheduler and MemoryWatch word-counting/mining are retired in favor of direct Postgres FTS
+  // search over raw thread transcripts + lean ~500-token working memory. `dreamer.tidy()` remains callable on demand.
   importLegacy(deps, memory, memoryWatch);
 
   return {
@@ -184,33 +204,10 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
   };
 }
 
-/** Fills the counts of everyday words from recent threads, once, a thread at a time so the app stays responsive. */
-function countWords(store: WorkspaceStore, memoryWatch: MemoryWatch): void {
-  if (!memoryWatch.needsWordCounts()) return;
-  const recent = [...store.threads]
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, WORD_COUNT_THREADS);
-
-  const next = async (i: number) => {
-    const meta = recent[i];
-    if (!meta) return memoryWatch.countedWords();
-
-    try {
-      memoryWatch.countThread(meta.id, await store.peekEvents(meta.id));
-    } catch {
-      // A thread that can't be read is skipped.
-    }
-
-    setTimeout(() => void next(i + 1), 50).unref?.();
-  };
-
-  setTimeout(() => void next(0), 10_000).unref?.();
-}
-
 /** Memory an earlier copy of the app's data left behind, taken in once. */
 function importLegacy(
   {env, store, storage}: Pick<MemoryDeps, 'env' | 'store' | 'storage'>,
-  memory: JsonMemoryStore,
+  memory: HostMemoryStore,
   watch: MemoryWatch,
 ): void {
   for (const legacyDir of env.legacyDataDirs ?? [])

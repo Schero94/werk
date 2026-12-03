@@ -5,6 +5,7 @@ import {
   type MemoryEntry,
   MemoryFields,
   MemoryScope,
+  type MemoryStore,
   memoryScopeKey,
 } from '@n8n-loop/protocol';
 
@@ -14,7 +15,6 @@ import type {DocumentStorage} from '../data/storage';
 import type {MemoryWatch} from '../memory-watch';
 import {normalize} from '../memory-watch/text';
 import {readJsonFile} from '../stores/json-file';
-import type {JsonMemoryStore} from '../stores/memory-store';
 
 /**
  * Takes in the long-term memory of an earlier data folder, once. When the app was renamed, the new folder could
@@ -99,7 +99,17 @@ export async function importLegacyMemory(opts: {
   dataDir: string;
   /** Where the note of what was imported is kept; files in the data folder when absent. */
   storage?: DocumentStorage;
-  memory: JsonMemoryStore;
+  memory: MemoryStore & {
+    adopt(
+      entries: readonly MemoryEntry[],
+      reason: string,
+    ): Promise<MemoryEntry[]>;
+    rescope(
+      from: MemoryScope,
+      to: MemoryScope,
+      reason: string,
+    ): Promise<number>;
+  };
   watch: Pick<MemoryWatch, 'importRejections'>;
   /** The folders of today's projects that are checkouts, with their remotes. */
   remotes: readonly FolderRemote[];

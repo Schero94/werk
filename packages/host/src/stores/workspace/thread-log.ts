@@ -11,6 +11,10 @@ import {join} from 'node:path';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 
+import type {
+  ThreadSearchHit,
+  ThreadSearchOptions,
+} from '../../data/pg/search-text';
 import type {JournalEntry} from '../../threads/thread-recovery';
 import {appendLineDurable, readLines, writeFileAtomic} from '../durable-file';
 import {fileVersion} from '../file-version';
@@ -71,6 +75,10 @@ export interface ThreadLog {
   releaseLease?(id: string, owner: string): Promise<void>;
   /** Current unexpired lease holder for `id`, or `null` when nobody holds an active lease. */
   leaseOwner?(id: string, now?: number): Promise<string | null>;
+  /** Full-text search across saved thread messages (supported by Postgres/PGlite and RemoteStorage). */
+  search?(options: ThreadSearchOptions): Promise<ThreadSearchHit[]>;
+  /** Backfills missing `search_text` values on existing `thread_messages` rows (idempotent). */
+  backfillSearchText?(batchSize?: number): Promise<number>;
 }
 
 /** Each thread's log as `<id>.json`, rewritten whole at the end of a turn, and `<id>.journal.jsonl` while one runs. */

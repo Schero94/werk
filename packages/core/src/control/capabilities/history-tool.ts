@@ -20,30 +20,78 @@ import {
 const MAX_OUTPUT = 30_000;
 const MAX_MATCHES = 50;
 
-/** `read_history`: the thread's whole history, for details the observations left out. */
-export function historyTool(history: () => readonly ModelMessage[]): Tool {
+/** `read_history`: this thread's or another saved thread's full history, for details observations left out. */
+export function historyTool(
+  history: () => readonly ModelMessage[],
+  loadThread?: (threadId: string) => Promise<readonly ModelMessage[] | null>,
+): Tool {
   return toolFromDef({
     description:
-      "Read this thread's earlier conversation in full, for details your observations of earlier turns left out. " +
+      "Read this thread's earlier conversation in full, or another past thread's conversation by passing thread_id (e.g. from memory search). " +
       'Give one of: turn (1-based) for a whole turn, toolCallId for one tool call and its result, or search ' +
       '(a regular expression) to find the turns that mention something. Long turns and tool results come in pages; ' +
       'pass offset (a character position) to read on from where the last page ended.',
     concurrent: true,
     schema: z.object({
+      thread_id: z
+        .string()
+        .optional()
+        .describe(
+          'Optional id of another thread to read (omit to read this thread).',
+        ),
       turn: z.number().int().min(1).optional(),
       toolCallId: z.string().optional(),
       search: z.string().optional(),
       offset: z.number().int().min(0).optional(),
     }),
-    async run({turn, toolCallId, search, offset = 0}) {
-      const messages = history();
+    async run({thread_id, turn, toolCallId, search, offset = 0}) {
+      let messages: readonly ModelMessage[];
+
+      if (thread_id) {
+        if (!loadThread)
+          return fail(
+            'Reading other threads is not available in this session.',
+          );
+        const loaded = await loadThread(thread_id);
+        if (!loaded) return fail(`Thread ${thread_id} was not found.`);
+        messages = loaded;
+      } else {
+        messages = history();
+      }
+
       if (turn !== undefined) return readTurn(messages, turn, offset);
       if (toolCallId) return readToolCall(messages, toolCallId, offset);
       if (search) return searchHistory(messages, search);
 
+      // When thread_id is given with no selector, list a compact turn index so the caller can pick a turn.
+      if (thread_id) return listTurns(messages, thread_id);
+
       return fail('Give turn, toolCallId or search.');
     },
   });
+}
+
+function listTurns(
+  messages: readonly ModelMessage[],
+  threadId: string,
+): ToolResult {
+  const starts = turnStarts(messages);
+  if (starts.length === 0)
+    return ok('Thread has no turns.', `Listed ${threadId}`);
+
+  const lines = starts.map((start, i) => {
+    const first = messages[start];
+    const preview = first
+      ? clip(renderMessage(first).replace(/\s+/g, ' ').trim(), 180)
+      : '';
+
+    return `turn ${i + 1}: ${preview}`;
+  });
+
+  return ok(
+    `Thread ${threadId} (${starts.length} turns; pass turn=<n> to read one in full):\n${lines.join('\n')}`,
+    `Listed ${starts.length} turns of ${threadId}`,
+  );
 }
 
 /** `text` from `offset`, at most MAX_OUTPUT characters, saying where to read on when there's more. */

@@ -15,7 +15,6 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
-import {STEP_RECALLS_PER_WINDOW} from '../../src/control/capabilities/app/memory-tool.ts';
 import {
   callsSubject,
   commandWords,
@@ -510,14 +509,29 @@ function provider(entries: MemoryEntry[], recalled: string[][] = []) {
   });
 }
 
-test('the memory provider tells an entry once, when a message or a call touches it', async () => {
+test('the memory provider tells deterministic moment and outside-system entries once, without speculative keyword noise', async () => {
   const recalled: string[][] = [];
-  const [source] = (await provider(all, recalled)).notes!;
+  const commitRule = {...staged, when: ['commit' as const]};
+  const [source] = (
+    await provider(
+      [commitRule, tables, dmg, hooks, models, dashboards],
+      recalled,
+    )
+  ).notes!;
+
   assert.equal(source!.withContext, true);
+
+  // Speculative keyword match with no `when` trigger or outside system does NOT inject noise.
+  const quiet = await source!.check({
+    moment: 'turn',
+    text: 'what is the default context window cap for new models?',
+  });
+
+  assert.equal(quiet, undefined);
 
   const first = await source!.check({moment: 'turn', text: 'commit this'});
   assert.match(first!.text, /Only commit staged changes/);
-  assert.deepEqual(recalled[0]!.slice(0, 1), [staged.id]);
+  assert.deepEqual(recalled[0]!.slice(0, 1), [commitRule.id]);
 
   // What was told is in the key the thread keeps, so the same message tells nothing new.
   const again = await source!.check({
@@ -541,7 +555,7 @@ test('the memory provider tells an entry once, when a message or a call touches 
   );
 });
 
-test('commands bring up at most a few entries an hour, so a long session is not flooded', async () => {
+test('routine commands without moment or system triggers do not inject speculative memories', async () => {
   const many = Array.from({length: 10}, (_, i) =>
     entry(`Gotcha ${i} about the frobnicate${i} tool`, {
       cues: [`frobnicate${i}`],
@@ -549,33 +563,32 @@ test('commands bring up at most a few entries an hour, so a long session is not 
   );
 
   const [source] = (await provider(many)).notes!;
-  let last: string | undefined;
   let told = 0;
 
   for (let i = 0; i < 10; i++) {
     const note = await source!.check({
       moment: 'step',
       calls: [{tool: 'run_command', input: {command: `frobnicate${i} --go`}}],
-      last,
     });
 
-    if (!note) continue;
-    told += note.recalled?.length ?? 0;
-    last = note.key;
+    if (note) told += note.recalled?.length ?? 0;
   }
 
-  assert.equal(told, STEP_RECALLS_PER_WINDOW);
+  assert.equal(told, 0);
 });
 
-test('entries the context already shows in full are not told again', async () => {
-  const [source] = (await provider([{...staged, core: true}, hooks])).notes!;
+test('when-tagged core rules still fire on their trigger moment once per thread', async () => {
+  const [source] = (
+    await provider([{...staged, core: true, when: ['commit']}, hooks])
+  ).notes!;
+
   const note = await source!.check({
     moment: 'turn',
-    text: 'commit staged files, hooks run oxlint',
+    text: 'Please commit staged files',
   });
 
-  assert.doesNotMatch(note!.text, /never stage files yourself/);
-  assert.match(note!.text, /Pre-commit hooks/);
+  assert.match(note!.text, /Only commit staged changes/);
+  assert.doesNotMatch(note!.text, /Pre-commit hooks/);
 });
 
 // The session gives the note with the first message's context, and later in a reminder
@@ -609,9 +622,18 @@ const userTexts = (history: readonly ModelMessage[]) =>
       : [],
   );
 
-test('a thread’s first message carries what memory holds about it, and a later one a reminder', async () => {
+test('a thread’s first message carries triggered moment rules, and a later one a reminder', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
-  const tools = await provider(all);
+  const triggered = [
+    {...staged, when: ['commit' as const]},
+    tables,
+    {...dmg, when: ['release' as const]},
+    hooks,
+    models,
+    dashboards,
+  ];
+
+  const tools = await provider(triggered);
   const session = new Session({
     model: new MockLanguageModelV4({
       doStream: [reply('ok'), reply('ok'), reply('ok')],
@@ -624,7 +646,7 @@ test('a thread’s first message carries what memory holds about it, and a later
   await session.handle({type: 'session.message', text: 'Please commit this'});
   await session.handle({
     type: 'session.message',
-    text: 'Now build the desktop DMG',
+    text: 'Now bump version and release the desktop DMG',
   });
 
   await session.handle({type: 'session.message', text: 'Commit again please'});
@@ -644,7 +666,15 @@ test('a thread’s first message carries what memory holds about it, and a later
 
 test('the thread says which entries were brought up, and a message the app wrote brings up none', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
-  const tools = await provider(all);
+  const commitRule = {...staged, when: ['commit' as const]};
+  const tools = await provider([
+    commitRule,
+    tables,
+    dmg,
+    hooks,
+    models,
+    dashboards,
+  ]);
   const events: CoreEvent[] = [];
   const session = new Session({
     model: new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]}),
@@ -668,7 +698,7 @@ test('the thread says which entries were brought up, and a message the app wrote
   assert.equal(recalled.length, 1);
   assert.deepEqual(recalled[0]!.moment, 'turn');
   assert.deepEqual(recalled[0]!.entries, [
-    {id: staged.id, text: staged.text, where: 'yours'},
+    {id: commitRule.id, text: commitRule.text, where: 'yours'},
   ]);
 
   // After the turn started, so it belongs to that turn.
@@ -678,7 +708,15 @@ test('the thread says which entries were brought up, and a message the app wrote
 
 test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
-  const tools = await provider(all);
+  const tools = await provider([
+    {...staged, when: ['commit' as const]},
+    tables,
+    dmg,
+    hooks,
+    models,
+    dashboards,
+  ]);
+
   const events: CoreEvent[] = [];
   const session: Session = new Session({
     model: new MockLanguageModelV4({doStream: [reply('never seen')]}),

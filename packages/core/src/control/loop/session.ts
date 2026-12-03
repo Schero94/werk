@@ -159,7 +159,7 @@ export class Session {
   private readonly noteSources: readonly NoteSource[];
   /** When the last model call ended, which is when the provider's cache was last refreshed. */
   private lastCallAt: number | undefined;
-  private readonly historyTool = historyTool(() => this.messages);
+  private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
   /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
@@ -191,6 +191,8 @@ export class Session {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
+    this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
+
     this.tools = commandTools(opts.tools ?? builtinTools, Boolean(this.jobs));
     this.seq = firstSeq ?? 0;
     if (history) this.messages.push(...history);

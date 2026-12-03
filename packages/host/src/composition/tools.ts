@@ -19,6 +19,7 @@ import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
+import {searchThreadArchive} from '../memory/thread-search';
 import {resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
@@ -68,16 +69,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             store: ctx.memory,
             threadId,
             askFirst: () => settings.memoryAskFirst,
-            gate: write =>
-              ctx.memoryWatch.fromAgent({...write, projectId, threadId}),
-            strength: () => ctx.memoryWatch.strengths(),
-            everyday: () => ctx.memoryWatch.everyday(),
-            // Read with a message too short to say what it is about. "New thread" says nothing either.
-            subject: () => {
-              const title = store.thread(threadId)?.title;
-
-              return title && title !== 'New thread' ? title : undefined;
-            },
+            searchThreads: query =>
+              searchThreadArchive(ctx.storage, store, threadId, query),
             ...projectMemoryScopes(store, projectId),
           })
         : undefined,

@@ -231,7 +231,12 @@ function setAside(dataDir: string): void {
 
 async function clearDatabase(db: PgStorage, sql = db.sql): Promise<void> {
   await sql.exec(
-    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal',
+    'truncate records, documents, log_entries, thread_logs, thread_messages, thread_events, thread_journal, memories, memory_proposals',
+  );
+
+  await sql.query(
+    `delete from meta where account_id = $1 and key = 'memories_table_migrated'`,
+    [db.accountId],
   );
 
   db.documents.forget();
