@@ -655,7 +655,7 @@ export function NewThread({
         <Mascot size={88} />
         <div className="flex flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
-            What should we build in{' '}
+            What would you like to do in{' '}
             <DropdownMenu>
               <DropdownMenuTrigger
                 className="cursor-pointer underline decoration-muted-soft decoration-dotted underline-offset-4 outline-none hover:decoration-ink"

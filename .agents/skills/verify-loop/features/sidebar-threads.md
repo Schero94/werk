@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- New thread (home screen "What should we build in demo?", with Recent threads).
+- New thread (home screen "What would you like to do in demo?", with Recent threads).
 - Place rows under a project: the branch ("main"), each worktree ("feat-x"), or "Threads" for a project without git.
   No thread rows: each place shows its thread count and a status dot. Clicking the row starts a new thread there;
   clicking the dot opens the thread that needs you.
