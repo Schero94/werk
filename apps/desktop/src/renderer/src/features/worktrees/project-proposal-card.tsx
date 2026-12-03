@@ -33,6 +33,7 @@ export function ProjectProposalCard({
   onAnswer,
 }: ProposalCardProps<ProjectProposal>) {
   const creating = proposal.action === 'create';
+  const updating = proposal.action === 'update';
   const [busy, setBusy] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [name, setName] = useState(proposal.to);
@@ -45,7 +46,11 @@ export function ProjectProposalCard({
   if (status === 'rejected')
     return (
       <ProposalNote icon={<XIcon size={12} />}>
-        {creating ? `Didn't add ${proposal.to}` : `Stayed in ${proposal.from}`}
+        {updating
+          ? `Didn't update ${proposal.from}'s settings`
+          : creating
+            ? `Didn't add ${proposal.to}`
+            : `Stayed in ${proposal.from}`}
       </ProposalNote>
     );
 
@@ -53,9 +58,11 @@ export function ProjectProposalCard({
     if (result?.status === 'error')
       return (
         <ProposalNote icon={<AlertIcon size={12} />}>
-          {creating
-            ? `Couldn't add ${proposal.to}: ${result.summary}`
-            : `Couldn't move: ${result.summary}`}
+          {updating
+            ? `Couldn't update ${proposal.from}: ${result.summary}`
+            : creating
+              ? `Couldn't add ${proposal.to}: ${result.summary}`
+              : `Couldn't move: ${result.summary}`}
         </ProposalNote>
       );
 
@@ -70,16 +77,20 @@ export function ProjectProposalCard({
         }
       >
         {result?.status === 'running'
-          ? creating
-            ? proposal.move
-              ? `Adding ${proposal.to} and moving there…`
-              : `Adding ${proposal.to}…`
-            : `Moving to ${proposal.to}…`
-          : creating
-            ? proposal.move
-              ? `Added ${proposal.to} and moved this thread there. Its rules and memory apply from your next message`
-              : `Added ${proposal.to} to your workspaces`
-            : `Working in ${proposal.to}. Its rules and memory apply from your next message`}
+          ? updating
+            ? `Updating ${proposal.from}'s settings…`
+            : creating
+              ? proposal.move
+                ? `Adding ${proposal.to} and moving there…`
+                : `Adding ${proposal.to}…`
+              : `Moving to ${proposal.to}…`
+          : updating
+            ? `Updated ${proposal.to}'s settings`
+            : creating
+              ? proposal.move
+                ? `Added ${proposal.to} and moved this thread there. Its rules and memory apply from your next message`
+                : `Added ${proposal.to} to your workspaces`
+              : `Working in ${proposal.to}. Its rules and memory apply from your next message`}
       </ProposalNote>
     );
   }
@@ -87,45 +98,50 @@ export function ProjectProposalCard({
   const trimmedName = name.trim() || proposal.to;
   const canMove = creating && Boolean(proposal.canMove);
 
-  const choices: Choice[] = creating
+  const choices: Choice[] = updating
     ? [
-        ...(canMove && proposal.move
-          ? [
-              {
-                label: `Add ${trimmedName} and move this thread there`,
-                approved: true,
-                move: true,
-              },
-              {
-                label: `Add ${trimmedName}`,
-                description: `Stay in ${proposal.from}`,
-                approved: true,
-                move: false,
-              },
-            ]
-          : [
-              {
-                label: `Add ${trimmedName}`,
-                description: canMove ? `Stay in ${proposal.from}` : undefined,
-                approved: true,
-                move: false,
-              },
-              ...(canMove
-                ? [
-                    {
-                      label: `Add ${trimmedName} and move this thread there`,
-                      approved: true,
-                      move: true,
-                    },
-                  ]
-                : []),
-            ]),
-        {label: "Don't add", approved: false},
+        {label: 'Save changes', approved: true},
+        {label: "Don't change", approved: false},
       ]
-    : [
-        {label: `Move to ${proposal.to}`, approved: true},
-        {label: `Stay in ${proposal.from}`, approved: false},
-      ];
+    : creating
+      ? [
+          ...(canMove && proposal.move
+            ? [
+                {
+                  label: `Add ${trimmedName} and move this thread there`,
+                  approved: true,
+                  move: true,
+                },
+                {
+                  label: `Add ${trimmedName}`,
+                  description: `Stay in ${proposal.from}`,
+                  approved: true,
+                  move: false,
+                },
+              ]
+            : [
+                {
+                  label: `Add ${trimmedName}`,
+                  description: canMove ? `Stay in ${proposal.from}` : undefined,
+                  approved: true,
+                  move: false,
+                },
+                ...(canMove
+                  ? [
+                      {
+                        label: `Add ${trimmedName} and move this thread there`,
+                        approved: true,
+                        move: true,
+                      },
+                    ]
+                  : []),
+              ]),
+          {label: "Don't add", approved: false},
+        ]
+      : [
+          {label: `Move to ${proposal.to}`, approved: true},
+          {label: `Stay in ${proposal.from}`, approved: false},
+        ];
 
   const at = Math.min(cursor, choices.length - 1);
 
@@ -183,17 +199,23 @@ export function ProjectProposalCard({
     >
       <div className="flex flex-col gap-0.5 px-4 pt-3.5 pb-1">
         <h3 className="type-body text-pretty text-ink">
-          {creating
-            ? `Add ${trimmedName} as a workspace?`
-            : `Move this thread to ${proposal.to}?`}
+          {updating
+            ? `Update ${proposal.from}'s settings?`
+            : creating
+              ? `Add ${trimmedName} as a workspace?`
+              : `Move this thread to ${proposal.to}?`}
         </h3>
-        <p
-          className="min-w-0 truncate type-small text-muted-soft"
-          title={sources.join('\n')}
-        >
-          {proposal.folders.length > 0 ? 'In ' : 'From '}
-          <span className="font-mono text-muted-ink">{sources.join(', ')}</span>
-        </p>
+        {!updating && (
+          <p
+            className="min-w-0 truncate type-small text-muted-soft"
+            title={sources.join('\n')}
+          >
+            {proposal.folders.length > 0 ? 'In ' : 'From '}
+            <span className="font-mono text-muted-ink">
+              {sources.join(', ')}
+            </span>
+          </p>
+        )}
         {proposal.reason && (
           <p className="type-small text-pretty text-muted-soft">
             {proposal.reason}
@@ -215,6 +237,27 @@ export function ProjectProposalCard({
           </label>
         )}
       </div>
+
+      {updating && proposal.changes && proposal.changes.length > 0 && (
+        <dl className="mx-3 mt-1.5 overflow-hidden rounded-(--radius-control) border border-hairline-soft bg-surface-soft">
+          {proposal.changes.map(c => (
+            <div
+              key={c.label}
+              className="flex flex-col gap-0.5 border-t border-hairline-soft px-3 py-2 first:border-t-0"
+            >
+              <dt className="type-caption text-muted-soft">{c.label}</dt>
+              {c.before !== undefined && (
+                <dd className="type-caption whitespace-pre-wrap text-muted-soft line-through">
+                  {c.before}
+                </dd>
+              )}
+              <dd className="type-small whitespace-pre-wrap text-ink">
+                {c.after}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
 
       <div className="flex flex-col p-1.5">
         {choices.map((c, n) => (
@@ -250,7 +293,7 @@ export function ProjectProposalCard({
         <span className="flex items-center gap-1">
           <Kbd>↵</Kbd> Pick
         </span>
-        {!creating && (
+        {!creating && !updating && (
           <span className="ml-auto">Asked once in this thread</span>
         )}
       </div>

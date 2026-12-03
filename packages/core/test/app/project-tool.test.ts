@@ -50,8 +50,8 @@ test('the note names the project and the call to offer the move', async () => {
   });
 
   assert.ok(note);
-  assert.match(note.text, /user's rokura project/);
-  assert.match(note.text, /loop_project/);
+  assert.match(note.text, /user's rokura workspace/);
+  assert.match(note.text, /loop_workspace/);
   assert.match(note.text, /don't offer again/);
 });
 
@@ -114,6 +114,20 @@ test('projectAppTool proposes create, allows revising name and move, and applies
           folders: input.dirs ?? [],
           move: Boolean(input.move),
           canMove: (input.dirs?.length ?? 0) > 0,
+        };
+      }
+
+      if (input.action === 'update') {
+        return {
+          action: 'update',
+          projectId: 'p1',
+          from: 'Data',
+          to: input.name ?? 'Data',
+          folders: ['/p1'],
+          changes: [
+            {label: 'Name', before: 'Data', after: input.name ?? 'Data'},
+          ],
+          update: {name: input.name ?? 'Data'},
         };
       }
 

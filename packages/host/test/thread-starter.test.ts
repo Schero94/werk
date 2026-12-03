@@ -189,7 +189,7 @@ test('a new thread runs where this one does by default, and can go to any projec
   assert.equal(elsewhere.projectId, docs.id);
   await assert.rejects(
     async () => host.plan({title: 't', prompt: 'p', project: 'Nope'}),
-    /no project called Nope/,
+    /no workspace called Nope/,
   );
 });
 
@@ -389,7 +389,7 @@ test("no thread starts in a bot's place: a bot names one of the user's projects"
 
   await assert.rejects(
     async () => host.plan({title: 't', prompt: 'p', project: 'Scout'}),
-    /no project called Scout/,
+    /no workspace called Scout/,
   );
 
   const plan = await host.plan({title: 't', prompt: 'p', project: 'app'});
@@ -510,4 +510,42 @@ test('a non-bot thread still passes its own permissions to threads it starts', a
   await host.start({domain: 'thread', ...plan});
   assert.equal(store.thread(plan.threadId)!.policy, 'ask');
   assert.equal(store.thread(plan.threadId)!.network, 'off');
+});
+
+test('planUpdate and update rename and archive/unarchive a thread', async () => {
+  const {host, store, app} = await setup();
+  const peer = store.createThread(app.id, 'Old title', 'model-1');
+
+  // Rename + archive peer
+  const plan = host.planUpdate!({
+    threadId: peer.id,
+    title: 'New title',
+    archived: true,
+  });
+
+  assert.equal(plan.title, 'New title');
+  assert.equal(plan.archived, true);
+  assert.equal(plan.changes?.length, 2);
+
+  const out = await host.update!({
+    domain: 'thread',
+    action: 'update',
+    ...plan,
+  });
+
+  assert.match(out, /Updated thread "New title"/);
+  assert.equal(store.thread(peer.id)?.title, 'New title');
+  assert.ok(store.thread(peer.id)?.archivedAt);
+
+  // No-op is refused
+  assert.throws(
+    () =>
+      host.planUpdate!({threadId: peer.id, title: 'New title', archived: true}),
+    /Nothing would change/,
+  );
+
+  // Unarchive peer
+  const restore = host.planUpdate!({threadId: peer.id, archived: false});
+  await host.update!({domain: 'thread', action: 'update', ...restore});
+  assert.equal(store.thread(peer.id)?.archivedAt, undefined);
 });

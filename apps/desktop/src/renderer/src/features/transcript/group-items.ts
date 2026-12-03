@@ -290,6 +290,7 @@ export function groupActivity(items: Item[]): Grouped[] {
 
       if (
         item.action.proposal.domain === 'thread' &&
+        item.action.proposal.action !== 'update' &&
         item.status === 'approved' &&
         call?.status !== 'error'
       ) {
@@ -445,6 +446,7 @@ export const APP_TOOL_LABELS: Record<string, string> = {
   // Their names before the rename, so older threads still read the same.
   rokura_mcp: 'checked MCP servers',
   rokura_settings: 'checked settings',
+  loop_project: 'checked workspaces',
   [FIND_TOOLS]: 'looked up tools',
 };
 

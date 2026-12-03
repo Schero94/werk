@@ -1,7 +1,11 @@
 import {randomUUID} from 'node:crypto';
 
 import type {ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
-import type {AppProposal, ThreadPlace} from '@n8n-loop/protocol';
+import type {
+  AppProposal,
+  ProposalChange,
+  ThreadPlace,
+} from '@n8n-loop/protocol';
 import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
@@ -211,7 +215,7 @@ export function threadStarterHost(
 
       if (!projectId)
         throw new Error(
-          `There is no project called ${project}. Projects: ${names}.`,
+          `There is no workspace called ${project}. Workspaces: ${names}.`,
         );
 
       const {placement} = parent;
@@ -228,7 +232,9 @@ export function threadStarterHost(
         all.find(p => p.projectId === projectId);
 
       if (!place)
-        throw new Error('That project has nowhere to run a thread right now.');
+        throw new Error(
+          'That workspace has nowhere to run a thread right now.',
+        );
 
       if (branch) {
         const targetPlacement = ctx.env.cloudOnly ? 'cloud' : place.placement;
@@ -243,7 +249,7 @@ export function threadStarterHost(
 
         if (!main)
           throw new Error(
-            "This project can't create a new worktree here. Leave out branch.",
+            "This workspace can't create a new worktree here. Leave out branch.",
           );
 
         return {
@@ -393,7 +399,7 @@ export function threadStarterHost(
       );
 
       if (named && !projects.length)
-        throw new Error(`There is no project called ${project}.`);
+        throw new Error(`There is no workspace called ${project}.`);
       const names = new Map(projects.map(p => [p.id, p.name]));
       const threads = store.threads
         .filter(
@@ -412,7 +418,7 @@ export function threadStarterHost(
       if (!threads.length)
         return named
           ? `There are no threads in ${projects[0]!.name}.`
-          : 'There are no threads in your projects.';
+          : 'There are no threads in your workspaces.';
 
       return threads
         .map(
@@ -517,6 +523,108 @@ export function threadStarterHost(
       return queued
         ? `Queued it for "${t.title}" (id ${threadId}): that thread is busy, so it reads the message once its current turn ends, unless the user sends it in sooner. It will see the message came from this thread, but works on its own and doesn't report back.`
         : `Sent it to "${t.title}" (id ${threadId}). It sees the message came from this thread, but works on its own and doesn't report back.`;
+    },
+
+    planUpdate(input) {
+      const targetId = input.threadId ?? parentId;
+      const t = store.thread(targetId);
+      if (!t)
+        throw new Error(
+          `There is no thread with id ${targetId}. List them with action list.`,
+        );
+
+      const self = ctx.bots.ofThread(parentId);
+      if (t.privateTo && t.privateTo !== self?.id)
+        throw new Error(
+          `There is no thread with id ${targetId}. List them with action list.`,
+        );
+
+      const changes: ProposalChange[] = [];
+      let nextTitle = t.title;
+
+      if (input.title !== undefined) {
+        const trimmed = input.title.trim();
+        if (!trimmed) throw new Error('Thread title cannot be empty.');
+
+        if (trimmed !== t.title) {
+          nextTitle = trimmed;
+          changes.push({label: 'Title', before: t.title, after: trimmed});
+        }
+      }
+
+      let nextArchived: boolean | undefined;
+
+      if (input.archived !== undefined) {
+        if (input.archived && ctx.bots.ofThread(targetId))
+          throw new Error("A bot's conversation can't be archived.");
+        const isArchived = Boolean(t.archivedAt);
+
+        if (input.archived !== isArchived) {
+          nextArchived = input.archived;
+          changes.push({
+            label: 'Status',
+            before: isArchived ? 'Archived' : 'Active',
+            after: input.archived ? 'Archived' : 'Active',
+          });
+        }
+      }
+
+      if (changes.length === 0)
+        throw new Error(`Nothing would change on "${t.title}".`);
+
+      const place = places().find(
+        p =>
+          p.projectId === t.projectId &&
+          p.worktreeId === (t.worktreeId ?? null) &&
+          p.placement === t.placement,
+      );
+
+      return {
+        threadId: t.id,
+        title: nextTitle,
+        prompt: '',
+        projectId: t.projectId,
+        worktreeId: t.worktreeId ?? null,
+        placement: t.placement,
+        places: place ? [place] : [],
+        changes,
+        ...(nextArchived !== undefined && {archived: nextArchived}),
+      };
+    },
+
+    update(p: Extract<AppProposal, {domain: 'thread'}>) {
+      const t = store.thread(p.threadId);
+      if (!t) throw new Error(`Thread "${p.title}" is gone.`);
+
+      const trimmed = p.title.trim();
+      const titleChanged = Boolean(trimmed && trimmed !== t.title);
+      if (titleChanged) store.updateThread(t.id, {title: trimmed});
+
+      if (p.archived !== undefined) {
+        if (p.archived && ctx.bots.ofThread(t.id))
+          throw new Error("A bot's conversation can't be archived.");
+
+        if (p.archived && t.id !== parentId) {
+          if (ctx.threads.status?.(t.id) !== 'idle') {
+            const live = ctx.threads.liveSession?.(t.id);
+            if (live) void live.handle({type: 'session.cancel'});
+          }
+
+          ctx.threads.stopJobs?.(t.id);
+        }
+
+        store.updateThread(t.id, {
+          archivedAt: p.archived ? Date.now() : undefined,
+        });
+      }
+
+      ctx.broadcastWorkspace();
+
+      const changed = (p.changes ?? [])
+        .map(c => `${c.label}: ${c.after}`)
+        .join('; ');
+
+      return `Updated thread "${trimmed || t.title}" (${changed}).`;
     },
 
     async check(threadId) {

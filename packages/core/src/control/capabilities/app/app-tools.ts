@@ -95,14 +95,16 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
     ...(opts.settings
       ? [
-          "n8n Loop's settings: this thread's model, reasoning effort, approval policy, enabled models and API keys",
+          "n8n Loop's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
         ]
       : []),
     ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
     ...(opts.project
-      ? ['managing projects and moving this thread between them']
+      ? [
+          'managing workspaces, their settings, and moving this thread between them',
+        ]
       : []),
-    ...(opts.threads ? ['starting new threads'] : []),
+    ...(opts.threads ? ['starting, messaging, and updating threads'] : []),
   ];
 
   const namespace: ToolNamespace = {

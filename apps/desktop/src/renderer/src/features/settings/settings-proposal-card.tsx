@@ -809,5 +809,8 @@ function Applied({
     case 'settings.removeModel':
     case 'settings.removeCredential':
       return done(describeProposal(proposal).replace(/^Remove/, 'Removed'));
+
+    default:
+      return done(describeProposal(proposal));
   }
 }

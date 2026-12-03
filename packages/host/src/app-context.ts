@@ -197,7 +197,7 @@ export class AppContext {
       if (!t) return null;
 
       return {
-        network: t.network,
+        network: t.network ?? 'full',
         ...(t.effort !== undefined && {effort: t.effort}),
         contextLimit: t.contextLimit ?? null,
         subagentModelId: t.subagentModelId ?? null,

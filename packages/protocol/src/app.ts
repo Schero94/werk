@@ -4,7 +4,63 @@ import type {BotInput} from './host-api/bots.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
-import {APPROVAL_POLICIES, carriesApiKey, SettingsRequest} from './settings.ts';
+import {
+  APPROVAL_POLICIES,
+  carriesApiKey,
+  NETWORK_ACCESS,
+  SettingsRequest,
+} from './settings.ts';
+
+/** One setting's change in words, for a proposal card: what it was and what it becomes. */
+const ProposalChange = z.object({
+  label: z.string().max(100),
+  /** What it was; left out when it was empty. */
+  before: z.string().max(2000).optional(),
+  /** What it becomes; one item a line when the setting is a list. */
+  after: z.string().max(2000),
+});
+
+export type ProposalChange = z.infer<typeof ProposalChange>;
+
+/** Validated patch applied to a workspace when a `project` update proposal is approved. */
+const ProjectUpdatePatch = z.object({
+  name: z.string().max(200).optional(),
+  icon: z
+    .object({
+      glyph: z.string().max(40),
+      color: z.string().max(40),
+      background: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
+  sources: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.object({kind: z.literal('folder'), path: z.string().max(4096)}),
+        z.object({
+          kind: z.literal('repo'),
+          url: z.string().max(2048),
+          branch: z.string().max(255).optional(),
+        }),
+      ]),
+    )
+    .max(100)
+    .optional(),
+  warnSharedCommits: z.boolean().optional(),
+  memoryOff: z.boolean().optional(),
+  worktreeCopy: z
+    .object({
+      mode: z.enum(['add', 'replace']),
+      patterns: z.array(z.string().max(200)).max(50),
+    })
+    .nullable()
+    .optional(),
+  defaultPlacement: z.enum(['local', 'cloud']).nullable().optional(),
+  machineSize: z.enum(['small', 'medium', 'large']).nullable().optional(),
+  cloudSecretFiles: z.array(z.string().max(500)).max(50).optional(),
+});
+
+export type ProjectUpdatePatch = z.infer<typeof ProjectUpdatePatch>;
 
 /** A place a new thread can run: a project's main checkout or one of its worktrees, on this computer or in its Cloud. */
 const ThreadPlace = z.object({
@@ -76,16 +132,16 @@ export const AppProposal = z.discriminatedUnion('domain', [
   }),
   z.object({
     domain: z.literal('project'),
-    /** Move this thread to an existing project, or register a new project (optionally moving this thread into it). */
-    action: z.enum(['move', 'create']).default('move'),
-    /** move: the project the thread would move to; it works in that project's main checkout. */
+    /** Move this thread to an existing workspace, register a new workspace, or update a workspace's settings. */
+    action: z.enum(['move', 'create', 'update']).default('move'),
+    /** move, update: the workspace id. */
     projectId: z.string().optional(),
-    /** The project the thread is in now and the one it would move to (or the new project's name for create). */
+    /** The workspace the thread is in now (or being edited) and the target workspace's name. */
     from: z.string().max(200),
     to: z.string().max(200),
-    /** The folders the project works in. */
+    /** The folders the workspace works in. */
     folders: z.array(z.string().max(1000)).max(50),
-    /** create: repository URLs when registering a project from git repositories instead of local folders. */
+    /** create: repository URLs when registering a workspace from git repositories instead of local folders. */
     repos: z
       .array(
         z.object({
@@ -95,30 +151,34 @@ export const AppProposal = z.discriminatedUnion('domain', [
       )
       .max(50)
       .optional(),
-    /** create: also move this thread into the new project once it's created. */
+    /** create: also move this thread into the new workspace once it's created. */
     move: z.boolean().optional(),
-    /** create: whether this thread can be moved into the new project (false for cloud threads or repo-only projects). */
+    /** create: whether this thread can be moved into the new workspace (false for cloud threads or repo-only workspaces). */
     canMove: z.boolean().optional(),
-    /** Why the agent offers the move or creation, in its words. */
+    /** update: what changes, in words, one row per setting, for the card. */
+    changes: z.array(ProposalChange).max(30).optional(),
+    /** update: the validated patch to apply to the workspace on approval. */
+    update: ProjectUpdatePatch.optional(),
+    /** Why the agent offers the move, creation, or settings change, in its words. */
     reason: z.string().max(500).optional(),
   }),
   z.object({
     domain: z.literal('thread'),
-    /** Start a new thread, or send a message to an existing one. Absent in saved proposals from older builds (start). */
-    action: z.enum(['start', 'message']).optional(),
-    /** The thread's id: for start, chosen when proposed so the card can open it; for message, the existing thread. */
+    /** Start a new thread, send a message to an existing one, or update a thread's settings. Absent in saved proposals from older builds (start). */
+    action: z.enum(['start', 'message', 'update']).optional(),
+    /** The thread's id: for start, chosen when proposed so the card can open it; for message/update, the existing thread. */
     threadId: z.string().min(1).max(100),
     title: z.string().min(1).max(200),
-    /** Its first message (start), or the message to send (message). */
-    prompt: z.string().min(1).max(20_000),
-    /** Where it will run: one of `places`, which the user may change on the card (start); the target's place (message). */
+    /** Its first message (start), or the message to send (message); empty for update. */
+    prompt: z.string().max(20_000),
+    /** Where it will run: one of `places`, which the user may change on the card (start); the target's place (message/update). */
     projectId: z.string(),
     worktreeId: z.string().nullable(),
     placement: z.enum(['local', 'cloud']),
-    /** Every place it could run, for the card's picker (start); the target's place (message). */
+    /** Every place it could run, for the card's picker (start); the target's place (message/update). */
     places: z.array(ThreadPlace).max(500),
     /**
-     * Make a new worktree in the project on this computer and start the thread there, instead of in one of `places`.
+     * Make a new worktree in the workspace on this computer and start the thread there, instead of in one of `places`.
      * Only the agent proposes one; the user may keep it or pick an existing place instead, which drops it.
      */
     newWorktree: z
@@ -129,7 +189,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
         base: z.string().min(1).max(200),
       })
       .optional(),
-    /** Why the agent wants a new thread or to message one, in its words. */
+    /** update: what changes, in words, one row per setting, for the card. */
+    changes: z.array(ProposalChange).max(10).optional(),
+    /** update: whether to archive (true) or unarchive (false) the thread. */
+    archived: z.boolean().optional(),
+    /** Why the agent wants a new thread, to message one, or to update one, in its words. */
     reason: z.string().max(500).optional(),
     /**
      * A bot's thread for its own use rather than one the user asked for: it stays out of the user's lists until they
@@ -151,17 +215,7 @@ export const AppProposal = z.discriminatedUnion('domain', [
      */
     input: z.custom<BotInput>(v => typeof v === 'object' && v !== null),
     /** What changes, in words, one line a setting, for the card: everything set for a new bot. */
-    changes: z
-      .array(
-        z.object({
-          label: z.string().max(100),
-          /** What it was; left out when it was empty. */
-          before: z.string().max(2000).optional(),
-          /** What it becomes; one item a line when the setting is a list. */
-          after: z.string().max(2000),
-        }),
-      )
-      .max(30),
+    changes: z.array(ProposalChange).max(30),
     /** It changes what the bot may reach or do unasked (apps, access, rules, folders, policy, making bots). */
     sensitive: z.boolean().optional(),
     /** Why, in the bot's words. */
@@ -178,7 +232,7 @@ export const APP_TOOLS = {
   settings: 'loop_settings',
   memory: 'memory',
   worktree: 'loop_worktree',
-  project: 'loop_project',
+  project: 'loop_workspace',
   thread: 'loop_threads',
   bot: 'loop_bots',
 } as const satisfies Record<AppDomain, string>;
@@ -192,17 +246,21 @@ export function describeProposal(p: AppProposal): string {
       ? `Move this thread to a new worktree on ${p.branch}`
       : `Move this thread to ${p.to}`;
   if (p.domain === 'project')
-    return p.action === 'create'
-      ? p.move
-        ? `Add the ${p.to} project and move this thread there`
-        : `Add the ${p.to} project`
-      : `Move this thread to the ${p.to} project`;
+    return p.action === 'update'
+      ? `Update ${p.from}'s settings: ${(p.changes ?? []).map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`
+      : p.action === 'create'
+        ? p.move
+          ? `Add the ${p.to} workspace and move this thread there`
+          : `Add the ${p.to} workspace`
+        : `Move this thread to the ${p.to} workspace`;
   if (p.domain === 'thread')
-    return p.action === 'message'
-      ? `Message the thread: ${p.title}`
-      : p.newWorktree
-        ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
-        : `Start a new thread: ${p.title}`;
+    return p.action === 'update'
+      ? `Update thread "${p.title}": ${(p.changes ?? []).map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`
+      : p.action === 'message'
+        ? `Message the thread: ${p.title}`
+        : p.newWorktree
+          ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
+          : `Start a new thread: ${p.title}`;
   if (p.domain === 'bot')
     return p.action === 'create'
       ? `Make a new bot: ${p.name}`
@@ -292,7 +350,7 @@ function describeSettings(
       return r.policy
         ? `Change this thread's approval policy to ${APPROVAL_POLICIES[r.policy].label}`
         : r.network
-          ? "Change this thread's internet access"
+          ? `Change this thread's internet access to ${NETWORK_ACCESS[r.network].label}`
           : `Run this thread at ${r.effort} effort`;
     case 'settings.removeModel':
       return `Remove ${subject ?? r.modelId}`;

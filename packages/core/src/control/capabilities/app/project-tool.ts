@@ -21,7 +21,7 @@ type Proposal = Extract<AppProposal, {domain: 'project'}>;
 /** What a move or project creation would be, worked out by the host before the user is asked. */
 export type ProjectPlan = Omit<Proposal, 'domain' | 'reason'>;
 
-/** What the agent asks `loop_project` to plan. */
+/** What the agent asks `loop_workspace` to plan. */
 export type ProjectPlanInput =
   | {action: 'move'; to: string}
   | {
@@ -30,6 +30,22 @@ export type ProjectPlanInput =
       dirs?: string[];
       repos?: Array<{url: string; branch?: string}>;
       move?: boolean;
+    }
+  | {
+      action: 'update';
+      workspace?: string;
+      name?: string;
+      icon?: {glyph?: string; color?: string; background?: boolean} | null;
+      add_dirs?: string[];
+      remove_dirs?: string[];
+      add_repos?: Array<{url: string; branch?: string}>;
+      remove_repos?: string[];
+      warn_shared_commits?: boolean;
+      memory?: boolean;
+      worktree_copy?: {mode: 'add' | 'replace'; patterns: string[]} | null;
+      default_placement?: 'local' | 'cloud' | null;
+      machine_size?: 'small' | 'medium' | 'large' | null;
+      cloud_secret_files?: string[];
     };
 
 /**
@@ -63,65 +79,164 @@ export interface ProjectHost {
   placeOf(path: string): OtherPlace | undefined;
 }
 
+const RepoInput = z.object({
+  url: z.string().max(2048).describe('An https or ssh git repository URL.'),
+  branch: z.string().max(255).optional().describe('Optional branch name.'),
+});
+
 const Input = z.object({
-  action: z.enum(['show', 'move', 'create']),
+  action: z.enum(['show', 'move', 'create', 'update']),
   to: z
     .string()
     .optional()
-    .describe('move: the project to move this thread to, by name.'),
+    .describe('move: the workspace to move this thread to, by name.'),
+  workspace: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "update: which workspace to edit, by name or id (defaults to this thread's workspace).",
+    ),
   name: z
     .string()
     .max(200)
     .optional()
     .describe(
-      'create: the new project name; defaults to the first folder or repository name.',
+      'create, update: the workspace name (create defaults to the first folder or repository name).',
     ),
   dirs: z
     .array(z.string().max(4096))
     .max(50)
     .optional()
     .describe(
-      'create: one or more absolute local folder paths (or ~ paths) for the new project. Not allowed in cloud-only mode.',
+      'create: one or more absolute local folder paths (or ~ paths) for the new workspace. Not allowed in cloud-only mode.',
     ),
   repos: z
-    .array(
-      z.object({
-        url: z
-          .string()
-          .max(2048)
-          .describe('An https or ssh git repository URL.'),
-        branch: z
-          .string()
-          .max(255)
-          .optional()
-          .describe('Optional branch name.'),
-      }),
-    )
+    .array(RepoInput)
     .max(50)
     .optional()
     .describe(
-      'create: one or more git repository URLs for the new project (required in cloud-only mode).',
+      'create: one or more git repository URLs for the new workspace (required in cloud-only mode).',
     ),
   move: z
     .boolean()
     .optional()
     .describe(
-      'create: also move this thread into the new project once created (default false; the user can choose on the card).',
+      'create: also move this thread into the new workspace once created (default false; the user can choose on the card).',
+    ),
+  icon: z
+    .object({
+      glyph: z
+        .string()
+        .max(40)
+        .optional()
+        .describe(
+          'Icon glyph: stack, box, package, rocket, code, terminal, globe, server, database, cloud, cpu, smartphone, layout, bot, brain, sparkles, zap, bug, wrench, puzzle, flask, book, pen, palette, camera, music, gamepad, cart, briefcase, users, target, compass, anchor, lock, heart, star, flame, leaf, feather, gem.',
+        ),
+      color: z
+        .string()
+        .max(40)
+        .optional()
+        .describe(
+          'Icon color: red, orange, yellow, lime, green, mint, teal, sky, blue, navy, purple, pink, blush, brown, gray, white.',
+        ),
+      background: z
+        .boolean()
+        .optional()
+        .describe('Show a tinted background behind the icon (default true).'),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      'update: set the workspace icon (glyph, color, background), or null to reset to the default icon.',
+    ),
+  add_dirs: z
+    .array(z.string().max(4096))
+    .max(50)
+    .optional()
+    .describe(
+      'update: local folder paths (absolute or ~) to add to the workspace.',
+    ),
+  remove_dirs: z
+    .array(z.string().max(4096))
+    .max(50)
+    .optional()
+    .describe('update: local folder paths to remove from the workspace.'),
+  add_repos: z
+    .array(RepoInput)
+    .max(50)
+    .optional()
+    .describe('update: git repositories to add to the workspace.'),
+  remove_repos: z
+    .array(z.string().max(2048))
+    .max(50)
+    .optional()
+    .describe('update: git repository URLs to remove from the workspace.'),
+  warn_shared_commits: z
+    .boolean()
+    .optional()
+    .describe(
+      'update: warn when committing or pushing files that another thread changed.',
+    ),
+  memory: z
+    .boolean()
+    .optional()
+    .describe(
+      'update: whether long-term memory is enabled for this workspace (true = on, false = off).',
+    ),
+  worktree_copy: z
+    .object({
+      mode: z
+        .enum(['add', 'replace'])
+        .describe(
+          'add: add these patterns to the account default; replace: use only these patterns.',
+        ),
+      patterns: z
+        .array(z.string().max(200))
+        .max(50)
+        .describe('Gitignored file patterns to copy into new worktrees.'),
+    })
+    .nullable()
+    .optional()
+    .describe(
+      'update: files to copy into new worktrees, or null to use the account default.',
+    ),
+  default_placement: z
+    .enum(['local', 'cloud'])
+    .nullable()
+    .optional()
+    .describe(
+      'update: where new threads in this workspace start (local or cloud), or null to follow the account default.',
+    ),
+  machine_size: z
+    .enum(['small', 'medium', 'large'])
+    .nullable()
+    .optional()
+    .describe(
+      'update: cloud machine size for this workspace (small, medium, large), or null to follow the account default.',
+    ),
+  cloud_secret_files: z
+    .array(z.string().max(500))
+    .max(50)
+    .optional()
+    .describe(
+      'update: secret file paths copied from this computer into Cloud sandboxes (only when Cloud is set up for this workspace).',
     ),
   reason: z
     .string()
     .max(500)
     .optional()
     .describe(
-      "move, create: one sentence for the user on why, e.g. 'The files you asked me to change are in rokura.'",
+      "move, create, update: one sentence for the user on why, e.g. 'The files you asked me to change are in rokura.'",
     ),
 });
 
-const DESCRIPTION = `Shows the user's projects, moves this thread to another project, or registers a new project in n8n Loop.
-- show: the project this thread is in, and the user's other projects with their folders or repositories. Runs right away.
-- move: moves this thread to another project's main checkout. Shown to the user as a card; you get the outcome once they answer.
-- create: registers a new project from one or more local folders (dirs) or git repositories (repos), optionally moving this thread into it. Shown to the user as a card where they can review the name and choose whether to add it or also move this thread there; you get the outcome once they answer.
-After a move (or create with move), the new project's folders are the workspace right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old project work as any folder outside the workspace does.`;
+const DESCRIPTION = `Shows the user's workspaces and their settings, moves this thread to another workspace, registers a new workspace, or updates a workspace's settings in n8n Loop.
+- show: the workspace this thread is in (with its settings), and the user's other workspaces with their folders or repositories. Runs right away.
+- move: moves this thread to another workspace's main checkout. Shown to the user as a card; you get the outcome once they answer.
+- create: registers a new workspace from one or more local folders (dirs) or git repositories (repos), optionally moving this thread into it. Shown to the user as a card where they can review the name and choose whether to add it or also move this thread there; you get the outcome once they answer.
+- update: changes settings of this thread's workspace (or another workspace named in \`workspace\`): name, icon, folders/repos (add_dirs, remove_dirs, add_repos, remove_repos), warn_shared_commits, memory, worktree_copy, default_placement, machine_size, or cloud_secret_files. Shown to the user as a card before saving.
+After a move (or create with move), the new workspace's folders are the working directory right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old workspace work as any folder outside the workspace does.`;
 
 export function projectAppTool(host: ProjectHost) {
   return appActionTool({
@@ -141,7 +256,42 @@ export function projectAppTool(host: ProjectHost) {
               ...(input.repos !== undefined && {repos: input.repos}),
               ...(input.move !== undefined && {move: input.move}),
             })
-          : host.plan({action: 'move', to: input.to!});
+          : input.action === 'update'
+            ? host.plan({
+                action: 'update',
+                ...(input.workspace !== undefined && {
+                  workspace: input.workspace,
+                }),
+                ...(input.name !== undefined && {name: input.name}),
+                ...(input.icon !== undefined && {icon: input.icon}),
+                ...(input.add_dirs !== undefined && {add_dirs: input.add_dirs}),
+                ...(input.remove_dirs !== undefined && {
+                  remove_dirs: input.remove_dirs,
+                }),
+                ...(input.add_repos !== undefined && {
+                  add_repos: input.add_repos,
+                }),
+                ...(input.remove_repos !== undefined && {
+                  remove_repos: input.remove_repos,
+                }),
+                ...(input.warn_shared_commits !== undefined && {
+                  warn_shared_commits: input.warn_shared_commits,
+                }),
+                ...(input.memory !== undefined && {memory: input.memory}),
+                ...(input.worktree_copy !== undefined && {
+                  worktree_copy: input.worktree_copy,
+                }),
+                ...(input.default_placement !== undefined && {
+                  default_placement: input.default_placement,
+                }),
+                ...(input.machine_size !== undefined && {
+                  machine_size: input.machine_size,
+                }),
+                ...(input.cloud_secret_files !== undefined && {
+                  cloud_secret_files: input.cloud_secret_files,
+                }),
+              })
+            : host.plan({action: 'move', to: input.to!});
 
       return {
         domain: 'project',
@@ -161,17 +311,19 @@ export function projectAppTool(host: ProjectHost) {
       };
     },
     async run(_input, approved) {
-      if (!approved) return ok(host.show(), 'Checked projects');
+      if (!approved) return ok(host.show(), 'Checked workspaces');
 
       try {
         const text = await host.apply(approved.proposal);
         const p = approved.proposal;
         const summary =
-          p.action === 'create'
-            ? p.move
-              ? `Added ${p.to} and moved there`
-              : `Added project ${p.to}`
-            : `Moved to ${p.to}`;
+          p.action === 'update'
+            ? `Updated ${p.to}'s settings`
+            : p.action === 'create'
+              ? p.move
+                ? `Added ${p.to} and moved there`
+                : `Added workspace ${p.to}`
+              : `Moved to ${p.to}`;
 
         return ok(text, summary);
       } catch (err) {
@@ -247,7 +399,7 @@ export function otherPlaceNotes(
 
       return {
         key: place.kind,
-        text: `You just worked in ${place.path}, which is in ${place.kind === 'project' ? `the user's ${place.name} project` : `${place.name} of this project`}, but this thread works in ${place.here}. Offer the user to move this thread there, once: ${how}, with a one-sentence reason. The user answers on a card. If they move, carry on there. If they decline, carry on with the task here exactly as before, with the same access, and don't offer again; move later only if the user asks for it.`,
+        text: `You just worked in ${place.path}, which is in ${place.kind === 'project' ? `the user's ${place.name} workspace` : `${place.name} of this workspace`}, but this thread works in ${place.here}. Offer the user to move this thread there, once: ${how}, with a one-sentence reason. The user answers on a card. If they move, carry on there. If they decline, carry on with the task here exactly as before, with the same access, and don't offer again; move later only if the user asks for it.`,
       };
     },
   };

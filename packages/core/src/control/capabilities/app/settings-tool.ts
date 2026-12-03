@@ -2,9 +2,12 @@ import {
   AdapterId,
   APPROVAL_POLICIES,
   ApprovalPolicy,
+  ContextLimit,
   type CredentialSummary,
   carriesApiKey,
   type ModelSummary,
+  NETWORK_ACCESS,
+  NetworkAccess,
   SettingsRequest,
   type SettingsView,
 } from '@n8n-loop/protocol';
@@ -23,6 +26,15 @@ import {type ActionNeeds, appActionTool} from '../tools/action-tool.ts';
 import {fail, ok, type ToolResult} from '../tools/define-tool.ts';
 import type {Approved, ProposalOf} from './app-tool.ts';
 
+/** Per-thread settings snapshot beyond model and approval policy. */
+export interface ThreadSettingsSnapshot {
+  network: NetworkAccess;
+  effort?: string;
+  contextLimit?: number | null;
+  subagentModelId?: string | null;
+  subagentEffort?: string | null;
+}
+
 /** Where the host keeps settings; the tool reads and changes them only through it. */
 export interface SettingsHost {
   /** The settings as clients see them. */
@@ -31,6 +43,8 @@ export interface SettingsHost {
   modelFor(threadId: string | null): string | null;
   /** The approval policy a thread runs with, or the one new threads start with when null. */
   policyFor(threadId: string | null): ApprovalPolicy;
+  /** Per-thread settings (network, effort, context limit, subagent model/effort), or null outside a thread. */
+  threadSettingsFor?(threadId: string | null): ThreadSettingsSnapshot | null;
   /** The providers and models that can be added. */
   catalog(): Catalog;
   /** The user's own themes, from `~/.n8n-loop/themes`; n8n's built-in one isn't listed. */
@@ -51,6 +65,10 @@ const ACTIONS = [
   'set_model',
   'set_effort',
   'set_approval_policy',
+  'set_network',
+  'set_context_limit',
+  'set_subagent_model',
+  'set_subagent_effort',
   'add_model',
   'remove_model',
   'set_key',
@@ -62,9 +80,10 @@ const Input = z.object({
   action: z.enum(ACTIONS),
   model: z
     .string()
+    .nullable()
     .optional()
     .describe(
-      "set_model, set_effort, remove_model: an enabled model, by name or id, e.g. 'Claude Opus 4.5'. add_model: a catalog model, by name or id.",
+      "set_model, set_effort, remove_model, set_subagent_model: an enabled model, by name or id, e.g. 'Claude Opus 4.5' (set_subagent_model accepts null or 'default' to use the app default). add_model: a catalog model, by name or id.",
     ),
   provider: z
     .string()
@@ -74,13 +93,22 @@ const Input = z.object({
     ),
   effort: z
     .string()
+    .nullable()
     .optional()
     .describe(
-      'set_model, set_effort: a reasoning level the model offers, e.g. low, high or max.',
+      "set_model, set_effort, set_subagent_effort: a reasoning level the model offers, e.g. low, high or max (set_subagent_effort accepts null or 'default' to use the subagent model's default).",
     ),
   policy: ApprovalPolicy.optional().describe(
     "set_approval_policy: 'read-only' (never changes files), 'ask' (asks before every edit and command) 'auto' (only asks for risky commands) or 'yolo' (never asks, risky commands included).",
   ),
+  network: NetworkAccess.optional().describe(
+    "set_network: this thread's internet access — 'off' (Blocked), 'git' (Git and web only), or 'full' (Allowed).",
+  ),
+  context_limit: ContextLimit.nullable()
+    .optional()
+    .describe(
+      "set_context_limit: caps this thread's context window in tokens (at least 1000, up to the model's window), or null to reset to the model's setting.",
+    ),
   name: z
     .string()
     .optional()
@@ -133,6 +161,7 @@ const NEEDS: ActionNeeds<Input> = {
   set_model: [{field: 'model', as: 'the model'}],
   set_effort: [{field: 'effort', as: 'the effort'}],
   set_approval_policy: [{field: 'policy', as: 'the policy'}],
+  set_network: [{field: 'network', as: 'the internet access level'}],
   remove_model: [{field: 'model', as: 'the model'}],
   set_key: [
     {field: 'provider', as: "the provider, or 'custom' for any other endpoint"},
@@ -142,12 +171,12 @@ const NEEDS: ActionNeeds<Input> = {
 
 const BUILT_IN_THEME = {id: 'n8n', name: 'n8n'};
 
-const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
-- show: the approval policy, this thread's model, the enabled models, the saved API keys and the themes. catalog: models a provider offers. These run right away.
-- set_model, set_effort, set_approval_policy, add_model, remove_model, set_key, remove_key, set_theme: shown to the user as a card they approve or decline. You get the outcome once they answer.
+const DESCRIPTION = `Manages n8n Loop's settings, the app you run in, the way the user would on its settings page: the model this thread runs on, reasoning effort, the approval policy, internet access, context limit, subagent model/effort, enabled models, API keys and the app's theme. Use it whenever the user wants to check or change any of these; never edit n8n Loop's settings files yourself.
+- show: the approval policy, this thread's model, internet access, context limit, subagent settings, the enabled models, the saved API keys and the themes. catalog: models a provider offers. These run right away.
+- set_model, set_effort, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, add_model, remove_model, set_key, remove_key, set_theme: shown to the user as a card they approve or decline. You get the outcome once they answer.
 set_model switches this thread, and new threads, to an enabled model; a model from the catalog needs add_model first. add_model with model_id adds a custom model for an endpoint saved with set_key.
 API keys: never ask the user to paste a key into the chat, and never put one in a call. set_key shows a card where the user types it; it's saved encrypted on this computer and you only learn that it was saved.
-Each thread keeps the model, effort and approval policy it started with. set_model, set_approval_policy, and set_effort for this thread's model, change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.
+Each thread keeps the model, effort, approval policy, internet access, context limit, and subagent settings it started with. set_model, set_approval_policy, set_network, set_context_limit, set_subagent_model, set_subagent_effort, and set_effort for this thread's model change this thread alone; set_effort for another model changes what new threads start with, and so does set_approval_policy when there's no thread. The user sets what new threads start with in Settings.
 Themes: n8n is built in; the user's own are folders in ~/.n8n-loop/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
 
 type Proposal = ProposalOf<'settings'>;
@@ -287,7 +316,8 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
         return null;
 
       case 'set_model': {
-        const m = findModel(view, input.model!);
+        if (!input.model) throw new Error('Say which model to switch to.');
+        const m = findModel(view, input.model);
         const effort = input.effort ? level(m, input.effort) : undefined;
         const changesEffort = effort !== undefined && effort !== m.effort;
         if (m.id === currentModel(view)?.id && !changesEffort)
@@ -305,12 +335,13 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       }
 
       case 'set_effort': {
+        if (!input.effort) throw new Error('Say which effort level to set.');
         const m = input.model
           ? findModel(view, input.model)
           : currentModel(view);
 
         if (!m) throw new Error('No model is enabled yet.');
-        const effort = level(m, input.effort!);
+        const effort = level(m, input.effort);
 
         // This thread's own model: the effort is this thread's, which keeps its own apart from the model's.
         if (threadId && m.id === currentModel(view)?.id)
@@ -343,6 +374,128 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
             ? {type: 'settings.setThreadAccess', threadId, policy}
             : {type: 'settings.setPolicy', policy},
           APPROVAL_POLICIES[policy].label,
+        );
+      }
+
+      case 'set_network': {
+        if (!threadId) throw new Error('There is no thread to change.');
+        const network = input.network!;
+        const current = host.threadSettingsFor?.(threadId);
+        if (current?.network === network)
+          throw new Error(
+            `This thread's internet access is already ${NETWORK_ACCESS[network].label}.`,
+          );
+
+        return proposal(
+          {type: 'settings.setThreadAccess', threadId, network},
+          NETWORK_ACCESS[network].label,
+        );
+      }
+
+      case 'set_context_limit': {
+        if (!threadId) throw new Error('There is no thread to change.');
+        if (input.context_limit === undefined)
+          throw new Error(
+            'Pass context_limit (tokens, or null to reset to the model setting).',
+          );
+        const current = host.threadSettingsFor?.(threadId);
+        const curLimit = current?.contextLimit ?? null;
+        if (curLimit === input.context_limit)
+          throw new Error(
+            input.context_limit === null
+              ? "This thread already uses its model's context window."
+              : `This thread's context window is already capped at ${input.context_limit.toLocaleString('en-US')} tokens.`,
+          );
+        const m = currentModel(view);
+        if (
+          input.context_limit !== null &&
+          m &&
+          input.context_limit > m.contextWindow
+        )
+          throw new Error(
+            `Context limit (${input.context_limit.toLocaleString('en-US')}) can't exceed ${m.name}'s window (${m.contextWindow.toLocaleString('en-US')} tokens).`,
+          );
+
+        return proposal(
+          {
+            type: 'settings.setThreadContext',
+            threadId,
+            contextLimit: input.context_limit,
+          },
+          input.context_limit === null
+            ? "model's setting"
+            : `${input.context_limit.toLocaleString('en-US')} tokens`,
+        );
+      }
+
+      case 'set_subagent_model': {
+        if (!threadId) throw new Error('There is no thread to change.');
+        if (input.model === undefined)
+          throw new Error(
+            "Pass model (an enabled model name/id, or null/'default' to use the app default).",
+          );
+        const current = host.threadSettingsFor?.(threadId);
+
+        if (input.model === null || norm(input.model) === 'default') {
+          if (current && !current.subagentModelId)
+            throw new Error(
+              "This thread's subagents already use the app's default model.",
+            );
+
+          return proposal(
+            {type: 'settings.setThreadSubagentModel', threadId, modelId: null},
+            'App default',
+          );
+        }
+
+        const m = findModel(view, input.model);
+        if (current?.subagentModelId === m.id)
+          throw new Error(`This thread's subagents already run on ${m.name}.`);
+
+        return proposal(
+          {type: 'settings.setThreadSubagentModel', threadId, modelId: m.id},
+          m.name,
+        );
+      }
+
+      case 'set_subagent_effort': {
+        if (!threadId) throw new Error('There is no thread to change.');
+        if (input.effort === undefined)
+          throw new Error(
+            "Pass effort (a reasoning level, or null/'default' to use the subagent model's default).",
+          );
+        const current = host.threadSettingsFor?.(threadId);
+
+        if (input.effort === null || norm(input.effort) === 'default') {
+          if (current && !current.subagentEffort)
+            throw new Error(
+              "This thread's subagents already use their model's default effort.",
+            );
+
+          return proposal(
+            {type: 'settings.setThreadSubagentEffort', threadId, effort: null},
+            'Model default',
+          );
+        }
+
+        const subModelId = current?.subagentModelId ?? view.subagentModelId;
+        const subModel = subModelId
+          ? view.models.find(m => m.id === subModelId)
+          : undefined;
+
+        const effort = subModel
+          ? level(subModel, input.effort)
+          : input.effort.trim();
+
+        if (!effort) throw new Error('Say which effort level to set.');
+        if (current?.subagentEffort === effort)
+          throw new Error(
+            `This thread's subagents already run at ${effort} effort.`,
+          );
+
+        return proposal(
+          {type: 'settings.setThreadSubagentEffort', threadId, effort},
+          effort,
         );
       }
 
@@ -407,7 +560,8 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       }
 
       case 'remove_model': {
-        const m = findModel(view, input.model!);
+        if (!input.model) throw new Error('Say which model to remove.');
+        const m = findModel(view, input.model);
 
         return proposal({type: 'settings.removeModel', modelId: m.id}, m.name);
       }
@@ -555,8 +709,13 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
       request = threadId ? {...select, threadId} : select;
     }
 
-    // Likewise, the agent may only change its own thread's access.
-    if (req.type === 'settings.setThreadAccess') {
+    // Likewise, the agent may only change its own thread's settings.
+    if (
+      req.type === 'settings.setThreadAccess' ||
+      req.type === 'settings.setThreadContext' ||
+      req.type === 'settings.setThreadSubagentModel' ||
+      req.type === 'settings.setThreadSubagentEffort'
+    ) {
       if (!threadId) return fail('There is no thread to change.');
       request = {...req, threadId};
     }
@@ -618,11 +777,11 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
 
       case 'settings.setThreadAccess':
         return ok(
-          `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}, from your next action: ${APPROVAL_POLICIES[request.policy].detail.replace(/\.$/, '')}` : request.network ? 'internet access changed' : `reasoning effort is now ${request.effort}, from the user's next message`}. New threads still start with ${APPROVAL_POLICIES[host.view().policy].label}.${note}`,
+          `This thread's ${request.policy ? `approval policy is now ${APPROVAL_POLICIES[request.policy].label}, from your next action: ${APPROVAL_POLICIES[request.policy].detail.replace(/\.$/, '')}` : request.network ? `internet access is now ${NETWORK_ACCESS[request.network].label} (${NETWORK_ACCESS[request.network].detail.replace(/\.$/, '')}), from the user's next message` : `reasoning effort is now ${request.effort}, from the user's next message`}. New threads still start with ${APPROVAL_POLICIES[host.view().policy].label}.${note}`,
           request.policy
             ? `Approval policy: ${APPROVAL_POLICIES[request.policy].label}`
             : request.network
-              ? 'Internet access changed'
+              ? `Internet access: ${NETWORK_ACCESS[request.network].label}`
               : `Effort: ${request.effort}`,
         );
 
@@ -753,6 +912,9 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
           currentModel(view),
           threadId !== null ? host.policyFor(threadId) : null,
           host.themes(),
+          threadId !== null
+            ? (host.threadSettingsFor?.(threadId) ?? null)
+            : null,
         ),
         'Checked settings',
       );
@@ -773,6 +935,7 @@ function formatView(
   /** The thread's own policy, or null outside a thread. */
   threadPolicy: ApprovalPolicy | null,
   userThemes: {id: string; name: string}[],
+  threadSettings: ThreadSettingsSnapshot | null = null,
 ): string {
   const inThread = threadPolicy !== null;
   const shown = threadPolicy ?? view.policy;
@@ -789,6 +952,28 @@ function formatView(
       .map(p => `${APPROVAL_POLICIES[p].label} (${p})`)
       .join(', ')}.`,
   ];
+
+  if (threadSettings) {
+    const net = NETWORK_ACCESS[threadSettings.network];
+    lines.push(
+      `This thread's internet access: ${net.label} (${threadSettings.network}). ${net.detail}`,
+    );
+
+    if (threadSettings.effort)
+      lines.push(`This thread's reasoning effort: ${threadSettings.effort}`);
+    lines.push(
+      `This thread's context limit: ${threadSettings.contextLimit ? `${threadSettings.contextLimit.toLocaleString('en-US')} tokens` : "model's setting"}`,
+    );
+
+    const subModel = threadSettings.subagentModelId
+      ? (view.models.find(m => m.id === threadSettings.subagentModelId)?.name ??
+        threadSettings.subagentModelId)
+      : 'app default';
+
+    lines.push(
+      `This thread's subagents: ${subModel}${threadSettings.subagentEffort ? ` (${threadSettings.subagentEffort} effort)` : ''}`,
+    );
+  }
 
   if (current)
     lines.push(

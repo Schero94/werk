@@ -75,7 +75,7 @@ test("a path in another project names it; the thread's own and unknown ones don'
     kind: 'project',
     path: path.join(rokuraDir, 'src/new-file.ts'),
     name: 'rokura',
-    here: 'the Data Exploration project',
+    here: 'the Data Exploration workspace',
   });
 
   assert.equal(host.placeOf(path.join(dataDir, 'a.sql')), undefined);
@@ -121,7 +121,7 @@ test('plan names both projects and refuses the one the thread is in', async () =
 
   assert.throws(
     () => host.plan({action: 'move', to: 'nope'}),
-    /No project is called "nope"/,
+    /No workspace is called "nope"/,
   );
 });
 
@@ -143,7 +143,7 @@ test('moving points the thread, its sandbox and the open view at the new project
     `activate ${rokura.id} ${thread.id}`,
   ]);
 
-  assert.match(text, /now in the rokura project/);
+  assert.match(text, /now in the rokura workspace/);
   // Once moved, rokura is home and Data Exploration is elsewhere.
   assert.equal(host.placeOf(path.join(rokuraDir, 'a.ts')), undefined);
 });
@@ -244,7 +244,7 @@ test('create registers a project without moving, or with moving when requested',
   const alpha = store.projects.find(p => p.name === 'Alpha');
   assert.ok(alpha);
   assert.equal(store.thread(thread.id)?.projectId, data.id);
-  assert.match(stayText, /Added the Alpha project/);
+  assert.match(stayText, /Added the Alpha workspace/);
   assert.match(stayText, /stays in Data Exploration/);
   assert.ok(calls.includes('workspace'));
 
@@ -256,8 +256,8 @@ test('create registers a project without moving, or with moving when requested',
   const beta = store.projects.find(p => p.name === 'Beta');
   assert.ok(beta);
   assert.equal(store.thread(thread.id)?.projectId, beta.id);
-  assert.match(moveText, /Added the Beta project/);
-  assert.match(moveText, /now in the Beta project/);
+  assert.match(moveText, /Added the Beta workspace/);
+  assert.match(moveText, /now in the Beta workspace/);
 });
 
 test('create respects cloud-only mode and supports git repos', async () => {
@@ -296,5 +296,83 @@ test('create respects cloud-only mode and supports git repos', async () => {
   const created = store.projects.find(p => p.name === 'n8n');
   assert.ok(created);
   assert.equal(created.sources[0]?.kind, 'repo');
-  assert.match(text, /Added the n8n project/);
+  assert.match(text, /Added the n8n workspace/);
+});
+
+test('show includes current workspace settings and update applies changes', async () => {
+  const {store, ctx, data, thread} = await setup();
+  const extraDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'extra-')));
+  const host = threadProjectHost(ctx, thread.id);
+
+  const shown = host.show();
+  assert.match(shown, /Data Exploration workspace/);
+  assert.match(shown, /Long-term memory: On/);
+  assert.match(shown, /Warn about shared commits: Off/);
+
+  const plan = host.plan({
+    action: 'update',
+    name: 'Analytics',
+    icon: {glyph: 'rocket', color: 'blue', background: false},
+    add_dirs: [extraDir],
+    warn_shared_commits: true,
+    memory: false,
+    worktree_copy: {mode: 'add', patterns: ['.env.local']},
+    default_placement: 'cloud',
+    machine_size: 'large',
+  });
+
+  assert.equal(plan.action, 'update');
+  assert.equal(plan.from, 'Data Exploration');
+  assert.equal(plan.to, 'Analytics');
+  assert.equal(plan.changes?.length, 8);
+
+  const result = await host.apply({domain: 'project', ...plan});
+  assert.match(result, /Updated Analytics's settings/);
+
+  const updated = store.project(data.id)!;
+  assert.equal(updated.name, 'Analytics');
+  assert.deepEqual(updated.icon, {
+    glyph: 'rocket',
+    color: 'blue',
+    background: false,
+  });
+
+  assert.equal(updated.sources.length, 2);
+  assert.equal(updated.warnSharedCommits, true);
+  assert.equal(updated.memoryOff, true);
+  assert.deepEqual(updated.worktreeCopy, {
+    mode: 'add',
+    patterns: ['.env.local'],
+  });
+
+  assert.equal(updated.defaultPlacement, 'cloud');
+  assert.equal(updated.machineSize, 'large');
+
+  // Re-applying identical values fails as a no-op.
+  assert.throws(
+    () => host.plan({action: 'update', name: 'Analytics', memory: false}),
+    /Nothing would change/,
+  );
+
+  // Invalid icon glyph/color and removing the last folder are refused.
+  assert.throws(
+    () => host.plan({action: 'update', icon: {glyph: 'not-a-glyph'}}),
+    /Unknown icon glyph/,
+  );
+
+  assert.throws(
+    () => host.plan({action: 'update', icon: {color: 'not-a-color'}}),
+    /Unknown icon color/,
+  );
+
+  assert.throws(
+    () =>
+      host.plan({
+        action: 'update',
+        remove_dirs: updated.sources
+          .filter(s => s.kind === 'folder')
+          .map(s => s.path),
+      }),
+    /must keep at least one/,
+  );
 });

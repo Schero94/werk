@@ -35,16 +35,24 @@ export interface ThreadStarterHost {
   ): ThreadPlan | Promise<ThreadPlan>;
   /** Sends an existing thread a message; for a bot, its answer comes back here. */
   message?(threadId: string, text: string): string | Promise<string>;
+  /** The settings change a call would make to a thread (rename, archive/unarchive); throws when it can't. */
+  planUpdate?(input: {
+    threadId?: string;
+    title?: string;
+    archived?: boolean;
+  }): ThreadPlan | Promise<ThreadPlan>;
+  /** Applies the thread settings update the user approved. */
+  update?(proposal: Proposal): string | Promise<string>;
 }
 
 const Input = z.object({
-  action: z.enum(['start', 'check', 'list', 'message']),
+  action: z.enum(['start', 'check', 'list', 'message', 'update']),
   title: z
     .string()
     .max(200)
     .optional()
     .describe(
-      "start: a short title for the sidebar, e.g. 'Fix flaky login test'.",
+      "start, update: a short title for the sidebar, e.g. 'Fix flaky login test'.",
     ),
   prompt: z
     .string()
@@ -53,12 +61,13 @@ const Input = z.object({
     .describe(
       "start: the new thread's first message. It starts from nothing and can't see this conversation, so brief it fully: the goal, what you already know, where to start, and what done looks like.",
     ),
-  project: z
+  workspace: z
     .string()
     .optional()
     .describe(
-      "start: the project to run it in, by name; this thread's project when absent. The user can change it on the card.",
+      "start, list: the workspace to run in or list from, by name; this thread's workspace when absent. The user can change it on the card.",
     ),
+  project: z.string().optional().describe('Deprecated alias for workspace.'),
   branch: z
     .string()
     .max(200)
@@ -71,13 +80,13 @@ const Input = z.object({
     .max(200)
     .optional()
     .describe(
-      'start, with branch: the branch to cut it from; the branch this thread is on when absent (the default branch for another project).',
+      'start, with branch: the branch to cut it from; the branch this thread is on when absent (the default branch for another workspace).',
     ),
   thread: z
     .string()
     .optional()
     .describe(
-      'check: the id of a thread you started (all of them when absent). message: the id of the thread to message.',
+      'check: the id of a thread you started (all of them when absent). message: the id of the thread to message. update: the id of the thread to update (this thread when absent).',
     ),
   message: z
     .string()
@@ -86,13 +95,15 @@ const Input = z.object({
     .describe(
       'message: what to send the thread, complete on its own: it sees its own conversation, not yours.',
     ),
+  archived: z
+    .boolean()
+    .optional()
+    .describe('update: true to archive the thread, false to unarchive it.'),
   reason: z
     .string()
     .max(500)
     .optional()
-    .describe(
-      "start/message: one sentence for the user on why it's worth a new thread or messaging that one.",
-    ),
+    .describe('start/message/update: one sentence for the user on why.'),
   for_user: z
     .boolean()
     .optional()
@@ -101,21 +112,23 @@ const Input = z.object({
     ),
 });
 
-const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists or messages existing threads; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. The user approves it on a card, and may pick another project or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
-- list: the user's recent threads, with their ids, in project when given. Runs right away.
+const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists, messages, or updates existing threads; and checks on the threads this one started.
+- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- list: the user's recent threads, with their ids, in workspace when given. Runs right away.
 - message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Always asks the user on a card first. It doesn't report back here.
+- update: proposes renaming or archiving/unarchiving this thread (or another thread named in \`thread\`). Shown to the user as a card before saving.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, a follow-up worth its own thread, or continuing work in an existing thread. For research whose answer you need here, use spawn_agent instead.`;
 
 /**
  * For a bot's conversation: the thread it starts or messages does its task, and comes back with the answer. A bot keeps
- * one conversation, so its threads go in the user's projects, never its own place.
+ * one conversation, so its threads go in the user's workspaces, never its own place.
  */
-const BOT_DESCRIPTION = `Hands work to a thread in one of the user's projects, a new one or one already there; and checks on the threads you started.
-- start: starts a new thread with title, prompt and project (one of the user's projects, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
-- list: the user's recent threads, with their ids, in project when given. Runs right away.
+const BOT_DESCRIPTION = `Hands work to a thread in one of the user's workspaces, a new one or one already there; updates threads; and checks on the threads you started.
+- start: starts a new thread with title, prompt and workspace (one of the user's workspaces, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+- list: the user's recent threads, with their ids, in workspace when given. Runs right away.
 - message: sends message to an existing thread, by its id in thread, as its next turn; it waits for a turn running there. Its answer arrives here the same way. Use it when the work continues something that thread is about.
+- update: proposes renaming or archiving/unarchiving a thread (by id in \`thread\`).
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 You keep this one conversation: you can't start threads in your own folder. Work for another bot goes to it with message_bot. Use this for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
 
@@ -138,6 +151,7 @@ export function threadAppTool(
     schema: Input,
     autoApprove: p =>
       p.action !== 'message' &&
+      p.action !== 'update' &&
       Boolean(opts.autoApprove?.()) &&
       (!p.newWorktree || Boolean(opts.autoApproveWorktree?.())),
     async propose(input) {
@@ -159,11 +173,34 @@ export function threadAppTool(
         };
       }
 
+      if (input.action === 'update') {
+        if (!host.planUpdate || !host.update)
+          throw new Error('This host cannot update threads.');
+        const threadId = input.thread?.trim() || undefined;
+        const title =
+          input.title !== undefined ? input.title.trim() : undefined;
+
+        if (title === undefined && input.archived === undefined)
+          throw new Error('update needs title or archived.');
+
+        return {
+          domain: 'thread',
+          action: 'update',
+          ...(await host.planUpdate({
+            ...(threadId && {threadId}),
+            ...(title !== undefined && {title}),
+            ...(input.archived !== undefined && {archived: input.archived}),
+          })),
+          ...(input.reason && {reason: input.reason}),
+        };
+      }
+
       if (input.action !== 'start') return null;
       const title = input.title?.trim();
       const prompt = input.prompt?.trim();
       const branch = input.branch?.trim();
       const from = input.from?.trim();
+      const workspace = input.workspace?.trim() || input.project?.trim();
       if (!title || !prompt)
         throw new Error('start needs a title and a prompt.');
       if (from && !branch)
@@ -176,7 +213,7 @@ export function threadAppTool(
         ...(await host.plan({
           title,
           prompt,
-          ...(input.project && {project: input.project}),
+          ...(workspace && {project: workspace}),
           ...(branch && {branch}),
           ...(from && {from}),
         })),
@@ -186,10 +223,10 @@ export function threadAppTool(
       };
     },
     revise(proposed, revised) {
-      if (proposed.action === 'message')
+      if (proposed.action === 'message' || proposed.action === 'update')
         throw new Error("This proposal can't be changed.");
       const title = revised.title.trim().slice(0, 200) || proposed.title;
-      // The new worktree the agent proposed, as it was: its project, branch and base aren't the user's to change here.
+      // The new worktree the agent proposed, as it was: its workspace, branch and base aren't the user's to change here.
       if (
         proposed.newWorktree &&
         revised.newWorktree &&
@@ -224,8 +261,9 @@ export function threadAppTool(
       try {
         if (input.action === 'list') {
           if (!host.list) return fail('This host cannot list threads.');
+          const workspace = input.workspace?.trim() || input.project?.trim();
 
-          return ok(host.list(input.project?.trim()), 'Listed threads');
+          return ok(host.list(workspace), 'Listed threads');
         }
 
         if (input.action === 'message') {
@@ -240,6 +278,16 @@ export function threadAppTool(
             approved
               ? `Messaged ${approved.proposal.title}`
               : 'Messaged a thread',
+          );
+        }
+
+        if (input.action === 'update') {
+          if (!host.update) return fail('This host cannot update threads.');
+          if (!approved) return fail('Thread update requires approval.');
+
+          return ok(
+            await host.update(approved.proposal),
+            `Updated ${approved.proposal.title}`,
           );
         }
 
