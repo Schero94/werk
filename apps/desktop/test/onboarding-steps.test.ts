@@ -16,7 +16,7 @@ describe('onboarding steps', () => {
       canImport: false,
     });
 
-    assert.deepEqual(steps, ['welcome', 'appearance', 'connect', 'showcase']);
+    assert.deepEqual(steps, ['welcome', 'appearance', 'connect']);
   });
 
   it('includes model, tools, and import in order when enabled', () => {
@@ -33,7 +33,6 @@ describe('onboarding steps', () => {
       'model',
       'tools',
       'import',
-      'showcase',
     ]);
   });
 
@@ -50,7 +49,6 @@ describe('onboarding steps', () => {
       'connect',
       'tools',
       'import',
-      'showcase',
     ]);
   });
 
@@ -63,11 +61,9 @@ describe('onboarding steps', () => {
 
     assert.equal(nextStep(steps, 'welcome'), 'appearance');
     assert.equal(nextStep(steps, 'connect'), 'tools');
-    assert.equal(nextStep(steps, 'tools'), 'showcase');
-    assert.equal(nextStep(steps, 'showcase'), null);
+    assert.equal(nextStep(steps, 'tools'), null);
 
     assert.equal(prevStep(steps, 'welcome'), null);
-    assert.equal(prevStep(steps, 'showcase'), 'tools');
     assert.equal(prevStep(steps, 'tools'), 'connect');
     assert.equal(prevStep(steps, 'connect'), 'appearance');
   });
