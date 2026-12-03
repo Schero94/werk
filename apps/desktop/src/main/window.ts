@@ -105,7 +105,8 @@ export class MainWindow {
       minHeight: 480,
       title: 'n8n Loop',
       // macOS gets a glass shell: native vibrancy behind a transparent page, with the floor tinted in CSS (base.css).
-      ...(process.platform === 'darwin'
+      // EXPERIMENT: glass shell off, to test whether the transparent window costs text its font smoothing.
+      ...(process.platform === 'darwin' && process.env.LOOP_GLASS === '1'
         ? {
             vibrancy: 'under-window' as const,
             visualEffectState: 'followWindow' as const,
