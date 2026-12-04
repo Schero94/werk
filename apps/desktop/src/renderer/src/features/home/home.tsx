@@ -13,6 +13,7 @@ import {
   ChevronDownIcon,
   GitBranchIcon,
   GitForkIcon,
+  Loader2Icon,
   PlugIcon,
 } from 'lucide-react';
 import {useContext, useEffect, useRef, useState, type ReactNode} from 'react';
@@ -141,6 +142,14 @@ function StartingPoints({
   return <Tools onOpenMcpSettings={onOpenMcpSettings} />;
 }
 
+function formatToolName(name: string): string {
+  return name
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 /**
  * A server's state on the home page as one short action, or a quiet note while it's busy. Calmer than the settings
  * labels: nothing is coloured as a warning here, since a server that isn't signed in yet is a next step, not a fault.
@@ -150,6 +159,7 @@ function homeAction(
   importedClients: McpSignInClient[],
 ): {
   label: string | null;
+  busy?: boolean;
   request?: McpRequest;
   openSettings?: boolean;
 } {
@@ -164,12 +174,77 @@ function homeAction(
     case 'error':
       return {label: 'Retry', request: {type: 'mcp.restart', name: s.name}};
     case 'authorizing':
-      return {label: 'Signing in…'};
+      return {label: 'Signing in…', busy: true};
     case 'starting':
-      return {label: 'Connecting…'};
+      return {label: 'Connecting…', busy: true};
     default:
       return {label: null};
   }
+}
+
+function ToolRowTrailing({
+  connected,
+  busy,
+  needsAction,
+  label,
+}: {
+  connected: boolean;
+  busy: boolean;
+  needsAction: boolean;
+  label: string | null;
+}) {
+  if (connected) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-soft">
+        Connected
+        <StatusDot tone="good" />
+      </span>
+    );
+  }
+
+  if (busy && label) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] text-muted-soft">
+        <Loader2Icon className="size-3 animate-spin" />
+        {label}
+      </span>
+    );
+  }
+
+  if (needsAction && label) {
+    return (
+      <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-hairline bg-surface px-2 text-[11.5px] font-medium text-ink transition-colors group-hover:border-hairline-strong">
+        {label}
+      </span>
+    );
+  }
+
+  return null;
+}
+
+function CatalogToolIcon({icon}: {icon?: string}) {
+  const [broken, setBroken] = useState(false);
+
+  if (icon && !broken) {
+    return (
+      <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-hairline-soft bg-white/90">
+        <img
+          src={icon}
+          alt=""
+          width={16}
+          height={16}
+          onError={() => setBroken(true)}
+          className="size-4 shrink-0 rounded-[3px] object-contain"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex size-7 shrink-0 items-center justify-center rounded-md border border-hairline-soft bg-surface">
+      <PlugIcon size={15} className="shrink-0 text-muted-ink" />
+    </div>
+  );
 }
 
 function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
@@ -182,6 +257,7 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
   if (!view) return null;
 
   if (servers.length > 0) {
+    const connectedCount = servers.filter(s => s.state === 'connected').length;
     const shown = [...servers]
       .sort(
         (a, b) =>
@@ -190,9 +266,16 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
       .slice(0, TOOLS_LIMIT);
 
     return (
-      <ListSection label="Tools">
+      <ListSection
+        label="Tools"
+        count={`${connectedCount}/${servers.length}`}
+        action={{label: 'Manage', onClick: onOpenMcpSettings}}
+      >
         {shown.map(s => {
-          const {label, request, openSettings} = homeAction(s, view.clients);
+          const {label, busy, request, openSettings} = homeAction(
+            s,
+            view.clients,
+          );
 
           return (
             <ListRow
@@ -200,25 +283,18 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
               onClick={request ? () => void run(request) : onOpenMcpSettings}
             >
               <McpLogo server={s.name} size={16} />
-              <span className="flex-1 truncate text-ink">{s.name}</span>
-              {label ? (
-                <span
-                  className={cn(
-                    'shrink-0 truncate',
-                    request || openSettings ? 'text-ink' : 'text-muted-ink',
-                  )}
-                >
-                  {label}
-                </span>
-              ) : (
-                s.state === 'connected' && <StatusDot tone="good" />
-              )}
+              <span className="flex-1 truncate font-medium text-ink">
+                {formatToolName(s.name)}
+              </span>
+              <ToolRowTrailing
+                connected={s.state === 'connected'}
+                busy={Boolean(busy)}
+                needsAction={Boolean(request || openSettings)}
+                label={label}
+              />
             </ListRow>
           );
         })}
-        <ListRow muted onClick={onOpenMcpSettings}>
-          Manage →
-        </ListRow>
       </ListSection>
     );
   }
@@ -226,41 +302,73 @@ function Tools({onOpenMcpSettings}: {onOpenMcpSettings: () => void}) {
   if (!catalog) return null;
 
   return (
-    <ListSection label="No tools connected yet">
+    <ListSection
+      label="Connect a tool"
+      action={{label: 'Browse all', onClick: onOpenMcpSettings}}
+    >
       {catalog.entries.slice(0, SUGGESTED_LIMIT).map(e => (
-        <ListRow key={e.id} onClick={onOpenMcpSettings}>
-          {e.icon ? (
-            <img
-              src={e.icon}
-              alt=""
-              width={16}
-              height={16}
-              className="shrink-0"
-            />
-          ) : (
-            <PlugIcon size={16} className="shrink-0 text-muted-ink" />
-          )}
-          <span className="shrink-0 text-ink">Connect {e.name}</span>
-          <span className="min-w-0 flex-1 truncate text-right text-muted-ink">
-            {e.description}
+        <ListRow
+          key={e.id}
+          onClick={onOpenMcpSettings}
+          className="h-auto gap-3 py-2.5"
+        >
+          <CatalogToolIcon icon={e.icon} />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[13px] font-medium text-ink">
+              {e.name}
+            </div>
+            <div className="truncate text-[12px] text-muted-soft">
+              {e.description}
+            </div>
+          </div>
+          <span className="inline-flex h-6 shrink-0 items-center rounded-md border border-hairline bg-surface px-2 text-[11.5px] font-medium text-ink transition-colors group-hover:border-hairline-strong">
+            Connect
           </span>
         </ListRow>
       ))}
-      <ListRow muted onClick={onOpenMcpSettings}>
-        Browse all →
-      </ListRow>
     </ListSection>
   );
 }
 
-function ListSection({label, children}: {label: string; children: ReactNode}) {
+function ListSection({
+  label,
+  count,
+  action,
+  children,
+}: {
+  label: string;
+  count?: string;
+  action?: {label: string; onClick: () => void};
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col text-left">
-      <span className="mb-1 type-eyebrow uppercase text-muted-ink">
-        {label}
-      </span>
-      <div className="flex flex-col divide-y divide-hairline/50">
-        {children}
+      <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-2">
+          <span className="type-eyebrow uppercase text-muted-soft">
+            {label}
+          </span>
+          {count && (
+            <span className="text-[11px] text-muted-soft tabular-nums">
+              {count}
+            </span>
+          )}
+        </div>
+        {action && (
+          <button
+            type="button"
+            onClick={action.onClick}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1 py-0.5 text-[12px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+          >
+            {action.label}
+            <ArrowRightIcon className="size-3" />
+          </button>
+        )}
+      </div>
+      <div className="overflow-hidden rounded-(--radius-card) border border-hairline raised">
+        <div className="flex flex-col divide-y divide-hairline-soft">
+          {children}
+        </div>
       </div>
     </section>
   );
@@ -268,18 +376,21 @@ function ListSection({label, children}: {label: string; children: ReactNode}) {
 
 function ListRow({
   onClick,
-  muted,
+  className,
   children,
 }: {
   onClick: () => void;
-  muted?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex min-w-0 cursor-pointer items-center gap-2.5 py-2 text-left text-[13px] outline-none hover:text-ink focus-visible:underline ${muted ? 'text-muted-ink' : ''}`}
+      className={cn(
+        'group flex h-10 w-full min-w-0 cursor-pointer items-center gap-2.5 px-3.5 text-left text-[13px] transition-colors outline-none hover:bg-floor-hover focus-visible:bg-floor-hover',
+        className,
+      )}
     >
       {children}
     </button>

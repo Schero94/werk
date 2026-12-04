@@ -33,7 +33,7 @@ export function McpLogo({
       height={size}
       onError={() => setBroken(true)}
       className={cn(
-        'shrink-0 rounded-[4px] object-cover ring-1 ring-black/5',
+        'shrink-0 rounded-[4px] bg-white/90 object-cover ring-1 ring-black/5',
         className,
       )}
     />
