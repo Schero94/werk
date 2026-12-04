@@ -19,7 +19,13 @@ import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
 import {commentsMessage} from '@/features/comments';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
-import {CloudSetup, NewThread, StartError, Welcome} from '@/features/home';
+import {
+  CloudSetup,
+  InlineModelConnect,
+  NewThread,
+  StartError,
+  Welcome,
+} from '@/features/home';
 import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
@@ -360,6 +366,21 @@ export function MainPage(props: Props): ReactNode {
       );
 
     case 'start-error':
+      if (
+        error &&
+        session.errorSource === 'settings' &&
+        !props.worktreeCard &&
+        (settings.models.length === 0 || /no models are enabled/i.test(error))
+      ) {
+        return (
+          <InlineModelConnect
+            settings={settings}
+            onSettings={setSettings}
+            onOpenSettings={() => nav.openSettings('models')}
+          />
+        );
+      }
+
       return (
         error && (
           <StartError
