@@ -350,8 +350,15 @@ export function ProjectColumn({
               />
             </ul>
             {own.length === 0 && !hasLocalDraft && (
-              <p className="px-2 py-1 type-small text-muted-ink">
-                No threads yet.
+              <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
+                <span>No threads yet ·</span>
+                <button
+                  type="button"
+                  onClick={newThread}
+                  className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                >
+                  New thread
+                </button>
               </p>
             )}
           </>

@@ -2,6 +2,7 @@ import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';
+import {host} from '@/lib/host';
 import {newThreadKey} from '@/lib/places';
 
 import {DraftItem} from './draft-item';
@@ -57,6 +58,7 @@ export function PlaceGroup({
     activeThreadId !== null && threads.some(t => t.id === activeThreadId);
 
   let folded = false;
+
   if (header) {
     folded = defaultFolded
       ? !openedHere && !hasActiveThread && !drafting
@@ -66,13 +68,15 @@ export function PlaceGroup({
   const own = [...threads].sort(byRecent);
   const worktree = project.worktrees.find(w => w.id === place);
   const mainPlacement = place === 'cloud' ? 'cloud' : 'local';
-  const draftKey = newThreadKey(
-    project.id,
-    worktree?.id ?? null,
-    worktree ? (worktree.placement ?? 'local') : mainPlacement,
-  );
+  const placement = worktree ? (worktree.placement ?? 'local') : mainPlacement;
+  const draftKey = newThreadKey(project.id, worktree?.id ?? null, placement);
 
   const hasDraft = useHasDraft(draftKey);
+
+  const startNewThread = () => {
+    onOpenThread?.();
+    void host.newThread(project.id, worktree?.id, placement);
+  };
 
   const within = (n: number) =>
     own.filter((t, i) => i < n || t.id === activeThreadId);
@@ -166,10 +170,17 @@ export function PlaceGroup({
               onOpen={onOpenThread}
             />
           </ul>
-          {/* Open with nothing under it, it says so, lined up with where its threads would sit. */}
+          {/* Open with nothing under it, it says so and offers a quiet inline trigger to start the first thread here. */}
           {own.length === 0 && !hasDraft && (
-            <p className="mb-1 px-2 py-1 type-caption text-muted-soft">
-              No threads yet
+            <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
+              <span>No threads yet ·</span>
+              <button
+                type="button"
+                onClick={startNewThread}
+                className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 transition-colors duration-(--duration-fast) hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+              >
+                New thread
+              </button>
             </p>
           )}
           {shown.length > 0 && (
