@@ -38,6 +38,7 @@ import {
   RequestsLine,
   RequestsPanel,
   rememberBot,
+  runRoutineNow,
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
@@ -1261,6 +1262,54 @@ export function App() {
     const bot = openBotOf ?? lastBot(botsView);
     if (bot) openBot(bot);
     else openHub({page: 'bot', id: null});
+  };
+
+  // Back from Bots (or switching to Workspaces): returns to where Workspaces was left, at the thread last open.
+  const openWorkspaces = () => {
+    if (botsColumn) column.leaveBots();
+    dispatch({type: 'leave'});
+    if (!openBotOf) return;
+
+    const page = column.lastPage;
+
+    // A draft, while it's still listed (not archived or sent).
+    if (page && 'draft' in page) {
+      const {projectId, worktreeId, placement: at} = page.draft;
+      const listed =
+        listedWorkspace.projects.some(p => p.id === projectId) &&
+        keptDrafts.has(newThreadKey(projectId, worktreeId, at ?? 'local'));
+
+      if (listed) {
+        void host.newThread(projectId, worktreeId ?? undefined, at);
+
+        return;
+      }
+    }
+
+    const last =
+      page && 'threadId' in page
+        ? listedWorkspace.threads.find(
+            t => t.id === page.threadId && !t.archivedAt,
+          )
+        : undefined;
+
+    if (last) {
+      void host.openThread(last.id);
+
+      return;
+    }
+
+    // With no thread left from before, the latest one, so the page matches the column.
+    let latest: ThreadSummary | null = null;
+
+    for (const t of listedWorkspace.threads) {
+      if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
+      if (!latest || t.updatedAt > latest.updatedAt) latest = t;
+    }
+
+    const first = listedWorkspace.projects[0];
+    if (latest) void host.openThread(latest.id);
+    else if (first) void host.newThread(first.id);
   };
 
   // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on what was under the page.
@@ -2529,75 +2578,14 @@ export function App() {
                   threadsByProject={threadsByProject}
                   memorySuggestions={memory.pending.length}
                   creatingProject={editingProject === null}
-                  onHome={() => {
-                    // Back from Bots, Projects is as it was left: Home or the project it showed, at the thread last open.
-                    if (botsColumn) column.leaveBots();
-                    else column.openHome();
-                    dispatch({type: 'leave'});
-                    if (!openBotOf) return;
-
-                    const page = column.lastPage;
-
-                    // A draft, while it's still listed (not archived or sent).
-                    if (page && 'draft' in page) {
-                      const {projectId, worktreeId, placement: at} = page.draft;
-                      const listed =
-                        listedWorkspace.projects.some(
-                          p => p.id === projectId,
-                        ) &&
-                        keptDrafts.has(
-                          newThreadKey(projectId, worktreeId, at ?? 'local'),
-                        );
-
-                      if (listed) {
-                        void host.newThread(
-                          projectId,
-                          worktreeId ?? undefined,
-                          at,
-                        );
-
-                        return;
-                      }
-                    }
-
-                    const last =
-                      page && 'threadId' in page
-                        ? listedWorkspace.threads.find(
-                            t => t.id === page.threadId && !t.archivedAt,
-                          )
-                        : undefined;
-
-                    if (last) {
-                      void host.openThread(last.id);
-
-                      return;
-                    }
-
-                    // With no thread left from before, the latest one, so the page matches the column.
-                    let latest: ThreadSummary | null = null;
-
-                    for (const t of listedWorkspace.threads) {
-                      if (
-                        t.archivedAt ||
-                        t.automationId ||
-                        t.reviewOf ||
-                        t.privateTo
-                      )
-                        continue;
-                      if (!latest || t.updatedAt > latest.updatedAt) latest = t;
-                    }
-
-                    const first = listedWorkspace.projects[0];
-                    if (latest) void host.openThread(latest.id);
-                    else if (first) void host.newThread(first.id);
-                  }}
+                  sidebarCollapsed={!columnShown}
+                  onProjects={openWorkspaces}
+                  onBots={openBots}
                   onProject={id => {
                     column.openProject(id);
                     dispatch({type: 'leave'});
                   }}
                   onNewProject={() => openProject(null)}
-                  onBots={openBots}
-                  botsNeed={sideNeed(botThreads)}
                   bots={(botsView?.bots ?? []).map(b => ({
                     id: b.id,
                     name: b.name,
@@ -2639,16 +2627,31 @@ export function App() {
                       setSettingsProvider(null);
                       setSettingsTab(tab);
                     }}
+                    modeSwitch={{
+                      mode: botsColumn ? 'bots' : 'projects',
+                      onProjects: openWorkspaces,
+                      onBots: openBots,
+                      projectsDot: botsColumn
+                        ? (sideNeed(
+                            listedWorkspace.projects.flatMap(
+                              p => threadsByProject.get(p.id) ?? [],
+                            ),
+                          )?.dot ?? null)
+                        : null,
+                      botsDot: !botsColumn
+                        ? (sideNeed(botThreads)?.dot ?? null)
+                        : null,
+                    }}
                     botsNav={
                       botsColumn ? (
                         <BotsNav
                           view={botsView}
                           threads={botThreads}
+                          projects={listedWorkspace.projects}
                           botId={pickedBot?.id ?? null}
                           creating={
                             hubPage?.page === 'bot' && hubPage.id === null
                           }
-                          onOpenBot={openBot}
                           onNewBot={() => openHub({page: 'bot', id: null})}
                           onSettings={bot => openHub({page: 'bot', id: bot.id})}
                           onToggleMute={bot =>
@@ -2663,6 +2666,7 @@ export function App() {
                                 leaveBotPage(bot.id);
                             })
                           }
+                          onRunRoutine={runRoutineNow}
                         />
                       ) : null
                     }

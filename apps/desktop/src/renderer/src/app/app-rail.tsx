@@ -46,10 +46,10 @@ export interface RailBot {
 }
 
 /**
- * The app's first layer, left of the column: a vertical Projects/Bots mode pill at the top, then the active mode's
- * items (every project as its icon or every bot as its face, plus a button to add one), then Memory and Settings at
- * the foot. Picking Projects or Bots switches the mode and what the column lists; while on Memory or Settings the rail
- * keeps whichever mode was active before. Labels show as tooltips. It stays when the column is hidden.
+ * The app's first layer, left of the column: the active mode's items (every workspace as its icon or every bot as its
+ * face, plus a button to add one), then Memory and Settings at the foot. Switching between Workspaces and Bots lives
+ * in the sidebar's top switch; while on Memory or Settings the rail keeps whichever mode was active before. Labels
+ * show as tooltips. It stays when the column is hidden.
  */
 export function AppRail({
   view,
@@ -57,11 +57,11 @@ export function AppRail({
   threadsByProject,
   memorySuggestions,
   creatingProject,
-  onHome,
+  sidebarCollapsed = false,
+  onProjects,
+  onBots,
   onProject,
   onNewProject,
-  onBots,
-  botsNeed,
   bots,
   onBot,
   onNewBot,
@@ -76,12 +76,12 @@ export function AppRail({
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
   memorySuggestions: number;
   creatingProject: boolean;
-  onHome: () => void;
+  /** When the sidebar (which hosts the Workspaces/Bots switch) is hidden, the rail offers a compact mode toggle. */
+  sidebarCollapsed?: boolean;
+  onProjects?: () => void;
+  onBots?: () => void;
   onProject: (id: string) => void;
   onNewProject: () => void;
-  onBots: () => void;
-  /** What the bots' conversations need, for the Bots pill segment's dot while in Projects mode. */
-  botsNeed?: ReturnType<typeof sideNeed>;
   /** Listed in place of the projects while in Bots mode. */
   bots?: readonly RailBot[];
   onBot: (id: string) => void;
@@ -113,48 +113,26 @@ export function AppRail({
   if (derivedMode && derivedMode !== lastMode) setLastMode(derivedMode);
   const mode: RailMode = derivedMode ?? lastMode;
 
-  // Every project's threads together, for the Projects pill segment's dot only while in Bots mode.
-  const projectsNeed =
-    mode === 'bots'
-      ? sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []))
-      : null;
-
   return (
     // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
     <nav
       data-chrome="rail"
-      aria-label="Sections"
+      aria-label={mode === 'bots' ? 'Bots' : 'Workspaces'}
       className="flex w-14 shrink-0 flex-col items-center pt-1.5 pb-3 [background:transparent]"
     >
-      <span className="mb-2 flex h-9 items-center justify-center select-none">
+      <span className="mb-3 flex h-9 items-center justify-center select-none">
         {share ? <ShareLogo size={18} /> : <Logo size={15} />}
       </span>
-      <div
-        role="tablist"
-        aria-label="Mode"
-        aria-orientation="vertical"
-        className="flex flex-col items-center gap-0.5 rounded-[11px] border border-hairline-soft bg-[color-mix(in_oklab,var(--color-floor),var(--color-ink)_4%)] p-[3px]"
-      >
-        <PillSegment
-          label="Workspaces"
-          active={mode === 'projects'}
-          dot={projectsNeed?.dot ?? null}
-          status={projectsNeed?.text}
-          onClick={onHome}
-        >
-          <OrbitIcon size={16} />
-        </PillSegment>
-        <PillSegment
-          label="Bots"
-          active={mode === 'bots'}
-          dot={mode === 'projects' ? (botsNeed?.dot ?? null) : null}
-          status={mode === 'projects' ? botsNeed?.text : undefined}
-          onClick={onBots}
-        >
-          <BotIcon size={16} />
-        </PillSegment>
-      </div>
-      <span aria-hidden className="my-2.5 h-px w-5.5 shrink-0 bg-hairline" />
+      {sidebarCollapsed && (
+        <CollapsedModeSwitch
+          mode={mode}
+          projects={projects}
+          threadsByProject={threadsByProject}
+          railBots={railBots}
+          onProjects={onProjects}
+          onBots={onBots}
+        />
+      )}
       {/* Projects or bots scroll on their own when there are more than fit, so the foot stays put. */}
       {mode === 'bots' ? (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
@@ -273,61 +251,43 @@ export function AppRail({
   );
 }
 
-/** One half of the top Projects/Bots mode pill. */
-function PillSegment({
-  active,
-  label,
-  status,
-  dot,
-  onClick,
-  children,
+/** Compact mode toggle shown on the rail only when the sidebar (which hosts the full switch) is collapsed. */
+function CollapsedModeSwitch({
+  mode,
+  projects,
+  threadsByProject,
+  railBots,
+  onProjects,
+  onBots,
 }: {
-  active: boolean;
-  label: string;
-  status?: string;
-  dot?: string | null;
-  onClick: () => void;
-  children: ReactNode;
+  mode: RailMode;
+  projects: readonly Project[];
+  threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
+  railBots: readonly RailBot[];
+  onProjects?: () => void;
+  onBots?: () => void;
 }) {
+  const onSwitch = mode === 'bots' ? onProjects : onBots;
+  if (!onSwitch) return null;
+
+  const need =
+    mode === 'bots'
+      ? sideNeed(projects.flatMap(p => threadsByProject.get(p.id) ?? []))
+      : sideNeed(railBots.flatMap(b => (b.thread ? [b.thread] : [])));
+
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-label={status ? `${label} · ${status}` : label}
-            onClick={onClick}
-            className={cn(
-              'relative flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-muted-soft outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring',
-              active &&
-                'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
-            )}
-          />
-        }
+    <div className="mb-2 flex flex-col items-center">
+      <RailButton
+        label={mode === 'bots' ? 'Switch to Workspaces' : 'Switch to Bots'}
+        status={need?.text}
+        active={false}
+        dot={need?.dot ?? null}
+        onClick={onSwitch}
       >
-        {children}
-        {dot && (
-          <span aria-hidden className="absolute top-1 right-1 flex">
-            <span className={dot} />
-          </span>
-        )}
-      </TooltipTrigger>
-      <TooltipContent
-        side="right"
-        sideOffset={10}
-        className="flex-col items-start gap-0.5 text-left"
-      >
-        <span>{label}</span>
-        {status && (
-          <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
-            {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
-            <span>{status}</span>
-          </div>
-        )}
-      </TooltipContent>
-    </Tooltip>
+        {mode === 'bots' ? <OrbitIcon size={17} /> : <BotIcon size={17} />}
+      </RailButton>
+      <span aria-hidden className="mt-2 h-px w-6 bg-hairline-soft" />
+    </div>
   );
 }
 
