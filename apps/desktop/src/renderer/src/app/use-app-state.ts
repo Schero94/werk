@@ -5,6 +5,7 @@ import type {
 } from '@n8n-loop/protocol';
 import type {
   AppSettings,
+  BotQueuePauseReason,
   QueuedMessage,
   SessionInfo,
   Workspace,
@@ -89,6 +90,11 @@ export function useAppState(callbacks: Callbacks) {
   );
 
   const [queued, setQueued] = useState<QueuedMessage[]>([]);
+  const [botQueueState, setBotQueueState] = useState<{
+    paused: boolean;
+    reason?: BotQueuePauseReason;
+  }>({paused: false});
+
   const latest = useRef(callbacks);
   latest.current = callbacks;
   // Background threads keep streaming events; only the open thread's belong in the transcript.
@@ -186,6 +192,10 @@ export function useAppState(callbacks: Callbacks) {
       openProject.current = info.projectId;
       setSession(info);
       setQueued(info.queued);
+      setBotQueueState({
+        paused: Boolean(info.botQueuePaused),
+        reason: info.botQueuePauseReason,
+      });
 
       if (!cachedHit) {
         dispatch({type: 'load', events: info.events});
@@ -339,6 +349,10 @@ export function useAppState(callbacks: Callbacks) {
         if (!navigated && seenSession.current && !opening.current) {
           setSession(info);
           setQueued(info.queued);
+          setBotQueueState({
+            paused: Boolean(info.botQueuePaused),
+            reason: info.botQueuePauseReason,
+          });
         } else {
           // Not the thread shown here (or we just switched to it): its events come with the whole session.
           void host.getSession().then(full => {
@@ -399,6 +413,11 @@ export function useAppState(callbacks: Callbacks) {
       openThread.current = id;
       openProject.current = t.projectId;
       setQueued(cached?.info.queued ?? []);
+      setBotQueueState({
+        paused: Boolean(cached?.info.botQueuePaused),
+        reason: cached?.info.botQueuePauseReason,
+      });
+
       dispatch({type: 'load', events: cachedEvents});
 
       const placeOf: Workspace = {
@@ -450,9 +469,28 @@ export function useAppState(callbacks: Callbacks) {
 
     window.addEventListener(HOST_RECONNECTED_EVENT, onReconnected);
 
-    const offQueue = host.onQueueChanged(({threadId, queued}) => {
-      if (threadId === openThread.current) setQueued(queued);
-    });
+    const offQueue = host.onQueueChanged(
+      ({threadId, queued, botQueuePaused, botQueuePauseReason}) => {
+        const cached = sessionCache.get(threadId);
+
+        if (cached) {
+          cached.info = {
+            ...cached.info,
+            queued,
+            botQueuePaused: Boolean(botQueuePaused),
+            botQueuePauseReason,
+          };
+        }
+
+        if (threadId === openThread.current) {
+          setQueued(queued);
+          setBotQueueState({
+            paused: Boolean(botQueuePaused),
+            reason: botQueuePauseReason,
+          });
+        }
+      },
+    );
 
     // A call of the open thread's ended: its spend moves without the rest of the session changing.
     const offSpend = host.onThreadSpendChanged(spend => {
@@ -644,6 +682,27 @@ export function useAppState(callbacks: Callbacks) {
     [],
   );
 
+  /** Pauses or resumes the open thread's bot message queue. */
+  const setBotQueuePaused = useCallback(async (paused: boolean) => {
+    const threadId = openThread.current;
+    if (!threadId) return;
+
+    try {
+      await host.setBotQueuePaused(threadId, paused);
+    } catch (err) {
+      dispatch({type: 'error', text: ipcErrorMessage(err)});
+    }
+  }, []);
+
+  /** Tells the host whether the user currently has text in a thread's composer box. */
+  const setThreadComposing = useCallback(
+    (composing: boolean, threadId: string) => {
+      if (!threadId || threadId.startsWith('new:')) return;
+      void host.setThreadActivity(threadId, {composing}).catch(() => {});
+    },
+    [],
+  );
+
   const answer = useCallback<Answer>(
     async (requestId, approved, note, revised, remember) => {
       await host.send({
@@ -685,6 +744,7 @@ export function useAppState(callbacks: Callbacks) {
     transcript,
     transcriptStore: store,
     queued,
+    botQueueState,
     sending,
     restored,
     clearRestored,
@@ -692,6 +752,8 @@ export function useAppState(callbacks: Callbacks) {
     send,
     queue,
     actOnQueued,
+    setBotQueuePaused,
+    setThreadComposing,
     answer,
     stop,
     fork,

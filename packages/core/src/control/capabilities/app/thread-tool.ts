@@ -35,6 +35,16 @@ export interface ThreadStarterHost {
   ): ThreadPlan | Promise<ThreadPlan>;
   /** Sends an existing thread a message; for a bot, its answer comes back here. */
   message?(threadId: string, text: string): string | Promise<string>;
+  /** Lists bot-queued messages on a thread (or all threads with queued bot messages when `threadId` is absent). */
+  queueList?(threadId?: string): string;
+  /** Updates the text of a queued bot message that this bot created. */
+  queueUpdate?(
+    threadId: string,
+    messageId: string,
+    text: string,
+  ): string | Promise<string>;
+  /** Removes a queued bot message that this bot created. */
+  queueRemove?(threadId: string, messageId: string): string | Promise<string>;
   /** The settings change a call would make to a thread (rename, archive/unarchive); throws when it can't. */
   planUpdate?(input: {
     threadId?: string;
@@ -46,7 +56,16 @@ export interface ThreadStarterHost {
 }
 
 const Input = z.object({
-  action: z.enum(['start', 'check', 'list', 'message', 'update']),
+  action: z.enum([
+    'start',
+    'check',
+    'list',
+    'message',
+    'update',
+    'queue_list',
+    'queue_update',
+    'queue_remove',
+  ]),
   title: z
     .string()
     .max(200)
@@ -86,14 +105,20 @@ const Input = z.object({
     .string()
     .optional()
     .describe(
-      'check: the id of a thread you started (all of them when absent). message: the id of the thread to message. update: the id of the thread to update (this thread when absent).',
+      'check: the id of a thread you started (all of them when absent). message/queue_update/queue_remove: the id of the thread. queue_list: optional thread id (all threads with queued bot messages when absent). update: the id of the thread to update (this thread when absent).',
+    ),
+  message_id: z
+    .string()
+    .optional()
+    .describe(
+      'queue_update, queue_remove: the id of the queued bot message you created.',
     ),
   message: z
     .string()
     .max(20_000)
     .optional()
     .describe(
-      'message: what to send the thread, complete on its own: it sees its own conversation, not yours.',
+      'message, queue_update: what to send the thread, complete on its own: it sees its own conversation, not yours.',
     ),
   archived: z
     .boolean()
@@ -127,7 +152,10 @@ Use it for work that should go on independently of this thread, e.g. separate ta
 const BOT_DESCRIPTION = `Hands work to a thread in one of the user's workspaces, a new one or one already there; updates threads; and checks on the threads you started.
 - start: starts a new thread with title, prompt and workspace (one of the user's workspaces, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
 - list: the user's recent threads, with their ids, in workspace when given. Runs right away.
-- message: sends message to an existing thread, by its id in thread, as its next turn; it waits for a turn running there. Its answer arrives here the same way. Use it when the work continues something that thread is about.
+- message: queues message for an existing thread, by its id in thread, in the thread's bot message queue. If the user is actively working on that thread or typing, the queue pauses until activity stalls or the input box is empty. Its answer arrives here when it finishes. Check queued bot messages first if other bots may already be messaging the same thread, or if you already have a message queued from an earlier run.
+- queue_list: lists queued bot messages waiting on a thread (or across all threads when \`thread\` is absent), including their message ids, senders, and pause status. Runs right away.
+- queue_update: updates the text of a queued bot message you created, by \`thread\` and \`message_id\`, with the replacement text in \`message\`. Runs right away.
+- queue_remove: removes a queued bot message you created from a thread's queue, by \`thread\` and \`message_id\`. Runs right away.
 - update: proposes renaming or archiving/unarchiving a thread (by id in \`thread\`).
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 You keep this one conversation: you can't start threads in your own folder. Work for another bot goes to it with message_bot. Use this for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
@@ -264,6 +292,45 @@ export function threadAppTool(
           const workspace = input.workspace?.trim() || input.project?.trim();
 
           return ok(host.list(workspace), 'Listed threads');
+        }
+
+        if (input.action === 'queue_list') {
+          if (!host.queueList)
+            return fail('This host cannot inspect bot message queues.');
+
+          return ok(
+            host.queueList(input.thread?.trim() || undefined),
+            'Listed bot message queue',
+          );
+        }
+
+        if (input.action === 'queue_update') {
+          if (!host.queueUpdate)
+            return fail('This host cannot update queued bot messages.');
+          const thread = input.thread?.trim();
+          const messageId = input.message_id?.trim();
+          const text = input.message?.trim();
+          if (!thread || !messageId || !text)
+            return fail('queue_update needs thread, message_id, and message.');
+
+          return ok(
+            await host.queueUpdate(thread, messageId, text),
+            'Updated queued bot message',
+          );
+        }
+
+        if (input.action === 'queue_remove') {
+          if (!host.queueRemove)
+            return fail('This host cannot remove queued bot messages.');
+          const thread = input.thread?.trim();
+          const messageId = input.message_id?.trim();
+          if (!thread || !messageId)
+            return fail('queue_remove needs thread and message_id.');
+
+          return ok(
+            await host.queueRemove(thread, messageId),
+            'Removed queued bot message',
+          );
         }
 
         if (input.action === 'message') {

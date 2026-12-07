@@ -164,6 +164,7 @@ export function Composer({
   bot = false,
   tray,
   comments = 0,
+  onComposingChange,
 }: {
   /** Inside the box above the text, e.g. the thread's comments waiting to go out. */
   tray?: React.ReactNode;
@@ -212,6 +213,8 @@ export function Composer({
   focusOnMount?: boolean;
   /** What the agent is stopped on in the transcript, waiting for the user; changes the hint in the box. */
   awaiting?: 'answers' | 'approval' | null;
+  /** Called when the input box transitions between empty and non-empty (e.g. to pause/resume a thread's bot queue). */
+  onComposingChange?: (composing: boolean, draftKey: string) => void;
 }) {
   const [draft, setDraft] = useState(() => ({
     key: draftKey,
@@ -247,6 +250,33 @@ export function Composer({
 
   // Chips are only how links and images are shown: the full URL and `[Image n]` are what's sent.
   const text = segmentsToText(segments, images);
+  const composing = Boolean(text.trim() || attachments.items.length);
+  const lastReported = useRef<{key: string; composing: boolean} | null>(null);
+
+  useEffect(() => {
+    const prev = lastReported.current;
+
+    if (prev && prev.key !== draftKey && prev.composing) {
+      onComposingChange?.(false, prev.key);
+    }
+
+    if (!prev || prev.key !== draftKey || prev.composing !== composing) {
+      lastReported.current = {key: draftKey, composing};
+      onComposingChange?.(composing, draftKey);
+    }
+  }, [draftKey, composing, onComposingChange]);
+
+  useEffect(() => {
+    return () => {
+      const prev = lastReported.current;
+
+      if (prev?.composing) {
+        onComposingChange?.(false, prev.key);
+      }
+
+      lastReported.current = null;
+    };
+  }, [onComposingChange]);
 
   const onInputChange = useCallback(
     (next: Segment[]) =>

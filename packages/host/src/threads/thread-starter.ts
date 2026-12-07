@@ -10,6 +10,7 @@ import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 
 import type {AppContext} from '../app-context';
+import {formatQueuedBotItem} from '../bots/bot-guidance';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -488,41 +489,136 @@ export function threadStarterHost(
           `There is no thread with id ${threadId}. List them with action list.`,
         );
 
-      // Waits for a turn running there; for a bot, its answer goes back to the bot, as a thread it started does. From a
-      // thread, it says which one sent it, so the agent there knows and the user can follow it back.
+      // Bot messages go into the thread's special bot queue so they don't interrupt a user actively working on it.
+      // From a regular thread, it goes into the normal queue and says which thread sent it.
       const sender = store.thread(parentId);
       const from = sender?.title ?? 'Untitled';
-      const queued = ctx.queue.add(
-        threadId,
-        bot
-          ? {
-              text,
-              attachments: [],
-              intent: {
-                kind: 'task' as const,
-                fromId: bot.id,
-                fromName: bot.name,
-              },
-            }
-          : {
-              text: threadMessageText(from, parentId, text),
-              attachments: [],
-              intent: {
-                kind: 'thread' as const,
-                threadId: parentId,
-                title: from.slice(0, 200),
-              },
-            },
-      );
+
+      if (bot) {
+        const queuedId = ctx.queue.addBotMessage(threadId, {
+          text,
+          attachments: [],
+          intent: {
+            kind: 'task' as const,
+            fromId: bot.id,
+            fromName: bot.name,
+          },
+        });
+
+        if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+        if (queuedId) {
+          const state = ctx.queue.botQueueState(threadId);
+          const why = state.paused
+            ? state.reason === 'typing'
+              ? ' The queue is paused while the user is typing and will resume once the input box is empty and activity stalls.'
+              : state.reason === 'manual'
+                ? ' The queue is manually paused by the user.'
+                : ' The queue is paused while the user is working on the thread and will resume when activity stalls.'
+            : '';
+
+          return `Queued it for "${t.title}" (id ${threadId}, message_id ${queuedId}).${why} You can update or remove it with loop_threads (queue_update / queue_remove) before it sends. Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
+        }
+
+        return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
+      }
+
+      const queued = ctx.queue.add(threadId, {
+        text: threadMessageText(from, parentId, text),
+        attachments: [],
+        intent: {
+          kind: 'thread' as const,
+          threadId: parentId,
+          title: from.slice(0, 200),
+        },
+      });
 
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
-
-      if (bot)
-        return `Sent it to "${t.title}" (id ${threadId}). Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
 
       return queued
         ? `Queued it for "${t.title}" (id ${threadId}): that thread is busy, so it reads the message once its current turn ends, unless the user sends it in sooner. It will see the message came from this thread, but works on its own and doesn't report back.`
         : `Sent it to "${t.title}" (id ${threadId}). It sees the message came from this thread, but works on its own and doesn't report back.`;
+    },
+
+    queueList(threadId?: string) {
+      const bot = ctx.bots.ofThread(parentId);
+      if (!bot) throw new Error('Only bots can inspect bot message queues.');
+
+      const formatEntry = (
+        tid: string,
+        msgs: ReturnType<typeof ctx.queue.listBotMessages>,
+        paused: boolean,
+        reason?: string,
+      ) => {
+        const meta = store.thread(tid);
+        const title = meta?.title ?? tid;
+        const status = paused ? `paused (${reason ?? 'working'})` : 'active';
+
+        const lines = msgs.map(m =>
+          formatQueuedBotItem(
+            {
+              id: m.id,
+              text: m.text,
+              fromId: m.intent?.kind === 'task' ? m.intent.fromId : undefined,
+              fromName:
+                m.intent?.kind === 'task' ? m.intent.fromName : undefined,
+            },
+            bot.id,
+            {maxLength: 240},
+          ),
+        );
+
+        return `- "${title}" (thread ${tid}) [${status}]:\n${lines.join('\n')}`;
+      };
+
+      if (threadId) {
+        const t = store.thread(threadId);
+        if (!t || t.archivedAt || (t.privateTo && t.privateTo !== bot.id))
+          throw new Error(
+            `There is no thread with id ${threadId}. List them with action list.`,
+          );
+        const msgs = ctx.queue.listBotMessages(threadId);
+        if (!msgs.length)
+          return `No bot messages are currently queued for "${t.title}" (id ${threadId}).`;
+        const state = ctx.queue.botQueueState(threadId);
+
+        return formatEntry(threadId, msgs, state.paused, state.reason);
+      }
+
+      const queues = ctx.queue.allBotQueues().filter(q => {
+        const t = store.thread(q.threadId);
+
+        return t && !t.archivedAt && (!t.privateTo || t.privateTo === bot.id);
+      });
+
+      if (!queues.length)
+        return 'No bot messages are currently queued on any thread.';
+
+      return queues
+        .map(q => formatEntry(q.threadId, q.messages, q.paused, q.reason))
+        .join('\n');
+    },
+
+    queueUpdate(threadId: string, messageId: string, text: string) {
+      const bot = ctx.bots.ofThread(parentId);
+      if (!bot) throw new Error('Only bots can update queued bot messages.');
+      const t = store.thread(threadId);
+      if (!t || t.archivedAt || (t.privateTo && t.privateTo !== bot.id))
+        throw new Error(`There is no thread with id ${threadId}.`);
+      ctx.queue.updateBotMessage(threadId, messageId, bot.id, text);
+
+      return `Updated queued message ${messageId} on "${t.title}" (id ${threadId}).`;
+    },
+
+    queueRemove(threadId: string, messageId: string) {
+      const bot = ctx.bots.ofThread(parentId);
+      if (!bot) throw new Error('Only bots can remove queued bot messages.');
+      const t = store.thread(threadId);
+      if (!t || t.archivedAt || (t.privateTo && t.privateTo !== bot.id))
+        throw new Error(`There is no thread with id ${threadId}.`);
+      ctx.queue.removeBotMessage(threadId, messageId, bot.id);
+
+      return `Removed queued message ${messageId} from "${t.title}" (id ${threadId}).`;
     },
 
     planUpdate(input) {
@@ -603,6 +699,10 @@ export function threadStarterHost(
       if (p.archived !== undefined) {
         if (p.archived && ctx.bots.ofThread(t.id))
           throw new Error("A bot's conversation can't be archived.");
+
+        if (p.archived) {
+          ctx.queue.clear(t.id);
+        }
 
         if (p.archived && t.id !== parentId) {
           if (ctx.threads.status?.(t.id) !== 'idle') {

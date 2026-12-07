@@ -50,6 +50,7 @@ import {AgentsCard} from './agent-row';
 import {ApprovalCard} from './approval-card';
 import {AskedBotRow, AskedBotsWaiting, BotName, PeerMessage} from './bot-peers';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
+import {BotThreadMessage} from './bot-thread-message';
 import {botSteps, groupBotItems} from './bot-turns';
 import {CommentsMessageCard} from './comments-message';
 import {type CommitOutcome, commitOutcomes} from './commit-outcomes';
@@ -277,7 +278,6 @@ const InBotContext = createContext(false);
 const BotColorContext = createContext<{color?: string; name?: string}>({});
 /** In a bot's conversation, its face: on the left of everything it says or does, as in a group chat. */
 const BotAvatarContext = createContext<ReactNode>(null);
-const NO_PEERS: readonly BotPeer[] = [];
 
 /** The id of the transcript's latest "Worked for…" block, whose work stays rendered while it's folded. */
 const LatestWorkedContext = createContext<string | undefined>(undefined);
@@ -652,11 +652,14 @@ export function TranscriptView({
     return () => observer.disconnect();
   }, [hidden, captureAnchor]);
 
+  const outerPeers = useContext(BotPeersContext);
+  const peers = bot?.peers ?? outerPeers;
+
   return (
     <InBotContext.Provider value={isBot}>
       <BotColorContext.Provider value={botColor}>
         <BotAvatarContext.Provider value={bot?.avatar}>
-          <BotPeersContext.Provider value={bot?.peers ?? NO_PEERS}>
+          <BotPeersContext.Provider value={peers}>
             <ExpandedContext.Provider value={expanded}>
               <ResumeContext.Provider value={running ? undefined : onResume}>
                 <ContinueStoppedContext.Provider
@@ -1868,6 +1871,17 @@ function GroupedItemBody({
             text={stripHandoff(item.text)}
           />
         );
+
+      if (item.intent?.kind === 'task' && !inBot) {
+        return (
+          <BotThreadMessage
+            fromId={item.intent.fromId}
+            fromName={item.intent.fromName}
+            text={item.text}
+            itemId={item.id}
+          />
+        );
+      }
 
       if (
         item.intent?.kind === 'bot' ||

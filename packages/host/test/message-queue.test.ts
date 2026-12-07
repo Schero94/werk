@@ -164,3 +164,314 @@ test('while a git change waits for the place, messages wait behind it, even afte
     ['two'],
   );
 });
+
+test('bot messages enter the special bot queue, pause while user is working, and auto-resume on stall', async () => {
+  let now = 1_000;
+  let botPaused = false;
+  let botReason: string | undefined;
+  const started: string[] = [];
+  let running = true;
+
+  const queue = new MessageQueue({
+    running: () => running,
+    held: () => false,
+    start: (_t, m) => {
+      started.push(m.text);
+      running = true;
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: (_t, _q, bot) => {
+      botPaused = Boolean(bot?.paused);
+      botReason = bot?.reason;
+    },
+    stallMs: 40,
+    now: () => now,
+  });
+
+  const id = queue.addBotMessage(T, {
+    text: 'Check regression #1',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Chaos Tester'},
+  });
+
+  assert.ok(id, 'bot message queued while thread is running');
+  assert.equal(botPaused, true);
+  assert.equal(botReason, 'working');
+
+  // Turn completes, but recent activity keeps the bot queue paused until stallMs elapses.
+  queue.onEvent({
+    type: 'turn.finished',
+    sessionId: T,
+    seq: 1,
+    status: 'completed',
+    usage: {inputTokens: 0, outputTokens: 0},
+  });
+
+  running = false;
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(started, []);
+  assert.equal(botPaused, true);
+  assert.equal(botReason, 'working');
+
+  // Advance clock past stallMs and wait for the timer to fire.
+  now += 50;
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(started, ['Check regression #1']);
+  queue.dispose();
+});
+
+test('bot queue pauses while user is typing and resumes when input box is cleared and idle', async () => {
+  let now = 100_000;
+  let botPaused = false;
+  let botReason: string | undefined;
+  const started: string[] = [];
+  let running = false;
+
+  const queue = new MessageQueue({
+    running: () => running,
+    held: () => false,
+    start: (_t, m) => {
+      started.push(m.text);
+      running = true;
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: (_t, _q, bot) => {
+      botPaused = Boolean(bot?.paused);
+      botReason = bot?.reason;
+    },
+    stallMs: 40,
+    now: () => now,
+  });
+
+  queue.setComposing(T, true);
+  const id = queue.addBotMessage(T, {
+    text: 'Bot note',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Chaos Tester'},
+  });
+
+  assert.ok(id);
+  assert.equal(botPaused, true);
+  assert.equal(botReason, 'typing');
+  assert.deepEqual(started, []);
+
+  // Clearing the input box transitions to working stall wait, then resumes once stalled.
+  now += 100;
+  queue.setComposing(T, false);
+  assert.deepEqual(started, ['Bot note']);
+  assert.equal(botPaused, false);
+  queue.dispose();
+});
+
+test('bots can update and remove only their own queued messages', () => {
+  const {state, queue} = setup();
+  const id1 = queue.addBotMessage(T, {
+    text: 'Initial finding',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Chaos Tester'},
+  })!;
+
+  const id2 = queue.addBotMessage(T, {
+    text: 'Other bot finding',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-2', fromName: 'Reviewer'},
+  })!;
+
+  queue.updateBotMessage(T, id1, 'bot-1', 'Updated finding');
+  assert.equal(state.queued.find(m => m.id === id1)?.text, 'Updated finding');
+
+  assert.throws(
+    () => queue.updateBotMessage(T, id2, 'bot-1', 'Hijack'),
+    /only update queued messages that you created/,
+  );
+
+  assert.throws(
+    () => queue.removeBotMessage(T, id2, 'bot-1'),
+    /only remove queued messages that you created/,
+  );
+
+  queue.removeBotMessage(T, id1, 'bot-1');
+  assert.equal(state.queued.length, 1);
+  assert.equal(state.queued[0]?.id, id2);
+  queue.dispose();
+});
+
+test('manual resume drains the bot queue immediately when thread is idle', () => {
+  const now = 1_000;
+  const started: string[] = [];
+  let running = false;
+
+  const queue = new MessageQueue({
+    running: () => running,
+    held: () => false,
+    start: (_t, m) => {
+      started.push(m.text);
+      running = true;
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 60_000,
+    now: () => now,
+  });
+
+  // Record recent activity so the bot message pauses by default.
+  queue.noteActivity(T);
+  queue.addBotMessage(T, {
+    text: 'Queued bot item',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Chaos Tester'},
+  });
+
+  assert.deepEqual(started, []);
+  assert.equal(queue.botQueueState(T).paused, true);
+
+  queue.setBotQueuePaused(T, false);
+  assert.deepEqual(started, ['Queued bot item']);
+  queue.dispose();
+});
+
+test('manual resume overrides composing consistently and resets on new user activity', () => {
+  let now = 1_000;
+  const started: string[] = [];
+  let running = false;
+
+  const queue = new MessageQueue({
+    running: () => running,
+    held: () => false,
+    start: (_t, m) => {
+      started.push(m.text);
+      running = true;
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 60_000,
+    now: () => now,
+  });
+
+  queue.setComposing(T, true);
+  queue.addBotMessage(T, {
+    text: 'First bot item',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Bot'},
+  });
+
+  queue.addBotMessage(T, {
+    text: 'Second bot item',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Bot'},
+  });
+
+  assert.equal(queue.botQueueState(T).paused, true);
+  assert.equal(queue.botQueueState(T).reason, 'typing');
+
+  // Manual resume overrides composing and drains the first item.
+  queue.setBotQueuePaused(T, false);
+  assert.equal(queue.botQueueState(T).paused, false);
+  assert.deepEqual(started, ['First bot item']);
+
+  // The bot drain's own turn.started does not re-pause the remaining item.
+  queue.onEvent(T, {
+    type: 'turn.started',
+    turnId: 't1',
+    prompt: 'First bot item',
+  });
+  assert.equal(queue.botQueueState(T).paused, false);
+
+  // Subsequent user activity resets manual resume, re-pausing the remaining bot message.
+  now += 500;
+  queue.noteActivity(T);
+  assert.equal(queue.botQueueState(T).paused, true);
+  assert.equal(queue.botQueueState(T).reason, 'typing');
+
+  queue.dispose();
+});
+
+test('archived threads never drain queued bot messages when stall timer fires', async () => {
+  let now = 1_000;
+  let archived = false;
+  const started: string[] = [];
+
+  const queue = new MessageQueue({
+    running: () => false,
+    held: () => false,
+    archived: () => archived,
+    start: (_t, m) => {
+      started.push(m.text);
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 40,
+    now: () => now,
+  });
+
+  queue.noteActivity(T);
+  queue.addBotMessage(T, {
+    text: 'Should not unarchive',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Bot'},
+  });
+
+  assert.equal(queue.botQueueState(T).paused, true);
+  archived = true;
+  now += 50;
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  assert.deepEqual(started, []);
+  assert.deepEqual(queue.list(T), []);
+  queue.dispose();
+});
+
+test('failed send() restores bot queue message and pause state cleanly', () => {
+  const now = 1_000;
+  let shouldThrow = true;
+  const started: string[] = [];
+
+  const queue = new MessageQueue({
+    running: () => false,
+    held: () => false,
+    start: (_t, m) => {
+      if (shouldThrow) throw new Error('boom');
+      started.push(m.text);
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 60_000,
+    now: () => now,
+  });
+
+  queue.noteActivity(T);
+  queue.addBotMessage(T, {
+    text: 'Retryable bot item',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Bot'},
+  });
+
+  assert.equal(queue.botQueueState(T).paused, true);
+
+  // Manual resume tries to send; start() throws, so the message stays queued and pause state is recalculated.
+  queue.setBotQueuePaused(T, false);
+  assert.equal(queue.list(T).length, 1);
+  assert.equal(queue.botQueueState(T).paused, false);
+
+  // If user starts composing after a failed send, pause state still reflects typing cleanly.
+  queue.setComposing(T, true);
+  assert.equal(queue.botQueueState(T).paused, true);
+  assert.equal(queue.botQueueState(T).reason, 'typing');
+
+  shouldThrow = false;
+  queue.setBotQueuePaused(T, false);
+  assert.deepEqual(started, ['Retryable bot item']);
+  queue.dispose();
+});

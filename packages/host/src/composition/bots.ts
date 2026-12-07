@@ -169,6 +169,21 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
     eventsVersion: threadId => ctx.threads.eventsVersion(threadId),
     // Messages that will join the running turn are part of what it's doing, not waiting their turn.
     queued: threadId => ctx.queue.list(threadId).filter(m => !m.steering),
+    threadBotQueue: threadId => {
+      const state = ctx.queue.botQueueState(threadId);
+      const messages = ctx.queue.listBotMessages(threadId).map(m => ({
+        id: m.id,
+        fromId: m.intent?.kind === 'task' ? m.intent.fromId : undefined,
+        fromName: m.intent?.kind === 'task' ? m.intent.fromName : undefined,
+        text: m.text,
+      }));
+
+      return {
+        paused: state.paused,
+        ...(state.reason ? {reason: state.reason} : {}),
+        messages,
+      };
+    },
     thread: threadId => {
       const t = store.thread(threadId);
 

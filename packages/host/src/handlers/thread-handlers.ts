@@ -57,6 +57,8 @@ type ThreadHandlers = Pick<
   | 'sendMessage'
   | 'queueMessage'
   | 'queuedMessage'
+  | 'setBotQueuePaused'
+  | 'setThreadActivity'
   | 'askBtw'
   | 'cancelBtw'
   | 'sendToThread'
@@ -250,6 +252,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
             if (live) run(live.handle({type: 'session.cancel'}));
           }
 
+          ctx.queue.clear(id);
           ctx.threads.stopJobs(id);
           if (store.activeThreadId === id) leftActive = meta;
         }
@@ -395,6 +398,16 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       else if (action === 'steer') ctx.queue.steer(threadId, id);
       else if (action === 'unsteer') ctx.queue.unsteer(threadId, id);
       else ctx.queue.remove(threadId, id);
+    },
+
+    setBotQueuePaused(threadId, paused) {
+      if (!store.thread(threadId)) throw new Error('Thread not found.');
+      ctx.queue.setBotQueuePaused(threadId, paused);
+    },
+
+    setThreadActivity(threadId, {composing}) {
+      if (!store.thread(threadId)) return;
+      ctx.queue.setComposing(threadId, composing);
     },
 
     async askBtw(threadId, question) {

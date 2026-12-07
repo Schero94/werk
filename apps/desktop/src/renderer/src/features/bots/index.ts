@@ -1,4 +1,5 @@
 export {BotFace} from './bot-face';
+export {botLook, botPeers} from './bot-look';
 export {botColor, moodOf} from './bot-palette';
 export {BotHeader, BotHello} from './bot-hello';
 export {confirmDeleteBot} from './bot-delete';

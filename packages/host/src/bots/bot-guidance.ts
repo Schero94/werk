@@ -5,8 +5,18 @@ import {
   describeTrigger,
   gatherWords,
 } from '@n8n-loop/protocol/host-api/triggers';
+import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
 import type {StoredBot} from './bots';
+
+/** A snapshot of bot messages currently queued on a thread, for bots to avoid conflicts or duplicates. */
+export interface QueuedBotThreadSummary {
+  threadId: string;
+  threadTitle: string;
+  paused: boolean;
+  reason?: string;
+  messages: readonly QueuedMessage[];
+}
 
 /** How long a bot's turn may run before it's told to answer with what it has. */
 export const BOT_TURN_BUDGET_MS = 60_000;
@@ -27,6 +37,7 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - Answer quick questions yourself. Hand work that would take more than a minute or so, and any change to code, to a thread of its own (see "n8n Loop's own setup"): say in one line what you set going, e.g. "On it, I'll have a coding agent explore a few sidebar designs.", then end your turn.
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. The chat already shows who each message is from: don't sign your messages to another bot or open them with its name. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
+- When messaging an existing thread with loop_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with loop_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
 - You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9") or when something happens in n8n Loop ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is who the bot is and the goals it keeps (its role, what it owns, what it leaves to others, when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
 
 /** Each kind of routine schedule, in words; typed against `Schedule` so a new kind can't be left out of the limits. */
@@ -51,15 +62,75 @@ const LIMITS = [
   `Triggers fire only on n8n Loop's own events (${TRIGGER_EVENTS.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
 ];
 
+/** Formats a single queued bot message line for bot guidance, trigger notices, and queue_list output. */
+export function formatQueuedBotItem(
+  item: {
+    id: string;
+    text: string;
+    fromId?: string;
+    fromName?: string;
+  },
+  botId: string,
+  options?: {mineLabel?: string; maxLength?: number; indent?: string},
+): string {
+  const {
+    mineLabel = ' (yours)',
+    maxLength = 200,
+    indent = '  ',
+  } = options ?? {};
+  const mine = item.fromId === botId;
+  const preview = item.text.replace(/\s+/g, ' ').trim();
+  const clipped =
+    preview.length > maxLength ? `${preview.slice(0, maxLength)}…` : preview;
+
+  return `${indent}- [${item.id}] from ${item.fromName ?? 'Unknown bot'}${mine ? mineLabel : ''}: ${clipped}`;
+}
+
+/** Formats currently queued bot messages across threads so a listening bot can avoid conflicting or duplicating work. */
+export function formatQueuedBotMessages(
+  botId: string,
+  queues: readonly QueuedBotThreadSummary[],
+): string {
+  if (!queues.length) return '';
+
+  const blocks = queues.map(q => {
+    const status = q.paused ? `paused: ${q.reason ?? 'working'}` : 'active';
+    const items = q.messages.map(m =>
+      formatQueuedBotItem(
+        {
+          id: m.id,
+          text: m.text,
+          fromId: m.intent?.kind === 'task' ? m.intent.fromId : undefined,
+          fromName: m.intent?.kind === 'task' ? m.intent.fromName : undefined,
+        },
+        botId,
+        {mineLabel: ' (yours — can update/remove)'},
+      ),
+    );
+
+    return `- "${q.threadTitle}" (thread ${q.threadId}, ${status}):\n${items.join('\n')}`;
+  });
+
+  return [
+    'Bot messages currently queued on threads (check before messaging a thread to avoid conflicts or duplicate follow-ups; you can update or remove your own with loop_threads queue_update / queue_remove):',
+    ...blocks,
+  ].join('\n');
+}
+
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(
   bot: StoredBot | undefined,
   /** A project's name by id, so triggers read "in demo" rather than an id. */
   project?: (id: string) => string | undefined,
+  /** Currently queued bot messages on threads visible to this bot. */
+  botQueues?: () => readonly QueuedBotThreadSummary[],
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
   const triggers = (bot.triggers ?? []).filter(t => t.enabled);
+  const queuedSection = botQueues
+    ? formatQueuedBotMessages(bot.id, botQueues())
+    : '';
 
   return [
     `This thread is the conversation of the bot "${bot.name}".`,
@@ -72,6 +143,7 @@ export function botContext(
     triggers.length
       ? `Its triggers:\n${triggers.map(t => `- ${describeTrigger(t.when, project)}${t.gather ? ` (gathered for ${gatherWords(t.gather)})` : ''}: ${t.prompt.split('\n')[0]}`).join('\n')}`
       : '',
+    queuedSection,
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
@@ -86,6 +158,7 @@ export function botGuidance(
   botOf: () => StoredBot | undefined,
   now: () => number = Date.now,
   project?: (id: string) => string | undefined,
+  botQueues?: () => readonly QueuedBotThreadSummary[],
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -121,7 +194,7 @@ export function botGuidance(
         slot: 'bot',
         title: 'Bots',
         body: SECTION,
-        refreshContext: async () => botContext(botOf(), project),
+        refreshContext: async () => botContext(botOf(), project, botQueues),
       },
     ],
   };

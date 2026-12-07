@@ -1,46 +1,62 @@
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
 import type {
+  BotQueuePauseReason,
   Project,
   QueuedMessage,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowUpIcon,
+  BotIcon,
   ChevronDownIcon,
   ClockIcon,
   CornerDownRightIcon,
   LoaderIcon,
   MessageSquareIcon,
   PaperclipIcon,
+  PauseIcon,
+  PlayIcon,
   XIcon,
 } from 'lucide-react';
-import {useLayoutEffect, useRef, useState} from 'react';
+import {useContext, useLayoutEffect, useRef, useState} from 'react';
 
 import {
   ComposerTab,
   TAB_ICON_ACTION_LAST,
   TabIconAction,
 } from '@/components/composer-tab';
+import {Markdown} from '@/components/markdown';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProjectGlyph} from '@/features/projects/project-icon';
+import {BotPeersContext} from '@/features/transcript/bot-peers-context';
 import {revealIn} from '@/features/transcript/reveal';
+import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 export type QueueAction = 'send' | 'steer' | 'unsteer' | 'remove';
 
 /**
- * A strip above the composer listing messages sent while the agent was working, one row each, like the changes bar.
- * Each waits for the running turn to finish, or can steer it or go out now.
+ * A strip above the composer listing messages waiting for the thread:
+ * - Regular queued messages (user or another thread)
+ * - Special bot message queue (with pause/resume toggle and a short info note when paused while the user is working
+ *   or typing in the input box)
  */
 export function QueueBar({
   queued,
+  botQueuePaused = false,
+  botQueuePauseReason,
   running,
   held = false,
   threads = [],
   projects = [],
   onAction,
+  onSetBotQueuePaused,
 }: {
   queued: QueuedMessage[];
+  /** Whether the thread's special bot message queue is paused. */
+  botQueuePaused?: boolean;
+  /** Why the bot message queue is paused, when it is. */
+  botQueuePauseReason?: BotQueuePauseReason;
   /** To name the project a message from another thread came from. */
   threads?: readonly ThreadSummary[];
   projects?: readonly Project[];
@@ -49,23 +65,108 @@ export function QueueBar({
   /** A git change waits to run in the thread's place: messages go out after it, and can't be sent ahead of it. */
   held?: boolean;
   onAction: (id: string, action: QueueAction) => void;
+  onSetBotQueuePaused?: (paused: boolean) => void;
 }) {
   if (queued.length === 0) return null;
 
+  const regular = queued.filter(m => !m.botQueue);
+  const botQueued = queued.filter(m => m.botQueue);
+
   return (
-    <ComposerTab>
-      {queued.map((m, i) => (
-        <QueueRow
-          key={m.id}
-          message={m}
-          first={i === 0}
-          running={running}
-          held={held}
-          project={projectOf(m, threads, projects)}
-          onAction={onAction}
-        />
-      ))}
-    </ComposerTab>
+    <>
+      {botQueued.length > 0 && (
+        <ComposerTab>
+          <BotQueueHeader
+            count={botQueued.length}
+            paused={botQueuePaused}
+            reason={botQueuePauseReason}
+            onToggle={
+              onSetBotQueuePaused
+                ? () => onSetBotQueuePaused(!botQueuePaused)
+                : undefined
+            }
+          />
+          {botQueued.map(m => (
+            <QueueRow
+              key={m.id}
+              message={m}
+              first={false}
+              running={running}
+              held={held}
+              project={undefined}
+              onAction={onAction}
+            />
+          ))}
+        </ComposerTab>
+      )}
+      {regular.length > 0 && (
+        <ComposerTab>
+          {regular.map((m, i) => (
+            <QueueRow
+              key={m.id}
+              message={m}
+              first={i === 0}
+              running={running}
+              held={held}
+              project={projectOf(m, threads, projects)}
+              onAction={onAction}
+            />
+          ))}
+        </ComposerTab>
+      )}
+    </>
+  );
+}
+
+function pauseNote(reason?: BotQueuePauseReason): string {
+  if (reason === 'manual') return 'Paused · click Resume to send';
+  if (reason === 'typing')
+    return 'Paused while typing · resumes when input is empty & idle';
+
+  return 'Paused · resumes when thread stalls & input is empty';
+}
+
+function BotQueueHeader({
+  count,
+  paused,
+  reason,
+  onToggle,
+}: {
+  count: number;
+  paused: boolean;
+  reason?: BotQueuePauseReason;
+  onToggle?: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 py-1 pr-2 pl-4">
+      <BotIcon size={12} className="shrink-0 text-muted-ink" />
+      <span className="shrink-0 font-medium text-ink">
+        Bot queue
+        <span className="ml-1 font-normal text-muted-soft">{count}</span>
+      </span>
+      <span className="min-w-0 flex-1 truncate text-muted-soft">
+        {paused ? pauseNote(reason) : 'Sends automatically when idle'}
+      </span>
+      {onToggle && (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-hairline bg-floor px-2 text-xs font-medium text-ink transition-colors hover:bg-floor-hover"
+        >
+          {paused ? (
+            <>
+              <PlayIcon size={11} />
+              Resume
+            </>
+          ) : (
+            <>
+              <PauseIcon size={11} />
+              Pause
+            </>
+          )}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -84,7 +185,7 @@ function projectOf(
 
 /** Whether the text runs past its one line, so the row offers to open it in full. */
 function useClipped(text: string) {
-  const ref = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
 
   useLayoutEffect(() => {
@@ -119,8 +220,20 @@ function QueueRow({
   project: Project | undefined;
   onAction: (id: string, action: QueueAction) => void;
 }) {
+  const peers = useContext(BotPeersContext);
   // Another of the user's threads sent it: which one, with a way back to where it sent it, rather than the agent's prefix.
   const from = m.intent?.kind === 'thread' ? m.intent : undefined;
+  const botFrom = m.intent?.kind === 'task' ? m.intent : undefined;
+  const botPeer = botFrom
+    ? botFrom.fromId
+      ? peers.find(p => p.id === botFrom.fromId)
+      : peers.find(
+          p =>
+            p.name.trim().toLowerCase() ===
+            botFrom.fromName.trim().toLowerCase(),
+        )
+    : undefined;
+
   const text = from ? stripHandoff(m.text) : m.text;
   const [open, setOpen] = useState(false);
   const {ref, clipped} = useClipped(text);
@@ -137,6 +250,10 @@ function QueueRow({
       <span className={cn('flex shrink-0', open && 'h-6 items-center')}>
         {m.steering || m.interrupting ? (
           <LoaderIcon size={12} className="animate-spin text-muted-ink" />
+        ) : botPeer ? (
+          botPeer.face(14)
+        ) : botFrom ? (
+          <BotIcon size={12} className="text-muted-ink" />
         ) : project ? (
           <Tooltip>
             <TooltipTrigger
@@ -161,15 +278,33 @@ function QueueRow({
           <ClockIcon size={12} className="text-muted-ink" />
         )}
       </span>
-      <span
+      <div
         ref={ref}
         className={cn(
           'min-w-0 flex-1 py-1',
           open
-            ? 'max-h-60 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]'
+            ? 'max-h-60 overflow-y-auto [overflow-wrap:anywhere]'
             : 'truncate',
+          open && !botFrom && 'whitespace-pre-wrap',
         )}
       >
+        {botFrom && (
+          <span className="text-muted-ink">
+            {botPeer ? (
+              <button
+                type="button"
+                title={`Open ${botPeer.name}`}
+                onClick={() => void host.openThread(botPeer.threadId)}
+                className="cursor-pointer font-medium text-ink underline-offset-2 hover:underline"
+              >
+                {botPeer.name}
+              </button>
+            ) : (
+              <span className="font-medium text-ink">{botFrom.fromName}</span>
+            )}
+            {open ? '' : ' · '}
+          </span>
+        )}
         {from && (
           <span className="text-muted-ink">
             From{' '}
@@ -184,11 +319,17 @@ function QueueRow({
             {' · '}
           </span>
         )}
-        {text || <span className="text-muted-ink">Attachments only</span>}
+        {open && botFrom ? (
+          <div className="mt-1 type-small text-ink">
+            <Markdown text={text} />
+          </div>
+        ) : (
+          text || <span className="text-muted-ink">Attachments only</span>
+        )}
         {held && !m.steering && !m.interrupting && (
           <span className="text-muted-ink"> · sends after the git change</span>
         )}
-      </span>
+      </div>
       {(clipped || open) && (
         <button
           type="button"

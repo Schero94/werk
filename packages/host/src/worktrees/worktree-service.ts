@@ -458,7 +458,11 @@ export function worktreeService(ctx: AppContext) {
 
     if (input.threads === 'archive') {
       const now = Date.now();
-      for (const t of threads) store.updateThread(t.id, {archivedAt: now});
+
+      for (const t of threads) {
+        ctx.queue.clear(t.id);
+        store.updateThread(t.id, {archivedAt: now});
+      }
     }
 
     store.removeWorktree(projectId, worktreeId);

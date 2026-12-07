@@ -102,6 +102,7 @@ import type {
   AgentStaging,
   AgentTranscript,
   AppSettings,
+  BotQueuePauseReason,
   BranchChoice,
   BranchLog,
   BranchPr,
@@ -268,6 +269,12 @@ export const invokes = {
    */
   queuedMessage: returns()(
     z.tuple([Id, Id, z.enum(['send', 'steer', 'unsteer', 'remove'])]),
+  ),
+  /** Pauses or resumes a thread's special bot message queue. */
+  setBotQueuePaused: returns()(z.tuple([Id, z.boolean()])),
+  /** Tells the host whether the user has content in a thread's composer input box. */
+  setThreadActivity: returns()(
+    z.tuple([Id, z.object({composing: z.boolean()})]),
   ),
   /**
    * Asks an ephemeral `/btw` side question against a thread's conversation without adding it to the thread's
@@ -984,7 +991,12 @@ export interface Pushes {
   /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
   workspaceChanged: WorkspaceUpdate;
   /** A thread's queued messages changed. */
-  queueChanged: {threadId: string; queued: QueuedMessage[]};
+  queueChanged: {
+    threadId: string;
+    queued: QueuedMessage[];
+    botQueuePaused?: boolean;
+    botQueuePauseReason?: BotQueuePauseReason;
+  };
   /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
   btwEvent: BtwEvent;
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */

@@ -29,6 +29,7 @@ import {
 import {JsonDoc} from '../data/json-doc';
 import type {DocumentStore} from '../data/storage';
 import type {OutgoingMessage} from '../threads/message-queue';
+import {formatQueuedBotItem} from './bot-guidance';
 import {
   currentRequests,
   handoffReply,
@@ -85,6 +86,17 @@ export interface BotsDeps {
   eventsVersion?(threadId: string): string | Promise<string>;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
+  /** Bot messages currently queued on a specific thread (for trigger awareness of prior/other-bot queued messages). */
+  threadBotQueue?(threadId: string): {
+    paused: boolean;
+    reason?: string;
+    messages: readonly {
+      id: string;
+      fromId?: string;
+      fromName?: string;
+      text: string;
+    }[];
+  };
   /** A thread's title, and the thread that started it, if one did. */
   thread(threadId: string): {title: string; startedBy?: string} | undefined;
   /** Tells clients the bots changed. */
@@ -661,7 +673,11 @@ export class Bots {
     }
 
     try {
-      this.deps.post(bot.threadId, triggerMessage(trigger, events, dropped));
+      const queueNote = this.queuedNoticeForTrigger(bot, events);
+      this.deps.post(
+        bot.threadId,
+        triggerMessage(trigger, events, dropped, queueNote),
+      );
 
       return true;
     } catch (err) {
@@ -775,6 +791,47 @@ export class Bots {
   }
 
   /**
+   * Builds a short note for a trigger message when any referenced thread already has queued bot messages
+   * (either from this bot's previous runs or from other listening bots), so the bot can update/remove its own
+   * instead of stacking duplicates, or avoid conflicting with another bot.
+   */
+  private queuedNoticeForTrigger(
+    bot: StoredBot,
+    events: readonly TriggerEvent[],
+  ): string | undefined {
+    if (!this.deps.threadBotQueue) return undefined;
+    const seen = new Set<string>();
+    const sections: string[] = [];
+
+    for (const event of events) {
+      const tid = event.threadId;
+      if (!tid || seen.has(tid)) continue;
+      seen.add(tid);
+      const q = this.deps.threadBotQueue(tid);
+      if (!q.messages.length) continue;
+      const title = this.deps.thread(tid)?.title ?? tid;
+      const status = q.paused ? `paused: ${q.reason ?? 'working'}` : 'active';
+      const lines = q.messages.map(m =>
+        formatQueuedBotItem(m, bot.id, {
+          mineLabel: ' (yours — already queued from a previous run)',
+          indent: '',
+        }),
+      );
+
+      sections.push(
+        `Already queued on "${title}" (thread ${tid}, ${status}):\n${lines.join('\n')}`,
+      );
+    }
+
+    if (!sections.length) return undefined;
+
+    return [
+      'Note on already-queued bot messages (consider these before sending another message; use loop_threads queue_update / queue_remove to edit or drop your own, or coordinate with other bots):',
+      ...sections,
+    ].join('\n');
+  }
+
+  /**
    * Sends every routine that's due. One whose bot is busy waits for a later tick rather than being skipped, so a long
    * conversation doesn't lose the morning brief; one due while the app was closed runs once when it opens.
    */
@@ -832,9 +889,12 @@ function triggerMessage(
   trigger: BotTrigger,
   events: readonly TriggerEvent[],
   dropped = 0,
+  queueNote?: string,
 ): OutgoingMessage {
+  const base = triggerText(trigger.prompt, events, dropped);
+
   return {
-    text: triggerText(trigger.prompt, events, dropped),
+    text: queueNote ? `${base}\n\n${queueNote}` : base,
     attachments: [],
     intent: {
       kind: 'trigger',

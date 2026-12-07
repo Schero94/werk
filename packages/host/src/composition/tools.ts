@@ -131,6 +131,27 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         () => ctx.bots.ofThread(threadId),
         undefined,
         id => store.projects.find(p => p.id === id)?.name,
+        () => {
+          const self = ctx.bots.ofThread(threadId);
+          if (!self) return [];
+
+          return ctx.queue
+            .allBotQueues()
+            .filter(q => {
+              const t = store.thread(q.threadId);
+
+              return (
+                t && !t.archivedAt && (!t.privateTo || t.privateTo === self.id)
+              );
+            })
+            .map(q => ({
+              threadId: q.threadId,
+              threadTitle: store.thread(q.threadId)?.title ?? q.threadId,
+              paused: q.paused,
+              ...(q.reason ? {reason: q.reason} : {}),
+              messages: q.messages,
+            }));
+        },
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({

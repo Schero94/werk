@@ -46,6 +46,8 @@ export const invokeChannels = {
   sendMessage: 'session:send-message',
   queueMessage: 'session:queue-message',
   queuedMessage: 'session:queued-message',
+  setBotQueuePaused: 'session:bot-queue-paused',
+  setThreadActivity: 'session:thread-activity',
   askBtw: 'session:btw',
   cancelBtw: 'session:btw-cancel',
   sendToThread: 'thread:send',

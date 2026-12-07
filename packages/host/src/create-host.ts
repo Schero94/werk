@@ -163,6 +163,7 @@ export async function createHost({
 
       context.triggers.stop();
       context.bots.stop();
+      context.queue.dispose();
       context.fileWatch.stop();
       context.checkoutWatch.stop();
       await context.threads.shutdown();

@@ -142,6 +142,13 @@ export async function sessionView(
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
     queued: threadId ? ctx.queue.list(threadId) : [],
+    ...(() => {
+      const botQueue = threadId ? ctx.queue.botQueueState(threadId) : undefined;
+
+      return botQueue?.paused
+        ? {botQueuePaused: true, botQueuePauseReason: botQueue.reason}
+        : {};
+    })(),
   };
 
   if (!projectId) return info;

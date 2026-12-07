@@ -138,6 +138,21 @@ async function setup(
 
         return opts.busy ? 'queued-1' : null;
       },
+      addBotMessage: (
+        threadId: string,
+        m: {text: string; intent?: unknown},
+      ) => {
+        queued.push({threadId, text: m.text, intent: m.intent});
+
+        return opts.busy ? 'bot-queued-1' : null;
+      },
+      botQueueState: () =>
+        opts.busy ? {paused: true, reason: 'working'} : {paused: false},
+      listBotMessages: () => [],
+      allBotQueues: () => [],
+      updateBotMessage: () => {},
+      removeBotMessage: () => {},
+      clear: () => {},
     },
     attention: {markUnread: () => false},
     bots: {

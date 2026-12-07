@@ -325,7 +325,7 @@ export class AppContext {
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
           if (!memoryOn(store, projectId) || !isPgStorage(this.storage)) return;
-          const summaryBody = observations.trim().slice(0, 4000);
+          const summaryBody = observations.trim();
           if (!summaryBody) return;
           const eventStore = new PgOrgEventStore(
             this.storage.sql,
@@ -489,6 +489,11 @@ export class AppContext {
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
       held: threadId => this.gitQueue.holds(threadId),
+      archived: threadId => {
+        const meta = this.store.thread(threadId);
+
+        return !meta || Boolean(meta.archivedAt);
+      },
       start: (threadId, message) => {
         void this.startTurn(threadId, message).catch(err =>
           console.error('Session error:', err),
@@ -500,8 +505,16 @@ export class AppContext {
       unsteer: (threadId, index) =>
         this.threads.liveSession(threadId)?.unsteer(index) ?? false,
       cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
-      onChanged: (threadId, queued) => {
-        push('queueChanged', {threadId, queued});
+      onChanged: (threadId, queued, botQueue) => {
+        push('queueChanged', {
+          threadId,
+          queued,
+          ...(botQueue?.paused ? {botQueuePaused: true} : {}),
+          ...(botQueue?.paused && botQueue.reason
+            ? {botQueuePauseReason: botQueue.reason}
+            : {}),
+        });
+
         // A request waiting in a bot's queue shows in the asking bot's list.
         if (this.bots.ofThread(threadId)) this.events.push('botsChanged', null);
         // A message from another thread waiting here shows as queued on the card that sent it.

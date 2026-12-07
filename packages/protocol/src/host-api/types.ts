@@ -818,7 +818,14 @@ export interface SessionInfo {
   eventsOmitted?: boolean;
   /** Messages waiting for the thread's running turn to finish. */
   queued: QueuedMessage[];
+  /** Whether the thread's special bot message queue is currently paused. */
+  botQueuePaused?: boolean;
+  /** Why the bot message queue is paused, when it is. */
+  botQueuePauseReason?: BotQueuePauseReason;
 }
+
+/** Why a thread's bot message queue is paused. */
+export type BotQueuePauseReason = 'working' | 'typing' | 'manual';
 
 /** A message the user sent while the agent was working, waiting to go out as the next turn. */
 export interface QueuedMessage {
@@ -831,6 +838,10 @@ export interface QueuedMessage {
   steering: boolean;
   /** The running turn is being stopped to send it; it leaves the queue when it goes out. */
   interrupting?: boolean;
+  /** Held in the special bot queue rather than the user's own message queue. */
+  botQueue?: boolean;
+  /** When the message was queued (epoch ms), for ordering and display. */
+  queuedAt?: number;
 }
 
 /**
