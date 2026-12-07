@@ -290,13 +290,15 @@ export class ApprovalFlow {
 
   /**
    * The paths a call reaches outside the workspace and the folders it allowed so far, with the folder each needs.
-   * Lexically exempts `TOOL_OUTPUT_DIR` so spilled reads can run concurrently; `allowOutside` still verifies the
-   * real path via `isToolOutput` to block symlink traversal.
+   * For non-writing tools, lexically exempts `TOOL_OUTPUT_DIR` so spilled reads can run concurrently; `allowOutside`
+   * still verifies the real path via `isToolOutput` to block symlink traversal. Writes never get this exemption so
+   * they always run serially when targeting outside paths.
    */
   outsidePaths(def: Tool, input: unknown): {path: string; directory: string}[] {
-    return this.rawOutsidePaths(def, input).filter(
-      ({path}) => !isLexicalToolOutput(path),
-    );
+    const raw = this.rawOutsidePaths(def, input);
+    if (def.policy.writes) return raw;
+
+    return raw.filter(({path}) => !isLexicalToolOutput(path));
   }
 
   private rawOutsidePaths(
@@ -325,8 +327,8 @@ export class ApprovalFlow {
     const {opts} = this.host;
 
     for (const {path, directory} of this.rawOutsidePaths(def, input)) {
-      // Saved tool outputs are read where they are, without asking.
-      if (await isToolOutput(path)) continue;
+      // Saved tool outputs are read where they are, without asking (writes still require approval).
+      if (!def.policy.writes && (await isToolOutput(path))) continue;
       const action: PendingAction = {kind: 'external', path, directory};
       const ruled = opts.permissions
         ? checkRules(opts.permissions.rules(), action)

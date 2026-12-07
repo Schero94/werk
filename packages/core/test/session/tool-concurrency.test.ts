@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -681,4 +682,149 @@ test('a read_file and a write_file on the same path do not overlap, while disjoi
 
   assert.ok(rSameEnd && rSameEnd.type === 'tool.finished');
   assert.match(rSameEnd.output ?? '', /after/);
+});
+
+test('edits differing only by case serialize on case-insensitive filesystems without losing updates', async t => {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') {
+    t.skip('case-insensitive filesystem check applies on darwin/win32');
+
+    return;
+  }
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-case-conc-'));
+  writeFileSync(path.join(dir, 'case.txt'), 'line1\nline2\n');
+
+  const base = new LocalSandbox({root: dir, isolation: 'none'});
+  let active = 0;
+  let maxActive = 0;
+
+  const sandbox: typeof base = Object.assign(
+    Object.create(Object.getPrototypeOf(base)),
+    base,
+    {
+      async writeFile(p: string, content: string) {
+        active++;
+        maxActive = Math.max(maxActive, active);
+        await new Promise(r => setTimeout(r, 30));
+
+        try {
+          return await base.writeFile(p, content);
+        } finally {
+          active--;
+        }
+      },
+    },
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {
+          id: 'w-lower',
+          toolName: 'edit_file',
+          input: {path: 'case.txt', old_string: 'line1', new_string: 'LINE1'},
+        },
+        {
+          id: 'w-upper',
+          toolName: 'edit_file',
+          input: {path: 'CASE.txt', old_string: 'line2', new_string: 'LINE2'},
+        },
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'auto',
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'edit both cases'});
+
+  assert.equal(
+    maxActive,
+    1,
+    'edits to case.txt and CASE.txt must serialize on case-insensitive filesystems',
+  );
+
+  assert.equal(
+    readFileSync(path.join(dir, 'case.txt'), 'utf8'),
+    'LINE1\nLINE2\n',
+    'both edits must be preserved without lost-update clobbering',
+  );
+});
+
+test('write_file targeting TOOL_OUTPUT_DIR runs serially and never overlaps another write while asking approval', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-toolout-write-'));
+  const probePath = path.join(TOOL_OUTPUT_DIR, `probe-${Date.now()}.txt`);
+  mkdirSync(TOOL_OUTPUT_DIR, {recursive: true});
+
+  try {
+    const events: CoreEvent[] = [];
+    const approvalRequests: CoreEvent[] = [];
+
+    const model = new MockLanguageModelV4({
+      doStream: [
+        multiToolStep([
+          {
+            id: 'w-out',
+            toolName: 'write_file',
+            input: {path: probePath, content: 'probe\n'},
+          },
+          {
+            id: 'w-in',
+            toolName: 'write_file',
+            input: {path: 'e.txt', content: 'inside\n'},
+          },
+        ]),
+        textStep('done'),
+      ],
+    });
+
+    const session: Session = new Session({
+      model,
+      policy: 'auto',
+      sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+      onEvent: e => {
+        events.push(e);
+
+        if (e.type === 'approval.request') {
+          approvalRequests.push(e);
+          setTimeout(() => {
+            void session.handle({
+              type: 'approval.respond',
+              requestId: e.requestId,
+              decision: 'reject',
+            });
+          }, 25);
+        }
+      },
+    });
+
+    await session.handle({type: 'session.message', text: 'write outside + in'});
+
+    assert.equal(
+      approvalRequests.length,
+      1,
+      'write_file into TOOL_OUTPUT_DIR must request external approval',
+    );
+
+    const wOutEnd = events.findIndex(
+      e => e.type === 'tool.finished' && e.callId === 'w-out',
+    );
+
+    const wInStart = events.findIndex(
+      e => e.type === 'tool.started' && e.callId === 'w-in',
+    );
+
+    assert.ok(wOutEnd !== -1 && wInStart !== -1);
+    assert.ok(
+      wInStart > wOutEnd,
+      'write_file targeting TOOL_OUTPUT_DIR must run serially, not in the same batch as e.txt',
+    );
+  } finally {
+    rmSync(probePath, {force: true});
+  }
 });
