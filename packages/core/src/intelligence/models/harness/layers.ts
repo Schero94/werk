@@ -19,7 +19,7 @@ const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
  * prompt (so it stays cached) to encourage reading whole files or larger chunks in one step.
  */
 const GEMINI_READ_GUIDANCE =
-  '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices.';
+  '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices. When you need to inspect or edit multiple independent files, emit all of those tool calls together in a single reply rather than one per turn.';
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {

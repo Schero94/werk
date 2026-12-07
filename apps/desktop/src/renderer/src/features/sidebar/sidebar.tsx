@@ -293,16 +293,18 @@ export function Sidebar({
           aria-selected={modeSwitch.mode === 'projects'}
           onClick={modeSwitch.onProjects}
           className={cn(
-            'relative flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
+            'relative flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
             modeSwitch.mode === 'projects'
               ? 'bg-selected text-ink shadow-(--shadow-card-edge)'
               : 'text-muted-ink hover:text-ink',
           )}
         >
-          <OrbitIcon size={13} />
-          <span>Workspaces</span>
+          <OrbitIcon size={13} className="shrink-0" />
+          <span className="truncate">Workspaces</span>
           {modeSwitch.mode === 'bots' && modeSwitch.projectsDot && (
-            <span className={cn('ml-0.5', modeSwitch.projectsDot)} />
+            <span
+              className={cn('absolute top-1 right-1', modeSwitch.projectsDot)}
+            />
           )}
         </button>
         <button
@@ -311,16 +313,18 @@ export function Sidebar({
           aria-selected={modeSwitch.mode === 'bots'}
           onClick={modeSwitch.onBots}
           className={cn(
-            'relative flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
+            'relative flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
             modeSwitch.mode === 'bots'
               ? 'bg-selected text-ink shadow-(--shadow-card-edge)'
               : 'text-muted-ink hover:text-ink',
           )}
         >
-          <BotIcon size={13} />
-          <span>Bots</span>
+          <BotIcon size={13} className="shrink-0" />
+          <span className="truncate">Bots</span>
           {modeSwitch.mode === 'projects' && modeSwitch.botsDot && (
-            <span className={cn('ml-0.5', modeSwitch.botsDot)} />
+            <span
+              className={cn('absolute top-1 right-1', modeSwitch.botsDot)}
+            />
           )}
         </button>
       </div>

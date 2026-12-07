@@ -6,6 +6,8 @@ import {clip, toolFromDef, ok} from './define-tool.ts';
 export const writeFile = toolFromDef({
   description:
     'Create a file or overwrite it entirely. Prefer edit_file for changes to existing files.',
+  concurrent: (_input, {policy}) => decideWrite(policy) === 'allow',
+  writes: true,
   schema: z.object({path: z.string(), content: z.string()}),
   async approval(input, {policy, workspace}) {
     const exists =

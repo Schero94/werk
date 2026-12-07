@@ -483,3 +483,202 @@ test('load_skill is marked concurrent', async () => {
 
   assert.equal(provider.tools?.load_skill?.policy.concurrent, true);
 });
+
+test('disjoint file writes run concurrently under auto/yolo, while same-file writes and ask-policy writes stay serial', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-write-conc-'));
+  writeFileSync(path.join(dir, 'a.txt'), 'hello A\n');
+  writeFileSync(path.join(dir, 'b.txt'), 'hello B\n');
+
+  const events: CoreEvent[] = [];
+  const base = new LocalSandbox({root: dir, isolation: 'none'});
+  const writeBarrier = concurrencyBarrier(2, 500);
+  const sameFileLog: string[] = [];
+
+  // Wrap writeFile to detect overlap on disjoint paths and record order on same-file writes.
+  const sandbox: typeof base = Object.assign(
+    Object.create(Object.getPrototypeOf(base)),
+    base,
+    {
+      async writeFile(p: string, content: string) {
+        if (p === 'a.txt' || p === 'b.txt') {
+          await writeBarrier.enter();
+        } else if (p === 'c.txt') {
+          sameFileLog.push(`start:${content.trim()}`);
+          await new Promise(r => setTimeout(r, 25));
+          sameFileLog.push(`end:${content.trim()}`);
+        }
+
+        return base.writeFile(p, content);
+      },
+    },
+  );
+
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {
+          id: 'e1',
+          toolName: 'edit_file',
+          input: {path: 'a.txt', old_string: 'hello A', new_string: 'hi A'},
+        },
+        {
+          id: 'e2',
+          toolName: 'edit_file',
+          input: {path: 'b.txt', old_string: 'hello B', new_string: 'hi B'},
+        },
+        {
+          id: 'w1',
+          toolName: 'write_file',
+          input: {path: 'c.txt', content: 'first\n'},
+        },
+        {
+          id: 'w2',
+          toolName: 'edit_file',
+          input: {path: 'c.txt', old_string: 'first', new_string: 'second'},
+        },
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'auto',
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'edit files'});
+
+  assert.equal(
+    writeBarrier.maxActive,
+    2,
+    'disjoint edit_file calls on a.txt and b.txt should run concurrently',
+  );
+
+  assert.deepEqual(
+    sameFileLog,
+    ['start:first', 'end:first', 'start:second', 'end:second'],
+    'writes targeting the same file must serialize so the second sees the first',
+  );
+
+  const w2Finished = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'w2',
+  );
+
+  assert.ok(w2Finished && w2Finished.type === 'tool.finished');
+  assert.equal(w2Finished.ok, true);
+
+  // Under `ask`, disjoint writes must run serially so approvals are asked one at a time.
+  let openApprovals = 0;
+  let maxOpenApprovals = 0;
+
+  const askModel = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {
+          id: 'a1',
+          toolName: 'write_file',
+          input: {path: 'x.txt', content: 'x'},
+        },
+        {
+          id: 'a2',
+          toolName: 'write_file',
+          input: {path: 'y.txt', content: 'y'},
+        },
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const askSession: Session = new Session({
+    model: askModel,
+    policy: 'ask',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: e => {
+      if (e.type === 'approval.request') {
+        openApprovals++;
+        maxOpenApprovals = Math.max(maxOpenApprovals, openApprovals);
+        setTimeout(() => {
+          openApprovals--;
+          void askSession.handle({
+            type: 'approval.respond',
+            requestId: e.requestId,
+            decision: 'approve',
+          });
+        }, 20);
+      }
+    },
+  });
+
+  await askSession.handle({type: 'session.message', text: 'write two files'});
+  assert.equal(
+    maxOpenApprovals,
+    1,
+    'ask-policy writes must run serially so approval prompts never overlap',
+  );
+});
+
+test('a read_file and a write_file on the same path do not overlap, while disjoint read + write do', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-rw-conc-'));
+  writeFileSync(path.join(dir, 'same.txt'), 'before\n');
+  writeFileSync(path.join(dir, 'other.txt'), 'other\n');
+
+  const events: CoreEvent[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: [
+      multiToolStep([
+        {
+          id: 'w',
+          toolName: 'write_file',
+          input: {path: 'same.txt', content: 'after\n'},
+        },
+        {
+          id: 'r-other',
+          toolName: 'read_file',
+          input: {path: 'other.txt'},
+        },
+        {
+          id: 'r-same',
+          toolName: 'read_file',
+          input: {path: 'same.txt'},
+        },
+      ]),
+      textStep('done'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    policy: 'yolo',
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'write then read'});
+
+  const wEnd = events.findIndex(
+    e => e.type === 'tool.finished' && e.callId === 'w',
+  );
+
+  const rOtherStart = events.findIndex(
+    e => e.type === 'tool.started' && e.callId === 'r-other',
+  );
+
+  const rSameStart = events.findIndex(
+    e => e.type === 'tool.started' && e.callId === 'r-same',
+  );
+
+  const rSameEnd = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'r-same',
+  );
+
+  assert.ok(rOtherStart < wEnd, 'disjoint read_file should batch with write');
+  assert.ok(
+    rSameStart > wEnd,
+    'read_file on the same path as an earlier write must wait for the write',
+  );
+
+  assert.ok(rSameEnd && rSameEnd.type === 'tool.finished');
+  assert.match(rSameEnd.output ?? '', /after/);
+});

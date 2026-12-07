@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
 import type {ToolResultPart} from 'ai';
 
@@ -64,7 +66,8 @@ export class ToolRunner {
 
   /**
    * Runs a model reply's calls, adding each result to `pending` (and checkpointing) as it comes in. Consecutive calls to
-   * tools that allow it run at the same time; the rest run one by one, so approvals are asked one at a time.
+   * tools that allow it run at the same time—stopping before any call whose target file path overlaps a write in the
+   * current batch—while the rest run one by one so approvals and conflicting writes stay ordered.
    */
   async runTools(
     calls: PendingCall[],
@@ -85,12 +88,36 @@ export class ToolRunner {
 
     while (i < calls.length) {
       let end = i;
-      while (
-        end < calls.length &&
-        end - i < MAX_PARALLEL_CALLS &&
-        this.concurrent(calls[end]!)
-      )
+      const batchWrites = new Set<string>();
+      const batchPaths = new Set<string>();
+      let batchHasWrite = false;
+      let batchHasBroadRead = false;
+
+      while (end < calls.length && end - i < MAX_PARALLEL_CALLS) {
+        const info = this.concurrencyInfo(calls[end]!);
+        if (!info.concurrent) break;
+        if (
+          info.writes &&
+          (batchHasBroadRead || info.paths.some(p => batchPaths.has(p)))
+        )
+          break;
+        if (
+          !info.writes &&
+          batchHasWrite &&
+          (info.broad || info.paths.some(p => batchWrites.has(p)))
+        )
+          break;
+
+        if (info.writes) {
+          batchHasWrite = true;
+          for (const p of info.paths) batchWrites.add(p);
+        } else if (info.broad) {
+          batchHasBroadRead = true;
+        }
+
+        for (const p of info.paths) batchPaths.add(p);
         end++;
+      }
 
       if (end === i) {
         await runOne(calls[i]!);
@@ -116,14 +143,20 @@ export class ToolRunner {
     return Object.hasOwn(tools, name) ? tools[name] : undefined;
   }
 
-  private concurrent(call: PendingCall): boolean {
+  private concurrencyInfo(call: PendingCall): {
+    concurrent: boolean;
+    writes: boolean;
+    broad: boolean;
+    paths: string[];
+  } {
+    const none = {concurrent: false, writes: false, broad: false, paths: []};
     const def = this.tool(call.toolName);
     const rule = def?.policy.concurrent;
-    if (!def || !rule || call.error) return false;
+    if (!def || !rule || call.error) return none;
     const parsed = def.spec.parse(call.input);
 
     if (typeof rule === 'function') {
-      if (!parsed.ok) return false;
+      if (!parsed.ok) return none;
 
       try {
         if (
@@ -135,16 +168,37 @@ export class ToolRunner {
             workspace: this.host.opts.sandbox,
           })
         )
-          return false;
+          return none;
       } catch {
-        return false;
+        return none;
       }
     }
 
     // A call that will ask to reach outside the workspace runs alone, so its question is asked on its own.
-    return (
-      !parsed.ok || !this.host.approvals.outsidePaths(def, parsed.input).length
-    );
+    if (parsed.ok && this.host.approvals.outsidePaths(def, parsed.input).length)
+      return none;
+
+    const writes = Boolean(def.policy.writes);
+    const rawPaths =
+      parsed.ok && def.policy.paths ? def.policy.paths(parsed.input) : [];
+
+    const paths = rawPaths.map(p => {
+      try {
+        return this.host.opts.sandbox.resolve(p);
+      } catch {
+        return path.resolve(p);
+      }
+    });
+
+    // A write without explicit target paths can't be safely checked for overlap.
+    if (writes && paths.length === 0) return none;
+
+    return {
+      concurrent: true,
+      writes,
+      broad: !writes && Boolean(def.policy.paths && !def.spec.files),
+      paths,
+    };
   }
 
   private async runTool(

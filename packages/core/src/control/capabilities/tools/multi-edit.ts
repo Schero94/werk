@@ -75,6 +75,8 @@ export const multiEdit = toolFromDef({
     'the result of the one before, and the file is only written if all of them apply. Each old_string must match ' +
     'exactly, including whitespace, and be unique unless its replace_all is true. Read the file first. ' +
     'Prefer this over repeated edit_file calls on the same file.',
+  concurrent: (_input, {policy}) => decideWrite(policy) === 'allow',
+  writes: true,
   schema: z.object({
     path: z.string(),
     edits: z.array(Edit).min(1).max(100),

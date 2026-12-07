@@ -85,9 +85,15 @@ export interface ToolDef<S extends z.ZodType> {
   schema: S;
   /**
    * Calls can run at the same time as other such calls from the same model reply. Only for tools (or specific inputs)
-   * that never ask for approval and don't change anything another call could be reading.
+   * that never ask for approval and don't change anything another call could be reading (unless `writes` is set, in
+   * which case the runner serializes calls whose target paths overlap).
    */
   concurrent?: ToolConcurrency<z.infer<S>>;
+  /**
+   * The tool writes to the files named by `paths`/`files`. Used with `concurrent` so writes to disjoint files run in
+   * parallel while overlapping writes or reads on the same file stay ordered.
+   */
+  writes?: boolean;
   /**
    * The tool only reads, by its source's own account (an MCP server's read-only hint). Subagents get such tools and no
    * others from a connected service.
@@ -114,6 +120,8 @@ export interface ToolDisplay {
 interface ToolPolicy {
   /** See `ToolDef.concurrent`. */
   concurrent?: ToolConcurrency<unknown>;
+  /** See `ToolDef.writes`. */
+  writes?: boolean;
   /**
    * The tool only reads, by its source's own account (an MCP server's read-only hint). Subagents get such tools and no
    * others from a connected service.
@@ -171,6 +179,7 @@ export function toolFromDef<S extends z.ZodType>(def: ToolDef<S>): Tool {
       ...(def.concurrent
         ? {concurrent: def.concurrent as ToolPolicy['concurrent']}
         : {}),
+      ...(def.writes ? {writes: true} : {}),
       ...(def.readOnly ? {readOnly: true} : {}),
       ...(def.approval
         ? {approval: def.approval as ToolPolicy['approval']}

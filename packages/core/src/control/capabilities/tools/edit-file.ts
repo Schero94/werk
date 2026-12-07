@@ -12,6 +12,8 @@ export const editFile = toolFromDef({
   description:
     'Replace an exact string in a file. old_string must match the file exactly, including whitespace, ' +
     'and must be unique unless replace_all is true. Read the file first.',
+  concurrent: (_input, {policy}) => decideWrite(policy) === 'allow',
+  writes: true,
   schema: z.object({
     path: z.string(),
     old_string: z.string().min(1),

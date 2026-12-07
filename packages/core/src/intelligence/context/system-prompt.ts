@@ -50,6 +50,7 @@ const INTRO =
 // How to call a tool is in the tool's own description, which the model always has; these are the habits no one tool
 // owns. Don't repeat a description here.
 const HOW_TO_WORK = `- Look before you act: read the files, records or pages the task touches before changing anything. Never guess at what a file or a system contains.
+- Batch independent tool calls in one reply (reads, searches, listings, and edits to different files) so they run in parallel instead of across sequential turns.
 - Do what was asked, in the way things are already done there: a file's style, a document's format, a team's conventions.
 - Check the result where it landed before you report it: run the checks a project has, read back the page you changed, fetch the record you created.
 - If a tool call fails, read the error and adjust instead of repeating the same call.
