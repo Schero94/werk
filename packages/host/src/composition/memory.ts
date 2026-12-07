@@ -51,7 +51,7 @@ export type HostMemoryStore = MemoryStore & {
   ensureMigrated?(): Promise<void>;
 };
 
-/** Long-term memory and what keeps it: the daily pass, the watch over threads, and learned skills. */
+/** Long-term memory and what keeps it: the store, on-demand tidy-up, and learned skills. */
 export interface MemoryParts {
   memory: HostMemoryStore;
   memoryCalls: MemoryCallLog;
@@ -99,7 +99,7 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     dataDir: env.dataDir,
     storage: deps.storage,
     memory,
-    mode: () => settings.memoryWatch,
+    mode: () => 'off',
     memoryOn: projectId => memoryOn(store, projectId),
     scopes: projectId => projectMemoryScopes(store, projectId),
     rules: () => settings.rules,
@@ -115,6 +115,8 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
+  // Dreamer is invoked only on demand via `dreamer.tidy()` (the Memory → Tidy Up button);
+  // background dreaming and passive MemoryWatch mining are retired in favor of `query_memory` + lean L0 memory.
   const dreamer = new Dreamer({
     env,
     storage: deps.storage,
@@ -155,20 +157,6 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
     gone: (scope, entries) => goneFromCode(store, scope, entries),
     seen: () => memoryWatch.seen(),
-    recentThreads: async (scope, since) =>
-      store.threads
-        .filter(t => t.updatedAt >= since && !t.archivedAt)
-        .filter(t => {
-          if (scope.kind === 'user') return true;
-          if (scope.kind === 'system') return false;
-          const s = projectMemoryScopes(store, t.projectId);
-
-          return [s.project, ...s.alsoRead].some(
-            x => memoryScopeKey(x) === memoryScopeKey(scope),
-          );
-        })
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .map(t => t.id),
     model: () => {
       for (const p of store.projects) {
         try {
@@ -190,8 +178,6 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
-  // Background Dreamer scheduler and MemoryWatch word-counting/mining are retired in favor of direct Postgres FTS
-  // search over raw thread transcripts + lean ~500-token working memory. `dreamer.tidy()` remains callable on demand.
   importLegacy(deps, memory, memoryWatch);
 
   return {

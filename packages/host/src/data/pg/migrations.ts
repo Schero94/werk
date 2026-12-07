@@ -544,6 +544,129 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         );
     `,
   },
+  {
+    id: 9,
+    name: 'memory_sql_reader_role_and_schema',
+    sql: `
+      -- Dedicated read-only schema exposing only the two agent-facing views (memories, events)
+      -- with security_barrier = true and definer semantics (security_invoker = false) so a
+      -- restricted role can SELECT from them without holding privileges on any underlying base
+      -- tables (documents, records, etc.), and untrusted leaky predicates cannot be pushed ahead
+      -- of the tenant (app.account_id) and ACL (app.visibilities) WHERE clauses.
+      create schema if not exists memory_api;
+
+      create or replace view memory_api.memories
+      with (security_barrier = true) as
+      select
+        id,
+        scope_key,
+        topic,
+        coalesce(data->>'text', search_text) as text,
+        visibility,
+        author_id,
+        source_url,
+        coalesce(occurred_at, updated_at) as occurred_at,
+        to_char(
+          to_timestamp(coalesce(occurred_at, updated_at) / 1000.0) at time zone 'UTC',
+          'YYYY-MM-DD'
+        ) as occurred_iso,
+        superseded_by,
+        updated_at,
+        search_tsv
+      from public.memories
+      where status = 'active'
+        and account_id = current_setting('app.account_id', true)
+        and (
+          coalesce(current_setting('app.visibilities', true), '') = ''
+          or visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+        );
+
+      create or replace view memory_api.events
+      with (security_barrier = true) as
+      select * from (
+        select
+          (m.thread_id || ':' || m.idx::text) as id,
+          'thread'::text as source_type,
+          m.thread_id as container_id,
+          m.turn_num,
+          m.idx as seq,
+          coalesce(m.body->>'role', '') as role,
+          coalesce(r.data->>'title', '') as title,
+          coalesce(m.search_text, '') as body,
+          null::text as author_id,
+          coalesce(r.data->>'projectId', '') as project_id,
+          null::text as team,
+          coalesce(r.data->>'visibility', 'private') as visibility,
+          null::text as source_url,
+          coalesce((r.data->>'updatedAt')::bigint, 0) as occurred_at,
+          to_char(
+            to_timestamp(coalesce((r.data->>'updatedAt')::bigint, 0) / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          m.search_tsv
+        from public.thread_messages m
+        join public.records r
+          on r.account_id = m.account_id
+         and r.kind = 'threads'
+         and r.id = m.thread_id
+        where m.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or coalesce(r.data->>'visibility', 'private') = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+        union all
+        select
+          e.id,
+          e.source_type,
+          coalesce(e.external_id, e.id) as container_id,
+          null::integer as turn_num,
+          0::integer as seq,
+          null::text as role,
+          e.title,
+          e.body,
+          e.author_id,
+          null::text as project_id,
+          e.team,
+          e.visibility,
+          e.source_url,
+          e.occurred_at,
+          to_char(
+            to_timestamp(e.occurred_at / 1000.0) at time zone 'UTC',
+            'YYYY-MM-DD'
+          ) as occurred_iso,
+          e.search_tsv
+        from public.org_events e
+        where e.account_id = current_setting('app.account_id', true)
+          and (
+            coalesce(current_setting('app.visibilities', true), '') = ''
+            or e.visibility = any(string_to_array(current_setting('app.visibilities', true), ','))
+          )
+      ) as _events;
+
+      -- Provision the restricted read-only role and lock down privileges.
+      -- If loop_memory_reader is already pre-provisioned and granted to current_user (e.g. on a
+      -- managed Postgres instance where the app user lacks CREATEROLE), role creation/grant is
+      -- skipped; otherwise any privilege failure fails the migration loudly instead of leaving
+      -- query_memory broken at runtime.
+      do $$
+      begin
+        if not exists (select 1 from pg_roles where rolname = 'loop_memory_reader') then
+          create role loop_memory_reader nologin nobypassrls nosuperuser nocreatedb nocreaterole;
+        end if;
+        if not pg_has_role(current_user, 'loop_memory_reader', 'MEMBER') then
+          execute format('grant loop_memory_reader to %I', current_user);
+        end if;
+      end
+      $$;
+
+      revoke all on all tables in schema public from public, loop_memory_reader;
+      revoke all on all sequences in schema public from public, loop_memory_reader;
+      revoke all on schema memory_api from public;
+      revoke all on all tables in schema memory_api from public;
+      grant usage on schema memory_api to loop_memory_reader;
+      grant select on memory_api.memories, memory_api.events to loop_memory_reader;
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

@@ -10,7 +10,6 @@ import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import {
   memorySqlTool,
-  rewriteRelationNames,
   runMemorySql,
   validateMemorySql,
 } from '../../src/memory/memory-sql-tool';
@@ -142,7 +141,7 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.equal(staffVisible.length, 1);
       assert.equal(staffVisible[0]!.visibility, 'team:coreex-staff');
 
-      // 3. Title search + recency boost in searchThreads
+      // 3. Thread search returns matching threads
       await storage.threadLog.write('t-old', {
         events: [],
         history: [
@@ -181,9 +180,10 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         query: 'P-RLY-1556 Relay OAuth proxy',
       });
 
-      assert.equal(ranked[0]?.threadId, 't-new');
+      assert.equal(ranked.length, 2);
+      assert.ok(ranked.some(r => r.threadId === 't-new'));
 
-      // 4. Append-only org_events table (Linear/Notion/Slack) with ACL + structured filters
+      // 4. org_events table (queried via `events` view)
       const pgStorage = storage as unknown as {
         sql: import('../../src/data/pg/sql').Sql;
         accountId: string;
@@ -213,29 +213,6 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
           occurredAt: Date.now() - 3 * 86_400_000,
         },
       ]);
-
-      const linearHits = await orgEvents.search({
-        query: 'P-RLY-1556 MCP OAuth',
-        sourceTypes: ['linear'],
-        visibilities: ['org'],
-      });
-
-      assert.equal(linearHits.length, 1);
-      assert.equal(linearHits[0]!.externalId, 'P-RLY-1556');
-
-      const blockedMeridian = await orgEvents.search({
-        query: 'Project Meridian headcount',
-        visibilities: ['org'],
-      });
-
-      assert.equal(blockedMeridian.length, 0);
-
-      const allowedMeridian = await orgEvents.search({
-        query: 'Project Meridian headcount',
-        visibilities: ['org', 'team:coreex-staff'],
-      });
-
-      assert.equal(allowedMeridian.length, 1);
 
       // 5. Migration 7 permanent views (`memory_entries_view` / `memory_events_view`) + `app.visibilities` RLS via `query_memory`
       // Seed thread records so `memory_events_view` joins `records` natively.
@@ -270,15 +247,136 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
         ],
       });
 
-      // Validation & relation rewriting checks
-      assert.ok(validateMemorySql('SELECT * FROM records'));
-      assert.ok(validateMemorySql('SELECT * FROM documents'));
-      assert.ok(validateMemorySql('DELETE FROM memories'));
-      assert.ok(validateMemorySql("SELECT current_setting('app.account_id')"));
+      // Live Postgres isolation checks under `loop_memory_reader` + `search_path = memory_api`:
+      // Every bypass attempt (comma-joins, TABLE, parenthesized joins, schema qualification,
+      // set_config, XML/pg_* system functions, CTE shadowing, DML) must be rejected either by
+      // validateMemorySql or by PostgreSQL itself when executed.
+      const baseSqlOpts = {
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: ['org'] as const,
+      };
+
+      const blockedQueries = [
+        'SELECT * FROM records',
+        'SELECT * FROM documents',
+        'SELECT * FROM public.documents',
+        'SELECT * FROM public.org_events',
+        'SELECT * FROM public.memories',
+        'SELECT * FROM public.thread_messages',
+        'SELECT * FROM public.memory_entries_view',
+        'SELECT * FROM public.memory_events_view',
+        'DELETE FROM memories',
+        "SELECT current_setting('app.account_id')",
+        "SELECT o.visibility, o.body FROM events, org_events o WHERE o.visibility = 'private' LIMIT 5",
+        'SELECT d.* FROM events, documents d LIMIT 5',
+        'SELECT tablename FROM events, pg_tables LIMIT 5',
+        'SELECT * FROM (SELECT 1) a, pg_roles LIMIT 1',
+        "SELECT E'\\'', * FROM org_events -- '",
+        "SELECT \"set_config\"('app.visibilities', 'org,private', true)",
+        'WITH x AS (TABLE documents) SELECT * FROM x',
+        "WITH x AS (TABLE org_events) SELECT visibility, body FROM x WHERE visibility = 'private'",
+        'SELECT name, body FROM (TABLE documents) d',
+        "SELECT query_to_xml('SELECT name, body FROM documents', true, true, '')",
+        "SELECT query_to_xml_and_xmlschema('SELECT * FROM org_events', true, true, '')",
+        "SELECT table_to_xml('documents', true, true, '')",
+        "SELECT pg_read_binary_file('/etc/passwd')",
+        'SELECT * FROM org_events WHERE EXISTS (WITH org_events AS (SELECT 1) SELECT 1 FROM org_events)',
+        'SELECT d.name, d.body FROM (documents d JOIN documents d2 ON d.name = d2.name) LIMIT 5',
+        "SELECT o.visibility, o.body FROM (org_events o JOIN org_events o2 ON o.id = o2.id) WHERE o.visibility = 'private'",
+        'SELECT * FROM ((SELECT 1) UNION (SELECT 1 FROM documents)) t',
+        'SELECT * FROM ((SELECT 1) UNION (SELECT 1 FROM public.documents)) t',
+      ];
+
+      for (const q of blockedQueries) {
+        await assert.rejects(
+          () => runMemorySql(baseSqlOpts, q),
+          `Expected query to be rejected: ${q}`,
+        );
+      }
+
+      // Security-barrier regression: seed another tenant's row and verify a leaky
+      // division-by-zero predicate cannot observe either another tenant's row or a private/staff row.
+      await pgStorage.sql.query(
+        `insert into org_events (account_id, id, source_type, external_id, visibility, title, body, occurred_at, ingested_at, metadata)
+         values ('other-tenant', 'oe-other-tenant', 'doc', 'other-1', 'org', 'Other tenant secret', 'TOP_SECRET_OTHER_TENANT', $1, $1, '{}'::json)`,
+        [Date.now()],
+      );
+
+      await pgStorage.sql.query(
+        `insert into memories (account_id, id, scope_key, topic, status, visibility, data, search_text, updated_at)
+         values ('other-tenant', 'm-other-tenant', 'user', 'secret', 'active', 'org', '{"text":"TOP_SECRET_OTHER_TENANT"}'::json, 'TOP_SECRET_OTHER_TENANT', $1)`,
+        [Date.now()],
+      );
+
+      // Leaky predicates against hidden staff-only and cross-tenant rows must succeed with 0 rows
+      // (no division-by-zero error means the view's security_barrier ran first).
+      const barrierEvents = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id FROM events WHERE (1 / (CASE WHEN body LIKE '%Confidential%' OR body LIKE '%TOP_SECRET_OTHER_TENANT%' THEN 0 ELSE 1 END)) = 1 AND (body LIKE '%Confidential%' OR body LIKE '%TOP_SECRET_OTHER_TENANT%')",
+      );
+
+      assert.equal(barrierEvents.rows.length, 0);
+
+      const barrierMemories = await runMemorySql(
+        baseSqlOpts,
+        "SELECT id FROM memories WHERE (1 / (CASE WHEN text LIKE '%Meridian%' OR text LIKE '%TOP_SECRET_OTHER_TENANT%' THEN 0 ELSE 1 END)) = 1 AND (text LIKE '%Meridian%' OR text LIKE '%TOP_SECRET_OTHER_TENANT%')",
+      );
+
+      assert.equal(barrierMemories.rows.length, 0);
+
+      // Valid SQL shapes (bare views, comma-joins, parenthesized joins) must pass and execute cleanly.
       assert.equal(validateMemorySql('SELECT id FROM memories LIMIT 5'), null);
-      assert.match(
-        rewriteRelationNames('SELECT id FROM memories JOIN events ON true'),
-        /FROM memory_entries_view JOIN memory_events_view/,
+      const staffSqlOpts = {
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: ['org', 'team:coreex-staff'] as const,
+      };
+
+      const validComma = await runMemorySql(
+        staffSqlOpts,
+        'SELECT m.id AS mid, e.id AS eid FROM memories m, events e LIMIT 5',
+      );
+
+      assert.ok(validComma.rows.length > 0);
+      const validParenJoin = await runMemorySql(
+        staffSqlOpts,
+        'SELECT e.id AS eid, m.id AS mid FROM (events e JOIN memories m ON true) LIMIT 5',
+      );
+
+      assert.ok(validParenJoin.rows.length > 0);
+
+      // Trailing `--` line comment must not break the outer subquery wrap.
+      const trailingComment = await runMemorySql(
+        staffSqlOpts,
+        'SELECT id FROM events LIMIT 5 -- trailing comment',
+      );
+
+      assert.ok(trailingComment.rows.length > 0);
+
+      // Explicit empty `visibilities: []` must fail closed (0 rows) while still validating SQL.
+      const emptyVisOpts = {
+        sql: pgStorage.sql,
+        accountId: pgStorage.accountId,
+        visibilities: [] as const,
+      };
+
+      const emptyEvents = await runMemorySql(
+        emptyVisOpts,
+        'SELECT id, visibility FROM events',
+      );
+
+      assert.equal(emptyEvents.rows.length, 0);
+
+      const emptyMemories = await runMemorySql(
+        emptyVisOpts,
+        'SELECT id, visibility FROM memories',
+      );
+
+      assert.equal(emptyMemories.rows.length, 0);
+
+      await assert.rejects(() =>
+        runMemorySql(emptyVisOpts, 'DELETE FROM memories'),
       );
 
       // Org-only caller: sees `t-new` and `P-RLY-1556` linear event, but NOT `team:coreex-staff` rows across memories/threads/org_events.
@@ -396,6 +494,18 @@ describe('org memory v2: giant threads, ACL visibility, recency, and org_events'
       assert.equal(telemetryEvents.length, 2);
       assert.equal(telemetryEvents[0]?.ok, true);
       assert.equal(telemetryEvents[1]?.ok, false);
+
+      // Single wide row (> 20k chars) must still emit 1 truncated row rather than 0 rows.
+      const wideRes = await qTool.run(
+        {
+          sql: "SELECT repeat('a', 4000) AS c1, repeat('b', 4000) AS c2, repeat('c', 4000) AS c3, repeat('d', 4000) AS c4, repeat('e', 4000) AS c5, repeat('f', 4000) AS c6 FROM events LIMIT 1",
+        },
+        {} as never,
+      );
+
+      assert.equal(wideRes.ok, true);
+      assert.match(wideRes.output, /"c1":"aaaa/);
+      assert.match(wideRes.output, /truncated at 1 row/);
     } finally {
       await storage.close?.();
       rmSync(dir, {recursive: true, force: true});

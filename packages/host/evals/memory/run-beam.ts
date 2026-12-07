@@ -31,6 +31,7 @@ import {performance} from 'node:perf_hooks';
 
 import {
   memoryTools,
+  observe,
   resolveModel,
   Session,
   type ThreadHistoryReader,
@@ -45,6 +46,8 @@ import {LocalSandbox} from '@n8n-loop/sandbox';
 import {generateText, type LanguageModel, type ModelMessage} from 'ai';
 
 import {openStorage} from '../../src/data/pg/open-storage';
+import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
+import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';
 import type {PgStorage} from '../../src/data/pg/pg-storage';
 import {plainCipher} from '../../src/key-cipher';
 import {
@@ -541,6 +544,8 @@ async function main() {
 
   const maxPerCat = Number(parseFlag(argv, '--max-per-cat') ?? '1');
   const maxSteps = Math.max(4, Number(parseFlag(argv, '--max-steps') ?? '12'));
+  const useObserver = argv.includes('--observe');
+  const observerModelFlag = parseFlag(argv, '--observer-model');
   const splitsArg = argv.includes('--all')
     ? '100K:all,500K:all,1M:all,10M:all'
     : (parseFlag(argv, '--splits') ?? '100K:1,1M:1');
@@ -595,6 +600,27 @@ async function main() {
     {},
   );
 
+  // Optional Observer model (defaults to Haiku 5.5, matching production Loop).
+  const observerConfig = useObserver
+    ? ((observerModelFlag ? settings.model(observerModelFlag) : undefined) ??
+      settings.model('anthropic/claude-haiku-5-5') ??
+      judgeConfig)
+    : undefined;
+
+  const observerConn = observerConfig
+    ? settings.connection(observerConfig.id)
+    : undefined;
+
+  const resolvedObserver =
+    observerConfig && observerConn
+      ? resolveModel(
+          observerConn.config,
+          observerConn.keys,
+          observerConn.env,
+          {},
+        )
+      : undefined;
+
   const isolatedWorkdir = mkdtempSync(join(tmpdir(), 'beam-eval-workdir-'));
   const projectScope: MemoryScope = {kind: 'repo', remote: 'beam/eval'};
 
@@ -607,7 +633,7 @@ async function main() {
   );
 
   console.log(
-    `Concurrency:      ${concurrency}, maxSteps: ${maxSteps}, maxPerCat: ${maxPerCat || 'all'}`,
+    `Concurrency:      ${concurrency}, maxSteps: ${maxSteps}, maxPerCat: ${maxPerCat || 'all'}${useObserver ? `, observe: ${observerConfig?.id}` : ''}`,
   );
 
   console.log(`Cache dir:        ${cacheDir}\n`);
@@ -741,6 +767,7 @@ async function main() {
           projectId: string;
           title: string;
           updatedAt: number;
+          msgs: ModelMessage[];
         }> = [];
 
         const baseEpoch = Date.UTC(2024, 0, 1);
@@ -806,6 +833,7 @@ async function main() {
             projectId: 'p-beam',
             title: `Session ${bIdx + 1} (${anchorLabel}): ${firstUserSnippet}`,
             updatedAt,
+            msgs,
           });
         }
 
@@ -838,6 +866,134 @@ async function main() {
         console.log(
           `Seeded ${threadMetas.length} sessions, ${totalMessages} messages (~${(approxTokens / 1000).toFixed(0)}k tokens) in ${Math.round(seedMs)}ms`,
         );
+
+        // Optional: run Loop's real Observer per session (cached on disk) to populate
+        // `source_type = 'session_summary'` in `org_events` and durable L0 `memories`,
+        // matching how AppContext persists Observer outputs in production.
+        let l0MemoryContext = '';
+
+        if (useObserver && resolvedObserver && observerConfig) {
+          const obsCachePath = join(
+            chatCache,
+            `observer_${observerConfig.id.replace(/[^a-z0-9_-]+/gi, '_')}.json`,
+          );
+
+          interface CachedSessionObs {
+            threadId: string;
+            title: string;
+            updatedAt: number;
+            observations: string;
+            durable: Array<{
+              scope?: string;
+              topic: string;
+              text: string;
+            }>;
+          }
+
+          let obsList: CachedSessionObs[];
+
+          if (existsSync(obsCachePath)) {
+            obsList = JSON.parse(
+              readFileSync(obsCachePath, 'utf8'),
+            ) as CachedSessionObs[];
+
+            console.log(
+              `Loaded cached Observer summaries (${obsList.length} sessions) from ${obsCachePath}`,
+            );
+          } else {
+            const obsStart = performance.now();
+            obsList = await runPool(threadMetas, 4, async t => {
+              const res = await observe({
+                memory: {
+                  model: resolvedObserver.model,
+                  config: observerConfig,
+                  providerOptions: resolvedObserver.providerOptions,
+                },
+                messages: t.msgs,
+              });
+
+              return {
+                threadId: t.id,
+                title: t.title,
+                updatedAt: t.updatedAt,
+                observations: res.observations.trim(),
+                durable: res.durable.map(d => ({
+                  scope: d.scope,
+                  topic: d.topic,
+                  text: d.text,
+                })),
+              };
+            });
+
+            writeFileSync(
+              obsCachePath,
+              JSON.stringify(obsList, null, 2),
+              'utf8',
+            );
+
+            console.log(
+              `Observed ${obsList.length} sessions in ${((performance.now() - obsStart) / 1000).toFixed(1)}s (cached to ${obsCachePath})`,
+            );
+          }
+
+          const eventStore = new PgOrgEventStore(
+            pgStorage.sql,
+            pgStorage.accountId,
+          );
+
+          const pgMem = pgStorage.memories!(() => []) as PgMemoryStore;
+          const l0Lines: string[] = [];
+          const seenDurable = new Set<string>();
+
+          for (const o of obsList) {
+            if (o.observations) {
+              await eventStore.upsert({
+                id: `session_summary:${o.threadId}`,
+                sourceType: 'session_summary',
+                externalId: o.threadId,
+                title: o.title,
+                body: o.observations,
+                visibility: 'private',
+                occurredAt: o.updatedAt,
+                metadata: {projectId: 'p-beam'},
+              });
+            }
+
+            for (const d of o.durable) {
+              const key = `${d.topic}:${d.text}`.toLowerCase();
+              if (seenDurable.has(key)) continue;
+              seenDurable.add(key);
+              const scope: MemoryScope =
+                d.scope === 'user' ? {kind: 'user'} : projectScope;
+
+              await pgMem.apply(
+                scope,
+                {
+                  kind: 'add',
+                  fields: {
+                    topic: d.topic || 'general',
+                    text: d.text,
+                    confidence: 'observed',
+                    visibility: 'private',
+                    occurredAt: o.updatedAt,
+                  },
+                },
+                'agent',
+              );
+
+              if (l0Lines.length < 25) {
+                l0Lines.push(`- [${d.topic || 'general'}] ${d.text}`);
+              }
+            }
+          }
+
+          if (l0Lines.length > 0) {
+            l0MemoryContext = [
+              'Known user preferences, standing instructions, and durable facts from past sessions (apply these whenever relevant):',
+              ...l0Lines,
+            ].join('\n');
+          }
+        }
 
         const fakeStore = {
           projects: [
@@ -965,6 +1121,15 @@ async function main() {
                         title: 'Querying memory',
                         body: MEMORY_SQL_GUIDANCE,
                       },
+                      ...(l0MemoryContext
+                        ? [
+                            {
+                              slot: 'memory' as const,
+                              title: 'Remembered preferences & instructions',
+                              body: l0MemoryContext,
+                            },
+                          ]
+                        : []),
                     ],
                     watchWorkspace: false,
                     memory: false,
@@ -973,7 +1138,9 @@ async function main() {
 
                   const prompt = [
                     'Answer the user question below using ONLY the past conversation history stored in Postgres via `query_memory`.',
-                    "All past conversation turns are in the `events` view (`source_type = 'thread'`, columns: `container_id`, `turn_num`, `seq`, `role`, `title`, `body`, `occurred_at`, `occurred_iso`, `search_tsv`).",
+                    useObserver
+                      ? "Past conversation turns are in `events` (`source_type = 'thread'`), per-session chronological summaries are in `events` (`source_type = 'session_summary'`), and durable preferences/facts are in `memories`."
+                      : "All past conversation turns are in the `events` view (`source_type = 'thread'`, columns: `container_id`, `turn_num`, `seq`, `role`, `title`, `body`, `occurred_at`, `occurred_iso`, `search_tsv`).",
                     "Search with `search_tsv @@ websearch_to_tsquery('english', ...)` or `ILIKE` on `body`/`title`, then fetch surrounding turns by `container_id` and `turn_num` ordered by `seq` as needed.",
                     'If the user made contradictory statements across sessions, explicitly point out both statements. If facts were updated later, use the latest value (check session numbers in `title` and dates in `occurred_iso`/`body`). If there is no evidence in the past conversations, clearly state that there is no information about it.',
                     'Follow any user preferences or instructions found in the past conversations. Answer directly and concisely.',
