@@ -2579,6 +2579,10 @@ export function App() {
                   memorySuggestions={memory.pending.length}
                   creatingProject={editingProject === null}
                   sidebarCollapsed={!columnShown}
+                  onHome={() => {
+                    column.openHome();
+                    dispatch({type: 'leave'});
+                  }}
                   onProjects={openWorkspaces}
                   onBots={openBots}
                   onProject={id => {

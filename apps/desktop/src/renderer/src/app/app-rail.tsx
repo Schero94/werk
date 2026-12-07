@@ -3,7 +3,7 @@ import type {
   BotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, OrbitIcon} from 'lucide-react';
+import {BotIcon, ClockIcon, OrbitIcon} from 'lucide-react';
 import {useState, type ComponentProps, type ReactNode} from 'react';
 
 import {BrainIcon, PlusIcon, SettingsIcon} from '@/components/icons';
@@ -58,6 +58,7 @@ export function AppRail({
   memorySuggestions,
   creatingProject,
   sidebarCollapsed = false,
+  onHome,
   onProjects,
   onBots,
   onProject,
@@ -78,6 +79,7 @@ export function AppRail({
   creatingProject: boolean;
   /** When the sidebar (which hosts the Workspaces/Bots switch) is hidden, the rail offers a compact mode toggle. */
   sidebarCollapsed?: boolean;
+  onHome: () => void;
   onProjects?: () => void;
   onBots?: () => void;
   onProject: (id: string) => void;
@@ -172,6 +174,20 @@ export function AppRail({
         </div>
       ) : (
         <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
+          <div className="relative">
+            {view.kind === 'home' && <ActiveBar />}
+            <RailButton
+              label="Recent threads"
+              active={view.kind === 'home'}
+              onClick={onHome}
+            >
+              <ClockIcon size={17} />
+            </RailButton>
+          </div>
+          <span
+            aria-hidden
+            className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
+          />
           <div
             className={cn(
               'relative flex flex-col items-center gap-1',
