@@ -75,7 +75,12 @@ export function QueueBar({
   return (
     <>
       {botQueued.length > 0 && (
-        <ComposerTab>
+        <ComposerTab
+          className={cn(
+            botQueuePaused &&
+              'border-warning-ink/30 bg-[color-mix(in_srgb,var(--color-warning-soft)_16%,var(--color-surface))]',
+          )}
+        >
           <BotQueueHeader
             count={botQueued.length}
             paused={botQueuePaused}
@@ -86,17 +91,21 @@ export function QueueBar({
                 : undefined
             }
           />
-          {botQueued.map(m => (
-            <QueueRow
-              key={m.id}
-              message={m}
-              first={false}
-              running={running}
-              held={held}
-              project={undefined}
-              onAction={onAction}
-            />
-          ))}
+          <div className="mx-2 mb-1.5 overflow-hidden rounded-lg border border-hairline/80 bg-floor/50">
+            {botQueued.map((m, i) => (
+              <QueueRow
+                key={m.id}
+                message={m}
+                first={i === 0}
+                paused={botQueuePaused}
+                running={running}
+                held={held}
+                project={undefined}
+                nested
+                onAction={onAction}
+              />
+            ))}
+          </div>
         </ComposerTab>
       )}
       {regular.length > 0 && (
@@ -106,6 +115,7 @@ export function QueueBar({
               key={m.id}
               message={m}
               first={i === 0}
+              paused={false}
               running={running}
               held={held}
               project={projectOf(m, threads, projects)}
@@ -119,11 +129,10 @@ export function QueueBar({
 }
 
 function pauseNote(reason?: BotQueuePauseReason): string {
-  if (reason === 'manual') return 'Paused · click Resume to send';
-  if (reason === 'typing')
-    return 'Paused while typing · resumes when input is empty & idle';
+  if (reason === 'manual') return 'Click Resume to send';
+  if (reason === 'typing') return 'Resumes when input is empty & idle';
 
-  return 'Paused · resumes when thread stalls & input is empty';
+  return 'Resumes when thread stalls & input is empty';
 }
 
 function BotQueueHeader({
@@ -138,12 +147,24 @@ function BotQueueHeader({
   onToggle?: () => void;
 }) {
   return (
-    <div className="flex items-center gap-2 py-1 pr-2 pl-4">
-      <BotIcon size={12} className="shrink-0 text-muted-ink" />
+    <div className="flex items-center gap-2 py-1.5 pr-2 pl-4">
+      <BotIcon
+        size={12}
+        className={cn(
+          'shrink-0',
+          paused ? 'text-warning-ink' : 'text-muted-ink',
+        )}
+      />
       <span className="shrink-0 font-medium text-ink">
         Bot queue
         <span className="ml-1 font-normal text-muted-soft">{count}</span>
       </span>
+      {paused && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning-ink">
+          <PauseIcon size={9} className="fill-current" />
+          Paused
+        </span>
+      )}
       <span className="min-w-0 flex-1 truncate text-muted-soft">
         {paused ? pauseNote(reason) : 'Sends automatically when idle'}
       </span>
@@ -151,11 +172,16 @@ function BotQueueHeader({
         <button
           type="button"
           onClick={onToggle}
-          className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-hairline bg-floor px-2 text-xs font-medium text-ink transition-colors hover:bg-floor-hover"
+          className={cn(
+            'inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
+            paused
+              ? 'bg-ink text-surface hover:bg-ink/85'
+              : 'border border-hairline bg-floor text-ink hover:bg-floor-hover',
+          )}
         >
           {paused ? (
             <>
-              <PlayIcon size={11} />
+              <PlayIcon size={11} className="fill-current" />
               Resume
             </>
           ) : (
@@ -207,17 +233,23 @@ function useClipped(text: string) {
 function QueueRow({
   message: m,
   first,
+  paused,
   running,
   held,
   project,
+  nested = false,
   onAction,
 }: {
   message: QueuedMessage;
   first: boolean;
+  /** The bot queue this row belongs to is paused (waiting, not auto-sending). */
+  paused: boolean;
   running: boolean;
   held: boolean;
   /** The sending thread's project, for a message from another thread. */
   project: Project | undefined;
+  /** Rendered inside the inset bot-queue group tray. */
+  nested?: boolean;
   onAction: (id: string, action: QueueAction) => void;
 }) {
   const peers = useContext(BotPeersContext);
@@ -241,13 +273,20 @@ function QueueRow({
   return (
     <div
       className={cn(
-        'flex gap-1.5 py-1 pr-2 pl-4',
+        'flex gap-1.5 py-1',
+        nested ? 'pr-1.5 pl-2.5' : 'pr-2 pl-4',
         open ? 'items-start' : 'items-center',
         !first && 'border-t border-hairline',
       )}
     >
       {/* Lined up with the first line of the text when the row is open. */}
-      <span className={cn('flex shrink-0', open && 'h-6 items-center')}>
+      <span
+        className={cn(
+          'flex shrink-0',
+          open && 'h-6 items-center',
+          paused && !m.steering && !m.interrupting && 'opacity-60',
+        )}
+      >
         {m.steering || m.interrupting ? (
           <LoaderIcon size={12} className="animate-spin text-muted-ink" />
         ) : botPeer ? (
@@ -286,6 +325,7 @@ function QueueRow({
             ? 'max-h-60 overflow-y-auto [overflow-wrap:anywhere]'
             : 'truncate',
           open && !botFrom && 'whitespace-pre-wrap',
+          paused && !m.steering && !m.interrupting && 'text-muted-ink',
         )}
       >
         {botFrom && (
