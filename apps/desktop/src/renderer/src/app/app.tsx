@@ -1616,98 +1616,100 @@ export function App() {
         )
       }
       above={
-        openBotOf ? (
-          // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
-          // show in the conversation, as sent.
-          <>
-            <BtwCard btw={btw} onDismiss={dismissBtw} />
-            <BotRequestsScope
-              bot={openBotOf}
-              view={botsView}
-              threads={workspace.threads}
-            >
-              <RequestsLine
-                requests={botRequests}
-                open={requestsOpen && botPanelTab === 'requests'}
-                onOpen={() => {
-                  const showing = requestsOpen && botPanelTab === 'requests';
-                  setBotPanelTab('requests');
-                  setRequestsOpen(!showing);
-                }}
+        <>
+          {openBotOf ? (
+            // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
+            // show in the conversation, as sent.
+            <>
+              <BtwCard btw={btw} onDismiss={dismissBtw} />
+              <BotRequestsScope
+                bot={openBotOf}
+                view={botsView}
+                threads={workspace.threads}
+              >
+                <RequestsLine
+                  requests={botRequests}
+                  open={requestsOpen && botPanelTab === 'requests'}
+                  onOpen={() => {
+                    const showing = requestsOpen && botPanelTab === 'requests';
+                    setBotPanelTab('requests');
+                    setRequestsOpen(!showing);
+                  }}
+                />
+              </BotRequestsScope>
+              <QueueBar
+                queued={queued.filter(m => !m.steering)}
+                running={transcript.running}
+                held={false}
+                threads={workspace.threads}
+                projects={workspace.projects}
+                onAction={(id, action) => void actOnQueued(id, action)}
               />
-            </BotRequestsScope>
-            <QueueBar
-              queued={queued.filter(m => !m.steering)}
-              running={transcript.running}
-              held={false}
-              threads={workspace.threads}
-              projects={workspace.projects}
-              onAction={(id, action) => void actOnQueued(id, action)}
-            />
-          </>
-        ) : (
-          <>
-            <BtwCard btw={btw} onDismiss={dismissBtw} />
-            {/* First, so the commands stack above the queue and changes like the other tabs. */}
-            <JobBar items={transcript.items} />
-            <CloudProgressBar progress={cloudProgress} />
-            <GitQueueBar
-              jobs={where.gitJobs}
-              threads={where.gitThreads}
-              threadId={session.threadId}
-              onAction={(id, action) =>
-                void host
-                  .gitJob(id, action)
-                  .catch((err: unknown) => console.error(err))
-              }
-            />
-            <QueueBar
-              queued={queued}
-              botQueuePaused={botQueueState.paused}
-              botQueuePauseReason={botQueueState.reason}
-              running={transcript.running}
-              held={where.gitJobs.length > 0}
-              threads={workspace.threads}
-              projects={workspace.projects}
-              onAction={(id, action) => void actOnQueued(id, action)}
-              onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
-            />
-            <ChangesBar
-              // A commit queued behind one thread's run mustn't go off in another thread.
-              key={session.threadId ?? 'new'}
-              changes={changes}
-              diffs={diffs}
-              git={git}
-              running={transcript.running}
-              onOpen={openChanges}
-              // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-              onAskAgent={({text, intent}) => void askAgent(text, intent)}
-              agentCommitAsked={
-                agentCommitAsked !== null &&
-                agentCommitAsked === session.threadId
-              }
-              onAgentCommitSeen={() => setAgentCommitAsked(null)}
-              onCommitted={() => closePage('changes')}
-              threadId={session.threadId}
-            />
-            {contextOpen && session.contextWindow ? (
-              <ContextPanel
-                contextTokens={transcript.contextTokens}
-                contextWindow={session.contextWindow}
-                breakdown={transcript.contextBreakdown}
-                onNewChat={newThread}
-                onShowDetails={() => {
-                  setContextOpen(false);
-                  openPage({kind: 'context'});
-                }}
+            </>
+          ) : (
+            <>
+              <BtwCard btw={btw} onDismiss={dismissBtw} />
+              {/* First, so the commands stack above the queue and changes like the other tabs. */}
+              <JobBar items={transcript.items} />
+              <CloudProgressBar progress={cloudProgress} />
+              <GitQueueBar
+                jobs={where.gitJobs}
+                threads={where.gitThreads}
+                threadId={session.threadId}
+                onAction={(id, action) =>
+                  void host
+                    .gitJob(id, action)
+                    .catch((err: unknown) => console.error(err))
+                }
               />
-            ) : null}
-          </>
-        )
+              <QueueBar
+                queued={queued}
+                botQueuePaused={botQueueState.paused}
+                botQueuePauseReason={botQueueState.reason}
+                running={transcript.running}
+                held={where.gitJobs.length > 0}
+                threads={workspace.threads}
+                projects={workspace.projects}
+                onAction={(id, action) => void actOnQueued(id, action)}
+                onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
+              />
+              <ChangesBar
+                // A commit queued behind one thread's run mustn't go off in another thread.
+                key={session.threadId ?? 'new'}
+                changes={changes}
+                diffs={diffs}
+                git={git}
+                running={transcript.running}
+                onOpen={openChanges}
+                // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+                onAskAgent={({text, intent}) => void askAgent(text, intent)}
+                agentCommitAsked={
+                  agentCommitAsked !== null &&
+                  agentCommitAsked === session.threadId
+                }
+                onAgentCommitSeen={() => setAgentCommitAsked(null)}
+                onCommitted={() => closePage('changes')}
+                threadId={session.threadId}
+              />
+            </>
+          )}
+          {contextOpen && session.contextWindow ? (
+            <ContextPanel
+              contextTokens={transcript.contextTokens}
+              contextWindow={session.contextWindow}
+              breakdown={transcript.contextBreakdown}
+              onNewChat={openBotOf ? undefined : newThread}
+              onShowDetails={() => {
+                setContextOpen(false);
+                openPage({kind: 'context'});
+              }}
+            />
+          ) : null}
+        </>
       }
       right={
         <>
-          {session.contextWindow && !openBotOf ? (
+          {session.contextWindow ? (
             <ContextToggle
               contextTokens={transcript.contextTokens}
               contextWindow={session.contextWindow}

@@ -95,7 +95,7 @@ export function ContextPanel({
   contextTokens: number;
   contextWindow: number;
   breakdown: ContextBreakdown | null;
-  onNewChat: () => void;
+  onNewChat?: () => void;
   onShowDetails: () => void;
 }) {
   const {percent, level} = usage(contextTokens, contextWindow);
@@ -170,10 +170,12 @@ export function ContextPanel({
           <p>
             The agent may lose track of earlier details as the context fills up.
           </p>
-          <Button size="sm" onClick={onNewChat}>
-            <ComposeIcon size={13} />
-            New chat
-          </Button>
+          {onNewChat && (
+            <Button size="sm" onClick={onNewChat}>
+              <ComposeIcon size={13} />
+              New chat
+            </Button>
+          )}
         </div>
       )}
     </ComposerTab>
