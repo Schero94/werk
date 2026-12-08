@@ -809,7 +809,7 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                               'flex flex-col rounded-xl border p-3 text-left transition-all',
                               active
                                 ? 'border-ink bg-surface shadow-sm'
-                                : 'border-hairline-soft bg-surface/60 hover:border-hairline-strong hover:bg-surface',
+                                : 'border-hairline-soft bg-surface/60 hover:border-hairline-strong hover:bg-floor-hover',
                             )}
                           >
                             <div className="flex items-center justify-between gap-1">

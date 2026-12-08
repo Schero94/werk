@@ -20,6 +20,7 @@ export {
   stagedDir,
 } from './canvas/preview.ts';
 export {pageTools} from './canvas/page.ts';
+export {readPreviewFileBytes} from './canvas/preview-cas.ts';
 export {
   injectScript,
   isInside,

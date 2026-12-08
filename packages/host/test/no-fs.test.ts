@@ -89,6 +89,10 @@ const ALLOWED: Record<string, string> = {
   'memory/memory-source.ts': "host: other apps' memory files, read once",
   'handlers/agent-sessions-scan.ts':
     "host: other agents' session files, only read",
+  'data/optimize-storage.ts':
+    'storage: compacts local PGlite and preview files on disk',
+  'data/pg/migrate-pglite.ts':
+    'storage: migrates local PGlite data directory on disk',
 };
 
 // The file backend's own helpers count too: writing through them is writing to the disk.
