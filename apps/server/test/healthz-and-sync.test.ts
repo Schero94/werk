@@ -9,6 +9,7 @@ describe('HTTP server /healthz security gating', () => {
     const server = createHttpServer({
       gate: {
         refusal: 'Unauthorized',
+        routes: async () => false,
         reach: token =>
           token === 'valid-token'
             ? {
@@ -57,6 +58,7 @@ describe('HTTP server /healthz security gating', () => {
     const server = createHttpServer({
       gate: {
         refusal: 'Unauthorized',
+        routes: async () => false,
         reach: () => undefined,
       },
       healthCheck: () => {

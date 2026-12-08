@@ -532,7 +532,7 @@ test('planUpdate and update rename and archive/unarchive a thread', async () => 
   const peer = store.createThread(app.id, 'Old title', 'model-1');
 
   // Rename + archive peer
-  const plan = host.planUpdate!({
+  const plan = await host.planUpdate!({
     threadId: peer.id,
     title: 'New title',
     archived: true,
@@ -560,7 +560,7 @@ test('planUpdate and update rename and archive/unarchive a thread', async () => 
   );
 
   // Unarchive peer
-  const restore = host.planUpdate!({threadId: peer.id, archived: false});
+  const restore = await host.planUpdate!({threadId: peer.id, archived: false});
   await host.update!({domain: 'thread', action: 'update', ...restore});
   assert.equal(store.thread(peer.id)?.archivedAt, undefined);
 });

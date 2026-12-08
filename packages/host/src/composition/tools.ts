@@ -255,7 +255,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               },
               sections: [
                 {
-                  slot: 'memory',
+                  slot: 'memory' as const,
                   title: 'Querying org memory',
                   body: MEMORY_SQL_GUIDANCE,
                 },

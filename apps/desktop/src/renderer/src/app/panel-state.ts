@@ -1,4 +1,4 @@
-import {useSidebarWidth} from '@/features/sidebar';
+import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
