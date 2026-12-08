@@ -1,9 +1,12 @@
+import {CALL_TOOL} from '@n8n-loop/protocol';
 import {
   InvalidToolInputError,
   NoSuchToolError,
   type ToolCallRepairFunction,
   type ToolSet,
 } from 'ai';
+
+import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -208,41 +211,127 @@ export function repairJsonInput(raw: string, depth = 0): string | undefined {
   return undefined;
 }
 
+interface RepairToolCallOptions {
+  /** Deferred tool namespaces reachable via `call_tool`, checked when a model calls a deferred tool directly. */
+  deferred?: () => readonly ToolNamespace[];
+  /** Model-facing -> internal tool name map (when a provider renames tools). */
+  names?: Readonly<Record<string, string>>;
+}
+
 /**
- * Deterministic `streamText` tool-call repair handler (no extra LLM calls).
- * Respects and returns model-facing tool names as present in `tools`.
+ * Resolves a direct tool name (bare like `show_page`, or qualified like `display.show_page` / `display/show_page` /
+ * `display:show_page`) against deferred namespaces. Returns null when zero or multiple namespaces match.
  */
-export const repairToolCall: ToolCallRepairFunction<ToolSet> = async ({
-  toolCall,
-  tools,
-  error,
-}) => {
-  if (NoSuchToolError.isInstance(error)) {
-    const wanted = toolCall.toolName.trim().toLowerCase();
-    const matched = Object.keys(tools).find(
-      name => name.toLowerCase() === wanted,
+function resolveDeferredTool(
+  rawName: string,
+  namespaces: readonly ToolNamespace[],
+): {namespace: string; tool: string} | null {
+  const trimmed = rawName.trim();
+  if (!trimmed) return null;
+
+  const sep = /[./:]/.exec(trimmed);
+
+  if (sep && sep.index > 0 && sep.index < trimmed.length - 1) {
+    const nsWanted = trimmed.slice(0, sep.index).toLowerCase();
+    const toolWanted = trimmed.slice(sep.index + 1).toLowerCase();
+    const ns = namespaces.find(n => n.name.toLowerCase() === nsWanted);
+
+    if (ns) {
+      const matchedTool = Object.keys(ns.tools).find(
+        t => t.toLowerCase() === toolWanted,
+      );
+
+      if (matchedTool) return {namespace: ns.name, tool: matchedTool};
+    }
+  }
+
+  const wanted = trimmed.toLowerCase();
+  const matches: Array<{namespace: string; tool: string}> = [];
+
+  for (const ns of namespaces) {
+    const matchedTool = Object.keys(ns.tools).find(
+      t => t.toLowerCase() === wanted,
     );
 
-    if (!matched || matched === toolCall.toolName) return null;
-
-    const repairedInput = repairJsonInput(toolCall.input);
-
-    return {
-      ...toolCall,
-      toolName: matched,
-      ...(repairedInput ? {input: repairedInput} : {}),
-    };
+    if (matchedTool) matches.push({namespace: ns.name, tool: matchedTool});
   }
 
-  if (InvalidToolInputError.isInstance(error)) {
-    const repaired = repairJsonInput(toolCall.input);
-    if (!repaired || repaired === toolCall.input) return null;
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
 
-    return {
-      ...toolCall,
-      input: repaired,
-    };
-  }
+/**
+ * Deterministic `streamText` tool-call repair handler (no extra LLM calls).
+ * Respects and returns model-facing tool names as present in `tools`, and rewrites direct calls to uniquely
+ * matching deferred catalog tools (e.g. `show_page`) into `call_tool`.
+ */
+export function createRepairToolCall(
+  opts?: RepairToolCallOptions,
+): ToolCallRepairFunction<ToolSet> {
+  return async ({toolCall, tools, error}) => {
+    if (NoSuchToolError.isInstance(error)) {
+      const wanted = toolCall.toolName.trim().toLowerCase();
+      const matched = Object.keys(tools).find(
+        name => name.toLowerCase() === wanted,
+      );
 
-  return null;
-};
+      if (matched && matched !== toolCall.toolName) {
+        const repairedInput = repairJsonInput(toolCall.input);
+
+        return {
+          ...toolCall,
+          toolName: matched,
+          ...(repairedInput ? {input: repairedInput} : {}),
+        };
+      }
+
+      if (opts?.deferred) {
+        const callToolName = Object.keys(tools).find(
+          name => (opts.names?.[name] ?? name) === CALL_TOOL,
+        );
+
+        if (!callToolName) return null;
+
+        const resolved = resolveDeferredTool(
+          toolCall.toolName,
+          opts.deferred(),
+        );
+
+        if (!resolved) return null;
+
+        let args: unknown;
+
+        if (toolCall.input.trim() === '') {
+          args = {};
+        } else {
+          const repairedInput = repairJsonInput(toolCall.input);
+          if (!repairedInput) return null;
+          args = JSON.parse(repairedInput);
+        }
+
+        return {
+          ...toolCall,
+          toolName: callToolName,
+          input: JSON.stringify({
+            namespace: resolved.namespace,
+            tool: resolved.tool,
+            arguments: args,
+          }),
+        };
+      }
+
+      return null;
+    }
+
+    if (InvalidToolInputError.isInstance(error)) {
+      const repaired = repairJsonInput(toolCall.input);
+      if (!repaired || repaired === toolCall.input) return null;
+
+      return {
+        ...toolCall,
+        input: repaired,
+      };
+    }
+
+    return null;
+  };
+}

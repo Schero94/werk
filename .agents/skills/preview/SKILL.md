@@ -39,7 +39,7 @@ Fidelity rules:
    (`./node_modules/*`); see `.n8n-loop/pages/3be43510-5aa1-471c-a0af-f8d09c81af6f/automations/tsconfig.json`. Run
    `npx tsc -p <that tsconfig> | grep pages` from `apps/desktop`. Its `walk.cjs` clicks through views and prints
    each one's text and any errors.
-6. `show_page` with `dir` set to `.n8n-loop/pages/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
+6. Call `show_page` (via `call_tool` in the `display` namespace) with `dir` set to `.n8n-loop/pages/<thread>/<name>/out`. A shown card is a snapshot: rebuilding
    afterwards doesn't change it, so show it again.
 
 Whole app: to preview the real `<App />` (window bar, rail, sidebar, transcript), mock `window.n8nLoop` as a `Proxy`:

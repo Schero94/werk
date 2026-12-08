@@ -82,6 +82,7 @@ import {
   commandTools,
   type Tools,
 } from '../capabilities/tools/registry.ts';
+import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
@@ -116,7 +117,7 @@ import {
   SLOW_WAIT_MS,
 } from './model-retry.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
-import {repairToolCall} from './repair-tool-call.ts';
+import {createRepairToolCall} from './repair-tool-call.ts';
 import type {SessionOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
@@ -1056,6 +1057,17 @@ export class Session {
     return this.systemPrompt;
   }
 
+  /** Deferred namespaces currently reachable via `call_tool`, with live namespaces overriding static ones. */
+  private currentDeferred(): readonly ToolNamespace[] {
+    const staticNs = this.extra.deferred ?? [];
+    const liveNs = this.extra.liveDeferred?.();
+    if (!liveNs?.length) return staticNs;
+    const byName = new Map(staticNs.map(ns => [ns.name, ns]));
+    for (const ns of liveNs) byName.set(ns.name, ns);
+
+    return [...byName.values()];
+  }
+
   /**
    * Starts the user message at `index` with what the model should know about where it works: the whole context when
    * the conversation hasn't had it yet, else a reminder of what changed since it was last given, if anything did.
@@ -1422,7 +1434,10 @@ export class Session {
     const result = streamText({
       ...params,
       maxRetries: 0,
-      repairToolCall,
+      repairToolCall: createRepairToolCall({
+        deferred: () => this.currentDeferred(),
+        names,
+      }),
       abortSignal: callSignal,
     });
 

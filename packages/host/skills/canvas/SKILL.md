@@ -3,7 +3,7 @@ name: canvas
 description: Explain code, data or architecture with a picture inside your reply, using show_page and html, instead of prose or ASCII art. Use for a diagram, a sequence, a chart of numbers, current vs proposed, an annotated walkthrough, or any visual you design for the question. Also says how to find, ask for and save the design every page in a project follows. Not for how an app or screen looks; that's the prototype skill.
 ---
 
-A canvas is a page you write as HTML and show with `show_page`'s `html`. It appears inside your reply as part of it: no card, no title bar, no background of its own, as wide as the text (about 770px) and as tall as what it holds. It follows the app's light or dark mode and the design saved for the project. The user can open it full size in a tab.
+A canvas is a page you write as HTML and show with `show_page`'s `html` (called via `call_tool` in the tool catalog's `display` namespace). It appears inside your reply as part of it: no card, no title bar, no background of its own, as wide as the text (about 770px) and as tall as what it holds. It follows the app's light or dark mode and the design saved for the project. The user can open it full size in a tab.
 
 ## Make the page for the question
 

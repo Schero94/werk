@@ -18,8 +18,13 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
+import {
+  createRepairToolCall,
   repairJsonInput,
-  repairToolCall,
 } from '../../src/control/loop/repair-tool-call.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {baseModelHarness} from '../../src/intelligence/models/harness/registry.ts';
@@ -74,6 +79,8 @@ const dummyTools: ToolSet = {
     inputSchema: z.object({path: z.string()}),
   }),
 };
+
+const repairToolCall = createRepairToolCall();
 
 const repairArgs = (
   toolName: string,
@@ -290,4 +297,135 @@ test('Session drains user steers on invalid-step recovery and resets the invalid
   // Without resetting on steer, 5 invalid steps would have failed at step 4.
   assert.equal(modelCalls, 6);
   assert.ok(events.some(e => e.type === 'turn.steered'));
+});
+
+test('createRepairToolCall rewrites direct calls to deferred catalog tools into call_tool', async () => {
+  const showPage = toolFromDef({
+    description: 'Show a page',
+    schema: z.object({title: z.string(), html: z.string()}),
+    run: async input => ok(`shown:${input.title}`, 'show_page'),
+  });
+
+  const dupTool = toolFromDef({
+    description: 'Duplicate name',
+    schema: z.object({}),
+    run: async () => ok('ok', 'dup'),
+  });
+
+  const namespaces: ToolNamespace[] = [
+    {
+      name: 'display',
+      summary: 'Display',
+      tools: {show_page: showPage, dup: dupTool},
+    },
+    {name: 'other', summary: 'Other', tools: {dup: dupTool}},
+  ];
+
+  const toolsWithCatalog: ToolSet = {
+    ...dummyTools,
+    call_tool_v2: tool({
+      description: 'Call deferred tool',
+      inputSchema: z.object({
+        namespace: z.string(),
+        tool: z.string(),
+        arguments: z.record(z.string(), z.unknown()),
+      }),
+    }),
+  };
+
+  const repair = createRepairToolCall({
+    deferred: () => namespaces,
+    names: {call_tool_v2: 'call_tool'},
+  });
+
+  const runRepair = (toolName: string, input: string) =>
+    repair({
+      instructions: undefined,
+      system: undefined,
+      messages: [],
+      toolCall: {type: 'tool-call', toolCallId: 'c1', toolName, input},
+      tools: toolsWithCatalog,
+      inputSchema: async () => ({type: 'object'}),
+      error: new NoSuchToolError({
+        toolName,
+        availableTools: Object.keys(toolsWithCatalog),
+      }),
+    });
+
+  // Unique bare deferred tool name -> rewritten to model-facing call_tool name
+  const bare = await runRepair(
+    'show_page',
+    '{"title": "Bots", "html": "<p>hi</p>",}',
+  );
+
+  assert.equal(bare?.toolName, 'call_tool_v2');
+  assert.deepEqual(JSON.parse(bare?.input ?? ''), {
+    namespace: 'display',
+    tool: 'show_page',
+    arguments: {title: 'Bots', html: '<p>hi</p>'},
+  });
+
+  // Qualified namespace.tool name -> resolved even when bare name is ambiguous
+  const qualified = await runRepair('display.dup', '');
+  assert.equal(qualified?.toolName, 'call_tool_v2');
+  assert.deepEqual(JSON.parse(qualified?.input ?? ''), {
+    namespace: 'display',
+    tool: 'dup',
+    arguments: {},
+  });
+
+  // Ambiguous bare name across namespaces -> not guessed
+  assert.equal(await runRepair('dup', '{}'), null);
+
+  // Unknown tool -> null
+  assert.equal(await runRepair('nonexistent_tool', '{}'), null);
+});
+
+test('Session transparently routes a direct show_page call to call_tool when deferred in display', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-deferred-repair-'));
+  const events: CoreEvent[] = [];
+  const calls: Array<{title: string; html: string}> = [];
+
+  const displayNs: ToolNamespace = {
+    name: 'display',
+    summary: 'Display tools',
+    tools: {
+      show_page: toolFromDef({
+        description: 'Show a page',
+        schema: z.object({title: z.string(), html: z.string()}),
+        run: async input => {
+          calls.push(input);
+
+          return ok(`rendered ${input.title}`, 'show_page');
+        },
+      }),
+    },
+  };
+
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        toolCallStream(
+          'c1',
+          'show_page',
+          JSON.stringify({title: 'Bot Architecture', html: '<div>ok</div>'}),
+          {withInputStart: true},
+        ),
+        textStream('Shown the diagram.'),
+      ],
+    }),
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    loadTools: async () => ({tools: {}, deferred: [displayNs]}),
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'show me a diagram'});
+  const turn = events.findLast(e => e.type === 'turn.finished');
+  assert.equal(turn?.status, 'completed');
+  assert.deepEqual(calls, [{title: 'Bot Architecture', html: '<div>ok</div>'}]);
+
+  const finished = events.filter(e => e.type === 'tool.finished');
+  assert.equal(finished.length, 1);
+  assert.equal(finished[0]?.ok, true);
+  assert.match(finished[0]?.output ?? '', /rendered Bot Architecture/);
 });

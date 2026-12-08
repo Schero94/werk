@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {existsSync, mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {Session} from '@n8n-loop/core';
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
+import {simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
 
 import {ThemeChoices} from '../src/canvas/canvas-theme.ts';
 import {codeGuideTools} from '../src/canvas/code-guide.ts';
@@ -119,4 +123,105 @@ test('show_page attaches inspector screenshots to ToolResult.images for dir prev
   assert.equal(result.images?.[0]?.mediaType, 'image/png');
   assert.deepEqual(result.images?.[0]?.data, fakePng);
   assert.match(result.output, /Inspect the attached screenshot/);
+});
+
+test('Session end-to-end routes a direct show_page call through real displayTools and writes the canvas', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-e2e-show-page-'));
+  const threadDir = path.join(dir, 'thread');
+  const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
+  const events: CoreEvent[] = [];
+  let inspectedUrl: string | undefined;
+
+  const provider = displayTools({
+    guide: codeGuideTools({threadDir, deferred: true}),
+    view: viewTools({deferred: true}),
+    page: pageTools({
+      threadId: 't-e2e',
+      threadDir,
+      sandbox,
+      projectKey: 'p1',
+      choices: new ThemeChoices(path.join(dir, 'themes.json')),
+      deferred: true,
+      inspect: async opts => {
+        inspectedUrl = opts.url;
+
+        return {errors: [], issues: []};
+      },
+    }),
+    directView: false,
+  });
+
+  const usage = {
+    inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+    outputTokens: {total: 5, text: 5, reasoning: 0},
+  };
+
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        {
+          stream: simulateReadableStream({
+            chunks: [
+              {
+                type: 'tool-input-start' as const,
+                id: 'c-page',
+                toolName: 'show_page',
+              },
+              {
+                type: 'tool-call' as const,
+                toolCallId: 'c-page',
+                toolName: 'show_page',
+                input: JSON.stringify({
+                  title: 'Bot Communication',
+                  html: '<div id="dg"></div><p>Bot A -> Bot B</p>',
+                }),
+              },
+              {
+                type: 'finish' as const,
+                usage,
+                finishReason: {
+                  unified: 'tool-calls' as const,
+                  raw: 'tool-calls',
+                },
+              },
+            ],
+          }),
+        },
+        {
+          stream: simulateReadableStream({
+            chunks: [
+              {type: 'text-start' as const, id: 't1'},
+              {
+                type: 'text-delta' as const,
+                id: 't1',
+                delta: 'Here is the diagram.',
+              },
+              {type: 'text-end' as const, id: 't1'},
+              {
+                type: 'finish' as const,
+                usage,
+                finishReason: {unified: 'stop' as const, raw: 'stop'},
+              },
+            ],
+          }),
+        },
+      ],
+    }),
+    sandbox,
+    loadTools: async () => provider,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle({type: 'session.message', text: 'show me a diagram'});
+
+  const turn = events.findLast(e => e.type === 'turn.finished');
+  assert.equal(turn?.status, 'completed');
+
+  const finished = events.filter(e => e.type === 'tool.finished');
+  assert.equal(finished.length, 1);
+  assert.equal(finished[0]?.ok, true);
+  assert.equal(finished[0]?.callId, 'c-page');
+  assert.equal(finished[0]?.summary, 'Bot Communication');
+  assert.match(inspectedUrl ?? '', /index\.html/);
+  assert.equal(existsSync(path.join(threadDir, 'previews')), true);
 });

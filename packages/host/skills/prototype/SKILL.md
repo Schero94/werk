@@ -3,7 +3,7 @@ name: prototype
 description: Show how an app, screen or component looks or behaves by building a page from the project's real components with fake data, and showing it with show_page and dir. Use for a UI you changed, a mockup, design options to compare, or a designed HTML page the user asked for, in any project and stack.
 ---
 
-A prototype is a page you build into a folder and show with `show_page`'s `dir`, live in the chat, for the user to open full size and try. Use it when seeing or clicking through something helps more than describing it: a UI you built or changed, design options to compare, a richer explanation that needs the project's own components, or a designed page the user asked for.
+A prototype is a page you build into a folder and show with `show_page`'s `dir` (called via `call_tool` in the tool catalog's `display` namespace), live in the chat, for the user to open full size and try. Use it when seeing or clicking through something helps more than describing it: a UI you built or changed, design options to compare, a richer explanation that needs the project's own components, or a designed page the user asked for.
 
 - Think about what will help the user decide. When they're exploring how a UI could work, trying a few real options usually says more than reading about them, so a quick prototype of each is often the better answer than a write-up, and it's cheaper than building the wrong one for real. Prefer it to ASCII art or long tables. Don't use it for changes with no visible effect.
 - For a diagram of code, architecture or data, use a canvas instead (the canvas skill): you write it as HTML, it needs no build, and it appears inside your reply.
