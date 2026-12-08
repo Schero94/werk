@@ -56,8 +56,8 @@ test("while a bot works, only its first words show; its steps and notes don't", 
   ]);
 
   assert.deepEqual(botSteps(t.items), [
-    'Read 1 file',
     'Used linear: list issues',
+    'Read 1 file',
   ]);
 });
 

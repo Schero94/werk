@@ -457,16 +457,34 @@ export const APP_TOOL_LABELS: Record<string, string> = {
 export interface LabelPart {
   text: string;
   mcp?: {server: string; tools: string[]; count: number};
+  /** Extra detail shown on hover when the label itself was shortened or rolled up. */
+  title?: string;
 }
 
-export function activityLabel(items: ActivityItem[]): LabelPart[] {
-  const counts = new Map<
+const EXPLORE_TOOLS = new Set(['read_file', 'list_files', 'search', 'grep']);
+
+/**
+ * Completed work (rolled up and ordered by signal) alongside any calls still running.
+ * Keeps `ActivityGroup` short on a single line while letting `activityLabel` flatten both.
+ */
+export function activitySummary(items: ActivityItem[]): {
+  done: LabelPart[];
+  live: string[];
+} {
+  const exploreCounts = new Map<
     string,
     {tool: string; calls: number; paths: Set<string>}
   >();
 
-  const servers = new Map<string, {tools: Set<string>; count: number}>();
+  const exploredFiles = new Set<string>();
 
+  const counts = new Map<
+    string,
+    {tool: string; calls: number; paths: Set<string>; priority: number}
+  >();
+
+  const servers = new Map<string, {tools: Set<string>; count: number}>();
+  const skills = new Set<string>();
   const writing: string[] = [];
 
   for (const i of items) {
@@ -490,37 +508,69 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
       s.tools.add(mcp.tool.replace(/_/g, ' '));
       s.count++;
       servers.set(mcp.server, s);
-    } else {
-      // Tools that read the same ("edited" for edit_file and multi_edit) share one entry, and file tools count
-      // distinct files rather than calls, so five edits to one file read "edited 1 file".
+      continue;
+    }
+
+    if (i.tool === LOAD_SKILL) {
+      skills.add(skillName(i.input));
+      continue;
+    }
+
+    if (EXPLORE_TOOLS.has(i.tool)) {
       const verbs = TOOL_VERBS[i.tool];
       const key = verbs ? verbs.join(' ') : i.tool;
-      const path = verbs?.[1] === 'file' ? filePath(i.input) : undefined;
-      const entry = counts.get(key) ?? {
+      const path = i.tool === 'read_file' ? filePath(i.input) : undefined;
+      const entry = exploreCounts.get(key) ?? {
         tool: i.tool,
         calls: 0,
         paths: new Set<string>(),
       };
 
       entry.calls++;
-      if (path) entry.paths.add(path);
-      counts.set(key, entry);
+
+      if (path) {
+        entry.paths.add(path);
+        exploredFiles.add(path);
+      }
+
+      exploreCounts.set(key, entry);
+      continue;
     }
+
+    // Tools that read the same ("edited" for edit_file and multi_edit) share one entry, and file tools count
+    // distinct files rather than calls, so five edits to one file read "edited 1 file".
+    const verbs = TOOL_VERBS[i.tool];
+    const key = verbs ? verbs.join(' ') : i.tool;
+    const path = verbs?.[1] === 'file' ? filePath(i.input) : undefined;
+    const priority =
+      i.tool === 'edit_file' ||
+      i.tool === 'multi_edit' ||
+      i.tool === 'write_file'
+        ? 1
+        : i.tool === 'run_command'
+          ? 2
+          : i.tool in APP_TOOL_LABELS
+            ? 5
+            : 4;
+
+    const entry = counts.get(key) ?? {
+      tool: i.tool,
+      calls: 0,
+      paths: new Set<string>(),
+      priority,
+    };
+
+    entry.calls++;
+    if (path) entry.paths.add(path);
+    counts.set(key, entry);
   }
 
-  const parts = [...counts.values()].map(({tool, calls, paths}): LabelPart => {
-    if (tool in APP_TOOL_LABELS) return {text: APP_TOOL_LABELS[tool]!};
+  const ordered: {priority: number; part: LabelPart}[] = [];
 
-    if (tool === LOAD_SKILL) {
-      const names = new Set(
-        items.flatMap(i =>
-          i.kind === 'tool' && i.tool === tool ? [skillName(i.input)] : [],
-        ),
-      );
-
-      return {
-        text: `loaded ${names.size === 1 ? 'skill' : 'skills'} ${[...names].join(', ')}`,
-      };
+  for (const {tool, calls, paths, priority} of counts.values()) {
+    if (tool in APP_TOOL_LABELS) {
+      ordered.push({priority, part: {text: APP_TOOL_LABELS[tool]!}});
+      continue;
     }
 
     // A bot handing work over reads as whom it asked: "asked Scout".
@@ -543,31 +593,89 @@ export function activityLabel(items: ActivityItem[]): LabelPart[] {
           (i.input as {answering?: unknown})?.answering === true,
       );
 
-      return {
-        text: `${answers ? 'replied to' : 'asked'} ${[...names].join(', ') || 'another bot'}`,
-      };
+      ordered.push({
+        priority: 2.5,
+        part: {
+          text: `${answers ? 'replied to' : 'asked'} ${[...names].join(', ') || 'another bot'}`,
+        },
+      });
+
+      continue;
     }
 
     const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];
     const n = paths.size > 0 ? paths.size : calls;
 
-    return {text: `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`};
-  });
-
-  // Built-in work reads first ("Ran 7 commands"), then one entry per MCP server.
-  for (const [server, s] of servers) {
-    parts.push({
-      text: server,
-      mcp: {server, tools: [...s.tools], count: s.count},
+    ordered.push({
+      priority,
+      part: {text: `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`},
     });
   }
 
-  for (const text of new Set(writing)) parts.push({text});
+  for (const [server, s] of servers) {
+    ordered.push({
+      priority: 2.5,
+      part: {
+        text: server,
+        mcp: {server, tools: [...s.tools], count: s.count},
+      },
+    });
+  }
+
+  if (exploreCounts.size >= 2) {
+    const breakdown = [...exploreCounts.values()]
+      .map(({tool, calls, paths}) => {
+        const [verb, noun] = TOOL_VERBS[tool] ?? [
+          tool.replace(/_/g, ' '),
+          'time',
+        ];
+
+        const n = paths.size > 0 ? paths.size : calls;
+
+        return `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`;
+      })
+      .join(' · ');
+
+    const text =
+      exploredFiles.size > 0
+        ? `explored ${exploredFiles.size} ${exploredFiles.size === 1 ? 'file' : 'files'}`
+        : 'explored workspace';
+
+    ordered.push({priority: 3, part: {text, title: breakdown}});
+  } else if (exploreCounts.size === 1) {
+    const {tool, calls, paths} = [...exploreCounts.values()][0]!;
+    const [verb, noun] = TOOL_VERBS[tool] ?? [tool.replace(/_/g, ' '), 'time'];
+    const n = paths.size > 0 ? paths.size : calls;
+    ordered.push({
+      priority: 3,
+      part: {text: `${verb} ${n} ${noun}${n === 1 ? '' : 's'}`},
+    });
+  }
+
+  if (skills.size > 0) {
+    ordered.push({
+      priority: 4.5,
+      part: {
+        text: `loaded ${skills.size} ${skills.size === 1 ? 'skill' : 'skills'}`,
+        title: [...skills].join(', '),
+      },
+    });
+  }
+
+  ordered.sort((a, b) => a.priority - b.priority);
+
+  return {done: ordered.map(o => o.part), live: [...new Set(writing)]};
+}
+
+export function activityLabel(items: ActivityItem[]): LabelPart[] {
+  const {done, live} = activitySummary(items);
+  const parts: LabelPart[] = [...done, ...live.map(text => ({text}))];
 
   if (parts.length === 0) return [{text: 'Reviewed changes'}];
   const first = parts[0]!;
   if (!first.mcp)
     parts[0] = {
+      ...first,
       text: first.text.charAt(0).toUpperCase() + first.text.slice(1),
     };
 

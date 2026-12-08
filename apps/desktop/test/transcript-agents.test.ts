@@ -6,6 +6,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {
   activityLabel,
+  activitySummary,
   groupItems,
 } from '../src/renderer/src/features/transcript/group-items.ts';
 import {
@@ -314,4 +315,118 @@ test("usage by day includes subagents' model calls", () => {
 
   assert.equal(entry?.calls, 1);
   assert.equal(entry?.usage.inputTokens, 100);
+});
+
+test('activitySummary rolls up exploration, shortens skills, prioritizes edits, and separates live calls', () => {
+  const summary = activitySummary([
+    {
+      kind: 'tool',
+      id: '1',
+      tool: 'search',
+      input: {pattern: 'a'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '2',
+      tool: 'search',
+      input: {pattern: 'b'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '3',
+      tool: 'read_file',
+      input: {path: 'a.ts'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '4',
+      tool: 'read_file',
+      input: {path: 'b.ts'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '5',
+      tool: 'list_files',
+      input: {},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '6',
+      tool: 'load_skill',
+      input: {name: 'run-tests-and-typecheck'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '7',
+      tool: 'edit_file',
+      input: {path: 'a.ts'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '8',
+      tool: 'run_command',
+      input: {command: 'pnpm test'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '9',
+      tool: 'run_command',
+      input: {command: 'pnpm lint'},
+      output: '',
+      status: 'running',
+    },
+  ]);
+
+  assert.deepEqual(
+    summary.done.map(p => p.text),
+    ['edited 1 file', 'ran 1 command', 'explored 2 files', 'loaded 1 skill'],
+  );
+
+  assert.equal(
+    summary.done[2]?.title,
+    'searched 2 times · read 2 files · listed 1 folder',
+  );
+
+  assert.equal(summary.done[3]?.title, 'run-tests-and-typecheck');
+  assert.deepEqual(summary.live, ['running command…']);
+});
+
+test('activitySummary keeps a single exploration tool specific', () => {
+  const summary = activitySummary([
+    {
+      kind: 'tool',
+      id: '1',
+      tool: 'read_file',
+      input: {path: 'a.ts'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '2',
+      tool: 'read_file',
+      input: {path: 'b.ts'},
+      output: '',
+      status: 'ok',
+    },
+  ]);
+
+  assert.deepEqual(summary.done, [{text: 'read 2 files'}]);
+  assert.deepEqual(summary.live, []);
 });

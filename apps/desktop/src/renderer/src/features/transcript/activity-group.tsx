@@ -11,9 +11,24 @@ import {McpLogo} from '@/features/mcp';
 import {cn} from '@/lib/utils';
 
 import {ExpandedContext, groupKeys, isOpen, setOpen} from './expanded';
-import {type ActivityItem, activityLabel} from './group-items';
+import {
+  type ActivityItem,
+  activitySummary,
+  type LabelPart,
+} from './group-items';
 import {ToolRow} from './tool-row';
 import type {Item} from './transcript-reducer';
+
+const MAX_VISIBLE_PARTS = 3;
+
+function capitalizePart(part: LabelPart): LabelPart {
+  if (part.mcp) return part;
+
+  return {
+    ...part,
+    text: part.text.charAt(0).toUpperCase() + part.text.slice(1),
+  };
+}
 
 export function ActivityGroup({
   items,
@@ -33,6 +48,28 @@ export function ActivityGroup({
   const expanded = useContext(ExpandedContext);
   const keys = groupKeys(items);
 
+  const {done, live} = activitySummary(items);
+  const shown = done.slice(0, MAX_VISIBLE_PARTS);
+  const hidden = done.slice(MAX_VISIBLE_PARTS);
+  const hiddenTitle = hidden
+    .map(p =>
+      p.mcp
+        ? `${p.mcp.server} ${mcpSummary(p.mcp.tools, p.mcp.count)}`
+        : p.title
+          ? `${p.text} (${p.title})`
+          : p.text,
+    )
+    .join(' · ');
+
+  const displayParts: LabelPart[] =
+    shown.length > 0
+      ? [capitalizePart(shown[0]!), ...shown.slice(1)]
+      : live.length > 0
+        ? [capitalizePart({text: live[0]!})]
+        : [{text: 'Reviewed changes'}];
+
+  const pinnedLive = shown.length > 0 && live.length > 0 ? live[0] : undefined;
+
   return (
     <details
       className="group/activity"
@@ -49,10 +86,10 @@ export function ActivityGroup({
           className="shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) group-open/activity:rotate-90"
         />
         <span className="inline-flex min-w-0 items-center gap-1.5 overflow-hidden">
-          {activityLabel(items).map((part, i) => (
+          {displayParts.map((part, i) => (
             <span
-              key={part.text}
-              className="inline-flex min-w-0 shrink-0 items-center gap-1.5 last:shrink"
+              key={part.mcp ? `mcp:${part.mcp.server}` : part.text}
+              className="inline-flex min-w-0 shrink items-center gap-1.5"
             >
               {i > 0 && <Dot />}
               {part.mcp ? (
@@ -66,11 +103,30 @@ export function ActivityGroup({
                   </span>
                 </>
               ) : (
-                <span className="truncate">{part.text}</span>
+                <span className="truncate" title={part.title}>
+                  {part.text}
+                </span>
               )}
             </span>
           ))}
+          {hidden.length > 0 && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 text-muted-soft/80"
+              title={hiddenTitle}
+            >
+              <Dot />+{hidden.length} more
+            </span>
+          )}
         </span>
+        {pinnedLive && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 text-muted-ink"
+            title={live.length > 1 ? live.join(', ') : undefined}
+          >
+            <Dot />
+            <span>{pinnedLive}</span>
+          </span>
+        )}
         {tail && (
           <span className="inline-flex shrink-0 items-center gap-1.5">
             <Dot />
