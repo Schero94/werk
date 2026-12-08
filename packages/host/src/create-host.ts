@@ -178,6 +178,7 @@ export async function createHost({
           .map(t => t.id);
 
         context.triggers.stop();
+        context.commitWatch.stop();
         context.bots.stop();
         context.queue.dispose();
         context.fileWatch.stop();

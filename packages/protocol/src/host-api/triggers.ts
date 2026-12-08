@@ -17,6 +17,7 @@ export const TRIGGER_EVENT_TYPES = [
   'thread.finished',
   'thread.needs-you',
   'git.finished',
+  'git.committed',
   'thread.archived',
 ] as const;
 export const TriggerEventType = z.enum(TRIGGER_EVENT_TYPES);
@@ -52,6 +53,7 @@ export interface TriggerFieldSpec {
 export const TRIGGER_SUBJECTS = [
   {id: 'thread', label: 'A thread'},
   {id: 'branch', label: 'A branch update'},
+  {id: 'commit', label: 'A commit'},
 ] as const;
 export type TriggerSubject = (typeof TRIGGER_SUBJECTS)[number]['id'];
 
@@ -211,6 +213,17 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
       PROJECT_FIELD,
     ],
     example: 'If it failed, look at the conflict and suggest how to fix it.',
+  }),
+  event({
+    type: 'git.committed',
+    source: 'loop',
+    subject: 'commit',
+    action: 'is made',
+    description:
+      'A new commit is made on any branch in one of your local projects.',
+    fields: [PROJECT_FIELD],
+    example:
+      'Review the diff for bugs or missing tests and tell me if anything needs fixing.',
   }),
   event({
     type: 'thread.archived',

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
@@ -13,8 +16,13 @@ import {
 
 import {Bots} from '../src/bots/bots.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
+import {git} from '../src/git/git.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
-import {LoopTriggerSource} from '../src/triggers/loop-source.ts';
+import {GitCommitWatcher} from '../src/triggers/git-commit-watch.ts';
+import {
+  type CommittedInfo,
+  LoopTriggerSource,
+} from '../src/triggers/loop-source.ts';
 import {TriggerHub} from '../src/triggers/trigger-hub.ts';
 
 const failed: TriggerEvent = {
@@ -134,6 +142,19 @@ test("a subject's actions list each event, then its narrowed forms right under i
     ['git.finished', 'git.finished:ok', 'git.finished:failed'],
   );
 
+  assert.deepEqual(
+    subjectActions('commit').map(a => ({value: a.value, action: a.action})),
+    [{value: 'git.committed', action: 'is made'}],
+  );
+
+  assert.equal(
+    describeTrigger(
+      {source: 'loop', event: 'git.committed', match: {project: ['web']}},
+      id => (id === 'web' ? 'Website' : undefined),
+    ),
+    'When a commit is made · Website',
+  );
+
   const when = {source: 'loop', event: 'thread.finished'} as const;
   assert.equal(triggerAction({...when, match: {status: ['failed']}}), 'fails');
   assert.equal(
@@ -167,6 +188,7 @@ test('a matching event posts the prompt and what happened into the bot, and coun
     ...failed,
     fields: {...failed.fields, status: 'completed'},
   });
+
   assert.equal(posted.length, 1, "a done thread doesn't match");
 });
 
@@ -403,4 +425,134 @@ test('a gathering trigger holds events and sends them as one message when its wi
 
   bots.tick();
   assert.equal(posted.length, 1, 'sent once');
+});
+
+test('the Loop source formats git.committed events with commit details', () => {
+  const got: TriggerEvent[] = [];
+  const hub = new TriggerHub(e => got.push(e));
+  const loop = new LoopTriggerSource({
+    thread: () => undefined,
+    projectName: id => (id === 'web' ? 'Website' : undefined),
+    ofBot: () => false,
+    events: () => [],
+    now: () => 42,
+  });
+
+  hub.add(loop);
+  hub.start();
+
+  loop.committed({
+    projectId: 'web',
+    folderPath: '/tmp/web',
+    branch: 'main',
+    hash: 'abcdef1234567890',
+    subject: 'Fix login redirect',
+    author: 'Ada',
+  });
+
+  assert.equal(got.length, 1);
+  assert.equal(got[0]?.type, 'git.committed');
+  assert.deepEqual(got[0]?.fields, {project: 'web'});
+  assert.equal(got[0]?.summary, 'Committed "Fix login redirect" on main');
+  assert.deepEqual(got[0]?.details, [
+    {label: 'Project', value: 'Website'},
+    {label: 'Folder', value: '/tmp/web'},
+    {label: 'Branch', value: 'main'},
+    {label: 'Commit', value: 'abcdef1 Fix login redirect'},
+    {label: 'Author', value: 'Ada'},
+  ]);
+});
+
+async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise(r => setTimeout(r, 25));
+  }
+
+  assert.fail('Timed out waiting for condition');
+}
+
+test('GitCommitWatcher emits on commits, amends and worktree commits, and ignores branch creation and reset', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-commit-watch-'));
+  const repo = join(dir, 'repo');
+  const wt = join(dir, 'wt');
+  const got: CommittedInfo[] = [];
+  let isActive = false;
+
+  const watcher = new GitCommitWatcher({
+    listRepos: () => [{projectId: 'p1', folderPath: repo}],
+    active: () => isActive,
+    onCommit: info => got.push(info),
+    debounceMs: 30,
+  });
+
+  try {
+    await git(dir, ['init', '-b', 'main', repo]);
+    await git(repo, ['config', 'user.name', 'Ada']);
+    await git(repo, ['config', 'user.email', 'ada@example.com']);
+    writeFileSync(join(repo, 'a.txt'), 'init\n');
+    await git(repo, ['add', 'a.txt']);
+    await git(repo, ['commit', '-m', 'Initial commit']);
+
+    // Inactive watcher does not fire.
+    watcher.start();
+    await watcher.refresh();
+    writeFileSync(join(repo, 'a.txt'), 'inactive\n');
+    await git(repo, ['add', 'a.txt']);
+    await git(repo, ['commit', '-m', 'While inactive']);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(got.length, 0);
+
+    // Activate watcher: baseline skips prior commits, new commit fires.
+    isActive = true;
+    await watcher.refresh();
+
+    writeFileSync(join(repo, 'a.txt'), 'v1\n');
+    await git(repo, ['add', 'a.txt']);
+    await git(repo, ['commit', '-m', 'Add feature']);
+    await waitFor(() => got.length === 1);
+    assert.equal(got[0]?.branch, 'main');
+    assert.equal(got[0]?.subject, 'Add feature');
+    assert.equal(got[0]?.author, 'Ada');
+    assert.equal(got[0]?.projectId, 'p1');
+
+    // Creating a branch does not fire.
+    await git(repo, ['checkout', '-b', 'feat/sub']);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(got.length, 1);
+
+    // Committing on the nested branch fires.
+    writeFileSync(join(repo, 'b.txt'), 'v2\n');
+    await git(repo, ['add', 'b.txt']);
+    await git(repo, ['commit', '-m', 'On feature branch']);
+    await waitFor(() => got.length === 2);
+    assert.equal(got[1]?.branch, 'feat/sub');
+    assert.equal(got[1]?.subject, 'On feature branch');
+
+    // Amending a commit fires.
+    writeFileSync(join(repo, 'b.txt'), 'v2-fixed\n');
+    await git(repo, ['add', 'b.txt']);
+    await git(repo, ['commit', '--amend', '-m', 'On feature branch (amended)']);
+    await waitFor(() => got.length === 3);
+    assert.equal(got[2]?.subject, 'On feature branch (amended)');
+
+    // Resetting back does not fire.
+    await git(repo, ['reset', '--hard', 'HEAD~1']);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(got.length, 3);
+
+    // Committing in a linked worktree fires via shared common dir.
+    await git(repo, ['worktree', 'add', '-b', 'wt-branch', wt, 'main']);
+    writeFileSync(join(wt, 'c.txt'), 'wt\n');
+    await git(wt, ['add', 'c.txt']);
+    await git(wt, ['commit', '-m', 'Worktree commit']);
+    await waitFor(() => got.length === 4);
+    assert.equal(got[3]?.branch, 'wt-branch');
+    assert.equal(got[3]?.subject, 'Worktree commit');
+  } finally {
+    watcher.stop();
+    rmSync(dir, {recursive: true, force: true});
+  }
 });

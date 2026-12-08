@@ -523,26 +523,30 @@ function TriggerRow({
           }}
           options={SUBJECT_CHOICES}
         />
-        <SettingsSelect
-          small
-          variant="ghost"
-          align="start"
-          aria-label="Does what"
-          heading={`${subjectLabel(spec.subject)}…`}
-          label={actionLabel}
-          value={
-            narrowed
-              ? `${spec.type}:${leadValues[0]}`
-              : leadValues.length
-                ? ANY
-                : spec.type
-          }
-          onValueChange={v => {
-            const a = actions.find(x => x.value === v);
-            if (a) choose(a.event, a.lead);
-          }}
-          options={actions.map(a => ({value: a.value, label: a.action}))}
-        />
+        {actions.length > 1 ? (
+          <SettingsSelect
+            small
+            variant="ghost"
+            align="start"
+            aria-label="Does what"
+            heading={`${subjectLabel(spec.subject)}…`}
+            label={actionLabel}
+            value={
+              narrowed
+                ? `${spec.type}:${leadValues[0]}`
+                : leadValues.length
+                  ? ANY
+                  : spec.type
+            }
+            onValueChange={v => {
+              const a = actions.find(x => x.value === v);
+              if (a) choose(a.event, a.lead);
+            }}
+            options={actions.map(a => ({value: a.value, label: a.action}))}
+          />
+        ) : (
+          <span className="px-1.5 type-caption text-ink">{actionLabel}</span>
+        )}
         <InfoTip label="About this trigger">
           {triggerDescription(trigger.when)}
         </InfoTip>

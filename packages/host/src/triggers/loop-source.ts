@@ -6,6 +6,15 @@ import type {GitJobOutcome} from '@n8n-loop/protocol/host-api/types';
 import {cardAsks} from '../bots/bot-handoff';
 import type {TriggerSource} from './trigger-hub';
 
+export interface CommittedInfo {
+  projectId: string;
+  folderPath: string;
+  branch: string;
+  hash: string;
+  subject: string;
+  author: string;
+}
+
 /** What the Loop source needs to know about the app's threads and projects. */
 export interface LoopSourceDeps {
   thread(
@@ -176,6 +185,30 @@ export class LoopTriggerSource implements TriggerSource {
         ...(project ? [{label: 'Project', value: project}] : []),
         {label: 'Where', value: job.place},
         ...(error ? [{label: 'Error', value: error}] : []),
+      ],
+    });
+  }
+
+  committed(info: CommittedInfo): void {
+    if (!this.emit) return;
+    const project = this.deps.projectName(info.projectId);
+    const shortHash = info.hash.slice(0, 7);
+    const subject = info.subject.trim() || '(no message)';
+    const clipped =
+      subject.length > 80 ? `${subject.slice(0, 80).trimEnd()}…` : subject;
+
+    this.emit({
+      source: 'loop',
+      type: 'git.committed',
+      at: this.now(),
+      fields: {project: info.projectId},
+      summary: `Committed "${clipped}" on ${info.branch}`,
+      details: [
+        ...(project ? [{label: 'Project', value: project}] : []),
+        {label: 'Folder', value: info.folderPath},
+        {label: 'Branch', value: info.branch},
+        {label: 'Commit', value: `${shortHash} ${subject}`},
+        ...(info.author ? [{label: 'Author', value: info.author}] : []),
       ],
     });
   }
