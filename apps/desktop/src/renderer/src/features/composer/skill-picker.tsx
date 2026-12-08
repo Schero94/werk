@@ -19,6 +19,7 @@ import {paletteItemClass} from '@/features/command-palette/command-palette';
  */
 export function SkillPicker({
   anchor,
+  side = 'top',
   skills,
   matches,
   active,
@@ -26,8 +27,9 @@ export function SkillPicker({
   onPick,
   onDismiss,
 }: {
-  /** What it opens above: the composer box. */
-  anchor: Element | null;
+  /** What it opens next to: the composer box, or the caret in focus mode. */
+  anchor: React.ComponentProps<typeof PopoverContent>['anchor'];
+  side?: 'top' | 'bottom';
   skills: SkillInfo[];
   matches: SkillInfo[];
   active: number;
@@ -53,7 +55,7 @@ export function SkillPicker({
     >
       <PopoverContent
         anchor={anchor}
-        side="top"
+        side={side}
         align="start"
         sideOffset={6}
         // Focus stays in the composer, where the search is typed.

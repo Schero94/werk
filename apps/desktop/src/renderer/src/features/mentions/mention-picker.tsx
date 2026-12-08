@@ -24,6 +24,7 @@ import type {MentionSection} from './mention-search';
  */
 export function MentionPicker({
   anchor,
+  side = 'top',
   sections,
   searching,
   active,
@@ -31,8 +32,9 @@ export function MentionPicker({
   onPick,
   onDismiss,
 }: {
-  /** What it opens above: the composer box. */
-  anchor: Element | null;
+  /** What it opens next to: the composer box, or the caret in focus mode. */
+  anchor: React.ComponentProps<typeof PopoverContent>['anchor'];
+  side?: 'top' | 'bottom';
   sections: MentionSection[];
   /** Files are still being looked for. */
   searching: boolean;
@@ -62,7 +64,7 @@ export function MentionPicker({
     >
       <PopoverContent
         anchor={anchor}
-        side="top"
+        side={side}
         align="start"
         sideOffset={6}
         // Focus stays in the composer, where the search is typed.

@@ -1,4 +1,6 @@
 import {
+  CommandIcon,
+  CornerDownLeftIcon,
   Loader2Icon,
   LogOutIcon,
   MonitorIcon,
@@ -20,6 +22,7 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
+import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
   type ColorMode,
@@ -46,6 +49,25 @@ const options = [
   {value: 'light', label: 'Light', icon: <SunIcon size={12} />},
   {value: 'dark', label: 'Dark', icon: <MoonIcon size={12} />},
 ];
+
+const sendKeyOptions = () => {
+  const modLabel = modEnterLabel();
+
+  return [
+    {
+      value: 'enter',
+      label: 'Enter',
+      description: 'Press Enter to send, Shift+Enter for a new line.',
+      icon: <CornerDownLeftIcon size={12} />,
+    },
+    {
+      value: 'mod-enter',
+      label: modLabel,
+      description: `Press ${modLabel} to send, Enter for a new line.`,
+      icon: <CommandIcon size={12} />,
+    },
+  ];
+};
 
 const wordOptions = [
   {
@@ -335,6 +357,9 @@ export function EditorTab({blurb}: {blurb: string}) {
   const fixed = picked ? themeMode(picked.css) : null;
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
+  const sendKey = useSendKey();
+  const sendOptions = sendKeyOptions();
+  const chosenSendKey = sendOptions.find(option => option.value === sendKey);
 
   return (
     <>
@@ -366,6 +391,31 @@ export function EditorTab({blurb}: {blurb: string}) {
               options={options}
               onValueChange={value => {
                 if (isThemePreference(value)) setThemePreference(value);
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Composer"
+        hint="How the prompt box behaves when you type and send."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Send message"
+            description={
+              chosenSendKey?.description ??
+              'Choose which key sends a message from the composer.'
+            }
+          >
+            <SettingsSelect
+              aria-label="Send message"
+              label={chosenSendKey?.label}
+              value={sendKey}
+              options={sendOptions}
+              onValueChange={value => {
+                if (isSendKey(value)) setSendKey(value);
               }}
             />
           </SettingsRow>

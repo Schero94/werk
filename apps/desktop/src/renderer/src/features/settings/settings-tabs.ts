@@ -23,7 +23,8 @@ export const SETTINGS_TABS = [
     label: 'Editor',
     icon: MonitorIcon,
     blurb: 'Set how n8n Loop looks and reads on this device.',
-    keywords: 'appearance theme dark mode light working status words',
+    keywords:
+      'appearance theme dark mode light composer send enter cmd shortcut working status words',
   },
   {
     id: 'models',

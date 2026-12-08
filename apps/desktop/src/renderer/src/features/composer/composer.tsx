@@ -1,6 +1,8 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 
 import {
   AttachmentChip,
@@ -13,6 +15,7 @@ import type {MentionScope} from '@/features/mentions';
 import {host, previewSrc} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {sendKeyLabel, useSendKey} from '@/lib/send-key';
 import {cn} from '@/lib/utils';
 
 import {ComposerInput, type ComposerInputHandle} from './composer-input';
@@ -297,6 +300,54 @@ export function Composer({
 
   const queueing = running && onQueue !== undefined;
   const mode = WHILE_RUNNING[whileRunning];
+  const sendKey = useSendKey();
+  const modSubmit = sendKey === 'mod-enter';
+  const submitShortcut = sendKeyLabel(sendKey);
+  const focusShortcut =
+    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
+      ? '⇧⌘X'
+      : 'Ctrl+Shift+X';
+
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  const focused = !disabled && focusKey === draftKey;
+  const setFocused = useCallback(
+    (next: boolean | ((v: boolean) => boolean)) => {
+      setFocusKey(prev => {
+        const current = prev === draftKey;
+        const open = typeof next === 'function' ? next(current) : next;
+
+        return open ? draftKey : null;
+      });
+    },
+    [draftKey],
+  );
+
+  useEffect(() => {
+    if (disabled) return;
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+
+      if (e.key === 'Escape' && focused) {
+        e.preventDefault();
+        setFocused(false);
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'x'
+      ) {
+        const target = e.target as HTMLElement | null;
+        if (!focused && target?.closest?.('.xterm, [role="dialog"]')) return;
+        e.preventDefault();
+        setFocused(v => !v);
+      }
+    };
+
+    window.addEventListener('keydown', onKey);
+
+    return () => window.removeEventListener('keydown', onKey);
+  }, [disabled, focused, setFocused]);
 
   const submit = () => {
     if (!canSend || disabled) return;
@@ -304,6 +355,7 @@ export function Composer({
     if (btwQuestion && onBtw) {
       onBtw(btwQuestion);
       input.current?.set([]);
+      setFocused(false);
 
       return;
     }
@@ -313,6 +365,7 @@ export function Composer({
     else onSend(text.trim(), attachments.items);
     input.current?.set([]);
     attachments.clear();
+    setFocused(false);
   };
 
   // A newly attached image gets a chip where the caret is, once there's something typed for it to sit in; on an
@@ -348,120 +401,185 @@ export function Composer({
 
   const Stack = docked ? ComposerDock : 'div';
 
-  return (
-    <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
-      {above}
-      <div
-        className={cn(
-          // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
-          'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
-          disabled && 'bg-surface-soft shadow-none',
-        )}
-      >
-        {tray}
-        {attachments.items.length > 0 && (
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {attachments.items.map(a => (
-              <PendingChip
-                key={a.key}
-                attachment={a}
-                onRemove={() => attachments.remove(a.key)}
-              />
-            ))}
-          </div>
-        )}
-        <ComposerInput
-          key={`${draftKey}:${resets}`}
-          ref={input}
-          initial={segments}
-          autoFocus={focusOnMount}
-          disabled={disabled}
-          placeholder={
-            disabled
-              ? 'Starting the agent…'
-              : comments > 0
-                ? 'Add a note for these comments…'
-                : sameHint
-                  ? placeholder
-                  : queueing && awaiting
-                    ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
-                    : queueing
-                      ? mode.placeholder
-                      : placeholder
-          }
-          onChange={onInputChange}
-          onSubmit={submit}
-          onPasteFiles={files => attachments.add(files)}
-          skills={skills}
-          allowBtw={Boolean(onBtw)}
-          mentions={mentions}
-          images={images}
+  const inputElement = (fill: boolean) => (
+    <ComposerInput
+      key={`${draftKey}:${resets}:${fill ? 'focus' : 'dock'}`}
+      ref={input}
+      initial={segments}
+      autoFocus={focusOnMount || fill}
+      disabled={disabled}
+      placeholder={
+        disabled
+          ? 'Starting the agent…'
+          : comments > 0
+            ? 'Add a note for these comments…'
+            : sameHint
+              ? placeholder
+              : queueing && awaiting
+                ? `${awaiting === 'answers' ? 'Answer the questions above' : 'Respond above'}, ${mode.later}…`
+                : queueing
+                  ? mode.placeholder
+                  : placeholder
+      }
+      onChange={onInputChange}
+      onSubmit={submit}
+      submitWithMod={modSubmit}
+      fill={fill}
+      onPasteFiles={files => attachments.add(files)}
+      skills={skills}
+      allowBtw={Boolean(onBtw)}
+      mentions={mentions}
+      images={images}
+    />
+  );
+
+  const attachmentStrip = attachments.items.length > 0 && (
+    <div className="flex gap-2 overflow-x-auto pb-1">
+      {attachments.items.map(a => (
+        <PendingChip
+          key={a.key}
+          attachment={a}
+          onRemove={() => attachments.remove(a.key)}
         />
-        <div className="flex items-center justify-between gap-2">
-          {/* Pulled left so the chips' text lines up with the text box. */}
-          <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
+      ))}
+    </div>
+  );
+
+  const toolbar = (
+    <div className="flex items-center justify-between gap-2">
+      {/* Pulled left so the chips' text lines up with the text box. */}
+      <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 rounded-full text-muted-ink"
+          onClick={() => picker.current?.click()}
+          disabled={disabled}
+          title="Attach files"
+        >
+          <PaperclipIcon />
+        </Button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={e => {
+            if (e.target.files) attachments.add(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        {left}
+      </div>
+      <div className="flex shrink-0 items-center justify-end gap-1.5">
+        {right}
+        {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
+        {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
+          <Button
+            size="icon-sm"
+            className={cn(
+              'rounded-full transition-colors duration-(--duration-fast) disabled:opacity-100',
+              // Neutral until there's something to send, so the empty state doesn't look broken.
+              canSend && !disabled
+                ? 'bg-accent-3 text-on-accent-3 hover:bg-accent-3 active:bg-accent-3'
+                : 'border border-hairline bg-surface-soft text-muted-soft',
+            )}
+            onClick={submit}
+            disabled={disabled || !canSend}
+            title={
+              btwQuestion
+                ? `Ask side question (${submitShortcut})`
+                : running
+                  ? mode.title.replace('Enter', submitShortcut)
+                  : `Send (${submitShortcut})`
+            }
+          >
+            <ArrowUpIcon />
+          </Button>
+        )}
+        {(running || sending) && (
+          <Button
+            size="icon-sm"
+            className="rounded-full"
+            onClick={onStop}
+            title="Stop"
+          >
+            <StopIcon size={18} />
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  const focusSheet =
+    focused && !disabled && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Focus prompt editor"
+            className="fixed inset-0 z-40 flex animate-in items-center justify-center bg-canvas/80 p-8 duration-150 fade-in-0 backdrop-blur-md max-md:p-3"
+            onMouseDown={e => {
+              if (e.target === e.currentTarget) setFocused(false);
+            }}
+          >
+            <div className="relative flex h-[min(80vh,720px)] w-[min(92vw,820px)] animate-in flex-col overflow-hidden rounded-[20px] border border-hairline bg-surface pt-5 pr-5 pb-3.5 pl-6 shadow-(--shadow-lg) duration-150 zoom-in-98 max-md:h-[85dvh] max-md:w-full max-md:pt-4 max-md:pr-4 max-md:pb-3 max-md:pl-4">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="absolute top-3 right-3 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => setFocused(false)}
+                title="Exit focus mode (Esc)"
+                aria-label="Exit focus mode"
+              >
+                <Minimize2Icon className="size-3.5" />
+              </Button>
+              <div className="flex min-h-0 flex-1 flex-col gap-2 pr-8 pb-2">
+                {tray}
+                {attachmentStrip}
+                {inputElement(true)}
+              </div>
+              <div className="shrink-0 pt-2">{toolbar}</div>
+            </div>
+          </div>,
+          document.body,
+        )
+      : null;
+
+  return (
+    <>
+      <Stack {...(docked ? {bot} : {className: 'flex flex-col gap-2.5'})}>
+        {above}
+        <div
+          className={cn(
+            // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
+            'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
+            disabled && 'bg-surface-soft shadow-none',
+          )}
+        >
+          {!disabled && (
             <Button
+              type="button"
               variant="ghost"
               size="icon-sm"
-              className="shrink-0 rounded-full text-muted-ink"
-              onClick={() => picker.current?.click()}
-              disabled={disabled}
-              title="Attach files"
+              className="absolute top-2 right-2 z-10 rounded-full text-muted-soft transition-colors duration-(--duration-fast) hover:text-ink"
+              onClick={() => setFocused(true)}
+              title={`Focus editor (${focusShortcut})`}
+              aria-label="Open focus editor"
             >
-              <PaperclipIcon />
+              <Maximize2Icon className="size-3.5" />
             </Button>
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              onChange={e => {
-                if (e.target.files) attachments.add(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            {left}
-          </div>
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
-            {right}
-            {/* While the agent works, typing something brings back the send button, which queues it (or sends /btw). */}
-            {(!running || ((queueing || Boolean(btwQuestion)) && canSend)) && (
-              <Button
-                size="icon-sm"
-                className={cn(
-                  'rounded-full transition-colors duration-(--duration-fast) disabled:opacity-100',
-                  // Neutral until there's something to send, so the empty state doesn't look broken.
-                  canSend && !disabled
-                    ? 'bg-accent-3 text-on-accent-3 hover:bg-accent-3 active:bg-accent-3'
-                    : 'border border-hairline bg-surface-soft text-muted-soft',
-                )}
-                onClick={submit}
-                disabled={disabled || !canSend}
-                title={
-                  btwQuestion
-                    ? 'Ask side question (Enter)'
-                    : running
-                      ? mode.title
-                      : 'Send (Enter)'
-                }
-              >
-                <ArrowUpIcon />
-              </Button>
-            )}
-            {(running || sending) && (
-              <Button
-                size="icon-sm"
-                className="rounded-full"
-                onClick={onStop}
-                title="Stop"
-              >
-                <StopIcon size={18} />
-              </Button>
-            )}
-          </div>
+          )}
+          {tray}
+          {!focused && attachmentStrip}
+          {!focused && <div className="pr-7">{inputElement(false)}</div>}
+          {!focused && toolbar}
         </div>
-      </div>
-      {below}
-    </Stack>
+        {below}
+      </Stack>
+      {focusSheet}
+    </>
   );
 }

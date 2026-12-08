@@ -413,6 +413,10 @@ export const ComposerInput = forwardRef<
     onChange: (segments: Segment[]) => void;
     /** What Enter does; without it, Enter starts a new line like Shift+Enter. */
     onSubmit?: () => void;
+    /** When true, Cmd/Ctrl+Enter submits and plain Enter inserts a newline. */
+    submitWithMod?: boolean;
+    /** Fill the available vertical space inside the focus-mode editor. */
+    fill?: boolean;
     onPasteFiles: (files: FileList) => void;
     /** What a screen reader calls the box. */
     label?: string;
@@ -435,6 +439,8 @@ export const ComposerInput = forwardRef<
     autoFocus,
     onChange,
     onSubmit,
+    submitWithMod = false,
+    fill = false,
     onPasteFiles,
     skills,
     allowBtw = false,
@@ -691,8 +697,21 @@ export const ComposerInput = forwardRef<
       }
     }
 
-    if (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
-      node?.focus();
+    if (
+      node &&
+      (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
+    ) {
+      node.focus();
+
+      if (node.childNodes.length) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        range.collapse(false);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -807,11 +826,42 @@ export const ComposerInput = forwardRef<
     return true;
   };
 
+  const pickerAnchor = useMemo(() => {
+    if (!fill) return el.current?.parentElement ?? null;
+    if (!slash) return el.current;
+
+    return {
+      getBoundingClientRect: () => {
+        try {
+          const range = document.createRange();
+          const maxOffset = slash.node.nodeValue?.length ?? 0;
+          const start = Math.min(slash.offset, maxOffset);
+          const end = Math.min(slash.offset + 1, maxOffset);
+          range.setStart(slash.node, start);
+          range.setEnd(slash.node, end);
+          const rect = range.getBoundingClientRect();
+          if (rect.width > 0 || rect.height > 0) return rect;
+        } catch {
+          // Fall back to the editor's top-left when the text node is no longer attached.
+        }
+
+        const box = el.current?.getBoundingClientRect();
+
+        return box
+          ? new DOMRect(box.left, box.top, 0, 24)
+          : new DOMRect(0, 0, 0, 0);
+      },
+    };
+  }, [fill, slash]);
+
+  const pickerSide = fill ? 'bottom' : 'top';
+
   return (
     <>
       {mentions && slash?.char === '@' && (
         <MentionPicker
-          anchor={el.current?.parentElement ?? null}
+          anchor={pickerAnchor}
+          side={pickerSide}
           sections={mentioned.sections}
           searching={mentioned.searching}
           active={at}
@@ -822,8 +872,9 @@ export const ComposerInput = forwardRef<
       )}
       {slashItems.length > 0 && slash?.char === '/' && (
         <SkillPicker
-          // The composer box, so the picker lines up with its left edge.
-          anchor={el.current?.parentElement ?? null}
+          // The composer box when docked, or the `/` caret position in focus mode.
+          anchor={pickerAnchor}
+          side={pickerSide}
           skills={slashItems}
           matches={matches}
           active={at}
@@ -846,12 +897,16 @@ export const ComposerInput = forwardRef<
         suppressContentEditableWarning
         // Grows with what's typed, from two lines up to about twelve (or 40% of the window), then scrolls.
         className={cn(
-          'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto',
-          minLines === 4
-            ? 'min-h-[calc(4lh+0.5rem)]'
-            : 'min-h-[calc(2lh+0.5rem)]',
-          ' py-1 text-[14.5px]/[1.5] max-md:text-[16px]/[1.45] whitespace-pre-wrap wrap-break-word text-ink outline-none',
+          'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
+          fill
+            ? 'min-h-0 flex-1 overflow-y-auto text-[15px]/[1.65] max-md:text-[16px]/[1.55]'
+            : cn(
+                'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14.5px]/[1.5] max-md:text-[16px]/[1.45]',
+                minLines === 4
+                  ? 'min-h-[calc(4lh+0.5rem)]'
+                  : 'min-h-[calc(2lh+0.5rem)]',
+              ),
           disabled && 'cursor-not-allowed opacity-50',
         )}
         onInput={e => {
@@ -960,9 +1015,15 @@ export const ComposerInput = forwardRef<
             }
           }
 
-          if (e.key === 'Enter' && !e.shiftKey && onSubmit) {
-            e.preventDefault();
-            onSubmit();
+          if (e.key === 'Enter' && onSubmit) {
+            const shouldSubmit = submitWithMod
+              ? mod && !e.shiftKey && !e.altKey
+              : !e.shiftKey;
+
+            if (shouldSubmit) {
+              e.preventDefault();
+              onSubmit();
+            }
           }
         }}
       />
