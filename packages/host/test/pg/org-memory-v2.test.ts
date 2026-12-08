@@ -4,7 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 
-import {historyTool} from '../../../core/src/control/capabilities/history-tool.ts';
+import {historyTool} from '@n8n-loop/core';
+
 import {openStorage} from '../../src/data/pg/open-storage';
 import type {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
 import {PgOrgEventStore} from '../../src/data/pg/pg-org-events';

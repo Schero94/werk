@@ -13,6 +13,7 @@ export {
   memoryTools,
   type ThreadSearchHit,
 } from './control/capabilities/app/memory-tool.ts';
+export {historyTool} from './control/capabilities/history-tool.ts';
 export type {
   OtherPlace,
   ProjectHost,
