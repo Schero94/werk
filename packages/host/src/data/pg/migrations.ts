@@ -573,7 +573,7 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         superseded_by,
         updated_at,
         search_tsv
-      from public.memories
+      from memories
       where status = 'active'
         and account_id = current_setting('app.account_id', true)
         and (
@@ -604,8 +604,8 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
             'YYYY-MM-DD'
           ) as occurred_iso,
           m.search_tsv
-        from public.thread_messages m
-        join public.records r
+        from thread_messages m
+        join records r
           on r.account_id = m.account_id
          and r.kind = 'threads'
          and r.id = m.thread_id
@@ -635,7 +635,7 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
             'YYYY-MM-DD'
           ) as occurred_iso,
           e.search_tsv
-        from public.org_events e
+        from org_events e
         where e.account_id = current_setting('app.account_id', true)
           and (
             coalesce(current_setting('app.visibilities', true), '') = ''
@@ -656,11 +656,11 @@ export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         if not pg_has_role(current_user, 'loop_memory_reader', 'MEMBER') then
           execute format('grant loop_memory_reader to %I', current_user);
         end if;
+        execute format('revoke all on all tables in schema %I from public, loop_memory_reader', current_schema());
+        execute format('revoke all on all sequences in schema %I from public, loop_memory_reader', current_schema());
       end
       $$;
 
-      revoke all on all tables in schema public from public, loop_memory_reader;
-      revoke all on all sequences in schema public from public, loop_memory_reader;
       revoke all on schema memory_api from public;
       revoke all on all tables in schema memory_api from public;
       grant usage on schema memory_api to loop_memory_reader;
