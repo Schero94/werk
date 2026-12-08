@@ -77,6 +77,7 @@ export function AddModelDialog({
             <PredefinedTab
               enabled={new Set(settings.models.map(m => m.id))}
               credentials={settings.credentials}
+              defaultCredentialId={defaultCredentialId}
               error={alert}
               onCancel={onClose}
               onSubmit={submit}

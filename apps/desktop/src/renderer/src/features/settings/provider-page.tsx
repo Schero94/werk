@@ -138,6 +138,19 @@ export function ProviderPage({
     o => o.providerId === c.providerId,
   );
 
+  // Show the credential picker when more than one saved credential can serve this model
+  // (e.g. a native key alongside a custom endpoint with the same adapter, or a Bifrost gateway).
+  const hasCredentialChoice = (m: ModelSummary) =>
+    settings.credentials.filter(
+      o =>
+        o.adapter === m.adapter ||
+        o.id === m.credentialId ||
+        (o.providerId === 'bifrost' &&
+          (m.adapter === 'anthropic' ||
+            m.adapter === 'openai' ||
+            m.adapter === 'openai-compatible')),
+    ).length > 1;
+
   const enabled = (id: string) =>
     settings.models.find(
       m =>
@@ -146,8 +159,19 @@ export function ProviderPage({
         m.modelId === id,
     );
 
+  const catalogIds = new Set(catalog.map(cm => cm.id));
+
   const custom = settings.models.filter(
     m => m.source === 'custom' && m.credentialId === c.id,
+  );
+
+  // Catalog models routed through this credential that aren't already in this provider's catalog list
+  // (e.g. predefined Anthropic/OpenAI models attached to a custom endpoint).
+  const attachedCatalog = settings.models.filter(
+    m =>
+      m.source === 'catalog' &&
+      m.credentialId === c.id &&
+      !(m.providerId === c.providerId && catalogIds.has(m.modelId)),
   );
 
   const q = query.trim().toLowerCase();
@@ -173,18 +197,28 @@ export function ProviderPage({
   };
 
   const customRows = custom.filter(m => match(m.name, m.modelId));
+  const attachedCatalogRows = attachedCatalog.filter(m =>
+    match(m.name, m.modelId),
+  );
+
   const rows = catalog
     .filter(m => match(m.name, m.id))
     .sort((a, b) => rank(a.id) - rank(b.id));
 
-  const total = catalog.length + custom.length;
-  const on = catalog.filter(m => enabled(m.id)).length + custom.length;
+  const total = catalog.length + custom.length + attachedCatalog.length;
+  const on =
+    catalog.filter(m => enabled(m.id)).length +
+    custom.length +
+    attachedCatalog.length;
 
   const controls = (m: ModelSummary) => (
     <ModelControls
       model={m}
       credentials={settings.credentials}
-      showCredential={siblings.length > 1}
+      showCredential={
+        hasCredentialChoice(m) ||
+        (Boolean(m.credentialId) && m.credentialId !== c.id)
+      }
       actions={onModels}
       run={run}
     />
@@ -498,6 +532,29 @@ export function ProviderPage({
               </DropdownMenu>
             </SettingsRow>
           ))}
+          {attachedCatalogRows.map(m => (
+            <SettingsRow
+              key={m.id}
+              title={m.name}
+              icon={<ProviderAvatar providerId={m.providerId} name={m.name} />}
+              description={[
+                m.modelId,
+                `${formatTokens(m.contextWindow)} context`,
+                m.reasoning && 'reasoning',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              {controls(m)}
+              <Switch
+                checked
+                aria-label={`${m.name} in the model picker`}
+                onCheckedChange={next => {
+                  if (!next) void run(() => onModels.remove(m.id));
+                }}
+              />
+            </SettingsRow>
+          ))}
           {rows.map(cm => {
             const m = enabled(cm.id);
 
@@ -565,21 +622,24 @@ export function ProviderPage({
               }
             />
           )}
-          {total > 0 && rows.length === 0 && customRows.length === 0 && (
-            <SettingsRow
-              title={`No models match “${query.trim()}”`}
-              description="If it’s too new for the catalog, add it by its ID."
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setAdding(true)}
+          {total > 0 &&
+            rows.length === 0 &&
+            customRows.length === 0 &&
+            attachedCatalogRows.length === 0 && (
+              <SettingsRow
+                title={`No models match “${query.trim()}”`}
+                description="If it’s too new for the catalog, add it by its ID."
               >
-                <PlusIcon size={13} />
-                Add as custom model
-              </Button>
-            </SettingsRow>
-          )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAdding(true)}
+                >
+                  <PlusIcon size={13} />
+                  Add as custom model
+                </Button>
+              </SettingsRow>
+            )}
         </SettingsCard>
       </SettingsSection>
 

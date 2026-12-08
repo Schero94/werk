@@ -163,7 +163,7 @@ interface StoredAuth {
 }
 
 /** 4: secrets live in `auth.json`. */
-const VERSION = 4;
+const VERSION = 5;
 const DEFAULTS: StoredSettings = {
   version: VERSION,
   policy: 'yolo',
@@ -1256,8 +1256,35 @@ export class SettingsStore {
   private migrate(): void {
     if (this.data.version < 3) this.migrateToCredentials();
     if (this.data.version < 4) this.moveSecretsToAuth();
+    if (this.data.version < 5) this.attachOrphanedCatalogModels();
     this.data.version = VERSION;
     this.save();
+  }
+
+  /**
+   * Version 5: attaches unlinked catalog models left behind by older builds when there is a single compatible
+   * authenticated credential (e.g. a custom endpoint or Bifrost gateway with a matching adapter).
+   * Models already authenticated through environment variables are left alone so their endpoint isn't redirected.
+   */
+  private attachOrphanedCatalogModels(): void {
+    const credentialIds = new Set(this.data.credentials.map(c => c.id));
+
+    for (const m of this.data.models) {
+      if (m.source !== 'catalog') continue;
+      if (m.credentialId && credentialIds.has(m.credentialId)) continue;
+      if (findApiKey(m, {}, process.env)) continue;
+
+      const matches = this.data.credentials.filter(
+        c =>
+          this.credentialHasAuth(c.id) &&
+          ((c.providerId === m.providerId && c.adapter === m.adapter) ||
+            (c.providerId === 'custom' && c.adapter === m.adapter) ||
+            (c.providerId === BIFROST_PROVIDER_ID &&
+              isBifrostAdapterSupported(m.adapter))),
+      );
+
+      if (matches.length === 1) m.credentialId = matches[0]!.id;
+    }
   }
 
   /**

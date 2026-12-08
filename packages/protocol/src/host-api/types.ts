@@ -55,6 +55,7 @@ export interface CatalogModelSummary {
 export interface CatalogProviderSummary {
   id: string;
   name: string;
+  adapter: AdapterId;
   models: CatalogModelSummary[];
 }
 

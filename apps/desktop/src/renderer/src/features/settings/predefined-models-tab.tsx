@@ -26,12 +26,14 @@ import {cn} from '@/lib/utils';
 export function PredefinedTab({
   enabled,
   credentials,
+  defaultCredentialId,
   error,
   onCancel,
   onSubmit,
 }: {
   enabled: Set<string>;
   credentials: CredentialSummary[];
+  defaultCredentialId?: string;
   /** Shown just above the actions. */
   error?: ReactNode;
   onCancel: () => void;
@@ -41,20 +43,63 @@ export function PredefinedTab({
   const [providerId, setProviderId] = useState('');
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  /** "" connects to the provider's first credential, if it has one. */
-  const [credentialId, setCredentialId] = useState(credentials[0]?.id ?? '');
+  /** "" connects to the provider's first matching credential, if it has one. */
+  const [credentialId, setCredentialId] = useState(defaultCredentialId ?? '');
 
   useEffect(() => {
     void host.getCatalog().then(c => {
       setCatalog(c);
-      setProviderId(current => current || c[0]?.id || '');
+      setProviderId(current => {
+        if (current) return current;
+        const preferred = credentials.find(
+          cred => cred.id === defaultCredentialId,
+        );
+
+        if (preferred) {
+          const exact = c.find(p => p.id === preferred.providerId);
+          if (exact) return exact.id;
+          const byAdapter = c.find(p => p.adapter === preferred.adapter);
+          if (byAdapter) return byAdapter.id;
+        }
+
+        return c[0]?.id || '';
+      });
     });
-  }, []);
+  }, [credentials, defaultCredentialId]);
 
   const provider = catalog?.find(p => p.id === providerId);
-  const providerCredentials = credentials.filter(
-    c => c.providerId === providerId,
-  );
+  const providerCredentials = useMemo(() => {
+    if (!provider) return [];
+
+    return credentials
+      .filter(
+        c =>
+          c.providerId === providerId ||
+          (c.providerId === 'custom' && c.adapter === provider.adapter) ||
+          (c.providerId === 'bifrost' &&
+            (provider.adapter === 'anthropic' ||
+              provider.adapter === 'openai' ||
+              provider.adapter === 'openai-compatible')),
+      )
+      .sort((a, b) => {
+        const byDefault =
+          Number(b.id === defaultCredentialId) -
+          Number(a.id === defaultCredentialId);
+
+        if (byDefault !== 0) return byDefault;
+
+        return (
+          Number(b.providerId === providerId) -
+          Number(a.providerId === providerId)
+        );
+      });
+  }, [credentials, defaultCredentialId, provider, providerId]);
+
+  const selectedCredentialId = providerCredentials.some(
+    c => c.id === credentialId,
+  )
+    ? credentialId
+    : (providerCredentials[0]?.id ?? '');
 
   const models = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -169,7 +214,7 @@ export function PredefinedTab({
         <Field>
           <FieldLabel htmlFor="catalog-credential">Credential</FieldLabel>
           <Select
-            value={credentialId || providerCredentials[0]!.id}
+            value={selectedCredentialId}
             onValueChange={value => value && setCredentialId(value)}
             items={providerCredentials.map(c => ({value: c.id, label: c.name}))}
           >
@@ -205,10 +250,7 @@ export function PredefinedTab({
                 kind: 'catalog',
                 providerId,
                 modelId: key.slice(providerId.length + 1),
-                credentialId:
-                  providerCredentials.length > 0
-                    ? credentialId || providerCredentials[0]!.id
-                    : undefined,
+                credentialId: selectedCredentialId || undefined,
               })),
             )
           }

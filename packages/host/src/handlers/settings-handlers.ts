@@ -67,7 +67,7 @@ export function settingsHandlers(
         }),
       );
 
-      return [{id: p.id, name: p.name, models}];
+      return [{id: p.id, name: p.name, adapter: p.adapter, models}];
     });
   };
 

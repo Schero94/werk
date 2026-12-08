@@ -252,3 +252,23 @@ test('unknown models are rejected before making a provider request', async t => 
 
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('getCatalog exposes each provider adapter', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  rmSync(join(dir, 'settings.json'), {force: true});
+  const settings = await SettingsStore.open(env);
+  const ctx = {
+    settings,
+    catalog,
+    refreshCatalog: async () => {},
+  } as unknown as AppContext;
+
+  const list = await settingsHandlers(ctx).getCatalog();
+  const anthropic = list.find(p => p.id === 'anthropic');
+  const openai = list.find(p => p.id === 'openai');
+  assert.equal(anthropic?.adapter, 'anthropic');
+  assert.equal(openai?.adapter, 'openai');
+});

@@ -91,7 +91,7 @@ test('version 3 secrets move to auth.json, and ones this host cannot read are dr
     'mcpAuth',
   ])
     assert.ok(!settings.includes(s), s);
-  assert.equal(JSON.parse(settings).version, 4);
+  assert.equal(JSON.parse(settings).version, 5);
   assert.equal(statSync(authFile).mode & 0o777, 0o600);
 
   // Another copy of the app reads them back.
@@ -128,7 +128,7 @@ test('version 1 settings become credentials and models', async () => {
   assert.equal(pub.models[0]!.id, 'openai/gpt-5.5');
   assert.equal(pub.models[0]!.keySource, 'credential');
   assert.equal(store.connection('openai/gpt-5.5')!.keys.model, 'ok');
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 4);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 5);
 });
 
 test('version 2 provider keys and per-model keys become credentials', async () => {
@@ -804,4 +804,278 @@ test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and c
   assert.equal(discovery?.providerId, 'bifrost');
   assert.equal(discovery?.baseURL, 'https://bifrost.example.com');
   assert.equal(discovery?.apiKey, 'sk-bf-vk-123');
+});
+
+test('catalog models can connect to custom endpoint credentials with a matching adapter', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-custom-catalog-'));
+  const store = await SettingsStore.open(testEnv(isolated));
+
+  const customAnthropic = store.addCredential(
+    {
+      name: 'Bifrost Anthropic',
+      providerId: 'custom',
+      adapter: 'anthropic',
+      baseURL: 'https://bifrost.example.com/anthropic/v1',
+      apiKey: 'sk-bf-1',
+    },
+    providers,
+  );
+
+  const customOpenAI = store.addCredential(
+    {
+      name: 'Bifrost OpenAI',
+      providerId: 'custom',
+      adapter: 'openai',
+      baseURL: 'https://bifrost.example.com/openai/v1',
+      apiKey: 'sk-bf-2',
+    },
+    providers,
+  );
+
+  const [added] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-5-5',
+        credentialId: customAnthropic,
+      },
+    ],
+    catalog,
+  );
+
+  assert.equal(added, 'anthropic/claude-sonnet-5-5');
+  const conn = store.connection(added!)!;
+  assert.equal(conn.config.baseURL, 'https://bifrost.example.com/anthropic/v1');
+  assert.equal(conn.keys.model, 'sk-bf-1');
+
+  const pub = store.toPublic(catalog);
+  assert.equal(
+    pub.credentials.find(c => c.id === customAnthropic)?.modelCount,
+    1,
+  );
+
+  assert.equal(
+    pub.models.find(m => m.id === added)?.credentialId,
+    customAnthropic,
+  );
+
+  assert.throws(
+    () =>
+      store.addModels(
+        [
+          {
+            kind: 'catalog',
+            providerId: 'anthropic',
+            modelId: 'claude-opus-5-5',
+            credentialId: customOpenAI,
+          },
+        ],
+        catalog,
+      ),
+    /different kind of API/,
+  );
+});
+
+test('version 5 migration attaches orphaned catalog models to a single matching custom endpoint', async () => {
+  const {SettingsStore, catalog} = await load();
+  writeFileSync(
+    authFile,
+    JSON.stringify({
+      credentials: {
+        'c-ant': enc('sk-bf-ant'),
+        'c-oai-1': enc('sk-bf-oai-1'),
+        'c-oai-2': enc('sk-bf-oai-2'),
+      },
+    }),
+  );
+
+  writeFileSync(
+    file,
+    JSON.stringify({
+      version: 4,
+      credentials: [
+        {
+          id: 'c-ant',
+          name: 'Bifrost Anthropic',
+          providerId: 'custom',
+          adapter: 'anthropic',
+          baseURL: 'https://bifrost.internal/anthropic',
+        },
+        {
+          id: 'c-oai-1',
+          name: 'Bifrost OpenAI Staging',
+          providerId: 'custom',
+          adapter: 'openai',
+          baseURL: 'https://staging.bifrost.internal/openai',
+        },
+        {
+          id: 'c-oai-2',
+          name: 'Bifrost OpenAI Prod',
+          providerId: 'custom',
+          adapter: 'openai',
+          baseURL: 'https://prod.bifrost.internal/openai',
+        },
+      ],
+      models: [
+        {
+          id: 'anthropic/claude-sonnet-5-5',
+          source: 'catalog',
+          providerId: 'anthropic',
+          providerName: 'Anthropic',
+          modelId: 'claude-sonnet-5-5',
+          name: 'Claude Sonnet 5.5',
+          adapter: 'anthropic',
+          contextWindow: 1000000,
+          maxOutput: 64000,
+          reasoning: null,
+          effort: null,
+        },
+        {
+          id: 'openai/gpt-5.4',
+          source: 'catalog',
+          providerId: 'openai',
+          providerName: 'OpenAI',
+          modelId: 'gpt-5.4',
+          name: 'GPT-5.4',
+          adapter: 'openai',
+          contextWindow: 1050000,
+          maxOutput: 128000,
+          reasoning: null,
+          effort: null,
+        },
+      ],
+    }),
+  );
+
+  const store = await SettingsStore.open(env);
+  const pub = store.toPublic(catalog);
+
+  // Single matching custom Anthropic endpoint is attached automatically.
+  assert.equal(
+    pub.models.find(m => m.id === 'anthropic/claude-sonnet-5-5')?.credentialId,
+    'c-ant',
+  );
+
+  assert.equal(pub.credentials.find(c => c.id === 'c-ant')?.modelCount, 1);
+
+  // Two compatible OpenAI endpoints: left unattached rather than guessing.
+  assert.equal(
+    pub.models.find(m => m.id === 'openai/gpt-5.4')?.credentialId,
+    null,
+  );
+
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, 5);
+
+  // Clearing the credential after v5 is preserved across reopen (migration runs once).
+  store.updateModel('anthropic/claude-sonnet-5-5', {credentialId: null});
+  await store.flush();
+  const reopened = await SettingsStore.open(env);
+  assert.equal(
+    reopened
+      .toPublic(catalog)
+      .models.find(m => m.id === 'anthropic/claude-sonnet-5-5')?.credentialId,
+    null,
+  );
+});
+
+test('version 5 migration leaves env-var-authenticated catalog models alone', async () => {
+  const {SettingsStore, catalog} = await load();
+  const prevOpenRouter = process.env.OPENROUTER_API_KEY;
+  const prevAnthropic = process.env.ANTHROPIC_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-env-test';
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-env-test';
+
+  try {
+    writeFileSync(
+      authFile,
+      JSON.stringify({
+        credentials: {
+          'c-ollama': enc('ollama'),
+          'c-ant': enc('sk-bf-ant'),
+        },
+      }),
+    );
+
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 4,
+        credentials: [
+          {
+            id: 'c-ollama',
+            name: 'Local Ollama',
+            providerId: 'custom',
+            adapter: 'openai-compatible',
+            baseURL: 'http://127.0.0.1:11434/v1',
+          },
+          {
+            id: 'c-ant',
+            name: 'Bifrost Anthropic',
+            providerId: 'custom',
+            adapter: 'anthropic',
+            baseURL: 'https://bifrost.internal/anthropic',
+          },
+        ],
+        models: [
+          {
+            id: 'openrouter/anthropic/claude-sonnet-4',
+            source: 'catalog',
+            providerId: 'openrouter',
+            providerName: 'OpenRouter',
+            modelId: 'anthropic/claude-sonnet-4',
+            name: 'Claude Sonnet 4',
+            adapter: 'openai-compatible',
+            baseURL: 'https://openrouter.ai/api/v1',
+            envKey: 'OPENROUTER_API_KEY',
+            contextWindow: 200000,
+            maxOutput: 64000,
+            reasoning: null,
+            effort: null,
+          },
+          {
+            id: 'anthropic/claude-sonnet-5-5',
+            source: 'catalog',
+            providerId: 'anthropic',
+            providerName: 'Anthropic',
+            modelId: 'claude-sonnet-5-5',
+            name: 'Claude Sonnet 5.5',
+            adapter: 'anthropic',
+            envKey: 'ANTHROPIC_API_KEY',
+            contextWindow: 1000000,
+            maxOutput: 64000,
+            reasoning: null,
+            effort: null,
+          },
+        ],
+      }),
+    );
+
+    const store = await SettingsStore.open(env);
+    const pub = store.toPublic(catalog);
+
+    const orModel = pub.models.find(
+      m => m.id === 'openrouter/anthropic/claude-sonnet-4',
+    );
+
+    assert.equal(orModel?.credentialId, null);
+    assert.equal(orModel?.keySource, 'env');
+    assert.equal(
+      store.connection('openrouter/anthropic/claude-sonnet-4')?.config.baseURL,
+      'https://openrouter.ai/api/v1',
+    );
+
+    const antModel = pub.models.find(
+      m => m.id === 'anthropic/claude-sonnet-5-5',
+    );
+
+    assert.equal(antModel?.credentialId, null);
+    assert.equal(antModel?.keySource, 'env');
+  } finally {
+    if (prevOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevOpenRouter;
+    if (prevAnthropic === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = prevAnthropic;
+  }
 });
