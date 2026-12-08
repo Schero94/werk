@@ -7,7 +7,7 @@ import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CodePre} from '@/components/code-block';
 import {FileTree} from '@/components/file-tree';
-import {ChevronRightIcon, SpinnerIcon, XIcon} from '@/components/icons';
+import {ChevronRightIcon, SpinnerIcon} from '@/components/icons';
 // From its own file: the changes index pulls in file-changes, which imports this feature back.
 import {useArtifacts} from '@/features/artifacts/context';
 import {ChangeCard, ExcerptCard} from '@/features/changes/change-card';
@@ -171,24 +171,34 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
       }}
     >
       <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
-        {status === 'error' && (
-          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-warning-soft text-warning-ink">
-            <XIcon size={12} />
-          </span>
-        )}
         {mcp ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1.5 text-[12.5px] font-semibold',
+              status === 'error' ? 'text-danger' : 'text-ink',
+            )}
+          >
             <McpLogo server={mcp.server} />
             {mcp.tool}
           </span>
         ) : appLabel ? (
-          <span className="min-w-0 truncate text-[12.5px] font-semibold text-ink">
+          <span
+            className={cn(
+              'min-w-0 truncate text-[12.5px] font-semibold',
+              status === 'error' ? 'text-danger' : 'text-ink',
+            )}
+          >
             {item.writing || item.status === 'running'
               ? capitalize(progressLabel(item.tool))
               : (item.summary ?? capitalize(appLabel))}
           </span>
         ) : (
-          <span className="min-w-14 shrink-0 text-[12px] whitespace-nowrap text-muted-soft">
+          <span
+            className={cn(
+              'min-w-14 shrink-0 text-[12px] whitespace-nowrap',
+              status === 'error' ? 'text-danger' : 'text-muted-soft',
+            )}
+          >
             {toolLabel(item.tool)}
           </span>
         )}
@@ -222,9 +232,13 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
         )}
         {job ? (
           <JobStatus job={job} />
-        ) : (
-          item.status === 'running' && <RunningIndicator />
-        )}
+        ) : item.status === 'running' ? (
+          <RunningIndicator />
+        ) : status === 'error' ? (
+          <span className="ml-auto inline-flex shrink-0 items-center rounded-(--radius-sm) bg-danger/12 px-1.5 py-px text-[10.5px] font-medium text-danger">
+            Failed
+          </span>
+        ) : null}
         {actedOn && ref && (
           <button
             type="button"
@@ -234,7 +248,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             }}
             className={cn(
               'shrink-0 cursor-pointer rounded-(--radius-sm) px-1.5 py-px text-[11.5px] text-muted-soft transition-colors hover:bg-surface-strong hover:text-ink',
-              item.status !== 'running' && 'ml-auto',
+              item.status !== 'running' && status !== 'error' && 'ml-auto',
             )}
           >
             Show command
