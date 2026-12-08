@@ -3,6 +3,7 @@ import type {LanguageModel, streamText} from 'ai';
 
 import {DEFAULT_MODEL_INPUTS} from '../../shared/constants.ts';
 import type {ModelInputs} from '../attachments.ts';
+import {BIFROST_PROVIDER_ID, bifrostModelLookup} from './bifrost.ts';
 import {
   type AdapterId,
   type Catalog,
@@ -219,9 +220,12 @@ export function modelInputs(
   catalog: Catalog,
   config: Pick<ModelConfig, 'providerId' | 'modelId'>,
 ): ModelInputs {
-  const input = catalog[config.providerId]?.models.find(
-    m => m.id === config.modelId,
-  )?.input;
+  const input =
+    catalog[config.providerId]?.models.find(m => m.id === config.modelId)
+      ?.input ??
+    (config.providerId === BIFROST_PROVIDER_ID
+      ? bifrostModelLookup(catalog, config.modelId).model?.input
+      : undefined);
 
   if (!input) return {...DEFAULT_MODEL_INPUTS};
 

@@ -1,6 +1,7 @@
 import {wrapLanguageModel} from 'ai';
 
 import {adapters} from './adapters/registry.ts';
+import {BIFROST_PROVIDER_ID, bifrostEndpointForAdapter} from './bifrost.ts';
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
@@ -38,12 +39,22 @@ export function resolveModel(
 
   const adapter = adapters[config.adapter];
   const effort = validEffort(config.reasoning, config.effort);
+  const rawBaseURL = keys.baseURL || config.baseURL;
+  const isBifrost = config.providerId === BIFROST_PROVIDER_ID;
+  const baseURL =
+    isBifrost && rawBaseURL
+      ? bifrostEndpointForAdapter(rawBaseURL, config.adapter)
+      : rawBaseURL;
+
+  const headers = isBifrost && found.key ? {'x-bf-vk': found.key} : undefined;
+
   const model = wrapLanguageModel({
     model: adapter.create(config.modelId, {
       apiKey: found.key,
       project: 'project' in found ? found.project : undefined,
       location: 'location' in found ? found.location : undefined,
-      baseURL: keys.baseURL || config.baseURL,
+      baseURL,
+      headers,
       providerName: config.providerName,
     }),
     middleware: meteringMiddleware(config, tags),

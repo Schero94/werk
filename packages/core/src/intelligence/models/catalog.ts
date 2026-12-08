@@ -25,6 +25,7 @@ const PINNED_PROVIDERS = [
   'google',
   'google-vertex',
   'openrouter',
+  'bifrost',
 ];
 
 const pinRank = (id: string) => {
@@ -524,15 +525,27 @@ export interface ProviderInfo {
 }
 
 export function listProviders(catalog: Catalog): ProviderInfo[] {
-  return Object.values(catalog)
-    .map(({id, name, adapter, env, baseURL}) => ({
+  const providers: ProviderInfo[] = Object.values(catalog).map(
+    ({id, name, adapter, env, baseURL}) => ({
       id,
       name,
       adapter,
       env,
       baseURL,
-    }))
-    .sort(
-      (a, b) => pinRank(a.id) - pinRank(b.id) || a.name.localeCompare(b.name),
-    );
+    }),
+  );
+
+  // Built-in gateway provider: discovers models live from the user's Bifrost deployment.
+  if (!catalog.bifrost) {
+    providers.push({
+      id: 'bifrost',
+      name: 'Bifrost',
+      adapter: 'openai-compatible',
+      env: ['BIFROST_API_KEY'],
+    });
+  }
+
+  return providers.sort(
+    (a, b) => pinRank(a.id) - pinRank(b.id) || a.name.localeCompare(b.name),
+  );
 }

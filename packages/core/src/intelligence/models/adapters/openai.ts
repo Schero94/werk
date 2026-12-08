@@ -4,6 +4,6 @@ import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
 export const openai: Adapter = {
-  create: (id, {apiKey, baseURL}) =>
-    createOpenAI({apiKey, baseURL, fetch: guardedFetch})(id),
+  create: (id, {apiKey, baseURL, headers}) =>
+    createOpenAI({apiKey, baseURL, headers, fetch: guardedFetch})(id),
 };

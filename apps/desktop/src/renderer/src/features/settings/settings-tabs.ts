@@ -31,7 +31,7 @@ export const SETTINGS_TABS = [
     icon: SparkIcon,
     blurb: 'Choose which models you can chat with, and how they connect.',
     keywords:
-      'api key provider anthropic openai claude gpt openrouter ollama reasoning effort context window',
+      'api key provider anthropic openai claude gpt openrouter bifrost gateway ollama reasoning effort context window',
   },
   {
     id: 'agent',

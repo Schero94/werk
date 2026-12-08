@@ -1,4 +1,7 @@
 import {
+  BIFROST_DOC_URL,
+  BIFROST_PROVIDER_ID,
+  discoverBifrostModels,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -26,6 +29,7 @@ type SettingsHandlers = Pick<
   | 'updateCredential'
   | 'removeCredential'
   | 'testCredential'
+  | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
   | 'updateModel'
@@ -134,7 +138,9 @@ export function settingsHandlers(
           baseURL,
           envKey: env[0],
           modelCount: ctx.catalog[id]?.models.length ?? 0,
-          docUrl: ctx.catalog[id]?.docUrl,
+          docUrl:
+            ctx.catalog[id]?.docUrl ??
+            (id === BIFROST_PROVIDER_ID ? BIFROST_DOC_URL : undefined),
         }),
       );
     },
@@ -152,6 +158,42 @@ export function settingsHandlers(
       startCredentialCheck(ctx, credentialId);
 
       return publicSettings();
+    },
+    async discoverCredentialModels(credentialId) {
+      settings.refresh();
+      const target = settings.credentialDiscoveryTarget(credentialId);
+      if (!target) throw new Error('Credential not found.');
+      if (target.providerId !== BIFROST_PROVIDER_ID) return [];
+      if (!target.baseURL)
+        throw new Error('Set a Bifrost gateway URL to discover models.');
+      if (!target.apiKey)
+        throw new Error('Set a Bifrost virtual key to discover models.');
+
+      await ctx.refreshCatalog();
+      const models = await discoverBifrostModels(
+        target.baseURL,
+        target.apiKey,
+        ctx.catalog,
+      );
+
+      settings.setCredentialCheck(credentialId, {
+        ok: true,
+        fingerprint: target.fingerprint,
+      });
+
+      ctx.broadcastSettings();
+
+      return models.map(
+        ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+          id,
+          name,
+          contextWindow,
+          reasoning,
+          cost,
+          releaseDate,
+          lab,
+        }),
+      );
     },
     async testModelKey(modelId, apiKey) {
       settings.refresh();

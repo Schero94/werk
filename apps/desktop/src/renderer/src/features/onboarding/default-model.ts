@@ -17,6 +17,39 @@ const PREFERRED: Record<string, RegExp> = {
 const newestFirst = (a: CatalogModelSummary, b: CatalogModelSummary) =>
   b.releaseDate.localeCompare(a.releaseDate);
 
+/** Ordering tier for Bifrost models so direct providers appear ahead of aggregator/OpenRouter lists. */
+function bifrostTier(modelId: string): number {
+  const id = modelId.toLowerCase();
+  if (id.startsWith('anthropic/')) return 0;
+  if (id.startsWith('openai/')) return 1;
+  if (
+    id.startsWith('google/') ||
+    id.startsWith('vertex/') ||
+    id.startsWith('gemini/')
+  )
+    return 2;
+  if (id.startsWith('openrouter/')) return 4;
+
+  return 3;
+}
+
+/** Sorts a provider's models for the onboarding picker. */
+export function sortProviderModels(
+  providerId: string,
+  models: readonly CatalogModelSummary[],
+): CatalogModelSummary[] {
+  if (providerId === 'bifrost') {
+    return [...models].sort(
+      (a, b) =>
+        bifrostTier(a.id) - bifrostTier(b.id) ||
+        newestFirst(a, b) ||
+        a.name.localeCompare(b.name),
+    );
+  }
+
+  return [...models].sort(newestFirst);
+}
+
 /**
  * The model a new user of the provider starts on: the newest of its preferred family, else its newest everyday model,
  * else its newest of any kind. Undefined only for a provider with no models.
@@ -25,6 +58,23 @@ export function defaultModel(
   providerId: string,
   models: CatalogModelSummary[],
 ): CatalogModelSummary | undefined {
+  if (providerId === 'bifrost') {
+    const sorted = sortProviderModels(providerId, models);
+    const everyday = sorted.filter(m => !SIDE_VARIANT.test(m.id));
+    const direct = everyday.filter(m => bifrostTier(m.id) < 4);
+
+    return (
+      direct.find(
+        m =>
+          m.id.toLowerCase().startsWith('anthropic/') && /sonnet/i.test(m.id),
+      ) ??
+      direct.find(m => m.id.toLowerCase().startsWith('openai/')) ??
+      direct[0] ??
+      everyday[0] ??
+      sorted[0]
+    );
+  }
+
   const sorted = [...models].sort(newestFirst);
   const everyday = sorted.filter(m => !SIDE_VARIANT.test(m.id));
   const preferred = PREFERRED[providerId];
@@ -39,10 +89,11 @@ export function defaultModel(
 /** Which provider an API key belongs to, from its prefix, or null when it can't tell. */
 export function providerForKey(
   key: string,
-): 'anthropic' | 'openai' | 'google' | 'openrouter' | null {
+): 'anthropic' | 'openai' | 'google' | 'openrouter' | 'bifrost' | null {
   const k = key.trim();
   if (k.startsWith('sk-ant-')) return 'anthropic';
   if (k.startsWith('sk-or-')) return 'openrouter';
+  if (k.startsWith('sk-bf-')) return 'bifrost';
   if (k.startsWith('AIza')) return 'google';
   if (k.startsWith('sk-')) return 'openai';
 

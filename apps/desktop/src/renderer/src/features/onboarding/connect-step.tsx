@@ -16,6 +16,7 @@ import {cn} from '@/lib/utils';
 
 export type ProviderId = string;
 export const LOCAL: ProviderId = 'local';
+export const BIFROST: ProviderId = 'bifrost';
 
 export interface ProviderRow {
   id: ProviderId;
@@ -27,9 +28,28 @@ function keyPlaceholder(provider: ProviderId): string {
   if (provider === 'anthropic') return 'sk-ant-…';
   if (provider === 'openrouter') return 'sk-or-…';
   if (provider === 'google') return 'AIza…';
+  if (provider === BIFROST) return 'sk-bf-…';
   if (provider === LOCAL) return 'optional';
 
   return 'sk-…';
+}
+
+function bifrostVirtualKeysURL(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.host
+    )
+      return null;
+
+    return `${parsed.origin}/workspace/governance/virtual-keys`;
+  } catch {
+    return null;
+  }
 }
 
 export function ConnectStep({
@@ -115,6 +135,18 @@ export function ConnectStep({
   };
 
   const placeholder = keyPlaceholder(provider);
+  const isBifrost = provider === BIFROST;
+  const needsBaseURL = provider === LOCAL || isBifrost;
+  const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
+
+  let keyLabel = `${providerName} API key`;
+  if (provider === LOCAL) keyLabel = 'API key (optional)';
+  else if (isBifrost) keyLabel = 'Virtual key';
+
+  const canSubmit =
+    !busy &&
+    (Boolean(apiKey.trim()) || provider === LOCAL) &&
+    (!needsBaseURL || Boolean(baseURL.trim()));
 
   return (
     <div
@@ -244,10 +276,7 @@ export function ConnectStep({
           <div
             role="tablist"
             aria-label="AI providers"
-            className="mt-7 grid gap-1 rounded-lg bg-surface-card p-1"
-            style={{
-              gridTemplateColumns: `repeat(${shownTabs.length}, minmax(0, 1fr))`,
-            }}
+            className="mt-7 flex items-center gap-1 rounded-lg bg-surface-card p-1"
           >
             {shownTabs.map(p => {
               const active = p.id === provider;
@@ -261,7 +290,7 @@ export function ConnectStep({
                   disabled={locked}
                   onClick={() => onPickProvider(p.id)}
                   className={cn(
-                    'flex min-w-0 items-center justify-center gap-1 overflow-hidden rounded-md px-1.5 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 sm:gap-1.5 sm:px-2',
+                    'flex min-w-0 flex-auto items-center justify-center gap-1 overflow-hidden rounded-md px-1.5 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 sm:gap-1.5 sm:px-2',
                     active
                       ? 'bg-surface text-ink shadow-xs'
                       : 'text-muted-soft hover:text-ink',
@@ -274,22 +303,35 @@ export function ConnectStep({
             })}
           </div>
 
-          {/* Base URL for Custom/local endpoints */}
-          {provider === LOCAL && (
+          {/* Base URL for Bifrost / Custom endpoints */}
+          {needsBaseURL && (
             <div className="mt-4">
               <label
                 htmlFor="onboarding-base-url"
                 className="block text-[12px] font-medium text-muted-ink"
               >
-                Base URL (OpenAI-compatible)
+                {isBifrost ? 'Gateway URL' : 'Base URL (OpenAI-compatible)'}
               </label>
               <input
                 id="onboarding-base-url"
-                type="text"
+                autoFocus={isBifrost}
+                type={isBifrost ? 'url' : 'text'}
                 value={baseURL}
                 disabled={locked}
-                placeholder="http://localhost:11434/v1"
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={
+                  isBifrost
+                    ? 'https://bifrost.example.com'
+                    : 'http://localhost:11434/v1'
+                }
                 onChange={e => onBaseURLChange(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !connected && canSubmit) {
+                    e.preventDefault();
+                    onConnect();
+                  }
+                }}
                 className="mt-1.5 h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
               />
             </div>
@@ -302,19 +344,17 @@ export function ConnectStep({
                 htmlFor="onboarding-api-key"
                 className="font-medium text-muted-ink"
               >
-                {provider === LOCAL
-                  ? 'API key (optional)'
-                  : `${providerName} API key`}
+                {keyLabel}
               </label>
               <div className="flex shrink-0 items-center gap-3">
-                {keyUrl && (
+                {effectiveKeyUrl && (
                   <a
-                    href={keyUrl}
+                    href={effectiveKeyUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="text-muted-soft transition-colors hover:text-ink"
                   >
-                    Get key ↗
+                    {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
                   </a>
                 )}
                 <button
@@ -330,7 +370,7 @@ export function ConnectStep({
             <div className="relative mt-2">
               <input
                 id="onboarding-api-key"
-                autoFocus
+                autoFocus={!isBifrost}
                 type={revealKey ? 'text' : 'password'}
                 value={apiKey}
                 disabled={locked}
@@ -339,11 +379,7 @@ export function ConnectStep({
                 placeholder={placeholder}
                 onChange={e => onKeyChange(e.target.value)}
                 onKeyDown={e => {
-                  if (
-                    e.key === 'Enter' &&
-                    !connected &&
-                    (apiKey.trim() || provider === LOCAL)
-                  ) {
+                  if (e.key === 'Enter' && !connected && canSubmit) {
                     e.preventDefault();
                     onConnect();
                   }
@@ -406,11 +442,7 @@ export function ConnectStep({
             ) : (
               <button
                 type="button"
-                disabled={
-                  busy ||
-                  (!apiKey.trim() && provider !== LOCAL) ||
-                  (provider === LOCAL && !baseURL.trim())
-                }
+                disabled={!canSubmit}
                 onClick={onConnect}
                 className="inline-flex h-10 w-[240px] items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
               >

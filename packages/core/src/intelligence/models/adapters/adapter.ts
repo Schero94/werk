@@ -7,6 +7,8 @@ import type {LanguageModel} from 'ai';
 export interface AdapterOptions {
   apiKey?: string;
   baseURL?: string;
+  /** Extra HTTP headers sent on every request (e.g. gateway virtual key headers). */
+  headers?: Record<string, string>;
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;

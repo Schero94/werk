@@ -1,4 +1,9 @@
-import type {Catalog, ModelConfig} from '@n8n-loop/core';
+import {
+  BIFROST_PROVIDER_ID,
+  bifrostModelLookup,
+  type Catalog,
+  type ModelConfig,
+} from '@n8n-loop/core';
 import {CustomModelPrice, type ModelPrice} from '@n8n-loop/protocol';
 
 /**
@@ -18,6 +23,9 @@ export function modelPrice(
 
   return (
     catalog[config.providerId]?.models.find(m => m.id === config.modelId)
-      ?.cost ?? null
+      ?.cost ??
+    (config.providerId === BIFROST_PROVIDER_ID
+      ? (bifrostModelLookup(catalog, config.modelId).model?.cost ?? null)
+      : null)
   );
 }

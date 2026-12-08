@@ -20,7 +20,12 @@ import {
   type ThemePreference,
 } from '@/lib/theme';
 
-import {LOCAL, type ProviderId, type ProviderRow} from './connect-step';
+import {
+  BIFROST,
+  LOCAL,
+  type ProviderId,
+  type ProviderRow,
+} from './connect-step';
 import {defaultModel, MAJOR_PROVIDERS, providerForKey} from './default-model';
 import {hasNewItems} from './import-choices';
 import {computeSteps, nextStep, prevStep, type StepId} from './steps';
@@ -56,6 +61,11 @@ const PINNED: readonly {
     hint: 'Hundreds of models, one key',
     keyUrl: 'https://openrouter.ai/keys',
   },
+  {
+    id: BIFROST,
+    name: 'Bifrost',
+    hint: 'AI gateway with virtual keys',
+  },
 ];
 
 const CUSTOM_ROW: ProviderRow = {
@@ -89,7 +99,9 @@ export function useOnboarding({
 }) {
   const [provider, setProvider] = useState<ProviderId>('anthropic');
   const [apiKey, setApiKey] = useState('');
-  const [baseURL, setBaseURL] = useState('http://localhost:11434/v1');
+  const [localBaseURL, setLocalBaseURL] = useState('http://localhost:11434/v1');
+  const [bifrostBaseURL, setBifrostBaseURL] = useState('');
+  const baseURL = provider === BIFROST ? bifrostBaseURL : localBaseURL;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [credentialId, setCredentialId] = useState<string | null>(null);
@@ -234,8 +246,11 @@ export function useOnboarding({
 
     if (!extraRow) return pinnedRows;
 
-    // Keep the segmented control to 4 slots so provider names don't truncate.
-    return [...pinnedRows.slice(0, 3), extraRow];
+    // Keep the segmented control to the same slot count so provider names don't truncate.
+    return [
+      ...pinnedRows.slice(0, Math.max(pinnedRows.length - 1, 0)),
+      extraRow,
+    ];
   }, [pinnedRows, extra, catalogProviders]);
 
   const allProviders = useMemo<ProviderRow[]>(() => {
@@ -271,7 +286,7 @@ export function useOnboarding({
       setProvider(id);
       if (clearKey) setApiKey('');
       if (!PINNED.some(p => p.id === id)) setExtra(id);
-      else if (id === 'openrouter') setExtra(null);
+      else if (id === 'openrouter' || id === BIFROST) setExtra(null);
     },
     [provider, resetConnection],
   );
@@ -297,9 +312,10 @@ export function useOnboarding({
   const handleBaseURLChange = useCallback(
     (v: string) => {
       resetConnection();
-      setBaseURL(v);
+      if (provider === BIFROST) setBifrostBaseURL(v);
+      else setLocalBaseURL(v);
     },
-    [resetConnection],
+    [resetConnection, provider],
   );
 
   /**
@@ -397,21 +413,33 @@ export function useOnboarding({
       run(async () => {
         const attempt = ++attemptRef.current;
         const before = new Set(settings.credentials.map(c => c.id));
-        const s =
-          provider === LOCAL
-            ? await host.addCredential({
-                name: 'Custom',
-                providerId: 'custom',
-                adapter: 'openai-compatible',
-                baseURL: baseURL.trim(),
-                // Local servers rarely check the key, but a credential needs one.
-                apiKey: apiKey.trim() || 'local',
-              })
-            : await host.addCredential({
-                name: providerInfo.name,
-                providerId: provider,
-                apiKey: apiKey.trim(),
-              });
+        let credentialInput: Parameters<typeof host.addCredential>[0];
+
+        if (provider === LOCAL) {
+          credentialInput = {
+            name: 'Custom',
+            providerId: 'custom',
+            adapter: 'openai-compatible',
+            baseURL: baseURL.trim(),
+            // Local servers rarely check the key, but a credential needs one.
+            apiKey: apiKey.trim() || 'local',
+          };
+        } else if (provider === BIFROST) {
+          credentialInput = {
+            name: 'Bifrost',
+            providerId: BIFROST,
+            baseURL: baseURL.trim(),
+            apiKey: apiKey.trim(),
+          };
+        } else {
+          credentialInput = {
+            name: providerInfo.name,
+            providerId: provider,
+            apiKey: apiKey.trim(),
+          };
+        }
+
+        const s = await host.addCredential(credentialInput);
 
         if (!mountedRef.current || attemptRef.current !== attempt) return;
         onSettings(s);
@@ -446,9 +474,18 @@ export function useOnboarding({
         }
 
         const models =
-          (await host.getCatalog()).find(p => p.id === provider)?.models ?? [];
+          provider === BIFROST
+            ? await host.discoverCredentialModels(credential.id)
+            : ((await host.getCatalog()).find(p => p.id === provider)?.models ??
+              []);
 
         if (!mountedRef.current || attemptRef.current !== attempt) return;
+
+        if (provider === BIFROST && models.length === 0) {
+          throw new Error(
+            "No models were returned by this Bifrost gateway. Check the virtual key's permissions.",
+          );
+        }
 
         const pick = defaultModel(provider, models);
 

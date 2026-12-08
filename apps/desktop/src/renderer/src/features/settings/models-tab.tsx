@@ -345,7 +345,11 @@ export function ModelsTab({
                       )}
                     </span>
                   }
-                  description={`${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`}
+                  description={
+                    p.id === 'bifrost'
+                      ? 'AI gateway · discovers allowed models'
+                      : `${p.modelCount} ${p.modelCount === 1 ? 'model' : 'models'}`
+                  }
                 >
                   <Button
                     size="xs"
@@ -382,7 +386,7 @@ function connectedDetail(c: CredentialSummary, settings: AppSettings) {
 
   return [
     `${count} ${count === 1 ? 'model' : 'models'} enabled`,
-    c.providerId === CUSTOM ? host : null,
+    c.providerId === CUSTOM || c.providerId === 'bifrost' ? host : null,
   ]
     .filter(Boolean)
     .join(' · ');

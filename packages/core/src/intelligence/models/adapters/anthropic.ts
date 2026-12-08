@@ -4,6 +4,6 @@ import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
 export const anthropic: Adapter = {
-  create: (id, {apiKey, baseURL}) =>
-    createAnthropic({apiKey, baseURL, fetch: guardedFetch})(id),
+  create: (id, {apiKey, baseURL, headers}) =>
+    createAnthropic({apiKey, baseURL, headers, fetch: guardedFetch})(id),
 };

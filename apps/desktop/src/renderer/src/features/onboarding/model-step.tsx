@@ -4,7 +4,8 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {cn} from '@/lib/utils';
 
-import {LOCAL, type ProviderId} from './connect-step';
+import {BIFROST, LOCAL, type ProviderId} from './connect-step';
+import {sortProviderModels} from './default-model';
 
 /** OpenRouter & other providers pick from their catalog, newest first; a local server's model is typed in. */
 export function ModelStep({
@@ -29,9 +30,8 @@ export function ModelStep({
 
   // Sort once per catalog change rather than on every search keystroke.
   const sorted = useMemo(
-    () =>
-      [...catalog].sort((a, b) => b.releaseDate.localeCompare(a.releaseDate)),
-    [catalog],
+    () => sortProviderModels(provider, catalog),
+    [provider, catalog],
   );
 
   const shown = useMemo(() => {
@@ -148,6 +148,10 @@ export function ModelStep({
           >
             {shown.map(m => {
               const active = m.id === modelId;
+              const bifrostPrefix =
+                provider === BIFROST && m.id.includes('/')
+                  ? m.id.slice(0, m.id.indexOf('/'))
+                  : null;
 
               return (
                 <button
@@ -177,6 +181,11 @@ export function ModelStep({
                     >
                       {m.name}
                     </span>
+                    {bifrostPrefix && (
+                      <span className="shrink-0 rounded bg-surface-card px-1.5 py-0.5 font-mono text-[10px] text-muted-soft">
+                        {bifrostPrefix}
+                      </span>
+                    )}
                   </div>
                   <span className="shrink-0 text-[12px] text-muted-soft tabular-nums">
                     {Math.round(m.contextWindow / 1000)}k

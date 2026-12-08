@@ -3,16 +3,22 @@ import {existsSync} from 'node:fs';
 
 import {
   baseURLProblem,
+  BIFROST_PROVIDER_ID,
+  bifrostAdapterForModel,
+  bifrostEndpointForAdapter,
   type Catalog,
+  configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
   DEFAULT_MAX_IMAGES,
   DEFAULT_MODELS,
   findApiKey,
+  isBifrostAdapterSupported,
   listProviders,
   type ModelConfig,
   type ModelKeys,
   modelFromSpec,
+  normalizeBifrostGatewayURL,
   snapshotCatalog,
   validEffort,
 } from '@n8n-loop/core';
@@ -548,9 +554,13 @@ export class SettingsStore {
     if (!credential) return {config: model, keys: {}, env: process.env};
 
     const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
+    const baseURL =
+      credential.providerId === BIFROST_PROVIDER_ID && credential.baseURL
+        ? bifrostEndpointForAdapter(credential.baseURL, model.adapter)
+        : credential.baseURL;
 
     return {
-      config: {...model, baseURL: credential.baseURL},
+      config: {...model, baseURL},
       keys: {
         model: apiKey,
         ...(credential.adapter === 'google-vertex' && !apiKey
@@ -685,9 +695,18 @@ export class SettingsStore {
       throw new Error('Enter an API key.');
     }
 
-    const baseURL = input.baseURL?.trim() || provider?.baseURL;
+    const rawBaseURL = input.baseURL?.trim() || provider?.baseURL;
+    const baseURL =
+      rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
+        ? normalizeBifrostGatewayURL(rawBaseURL)
+        : rawBaseURL;
+
     if (adapter === 'openai-compatible' && !baseURL)
-      throw new Error('This provider needs a base URL.');
+      throw new Error(
+        input.providerId === BIFROST_PROVIDER_ID
+          ? 'Enter your Bifrost gateway URL.'
+          : 'This provider needs a base URL.',
+      );
     const problem = baseURL ? baseURLProblem(baseURL) : null;
     if (problem) throw new Error(problem);
 
@@ -705,10 +724,15 @@ export class SettingsStore {
     if (apiKey) this.setCredentialKey(credential.id, this.encrypt(apiKey));
 
     for (const m of this.data.models) {
+      const adapterMatch =
+        credential.providerId === BIFROST_PROVIDER_ID
+          ? isBifrostAdapterSupported(m.adapter)
+          : m.adapter === credential.adapter;
+
       if (
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
-        m.adapter === credential.adapter &&
+        adapterMatch &&
         // Also models whose credential's key can't be read, e.g. one the OS keychain encrypted before keys moved to
         // auth.json: otherwise adding the key again leaves them on the old, keyless credential.
         (!m.credentialId || !this.credentialHasAuth(m.credentialId))
@@ -738,22 +762,29 @@ export class SettingsStore {
     if (!credential) throw new Error('Credential not found.');
     if (u.name?.trim()) credential.name = u.name.trim();
 
-    if (
-      u.baseURL !== undefined &&
-      (u.baseURL.trim() || undefined) !== credential.baseURL
-    ) {
-      const url = u.baseURL.trim();
-      if (!url && credential.adapter === 'openai-compatible')
-        throw new Error('This provider needs a base URL.');
-      const problem = url ? baseURLProblem(url) : null;
-      if (problem) throw new Error(problem);
-      // Otherwise the stored key could be pointed at a server it was never meant for.
-      if (this.decrypt(this.auth.credentials?.[id]) && !u.apiKey?.trim())
-        throw new Error(
-          "Enter the key again when changing a credential's endpoint.",
-        );
-      credential.baseURL = url || undefined;
-      delete credential.check;
+    if (u.baseURL !== undefined) {
+      const normalized =
+        credential.providerId === BIFROST_PROVIDER_ID && u.baseURL.trim()
+          ? normalizeBifrostGatewayURL(u.baseURL)
+          : u.baseURL.trim();
+
+      if ((normalized || undefined) !== credential.baseURL) {
+        if (!normalized && credential.adapter === 'openai-compatible')
+          throw new Error(
+            credential.providerId === BIFROST_PROVIDER_ID
+              ? 'Enter your Bifrost gateway URL.'
+              : 'This provider needs a base URL.',
+          );
+        const problem = normalized ? baseURLProblem(normalized) : null;
+        if (problem) throw new Error(problem);
+        // Otherwise the stored key could be pointed at a server it was never meant for.
+        if (this.decrypt(this.auth.credentials?.[id]) && !u.apiKey?.trim())
+          throw new Error(
+            "Enter the key again when changing a credential's endpoint.",
+          );
+        credential.baseURL = normalized || undefined;
+        delete credential.check;
+      }
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -820,17 +851,27 @@ export class SettingsStore {
       let config: ModelConfig | undefined;
 
       if (input.kind === 'catalog') {
-        config = configFromCatalog(catalog, input.providerId, input.modelId);
-        if (!config)
-          throw new Error(
-            `${input.providerId}/${input.modelId} is not in the model catalog.`,
-          );
-        const adapter = config.adapter;
-        config.credentialId =
-          this.checkedCredential(input.credentialId, adapter) ??
-          this.data.credentials.find(
-            c => c.providerId === config!.providerId && c.adapter === adapter,
-          )?.id;
+        if (input.providerId === BIFROST_PROVIDER_ID) {
+          config = configFromBifrostModel(input.modelId, catalog);
+          const adapter = config.adapter;
+          config.credentialId =
+            this.checkedCredential(input.credentialId, adapter) ??
+            this.data.credentials.find(
+              c => c.providerId === BIFROST_PROVIDER_ID,
+            )?.id;
+        } else {
+          config = configFromCatalog(catalog, input.providerId, input.modelId);
+          if (!config)
+            throw new Error(
+              `${input.providerId}/${input.modelId} is not in the model catalog.`,
+            );
+          const adapter = config.adapter;
+          config.credentialId =
+            this.checkedCredential(input.credentialId, adapter) ??
+            this.data.credentials.find(
+              c => c.providerId === config!.providerId && c.adapter === adapter,
+            )?.id;
+        }
       } else {
         const name = input.name.trim();
         const modelId = input.modelId.trim();
@@ -850,7 +891,10 @@ export class SettingsStore {
         config = configFromCustom(`custom/${randomUUID()}`, {
           name,
           modelId,
-          adapter: credential.adapter,
+          adapter:
+            credential.providerId === BIFROST_PROVIDER_ID
+              ? bifrostAdapterForModel(modelId)
+              : credential.adapter,
           contextWindow: Math.floor(input.contextWindow),
           reasoning: input.reasoning,
           price: input.price,
@@ -959,7 +1003,13 @@ export class SettingsStore {
     if (!id) return undefined;
     const credential = this.data.credentials.find(c => c.id === id);
     if (!credential) throw new Error('Credential not found.');
-    if (adapter && credential.adapter !== adapter)
+    const compatible =
+      !adapter ||
+      credential.adapter === adapter ||
+      (credential.providerId === BIFROST_PROVIDER_ID &&
+        isBifrostAdapterSupported(adapter));
+
+    if (!compatible)
       throw new Error(
         `"${credential.name}" is for a different kind of API than this model.`,
       );
@@ -1018,7 +1068,11 @@ export class SettingsStore {
       providerId: c.providerId,
       providerName:
         catalog[c.providerId]?.name ??
-        (c.providerId === 'custom' ? 'Custom endpoint' : c.providerId),
+        (c.providerId === 'custom'
+          ? 'Custom endpoint'
+          : c.providerId === BIFROST_PROVIDER_ID
+            ? 'Bifrost'
+            : c.providerId),
       adapter: c.adapter,
       baseURL: c.baseURL,
       ...(c.project ? {project: c.project} : {}),
@@ -1140,6 +1194,26 @@ export class SettingsStore {
       keys: apiKey
         ? {model: apiKey}
         : {project: credential.project, location: credential.location},
+      fingerprint: this.credentialFingerprint(credential),
+    };
+  }
+
+  /** Returns the decrypted gateway target for live model discovery (e.g. Bifrost). */
+  credentialDiscoveryTarget(id: string):
+    | {
+        providerId: string;
+        baseURL?: string;
+        apiKey?: string;
+        fingerprint: string;
+      }
+    | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) return undefined;
+
+    return {
+      providerId: credential.providerId,
+      baseURL: credential.baseURL,
+      apiKey: this.decrypt(this.auth.credentials?.[id]),
       fingerprint: this.credentialFingerprint(credential),
     };
   }

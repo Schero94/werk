@@ -5,7 +5,7 @@ import type {
   ModelSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {EllipsisIcon, InfoIcon, RefreshCwIcon, SearchIcon} from 'lucide-react';
-import {type FormEvent, useEffect, useState} from 'react';
+import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import {PencilIcon, PlusIcon, XIcon} from '@/components/icons';
 import {
@@ -26,6 +26,7 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {formatTokens} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
@@ -53,22 +54,77 @@ export function ProviderPage({
   run: Run;
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
+  const isBifrost = c.providerId === 'bifrost';
 
   useEffect(() => {
-    void host
-      .getCatalog()
-      .then(all =>
-        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []),
-      );
-  }, [c.providerId]);
+    let cancelled = false;
+
+    if (isBifrost) {
+      if (!c.hasKey || !c.baseURL) {
+        setCatalog([]);
+        setDiscoveryError(null);
+
+        return;
+      }
+
+      setDiscovering(true);
+      setDiscoveryError(null);
+      void host
+        .discoverCredentialModels(c.id)
+        .then(
+          models => {
+            if (!cancelled) setCatalog(models);
+          },
+          err => {
+            if (!cancelled) {
+              setCatalog([]);
+              setDiscoveryError(ipcErrorMessage(err));
+            }
+          },
+        )
+        .finally(() => {
+          if (!cancelled) setDiscovering(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setDiscoveryError(null);
+    void host.getCatalog().then(all => {
+      if (!cancelled)
+        setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [c.id, c.providerId, c.baseURL, c.hasKey, isBifrost]);
 
   const refresh = () => {
-    if (refreshing) return;
+    if (refreshing || discovering) return;
     setRefreshing(true);
+
+    if (isBifrost) {
+      setDiscoveryError(null);
+      void host
+        .discoverCredentialModels(c.id)
+        .then(
+          models => setCatalog(models),
+          err => setDiscoveryError(ipcErrorMessage(err)),
+        )
+        .finally(() => setRefreshing(false));
+
+      return;
+    }
+
     void host
       .refreshCatalog()
       .then(all =>
@@ -190,14 +246,36 @@ export function ProviderPage({
               title={
                 c.adapter === 'google-vertex'
                   ? 'Express Mode API key'
-                  : 'API key'
+                  : isBifrost
+                    ? 'Virtual key'
+                    : 'API key'
               }
               description={
-                c.hasKey
-                  ? local()
-                    ? 'Encrypted with your OS keychain. It never leaves this computer.'
-                    : 'Saved encrypted in your account.'
-                  : 'No key saved yet.'
+                isBifrost && bifrostVirtualKeysURL(c.baseURL) ? (
+                  <>
+                    {c.hasKey
+                      ? local()
+                        ? 'Encrypted with your OS keychain. It never leaves this computer.'
+                        : 'Saved encrypted in your account.'
+                      : 'No key saved yet.'}{' '}
+                    <a
+                      href={bifrostVirtualKeysURL(c.baseURL)!}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-hairline underline-offset-2 transition-colors hover:text-ink"
+                    >
+                      Manage virtual keys ↗
+                    </a>
+                  </>
+                ) : c.hasKey ? (
+                  local() ? (
+                    'Encrypted with your OS keychain. It never leaves this computer.'
+                  ) : (
+                    'Saved encrypted in your account.'
+                  )
+                ) : (
+                  'No key saved yet.'
+                )
               }
               action={c.hasKey ? 'Replace' : 'Add key'}
               secret
@@ -244,7 +322,7 @@ export function ProviderPage({
           )}
           {(c.adapter === 'openai-compatible' || c.baseURL) && (
             <EditableRow
-              title="Base URL"
+              title={isBifrost ? 'Gateway URL' : 'Base URL'}
               description={c.baseURL ?? 'The provider’s default endpoint.'}
               action="Edit"
               initial={c.baseURL ?? ''}
@@ -294,22 +372,24 @@ export function ProviderPage({
         hint="Turned-on models appear in the model picker in the chat window."
         actions={
           <>
-            {catalog.length > 0 && (
+            {(catalog.length > 0 || isBifrost) && (
               <>
-                <div className="relative flex-1">
-                  <SearchIcon
-                    size={13}
-                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
-                  />
-                  <Input
-                    value={query}
-                    onChange={e => setQuery(e.target.value)}
-                    placeholder="Search"
-                    aria-label="Search models"
-                    className="h-8 pl-8"
-                    spellCheck={false}
-                  />
-                </div>
+                {catalog.length > 0 && (
+                  <div className="relative flex-1">
+                    <SearchIcon
+                      size={13}
+                      className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-ink"
+                    />
+                    <Input
+                      value={query}
+                      onChange={e => setQuery(e.target.value)}
+                      placeholder="Search"
+                      aria-label="Search models"
+                      className="h-8 pl-8"
+                      spellCheck={false}
+                    />
+                  </div>
+                )}
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -317,17 +397,23 @@ export function ProviderPage({
                         size="icon-sm"
                         variant="outline"
                         aria-label="Refresh model catalog"
-                        disabled={refreshing}
+                        disabled={refreshing || discovering}
                         onClick={refresh}
                       />
                     }
                   >
                     <RefreshCwIcon
                       size={13}
-                      className={refreshing ? 'animate-spin' : undefined}
+                      className={
+                        refreshing || discovering ? 'animate-spin' : undefined
+                      }
                     />
                   </TooltipTrigger>
-                  <TooltipContent>Refresh model list</TooltipContent>
+                  <TooltipContent>
+                    {isBifrost
+                      ? 'Refresh allowed models'
+                      : 'Refresh model list'}
+                  </TooltipContent>
                 </Tooltip>
               </>
             )}
@@ -426,6 +512,7 @@ export function ProviderPage({
                   cm.id,
                   `${formatTokens(cm.contextWindow)} context`,
                   cm.reasoning && 'reasoning',
+                  isBifrost && bifrostRouteLabel(cm.id),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
@@ -452,10 +539,30 @@ export function ProviderPage({
               </SettingsRow>
             );
           })}
-          {total === 0 && (
+          {discovering && total === 0 && (
+            <SettingsRow
+              title="Discovering models…"
+              description="Querying your Bifrost gateway for models allowed by this virtual key."
+            />
+          )}
+          {!discovering && discoveryError && total === 0 && (
+            <SettingsRow
+              title="Could not load models from Bifrost"
+              description={discoveryError}
+            >
+              <Button size="sm" variant="outline" onClick={refresh}>
+                Retry
+              </Button>
+            </SettingsRow>
+          )}
+          {!discovering && !discoveryError && total === 0 && (
             <SettingsRow
               title="No models yet"
-              description="Add a custom model with the ID your endpoint expects."
+              description={
+                isBifrost
+                  ? 'No chat models were returned by your Bifrost gateway. You can still add one by ID.'
+                  : 'Add a custom model with the ID your endpoint expects.'
+              }
             />
           )}
           {total > 0 && rows.length === 0 && customRows.length === 0 && (
@@ -508,7 +615,7 @@ function EditableRow({
   onSave,
 }: {
   title: string;
-  description: string;
+  description: ReactNode;
   action: string;
   initial?: string;
   secret?: boolean;
@@ -579,4 +686,40 @@ function EditableRow({
       </form>
     </SettingsRow>
   );
+}
+
+function bifrostRouteLabel(modelId: string): string {
+  const lower = modelId.trim().toLowerCase();
+  const slash = lower.indexOf('/');
+  const prefix = slash >= 0 ? lower.slice(0, slash) : '';
+  const bare = slash >= 0 ? lower.slice(slash + 1) : lower;
+
+  if (
+    prefix === 'anthropic' ||
+    bare.startsWith('claude-') ||
+    bare.startsWith('claude.')
+  )
+    return 'Anthropic API';
+  if (prefix === 'openai' || /^(gpt-|o[134]($|-)|chatgpt-)/.test(bare))
+    return 'OpenAI API';
+
+  return 'OpenAI-compatible';
+}
+
+function bifrostVirtualKeysURL(raw?: string): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.host
+    )
+      return null;
+
+    return `${parsed.origin}/workspace/governance/virtual-keys`;
+  } catch {
+    return null;
+  }
 }

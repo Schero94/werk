@@ -1,0 +1,316 @@
+import {
+  type AdapterId,
+  baseURLProblem,
+  type Catalog,
+  type CatalogModel,
+  defaultEffort,
+  type ProviderInfo,
+} from './catalog.ts';
+import type {ModelConfig} from './model-config.ts';
+
+export const BIFROST_PROVIDER_ID = 'bifrost';
+export const BIFROST_DOC_URL = 'https://docs.getbifrost.ai';
+
+export const BIFROST_PROVIDER_INFO: ProviderInfo = {
+  id: BIFROST_PROVIDER_ID,
+  name: 'Bifrost',
+  adapter: 'openai-compatible',
+  env: ['BIFROST_API_KEY'],
+};
+
+/** Known Bifrost API suffixes a user might paste; stripped so we store the gateway root URL. */
+const GATEWAY_API_SUFFIX =
+  /\/(?:openai\/v1|openai|anthropic\/v1|anthropic|v1)\/?$/i;
+
+/** Canonical root URL for a Bifrost gateway (no trailing slash or API path suffix). */
+export function normalizeBifrostGatewayURL(url: string): string {
+  const trimmed = url.trim().replace(/\/+$/, '');
+
+  return trimmed.replace(GATEWAY_API_SUFFIX, '').replace(/\/+$/, '');
+}
+
+/**
+ * Which native adapter should talk to a Bifrost model:
+ * - Anthropic models use Bifrost's native `/anthropic/v1` endpoint (prompt caching, adaptive thinking, native tools).
+ * - OpenAI models use Bifrost's native `/openai/v1` Responses API endpoint.
+ * - Everything else (OpenRouter, Bedrock, Vertex, DeepSeek, etc.) uses `/openai/v1` via the OpenAI-compatible adapter.
+ */
+export function bifrostAdapterForModel(modelId: string): AdapterId {
+  const id = modelId.trim().toLowerCase();
+  if (
+    id.startsWith('anthropic/') ||
+    (!id.includes('/') && id.startsWith('claude-'))
+  )
+    return 'anthropic';
+  if (
+    id.startsWith('openai/') ||
+    (!id.includes('/') && /^(?:gpt-|o[134](?:$|[-.])|codex-)/.test(id))
+  )
+    return 'openai';
+
+  return 'openai-compatible';
+}
+
+/** The Bifrost endpoint URL for a given gateway root and adapter. */
+export function bifrostEndpointForAdapter(
+  gatewayURL: string,
+  adapter: AdapterId,
+): string {
+  const root = normalizeBifrostGatewayURL(gatewayURL);
+
+  return adapter === 'anthropic' ? `${root}/anthropic/v1` : `${root}/openai/v1`;
+}
+
+/** Whether a Bifrost credential can serve a model that speaks `adapter`. */
+export function isBifrostAdapterSupported(adapter: AdapterId): boolean {
+  return (
+    adapter === 'anthropic' ||
+    adapter === 'openai' ||
+    adapter === 'openai-compatible'
+  );
+}
+
+const DATED_SUFFIX = /-\d{8}$|-\d{4}-\d{2}-\d{2}$/;
+
+const KNOWN_LAB_PREFIXES: Record<string, string> = {
+  anthropic: 'anthropic',
+  openai: 'openai',
+  google: 'google',
+  vertex: 'google',
+  'google-vertex': 'google',
+  gemini: 'google',
+  xai: 'xai',
+  deepseek: 'deepseek',
+  mistral: 'mistral',
+  meta: 'meta',
+  cohere: 'cohere',
+  moonshotai: 'moonshotai',
+  zhipuai: 'zhipuai',
+  minimax: 'minimax',
+  alibaba: 'alibaba',
+  qwen: 'alibaba',
+  nvidia: 'nvidia',
+};
+
+function findInProvider(
+  catalog: Catalog,
+  providerId: string,
+  modelId: string,
+): CatalogModel | undefined {
+  const models = catalog[providerId]?.models;
+  if (!models) return undefined;
+  const exact = models.find(m => m.id === modelId);
+  if (exact) return exact;
+  const stripped = modelId.replace(DATED_SUFFIX, '');
+
+  if (stripped !== modelId) {
+    return models.find(m => m.id === stripped);
+  }
+
+  return undefined;
+}
+
+/**
+ * Looks up a Bifrost model ID (e.g. `anthropic/claude-sonnet-4-5`, `openrouter/google/gemini-2.5-pro`)
+ * in the models.dev catalog to enrich it with display name, context window, reasoning, pricing, inputs, and lab.
+ */
+export function bifrostModelLookup(
+  catalog: Catalog,
+  modelId: string,
+): {model?: CatalogModel; lab?: string} {
+  const parts = modelId.split('/').filter(Boolean);
+
+  // 1. Direct provider/model match (e.g. `anthropic/claude-sonnet-4-5`, `openai/gpt-5.1-codex`)
+  if (parts.length >= 2) {
+    const [prefix, ...restParts] = parts;
+    const rest = restParts.join('/');
+    const direct = findInProvider(catalog, prefix!, rest);
+    if (direct)
+      return {
+        model: direct,
+        lab: direct.lab ?? KNOWN_LAB_PREFIXES[prefix!.toLowerCase()],
+      };
+
+    // 2. Three-segment IDs like `openrouter/google/gemini-2.5-pro` -> try `google` / `gemini-2.5-pro`
+    if (restParts.length >= 2) {
+      const [innerProvider, ...innerRest] = restParts;
+      const nested = findInProvider(
+        catalog,
+        innerProvider!,
+        innerRest.join('/'),
+      );
+
+      if (nested) {
+        return {
+          model: nested,
+          lab: nested.lab ?? KNOWN_LAB_PREFIXES[innerProvider!.toLowerCase()],
+        };
+      }
+    }
+  }
+
+  // 3. Fallback search across pinned labs by trailing model segment
+  const leaf = parts[parts.length - 1] ?? modelId;
+
+  for (const lab of ['anthropic', 'openai', 'google', 'openrouter']) {
+    const found = findInProvider(catalog, lab, leaf);
+    if (found) return {model: found, lab: found.lab ?? lab};
+  }
+
+  // 4. Infer lab from prefix or model name even if not in catalog yet
+  for (const seg of parts) {
+    const mapped = KNOWN_LAB_PREFIXES[seg.toLowerCase()];
+    if (mapped) return {lab: mapped};
+  }
+
+  const lower = leaf.toLowerCase();
+  if (lower.startsWith('claude')) return {lab: 'anthropic'};
+  if (/^(?:gpt-|o[134](?:$|[-.])|codex)/.test(lower)) return {lab: 'openai'};
+  if (lower.startsWith('gemini')) return {lab: 'google'};
+
+  return {};
+}
+
+const NON_CHAT_MODEL =
+  /(?:^|[/-])(?:embedding|text-embedding|whisper|tts|dall-e|moderation|omni-moderation|rerank|babbage|davinci|audio-preview|realtime|transcribe|image-gen|imagen)(?:$|[/-])/i;
+
+function friendlyBifrostName(modelId: string): string {
+  const leaf = modelId.includes('/')
+    ? modelId.slice(modelId.lastIndexOf('/') + 1)
+    : modelId;
+
+  return leaf || modelId;
+}
+
+const DEFAULT_BIFROST_CONTEXT = 200_000;
+const DEFAULT_CONTEXT_LIMIT = 200_000;
+
+/**
+ * Queries a Bifrost gateway's `/openai/v1/models` endpoint using the user's virtual key
+ * and enriches each allowed model with metadata from the models.dev catalog.
+ */
+export async function discoverBifrostModels(
+  gatewayURL: string,
+  apiKey: string,
+  catalog: Catalog,
+  opts: {fetch?: typeof fetch; timeoutMs?: number} = {},
+): Promise<CatalogModel[]> {
+  const root = normalizeBifrostGatewayURL(gatewayURL);
+  const problem = baseURLProblem(root);
+  if (problem) throw new Error(problem);
+
+  const doFetch = opts.fetch ?? fetch;
+  const timeoutMs = opts.timeoutMs ?? 10_000;
+  const url = `${root}/openai/v1/models`;
+
+  let res: Response;
+
+  try {
+    res = await doFetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'x-bf-vk': apiKey,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Network error';
+    throw new Error(`Could not reach Bifrost gateway: ${msg}`);
+  }
+
+  if (res.status === 401 || res.status === 403) {
+    throw new Error(
+      'Bifrost rejected the virtual key (check key permissions).',
+    );
+  }
+
+  if (!res.ok) {
+    throw new Error(`Bifrost gateway returned HTTP ${res.status}.`);
+  }
+
+  let payload: unknown;
+
+  try {
+    payload = await res.json();
+  } catch {
+    throw new Error(
+      'Bifrost gateway returned invalid JSON from /openai/v1/models.',
+    );
+  }
+
+  const rawList =
+    payload &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as {data?: unknown}).data)
+      ? (payload as {data: unknown[]}).data
+      : [];
+
+  const seen = new Set<string>();
+  const models: CatalogModel[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const id =
+      typeof (item as {id?: unknown}).id === 'string'
+        ? (item as {id: string}).id.trim()
+        : '';
+
+    if (!id || seen.has(id) || NON_CHAT_MODEL.test(id)) continue;
+    seen.add(id);
+
+    const {model: match, lab} = bifrostModelLookup(catalog, id);
+    models.push({
+      id,
+      name: match?.name ?? friendlyBifrostName(id),
+      providerId: BIFROST_PROVIDER_ID,
+      contextWindow: match?.contextWindow ?? DEFAULT_BIFROST_CONTEXT,
+      maxOutput: match?.maxOutput ?? 0,
+      reasoning: match?.reasoning ?? null,
+      cost: match?.cost,
+      releaseDate: match?.releaseDate ?? '',
+      input: match?.input ?? ['image'],
+      ...(lab ? {lab} : {}),
+    });
+  }
+
+  models.sort(
+    (a, b) =>
+      b.releaseDate.localeCompare(a.releaseDate) ||
+      a.name.localeCompare(b.name),
+  );
+
+  return models;
+}
+
+/** Builds a self-contained ModelConfig for a Bifrost model, routing to its native adapter. */
+export function configFromBifrostModel(
+  modelId: string,
+  catalog: Catalog,
+  discovered?: CatalogModel,
+): ModelConfig {
+  const {model: catalogMatch} = bifrostModelLookup(catalog, modelId);
+  const meta = discovered ?? catalogMatch;
+  const adapter = bifrostAdapterForModel(modelId);
+  const contextWindow = meta?.contextWindow ?? DEFAULT_BIFROST_CONTEXT;
+  const reasoning = meta?.reasoning ?? null;
+
+  return {
+    id: `${BIFROST_PROVIDER_ID}/${modelId}`,
+    source: 'catalog',
+    providerId: BIFROST_PROVIDER_ID,
+    providerName: 'Bifrost',
+    modelId,
+    name: meta?.name ?? friendlyBifrostName(modelId),
+    adapter,
+    envKey: 'BIFROST_API_KEY',
+    contextWindow,
+    ...(contextWindow > DEFAULT_CONTEXT_LIMIT
+      ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
+      : {}),
+    maxOutput: meta?.maxOutput ?? 0,
+    reasoning,
+    effort: defaultEffort(reasoning),
+  };
+}

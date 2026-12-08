@@ -1,4 +1,6 @@
 import {
+  BIFROST_PROVIDER_ID,
+  discoverBifrostModels,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -214,7 +216,37 @@ export function startCredentialCheck(
 ): void {
   const {settings} = ctx;
   const probe = settings.credentialProbe(id, ctx.catalog);
-  if (!probe) return;
+
+  if (!probe) {
+    const target = settings.credentialDiscoveryTarget(id);
+
+    if (
+      target?.providerId === BIFROST_PROVIDER_ID &&
+      target.baseURL &&
+      target.apiKey
+    ) {
+      settings.setCredentialCheck(id, 'checking');
+      void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog)
+        .then(
+          () => ({ok: true}),
+          (err: unknown) => ({
+            ok: false,
+            message: err instanceof Error ? err.message : 'The check failed.',
+          }),
+        )
+        .then(result => {
+          settings.setCredentialCheck(id, {
+            ...result,
+            fingerprint: target.fingerprint,
+          });
+
+          ctx.broadcastSettings();
+        });
+    }
+
+    return;
+  }
+
   settings.setCredentialCheck(id, 'checking');
 
   void testModelConnection(

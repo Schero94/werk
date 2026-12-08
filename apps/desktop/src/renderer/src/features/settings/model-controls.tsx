@@ -33,7 +33,13 @@ export function ModelControls({
   const contextSetting = model.contextLimit ?? model.contextWindow;
   const contextSizes = contextLimitOptions(model.contextWindow, contextSetting);
   const usable = credentials.filter(
-    c => c.adapter === model.adapter || c.id === model.credentialId,
+    c =>
+      c.adapter === model.adapter ||
+      c.id === model.credentialId ||
+      (c.providerId === 'bifrost' &&
+        (model.adapter === 'anthropic' ||
+          model.adapter === 'openai' ||
+          model.adapter === 'openai-compatible')),
   );
 
   const credentialName = credentials.find(

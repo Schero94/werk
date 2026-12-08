@@ -49,9 +49,33 @@ const PROVIDERS = [
     placeholder: 'sk-or-…',
     keyUrl: 'https://openrouter.ai/keys',
   },
+  {
+    id: 'bifrost',
+    name: 'Bifrost',
+    placeholder: 'sk-bf-…',
+    keyUrl: undefined,
+  },
 ] as const;
 
 type ProviderOption = (typeof PROVIDERS)[number];
+
+function bifrostVirtualKeysURL(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.host
+    )
+      return null;
+
+    return `${parsed.origin}/workspace/governance/virtual-keys`;
+  } catch {
+    return null;
+  }
+}
 
 /** Inline provider setup shown when no models are enabled yet, so you can connect a key without leaving the workspace. */
 export function InlineModelConnect({
@@ -67,6 +91,7 @@ export function InlineModelConnect({
     useState<ProviderOption['id']>('anthropic');
 
   const [apiKey, setApiKey] = useState('');
+  const [baseURL, setBaseURL] = useState('');
   const [revealKey, setRevealKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +108,13 @@ export function InlineModelConnect({
   }, []);
 
   const provider = PROVIDERS.find(p => p.id === providerId) ?? PROVIDERS[0];
+  const isBifrost = provider.id === 'bifrost';
+  const effectiveKeyUrl = isBifrost
+    ? bifrostVirtualKeysURL(baseURL)
+    : provider.keyUrl;
+
+  const canSubmit =
+    !busy && Boolean(apiKey.trim()) && (!isBifrost || Boolean(baseURL.trim()));
 
   const handleKeyChange = (value: string) => {
     setApiKey(value);
@@ -122,7 +154,10 @@ export function InlineModelConnect({
     attempt: number,
   ): Promise<void> => {
     const models =
-      (await host.getCatalog()).find(p => p.id === provider.id)?.models ?? [];
+      provider.id === 'bifrost'
+        ? await host.discoverCredentialModels(credentialId)
+        : ((await host.getCatalog()).find(p => p.id === provider.id)?.models ??
+          []);
 
     if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -130,7 +165,9 @@ export function InlineModelConnect({
 
     if (!pick) {
       throw new Error(
-        `No ${provider.name} models are available yet. Add one in Settings → Models.`,
+        provider.id === 'bifrost'
+          ? "No models were returned by this Bifrost gateway. Check the virtual key's permissions."
+          : `No ${provider.name} models are available yet. Add one in Settings → Models.`,
       );
     }
 
@@ -159,7 +196,8 @@ export function InlineModelConnect({
 
   const handleConnect = async () => {
     const trimmed = apiKey.trim();
-    if (!trimmed || busy) return;
+    const trimmedBaseURL = baseURL.trim();
+    if (!trimmed || (isBifrost && !trimmedBaseURL) || busy) return;
 
     const attempt = ++attemptRef.current;
     setBusy(true);
@@ -171,6 +209,7 @@ export function InlineModelConnect({
         name: provider.name,
         providerId: provider.id,
         apiKey: trimmed,
+        ...(isBifrost ? {baseURL: trimmedBaseURL} : {}),
       });
 
       if (!mountedRef.current || attemptRef.current !== attempt) return;
@@ -223,7 +262,7 @@ export function InlineModelConnect({
         <div
           role="tablist"
           aria-label="AI providers"
-          className="mt-6 grid grid-cols-4 gap-1 rounded-lg bg-surface-card p-1"
+          className="mt-6 flex items-center gap-1 rounded-lg bg-surface-card p-1"
         >
           {PROVIDERS.map(p => {
             const active = p.id === provider.id;
@@ -240,7 +279,7 @@ export function InlineModelConnect({
                   setError(null);
                 }}
                 className={cn(
-                  'flex min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50',
+                  'flex min-w-0 flex-auto items-center justify-center gap-1.5 overflow-hidden rounded-md px-2 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50',
                   active
                     ? 'bg-surface text-ink shadow-xs'
                     : 'text-muted-soft hover:text-ink',
@@ -253,28 +292,62 @@ export function InlineModelConnect({
           })}
         </div>
 
+        {isBifrost && (
+          <div className="mt-4">
+            <label
+              htmlFor="inline-model-base-url"
+              className="block text-[12px] font-medium text-muted-ink"
+            >
+              Gateway URL
+            </label>
+            <input
+              id="inline-model-base-url"
+              autoFocus
+              type="url"
+              value={baseURL}
+              disabled={busy}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="https://bifrost.example.com"
+              onChange={e => {
+                setBaseURL(e.target.value);
+                setError(null);
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && canSubmit) {
+                  e.preventDefault();
+                  void handleConnect();
+                }
+              }}
+              className="mt-1.5 h-10 w-full rounded-lg border border-hairline bg-surface px-3.5 font-mono text-[13px] text-ink placeholder:text-muted-soft focus:border-ink focus:outline-none disabled:opacity-50"
+            />
+          </div>
+        )}
+
         <div className="mt-4">
           <div className="flex items-center justify-between text-[12px]">
             <label
               htmlFor="inline-model-api-key"
               className="font-medium text-muted-ink"
             >
-              {provider.name} API key
+              {isBifrost ? 'Virtual key' : `${provider.name} API key`}
             </label>
-            <a
-              href={provider.keyUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="text-muted-soft transition-colors hover:text-ink"
-            >
-              Get key ↗
-            </a>
+            {effectiveKeyUrl && (
+              <a
+                href={effectiveKeyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-muted-soft transition-colors hover:text-ink"
+              >
+                {isBifrost ? 'Get virtual key ↗' : 'Get key ↗'}
+              </a>
+            )}
           </div>
 
           <div className="relative mt-1.5">
             <input
               id="inline-model-api-key"
-              autoFocus
+              autoFocus={!isBifrost}
               type={revealKey ? 'text' : 'password'}
               value={apiKey}
               disabled={busy}
@@ -283,7 +356,7 @@ export function InlineModelConnect({
               placeholder={provider.placeholder}
               onChange={e => handleKeyChange(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && apiKey.trim()) {
+                if (e.key === 'Enter' && canSubmit) {
                   e.preventDefault();
                   void handleConnect();
                 }
@@ -339,7 +412,7 @@ export function InlineModelConnect({
         <div className="mt-6 flex flex-col items-center gap-3">
           <button
             type="button"
-            disabled={busy || !apiKey.trim()}
+            disabled={!canSubmit}
             onClick={() => void handleConnect()}
             className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[13px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
           >

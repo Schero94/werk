@@ -32,7 +32,15 @@ import {cn} from '@/lib/utils';
 import {ProviderAvatar} from './provider-avatar';
 
 const CUSTOM = 'custom';
-const PINNED = ['anthropic', 'openai', 'google', 'google-vertex', 'openrouter'];
+const BIFROST = 'bifrost';
+const PINNED = [
+  'anthropic',
+  'openai',
+  'google',
+  'google-vertex',
+  'openrouter',
+  'bifrost',
+];
 
 const ADAPTERS: {value: AdapterId; label: string}[] = [
   {value: 'openai-compatible', label: 'OpenAI-compatible'},
@@ -73,6 +81,12 @@ export function AddCredentialDialog({
 
   const provider = providers.find(p => p.id === providerId);
   const custom = providerId === CUSTOM;
+  const isBifrost = providerId === BIFROST;
+  const bifrostKeysURL = useMemo(
+    () => (isBifrost ? bifrostVirtualKeysURL(baseURL) : null),
+    [isBifrost, baseURL],
+  );
+
   const effectiveAdapter = custom ? adapter : (provider?.adapter ?? 'openai');
   const isVertex = effectiveAdapter === 'google-vertex';
   const useAdc = isVertex && vertexAuth === 'adc';
@@ -110,7 +124,9 @@ export function AddCredentialDialog({
     (useAdc
       ? Boolean(project.trim() && location.trim())
       : Boolean(apiKey.trim())) &&
-    (!custom || !needsURL || Boolean(baseURL.trim())) &&
+    ((!custom && !isBifrost) ||
+      (!needsURL && !isBifrost) ||
+      Boolean(baseURL.trim())) &&
     Boolean(custom || provider);
 
   const submit = async () => {
@@ -162,25 +178,27 @@ export function AddCredentialDialog({
               <DialogDescription className="type-small text-muted-ink">
                 {custom
                   ? 'Any endpoint that speaks one of the supported APIs.'
-                  : provider && (
-                      <>
-                        {provider.modelCount}{' '}
-                        {provider.modelCount === 1 ? 'model' : 'models'}
-                        {provider.docUrl && (
-                          <>
-                            {' · '}
-                            <a
-                              href={provider.docUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="transition-colors hover:text-ink"
-                            >
-                              Docs ↗
-                            </a>
-                          </>
-                        )}
-                      </>
-                    )}
+                  : isBifrost
+                    ? 'Discovers allowed models from your gateway and routes Claude & OpenAI natively.'
+                    : provider && (
+                        <>
+                          {provider.modelCount}{' '}
+                          {provider.modelCount === 1 ? 'model' : 'models'}
+                          {provider.docUrl && (
+                            <>
+                              {' · '}
+                              <a
+                                href={provider.docUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="transition-colors hover:text-ink"
+                              >
+                                Docs ↗
+                              </a>
+                            </>
+                          )}
+                        </>
+                      )}
               </DialogDescription>
             </div>
           </DialogHeader>
@@ -290,49 +308,85 @@ export function AddCredentialDialog({
               </Field>
             </>
           ) : (
-            <Field>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel
-                  htmlFor="credential-key"
-                  className="type-small font-medium text-ink"
-                >
-                  {isVertex ? 'Express Mode API key' : 'API key'}
-                </FieldLabel>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span
-                        className="text-muted-ink transition-colors hover:text-ink"
-                        aria-label="How your key is stored"
-                      />
-                    }
+            <>
+              {isBifrost && (
+                <Field>
+                  <FieldLabel
+                    htmlFor="credential-url"
+                    className="type-small font-medium text-ink"
                   >
-                    <ShieldCheckIcon className="size-3.5" />
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="right"
-                    className="max-w-64 leading-relaxed"
+                    Gateway URL
+                  </FieldLabel>
+                  <Input
+                    id="credential-url"
+                    value={baseURL}
+                    onChange={e => setBaseURL(e.target.value)}
+                    placeholder="https://bifrost.example.com"
+                    className="h-8 font-mono type-small"
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoFocus
+                  />
+                </Field>
+              )}
+              <Field>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel
+                    htmlFor="credential-key"
+                    className="type-small font-medium text-ink"
                   >
-                    <span>
-                      {local()
-                        ? 'Encrypted with your OS keychain; never leaves this computer.'
-                        : 'Saved encrypted in your account.'}
-                    </span>
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-              <Input
-                id="credential-key"
-                type="password"
-                className="h-8 font-mono type-small"
-                placeholder="Paste your key"
-                value={apiKey}
-                onChange={e => setApiKey(e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                autoFocus
-              />
-            </Field>
+                    {isVertex
+                      ? 'Express Mode API key'
+                      : isBifrost
+                        ? 'Virtual key'
+                        : 'API key'}
+                  </FieldLabel>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          className="text-muted-ink transition-colors hover:text-ink"
+                          aria-label="How your key is stored"
+                        />
+                      }
+                    >
+                      <ShieldCheckIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipContent
+                      side="right"
+                      className="max-w-64 leading-relaxed"
+                    >
+                      <span>
+                        {local()
+                          ? 'Encrypted with your OS keychain; never leaves this computer.'
+                          : 'Saved encrypted in your account.'}
+                      </span>
+                    </TooltipContent>
+                  </Tooltip>
+                  {bifrostKeysURL && (
+                    <a
+                      href={bifrostKeysURL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="ml-auto type-caption text-muted-ink transition-colors hover:text-ink"
+                    >
+                      Get virtual key ↗
+                    </a>
+                  )}
+                </div>
+                <Input
+                  id="credential-key"
+                  type="password"
+                  className="h-8 font-mono type-small"
+                  placeholder={isBifrost ? 'sk-bf-...' : 'Paste your key'}
+                  value={apiKey}
+                  onChange={e => setApiKey(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoFocus={!isBifrost}
+                />
+              </Field>
+            </>
           )}
           {!custom && (
             <button
@@ -347,7 +401,7 @@ export function AddCredentialDialog({
                   more && 'rotate-90',
                 )}
               />
-              Name and endpoint
+              {isBifrost ? 'Custom name' : 'Name and endpoint'}
             </button>
           )}
           {showMore && (
@@ -367,24 +421,28 @@ export function AddCredentialDialog({
               />
             </Field>
           )}
-          {showMore && (custom || needsURL || provider?.baseURL) && (
-            <Field>
-              <FieldLabel
-                htmlFor="credential-url"
-                className="type-small font-medium text-ink"
-              >
-                Base URL
-              </FieldLabel>
-              <Input
-                id="credential-url"
-                value={baseURL}
-                onChange={e => setBaseURL(e.target.value)}
-                placeholder={provider?.baseURL ?? 'https://api.example.com/v1'}
-                className="h-8 font-mono type-small"
-                spellCheck={false}
-              />
-            </Field>
-          )}
+          {showMore &&
+            !isBifrost &&
+            (custom || needsURL || provider?.baseURL) && (
+              <Field>
+                <FieldLabel
+                  htmlFor="credential-url"
+                  className="type-small font-medium text-ink"
+                >
+                  Base URL
+                </FieldLabel>
+                <Input
+                  id="credential-url"
+                  value={baseURL}
+                  onChange={e => setBaseURL(e.target.value)}
+                  placeholder={
+                    provider?.baseURL ?? 'https://api.example.com/v1'
+                  }
+                  className="h-8 font-mono type-small"
+                  spellCheck={false}
+                />
+              </Field>
+            )}
           {error && (
             <Alert variant="destructive">
               <CircleAlertIcon />
@@ -403,4 +461,22 @@ export function AddCredentialDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function bifrostVirtualKeysURL(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !parsed.host
+    )
+      return null;
+
+    return `${parsed.origin}/workspace/governance/virtual-keys`;
+  } catch {
+    return null;
+  }
 }

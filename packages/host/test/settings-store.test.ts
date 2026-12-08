@@ -715,3 +715,83 @@ test('sandbox defaults to true and persists when toggled', async () => {
   const reloaded = await SettingsStore.open(testEnv(isolated));
   assert.equal(reloaded.sandbox, false);
 });
+
+test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and compatible models to native endpoints', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-bifrost-'));
+  const store = await SettingsStore.open(testEnv(isolated));
+
+  const credId = store.addCredential(
+    {
+      name: '',
+      providerId: 'bifrost',
+      baseURL: 'https://bifrost.example.com/openai/v1/',
+      apiKey: 'sk-bf-vk-123',
+    },
+    providers,
+  );
+
+  const pub = store.toPublic(catalog);
+  const cred = pub.credentials.find(c => c.id === credId)!;
+  assert.equal(cred.name, 'Bifrost');
+  assert.equal(cred.providerName, 'Bifrost');
+  assert.equal(cred.baseURL, 'https://bifrost.example.com');
+
+  const [claudeId] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'bifrost',
+        modelId: 'anthropic/claude-sonnet-4-6',
+        credentialId: credId,
+      },
+    ],
+    catalog,
+  );
+
+  const [gptId] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'bifrost',
+        modelId: 'openai/gpt-5.4',
+        credentialId: credId,
+      },
+    ],
+    catalog,
+  );
+
+  const [openrouterId] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'bifrost',
+        modelId: 'openrouter/google/gemini-2.5-pro',
+        credentialId: credId,
+      },
+    ],
+    catalog,
+  );
+
+  const claudeConn = store.connection(claudeId!)!;
+  assert.equal(claudeConn.config.adapter, 'anthropic');
+  assert.equal(
+    claudeConn.config.baseURL,
+    'https://bifrost.example.com/anthropic/v1',
+  );
+
+  assert.equal(claudeConn.keys.model, 'sk-bf-vk-123');
+
+  const gptConn = store.connection(gptId!)!;
+  assert.equal(gptConn.config.adapter, 'openai');
+  assert.equal(gptConn.config.baseURL, 'https://bifrost.example.com/openai/v1');
+
+  const orConn = store.connection(openrouterId!)!;
+  assert.equal(orConn.config.adapter, 'openai-compatible');
+  assert.equal(orConn.config.baseURL, 'https://bifrost.example.com/openai/v1');
+
+  const discovery = store.credentialDiscoveryTarget(credId);
+  assert.equal(discovery?.providerId, 'bifrost');
+  assert.equal(discovery?.baseURL, 'https://bifrost.example.com');
+  assert.equal(discovery?.apiKey, 'sk-bf-vk-123');
+});

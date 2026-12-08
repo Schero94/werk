@@ -35,12 +35,24 @@ export {
   type AdapterId,
   baseURLProblem,
   type Catalog,
+  type CatalogModel,
   listProviders,
   loadCatalog,
   parsePrice,
   snapshotCatalog,
   validEffort,
 } from './intelligence/models/catalog.ts';
+export {
+  BIFROST_DOC_URL,
+  BIFROST_PROVIDER_ID,
+  bifrostAdapterForModel,
+  bifrostEndpointForAdapter,
+  bifrostModelLookup,
+  configFromBifrostModel,
+  discoverBifrostModels,
+  isBifrostAdapterSupported,
+  normalizeBifrostGatewayURL,
+} from './intelligence/models/bifrost.ts';
 export {modelHarnessFor} from './intelligence/models/harness/registry.ts';
 export {
   configFromCatalog,
