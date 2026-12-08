@@ -152,7 +152,34 @@ export class ThreadFiles {
     id: string,
     save: (data: ThreadData) => Promise<void> | void = data =>
       this.write(id, data),
+    beforeRecover?: () => boolean,
   ): Promise<ThreadData> {
+    if (this.log.recover) {
+      const journal = await this.log.journal(id);
+
+      if (
+        journal.length > 0 &&
+        !(await this.log.writtenElsewhere(id, journal)) &&
+        (!beforeRecover || beforeRecover())
+      ) {
+        const res = await this.log.recover(id, {eventsOnly: false});
+
+        return {events: res.events, history: res.history ?? []};
+      }
+
+      const saved = await this.log.read(id);
+      if (
+        journal.length === 0 ||
+        (await this.log.writtenElsewhere(id, journal))
+      )
+        return saved;
+      const {recovered, ...data} = recoverThread(saved, journal);
+      if (recovered) await save(data);
+      await this.clearJournal(id);
+
+      return data;
+    }
+
     const [saved, journal] = await Promise.all([
       this.log.read(id),
       this.log.journal(id),
@@ -176,6 +203,7 @@ export class ThreadFiles {
     id: string,
     save: (data: ThreadData) => void | Promise<void> = data =>
       this.write(id, data),
+    beforeRecover?: () => boolean,
   ): Promise<{
     events: CoreEvent[];
     history: History | null;
@@ -194,7 +222,19 @@ export class ThreadFiles {
         return {events, history: null, recovered: false, version, size};
       }
 
-      const data = await this.load(id, save);
+      if (this.log.recover && (!beforeRecover || beforeRecover())) {
+        const res = await this.log.recover(id, {eventsOnly: true});
+
+        return {
+          events: res.events,
+          history: res.history,
+          recovered: res.recovered,
+          version: res.version,
+          size: res.size,
+        };
+      }
+
+      const data = await this.load(id, save, beforeRecover);
 
       return {events: data.events, history: data.history, recovered: true};
     }
@@ -219,7 +259,19 @@ export class ThreadFiles {
       };
     }
 
-    const data = await this.load(id, save);
+    if (this.log.recover && (!beforeRecover || beforeRecover())) {
+      const res = await this.log.recover(id, {eventsOnly: true});
+
+      return {
+        events: res.events,
+        history: res.history,
+        recovered: res.recovered,
+        version: res.version,
+        size: res.size,
+      };
+    }
+
+    const data = await this.load(id, save, beforeRecover);
 
     return {events: data.events, history: data.history, recovered: true};
   }

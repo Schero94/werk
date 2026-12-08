@@ -24,6 +24,32 @@ import type {History, ThreadData} from './types';
 /** How recently another copy of the app must have written a turn's journal for the turn to count as still running. */
 const LIVE_JOURNAL_MS = 30 * 60_000;
 
+/** Incremental write payload for `ThreadLog.writePatch`: replaces rows from `msgFrom` / `evtFrom` onward. */
+export interface ThreadLogPatch {
+  /** Expected server version before applying; omitted means unconditional replace (typically from 0). */
+  baseVersion?: number;
+  /** Number of unchanged prefix rows in `thread_messages`; rows at `idx >= msgFrom` are replaced. */
+  msgFrom: number;
+  /** Packed messages starting at `msgFrom`, with precomputed search text and 1-based turn number. */
+  messages: readonly {body: unknown; searchText: string; turnNum: number}[];
+  /** Number of unchanged prefix rows in `thread_events`; rows at `idx >= evtFrom` are replaced. */
+  evtFrom: number;
+  /** Compacted events starting at `evtFrom`. */
+  events: readonly CoreEvent[];
+}
+
+export type ThreadLogPatchResult =
+  | {applied: true; version: number; size: number}
+  | {applied: false};
+
+export interface ThreadLogRecoverResult {
+  events: CoreEvent[];
+  history: History | null;
+  recovered: boolean;
+  version: number;
+  size: number;
+}
+
 /**
  * A thread's conversation: its history and events as of the last finished turn, and a running turn's journal of steps
  * since. Attachments, subagent records and turn history are files beside it (see ThreadFiles), not part of the log.
@@ -37,10 +63,23 @@ export interface ThreadLog {
   readHistory?(id: string): Promise<History>;
   /** Saves the whole thread; backends that can keep only what's new do. */
   write(id: string, data: ThreadData): Promise<void>;
+  /**
+   * Applies an incremental prefix-preserving patch to a thread's packed messages and compacted events.
+   * When `baseVersion` doesn't match the stored version, makes no changes and returns `{applied: false}`.
+   */
+  writePatch?(id: string, patch: ThreadLogPatch): Promise<ThreadLogPatchResult>;
   /** Saves multiple threads in a single bulk transaction when supported by the backend. */
   writeBatch?(
     entries: readonly {id: string; data: ThreadData}[],
   ): Promise<void>;
+  /**
+   * Replays any leftover running-turn journal into the saved thread on the backend itself, avoiding a full
+   * round-trip of the thread over the network.
+   */
+  recover?(
+    id: string,
+    options?: {eventsOnly?: boolean},
+  ): Promise<ThreadLogRecoverResult>;
   /** A running turn's steps so far, in order. */
   journal(id: string): Promise<JournalEntry[]>;
   /** Saves a running turn's step; it's kept before this resolves. */

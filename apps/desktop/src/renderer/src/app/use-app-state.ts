@@ -54,6 +54,18 @@ export function useAppState(callbacks: Callbacks) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [session, setSession] = useState<SessionInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const retryBootstrapRef = useRef<(() => void) | null>(null);
+  const skipBootstrapRef = useRef<(() => void) | null>(null);
+  const retryLoad = useCallback(() => {
+    setLoadError(null);
+    retryBootstrapRef.current?.();
+  }, []);
+
+  const skipLoad = useCallback(() => {
+    skipBootstrapRef.current?.();
+  }, []);
+
   // The live transcript is in a store the transcript view subscribes to. The shell gets a copy that skips frames of
   // nothing but streamed text, so a reply being written doesn't re-render the sidebar, composer and the rest each frame.
   const [store] = useState(() => new TranscriptStore());
@@ -216,22 +228,14 @@ export function useAppState(callbacks: Callbacks) {
       }
     };
 
-    void host.getSettings().then(s => {
-      setSettings(s);
-      latest.current.onSettingsLoaded(s);
-    });
-
-    void host.getWorkspace().then(w => {
-      lastWorkspace.current ??= w;
-      setWorkspace(lastWorkspace.current);
-    });
-
-    void host.getSession().then(info => showSession(info, false));
+    let disposed = false;
+    let loadGen = 0;
 
     const loadBots = () =>
       void host
         .listBots()
         .then(v => {
+          if (disposed) return;
           botProjects.current = new Set(v.bots.map(b => b.projectId));
           mutedBotProjects.current = new Set(
             v.bots.filter(b => b.muted).map(b => b.projectId),
@@ -243,7 +247,95 @@ export function useAppState(callbacks: Callbacks) {
         })
         .catch(() => {});
 
-    loadBots();
+    const loadInitial = () => {
+      const gen = ++loadGen;
+
+      const onBootstrapError = (err: unknown) => {
+        if (disposed || gen !== loadGen) return;
+        setLoadError(
+          prev => prev ?? (ipcErrorMessage(err) || 'Failed to load workspace'),
+        );
+      };
+
+      void host
+        .getSettings()
+        .then(s => {
+          if (disposed || gen !== loadGen) return;
+          setSettings(s);
+          latest.current.onSettingsLoaded(s);
+        })
+        .catch(onBootstrapError);
+
+      void host
+        .getWorkspace()
+        .then(w => {
+          if (disposed || gen !== loadGen) return;
+          lastWorkspace.current ??= w;
+          setWorkspace(lastWorkspace.current);
+        })
+        .catch(onBootstrapError);
+
+      void host
+        .getSession()
+        .then(info => {
+          if (disposed || gen !== loadGen) return;
+          showSession(info, false);
+        })
+        .catch(onBootstrapError);
+
+      loadBots();
+    };
+
+    const skipSession = () => {
+      if (disposed) return;
+      ++loadGen;
+      setLoadError(null);
+      const ws = lastWorkspace.current;
+      const nonBotProject =
+        ws?.projects.find(
+          p => p.id === ws.activeProjectId && !botProjects.current.has(p.id),
+        ) ?? ws?.projects.find(p => !botProjects.current.has(p.id));
+
+      const showFallback = () => {
+        if (disposed) return;
+        showSession(
+          {
+            projectId: nonBotProject?.id ?? ws?.activeProjectId ?? null,
+            threadId: null,
+            modelLabel: null,
+            modelId: null,
+            contextWindow: null,
+            threadContextLimit: null,
+            threadPolicy: null,
+            threadNetwork: null,
+            threadEffort: null,
+            threadSubagentModelId: null,
+            threadSubagentEffort: null,
+            pricing: null,
+            spend: null,
+            sandbox: null,
+            error: null,
+            errorSource: null,
+            events: [],
+            queued: [],
+          },
+          false,
+        );
+      };
+
+      if (!nonBotProject) {
+        showFallback();
+
+        return;
+      }
+
+      void host.newThread(nonBotProject.id).catch(showFallback);
+    };
+
+    retryBootstrapRef.current = loadInitial;
+    skipBootstrapRef.current = skipSession;
+    loadInitial();
+
     const offBots = host.onBotsChanged(loadBots);
 
     const catchUp = (threadId: string) => {
@@ -449,10 +541,19 @@ export function useAppState(callbacks: Callbacks) {
       // Main normally sends the session on its own; if it doesn't (the open failed), ask for what it has.
       clearTimeout(fallback);
       fallback = setTimeout(() => {
-        if (opening.current?.thread !== id) return;
+        if (disposed || opening.current?.thread !== id) return;
         void host
           .getSession()
-          .then(full => showSession(full, full.threadId !== id));
+          .then(full => {
+            if (disposed || opening.current?.thread !== id) return;
+            showSession(full, full.threadId !== id);
+          })
+          .catch(err => {
+            if (disposed || opening.current?.thread !== id) return;
+            opening.current = null;
+            setOpeningThread(null);
+            dispatch({type: 'error', text: ipcErrorMessage(err)});
+          });
       }, OPEN_FALLBACK_MS);
     };
 
@@ -574,6 +675,9 @@ export function useAppState(callbacks: Callbacks) {
     const offSettings = host.onSettingsChanged(setSettings);
 
     return () => {
+      disposed = true;
+      retryBootstrapRef.current = null;
+      skipBootstrapRef.current = null;
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
@@ -739,6 +843,9 @@ export function useAppState(callbacks: Callbacks) {
     setSettings,
     workspace,
     session,
+    loadError,
+    retryLoad,
+    skipLoad,
     /** The thread being opened is shown and its session is on its way: the transcript is empty only until then. */
     opening: openingThread !== null,
     transcript,

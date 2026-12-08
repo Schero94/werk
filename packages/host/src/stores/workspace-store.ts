@@ -480,8 +480,21 @@ export class WorkspaceStore {
     return this.files.attachmentsDir(id);
   }
 
+  private prepareRecover(id: string): boolean {
+    this.file.refresh();
+    const thread = this.thread(id);
+    if (!thread) return false;
+    this.ensureOwner(thread);
+
+    return true;
+  }
+
   async loadThread(id: string): Promise<ThreadData> {
-    return this.files.load(id, data => this.saveThread(id, data));
+    return this.files.load(
+      id,
+      data => this.saveThread(id, data),
+      () => this.prepareRecover(id),
+    );
   }
 
   async loadThreadEvents(id: string): Promise<{
@@ -491,7 +504,11 @@ export class WorkspaceStore {
     version?: number;
     size?: number;
   }> {
-    return this.files.loadEvents(id, data => this.saveThread(id, data));
+    return this.files.loadEvents(
+      id,
+      data => this.saveThread(id, data),
+      () => this.prepareRecover(id),
+    );
   }
 
   async peekEvents(id: string): Promise<CoreEvent[]> {

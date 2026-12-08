@@ -489,7 +489,7 @@ export function accountGate(
         const body = (await readJson(
           req,
           25 * 1024 * 1024,
-          64 * 1024 * 1024,
+          128 * 1024 * 1024,
         )) as {
           op?: unknown;
           args?: unknown;

@@ -735,20 +735,32 @@ export class AccountHosts {
     const {target} = this.getLightStorage(accountId);
     const result = await dispatchStorageRpc(target, op, args);
 
+    const patchSkipped =
+      op === 'threadLog.writePatch' &&
+      !(result as {applied?: boolean} | null)?.applied;
+
+    const recoverSkipped =
+      op === 'threadLog.recover' &&
+      !(result as {recovered?: boolean} | null)?.recovered;
+
     // Refresh any warm web/mobile host in place on mutating writes instead of evicting it:
     // evicting kills active cloud turns, stops Daytona sandboxes, and strands open SSE streams.
     if (
-      op === 'workspace.write' ||
-      op === 'documents.write' ||
-      op === 'documents.setAside' ||
-      op === 'threadLog.write' ||
-      op === 'threadLog.writeBatch' ||
-      op === 'threadLog.remove' ||
-      op === 'logs.append' ||
-      op === 'logs.replace' ||
-      op === 'blobs.put' ||
-      op === 'blobs.delete' ||
-      op === 'blobs.deletePrefix'
+      !patchSkipped &&
+      !recoverSkipped &&
+      (op === 'workspace.write' ||
+        op === 'documents.write' ||
+        op === 'documents.setAside' ||
+        op === 'threadLog.write' ||
+        op === 'threadLog.writePatch' ||
+        op === 'threadLog.recover' ||
+        op === 'threadLog.writeBatch' ||
+        op === 'threadLog.remove' ||
+        op === 'logs.append' ||
+        op === 'logs.replace' ||
+        op === 'blobs.put' ||
+        op === 'blobs.delete' ||
+        op === 'blobs.deletePrefix')
     ) {
       const warm = this.hosts.get(accountId);
 
@@ -762,7 +774,12 @@ export class AccountHosts {
         ) {
           await ctx.syncFromDisk().catch(() => {});
           ctx.broadcastWorkspace();
-        } else if (op === 'threadLog.write' || op === 'threadLog.remove') {
+        } else if (
+          op === 'threadLog.write' ||
+          op === 'threadLog.writePatch' ||
+          op === 'threadLog.recover' ||
+          op === 'threadLog.remove'
+        ) {
           const threadId = typeof args[0] === 'string' ? args[0] : undefined;
 
           if (threadId && !ctx.threads.running(threadId)) {
@@ -781,7 +798,12 @@ export class AccountHosts {
         this.publishChange(accountId, {scope: 'workspace', origin});
       } else if (op === 'documents.write' || op === 'documents.setAside') {
         this.publishChange(accountId, {scope: 'documents', origin});
-      } else if (op === 'threadLog.write' || op === 'threadLog.remove') {
+      } else if (
+        op === 'threadLog.write' ||
+        op === 'threadLog.writePatch' ||
+        op === 'threadLog.recover' ||
+        op === 'threadLog.remove'
+      ) {
         const threadId = typeof args[0] === 'string' ? args[0] : undefined;
         this.publishChange(
           accountId,

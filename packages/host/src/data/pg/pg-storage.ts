@@ -3,9 +3,15 @@ import {createHash} from 'node:crypto';
 import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {packHistory, unpackHistory} from '../../stores/thread-packing';
-import {compactEvents, type ThreadLog} from '../../stores/workspace/thread-log';
+import {
+  compactEvents,
+  type ThreadLog,
+  type ThreadLogPatch,
+  type ThreadLogPatchResult,
+  type ThreadLogRecoverResult,
+} from '../../stores/workspace/thread-log';
 import type {History, ThreadData} from '../../stores/workspace/types';
-import type {JournalEntry} from '../../threads/thread-recovery';
+import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
 import type {Batch, DataBackend} from '../backend';
 import {RevConflict} from '../record';
 import type {DocumentStore, EntryLog, Storage} from '../storage';
@@ -664,6 +670,253 @@ export class PgThreadLog implements ThreadLog {
       messages: joinRows(messages),
       events: joinRows(events),
     });
+  }
+
+  /**
+   * Applies an incremental prefix-preserving patch to `thread_messages` and `thread_events` in one transaction.
+   * Used by `RemoteStorage` so turns upload only new/changed rows instead of the entire conversation history.
+   */
+  async writePatch(
+    id: string,
+    patch: ThreadLogPatch,
+  ): Promise<ThreadLogPatchResult> {
+    if (
+      !Number.isSafeInteger(patch.msgFrom) ||
+      patch.msgFrom < 0 ||
+      !Number.isSafeInteger(patch.evtFrom) ||
+      patch.evtFrom < 0 ||
+      !Array.isArray(patch.messages) ||
+      !Array.isArray(patch.events)
+    ) {
+      throw new Error('Invalid threadLog.writePatch payload');
+    }
+
+    if (
+      (patch.msgFrom > 0 || patch.evtFrom > 0) &&
+      (typeof patch.baseVersion !== 'number' ||
+        !Number.isSafeInteger(patch.baseVersion))
+    ) {
+      throw new Error(
+        'Partial threadLog.writePatch requires a valid baseVersion',
+      );
+    }
+
+    const msgRows = rowsOf(patch.messages.map(m => m.body));
+    const evtRows = rowsOf(patch.events);
+
+    let applied = true;
+    let version = 0;
+    let size = 0;
+    let journal = 0;
+    const prevKept = this.kept.get(id);
+    this.dropText(id);
+
+    try {
+      await this.sql.transaction(async tx => {
+        if (patch.baseVersion !== undefined) {
+          const cur = await tx.query<{version: string}>(
+            'select version::text as version from thread_logs where account_id = $1 and thread_id = $2 for update',
+            [this.accountId, id],
+          );
+
+          const currentVersion = cur[0] ? Number(cur[0].version) : 0;
+
+          if (currentVersion !== patch.baseVersion) {
+            applied = false;
+
+            return;
+          }
+        }
+
+        await tx.query(
+          'delete from thread_messages where account_id = $1 and thread_id = $2 and idx >= $3',
+          [this.accountId, id, patch.msgFrom],
+        );
+
+        for (let i = 0; i < msgRows.length; i += UNNEST_CHUNK) {
+          const chunk = msgRows.slice(i, i + UNNEST_CHUNK);
+          const idxs: number[] = [];
+          const hashes: string[] = [];
+          const bodies: string[] = [];
+          const searches: string[] = [];
+          const turns: (number | null)[] = [];
+
+          for (let j = 0; j < chunk.length; j++) {
+            const r = chunk[j]!;
+            const src = patch.messages[i + j]!;
+            idxs.push(patch.msgFrom + i + j);
+            hashes.push(r.hash);
+            bodies.push(r.json);
+            searches.push(src.searchText ?? '');
+            turns.push(src.turnNum ?? 1);
+          }
+
+          await tx.query(
+            `insert into thread_messages (account_id, thread_id, idx, hash, body, search_text, turn_num)
+             select $1, $2, u.idx, u.hash, u.body::json, u.search_text, u.turn_num
+             from unnest($3::int[], $4::text[], $5::text[], $6::text[], $7::int[]) as u(idx, hash, body, search_text, turn_num)`,
+            [
+              this.accountId,
+              id,
+              pgIntArray(idxs),
+              pgTextArray(hashes),
+              pgTextArray(bodies),
+              pgTextArray(searches),
+              pgIntArray(turns),
+            ],
+          );
+        }
+
+        await tx.query(
+          'delete from thread_events where account_id = $1 and thread_id = $2 and idx >= $3',
+          [this.accountId, id, patch.evtFrom],
+        );
+
+        for (let i = 0; i < evtRows.length; i += UNNEST_CHUNK) {
+          const chunk = evtRows.slice(i, i + UNNEST_CHUNK);
+          const idxs: number[] = [];
+          const hashes: string[] = [];
+          const bodies: string[] = [];
+          const seqs: (number | null)[] = [];
+
+          for (let j = 0; j < chunk.length; j++) {
+            const r = chunk[j]!;
+            const evt = patch.events[i + j] as {seq?: number} | undefined;
+            idxs.push(patch.evtFrom + i + j);
+            hashes.push(r.hash);
+            bodies.push(r.json);
+            seqs.push(typeof evt?.seq === 'number' ? evt.seq : null);
+          }
+
+          await tx.query(
+            `insert into thread_events (account_id, thread_id, idx, hash, body, seq)
+             select $1, $2, u.idx, u.hash, u.body::json, u.seq
+             from unnest($3::int[], $4::text[], $5::text[], $6::int[]) as u(idx, hash, body, seq)`,
+            [
+              this.accountId,
+              id,
+              pgIntArray(idxs),
+              pgTextArray(hashes),
+              pgTextArray(bodies),
+              pgIntArray(seqs),
+            ],
+          );
+        }
+
+        const sizeRows = await tx.query<{sz: string}>(
+          `select (
+             coalesce((select sum(octet_length(body::text)) from thread_messages where account_id = $1 and thread_id = $2), 0)
+             + coalesce((select sum(octet_length(body::text)) from thread_events where account_id = $1 and thread_id = $2), 0)
+           )::text as sz`,
+          [this.accountId, id],
+        );
+
+        size = Number(sizeRows[0]?.sz ?? 0);
+
+        const verRows = await tx.query<{version: string}>(
+          `insert into thread_logs (account_id, thread_id, version, size) values ($1, $2, nextval('versions'), $3)
+           on conflict (account_id, thread_id) do update set version = excluded.version, size = excluded.size
+           returning version::text as version`,
+          [this.accountId, id, size],
+        );
+
+        version = Number(verRows[0]!.version);
+
+        const cleared = await tx.query<{idx: number}>(
+          'delete from thread_journal where account_id = $1 and thread_id = $2 returning idx',
+          [this.accountId, id],
+        );
+
+        if (cleared.length > 0) journal = await this.bumpJournal(tx, id);
+      });
+    } catch (err) {
+      this.kept.delete(id);
+      throw err;
+    }
+
+    if (!applied) return {applied: false};
+
+    if (patch.msgFrom === 0 && patch.evtFrom === 0) {
+      this.kept.set(id, {
+        messages: msgRows.map(r => r.hash),
+        events: evtRows.map(r => r.hash),
+      });
+    } else if (
+      prevKept &&
+      patch.msgFrom <= prevKept.messages.length &&
+      patch.evtFrom <= prevKept.events.length
+    ) {
+      this.kept.set(id, {
+        messages: [
+          ...prevKept.messages.slice(0, patch.msgFrom),
+          ...msgRows.map(r => r.hash),
+        ],
+        events: [
+          ...prevKept.events.slice(0, patch.evtFrom),
+          ...evtRows.map(r => r.hash),
+        ],
+      });
+    } else {
+      this.kept.delete(id);
+    }
+
+    this.emptyJournals.add(id);
+    const prevMeta = await this.meta(id);
+    await this.setMeta(id, {
+      ...prevMeta,
+      version,
+      ...(journal > 0 && {journal}),
+      size,
+    });
+
+    return {applied: true, version, size};
+  }
+
+  /**
+   * Replays any leftover running-turn journal into the saved thread in-process so remote clients don't have to
+   * download the thread, replay it locally, and upload the entire thread back over HTTP.
+   */
+  async recover(
+    id: string,
+    options?: {eventsOnly?: boolean},
+  ): Promise<ThreadLogRecoverResult> {
+    const eventsOnly = Boolean(options?.eventsOnly);
+    const journal = await this.journal(id);
+
+    if (journal.length === 0 || (await this.writtenElsewhere(id))) {
+      const [m, events, history] = await Promise.all([
+        this.meta(id),
+        eventsOnly ? this.readEvents(id) : Promise.resolve(null),
+        eventsOnly ? Promise.resolve(null) : this.read(id),
+      ]);
+
+      return {
+        events: eventsOnly ? events! : history!.events,
+        history: eventsOnly ? null : history!.history,
+        recovered: false,
+        version: m.version,
+        size: m.size,
+      };
+    }
+
+    const saved = await this.read(id);
+    const {recovered, ...data} = recoverThread(saved, journal);
+
+    if (recovered) {
+      await this.write(id, data);
+    } else if (journal.length > 0) {
+      await this.clearJournal(id);
+    }
+
+    const m = await this.meta(id);
+
+    return {
+      events: data.events,
+      history: eventsOnly ? null : data.history,
+      recovered,
+      version: m.version,
+      size: m.size,
+    };
   }
 
   /**

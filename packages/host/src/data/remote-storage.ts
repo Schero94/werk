@@ -1,15 +1,47 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
+import {packHistory} from '../stores/thread-packing';
+import {
+  compactEvents,
+  type ThreadLogPatch,
+  type ThreadLogPatchResult,
+  type ThreadLogRecoverResult,
+} from '../stores/workspace/thread-log';
 import type {ThreadData} from '../stores/workspace/types';
-import type {JournalEntry} from '../threads/thread-recovery';
+import {type JournalEntry, recoverThread} from '../threads/thread-recovery';
 import type {Batch} from './backend';
 import type {BlobStore} from './blob-store';
-import type {ThreadSearchHit, ThreadSearchOptions} from './pg/search-text';
+import {
+  computeMessageTurnNumbers,
+  extractMessageSearchText,
+  type ThreadSearchHit,
+  type ThreadSearchOptions,
+} from './pg/search-text';
 import {RevConflict} from './record';
 import type {Storage} from './storage';
+
+/** Minimum JSON request size before gzip-compressing outbound storage RPCs. */
+const GZIP_REQUEST_THRESHOLD = 16 * 1024;
+/** Default HTTP timeout for a single storage RPC call. */
+const DEFAULT_RPC_TIMEOUT_MS = 60_000;
+/** Max estimated uncompressed bytes per `threadLog.writeBatch` RPC chunk. */
+const WRITE_BATCH_CHUNK_BYTES = 4 * 1024 * 1024;
+/** Max threads tracked in the client-side incremental patch hash cache. */
+const MAX_PATCH_STATE_ENTRIES = 64;
+
+const hashJson = (item: unknown): string =>
+  createHash('sha1').update(JSON.stringify(item)).digest('base64');
+
+function isUnknownRpcOp(err: unknown, op: string): boolean {
+  return (
+    err instanceof Error &&
+    err.message.includes(`Unknown storage RPC operation: ${op}`)
+  );
+}
 
 /** HTTP path on the account server exposing authenticated `Storage` RPC operations. */
 export const STORAGE_RPC_PATH = '/api/storage';
@@ -97,6 +129,28 @@ export async function dispatchStorageRpc(
       await storage.threadLog.write(String(args[0]), args[1] as ThreadData);
 
       return null;
+
+    case 'threadLog.writePatch': {
+      if (!storage.threadLog.writePatch) {
+        throw new Error('Unknown storage RPC operation: threadLog.writePatch');
+      }
+
+      return storage.threadLog.writePatch(
+        String(args[0]),
+        args[1] as ThreadLogPatch,
+      );
+    }
+
+    case 'threadLog.recover': {
+      if (!storage.threadLog.recover) {
+        throw new Error('Unknown storage RPC operation: threadLog.recover');
+      }
+
+      return storage.threadLog.recover(
+        String(args[0]),
+        args[1] as {eventsOnly?: boolean} | undefined,
+      );
+    }
 
     case 'threadLog.writeBatch': {
       const entries = args[0] as readonly {id: string; data: ThreadData}[];
@@ -297,6 +351,10 @@ export interface RemoteStorageOptions {
   readRetries?: number;
   /** Stable client origin id sent via `x-loop-origin` so the sync watcher ignores self-echoes. */
   origin?: string;
+  /** Whether to gzip-compress outbound JSON payloads over 16 KiB (default: true). */
+  compress?: boolean;
+  /** Per-request timeout in ms; 0 disables timeouts (default: 60000). */
+  timeoutMs?: number;
 }
 
 export interface RemoteStorage extends Storage {
@@ -320,7 +378,7 @@ function isTransientReadError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const msg = err instanceof Error ? err.message : String(err);
 
-  return /\((502|503|504)\)|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up/i.test(
+  return /\((502|503|504)\)|fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|socket hang up|timed out|AbortError|TimeoutError/i.test(
     msg,
   );
 }
@@ -342,10 +400,35 @@ export function createRemoteStorage(
   const maxCacheEntries = options.maxCacheEntries ?? 256;
   const readRetries = options.readRetries ?? 2;
   const origin = options.origin ?? randomUUID();
+  const compress = options.compress ?? true;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
   const inflight = new Map<string, Promise<unknown>>();
   const cache = new Map<string, {value: unknown; expiresAt: number}>();
   let cacheGen = 0;
+
+  /** Tracks the last written row hashes per thread so subsequent `threadLog.write` calls send only deltas. */
+  const writtenState = new Map<
+    string,
+    {version: number; messageHashes: string[]; eventHashes: string[]}
+  >();
+
+  let supportsWritePatch = true;
+  let supportsRecover = true;
+
+  const setWrittenState = (
+    id: string,
+    state: {version: number; messageHashes: string[]; eventHashes: string[]},
+  ) => {
+    if (writtenState.has(id)) writtenState.delete(id);
+    writtenState.set(id, state);
+
+    while (writtenState.size > MAX_PATCH_STATE_ENTRIES) {
+      const oldest = writtenState.keys().next().value;
+      if (oldest === undefined) break;
+      writtenState.delete(oldest);
+    }
+  };
 
   const cacheGet = <T>(key: string): {hit: true; value: T} | {hit: false} => {
     if (cacheTtlMs <= 0) return {hit: false};
@@ -388,11 +471,25 @@ export function createRemoteStorage(
     }
   };
 
+  const invalidateThreadReadCache = (threadId: string) => {
+    const threadNeedle = JSON.stringify(threadId);
+
+    for (const key of cache.keys()) {
+      if (
+        key.startsWith('threadLog.ids:') ||
+        (key.startsWith('threadLog.') && key.includes(threadNeedle))
+      ) {
+        cache.delete(key);
+      }
+    }
+  };
+
   const invalidateCache: RemoteStorage['invalidateCache'] = (scope = 'all') => {
     cacheGen++;
 
     if (scope === 'all') {
       cache.clear();
+      writtenState.clear();
 
       return;
     }
@@ -409,42 +506,60 @@ export function createRemoteStorage(
       return;
     }
 
-    const threadNeedle = JSON.stringify(scope.threadId);
-
-    for (const key of cache.keys()) {
-      if (
-        key.startsWith('threadLog.ids:') ||
-        (key.startsWith('threadLog.') && key.includes(threadNeedle))
-      ) {
-        cache.delete(key);
-      }
-    }
+    writtenState.delete(scope.threadId);
+    invalidateThreadReadCache(scope.threadId);
   };
 
   const rawCall = async <T>(op: string, args: unknown[]): Promise<T> => {
-    const res = await fetchImpl(`${base}${STORAGE_RPC_PATH}`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${options.token}`,
-        'content-type': 'application/json',
-        'x-loop-origin': origin,
-      },
-      body: JSON.stringify({op, args: encodeWire(args)}),
-    });
+    const rawJson = JSON.stringify({op, args: encodeWire(args)});
+    const useGzip = compress && rawJson.length >= GZIP_REQUEST_THRESHOLD;
+    const reqBody = useGzip
+      ? gzipSync(Buffer.from(rawJson, 'utf8'), {level: 6})
+      : rawJson;
 
-    if (res.status === 401) {
-      options.onUnauthorized?.();
-      throw new Error('Account session expired. Please sign in again.');
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${options.token}`,
+      'content-type': 'application/json',
+      'x-loop-origin': origin,
+    };
+
+    if (useGzip) headers['content-encoding'] = 'gzip';
+
+    let body: StorageRpcResponse;
+
+    try {
+      const res = await fetchImpl(`${base}${STORAGE_RPC_PATH}`, {
+        method: 'POST',
+        headers,
+        body: reqBody,
+        ...(timeoutMs > 0 ? {signal: AbortSignal.timeout(timeoutMs)} : {}),
+      });
+
+      if (res.status === 401) {
+        options.onUnauthorized?.();
+        throw new Error('Account session expired. Please sign in again.');
+      }
+
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(
+          `Cloud storage RPC ${op} failed (${res.status})${text ? `: ${text}` : ''}`,
+        );
+      }
+
+      body = (await res.json()) as StorageRpcResponse;
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError')
+      ) {
+        throw new Error(
+          `Cloud storage RPC ${op} timed out after ${timeoutMs}ms`,
+        );
+      }
+
+      throw err;
     }
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(
-        `Cloud storage RPC ${op} failed (${res.status})${text ? `: ${text}` : ''}`,
-      );
-    }
-
-    const body = (await res.json()) as StorageRpcResponse;
 
     if (!body.ok) {
       if (
@@ -545,6 +660,98 @@ export function createRemoteStorage(
           },
         };
 
+  const writeThread: ThreadLog['write'] = async (id, data) => {
+    const prev = writtenState.get(id);
+    invalidateCache({threadId: id});
+    invalidateByPrefix(['threadLog.ids:']);
+
+    if (supportsWritePatch) {
+      const packed = packHistory(data.history);
+      const searchTexts = data.history.map(extractMessageSearchText);
+      const turnNums = computeMessageTurnNumbers(data.history);
+      const compacted = compactEvents(data.events);
+      const messageHashes = packed.map(hashJson);
+      const eventHashes = compacted.map(hashJson);
+
+      const buildPatch = (
+        msgFrom: number,
+        evtFrom: number,
+        baseVersion?: number,
+      ): ThreadLogPatch => ({
+        ...(baseVersion !== undefined ? {baseVersion} : {}),
+        msgFrom,
+        messages: packed.slice(msgFrom).map((body, i) => ({
+          body,
+          searchText: searchTexts[msgFrom + i] ?? '',
+          turnNum: turnNums[msgFrom + i] ?? 1,
+        })),
+        evtFrom,
+        events: compacted.slice(evtFrom),
+      });
+
+      try {
+        if (prev) {
+          let msgFrom = 0;
+
+          while (
+            msgFrom < messageHashes.length &&
+            msgFrom < prev.messageHashes.length &&
+            messageHashes[msgFrom] === prev.messageHashes[msgFrom]
+          ) {
+            msgFrom++;
+          }
+
+          let evtFrom = 0;
+
+          while (
+            evtFrom < eventHashes.length &&
+            evtFrom < prev.eventHashes.length &&
+            eventHashes[evtFrom] === prev.eventHashes[evtFrom]
+          ) {
+            evtFrom++;
+          }
+
+          const res = await call<ThreadLogPatchResult>(
+            'threadLog.writePatch',
+            id,
+            buildPatch(msgFrom, evtFrom, prev.version),
+          );
+
+          if (res.applied) {
+            setWrittenState(id, {
+              version: res.version,
+              messageHashes,
+              eventHashes,
+            });
+
+            return;
+          }
+        }
+
+        const fullRes = await call<ThreadLogPatchResult>(
+          'threadLog.writePatch',
+          id,
+          buildPatch(0, 0),
+        );
+
+        if (fullRes.applied) {
+          setWrittenState(id, {
+            version: fullRes.version,
+            messageHashes,
+            eventHashes,
+          });
+
+          return;
+        }
+      } catch (err) {
+        if (!isUnknownRpcOp(err, 'threadLog.writePatch')) throw err;
+        supportsWritePatch = false;
+      }
+    }
+
+    await call('threadLog.write', id, data);
+  };
+
   return {
     accountMcp: true,
     origin,
@@ -567,22 +774,121 @@ export function createRemoteStorage(
       read: id => readCall<ThreadData>('threadLog.read', true, id),
       readEvents: id => readCall('threadLog.readEvents', true, id),
       readHistory: id => readCall('threadLog.readHistory', true, id),
-      write: async (id, data) => {
+      write: writeThread,
+      writePatch: async (id, patch) => {
         invalidateCache({threadId: id});
         invalidateByPrefix(['threadLog.ids:']);
-        await call('threadLog.write', id, data);
+
+        return call<ThreadLogPatchResult>('threadLog.writePatch', id, patch);
       },
       writeBatch: async entries => {
+        if (entries.length === 0) return;
         invalidateByPrefix(['threadLog.']);
-        await call('threadLog.writeBatch', entries);
+        writtenState.clear();
+
+        let batch: {id: string; data: ThreadData}[] = [];
+        let batchBytes = 0;
+
+        const flushBatch = async () => {
+          if (batch.length === 0) return;
+          const toSend = batch;
+          batch = [];
+          batchBytes = 0;
+          await call('threadLog.writeBatch', toSend);
+        };
+
+        for (const entry of entries) {
+          const estBytes = JSON.stringify(entry).length;
+
+          if (estBytes >= WRITE_BATCH_CHUNK_BYTES) {
+            await flushBatch();
+            // Send oversized single threads through `writeThread` (packed + incremental + gzipped).
+            await writeThread(entry.id, entry.data);
+            continue;
+          }
+
+          if (
+            batch.length > 0 &&
+            batchBytes + estBytes > WRITE_BATCH_CHUNK_BYTES
+          ) {
+            await flushBatch();
+          }
+
+          batch.push(entry);
+          batchBytes += estBytes;
+        }
+
+        await flushBatch();
+      },
+      recover: async (id, recoverOptions) => {
+        invalidateCache({threadId: id});
+        invalidateByPrefix(['threadLog.ids:']);
+
+        if (supportsRecover) {
+          try {
+            return await call<ThreadLogRecoverResult>(
+              'threadLog.recover',
+              id,
+              recoverOptions,
+            );
+          } catch (err) {
+            if (!isUnknownRpcOp(err, 'threadLog.recover')) throw err;
+            supportsRecover = false;
+          }
+        }
+
+        // Fallback for older servers without `threadLog.recover`.
+        const [saved, journal] = await Promise.all([
+          readCall<ThreadData>('threadLog.read', false, id),
+          readCall<JournalEntry[]>('threadLog.journal', false, id),
+        ]);
+
+        if (
+          journal.length === 0 ||
+          (await call<boolean>('threadLog.writtenElsewhere', id, journal))
+        ) {
+          const [version, size] = await Promise.all([
+            readCall<number>('threadLog.version', false, id),
+            readCall<number>('threadLog.size', false, id),
+          ]);
+
+          return {
+            events: saved.events,
+            history: recoverOptions?.eventsOnly ? null : saved.history,
+            recovered: false,
+            version,
+            size,
+          };
+        }
+
+        const {recovered, ...data} = recoverThread(saved, journal);
+        if (recovered) await call('threadLog.write', id, data);
+        if (journal.length) await call('threadLog.clearJournal', id);
+
+        const [version, size] = await Promise.all([
+          readCall<number>('threadLog.version', false, id),
+          readCall<number>('threadLog.size', false, id),
+        ]);
+
+        return {
+          events: data.events,
+          history: recoverOptions?.eventsOnly ? null : data.history,
+          recovered,
+          version,
+          size,
+        };
       },
       journal: id => readCall<JournalEntry[]>('threadLog.journal', false, id),
       appendJournal: async (id, entry) => {
-        invalidateCache({threadId: id});
+        // Journal appends do not alter thread_logs.version, messages, or events; keep writtenState intact
+        // so the end-of-turn write can still send an incremental patch.
+        cacheGen++;
+        invalidateThreadReadCache(id);
         await call('threadLog.appendJournal', id, entry);
       },
       clearJournal: async id => {
-        invalidateCache({threadId: id});
+        cacheGen++;
+        invalidateThreadReadCache(id);
         await call('threadLog.clearJournal', id);
       },
       writtenElsewhere: (id, journal) =>
@@ -654,6 +960,7 @@ export function createRemoteStorage(
     close: async () => {
       cache.clear();
       inflight.clear();
+      writtenState.clear();
     },
   };
 }

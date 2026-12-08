@@ -363,6 +363,9 @@ export function App() {
     setSettings,
     workspace,
     session,
+    loadError,
+    retryLoad,
+    skipLoad,
     opening,
     transcript,
     transcriptStore,
@@ -986,7 +989,14 @@ export function App() {
     [dispatch],
   );
 
-  if (!settings || !workspace || !session) return <AppLoading />;
+  if (!settings || !workspace || !session)
+    return (
+      <AppLoading
+        error={loadError}
+        onRetry={retryLoad}
+        onSkip={settings && workspace && !session ? skipLoad : undefined}
+      />
+    );
   if (onboarding)
     return (
       <Onboarding

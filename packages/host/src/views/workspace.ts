@@ -1,3 +1,4 @@
+import type {CoreEvent} from '@n8n-loop/protocol';
 import type {
   ModelPricing,
   QueuedMessage,
@@ -99,8 +100,18 @@ export async function sessionView(
   const projectId = store.activeProjectId;
   const threadId = store.activeThreadId;
   const own = threadId ? store.thread(threadId) : undefined;
-  const events =
-    threadId && withEvents ? await ctx.threads.events(threadId) : [];
+  let events: CoreEvent[] = [];
+  let loadError: string | null = null;
+
+  if (threadId && withEvents) {
+    try {
+      events = await ctx.threads.events(threadId);
+    } catch (err) {
+      console.error(`Couldn't load thread ${threadId}:`, err);
+      loadError =
+        err instanceof Error ? err.message : "Couldn't load this thread.";
+    }
+  }
 
   // Don't block opening a thread on loading months of usage logs from PGlite; warm once in the background and refresh the cost badge.
   if (threadId && !ctx.usage.isLoaded && !warmingUsage.has(ctx.usage)) {
@@ -137,7 +148,7 @@ export async function sessionView(
     pricing: threadPricing(ctx, threadId),
     spend,
     sandbox: null,
-    error: null,
+    error: loadError,
     errorSource: null,
     events,
     ...(withEvents ? {} : {eventsOmitted: true}),
@@ -151,7 +162,7 @@ export async function sessionView(
     })(),
   };
 
-  if (!projectId) return info;
+  if (!projectId || loadError) return info;
 
   try {
     const {label, contextWindow, threadContextLimit, effort, sandbox} =
