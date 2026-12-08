@@ -93,6 +93,17 @@ import {
   ReviewQuestion,
   ReviewState,
 } from './review.ts';
+import {
+  CreateHookInput,
+  CreateScriptInput,
+  type ProjectHook,
+  type ProjectScript,
+  RunScriptInput,
+  type ScriptRunState,
+  type ScriptsView,
+  UpdateHookInput,
+  UpdateScriptInput,
+} from './scripts.ts';
 import type {
   ThreadExportSummary,
   ThreadImportPreview,
@@ -896,6 +907,24 @@ export const invokes = {
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
   stopPort: returns<boolean>()(z.tuple([Place, StopPortInput])),
+  /** Project scripts, lifecycle hooks, and their current run state in this checkout. */
+  listScripts: returns<ScriptsView>()(z.tuple([Place])),
+  /** Adds a new script to a project. */
+  createScript: returns<ProjectScript>()(z.tuple([Id, CreateScriptInput])),
+  /** Updates an existing project script's name or command. */
+  updateScript: returns<ProjectScript>()(z.tuple([Id, UpdateScriptInput])),
+  /** Deletes a project script and stops any running instance of it. */
+  deleteScript: returns()(z.tuple([Id, Id])),
+  /** Adds a new lifecycle hook to a project. */
+  createHook: returns<ProjectHook>()(z.tuple([Id, CreateHookInput])),
+  /** Updates a lifecycle hook's trigger, command, or enabled state. */
+  updateHook: returns<ProjectHook>()(z.tuple([Id, UpdateHookInput])),
+  /** Deletes a lifecycle hook and stops any running instance of it. */
+  deleteHook: returns()(z.tuple([Id, Id])),
+  /** Starts (or restarts) a project script or hook in the given checkout. */
+  runScript: returns<ScriptRunState>()(z.tuple([Place, RunScriptInput])),
+  /** Stops a running project script or hook in the given checkout. */
+  stopScript: returns<boolean>()(z.tuple([Place, RunScriptInput])),
   /** The checkout's pull request, its CI checks and review comments; why there's nothing to show when there isn't one. */
   getChecks: returns<ChecksView>()(z.tuple([Place])),
   /** The tail of a failed check's log, from its link in `getChecks`; null when it isn't a GitHub Actions job. */
@@ -1075,6 +1104,8 @@ export interface Pushes {
   themesChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
+  /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
+  scriptsChanged: {projectId: string};
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

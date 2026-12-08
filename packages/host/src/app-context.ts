@@ -67,6 +67,7 @@ import {
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
 import {resolveRuntime} from './runtime';
+import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import type {SettingsStore} from './stores/settings-store';
@@ -159,6 +160,8 @@ export class AppContext {
   readonly cloud: CloudThreads;
   /** Terminal tabs on projects' cloud machines, and their shells; every client sees the same ones. */
   readonly terminals: HostTerminals;
+  /** Project scripts and lifecycle hooks running in local checkouts. */
+  readonly scripts: ScriptRunner;
   /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
   readonly bots!: Bots;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
@@ -331,6 +334,10 @@ export class AppContext {
       onTabs: tabs => push('tabsChanged', tabs),
     });
 
+    this.scripts = new ScriptRunner(store, projectId =>
+      push('scriptsChanged', {projectId}),
+    );
+
     this.mcp = new McpService({
       config: mcpStore,
       secrets: settings.mcpSecrets,
@@ -461,6 +468,22 @@ export class AppContext {
         void this.bots.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
+
+        if (
+          meta &&
+          !meta.reviewOf &&
+          meta.placement === 'local' &&
+          !this.bots.ofProject(meta.projectId)
+        ) {
+          void this.scripts.runHooksForTrigger(
+            {
+              projectId: meta.projectId,
+              worktreeId: meta.worktreeId,
+              placement: 'local',
+            },
+            'agent:finished',
+          );
+        }
       },
       onAttention: threadId => {
         if (store.thread(threadId)?.reviewOf) return;

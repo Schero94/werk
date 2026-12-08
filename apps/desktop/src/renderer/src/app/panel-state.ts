@@ -1,9 +1,15 @@
 import {useSidebarWidth} from '@/features/sidebar';
 
-export const PANEL_TABS = ['changes', 'files', 'agents', 'ports'] as const;
+export const PANEL_TABS = [
+  'changes',
+  'files',
+  'agents',
+  'ports',
+  'scripts',
+] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
-const NON_GIT_PANEL_TABS: readonly PanelTab[] = ['files', 'agents'];
+const NON_GIT_PANEL_TABS: readonly PanelTab[] = ['files', 'agents', 'scripts'];
 
 /** The right panel's tabs for a workspace: Source Control and Ports only appear when the workspace has git. */
 export const visiblePanelTabs = (hasGit: boolean): readonly PanelTab[] =>

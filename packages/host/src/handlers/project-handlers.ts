@@ -172,6 +172,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         ctx.queue.clear(thread.id);
       }
 
+      ctx.scripts.stopProject(id);
+
       const deletedIds = store.deleteProject(id);
 
       for (const threadId of deletedIds) {

@@ -51,6 +51,15 @@ const LOCAL_ONLY_INVOKES = [
   'updateInstall',
   'listPorts',
   'stopPort',
+  'listScripts',
+  'createScript',
+  'updateScript',
+  'deleteScript',
+  'createHook',
+  'updateHook',
+  'deleteHook',
+  'runScript',
+  'stopScript',
   'listAgentSessions',
   'searchAgentSessions',
   'revealAgentSessionFile',
@@ -93,6 +102,7 @@ const LOCAL_ONLY_PUSHES = [
   'checkoutChanged',
   'themesChanged',
   'accountChanged',
+  'scriptsChanged',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

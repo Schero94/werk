@@ -17,6 +17,7 @@ import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
 import {projectHandlers} from './handlers/project-handlers';
+import {scriptsHandlers} from './handlers/scripts-handlers';
 import {settingsHandlers} from './handlers/settings-handlers';
 import {skillHandlers} from './handlers/skill-handlers';
 import {terminalHandlers} from './handlers/terminal-handlers';
@@ -54,6 +55,7 @@ function hostHandlers(ctx: AppContext) {
     ...botHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
+    ...scriptsHandlers(ctx),
     ...agentSessionsHandlers(ctx),
     ...commitMessageHandlers(ctx),
     ...terminalHandlers(ctx),
@@ -193,6 +195,7 @@ export async function createHost({
         );
 
         context.terminals.shutdown();
+        context.scripts.shutdown();
         // Snapshots, cloud machines, MCP servers and memory watch run in parallel under the same deadline so a hung
         // MCP server or slow cloud stop can never starve storage close.
         await bounded(

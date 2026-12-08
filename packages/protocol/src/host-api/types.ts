@@ -22,6 +22,7 @@ export type {
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
+import type {ProjectHook, ProjectScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
 
 /** A provider Rokura can connect to, for creating credentials. */
@@ -269,6 +270,10 @@ export interface Project {
   machineSize?: CloudMachineSize;
   /** Its Cloud place; null until set up. */
   cloud: ProjectCloud | null;
+  /** Named shell commands that can be run on demand from the Scripts panel. */
+  scripts?: ProjectScript[];
+  /** Lifecycle hooks that run automatically on worktree or agent events. */
+  hooks?: ProjectHook[];
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'waiting';

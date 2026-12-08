@@ -443,6 +443,16 @@ export function worktreeService(ctx: AppContext) {
     const w = worktree(p, worktreeId);
     const m = machineFor(projectId, placementOf(w));
     assertIdle(projectId, [worktreeId]);
+
+    if (m.placement === 'local') {
+      await ctx.scripts.runHooksForTrigger(
+        {projectId, worktreeId, placement: 'local'},
+        'worktree:archive',
+      );
+
+      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+    }
+
     const removed = await wt.removeWorktrees(
       w.repos,
       {deleteBranch: true, force: input.force},
@@ -871,6 +881,14 @@ export function worktreeService(ctx: AppContext) {
         });
 
         ctx.activate(projectId, null, id, placement);
+
+        if (placement === 'local') {
+          void ctx.scripts.runHooksForTrigger(
+            {projectId, worktreeId: id, placement: 'local'},
+            'worktree:create',
+          );
+        }
+
         const tracking =
           input.existing && on !== input.existing
             ? `, tracking ${input.existing}`

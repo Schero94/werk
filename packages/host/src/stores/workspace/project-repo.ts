@@ -3,6 +3,14 @@ import {randomUUID} from 'node:crypto';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
 import type {
+  CreateHookInput,
+  CreateScriptInput,
+  ProjectHook,
+  ProjectScript,
+  UpdateHookInput,
+  UpdateScriptInput,
+} from '@n8n-loop/protocol/host-api/scripts';
+import type {
   Project,
   RepoIdentity,
   WorktreeCopy,
@@ -282,5 +290,85 @@ export class ProjectRepo {
     );
 
     return true;
+  }
+
+  addScript(projectId: string, input: CreateScriptInput): ProjectScript {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const script: ProjectScript = {
+      id: randomUUID(),
+      name: input.name.trim(),
+      command: input.command.trim(),
+    };
+
+    project.scripts = [...(project.scripts ?? []), script];
+    this.file.save();
+
+    return script;
+  }
+
+  updateScript(projectId: string, input: UpdateScriptInput): ProjectScript {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const script = project.scripts?.find(s => s.id === input.id);
+    if (!script) throw new Error('Script not found');
+    if (input.name !== undefined) script.name = input.name.trim();
+    if (input.command !== undefined) script.command = input.command.trim();
+    this.file.save();
+
+    return script;
+  }
+
+  removeScript(projectId: string, scriptId: string): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const next = (project.scripts ?? []).filter(s => s.id !== scriptId);
+    if (next.length > 0) project.scripts = next;
+    else delete project.scripts;
+    this.file.save();
+  }
+
+  addHook(projectId: string, input: CreateHookInput): ProjectHook {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const hook: ProjectHook = {
+      id: randomUUID(),
+      trigger: input.trigger,
+      command: input.command.trim(),
+      enabled: input.enabled ?? true,
+    };
+
+    project.hooks = [...(project.hooks ?? []), hook];
+    this.file.save();
+
+    return hook;
+  }
+
+  updateHook(projectId: string, input: UpdateHookInput): ProjectHook {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const hook = project.hooks?.find(h => h.id === input.id);
+    if (!hook) throw new Error('Hook not found');
+    if (input.trigger !== undefined) hook.trigger = input.trigger;
+    if (input.command !== undefined) hook.command = input.command.trim();
+    if (input.enabled !== undefined) hook.enabled = input.enabled;
+    this.file.save();
+
+    return hook;
+  }
+
+  removeHook(projectId: string, hookId: string): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const next = (project.hooks ?? []).filter(h => h.id !== hookId);
+    if (next.length > 0) project.hooks = next;
+    else delete project.hooks;
+    this.file.save();
   }
 }

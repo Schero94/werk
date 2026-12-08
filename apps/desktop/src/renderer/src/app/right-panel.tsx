@@ -6,6 +6,7 @@ import {
   type LucideIcon,
   PlugIcon,
   SendIcon,
+  SquareTerminalIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -42,6 +43,7 @@ const TAB_INFO: Record<
   agents: {title: 'ADE Sessions', icon: HistoryIcon},
   changes: {title: 'Source Control', icon: GitBranchIcon, shortcut: 'changes'},
   ports: {title: 'Ports', icon: PlugIcon, shortcut: 'ports'},
+  scripts: {title: 'Scripts', icon: SquareTerminalIcon},
 };
 
 const MAC = navigator.platform.startsWith('Mac');

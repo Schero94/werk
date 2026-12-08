@@ -5,6 +5,14 @@ import {basename, join} from 'node:path';
 import type {AgentStore} from '@n8n-loop/core';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  CreateHookInput,
+  CreateScriptInput,
+  ProjectHook,
+  ProjectScript,
+  UpdateHookInput,
+  UpdateScriptInput,
+} from '@n8n-loop/protocol/host-api/scripts';
 import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
@@ -309,6 +317,33 @@ export class WorkspaceStore {
 
   updateProject(id: string, input: ProjectInput): boolean {
     return this.projectRepo.update(id, input);
+  }
+
+  addProjectScript(projectId: string, input: CreateScriptInput): ProjectScript {
+    return this.projectRepo.addScript(projectId, input);
+  }
+
+  updateProjectScript(
+    projectId: string,
+    input: UpdateScriptInput,
+  ): ProjectScript {
+    return this.projectRepo.updateScript(projectId, input);
+  }
+
+  removeProjectScript(projectId: string, scriptId: string): void {
+    this.projectRepo.removeScript(projectId, scriptId);
+  }
+
+  addProjectHook(projectId: string, input: CreateHookInput): ProjectHook {
+    return this.projectRepo.addHook(projectId, input);
+  }
+
+  updateProjectHook(projectId: string, input: UpdateHookInput): ProjectHook {
+    return this.projectRepo.updateHook(projectId, input);
+  }
+
+  removeProjectHook(projectId: string, hookId: string): void {
+    this.projectRepo.removeHook(projectId, hookId);
   }
 
   setRepoIdentities(

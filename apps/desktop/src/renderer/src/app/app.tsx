@@ -108,6 +108,7 @@ import {MobileShell} from '@/features/mobile/mobile-shell';
 import {Onboarding} from '@/features/onboarding';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import type {ProjectTabId} from '@/features/projects';
+import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
@@ -2101,6 +2102,21 @@ export function App() {
             : activePanelTab === 'ports'
         }
         onOpenUrl={url => void openInBrowserTab(url)}
+      />
+    ),
+    scripts: (
+      <ScriptsPanel
+        place={cloudHere ? null : place}
+        active={
+          isMobile
+            ? mobileToolsOpen && activePanelTab === 'scripts'
+            : activePanelTab === 'scripts'
+        }
+        onOpenInTerminal={
+          local && !cloudHere
+            ? command => void runInTerminal(command)
+            : undefined
+        }
       />
     ),
   };
