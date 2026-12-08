@@ -66,7 +66,6 @@ export function worktreeFinished(
 
   const prMerged =
     pr?.state === 'merged' &&
-    clean &&
     (pr.closedAt == null || pr.closedAt >= worktree.createdAt);
 
   if (localMerged || prMerged) return 'merged';

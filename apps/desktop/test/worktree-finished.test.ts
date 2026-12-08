@@ -55,15 +55,15 @@ test('worktree with a merged PR is marked merged even when still ahead locally',
   );
 });
 
-test('worktree with uncommitted changes or conflicts is not marked merged even with a merged PR', () => {
+test('worktree with a merged PR is still marked merged when it has uncommitted changes or conflicts', () => {
   assert.equal(
     worktreeFinished(worktree, status({dirty: 18}), mergedPr, true),
-    null,
+    'merged',
   );
 
   assert.equal(
     worktreeFinished(worktree, status({conflicts: 1}), mergedPr, true),
-    null,
+    'merged',
   );
 });
 
