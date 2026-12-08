@@ -241,9 +241,18 @@ async function start(config: ServerStart): Promise<void> {
 function onPush(name: string, payload: unknown): void {
   if (name === 'start')
     start(payload as ServerStart).catch((err: unknown) => {
-      // Main restarts the server after a while; the data stays where it was, so nothing is lost meanwhile.
+      // Main restarts the server after a while; report the error first so the window can show it if retries keep failing.
       console.error('[server] could not start:', err);
-      process.exit(1);
+      let message = 'The local server failed to start.';
+
+      if (err instanceof Error && err.message) {
+        message = err.message;
+      } else if (err != null && String(err).trim()) {
+        message = String(err);
+      }
+
+      tell('startError', message);
+      setImmediate(() => process.exit(1));
     });
   else if (name === 'windowFocus') {
     focused = payload as boolean;

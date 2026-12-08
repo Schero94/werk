@@ -337,7 +337,8 @@ export class HostRuntime {
     this.remoteWatcher = undefined;
 
     if (this.deps.server) {
-      await this.deps.server.stop(timeoutMs, timeoutMs + 1000);
+      // Leave headroom past `timeoutMs` for final store flushes and embedded Postgres shutdown before force-killing.
+      await this.deps.server.stop(timeoutMs, timeoutMs + 2_500);
     } else {
       await this.host?.dispose(timeoutMs);
       this.host = undefined;

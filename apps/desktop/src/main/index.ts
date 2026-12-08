@@ -435,7 +435,7 @@ let quitting = false;
 let askingToQuit = false;
 
 /** Longest a quit may take in all; past it the app exits anyway rather than linger as an invisible process. */
-const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 3000;
+const QUIT_HARD_MS = QUIT_SNAPSHOT_MS + 4000;
 
 /** Commands the agent left running in the background, wherever the host runs; 0 when it can't say. */
 function runningJobs(): Promise<number> {

@@ -63,15 +63,9 @@ function send(key: string) {
     });
 }
 
-/** Fetches the host's view state; the app renders after it. A host that can't answer leaves it empty. */
+/** Fetches the host's view state; the app renders after it. Throws if the host could not be reached. */
 export async function loadViewState(): Promise<void> {
-  let stored: Record<string, unknown> = {};
-
-  try {
-    stored = await host.getViewState();
-  } catch (error) {
-    console.error("Couldn't load view state:", error);
-  }
+  const stored = await host.getViewState();
 
   for (const [key, value] of Object.entries(stored)) values.set(key, value);
 

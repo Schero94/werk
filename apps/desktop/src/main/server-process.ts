@@ -36,6 +36,8 @@ const RESTART_BASE_MS = 500;
 const RESTART_MAX_MS = 15_000;
 /** A server that ran this long before crashing counts as healthy: the next restart waits the base time again. */
 const HEALTHY_MS = 60_000;
+/** Report startup failure to waiting windows after this many consecutive crashes before the server ever became ready. */
+const START_FAILURE_NOTIFY_COUNT = 2;
 
 /** Bytes cross as a plain Uint8Array; Electron's image and browser APIs want Buffers. */
 function buffer(bytes: Uint8Array): Buffer {
@@ -55,6 +57,9 @@ export class ServerProcess {
   private stopping = false;
   private crashes = 0;
   private startedAt = 0;
+  private hasBeenReady = false;
+  private lastStartError: string | undefined;
+  private readonly waitingContents = new Set<WebContents>();
   private restartTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -69,6 +74,7 @@ export class ServerProcess {
     this.config = config;
     this.stopping = false;
     this.startedAt = Date.now();
+    this.lastStartError = undefined;
 
     const child = utilityProcess.fork(SERVER_ENTRY, [], {
       serviceName: 'n8n Loop Server',
@@ -118,12 +124,44 @@ export class ServerProcess {
 
   /** Gives a window its own port to the server, once the server serves. */
   async connect(contents: WebContents): Promise<void> {
-    await this.ready;
+    if (contents.isDestroyed()) return;
+
+    // If the user clicked Retry while a restart backoff timer is pending, try starting immediately.
+    if (!this.child && !this.stopping && this.config && this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = undefined;
+      void this.start(this.config).then(this.onRestart, () => {});
+    }
+
+    if (!this.waitingContents.has(contents)) {
+      this.waitingContents.add(contents);
+      contents.once('destroyed', () => this.waitingContents.delete(contents));
+    }
+
+    try {
+      await this.ready;
+    } catch {
+      if (!this.hasBeenReady && this.crashes >= START_FAILURE_NOTIFY_COUNT) {
+        this.notifyStartError(contents);
+      }
+
+      return;
+    }
+
+    this.waitingContents.delete(contents);
     const child = this.child;
     if (!child || contents.isDestroyed()) return;
     const {port1, port2} = new MessageChannelMain();
     child.postMessage({t: CLIENT_MESSAGE}, [port1]);
     contents.postMessage(HOST_PORT_CHANNEL, null, [port2]);
+  }
+
+  private notifyStartError(contents: WebContents): void {
+    this.waitingContents.delete(contents);
+    if (contents.isDestroyed()) return;
+    contents.postMessage(HOST_PORT_CHANNEL, {
+      error: this.lastStartError ?? 'The local server failed to start.',
+    });
   }
 
   /**
@@ -133,6 +171,11 @@ export class ServerProcess {
   async stop(snapshotMs: number, hardMs: number): Promise<void> {
     this.stopping = true;
     clearTimeout(this.restartTimer);
+    this.restartTimer = undefined;
+    this.hasBeenReady = false;
+    this.crashes = 0;
+    this.lastStartError = undefined;
+    this.waitingContents.clear();
     const child = this.child;
     const peer = this.peer;
     if (!child || !peer) return;
@@ -162,6 +205,13 @@ export class ServerProcess {
 
     const ran = Date.now() - this.startedAt;
     this.crashes = ran > HEALTHY_MS ? 1 : this.crashes + 1;
+
+    if (!this.hasBeenReady && this.crashes >= START_FAILURE_NOTIFY_COUNT) {
+      for (const contents of this.waitingContents) {
+        this.notifyStartError(contents);
+      }
+    }
+
     const wait = Math.min(
       RESTART_BASE_MS * 2 ** (this.crashes - 1),
       RESTART_MAX_MS,
@@ -173,6 +223,7 @@ export class ServerProcess {
 
     const config = this.config;
     this.restartTimer = setTimeout(() => {
+      this.restartTimer = undefined;
       this.start(config).then(this.onRestart, () => {});
     }, wait);
   }
@@ -180,7 +231,15 @@ export class ServerProcess {
   private heard(name: ServerPush, payload: unknown): void {
     switch (name) {
       case 'ready':
+        this.hasBeenReady = true;
+        this.lastStartError = undefined;
         this.onReady();
+
+        return;
+      case 'startError':
+        if (typeof payload === 'string' && payload.trim()) {
+          this.lastStartError = payload.trim();
+        }
 
         return;
       case 'showItemInFolder':

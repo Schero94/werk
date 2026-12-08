@@ -43,6 +43,7 @@ export type MainBridgeCall = (typeof MAIN_BRIDGE_CALLS)[number];
 /** Pushes from the server to main. `ready` comes once the host is built and serving. */
 export type ServerPush =
   | 'ready'
+  | 'startError'
   | 'showItemInFolder'
   | 'notify'
   | 'closePlace'

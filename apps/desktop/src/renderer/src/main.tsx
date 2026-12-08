@@ -9,7 +9,7 @@ import {applyTheme} from '@/lib/theme';
 import {loadViewState} from '@/lib/view-state';
 
 import {App} from './app/app';
-import {AppErrorBoundary} from './app/app-error-boundary';
+import {AppErrorBoundary, StartupError} from './app/app-error-boundary';
 
 import './styles/index.css';
 
@@ -43,17 +43,29 @@ if (window.n8nLoop.movingData) {
     '<div style="height:100vh;display:grid;place-items:center;font:13px system-ui;color:GrayText;background:Canvas;color-scheme:light dark">Moving your data into the new storage. This takes a few seconds, once.</div>';
 }
 
-// Drafts and where each place was left come from the host, and the app reads them as it renders.
-await loadViewState();
+let startupError: Error | null = null;
+
+try {
+  // Drafts and where each place was left come from the host, and the app reads them as it renders.
+  await loadViewState();
+} catch (err) {
+  console.error("Couldn't connect to host on startup:", err);
+  startupError = err instanceof Error ? err : new Error(String(err));
+}
+
 root.replaceChildren();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppErrorBoundary>
-      <TooltipProvider>
-        <App />
-        <Toaster />
-      </TooltipProvider>
-    </AppErrorBoundary>
+    {startupError ? (
+      <StartupError error={startupError} />
+    ) : (
+      <AppErrorBoundary>
+        <TooltipProvider>
+          <App />
+          <Toaster />
+        </TooltipProvider>
+      </AppErrorBoundary>
+    )}
   </StrictMode>,
 );

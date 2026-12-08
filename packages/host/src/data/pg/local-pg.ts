@@ -1,9 +1,11 @@
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   unlinkSync,
 } from 'node:fs';
@@ -81,21 +83,143 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+function normalizePath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+/** Returns the command line for `pid` on POSIX, `null` if it exited, or `undefined` if it cannot be inspected. */
+function processCommand(pid: number): string | null | undefined {
+  if (process.platform === 'win32') return undefined;
+
+  try {
+    const out = execFileSync('ps', ['-p', String(pid), '-o', 'command='], {
+      encoding: 'utf8',
+      timeout: 2_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+
+    return out || null;
+  } catch (err) {
+    // `ps` exits with status 1 when the process no longer exists.
+    if ((err as {status?: number}).status === 1) return null;
+
+    return undefined;
+  }
+}
+
+function isPostgresCommand(cmd: string): boolean {
+  return /(?:^|\/|\\)postgres(?:\.exe)?(?:\s|$)/i.test(cmd);
+}
+
+async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (!isProcessAlive(pid)) return true;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+
+  return !isProcessAlive(pid);
+}
+
 /**
- * Removes a stale `postmaster.pid` left behind by a killed/crashed Postgres process (or an APFS clone of a running
- * data folder) when its recorded PID is no longer alive.
+ * Cleans up a `postmaster.pid` left behind by a killed/crashed Postgres process (or an APFS clone of a running
+ * data folder):
+ * - If the PID is dead, recycled by a non-Postgres process, or belongs to a Postgres running on a different data
+ *   directory (e.g. a cloned profile), removes the stale `postmaster.pid`.
+ * - If the PID is a live `postgres` process still holding THIS exact `pgDir` (e.g. orphaned after an unclean app
+ *   exit), stops it cleanly with SIGINT (PostgreSQL fast shutdown), escalating to SIGKILL if needed.
  */
-function clearStalePid(pgDir: string): void {
+export async function clearStalePid(
+  pgDir: string,
+  onLog?: (line: string) => void,
+): Promise<void> {
   const pidFile = join(pgDir, 'postmaster.pid');
   if (!existsSync(pidFile)) return;
 
   try {
-    const firstLine = readFileSync(pidFile, 'utf8')
-      .split(/\r?\n/, 1)[0]
-      ?.trim();
+    const lines = readFileSync(pidFile, 'utf8').split(/\r?\n/);
+    const pid = Number(lines[0]?.trim());
+    const recordedDir = lines[1]?.trim();
 
-    const pid = Number(firstLine);
-    if (!isProcessAlive(pid)) unlinkSync(pidFile);
+    if (!isProcessAlive(pid)) {
+      unlinkSync(pidFile);
+
+      return;
+    }
+
+    const targetDir = normalizePath(pgDir);
+
+    // A `postmaster.pid` copied from another live cluster (e.g. APFS clone) points at a different directory:
+    // remove our stale copy without touching that other cluster's process.
+    if (recordedDir && normalizePath(recordedDir) !== targetDir) {
+      unlinkSync(pidFile);
+
+      return;
+    }
+
+    const cmd = processCommand(pid);
+
+    if (cmd === null) {
+      if (!isProcessAlive(pid)) unlinkSync(pidFile);
+
+      return;
+    }
+
+    if (cmd === undefined) {
+      // Cannot inspect the process on this platform; let Postgres report any lock problem itself.
+      return;
+    }
+
+    if (!isPostgresCommand(cmd)) {
+      // The PID was recycled by an unrelated process.
+      unlinkSync(pidFile);
+
+      return;
+    }
+
+    const dirCandidates = new Set([pgDir, resolve(pgDir), targetDir]);
+    const matchesThisDir =
+      (recordedDir && normalizePath(recordedDir) === targetDir) ||
+      [...dirCandidates].some(dir => cmd.includes(dir));
+
+    if (!matchesThisDir) {
+      unlinkSync(pidFile);
+
+      return;
+    }
+
+    // Verified orphaned `postgres` holding this exact data directory: request PostgreSQL fast shutdown (SIGINT).
+    const log = onLog ?? (line => console.error(`[pg] ${line}`));
+    log(`stopping orphaned postgres (pid ${pid}) for ${pgDir}`);
+
+    try {
+      process.kill(pid, 'SIGINT');
+    } catch {
+      // Already exited.
+    }
+
+    let exited = await waitForExit(pid, 3_000);
+
+    if (!exited) {
+      log(
+        `orphaned postgres (pid ${pid}) did not exit on SIGINT; sending SIGKILL`,
+      );
+
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already exited.
+      }
+
+      exited = await waitForExit(pid, 1_000);
+    }
+
+    if (exited && existsSync(pidFile)) unlinkSync(pidFile);
   } catch {
     // Let Postgres report any genuine lock problem itself.
   }
@@ -113,9 +237,11 @@ export async function startEmbeddedPostgres(options: {
 }): Promise<{url: string; port: number; stop: () => Promise<void>}> {
   const {databaseDir, persistent = true} = options;
   mkdirSync(databaseDir, {recursive: true, mode: 0o700});
-  clearStalePid(databaseDir);
+  await clearStalePid(databaseDir, options.onLog);
 
   const port = await findFreePort();
+  const errorLines: string[] = [];
+  const forwardError = options.onError ?? (err => console.error('[pg]', err));
   const pg = new EmbeddedPostgres({
     databaseDir,
     port,
@@ -126,14 +252,46 @@ export async function startEmbeddedPostgres(options: {
     // Keep Postgres strictly on loopback and avoid noisy stdout during normal operation.
     postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
     onLog: options.onLog ?? (() => {}),
-    onError: options.onError ?? (err => console.error('[pg]', err)),
+    onError: err => {
+      const text = err instanceof Error ? err.message : String(err ?? '');
+
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed) errorLines.push(trimmed);
+      }
+
+      if (errorLines.length > 20) errorLines.splice(0, errorLines.length - 20);
+      forwardError(err);
+    },
   });
 
+  const runPg = async (step: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      // `embedded-postgres` rejects with `undefined` when `pg_ctl` fails after logging to `onError`.
+      let detail = errorLines.slice(-3).join(' | ');
+
+      if (err instanceof Error && err.message) {
+        detail = err.message;
+      } else if (typeof err === 'string' && err.trim()) {
+        detail = err.trim();
+      }
+
+      throw new Error(
+        detail
+          ? `Local Postgres failed to ${step}: ${detail}`
+          : `Local Postgres failed to ${step}.`,
+        err instanceof Error ? {cause: err} : undefined,
+      );
+    }
+  };
+
   if (!existsSync(join(databaseDir, 'PG_VERSION'))) {
-    await pg.initialise();
+    await runPg('initialise', () => pg.initialise());
   }
 
-  await pg.start();
+  await runPg('start', () => pg.start());
 
   const url = `postgres://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${port}/postgres`;
   let stopped = false;

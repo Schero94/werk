@@ -44,3 +44,25 @@ export class AppErrorBoundary extends Component<{children: ReactNode}, State> {
     );
   }
 }
+
+export function StartupError({error}: {error: Error}): ReactNode {
+  return (
+    <main className="flex h-full items-center justify-center p-6">
+      <div className="flex w-full max-w-md flex-col gap-3">
+        <h1 className="type-title text-ink">Couldn&apos;t start n8n Loop</h1>
+        <p className="type-small text-muted-ink">
+          The local server didn&apos;t start in time. Retry to try starting it
+          again.
+        </p>
+        {error.message && (
+          <p className="type-mono rounded-md bg-surface px-3 py-2 text-xs text-muted-ink break-words">
+            {error.message}
+          </p>
+        )}
+        <div>
+          <Button onClick={() => location.reload()}>Retry</Button>
+        </div>
+      </div>
+    </main>
+  );
+}

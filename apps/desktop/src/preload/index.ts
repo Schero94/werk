@@ -53,41 +53,94 @@ function deliver(name: string, payload: unknown, listener: Listener): void {
 const server = process.argv.includes(SERVER_ARG);
 const mainCalls = new Set<string>(MAIN_CALLS);
 const serverListeners = new Map<string, Set<Listener>>();
+/** Longest a renderer waits for its initial host port before surfacing a startup error. */
+const CONNECT_TIMEOUT_MS = process.argv.includes(MOVING_DATA_ARG)
+  ? 60_000
+  : 20_000;
+
+interface PendingConnection {
+  resolve: () => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 let peer: RpcPeer | undefined;
-let whenConnected: Array<() => void> = [];
+let connectError: Error | undefined;
+let whenConnected: PendingConnection[] = [];
 
 if (server) {
-  ipcRenderer.on(HOST_PORT_CHANNEL, (e: IpcRendererEvent) => {
-    const [port] = e.ports;
-    if (!port) return;
-    // A new port means the server was replaced; calls still waiting on the old one fail rather than hang.
-    peer?.close();
-    const next = new RpcPeer(
-      {post: message => port.postMessage(message)},
-      undefined,
-      (name, payload) => {
-        for (const listener of serverListeners.get(name) ?? [])
-          deliver(name, payload, listener);
-      },
-    );
+  ipcRenderer.on(
+    HOST_PORT_CHANNEL,
+    (e: IpcRendererEvent, payload?: unknown) => {
+      const [port] = e.ports;
 
-    port.onmessage = message => next.receive(message.data);
-    peer = next;
-    const waiting = whenConnected;
-    whenConnected = [];
-    for (const go of waiting) go();
-  });
+      if (!port) {
+        const message =
+          payload &&
+          typeof payload === 'object' &&
+          'error' in payload &&
+          typeof (payload as {error?: unknown}).error === 'string'
+            ? (payload as {error: string}).error
+            : 'The local server failed to start.';
+
+        const err = new Error(message);
+        connectError = err;
+        const waiting = whenConnected;
+        whenConnected = [];
+
+        for (const w of waiting) {
+          clearTimeout(w.timer);
+          w.reject(err);
+        }
+
+        return;
+      }
+
+      // A new port means the server was replaced; calls still waiting on the old one fail rather than hang.
+      peer?.close();
+      connectError = undefined;
+      const next = new RpcPeer(
+        {post: message => port.postMessage(message)},
+        undefined,
+        (name, pushPayload) => {
+          for (const listener of serverListeners.get(name) ?? [])
+            deliver(name, pushPayload, listener);
+        },
+      );
+
+      port.onmessage = message => next.receive(message.data);
+      peer = next;
+      const waiting = whenConnected;
+      whenConnected = [];
+
+      for (const w of waiting) {
+        clearTimeout(w.timer);
+        w.resolve();
+      }
+    },
+  );
 
   ipcRenderer.send(HOST_PORT_REQUEST);
 }
 
 function callServer(name: string, args: unknown[]): Promise<unknown> {
   if (peer) return peer.call(name, args);
+  if (connectError) return Promise.reject(connectError);
 
-  // Calls made before the port arrives wait for it, in order.
-  return new Promise<void>(resolve => whenConnected.push(resolve)).then(() =>
-    (peer as RpcPeer).call(name, args),
-  );
+  // Calls made before the port arrives wait for it, in order, with a timeout so startup never hangs forever.
+  return new Promise<void>((resolve, reject) => {
+    const entry: PendingConnection = {
+      resolve,
+      reject,
+      timer: setTimeout(() => {
+        const idx = whenConnected.indexOf(entry);
+        if (idx >= 0) whenConnected.splice(idx, 1);
+        reject(new Error('Timed out waiting for the local server to start.'));
+      }, CONNECT_TIMEOUT_MS),
+    };
+
+    whenConnected.push(entry);
+  }).then(() => (peer as RpcPeer).call(name, args));
 }
 
 for (const [name, channel] of Object.entries(invokeChannels)) {

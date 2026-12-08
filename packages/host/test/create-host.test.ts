@@ -33,3 +33,28 @@ test('createHost serves the portable contract through the memory transport, with
   client.close();
   await host.dispose(100);
 });
+
+test('createHost dispose always closes storage even when MCP teardown hangs', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-create-host-dispose-'));
+  let storageClosed = false;
+
+  const host = await createHost({
+    env: testEnv(dataDir),
+    loadCatalog: false,
+    storage: {
+      close: async () => {
+        storageClosed = true;
+      },
+    },
+  });
+
+  // Simulate a hung MCP server close that never resolves.
+  host.context.mcp.close = () => new Promise<void>(() => {});
+
+  const started = Date.now();
+  await host.dispose(50);
+  const elapsed = Date.now() - started;
+
+  assert.equal(storageClosed, true);
+  assert.ok(elapsed < 1_500, `dispose took too long: ${elapsed}ms`);
+});

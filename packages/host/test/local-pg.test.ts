@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+
+import {clearStalePid, startEmbeddedPostgres} from '../src/data/pg/local-pg.ts';
+
+test('clearStalePid removes postmaster.pid for a dead process', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-dead-'));
+
+  try {
+    const pidFile = join(dir, 'postmaster.pid');
+    writeFileSync(pidFile, `999999\n${dir}\n`);
+
+    await clearStalePid(dir);
+    assert.equal(existsSync(pidFile), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('clearStalePid removes postmaster.pid for a recycled non-postgres PID without killing it', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-recycled-'));
+
+  try {
+    const pidFile = join(dir, 'postmaster.pid');
+    writeFileSync(pidFile, `${process.pid}\n${dir}\n`);
+
+    await clearStalePid(dir);
+    assert.equal(existsSync(pidFile), false);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('clearStalePid removes a cloned postmaster.pid without stopping the original cluster', async () => {
+  const originalDir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-orig-'));
+  const clonedDir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-clone-'));
+  let cluster: Awaited<ReturnType<typeof startEmbeddedPostgres>> | undefined;
+
+  try {
+    cluster = await startEmbeddedPostgres({databaseDir: originalDir});
+    const origPidFile = join(originalDir, 'postmaster.pid');
+    const origPid = Number(
+      readFileSync(origPidFile, 'utf8').split(/\r?\n/, 1)[0]?.trim(),
+    );
+
+    // Simulate an APFS clone of a running data folder.
+    copyFileSync(origPidFile, join(clonedDir, 'postmaster.pid'));
+
+    await clearStalePid(clonedDir);
+    assert.equal(existsSync(join(clonedDir, 'postmaster.pid')), false);
+
+    // Original Postgres must still be alive.
+    assert.doesNotThrow(() => process.kill(origPid, 0));
+  } finally {
+    await cluster?.stop().catch(() => {});
+    rmSync(originalDir, {recursive: true, force: true});
+    rmSync(clonedDir, {recursive: true, force: true});
+  }
+});
+
+test('startEmbeddedPostgres stops an orphaned postgres holding the same databaseDir and starts cleanly', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-orphan-'));
+  mkdirSync(dir, {recursive: true});
+  let second: Awaited<ReturnType<typeof startEmbeddedPostgres>> | undefined;
+
+  try {
+    // Start a cluster and intentionally drop its handle without calling stop(), simulating a killed server process.
+    await startEmbeddedPostgres({databaseDir: dir});
+    const orphanPid = Number(
+      readFileSync(join(dir, 'postmaster.pid'), 'utf8')
+        .split(/\r?\n/, 1)[0]
+        ?.trim(),
+    );
+
+    assert.ok(Number.isInteger(orphanPid) && orphanPid > 0);
+    assert.doesNotThrow(() => process.kill(orphanPid, 0));
+
+    const logs: string[] = [];
+    second = await startEmbeddedPostgres({
+      databaseDir: dir,
+      onLog: line => logs.push(line),
+    });
+
+    assert.ok(
+      logs.some(l =>
+        l.includes(`stopping orphaned postgres (pid ${orphanPid})`),
+      ),
+      `expected log about stopping orphaned postgres, got: ${JSON.stringify(logs)}`,
+    );
+
+    const newPid = Number(
+      readFileSync(join(dir, 'postmaster.pid'), 'utf8')
+        .split(/\r?\n/, 1)[0]
+        ?.trim(),
+    );
+
+    assert.notEqual(newPid, orphanPid);
+  } finally {
+    await second?.stop().catch(() => {});
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

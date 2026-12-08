@@ -155,38 +155,68 @@ export async function createHost({
     dispatcher: app =>
       new Dispatcher(() => ({...handlers, ...app()}) as Handlers),
     async dispose(snapshotMs = DISPOSE_SNAPSHOT_MS) {
-      archivePurger.stop();
-      // Threads in the middle of a turn haven't been snapshotted since their files last changed.
-      const busy = store.threads
-        .filter(t => context.threads.status(t.id) !== 'idle')
-        .map(t => t.id);
+      const bounded = (task: Promise<unknown>, ms: number): Promise<void> =>
+        new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, ms);
+          void task.then(
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+          );
+        });
 
-      context.triggers.stop();
-      context.bots.stop();
-      context.queue.dispose();
-      context.fileWatch.stop();
-      context.checkoutWatch.stop();
-      await context.threads.shutdown();
-      await context.releaseAllTurnLeases();
-      context.terminals.shutdown();
-      // Cloud machines are stopped too, rather than left running until they idle out; neither may hold up quitting.
-      await Promise.race([
-        Promise.all([context.snapshots.flush(busy), context.cloud.stopAll()]),
-        new Promise(resolve => setTimeout(resolve, snapshotMs).unref()),
-      ]);
+      try {
+        archivePurger.stop();
+        // Threads in the middle of a turn haven't been snapshotted since their files last changed.
+        const busy = store.threads
+          .filter(t => context.threads.status(t.id) !== 'idle')
+          .map(t => t.id);
 
-      await context.mcp.close();
-      // Whatever waits on a timer to save writes now, before storage closes: a database can't take it afterwards.
-      context.dreamer.stop();
-      await context.memoryWatch.stop();
-      await Promise.all([
-        settings.flush(),
-        store.flush(),
-        context.bots.flush(),
-        context.memoryCalls.flush(),
-      ]);
+        context.triggers.stop();
+        context.bots.stop();
+        context.queue.dispose();
+        context.fileWatch.stop();
+        context.checkoutWatch.stop();
+        context.dreamer.stop();
+        await bounded(
+          Promise.allSettled([
+            context.threads.shutdown(),
+            context.releaseAllTurnLeases(),
+          ]),
+          Math.min(1_000, snapshotMs),
+        );
 
-      await kept.close();
+        context.terminals.shutdown();
+        // Snapshots, cloud machines, MCP servers and memory watch run in parallel under the same deadline so a hung
+        // MCP server or slow cloud stop can never starve storage close.
+        await bounded(
+          Promise.allSettled([
+            context.snapshots.flush(busy),
+            context.cloud.stopAll(),
+            context.mcp.close(),
+            context.memoryWatch.stop(),
+          ]),
+          snapshotMs,
+        );
+
+        // Whatever waits on a timer to save writes now, before storage closes: a database can't take it afterwards.
+        await bounded(
+          Promise.allSettled([
+            settings.flush(),
+            store.flush(),
+            context.bots.flush(),
+            context.memoryCalls.flush(),
+          ]),
+          1_000,
+        );
+      } finally {
+        await kept.close();
+      }
     },
   };
 }
