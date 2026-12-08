@@ -598,7 +598,7 @@ class ThreadBuilder {
     return {
       callId,
       tool: 'spawn_agent',
-      input: {agent: 'explore', description, task},
+      input: {description, task},
       ok: true,
       summary: description,
       output: report,
@@ -606,7 +606,7 @@ class ThreadBuilder {
       run: () => {
         this.emit('agent.started', {
           agentId: callId,
-          agent: 'explore',
+          agent: 'general',
           description,
           task,
           model: 'Heavy small',

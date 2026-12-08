@@ -390,7 +390,7 @@ export class SettingsStore {
   }
 
   get subagentAccess(): SubagentAccess {
-    return this.data.subagentAccess ?? 'read-only';
+    return this.data.subagentAccess ?? 'thread';
   }
 
   get subagentMaxSteps(): number {

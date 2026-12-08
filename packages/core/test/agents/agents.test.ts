@@ -10,7 +10,7 @@ import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
 import {
-  AGENT_TYPES,
+  DEFAULT_SUBAGENT_MAX_STEPS,
   MemoryAgentStore,
 } from '../../src/control/capabilities/agents/agents.ts';
 import {
@@ -221,7 +221,7 @@ test('a subagent that runs out of steps says how to resume it', async () => {
   const {model, session} = setup(
     [
       spawn('call-1', {task: 'Look around'}),
-      ...Array.from({length: AGENT_TYPES.explore!.maxSteps}, (_, i) =>
+      ...Array.from({length: DEFAULT_SUBAGENT_MAX_STEPS}, (_, i) =>
         callsStep(['list_files', {}, `sub-${i}`]),
       ),
       textStep('Done.'),
@@ -646,7 +646,7 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-test('explore subagent omits background parameter and job tools from run_command', async () => {
+test('read-only subagent omits background parameter and job tools from run_command', async () => {
   const {model, session} = setup([
     spawn('call-1', {task: 'Check files'}),
     textStep('Done.'),
@@ -677,7 +677,6 @@ test('general subagent gets child-scoped Jobs with command_output and command_st
   const {model, session} = setup(
     [
       spawn('call-1', {
-        agent: 'general',
         description: 'Run background task',
         task: 'Start a background command and read its output',
       }),
@@ -722,7 +721,6 @@ test('general subagent auto-stops running background jobs in finally on completi
       mode === 'completed'
         ? [
             spawn('call-1', {
-              agent: 'general',
               description: 'Start server',
               task: 'Start a long-running command',
             }),
@@ -740,7 +738,6 @@ test('general subagent auto-stops running background jobs in finally on completi
         : mode === 'step-limit'
           ? [
               spawn('call-1', {
-                agent: 'general',
                 description: 'Start server',
                 task: 'Start a long-running command',
               }),
@@ -756,7 +753,6 @@ test('general subagent auto-stops running background jobs in finally on completi
             ]
           : [
               spawn('call-1', {
-                agent: 'general',
                 description: 'Start server',
                 task: 'Start a long-running command',
               }),
@@ -825,7 +821,6 @@ test('general subagent on a non-longRunning sandbox omits background parameter a
   const {model, session} = setup(
     [
       spawn('call-1', {
-        agent: 'general',
         description: 'Check cloud sandbox',
         task: 'Inspect workspace',
       }),
@@ -961,7 +956,6 @@ test('resuming a completed general subagent with a follow-up task gets fresh chi
   const {dir, session} = setup(
     [
       spawn('call-2', {
-        agent: 'general',
         description: 'Start follow-up job',
         task: 'Start a background process for verification',
         resume: 'call-1',
@@ -989,7 +983,7 @@ test('resuming a completed general subagent with a follow-up task gets fresh chi
   assert.equal(isAlive(pid), false);
 });
 
-test('both explore and general subagents can run read-only curl, while explore still blocks mutating curl', async () => {
+test('read-only subagent allows read-only curl GET and blocks POST; thread-access subagent allows both', async () => {
   const methods: string[] = [];
   const server = createServer((req, res) => {
     methods.push(req.method ?? '');
@@ -1002,26 +996,55 @@ test('both explore and general subagents can run read-only curl, while explore s
   const url = `http://127.0.0.1:${port}/page`;
 
   try {
-    const store = new MemoryAgentStore();
-    const {events, session} = setup(
+    // Read-only mode (fullAgents: false): GET succeeds, POST is blocked.
+    const roStore = new MemoryAgentStore();
+    const ro = setup(
       [
-        // Parent spawns explore first.
-        spawn('call-explore', {
-          agent: 'explore',
-          description: 'Fetch page with explore',
+        spawn('call-ro', {
+          description: 'Fetch page read-only',
           task: `Fetch ${url}`,
         }),
-        callsStep(['run_command', {command: `curl -sS ${url}`}, 'exp-get']),
+        callsStep(['run_command', {command: `curl -sS ${url}`}, 'ro-get']),
         callsStep([
           'run_command',
           {command: `curl -sS -X POST -d "a=1" ${url}`},
-          'exp-post',
+          'ro-post',
         ]),
-        textStep('explore done'),
-        // Parent spawns general next.
-        spawn('call-general', {
-          agent: 'general',
-          description: 'Fetch page with general',
+        textStep('read-only done'),
+        textStep('all done'),
+      ],
+      roStore,
+      undefined,
+      {fullAgents: false, policy: 'yolo'},
+    );
+
+    await ro.session.handle({type: 'session.message', text: 'test curl ro'});
+
+    const roRecord = roStore.load('call-ro');
+    const roEvents = roRecord?.events ?? [];
+    const roGet = roEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'ro-get',
+    );
+
+    const roPost = roEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'ro-post',
+    );
+
+    assert.equal(roGet?.type === 'tool.finished' && roGet.ok, true);
+    assert.match(
+      roGet?.type === 'tool.finished' ? (roGet.output ?? '') : '',
+      /ok:GET/,
+    );
+
+    assert.equal(roPost?.type === 'tool.finished' && roPost.ok, false);
+    assert.match(JSON.stringify(roRecord?.history), /read-only/);
+
+    // Thread-access mode (fullAgents: true): GET and POST both succeed.
+    const fullStore = new MemoryAgentStore();
+    const full = setup(
+      [
+        spawn('call-full', {
+          description: 'Fetch and POST page',
           task: `Fetch and POST ${url}`,
         }),
         callsStep(['run_command', {command: `curl -sS ${url}`}, 'gen-get']),
@@ -1033,35 +1056,14 @@ test('both explore and general subagents can run read-only curl, while explore s
         textStep('general done'),
         textStep('all done'),
       ],
-      store,
+      fullStore,
       undefined,
       {fullAgents: true, policy: 'yolo'},
     );
 
-    await session.handle({type: 'session.message', text: 'test curl'});
+    await full.session.handle({type: 'session.message', text: 'test curl'});
 
-    // Explore GET succeeded and returned server body; explore POST was refused before hitting the server.
-    const exploreRecord = store.load('call-explore');
-    const exploreEvents = exploreRecord?.events ?? [];
-    const expGet = exploreEvents.find(
-      e => e.type === 'tool.finished' && e.callId === 'exp-get',
-    );
-
-    const expPost = exploreEvents.find(
-      e => e.type === 'tool.finished' && e.callId === 'exp-post',
-    );
-
-    assert.equal(expGet?.type === 'tool.finished' && expGet.ok, true);
-    assert.match(
-      expGet?.type === 'tool.finished' ? (expGet.output ?? '') : '',
-      /ok:GET/,
-    );
-
-    assert.equal(expPost?.type === 'tool.finished' && expPost.ok, false);
-    assert.match(JSON.stringify(exploreRecord?.history), /read-only/);
-
-    // General GET and POST both succeeded.
-    const generalEvents = store.load('call-general')?.events ?? [];
+    const generalEvents = fullStore.load('call-full')?.events ?? [];
     const genGet = generalEvents.find(
       e => e.type === 'tool.finished' && e.callId === 'gen-get',
     );
@@ -1083,16 +1085,53 @@ test('both explore and general subagents can run read-only curl, while explore s
     );
 
     assert.deepEqual(methods, ['GET', 'GET', 'POST']);
-    assert.ok(events.some(e => e.type === 'turn.finished'));
+    assert.ok(full.events.some(e => e.type === 'turn.finished'));
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
 
+test('spawn_agent has a single general subagent with no agent type selector, and resumes legacy explore records', async () => {
+  const store = new MemoryAgentStore();
+  store.save(
+    record({
+      id: 'legacy-1',
+      agent: 'explore',
+      status: 'running',
+      history: [{role: 'user', content: 'Where is login?'}],
+    }),
+  );
+
+  const {model, session} = setup(
+    [
+      spawn('call-2', {task: 'Where is login?', resume: 'legacy-1'}),
+      textStep('auth.ts:1'),
+      textStep('Done.'),
+    ],
+    store,
+    undefined,
+    {fullAgents: true, policy: 'yolo'},
+  );
+
+  await session.handle({type: 'session.message', text: 'resume legacy'});
+
+  const spawnTool = model.doStreamCalls[0]!.tools?.find(
+    t => t.name === 'spawn_agent',
+  );
+
+  assert.ok(spawnTool && spawnTool.type === 'function');
+  const props = (spawnTool.inputSchema as {properties: Record<string, unknown>})
+    .properties;
+
+  assert.ok(!('agent' in props));
+  assert.equal(store.load('legacy-1')?.status, 'completed');
+  assert.equal(store.load('legacy-1')?.report, 'auth.ts:1');
+});
+
 function record(patch: Partial<AgentRecord>): AgentRecord {
   return {
     id: 'call-1',
-    agent: 'explore',
+    agent: 'general',
     description: 'Find login',
     task: 'Where is login?',
     status: 'running',

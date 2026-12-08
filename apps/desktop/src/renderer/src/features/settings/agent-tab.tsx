@@ -62,16 +62,16 @@ const SUBAGENT_ACCESS: {
   detail: string;
 }[] = [
   {
+    value: 'thread',
+    label: 'Same as thread',
+    detail:
+      "Subagents can edit files, run commands and use connected services, under the thread's approval policy. They ask where the thread would.",
+  },
+  {
     value: 'read-only',
     label: 'Read only',
     detail:
       'Subagents only look things up in your files and connected services, and never change anything.',
-  },
-  {
-    value: 'thread',
-    label: 'Same as thread',
-    detail:
-      "Subagents can also edit files, run commands and use connected services, under the thread's approval policy. They ask where the thread would.",
   },
 ];
 

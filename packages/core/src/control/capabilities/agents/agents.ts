@@ -51,9 +51,9 @@ import {
 import {settleStopped} from '../tools/run-command.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
-/** A kind of subagent: what it's for, how it's told to work, and what it may use. */
+/** A subagent configuration: what it's for, how it's told to work, and what it may use. */
 export interface AgentType {
-  /** When the main agent should pick it, as the tool description lists it. */
+  /** What the subagent does, as the tool description states it. */
   description: string;
   role: AgentRole;
   tools: Tools;
@@ -64,8 +64,6 @@ export interface AgentType {
   services?: 'read' | 'all';
   /** The most it may do without asking; the thread's own policy caps it. Read-only when absent. */
   policy?: ApprovalPolicy;
-  /** It changes things, so it's offered only where the user lets subagents (`AgentToolsOptions.fullAgents`). */
-  writes?: boolean;
   /** Gets its own child-scoped `Jobs` when the sandbox supports `longRunning`, auto-stopped when the subagent ends. */
   backgroundJobs?: boolean;
   maxSteps: number;
@@ -77,54 +75,54 @@ const pick = (...names: ToolName[]): Tools =>
 const SUBAGENT_INTRO =
   "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
 
-export const AGENT_TYPES: Record<string, AgentType> = {
-  explore: {
-    description:
-      'Read-only research in the workspace and in connected services: finds where things are, how code works, what calls what, what a service holds. Returns a report with file:line references and links.',
-    role: {
-      intro: SUBAGENT_INTRO,
-      howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show, read-only curl GET/HEAD and the like), and of a connected service's tools you have only the ones that read.
+export const GENERAL_AGENT = 'general';
+export const DEFAULT_SUBAGENT_MAX_STEPS = 200;
+
+/** The single `general` subagent when access is read-only. */
+const READ_ONLY_AGENT: AgentType = {
+  description:
+    'Run a read-only subagent on a task. It searches the workspace and connected services (read-only tools only) and returns a report.',
+  role: {
+    intro: SUBAGENT_INTRO,
+    howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show, read-only curl GET/HEAD and the like), and of a connected service's tools you have only the ones that read.
 - Search broadly first (list_files and search in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Call several tools in one reply when they don't depend on each other; they run at the same time.
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
-    },
-    tools: commandTools(
-      pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND),
-      false,
-    ),
-    services: 'read',
-    maxSteps: 200,
   },
-  general: {
-    description:
-      "A full agent for a self-contained piece of work: it reads and edits files, runs commands and uses connected services, under this thread's approval policy (the user is asked where the policy says to). Returns a report of what it did.",
-    role: {
-      intro: SUBAGENT_INTRO,
-      howToWork: `- You work under the thread's approval policy: edits, commands and service calls it doesn't allow on their own are put to the user, and what they reject comes back refused. Don't try to get round a refusal; say in your report what you couldn't do.
+  tools: commandTools(pick(READ_FILE, LIST_FILES, SEARCH, RUN_COMMAND), false),
+  services: 'read',
+  maxSteps: DEFAULT_SUBAGENT_MAX_STEPS,
+};
+
+/** The single `general` subagent when access matches the thread. */
+const THREAD_AGENT: AgentType = {
+  description:
+    "Run a subagent on a task. It works on its own in the workspace and connected services under this thread's approval policy (the user is asked where the policy says to) and returns a report.",
+  role: {
+    intro: SUBAGENT_INTRO,
+    howToWork: `- You work under the thread's approval policy: edits, commands and service calls it doesn't allow on their own are put to the user, and what they reject comes back refused. Don't try to get round a refusal; say in your report what you couldn't do.
 - Look before you act: read the files or records the task touches before changing them. Make focused changes in the style already there.
 - Do only the task you were given. Other subagents may be working in the same workspace at the same time: keep to the files and records the task is about, and never revert changes you didn't make.
 - In connected services, check something isn't there already before creating it. Don't send messages to people, delete, or change many things at once unless the task says to.
 - Check your work where it landed: run the project's build, typecheck or tests when it has them, read back what you changed in a service.
-- Your final message is all the main agent gets, so make it the report: lead with what you did or couldn't do, then what you changed (files as paths, records by their link or id) and how you checked it. Keep it under about 400 words unless the task asks for more.`,
-    },
-    tools: pick(
-      READ_FILE,
-      LIST_FILES,
-      SEARCH,
-      EDIT_FILE,
-      MULTI_EDIT,
-      WRITE_FILE,
-      RUN_COMMAND,
-      COMMAND_OUTPUT,
-      COMMAND_STOP,
-    ),
-    services: 'all',
-    // As much as the thread may do, and no more.
-    policy: 'yolo',
-    writes: true,
-    backgroundJobs: true,
-    maxSteps: 200,
+- Your final message is all the main agent gets, so make it the report: lead with what you found, did or couldn't do, cite files as path:line and records by their link or id, and say how you checked any changes. Keep it under about 400 words unless the task asks for more.`,
   },
+  tools: pick(
+    READ_FILE,
+    LIST_FILES,
+    SEARCH,
+    EDIT_FILE,
+    MULTI_EDIT,
+    WRITE_FILE,
+    RUN_COMMAND,
+    COMMAND_OUTPUT,
+    COMMAND_STOP,
+  ),
+  services: 'all',
+  // As much as the thread may do, and no more.
+  policy: 'yolo',
+  backgroundJobs: true,
+  maxSteps: DEFAULT_SUBAGENT_MAX_STEPS,
 };
 
 /** A subagent's run, saved as it goes so it survives the app quitting or crashing and can be resumed. */
@@ -188,8 +186,8 @@ export interface AgentToolsOptions {
    */
   services?: readonly ToolNamespace[] | (() => readonly ToolNamespace[]);
   /**
-   * Also offer subagents that change things (`AgentType.writes`), under the thread's approval policy. Off by default:
-   * subagents only read.
+   * When true, the subagent has the same access as the thread (file edits, commands and all connected service tools,
+   * under the thread's approval policy). When false (default), the subagent is read-only.
    */
   fullAgents?: boolean;
   store: AgentStore;
@@ -218,7 +216,6 @@ const STOPPED: ReadonlySet<string> = new Set(['step-limit', 'cancelled']);
 
 /** What a stopped subagent is recognised by when the main agent asks for the same work again. */
 interface StoppedRun {
-  agent: string;
   description: string;
   task: string;
 }
@@ -238,11 +235,10 @@ const normalize = (s: string) =>
     .replace(/[\s.!?:;,]+$/, '')
     .trim();
 
-/** The same kind of subagent on the same work: the same description, or the same task once normalized. */
+/** A subagent on the same work: the same description, or the same task once normalized. */
 const sameWork = (a: StoppedRun, b: StoppedRun) =>
-  a.agent === b.agent &&
-  (normalize(a.description) === normalize(b.description) ||
-    normalize(a.task) === normalize(b.task));
+  normalize(a.description) === normalize(b.description) ||
+  normalize(a.task) === normalize(b.task);
 
 /** Notes `id` as stopped (so asking again resumes it), or as no longer resumable; says whether it was listed before. */
 function markStopped(
@@ -291,12 +287,8 @@ function noteOutcome(
   record: AgentRecord,
   resumable = STOPPED.has(record.status),
 ): void {
-  const {agent, description, task} = record;
-  markStopped(
-    parentId,
-    record.id,
-    resumable ? {agent, description, task} : undefined,
-  );
+  const {description, task} = record;
+  markStopped(parentId, record.id, resumable ? {description, task} : undefined);
 }
 
 /** What the main agent is told when it asks yet again for work a subagent keeps stopping partway through. */
@@ -343,11 +335,11 @@ function timeLimitNotes(startedAt: number, timeoutMs: number): NoteSource {
   };
 }
 
-/** What subagents may change, as the section tells the main agent: nothing, or with full agents offered, what `general` may. */
+/** What subagents may change, as the section tells the main agent: read-only, or following the thread's policy. */
 const READ_ONLY_LINE = `- Don't use it for what one read or search answers, when you already know where to look, or for anything that changes files or a service: subagents are read-only (of a service's tools they have only the ones its server marks as reading), and you make the changes.`;
 const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or when you already know where to look.
-- explore subagents are read-only (of a service's tools they have only the ones its server marks as reading). A general subagent can change files and services under this thread's approval policy, and the user is asked where the policy says to: use it for a self-contained piece of work you can brief completely, such as a change confined to one area, or tasks independent of each other in parallel. Never run two at once on the same files.
-- You answer for what a general subagent changed: check its work (read the diff, run the checks) before you report it.`;
+- Subagents run under this thread's approval policy, and the user is asked where the policy says to: use one for open-ended research across many files or services, or for a self-contained piece of work you can brief completely (such as a change confined to one area, or independent tasks in parallel). Never run two at once on the same files.
+- You answer for what a subagent changed: check its work (read the diff, run the checks) before you report it.`;
 
 const section = (
   changes: string,
@@ -366,21 +358,12 @@ const HOW_TO_WORK = `Hand exploration that would mean reading across many files,
 export function agentTools(opts: AgentToolsOptions): ToolProvider {
   const limit = semaphore(opts.maxConcurrent ?? 4);
   const active = new Set<string>();
-  const offered: Record<string, AgentType> = Object.fromEntries(
-    Object.entries(AGENT_TYPES).filter(([, t]) => !t.writes || opts.fullAgents),
-  );
-
-  const names = Object.keys(offered) as [string, ...string[]];
+  const type = opts.fullAgents ? THREAD_AGENT : READ_ONLY_AGENT;
 
   const spawnAgent = toolFromDef({
-    description: `Run a subagent on a task. It works on its own and returns a report. Agent types:\n${Object.entries(
-      offered,
-    )
-      .map(([name, t]) => `- ${name}: ${t.description}`)
-      .join('\n')}`,
+    description: type.description,
     concurrent: true,
     schema: z.object({
-      agent: z.enum(names).default('explore').describe('The kind of subagent'),
       description: displayText(100, {min: 1}).describe(
         "What it's doing in 3-8 words, shown to the user",
       ),
@@ -422,15 +405,6 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         return fail(tooManyResumes(match));
       }
 
-      // A resumed subagent goes on as the kind it started as, if that's still offered.
-      const kind = saved?.agent ?? input.agent;
-      const type = Object.hasOwn(offered, kind) ? offered[kind] : undefined;
-      if (!type)
-        return fail(
-          AGENT_TYPES[kind]
-            ? `"${kind}" subagents are turned off in settings: subagents may only read. Types: ${names.join(', ')}`
-            : `No agent type "${kind}". Types: ${names.join(', ')}`,
-        );
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
       if (!canSpawn(ctx)) return fail("This session can't start subagents.");
@@ -535,7 +509,7 @@ function servicesFor(
 async function runAgent(
   opts: AgentToolsOptions,
   type: AgentType,
-  input: {agent: string; description: string; task: string},
+  input: {description: string; task: string},
   saved: AgentRecord | undefined,
   id: string,
   ctx: SpawnContext,
@@ -544,7 +518,7 @@ async function runAgent(
   const now = Date.now();
   const record: AgentRecord = saved ?? {
     id,
-    agent: input.agent,
+    agent: GENERAL_AGENT,
     description: input.description,
     task: input.task,
     status: 'running',
@@ -598,7 +572,7 @@ async function runAgent(
     tools: commandTools(type.tools, Boolean(childJobs)),
     ...servicesFor(type, opts),
     role: type.role,
-    cacheKey: `${opts.parentId}:${record.agent}`,
+    cacheKey: `${opts.parentId}:${GENERAL_AGENT}`,
     history,
     firstSeq: (record.events.at(-1)?.seq ?? -1) + 1,
     notes: [timeLimitNotes(runStartedAt, timeoutMs)],

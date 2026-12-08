@@ -622,7 +622,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
   z.object({
     ...agentBase,
     type: z.literal('agent.started'),
-    /** The kind of subagent, e.g. "explore". */
+    /** The kind of subagent, e.g. "general". */
     agent: z.string(),
     /** A few words saying what it's doing, for one-line displays. */
     description: z.string(),

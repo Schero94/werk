@@ -408,6 +408,7 @@ test('small and subagent models are picked from enabled ones and reset when remo
 
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).subagentModelId, null);
+  assert.equal(store.toPublic(catalog).subagentAccess, 'thread');
 
   store.update({
     smallModelId: 'openai/gpt-5.4-mini',
