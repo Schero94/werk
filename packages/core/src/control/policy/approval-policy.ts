@@ -38,6 +38,7 @@ const CHECKED_COMMANDS: Record<string, (args: string[]) => boolean> = {
   sed: isReadOnlySed,
   git: isReadOnlyGit,
   xargs: isReadOnlyXargs,
+  curl: isReadOnlyCurl,
 };
 
 const GIT_READ_COMMANDS = new Set(
@@ -80,6 +81,21 @@ const SED_FLAGS = new Set(
     ' ',
   ),
 );
+
+// Read-only curl options (HTTP GET/HEAD to stdout; no file writes, request bodies, config files or credentials).
+const CURL_FLAGS = new Set(
+  '--silent --show-error --location --include --head --fail --fail-with-body --verbose --insecure --globoff --ipv4 --ipv6 --no-buffer --compressed --http1.1 --http2 --no-progress-meter --get'.split(
+    ' ',
+  ),
+);
+
+const CURL_VALUED_LONG = new Set(
+  '--header --user-agent --referer --max-time --connect-timeout --max-redirs --max-filesize --retry --retry-delay --retry-max-time --write-out --range --request --url'.split(
+    ' ',
+  ),
+);
+
+const CURL_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 // Always asked about under the "auto" policy; only "yolo" runs them without asking.
 const DANGEROUS_COMMANDS = [
@@ -203,7 +219,7 @@ export function execRefusal(command: string): string {
 
   const refused = parts.filter(part => part && !isSafeOne(part));
 
-  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find (without -exec or -delete), jq, sort, sed (without -i or w), xargs wc/ls/cat/grep, git status/diff/log/show/grep and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
+  return `The "read-only" policy runs only commands that read: cd, ls, cat, head, tail, wc, rg, grep, find (without -exec or -delete), jq, sort, sed (without -i or w), xargs wc/ls/cat/grep, git status/diff/log/show/grep, curl (GET/HEAD only, without writing files or sending data) and the like. Not allowed here: ${refused.map(p => `\`${p}\``).join(', ')}. Use read_file, list_files and search for anything else.`;
 }
 
 /**
@@ -455,6 +471,105 @@ function sedScriptReads(s: string): boolean {
       // w, W and e write or run something; anything else is unknown.
       return false;
     }
+  }
+
+  return true;
+}
+
+/**
+ * `curl` reading HTTP(S) URLs with GET/HEAD/OPTIONS to stdout: allowlisted flags only, no file output (except
+ * `-o /dev/null`), no request bodies (-d/-F/-T/--json), no config files (-K), and no non-HTTP schemes (file:, ftp:).
+ */
+function isReadOnlyCurl(args: string[]): boolean {
+  const state = {urls: 0};
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] ?? '';
+    const next = () => args[++i];
+
+    if (a === '--') {
+      for (const rest of args.slice(i + 1)) {
+        if (!isCurlHttpUrl(rest)) return false;
+        state.urls++;
+      }
+
+      break;
+    }
+
+    if (!a.startsWith('-')) {
+      if (!isCurlHttpUrl(a)) return false;
+      state.urls++;
+    } else if (
+      a === '-' ||
+      !(a.startsWith('--') ? curlLongOption : curlShortOptions)(a, state, next)
+    ) {
+      return false;
+    }
+  }
+
+  return state.urls > 0;
+}
+
+function curlLongOption(
+  a: string,
+  state: {urls: number},
+  next: () => string | undefined,
+): boolean {
+  const eq = a.indexOf('=');
+  const name = eq < 0 ? a : a.slice(0, eq);
+  const inline = eq < 0 ? undefined : a.slice(eq + 1);
+
+  if (CURL_FLAGS.has(name)) return inline === undefined;
+  if (!CURL_VALUED_LONG.has(name)) return false;
+
+  const value = inline ?? next();
+  if (!value) return false;
+  if (name === '--request') return CURL_READ_METHODS.has(value.toUpperCase());
+  if (name === '--header' || name === '--write-out')
+    return !value.startsWith('@');
+
+  if (name === '--url') {
+    if (!isCurlHttpUrl(value)) return false;
+    state.urls++;
+  }
+
+  return true;
+}
+
+function curlShortOptions(
+  a: string,
+  _state: {urls: number},
+  next: () => string | undefined,
+): boolean {
+  // Short option cluster like `-sSL`, `-sLo /dev/null`, `-XGET`.
+  for (let j = 1; j < a.length; j++) {
+    const flag = a[j] ?? '';
+
+    if ('sSLiIfvkg46NG'.includes(flag)) continue;
+
+    if ('HAemwrXo'.includes(flag)) {
+      const value = a.slice(j + 1) || next();
+      if (!value) return false;
+      if (flag === 'X') return CURL_READ_METHODS.has(value.toUpperCase());
+      if (flag === 'o') return value === '/dev/null';
+      if (flag === 'H' || flag === 'w') return !value.startsWith('@');
+
+      return true;
+    }
+
+    return false;
+  }
+
+  return true;
+}
+
+function isCurlHttpUrl(url: string): boolean {
+  if (!url) return false;
+  if (/^https?:\/\//i.test(url)) return true;
+
+  // Without a scheme, curl defaults to HTTP; allow host[:port][/...] but reject other schemes like file:, ftp:, gopher:.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) {
+    return /^[a-z0-9.-]+:\d+(\/|$)/i.test(url);
   }
 
   return true;

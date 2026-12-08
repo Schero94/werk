@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import type {AddressInfo} from 'node:net';
 import path from 'node:path';
 import {mock, test} from 'node:test';
 
@@ -985,6 +987,106 @@ test('resuming a completed general subagent with a follow-up task gets fresh chi
 
   assert.ok(Number.isInteger(pid) && pid > 0);
   assert.equal(isAlive(pid), false);
+});
+
+test('both explore and general subagents can run read-only curl, while explore still blocks mutating curl', async () => {
+  const methods: string[] = [];
+  const server = createServer((req, res) => {
+    methods.push(req.method ?? '');
+    res.writeHead(200, {'content-type': 'text/plain'});
+    res.end(`ok:${req.method}`);
+  });
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const {port} = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${port}/page`;
+
+  try {
+    const store = new MemoryAgentStore();
+    const {events, session} = setup(
+      [
+        // Parent spawns explore first.
+        spawn('call-explore', {
+          agent: 'explore',
+          description: 'Fetch page with explore',
+          task: `Fetch ${url}`,
+        }),
+        callsStep(['run_command', {command: `curl -sS ${url}`}, 'exp-get']),
+        callsStep([
+          'run_command',
+          {command: `curl -sS -X POST -d "a=1" ${url}`},
+          'exp-post',
+        ]),
+        textStep('explore done'),
+        // Parent spawns general next.
+        spawn('call-general', {
+          agent: 'general',
+          description: 'Fetch page with general',
+          task: `Fetch and POST ${url}`,
+        }),
+        callsStep(['run_command', {command: `curl -sS ${url}`}, 'gen-get']),
+        callsStep([
+          'run_command',
+          {command: `curl -sS -X POST -d "a=1" ${url}`},
+          'gen-post',
+        ]),
+        textStep('general done'),
+        textStep('all done'),
+      ],
+      store,
+      undefined,
+      {fullAgents: true, policy: 'yolo'},
+    );
+
+    await session.handle({type: 'session.message', text: 'test curl'});
+
+    // Explore GET succeeded and returned server body; explore POST was refused before hitting the server.
+    const exploreRecord = store.load('call-explore');
+    const exploreEvents = exploreRecord?.events ?? [];
+    const expGet = exploreEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'exp-get',
+    );
+
+    const expPost = exploreEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'exp-post',
+    );
+
+    assert.equal(expGet?.type === 'tool.finished' && expGet.ok, true);
+    assert.match(
+      expGet?.type === 'tool.finished' ? (expGet.output ?? '') : '',
+      /ok:GET/,
+    );
+
+    assert.equal(expPost?.type === 'tool.finished' && expPost.ok, false);
+    assert.match(JSON.stringify(exploreRecord?.history), /read-only/);
+
+    // General GET and POST both succeeded.
+    const generalEvents = store.load('call-general')?.events ?? [];
+    const genGet = generalEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'gen-get',
+    );
+
+    const genPost = generalEvents.find(
+      e => e.type === 'tool.finished' && e.callId === 'gen-post',
+    );
+
+    assert.equal(genGet?.type === 'tool.finished' && genGet.ok, true);
+    assert.match(
+      genGet?.type === 'tool.finished' ? (genGet.output ?? '') : '',
+      /ok:GET/,
+    );
+
+    assert.equal(genPost?.type === 'tool.finished' && genPost.ok, true);
+    assert.match(
+      genPost?.type === 'tool.finished' ? (genPost.output ?? '') : '',
+      /ok:POST/,
+    );
+
+    assert.deepEqual(methods, ['GET', 'GET', 'POST']);
+    assert.ok(events.some(e => e.type === 'turn.finished'));
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 function record(patch: Partial<AgentRecord>): AgentRecord {

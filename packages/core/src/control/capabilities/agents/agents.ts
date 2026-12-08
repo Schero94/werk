@@ -83,7 +83,7 @@ export const AGENT_TYPES: Record<string, AgentType> = {
       'Read-only research in the workspace and in connected services: finds where things are, how code works, what calls what, what a service holds. Returns a report with file:line references and links.',
     role: {
       intro: SUBAGENT_INTRO,
-      howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show and the like), and of a connected service's tools you have only the ones that read.
+      howToWork: `- You are read-only: you find and read, you never change anything. Only read-only commands run (ls, cat, rg, git log/diff/show, read-only curl GET/HEAD and the like), and of a connected service's tools you have only the ones that read.
 - Search broadly first (list_files and search in the workspace; the tool catalog, when the context gives one, for a connected service), then read what matters. Call several tools in one reply when they don't depend on each other; they run at the same time.
 - Stop as soon as you can answer. Don't read further than the task needs.
 - Your final message is all the main agent gets, so make it the report: lead with the answer, cite places as path:line instead of pasting long code and records by their link or id, and say what you couldn't find or aren't sure of. Keep it under about 400 words unless the task asks for more.`,
