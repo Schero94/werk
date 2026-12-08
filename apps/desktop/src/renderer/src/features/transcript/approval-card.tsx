@@ -22,6 +22,22 @@ import {cn} from '@/lib/utils';
 
 import type {Answer, Item} from './transcript-reducer';
 
+function reasonLine(action: PendingAction): string | null {
+  if (action.kind === 'exec') {
+    if (action.outsideSandbox)
+      return `The sandbox blocked it${action.reason ? `: ${action.reason}.` : '.'} Outside it, it can change any of your files.`;
+
+    return action.reason ?? null;
+  }
+
+  if (action.kind === 'mcp') return action.reason ?? null;
+
+  if (action.kind === 'external')
+    return `It wants ${action.path}, which opens this folder to the thread.`;
+
+  return null;
+}
+
 export function ApprovalCard({
   item,
   onAnswer,
@@ -48,12 +64,7 @@ export function ApprovalCard({
     'rounded-none border-0 bg-transparent px-3 py-2.5 text-[12px] leading-[1.6]';
 
   // Why it's asked, in a quiet line under the title.
-  const why =
-    action.kind === 'exec' && action.outsideSandbox
-      ? `The sandbox blocked it${action.reason ? `: ${action.reason}.` : '.'} Outside it, it can change any of your files.`
-      : action.kind === 'external'
-        ? `It wants ${action.path}, which opens this folder to the thread.`
-        : null;
+  const why = reasonLine(action);
 
   return (
     <div

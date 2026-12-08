@@ -31,6 +31,7 @@ const KIND_OF: Record<UsageFeature, UsageKind> = {
   title: 'title',
   'bot-draft': 'bots',
   'action-summary': 'bots',
+  'auto-approval': 'other',
   'bot-status': 'bots',
   'bot-reply': 'bots',
   'connection-test': 'other',

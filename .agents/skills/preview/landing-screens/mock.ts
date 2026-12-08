@@ -225,6 +225,7 @@ const settings: AppSettings = {
   smallModelId: 'claude-sonnet-4-5',
   subagentModelId: 'claude-sonnet-4-5',
   observerModelId: null,
+  decisionModelId: null,
 };
 
 let seq = 0;

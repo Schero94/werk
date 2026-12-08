@@ -291,6 +291,7 @@ function mergeSettingsJson(
     'smallModelId',
     'subagentModelId',
     'observerModelId',
+    'decisionModelId',
   ] as const) {
     const prev = merged[field];
     const next = incoming[field];
@@ -338,6 +339,7 @@ function mergeSettingsJson(
       k === 'smallModelId' ||
       k === 'subagentModelId' ||
       k === 'observerModelId' ||
+      k === 'decisionModelId' ||
       k === 'featureFlags'
     ) {
       continue;

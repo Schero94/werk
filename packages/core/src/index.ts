@@ -105,6 +105,11 @@ export {
   generateBotDraft,
 } from './intelligence/models/bot-draft.ts';
 export {summarizeAction} from './intelligence/models/action-summary.ts';
+export {
+  type AutoApprovalAction,
+  type AutoApprovalDecision,
+  classifyAutoAction,
+} from './intelligence/models/auto-approval.ts';
 export {summarizeWork} from './intelligence/models/work-status.ts';
 export {buildBtwMessages, streamBtwAnswer} from './intelligence/models/btw.ts';
 export {
@@ -116,7 +121,11 @@ export {
   minimalReasoning,
   titleModelConfig,
 } from './intelligence/models/thread-title.ts';
-export {decideExec, decideMcp} from './control/policy/approval-policy.ts';
+export {
+  decideExec,
+  decideMcp,
+  isSafe,
+} from './control/policy/approval-policy.ts';
 export {
   checkRules,
   type Permissions,

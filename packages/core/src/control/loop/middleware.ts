@@ -1,4 +1,4 @@
-import type {Usage} from '@n8n-loop/protocol';
+import type {ApprovalPolicy, Usage} from '@n8n-loop/protocol';
 
 import type {Gate, ToolResult} from '../capabilities/tools/define-tool.ts';
 
@@ -19,6 +19,10 @@ export interface ToolCallInfo {
   toolName: string;
   input: unknown;
   signal: AbortSignal;
+  /** The active approval policy for this session, populated during authorization. */
+  policy?: ApprovalPolicy;
+  /** Saved permission rule matching the tool's own action, if any, so middleware can avoid redundant work. */
+  savedRule?: 'allow' | 'deny';
 }
 
 /**

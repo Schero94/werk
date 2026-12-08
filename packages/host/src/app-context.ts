@@ -25,6 +25,7 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 
+import {autoGate} from './auto-gate';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
@@ -79,6 +80,7 @@ import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
+import {GitCommitWatcher} from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
@@ -163,6 +165,8 @@ export class AppContext {
 
   /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
+  /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
+  readonly commitWatch: GitCommitWatcher;
   /** The canvas style the user named for each project. */
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
@@ -274,6 +278,31 @@ export class AppContext {
     this.triggers.add(this.loopEvents);
     store.onArchived = ids => this.loopEvents.archived(ids);
 
+    this.commitWatch = new GitCommitWatcher({
+      active: () =>
+        this.bots
+          .all()
+          .some(b =>
+            b.triggers?.some(
+              t => t.enabled && t.when.event === 'git.committed',
+            ),
+          ),
+      listRepos: () => {
+        if (env.cloudOnly) return [];
+
+        return store.projects.flatMap(p =>
+          this.bots.ofProject(p.id)
+            ? []
+            : p.sources.flatMap(s =>
+                s.kind === 'folder'
+                  ? [{projectId: p.id, folderPath: s.path}]
+                  : [],
+              ),
+        );
+      },
+      onCommit: info => this.loopEvents.committed(info),
+    });
+
     this.cloud = new CloudThreads(settings, store, env, event =>
       push('cloudProgress', event),
     );
@@ -361,10 +390,15 @@ export class AppContext {
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
-      middleware: projectId =>
-        this.bots.ofProject(projectId)
-          ? [botGate(this, () => this.bots.ofProject(projectId))]
-          : [],
+      middleware: (projectId, threadId) => {
+        const list = [autoGate(this, projectId, threadId)];
+
+        if (this.bots.ofProject(projectId)) {
+          list.push(botGate(this, () => this.bots.ofProject(projectId)));
+        }
+
+        return list;
+      },
       quickReply: threadId => botQuickReply(this, threadId),
       // Cards in a run nobody watches (a bot's routine) are skipped after a while, so the run can end and say so.
       approvalTimeout: threadId => intent =>
@@ -563,6 +597,7 @@ export class AppContext {
     moveOldAutomations(ctx);
     ctx.bots.start();
     ctx.triggers.start();
+    ctx.commitWatch.start();
 
     return ctx;
   }
@@ -836,6 +871,7 @@ export class AppContext {
 
   broadcastWorkspace(): void {
     this.workspaceFeed.changed();
+    void this.commitWatch.refresh();
   }
 
   /**

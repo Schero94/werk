@@ -56,6 +56,15 @@ export function TaskModels({
           settings={settings}
           onChange={id => onSave({observerModelId: id})}
         />
+        <TaskModelRow
+          name="Decision model"
+          detail='Powers the "Auto" approval mode by evaluating whether risky actions should ask first. Always runs at the lowest reasoning effort.'
+          autoLabel="Same as small model"
+          autoDetail="Uses the small model."
+          value={settings.decisionModelId}
+          settings={settings}
+          onChange={id => onSave({decisionModelId: id})}
+        />
       </SettingsCard>
     </SettingsSection>
   );

@@ -38,6 +38,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     input: z.unknown(),
     /** What the call would do, in one plain sentence, when one was written for the card. */
     summary: z.string().max(300).optional(),
+    /** Why this action needs approval, when flagged by the auto policy. */
+    reason: z.string().max(300).optional(),
   }),
   /**
    * Reaching a folder outside the workspace: `path` is what the tool asked for, `directory` the folder approving it opens
@@ -176,6 +178,7 @@ export const UsageFeature = z.enum([
   'review-guide',
   'bot-draft',
   'action-summary',
+  'auto-approval',
   'bot-status',
   'bot-reply',
   'btw',

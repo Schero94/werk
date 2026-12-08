@@ -166,6 +166,7 @@ function memoryHost() {
     subagentTimeoutMinutes: 10,
     subagentMaxConcurrent: 4,
     observerModelId: null,
+    decisionModelId: null,
     pushSnapshots: false,
     messageWhileRunning: 'steer',
     memoryAskFirst: false,

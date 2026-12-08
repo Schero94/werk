@@ -104,6 +104,7 @@ interface StoredSettings {
   /** Subagents one thread runs at once; 4 when absent. */
   subagentMaxConcurrent?: number;
   observerModelId?: string | null;
+  decisionModelId?: string | null;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
   /** What a message sent while the agent runs does; `steer` when absent. */
@@ -516,6 +517,11 @@ export class SettingsStore {
     return this.model(this.data.observerModelId);
   }
 
+  /** The model the user picked for Auto approval decisions, if it's still enabled. */
+  get decisionModel(): ModelConfig | undefined {
+    return this.model(this.data.decisionModelId);
+  }
+
   get models(): readonly ModelConfig[] {
     return this.data.models;
   }
@@ -655,6 +661,7 @@ export class SettingsStore {
       'smallModelId',
       'subagentModelId',
       'observerModelId',
+      'decisionModelId',
     ] as const) {
       const id = u[key];
       if (id === undefined) continue;
@@ -1024,6 +1031,7 @@ export class SettingsStore {
     if (this.data.smallModelId === id) this.data.smallModelId = null;
     if (this.data.subagentModelId === id) this.data.subagentModelId = null;
     if (this.data.observerModelId === id) this.data.observerModelId = null;
+    if (this.data.decisionModelId === id) this.data.decisionModelId = null;
     this.save();
   }
 
@@ -1135,6 +1143,7 @@ export class SettingsStore {
       subagentTimeoutMinutes: this.subagentTimeoutMinutes,
       subagentMaxConcurrent: this.subagentMaxConcurrent,
       observerModelId: this.observerModel?.id ?? null,
+      decisionModelId: this.decisionModel?.id ?? null,
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,

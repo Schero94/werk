@@ -53,3 +53,25 @@ export function smallThreadModel(
     {threadId, projectId: thread?.projectId},
   );
 }
+
+/** The model that evaluates risky actions in Auto mode: the user's decision model (always at its lowest effort), else the small model. */
+export function decisionThreadModel(
+  ctx: AppContext,
+  threadId?: string,
+): ResolvedModel | null {
+  const {store, settings} = ctx;
+  const chosen = settings.decisionModel;
+  if (!chosen) return smallThreadModel(ctx, threadId);
+
+  const thread = threadId ? store.thread(threadId) : undefined;
+  const connection = settings.connection(chosen.id);
+  if (!connection) return null;
+
+  return resolveModel(
+    minimalReasoning(connection.config),
+    connection.keys,
+    connection.env,
+    {},
+    {threadId, projectId: thread?.projectId},
+  );
+}

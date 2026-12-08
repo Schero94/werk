@@ -211,12 +211,31 @@ export class ApprovalFlow {
       ? await def.policy.approval(input, policyCtx)
       : null;
 
+    const rules = opts.permissions?.rules() ?? [];
+    const ownRuled = own && rules.length ? checkRules(rules, own.action) : null;
+    const ownEscalated =
+      own &&
+      opts.policy !== 'read-only' &&
+      opts.sandbox.canEscalate &&
+      own.action.kind === 'exec' &&
+      !own.action.outsideSandbox &&
+      ownRuled !== 'deny' &&
+      rules.length > 0 &&
+      checkRules(rules, {...own.action, outsideSandbox: true}) === 'allow';
+
+    const savedRule = ownRuled ?? (ownEscalated ? 'allow' : undefined);
+
+    const gateInfo: ToolCallInfo = {
+      ...info,
+      policy: opts.policy,
+      ...(savedRule && {savedRule}),
+    };
+
     const gated = middleware.length
-      ? await applyGates(middleware, info, own)
+      ? await applyGates(middleware, gateInfo, own)
       : own;
 
     // Saved rules come last: a deny rule refuses what the policy allows, an allow rule skips a question it would ask.
-    const rules = opts.permissions?.rules() ?? [];
     const ruled =
       gated && rules.length ? checkRules(rules, gated.action) : null;
 

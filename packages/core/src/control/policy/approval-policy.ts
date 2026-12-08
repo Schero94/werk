@@ -187,7 +187,7 @@ export function decideApp(): Decision {
 }
 
 /** Each command in a chain like `cd src && ls | head` is on the safe list, with no redirects or substitution. */
-function isSafe(cmd: string): boolean {
+export function isSafe(cmd: string): boolean {
   const parts = commandParts(cmd)?.filter(Boolean);
 
   return !!parts?.length && parts.every(isSafeOne);

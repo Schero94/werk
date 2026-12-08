@@ -20,7 +20,7 @@ export const APPROVAL_POLICIES: Record<
   },
   auto: {
     label: 'Auto',
-    detail: 'Only asks for commands that look risky.',
+    detail: 'Only asks for actions that look risky.',
   },
   yolo: {
     label: 'Full access',
@@ -207,6 +207,8 @@ export const SettingsView = z.object({
   subagentMaxConcurrent: z.number(),
   /** The model observational memory's Observer and Reflector run on; null uses the small model. */
   observerModelId: z.string().nullable(),
+  /** The model that evaluates risky actions in Auto approval mode, always at its lowest effort; null uses the small model. */
+  decisionModelId: z.string().nullable(),
   /** Push worktree threads' snapshots (`refs/rokura/<thread>`) to the repository's origin after each turn. */
   pushSnapshots: z.boolean(),
   /** What a message sent while the agent is working does. */

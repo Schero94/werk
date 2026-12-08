@@ -986,6 +986,7 @@ function formatView(
     `Small model (thread titles): ${nameOf(view.smallModelId) ?? "automatic, the thread provider's small model"}. Changed in Settings > Models.`,
     `Subagent model: ${nameOf(view.subagentModelId) ?? "automatic, the thread's own model"}. Changed in Settings > Models.`,
     `Memory model (condenses long threads): ${nameOf(view.observerModelId) ?? 'automatic, the small model'}. Changed in Settings > Models.`,
+    `Decision model (powers Auto approvals): ${nameOf(view.decisionModelId) ?? 'automatic, the small model'}. Changed in Settings > Models.`,
   );
 
   lines.push('Enabled models:');

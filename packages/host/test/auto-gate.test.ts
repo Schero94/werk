@@ -1,0 +1,338 @@
+import assert from 'node:assert/strict';
+import {describe, test} from 'node:test';
+
+import type {
+  AutoApprovalDecision,
+  Middleware,
+  ModelConfig,
+} from '@n8n-loop/core';
+
+import {createAutoGate} from '../src/auto-gate.ts';
+import {decisionThreadModel} from '../src/thread-model.ts';
+
+type GateFn = NonNullable<Middleware['gate']>;
+type ToolCallInfo = Parameters<GateFn>[0];
+type Gate = NonNullable<Parameters<GateFn>[1]>;
+
+const fakeModel = {model: {} as never, providerOptions: undefined};
+
+function makeCall(overrides: Partial<ToolCallInfo> = {}): ToolCallInfo {
+  return {
+    sessionId: 's1',
+    callId: 'c1',
+    toolName: 'run_command',
+    input: {},
+    signal: new AbortController().signal,
+    policy: 'auto',
+    ...overrides,
+  };
+}
+
+describe('createAutoGate', () => {
+  test('skips non-auto policies without calling the classifier', async () => {
+    let calls = 0;
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async () => {
+        calls++;
+
+        return {decision: 'ask', reason: 'should not run'};
+      },
+    });
+
+    const gate: Gate = {
+      decision: 'allow',
+      action: {kind: 'exec', command: 'rm -r src'},
+    };
+
+    for (const policy of ['ask', 'read-only', 'yolo'] as const) {
+      const out = await mw.gate!(makeCall({policy}), gate);
+      assert.equal(out, gate);
+    }
+
+    assert.equal(calls, 0);
+  });
+
+  test('skips when a saved permission rule already matches', async () => {
+    let calls = 0;
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async () => {
+        calls++;
+
+        return {decision: 'ask', reason: 'should not run'};
+      },
+    });
+
+    const gate: Gate = {
+      decision: 'ask',
+      action: {kind: 'exec', command: 'git push origin main'},
+    };
+
+    assert.equal(await mw.gate!(makeCall({savedRule: 'allow'}), gate), gate);
+    assert.equal(await mw.gate!(makeCall({savedRule: 'deny'}), gate), gate);
+    assert.equal(calls, 0);
+  });
+
+  test('skips deterministic fast paths and hard boundaries', async () => {
+    let calls = 0;
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async () => {
+        calls++;
+
+        return {decision: 'ask', reason: 'should not run'};
+      },
+    });
+
+    const cases: Gate[] = [
+      {decision: 'allow', action: {kind: 'exec', command: 'git status'}},
+      {decision: 'allow', action: {kind: 'exec', command: 'ls -la'}},
+      {
+        decision: 'ask',
+        action: {kind: 'exec', command: 'npm test', outsideSandbox: true},
+      },
+      {
+        decision: 'allow',
+        action: {kind: 'write', path: 'src/a.ts', preview: '+1'},
+      },
+      {
+        decision: 'allow',
+        readOnly: true,
+        action: {kind: 'mcp', server: 'linear', tool: 'list_issues', input: {}},
+      },
+      {
+        decision: 'ask',
+        action: {kind: 'external', path: '/etc/hosts', directory: '/etc'},
+      },
+    ];
+
+    for (const gate of cases) {
+      const out = await mw.gate!(makeCall(), gate);
+      assert.equal(out, gate);
+    }
+
+    assert.equal(calls, 0);
+  });
+
+  test('classifies non-safe exec commands in both directions and attaches reason', async () => {
+    const decisions: Record<string, AutoApprovalDecision> = {
+      'rm -r src/': {
+        decision: 'ask',
+        reason: 'Deletes the entire src directory.',
+      },
+      'rm -rf dist': {decision: 'allow'},
+    };
+
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async ({action}) => {
+        assert.equal(action.kind, 'exec');
+
+        return decisions[action.command]!;
+      },
+    });
+
+    const risky = await mw.gate!(makeCall(), {
+      decision: 'allow',
+      action: {kind: 'exec', command: 'rm -r src/'},
+    });
+
+    assert.equal(risky?.decision, 'ask');
+    assert.equal(
+      risky?.action.kind === 'exec' ? risky.action.reason : null,
+      'Deletes the entire src directory.',
+    );
+
+    const safeCleanup = await mw.gate!(makeCall(), {
+      decision: 'ask',
+      action: {kind: 'exec', command: 'rm -rf dist'},
+    });
+
+    assert.equal(safeCleanup?.decision, 'allow');
+  });
+
+  test('classifies non-readOnly mcp calls for regular threads, skips mcp for bots', async () => {
+    let calls = 0;
+
+    const classify = async (): Promise<AutoApprovalDecision> => {
+      calls++;
+
+      return {
+        decision: 'ask',
+        reason: 'Posts a message to #general.',
+      };
+    };
+
+    const mcpGate: Gate = {
+      decision: 'allow',
+      readOnly: false,
+      action: {
+        kind: 'mcp',
+        server: 'slack',
+        tool: 'slack_send_message',
+        input: {channel: '#general', text: 'hello'},
+      },
+    };
+
+    const regularMw = createAutoGate({
+      isBot: () => false,
+      resolveSmall: () => fakeModel,
+      classify,
+    });
+
+    const out = await regularMw.gate!(makeCall(), mcpGate);
+    assert.equal(out?.decision, 'ask');
+    assert.equal(
+      out?.action.kind === 'mcp' ? out.action.reason : null,
+      'Posts a message to #general.',
+    );
+
+    assert.equal(calls, 1);
+
+    const botMw = createAutoGate({
+      isBot: () => true,
+      resolveSmall: () => fakeModel,
+      classify,
+    });
+
+    const botOut = await botMw.gate!(makeCall(), mcpGate);
+    assert.equal(botOut, mcpGate);
+    assert.equal(calls, 1);
+  });
+
+  test('caches identical decisions per session and re-evaluates different MCP inputs', async () => {
+    let calls = 0;
+    const mw = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async () => {
+        calls++;
+
+        return {decision: 'allow'};
+      },
+    });
+
+    const execGate: Gate = {
+      decision: 'allow',
+      action: {kind: 'exec', command: 'pnpm test'},
+    };
+
+    await mw.gate!(makeCall(), execGate);
+    await mw.gate!(makeCall(), execGate);
+    assert.equal(calls, 1);
+
+    await mw.gate!(makeCall(), {
+      decision: 'allow',
+      action: {
+        kind: 'mcp',
+        server: 'browser',
+        tool: 'browser_run',
+        input: {title: 'Open localhost'},
+      },
+    });
+
+    await mw.gate!(makeCall(), {
+      decision: 'allow',
+      action: {
+        kind: 'mcp',
+        server: 'browser',
+        tool: 'browser_run',
+        input: {title: 'Click Pay'},
+      },
+    });
+
+    assert.equal(calls, 3);
+  });
+
+  test('falls back safely when model is missing or classifier throws', async () => {
+    const noModel = createAutoGate({
+      resolveSmall: () => null,
+    });
+
+    const execAsk: Gate = {
+      decision: 'ask',
+      action: {kind: 'exec', command: 'git push origin main'},
+    };
+
+    const execAllow: Gate = {
+      decision: 'allow',
+      action: {kind: 'exec', command: 'pnpm test'},
+    };
+
+    const mcpAllow: Gate = {
+      decision: 'allow',
+      action: {
+        kind: 'mcp',
+        server: 'gmail',
+        tool: 'send_message',
+        input: {to: 'a@b.com'},
+      },
+    };
+
+    assert.equal((await noModel.gate!(makeCall(), execAsk))?.decision, 'ask');
+    assert.equal(
+      (await noModel.gate!(makeCall(), execAllow))?.decision,
+      'allow',
+    );
+
+    assert.equal((await noModel.gate!(makeCall(), mcpAllow))?.decision, 'ask');
+
+    let attempts = 0;
+    const flaky = createAutoGate({
+      resolveSmall: () => fakeModel,
+      classify: async () => {
+        attempts++;
+        throw new Error('timeout');
+      },
+    });
+
+    assert.equal((await flaky.gate!(makeCall(), execAsk))?.decision, 'ask');
+    assert.equal((await flaky.gate!(makeCall(), mcpAllow))?.decision, 'ask');
+    // Errors are not cached, so a retry calls the classifier again.
+    await flaky.gate!(makeCall(), execAsk);
+    assert.equal(attempts, 3);
+  });
+});
+
+describe('decisionThreadModel', () => {
+  test('uses decisionModel at its lowest reasoning effort, overriding its configured effort', () => {
+    const decisionCfg: ModelConfig = {
+      id: 'openai/gpt-5.4-mini',
+      name: 'GPT-5.4 mini',
+      providerId: 'openai',
+      providerName: 'OpenAI',
+      adapter: 'openai',
+      modelId: 'gpt-5.4-mini',
+      source: 'catalog',
+      credentialId: 'c1',
+      reasoning: {via: 'effort', levels: ['low', 'medium', 'high']},
+      effort: 'high',
+      contextWindow: 128_000,
+    };
+
+    const fakeCtx = {
+      store: {thread: () => ({id: 't1', projectId: 'p1', modelId: 'other'})},
+      settings: {
+        decisionModel: decisionCfg,
+        smallModel: undefined,
+        connection: (id: string) =>
+          id === decisionCfg.id
+            ? {
+                config: decisionCfg,
+                keys: {model: 'sk-test'},
+                env: {},
+              }
+            : undefined,
+      },
+    } as never;
+
+    const resolved = decisionThreadModel(fakeCtx, 't1');
+    assert.ok(resolved);
+    assert.equal(resolved.model.modelId, decisionCfg.modelId);
+    assert.equal(
+      (resolved.providerOptions?.openai as {reasoningEffort?: string})
+        ?.reasoningEffort,
+      'low',
+    );
+  });
+});

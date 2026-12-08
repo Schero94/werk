@@ -426,9 +426,18 @@ test('small and subagent models are picked from enabled ones and reset when remo
   store.update({observerModelId: 'openai/gpt-5.4-mini'});
   assert.equal(store.observerModel?.id, 'openai/gpt-5.4-mini');
 
+  assert.equal(store.toPublic(catalog).decisionModelId, null);
+  store.update({decisionModelId: 'openai/gpt-5.4-mini'});
+  assert.equal(store.decisionModel?.id, 'openai/gpt-5.4-mini');
+  assert.throws(
+    () => store.update({decisionModelId: 'openai/nope'}),
+    /not found/,
+  );
+
   store.removeModel('openai/gpt-5.4-mini');
   assert.equal(store.toPublic(catalog).smallModelId, null);
   assert.equal(store.toPublic(catalog).observerModelId, null);
+  assert.equal(store.toPublic(catalog).decisionModelId, null);
 });
 
 test('custom models can be edited in place; catalog ones cannot', async () => {
