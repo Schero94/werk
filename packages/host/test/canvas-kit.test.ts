@@ -47,6 +47,18 @@ test('the kit script is valid JavaScript', () => {
   for (const script of scripts) assert.doesNotThrow(() => new Function(script));
 });
 
+test('the kit disables Mermaid startOnLoad immediately on script load and passes darkMode', () => {
+  const {scripts} = parts(canvasDocument('t', ''));
+  const kit = scripts[1] ?? '';
+
+  assert.match(
+    kit,
+    /s\.onload\s*=\s*\(\)\s*=>\s*\{[\s\S]*?window\.mermaid\.initialize\(\{startOnLoad:\s*false\}\)/,
+  );
+
+  assert.match(kit, /darkMode:\s*isDark/);
+});
+
 test('canvasDocument puts the kit into a page that has its own head or html', () => {
   const withHead = canvasDocument(
     't',

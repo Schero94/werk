@@ -605,6 +605,16 @@ pre.mermaid:not(.mm) {
 }
 .mm g.node > :is(rect, path, polygon, circle, ellipse) {
   stroke-width: 1px !important;
+  stroke-linejoin: round;
+  transition: stroke 0.15s;
+}
+.mm g.node:hover > :is(rect, path, polygon, circle, ellipse) {
+  stroke: var(--color-ink) !important;
+}
+.mm marker path,
+.mm .arrowheadPath {
+  fill: var(--color-muted-soft);
+  stroke: var(--color-muted-soft);
 }
 .mm g.node.new > :is(rect, path, polygon, circle, ellipse) {
   stroke: var(--color-primary) !important;
@@ -638,6 +648,8 @@ pre.mermaid:not(.mm) {
   line-height: 16px;
 }
 :is(.mm, [id^='dmermaid']) .nodeLabel {
+  font-weight: 510;
+  color: var(--color-ink);
   line-height: 18px;
 }
 :is(.mm, [id^='dmermaid']) .nodeLabel b {
@@ -652,14 +664,16 @@ pre.mermaid:not(.mm) {
   color: var(--color-muted);
   font-weight: 400;
 }
-:is(.mm, [id^='dmermaid']) :is(.edgeLabel, .edgeLabel p, .edgeLabel span) {
-  background: var(--color-canvas) !important;
+:is(.mm, [id^='dmermaid'])
+  :is(.edgeLabel, .edgeLabel p, .edgeLabel span, .labelBkg) {
+  background-color: var(--color-canvas) !important;
   color: var(--color-muted) !important;
   font-size: 12px;
   line-height: 16px;
 }
 :is(.mm, [id^='dmermaid']) .edgeLabel p {
-  padding: 0 var(--s1);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 .mm circle.dot {
   fill: var(--color-primary);

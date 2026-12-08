@@ -152,8 +152,8 @@ export const CHECK_SCRIPT = `(async () => {
   const loose = [...document.querySelectorAll(".node")].filter((n) => n instanceof HTMLElement && shown(n)).length;
   const most = Math.max(0, loose, ...pictures);
   if (most > ${MAX_BOXES}) issues.push("One picture has " + most + " boxes, too many to read at this size; split it into two pictures or leave out the detail.");
-  document.querySelectorAll(".dg svg").forEach((s) => {
-    const natural = s.viewBox.baseVal.width, scale = natural ? rect(s).width / natural : 1;
+  document.querySelectorAll("pre.mermaid svg, .dg svg").forEach((s) => {
+    const natural = s.viewBox && s.viewBox.baseVal ? s.viewBox.baseVal.width : 0, scale = natural ? rect(s).width / natural : 1;
     if (scale < ${MIN_SCALE}) issues.push("A diagram is " + Math.round(natural) + "px wide and shown at " + Math.round(scale * 100) + "% to fit the chat (" + innerWidth + "px), so its text is small. Use direction: \\"tb\\", shorter labels and notes, or fewer boxes.");
   });
 

@@ -735,7 +735,16 @@
       new Promise((resolve, reject) => {
         const s = document.createElement('script');
         s.src = '__KIT__/mermaid.js';
-        s.onload = () => resolve(window.mermaid);
+
+        s.onload = () => {
+          // mermaid.min.js registers a window "load" listener with startOnLoad: true.
+          // Disable it synchronously before any await (e.g. fonts) can yield to window.load,
+          // otherwise Mermaid auto-renders <pre class="mermaid"> in its default light theme
+          // and sets data-processed="true", causing our themed mermaid.run() to skip it.
+          if (window.mermaid) window.mermaid.initialize({startOnLoad: false});
+          resolve(window.mermaid);
+        };
+
         s.onerror = () => reject(new Error("The diagram library didn't load."));
         document.head.appendChild(s);
       }));
@@ -777,6 +786,8 @@
     } catch {}
 
     const c = n => hex('color-' + n);
+    const isDark = document.documentElement.dataset.mode === 'dark';
+    const nodeBg = isDark ? c('surface-soft') : c('surface');
     const fontFamily = getComputedStyle(document.body).fontFamily;
     mermaid.initialize({
       startOnLoad: false,
@@ -784,11 +795,11 @@
       theme: 'base',
       fontFamily,
       flowchart: {
-        curve: 'linear',
+        curve: 'basis',
         padding: 12,
         nodeSpacing: 40,
-        rankSpacing: 56,
-        diagramPadding: 0,
+        rankSpacing: 52,
+        diagramPadding: 8,
         subGraphTitleMargin: {top: 8, bottom: 4},
         htmlLabels: true,
         useMaxWidth: true,
@@ -796,25 +807,30 @@
       },
       sequence: {useMaxWidth: true},
       themeVariables: {
+        darkMode: isDark,
         fontFamily,
         fontSize: '13px',
         background: c('canvas'),
-        primaryColor: c('surface'),
+        mainBkg: nodeBg,
+        primaryColor: nodeBg,
         primaryBorderColor: c('hairline-strong'),
+        nodeBorder: c('hairline-strong'),
         primaryTextColor: c('ink'),
         nodeTextColor: c('ink'),
         secondaryColor: c('surface-card'),
         tertiaryColor: c('surface-card'),
         lineColor: c('muted-soft'),
+        defaultLinkColor: c('muted-soft'),
+        arrowheadColor: c('muted-soft'),
         textColor: c('body'),
         clusterBkg: c('surface-card'),
-        clusterBorder: c('surface-card'),
+        clusterBorder: c('hairline'),
         edgeLabelBackground: c('canvas'),
         titleColor: c('muted'),
         noteBkgColor: c('warning-soft'),
         noteTextColor: c('ink'),
         noteBorderColor: c('hairline'),
-        actorBkg: c('surface'),
+        actorBkg: nodeBg,
         actorBorder: c('hairline-strong'),
         actorTextColor: c('ink'),
         actorLineColor: c('hairline-strong'),
