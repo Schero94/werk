@@ -110,11 +110,11 @@ test('a resume that sends earlier steps again sends them without their thinking'
   const session = new Session({
     model,
     contextWindow: 1_000_000,
-    // The cache has always expired by the next turn; the first turn is observed, and none after it (a whole window
-    // of new messages is never reached), so the second turn's steps come after the observation.
+    // The first turn is observed, and none after it (a whole window of new messages is never reached).
+    // The second turn runs while the cache is warm, so its steps are signed against the full history.
     memory: {
       model: {model: observer()},
-      cacheTtlMs: -1,
+      cacheTtlMs: 60_000,
       observeAtShare: 0,
       observeNewShare: 1,
     },
@@ -129,10 +129,25 @@ test('a resume that sends earlier steps again sends them without their thinking'
   await session.handle({type: 'session.message', text: 'read a.txt'});
   await session.settled();
   // Within a turn, thinking goes back as it came: the prefix it was signed against is unchanged.
-  assert.deepEqual(signatures(model.doStreamCalls[2]!.prompt), ['s2']);
+  assert.deepEqual(signatures(model.doStreamCalls[2]!.prompt), ['s1', 's2']);
 
-  const result = await session.run('and now?');
-  await session.settled();
+  // The cache has now expired, so the third turn resumes from the first turn's observation.
+  const resumedSession = new Session({
+    model,
+    history: [...session.history],
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: observer()},
+      cacheTtlMs: -1,
+      observeAtShare: 0,
+      observeNewShare: 1,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await resumedSession.run('and now?');
+  await resumedSession.settled();
   assert.equal(result.status, 'completed');
 
   // The third turn starts from the observations and sends the second turn's steps again, after a different prefix.
@@ -143,7 +158,7 @@ test('a resume that sends earlier steps again sends them without their thinking'
   // Thinking written after the resume was signed against what's sent now, so it's kept and sent.
   assert.deepEqual(signatures(model.doStreamCalls[4]!.prompt), ['s4']);
   // The history keeps the thinking the observations cover (it isn't sent), and loses what was sent again.
-  assert.deepEqual(signatures(session.history), ['s1', 's4', 's5']);
+  assert.deepEqual(signatures(resumedSession.history), ['s1', 's4', 's5']);
 });
 
 test('a turn that continues from observations of its first steps sends the later ones without their thinking', async () => {

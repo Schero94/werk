@@ -2730,3 +2730,280 @@ test('a mid-turn provider context overflow recovers once via forced observation,
   assert.equal(observer2.calls.length, 1);
   assert.equal(secondCall, 3);
 });
+
+test('failing to condense an over-limit history does not re-resume from the same stale observation or inject duplicate context', async () => {
+  const {sandbox} = tempSandbox();
+  // Seed a history with an observation and a resume from it, followed by an oversized message.
+  const seeded = memoryModel('<observations>\n* 🔴 Turn 1\n</observations>');
+  const first = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [textStep('One.'), textStep('Two.')],
+    }),
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: seeded.model},
+      cacheTtlMs: -1,
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await first.run('turn 1');
+  await first.settled();
+  // Turn 2 resumes from turn 1's observation and adds a huge body that overflows a 50K window.
+  await first.run('x'.repeat(250_000));
+  await first.settled();
+  // Strip turn 2's observation so the latest observation is still turn 1's (the one already resumed from).
+  const history = first.history.slice();
+  const lastIdx = history.length - 1;
+  const lastMsg = history[lastIdx]!;
+  const lastOpts = (lastMsg.providerOptions ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+
+  const {observation: _, ...restRokura} = lastOpts.rokura ?? {};
+  history[lastIdx] = {
+    ...lastMsg,
+    providerOptions: {...lastOpts, rokura: restRokura},
+  } as ModelMessage;
+
+  let observerCalls = 0;
+  const brokenObserver = new MockLanguageModelV4({
+    doStream: async () => {
+      observerCalls++;
+      throw new Error('observer unavailable');
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model: new MockLanguageModelV4({doStream: [textStep('unused')]}),
+    history,
+    contextWindow: 50_000,
+    memory: {
+      model: {model: brokenObserver},
+      observeAtShare: 0,
+      retryMs: 60_000,
+    },
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  const r1 = await session.run('trigger 1');
+  const r2 = await session.run('trigger 2');
+  assert.equal(r1.status, 'context-full');
+  assert.equal(r2.status, 'context-full');
+
+  // Neither failed turn should have re-resumed from the stale observation.
+  const resumedEvents = events.filter(
+    e => e.type === 'memory.updated' && e.phase === 'resumed',
+  );
+
+  assert.equal(resumedEvents.length, 0);
+  // Each failed turn tried condense once, and did not fire a duplicate observe on finish.
+  assert.equal(observerCalls, 2);
+  // Neither trigger message should have received a fresh full <context> block.
+  const triggerMsgs = session.history.slice(history.length);
+
+  for (const m of triggerMsgs) {
+    assert.doesNotMatch(JSON.stringify(m.content), /<context>/);
+  }
+});
+
+test('condense catches up a multi-chunk backlog even after a prior observer failure', async () => {
+  const {sandbox} = tempSandbox();
+  // Build 7 turns (~70K tokens) so at batchTokens = 10K (half of 20K window) it exceeds MAX_OBSERVER_BATCHES (5).
+  const seed = new Session({
+    model: new MockLanguageModelV4({
+      doStream: Array.from({length: 7}, (_, i) => textStep(`Reply ${i}.`)),
+    }),
+    memory: false,
+    sandbox,
+    onEvent: () => {},
+  });
+
+  for (let i = 0; i < 7; i++) {
+    await seed.run(`turn ${i} ${'a'.repeat(35_000)}`);
+  }
+
+  let calls = 0;
+  const recoveringObserver = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      // Fail the first attempt to leave observeFailures > 0, then succeed on all subsequent batches.
+      if (calls === 1) throw new Error('transient');
+
+      return reply(`<observations>\n* 🔴 Batch ${calls}\n</observations>`, 50);
+    },
+  });
+
+  const model = new MockLanguageModelV4({doStream: [textStep('Recovered!')]});
+  const session = new Session({
+    model,
+    history: [...seed.history],
+    contextWindow: 20_000,
+    memory: {
+      model: {model: recoveringObserver, contextWindow: 20_000},
+      observeAtShare: 1,
+      retryMs: 60_000,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  // First attempt fails (observeFailures becomes 1).
+  const firstAttempt = await session.run('try 1');
+  assert.equal(firstAttempt.status, 'context-full');
+  assert.equal(calls, 1);
+
+  // Second attempt: even with observeFailures === 1 (first chunk capped to 1 batch) and >5 batches total,
+  // condense loops in chunks until the whole history is covered, then resumes and completes.
+  const secondAttempt = await session.run('try 2');
+  await session.settled();
+  assert.equal(secondAttempt.status, 'completed');
+  assert.equal(secondAttempt.text, 'Recovered!');
+  assert.ok(calls >= 8, `expected multi-chunk observation, got ${calls} calls`);
+  assert.doesNotMatch(textOf(model.doStreamCalls[0]!.prompt), /aaaa/);
+});
+
+test('observe keeps completed batches when the abort signal fires before reflection', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+
+      if (calls === 1) {
+        // First batch succeeds with enough tokens to trigger reflection.
+        return reply('<observations>\n* 🔴 Batch 1\n</observations>', 20_000);
+      }
+
+      // Second batch aborts (simulating the overall timeout firing mid-backlog).
+      controller.abort(new Error('timeout'));
+      throw controller.signal.reason;
+    },
+  });
+
+  const messages: ModelMessage[] = [
+    {role: ROLE.user, content: 'a'.repeat(40_000)},
+    {role: ROLE.assistant, content: 'ok 1'},
+    {role: ROLE.user, content: 'b'.repeat(40_000)},
+    {role: ROLE.assistant, content: 'ok 2'},
+  ];
+
+  const result = await observe({
+    memory: {model, contextWindow: 20_000},
+    messages,
+    batchTokens: 10_000,
+    reflectAboveTokens: 1_000,
+    reflectToTokens: 500,
+    signal: controller.signal,
+  });
+
+  // Batch 1 must be preserved instead of thrown away by calling the Reflector on the aborted signal.
+  assert.equal(calls, 2);
+  assert.equal(result.count, 2);
+  assert.match(result.observations, /Batch 1/);
+});
+
+test('a resume turn that still hits context-full at step 0 is withdrawn from history', async () => {
+  const {sandbox} = tempSandbox();
+  const model = new MockLanguageModelV4({
+    doStream: async () => reply('Should never be called'),
+  });
+
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      throw new Error('observer unavailable');
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const seed: ModelMessage[] = [
+    {role: ROLE.user, content: 'x'.repeat(20_000)},
+    {role: ROLE.assistant, content: 'done'},
+  ];
+
+  const session = new Session({
+    model,
+    contextWindow: 1_000,
+    history: seed,
+    memory: {model: {model: observer, contextWindow: 10_000}, retryMs: 60_000},
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  const before = session.history.length;
+  await session.handle({
+    type: 'session.message',
+    text: 'Continue where you stopped',
+    intent: {kind: 'resume', after: 'context-full'},
+  });
+
+  assert.equal(session.history.length, before);
+  assert.equal(model.doStreamCalls.length, 0);
+
+  const finished = events.findLast(e => e.type === 'turn.finished');
+  assert.equal(finished?.type, 'turn.finished');
+  assert.equal(finished.status, 'context-full');
+  assert.equal(finished.withdrawn, true);
+});
+
+test('aborting during chunk 1 of condense stops before scheduling chunk 2 and cancels the turn', async () => {
+  const {sandbox} = tempSandbox();
+  // Seed 16 turns (>5 Observer batches at batchTokens = 10K) so condensing requires multiple chunks.
+  const seed = new Session({
+    model: new MockLanguageModelV4({
+      doStream: Array.from({length: 16}, (_, i) => textStep(`Reply ${i}.`)),
+    }),
+    memory: false,
+    sandbox,
+    onEvent: () => {},
+  });
+
+  for (let i = 0; i < 16; i++) {
+    await seed.run(`turn ${i} ${'a'.repeat(35_000)}`);
+  }
+
+  const ac = new AbortController();
+  let calls = 0;
+  const observer = new MockLanguageModelV4({
+    doStream: async () => {
+      calls++;
+      if (calls === 1) ac.abort();
+
+      return reply(`<observations>\n* 🔴 Batch ${calls}\n</observations>`, 50);
+    },
+  });
+
+  const model = new MockLanguageModelV4({
+    doStream: async () => reply('Should never be called'),
+  });
+
+  const session = new Session({
+    model,
+    history: [...seed.history],
+    contextWindow: 20_000,
+    memory: {
+      model: {model: observer, contextWindow: 20_000},
+      observeAtShare: 1,
+      retryMs: 60_000,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  const result = await session.run('trigger condense', ac.signal);
+  await session.settled();
+
+  assert.equal(result.status, 'cancelled');
+  assert.equal(model.doStreamCalls.length, 0);
+  // Chunk 1 is capped at MAX_OBSERVER_BATCHES (5); chunk 2 must never start after abort.
+  assert.ok(
+    calls <= 5,
+    `expected condense to stop after chunk 1 (<=5 calls), got ${calls}`,
+  );
+});

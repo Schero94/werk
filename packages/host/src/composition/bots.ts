@@ -154,6 +154,8 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       ctx.broadcastWorkspace();
     },
     busy: threadId => ctx.threads.status(threadId) !== 'idle',
+    contextFull: threadId =>
+      ctx.threads.lastTurnStatus(threadId) === 'context-full',
     send: (threadId, message) => {
       void ctx.startTurn(threadId, message).catch(err => {
         console.error(`[bots] Couldn't start turn for ${threadId}:`, err);
@@ -162,7 +164,10 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     post: (threadId, message) => {
-      ctx.queue.add(threadId, message);
+      ctx.queue.add(threadId, message, {
+        hold: ctx.threads.lastTurnStatus(threadId) === 'context-full',
+      });
+
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     events: threadId => ctx.threads.peekEvents(threadId),

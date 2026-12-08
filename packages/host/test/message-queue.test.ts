@@ -383,6 +383,7 @@ test('manual resume overrides composing consistently and resets on new user acti
     turnId: 't1',
     prompt: 'First bot item',
   });
+
   assert.equal(queue.botQueueState(T).paused, false);
 
   // Subsequent user activity resets manual resume, re-pausing the remaining bot message.
@@ -473,5 +474,82 @@ test('failed send() restores bot queue message and pause state cleanly', () => {
   shouldThrow = false;
   queue.setBotQueuePaused(T, false);
   assert.deepEqual(started, ['Retryable bot item']);
+  queue.dispose();
+});
+
+test('held add() and contextFull keep automated bot messages queued until a turn completes', async () => {
+  let contextFull = true;
+  const started: string[] = [];
+
+  const queue = new MessageQueue({
+    running: () => false,
+    held: () => false,
+    contextFull: () => contextFull,
+    start: (_t, m) => {
+      started.push(m.text);
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 0,
+  });
+
+  // Held regular message (e.g. bot trigger while context-full) queues instead of starting a turn.
+  const triggerId = queue.add(
+    T,
+    {
+      text: 'Trigger event',
+      attachments: [],
+      intent: {
+        kind: 'trigger',
+        triggerId: 'tr-1',
+        event: 'thread.finished',
+        summary: 'x',
+      },
+    },
+    {hold: true},
+  );
+
+  assert.ok(triggerId);
+  assert.deepEqual(started, []);
+  assert.equal(queue.list(T).length, 1);
+
+  // Bot-queued message also waits while contextFull is true.
+  const botMsgId = queue.addBotMessage(T, {
+    text: 'Bot task',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'bot-1', fromName: 'Bot'},
+  });
+
+  assert.ok(botMsgId);
+  assert.deepEqual(started, []);
+
+  // Another context-full turn does not drain waiting messages.
+  queue.onEvent({
+    sessionId: T,
+    seq: 1,
+    type: 'turn.finished',
+    status: 'context-full',
+    usage: {inputTokens: 0, outputTokens: 0},
+    durationMs: 1,
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, []);
+
+  // Once the user condenses and a turn completes, the waiting trigger drains automatically.
+  contextFull = false;
+  queue.onEvent({
+    sessionId: T,
+    seq: 2,
+    type: 'turn.finished',
+    status: 'completed',
+    usage: {inputTokens: 1, outputTokens: 1},
+    durationMs: 1,
+  });
+
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, ['Trigger event']);
   queue.dispose();
 });

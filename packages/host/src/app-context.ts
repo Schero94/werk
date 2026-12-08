@@ -541,6 +541,8 @@ export class AppContext {
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
       held: threadId => this.gitQueue.holds(threadId),
+      contextFull: threadId =>
+        this.threads.lastTurnStatus(threadId) === 'context-full',
       archived: threadId => {
         const meta = this.store.thread(threadId);
 

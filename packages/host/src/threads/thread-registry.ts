@@ -777,6 +777,8 @@ export class ThreadRegistry {
       if (event.withdrawn) {
         const start = t.events.findLastIndex(e => e.type === 'turn.started');
         t.events.length = Math.max(0, start);
+        if (event.status === 'context-full')
+          this.lastStatus.set(threadId, 'context-full');
       } else {
         this.lastStatus.set(threadId, event.status);
       }

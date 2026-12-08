@@ -944,9 +944,42 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           item => item.kind === 'user' && !item.steered,
         );
 
-        const items = start === -1 ? state.items : state.items.slice(0, start);
+        let items = start === -1 ? state.items : state.items.slice(0, start);
 
-        if (batch && start !== -1) {
+        // A withdrawn resume that still hit context-full re-opens the banner's offer that turn.started closed.
+        if (e.status === 'context-full') {
+          const noticeAt = items.findLastIndex(
+            item => item.kind === 'notice' && item.contextFull,
+          );
+
+          if (noticeAt !== -1) {
+            const notice = items[noticeAt];
+
+            if (notice?.kind === 'notice') {
+              items = items.slice();
+              items[noticeAt] = {
+                ...notice,
+                ...(e.error ? {text: e.error} : {}),
+                contextFull: {offer: true},
+              };
+            }
+          } else {
+            items = [
+              ...items,
+              {
+                kind: 'notice',
+                id: localId(),
+                tone: 'info',
+                text:
+                  e.error ??
+                  "The conversation no longer fits this thread's context window.",
+                contextFull: {offer: true},
+              },
+            ];
+          }
+        }
+
+        if (batch && items !== state.items) {
           batch.items = items;
           rebuildBatchIndex(batch, items);
         }

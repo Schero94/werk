@@ -258,7 +258,8 @@ export class MemoryScheduler {
     }
 
     const from = resumeFrom(messages, found.observation.covers);
-    if (from === undefined) return false;
+    if (from === undefined || (latestResume(messages)?.from ?? 0) >= from)
+      return false;
     const changed = await changedFiles(
       opts.sandbox,
       found.observation.files,
@@ -370,12 +371,13 @@ export class MemoryScheduler {
       if (retrying) this.scheduleRetry();
     };
 
-    // After a turn, a backlog too big for a few Observer calls is caught up over the next turns; when the turn needs
-    // the room, all of it at once. After a failure, one call at a time, so each try is short and its work kept.
+    // After a turn, a backlog too big for a few Observer calls is caught up over the next turns (or in chunks by
+    // `condense`, so each chunk checkpoints its progress instead of risking a single timeout losing all of it).
+    // After a failure, one call at a time, so each try is short and its work kept.
     this.observing = this.writeObservation(
       memory,
       covers,
-      this.observeFailures > 0 ? 1 : force ? undefined : MAX_OBSERVER_BATCHES,
+      this.observeFailures > 0 ? 1 : MAX_OBSERVER_BATCHES,
       startedAt,
       skipDurable,
     )
@@ -590,16 +592,31 @@ export class MemoryScheduler {
     return true;
   }
 
-  /** Waits for observations of everything before `turnStart`, writing them if no observation covers it yet. */
-  async condense(turnStart: number): Promise<void> {
+  /**
+   * Waits for observations of everything before `turnStart`, writing them in chunks until `turnStart` is covered,
+   * `signal` aborts, or an observation makes no progress. Returns whether `turnStart` is covered.
+   */
+  async condense(turnStart: number, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
     await this.observing;
-    if (
-      latestObservation(this.host.messages.slice(0, turnStart))?.observation
-        .covers === turnStart
-    )
-      return;
-    this.observe(true, turnStart);
-    await this.observing;
+
+    while (true) {
+      if (signal?.aborted) return false;
+
+      const covered =
+        latestObservation(this.host.messages.slice(0, turnStart))?.observation
+          .covers ?? 0;
+
+      if (covered >= turnStart) return true;
+      this.observe(true, turnStart, false, true);
+      await this.observing;
+
+      const after =
+        latestObservation(this.host.messages.slice(0, turnStart))?.observation
+          .covers ?? 0;
+
+      if (after <= covered) return false;
+    }
   }
 
   /** Writes the observation of the first `covers` messages; false when there was nothing left to write it on. */

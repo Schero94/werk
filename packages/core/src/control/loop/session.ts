@@ -630,6 +630,8 @@ export class Session {
     const pending: ToolResultPart[] = [];
     this.pendingResults = pending;
 
+    let condenseFailed = false;
+
     const finish = async (
       status: TurnStatus,
       error?: string,
@@ -657,7 +659,11 @@ export class Session {
       });
 
       // A full window needs observations to continue from, however small the last measured call was.
-      if (status === 'completed' || status === 'context-full')
+      // Skip if `condense` already tried and failed this turn: its retry timer is already scheduled.
+      if (
+        status === 'completed' ||
+        (status === 'context-full' && !condenseFailed)
+      )
         this.memory.observe(status === 'context-full');
 
       return result;
@@ -698,7 +704,13 @@ export class Session {
       // brought up to date first, so they cover everything before this message.
       const over = this.budget.overLimit() > 0 || this.overflowed;
       this.overflowed = false;
-      if (over) await this.memory.condense(turnStart);
+
+      if (over) {
+        condenseFailed = !(await this.memory.condense(turnStart, abort.signal));
+        if (abort.signal.aborted)
+          throw abort.signal.reason ?? new Error('Cancelled');
+      }
+
       const resumed = await this.memory.resume(
         turnStart,
         over ? 'over' : this.memory.crowded() ? 'crowded' : undefined,
@@ -743,8 +755,26 @@ export class Session {
       for (let step = 0; step < this.opts.maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
-        if (over > 0)
+
+        if (over > 0) {
+          // A synthetic resume ("Continue where you stopped") that still can't fit before the first model call
+          // is taken back so repeated clicks don't pile dead turns into the history.
+          if (step === 0 && intent?.kind === 'resume') {
+            this.messages.length = turnStart;
+            this.memory.tookBack();
+            this.changedFrom(turnStart);
+            this.checkpoint();
+
+            return finish(
+              'context-full',
+              this.budget.contextFullMessage(over),
+              true,
+            );
+          }
+
           return finish('context-full', this.budget.contextFullMessage(over));
+        }
+
         let calls: PendingCall[] = [];
         let answered = false;
         let empty = false;

@@ -153,3 +153,54 @@ test('retrying a failed memory save replaces the failed item in place and preser
   assert.equal(exhausted.retrying, undefined);
   assert.equal(exhausted.error, 'still down');
 });
+
+test('a withdrawn context-full resume turn removes the synthetic prompt and re-opens the banner offer', () => {
+  const events = [
+    ev({type: 'turn.started', text: 'hello', at: 1000}),
+    ev({type: 'assistant.delta', text: 'Hi.'}),
+    ev({
+      type: 'turn.finished',
+      status: 'context-full',
+      error: 'Too big (10k over).',
+      usage,
+      durationMs: 100,
+    }),
+  ];
+
+  let t = reduce(emptyTranscript, {type: 'load', events});
+
+  // User clicks "Condense and continue" -> turn.started closes the existing offer.
+  t = reduce(t, {
+    type: 'event',
+    event: ev({
+      type: 'turn.started',
+      text: 'Continue where you stopped',
+      intent: {kind: 'resume', after: 'context-full'},
+      at: 2000,
+    }),
+  });
+
+  const closedNotice = t.items.find(i => i.kind === 'notice');
+  assert.equal(closedNotice?.kind, 'notice');
+  assert.equal(closedNotice.contextFull?.offer, false);
+
+  // Condensing still fails to fit -> turn finishes withdrawn with context-full.
+  t = reduce(t, {
+    type: 'event',
+    event: ev({
+      type: 'turn.finished',
+      status: 'context-full',
+      error: 'Still too big (10k over).',
+      withdrawn: true,
+      usage: {inputTokens: 0, outputTokens: 0},
+      durationMs: 50,
+    }),
+  });
+
+  // No duplicate "Continue where you stopped" user item, and the banner offer is open again.
+  assert.equal(t.items.filter(i => i.kind === 'user').length, 1);
+  const reopened = t.items.find(i => i.kind === 'notice');
+  assert.equal(reopened?.kind, 'notice');
+  assert.equal(reopened.contextFull?.offer, true);
+  assert.equal(reopened.text, 'Still too big (10k over).');
+});

@@ -691,3 +691,38 @@ test('setMuted toggles muted on a bot and throws for an unknown id', async () =>
 
   assert.throws(() => bots.setMuted('missing', true), /Bot not found/);
 });
+
+test('scheduled routines wait while the bot conversation is context-full and run once it clears', async () => {
+  let now = NINE;
+  let full = true;
+  const sent: string[] = [];
+
+  const bots = await Bots.open({
+    documents: new MemoryDocuments(),
+    makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+    syncPlace: () => {},
+    removePlace: () => {},
+    busy: () => false,
+    contextFull: () => full,
+    send: (_id, m) => {
+      sent.push(m.text);
+    },
+    post: () => {},
+    events: () => [],
+    thread: () => undefined,
+    changed: () => {},
+    now: () => now,
+  });
+
+  bots.save(null, input);
+
+  // Advance past the routine's next scheduled run (9:00 tomorrow): skipped while context-full.
+  now = NINE + 24 * 60 * 60 * 1000 + 1_000;
+  await bots.tick();
+  assert.deepEqual(sent, []);
+
+  // Once the thread is condensed and no longer context-full, the due routine runs on the next tick.
+  full = false;
+  await bots.tick();
+  assert.deepEqual(sent, ['Brief me']);
+});

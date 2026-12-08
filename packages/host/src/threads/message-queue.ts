@@ -21,6 +21,8 @@ export interface MessageQueueDeps {
   running(threadId: string): boolean;
   /** A git change is waiting to run in the thread's place: messages wait for it even with the thread idle. */
   held(threadId: string): boolean;
+  /** True when the thread's last turn ended in context-full: automated bot messages wait instead of starting dead turns. */
+  contextFull?(threadId: string): boolean;
   /** True when the thread is archived (or no longer exists): bot queues never auto-drain into archived threads. */
   archived?(threadId: string): boolean;
   /** Starts a turn with the message; throws when the thread can't run one. */
@@ -136,13 +138,19 @@ export class MessageQueue {
   }
 
   /**
-   * Queues a regular message, or sends it at once when the thread is idle with nothing waiting.
-   * Returns the queued message's id, or null when it went out at once.
+   * Queues a regular message, or sends it at once when the thread is idle with nothing waiting (unless `opts.hold` is
+   * set, e.g. for automated bot messages while the thread is full). Returns the queued message's id, or null when it
+   * went out at once.
    */
-  add(threadId: string, message: OutgoingMessage): string | null {
+  add(
+    threadId: string,
+    message: OutgoingMessage,
+    opts?: {hold?: boolean},
+  ): string | null {
     const regularWaiting = this.list(threadId).some(m => !m.botQueue);
 
     if (
+      !opts?.hold &&
       !this.deps.running(threadId) &&
       !this.deps.held(threadId) &&
       !regularWaiting
@@ -192,6 +200,7 @@ export class MessageQueue {
       !q.botPaused &&
       !this.deps.running(threadId) &&
       !this.deps.held(threadId) &&
+      !this.deps.contextFull?.(threadId) &&
       !q.messages.some(m => !m.botQueue) &&
       q.messages[0]?.id === id
     ) {
@@ -489,7 +498,12 @@ export class MessageQueue {
       return;
     }
 
-    if (this.deps.running(threadId) || this.deps.held(threadId)) return;
+    if (
+      this.deps.running(threadId) ||
+      this.deps.held(threadId) ||
+      this.deps.contextFull?.(threadId)
+    )
+      return;
     // Regular user messages take priority.
     if (q.messages.some(m => !m.botQueue)) return;
     const next = q.messages.find(m => m.botQueue);

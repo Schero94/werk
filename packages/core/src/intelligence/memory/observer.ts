@@ -411,7 +411,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
   if (!memory) throw new Error('The Observer had nothing to observe');
 
-  memory = await shortened(memory);
+  if (!input.signal?.aborted) memory = await shortened(memory);
 
   // Down to its size some other way, the round is over: the next one starts from the oldest observations again.
   if (

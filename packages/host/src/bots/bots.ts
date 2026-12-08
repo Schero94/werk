@@ -74,6 +74,8 @@ export interface BotsDeps {
   removePlace(bot: StoredBot): void;
   /** Whether the conversation has a turn running or waiting on the user. */
   busy(threadId: string): boolean;
+  /** Whether the conversation's last turn ended in context-full: scheduled routines wait until it's condensed. */
+  contextFull?(threadId: string): boolean;
   /** Starts a turn in the conversation. Throws, saying why, when it can't. */
   send(threadId: string, message: OutgoingMessage): void | Promise<void>;
   /** Sends the message as the conversation's next turn: at once when it's idle, after the current turn when not. */
@@ -849,7 +851,8 @@ export class Bots {
             !routine.enabled ||
             routine.nextRunAt === null ||
             routine.nextRunAt > now ||
-            this.deps.busy(bot.threadId)
+            this.deps.busy(bot.threadId) ||
+            this.deps.contextFull?.(bot.threadId)
           )
             continue;
 
