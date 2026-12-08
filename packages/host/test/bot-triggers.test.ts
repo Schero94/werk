@@ -18,7 +18,10 @@ import {Bots} from '../src/bots/bots.ts';
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {git} from '../src/git/git.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
-import {GitCommitWatcher} from '../src/triggers/git-commit-watch.ts';
+import {
+  GitCommitWatcher,
+  attributeCommitThread,
+} from '../src/triggers/git-commit-watch.ts';
 import {
   type CommittedInfo,
   LoopTriggerSource,
@@ -427,11 +430,12 @@ test('a gathering trigger holds events and sends them as one message when its wi
   assert.equal(posted.length, 1, 'sent once');
 });
 
-test('the Loop source formats git.committed events with commit details', () => {
+test('the Loop source formats git.committed events with commit details and optional thread attribution', () => {
   const got: TriggerEvent[] = [];
   const hub = new TriggerHub(e => got.push(e));
   const loop = new LoopTriggerSource({
-    thread: () => undefined,
+    thread: id =>
+      id === 'th1' ? {title: 'Fix login', projectId: 'web'} : undefined,
     projectName: id => (id === 'web' ? 'Website' : undefined),
     ofBot: () => false,
     events: () => [],
@@ -452,6 +456,7 @@ test('the Loop source formats git.committed events with commit details', () => {
 
   assert.equal(got.length, 1);
   assert.equal(got[0]?.type, 'git.committed');
+  assert.equal(got[0]?.threadId, undefined);
   assert.deepEqual(got[0]?.fields, {project: 'web'});
   assert.equal(got[0]?.summary, 'Committed "Fix login redirect" on main');
   assert.deepEqual(got[0]?.details, [
@@ -461,6 +466,138 @@ test('the Loop source formats git.committed events with commit details', () => {
     {label: 'Commit', value: 'abcdef1 Fix login redirect'},
     {label: 'Author', value: 'Ada'},
   ]);
+
+  loop.committed({
+    projectId: 'web',
+    folderPath: '/tmp/web',
+    branch: 'feat/login',
+    hash: '1234567890abcdef',
+    subject: 'Handle OAuth state',
+    author: 'Ada',
+    threadId: 'th1',
+  });
+
+  assert.equal(got.length, 2);
+  assert.equal(got[1]?.threadId, 'th1');
+  assert.deepEqual(got[1]?.details, [
+    {label: 'Thread', value: '[Fix login](loop://thread/th1)'},
+    {label: 'Project', value: 'Website'},
+    {label: 'Folder', value: '/tmp/web'},
+    {label: 'Branch', value: 'feat/login'},
+    {label: 'Commit', value: '1234567 Handle OAuth state'},
+    {label: 'Author', value: 'Ada'},
+  ]);
+});
+
+test('attributeCommitThread matches worktree branches and running or recent main threads, ignoring external commits', () => {
+  const worktrees = [
+    {id: 'wt1', branches: ['feat/login']},
+    {id: 'wt-cloud', placement: 'cloud' as const, branches: ['feat/cloud']},
+  ];
+
+  const threads = [
+    {
+      id: 't-wt-old',
+      worktreeId: 'wt1',
+      placement: 'local' as const,
+      updatedAt: 1000,
+    },
+    {
+      id: 't-wt-new',
+      worktreeId: 'wt1',
+      placement: 'local' as const,
+      updatedAt: 2000,
+    },
+    {
+      id: 't-wt-archived',
+      worktreeId: 'wt1',
+      placement: 'local' as const,
+      archivedAt: 3000,
+      updatedAt: 3000,
+    },
+    {
+      id: 't-main-idle',
+      worktreeId: null,
+      placement: 'local' as const,
+      updatedAt: 1000,
+    },
+    {
+      id: 't-main-recent',
+      worktreeId: null,
+      placement: 'local' as const,
+      updatedAt: 95_000,
+    },
+  ];
+
+  // Worktree branch prefers running thread, then active, then most recently updated.
+  assert.equal(
+    attributeCommitThread({
+      branch: 'feat/login',
+      worktrees,
+      threads,
+      running: id => id === 't-wt-old',
+      activeThreadId: 't-wt-new',
+      now: 100_000,
+    }),
+    't-wt-old',
+  );
+
+  assert.equal(
+    attributeCommitThread({
+      branch: 'feat/login',
+      worktrees,
+      threads,
+      running: () => false,
+      activeThreadId: 't-wt-old',
+      now: 100_000,
+    }),
+    't-wt-old',
+  );
+
+  assert.equal(
+    attributeCommitThread({
+      branch: 'feat/login',
+      worktrees,
+      threads,
+      running: () => false,
+      now: 100_000,
+    }),
+    't-wt-new',
+  );
+
+  // Main checkout matches a running thread first, then a just-updated thread, else undefined.
+  assert.equal(
+    attributeCommitThread({
+      branch: 'main',
+      worktrees,
+      threads,
+      running: id => id === 't-main-idle',
+      now: 100_000,
+    }),
+    't-main-idle',
+  );
+
+  assert.equal(
+    attributeCommitThread({
+      branch: 'main',
+      worktrees,
+      threads,
+      running: () => false,
+      now: 100_000,
+    }),
+    't-main-recent',
+  );
+
+  assert.equal(
+    attributeCommitThread({
+      branch: 'main',
+      worktrees,
+      threads,
+      running: () => false,
+      now: 200_000,
+    }),
+    undefined,
+  );
 });
 
 async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {

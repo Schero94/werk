@@ -13,6 +13,7 @@ export interface CommittedInfo {
   hash: string;
   subject: string;
   author: string;
+  threadId?: string;
 }
 
 /** What the Loop source needs to know about the app's threads and projects. */
@@ -191,11 +192,15 @@ export class LoopTriggerSource implements TriggerSource {
 
   committed(info: CommittedInfo): void {
     if (!this.emit) return;
+    const thread = info.threadId ? this.place(info.threadId) : undefined;
     const project = this.deps.projectName(info.projectId);
     const shortHash = info.hash.slice(0, 7);
     const subject = info.subject.trim() || '(no message)';
     const clipped =
       subject.length > 80 ? `${subject.slice(0, 80).trimEnd()}…` : subject;
+
+    const header =
+      thread?.lines ?? (project ? [{label: 'Project', value: project}] : []);
 
     this.emit({
       source: 'loop',
@@ -204,12 +209,13 @@ export class LoopTriggerSource implements TriggerSource {
       fields: {project: info.projectId},
       summary: `Committed "${clipped}" on ${info.branch}`,
       details: [
-        ...(project ? [{label: 'Project', value: project}] : []),
+        ...header,
         {label: 'Folder', value: info.folderPath},
         {label: 'Branch', value: info.branch},
         {label: 'Commit', value: `${shortHash} ${subject}`},
         ...(info.author ? [{label: 'Author', value: info.author}] : []),
       ],
+      ...(thread && info.threadId ? {threadId: info.threadId} : {}),
     });
   }
 }

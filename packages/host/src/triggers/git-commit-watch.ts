@@ -277,6 +277,80 @@ class RepoCommitWatch {
   }
 }
 
+/** How recently a main-checkout thread must have been updated to attribute a commit when no turn is running. */
+const RECENT_COMMIT_WINDOW_MS = 10_000;
+
+export interface CommitAttributionContext {
+  branch: string;
+  worktrees: readonly {
+    id: string;
+    placement?: 'cloud';
+    branches: readonly string[];
+  }[];
+  threads: readonly {
+    id: string;
+    worktreeId: string | null;
+    placement: 'local' | 'cloud';
+    archivedAt?: number;
+    reviewOf?: string;
+    updatedAt: number;
+  }[];
+  running: (threadId: string) => boolean;
+  activeThreadId?: string | null;
+  now?: number;
+}
+
+/**
+ * Best-effort attribution of a local commit to the Loop thread that made it. Matches a local worktree's branch first,
+ * otherwise attributes to a running or just-updated local main-checkout thread so external commits aren't misattributed.
+ */
+export function attributeCommitThread(
+  ctx: CommitAttributionContext,
+): string | undefined {
+  const eligible = ctx.threads.filter(t => !t.archivedAt && !t.reviewOf);
+  const newest = <T extends {updatedAt: number}>(list: readonly T[]) =>
+    list.reduce<T | undefined>(
+      (best, t) => (!best || t.updatedAt > best.updatedAt ? t : best),
+      undefined,
+    );
+
+  const matchingWorktrees = new Set(
+    ctx.worktrees
+      .filter(w => w.placement !== 'cloud' && w.branches.includes(ctx.branch))
+      .map(w => w.id),
+  );
+
+  if (matchingWorktrees.size > 0) {
+    const wtThreads = eligible.filter(
+      t => t.worktreeId !== null && matchingWorktrees.has(t.worktreeId),
+    );
+
+    const running = newest(wtThreads.filter(t => ctx.running(t.id)));
+    if (running) return running.id;
+
+    if (ctx.activeThreadId) {
+      const active = wtThreads.find(t => t.id === ctx.activeThreadId);
+      if (active) return active.id;
+    }
+
+    return newest(wtThreads)?.id;
+  }
+
+  const mainThreads = eligible.filter(
+    t => t.worktreeId === null && t.placement === 'local',
+  );
+
+  const running = newest(mainThreads.filter(t => ctx.running(t.id)));
+  if (running) return running.id;
+
+  const now = ctx.now ?? Date.now();
+  const recent = newest(
+    mainThreads.filter(t => now - t.updatedAt <= RECENT_COMMIT_WINDOW_MS),
+  );
+
+  return recent?.id;
+}
+
 /**
  * Watches local project git repositories for new commits across all branches and worktrees, and reports each commit
  * to `onCommit`. Only watches while `active()` is true (at least one bot has an enabled `git.committed` trigger).

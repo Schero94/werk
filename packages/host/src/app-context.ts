@@ -80,7 +80,10 @@ import {ThreadRegistry} from './threads/thread-registry';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
-import {GitCommitWatcher} from './triggers/git-commit-watch';
+import {
+  GitCommitWatcher,
+  attributeCommitThread,
+} from './triggers/git-commit-watch';
 import {LoopTriggerSource} from './triggers/loop-source';
 import {TriggerHub} from './triggers/trigger-hub';
 import type {UsageLedger} from './usage-ledger';
@@ -300,7 +303,22 @@ export class AppContext {
               ),
         );
       },
-      onCommit: info => this.loopEvents.committed(info),
+      onCommit: info => {
+        const project = store.project(info.projectId);
+        const threadId = attributeCommitThread({
+          branch: info.branch,
+          worktrees: (project?.worktrees ?? []).map(w => ({
+            id: w.id,
+            placement: w.placement,
+            branches: w.repos.map(r => r.branch),
+          })),
+          threads: store.threads.filter(t => t.projectId === info.projectId),
+          running: id => this.threads.running(id),
+          activeThreadId: store.activeThreadId,
+        });
+
+        this.loopEvents.committed({...info, ...(threadId && {threadId})});
+      },
     });
 
     this.cloud = new CloudThreads(settings, store, env, event =>
