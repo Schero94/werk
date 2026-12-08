@@ -1,5 +1,5 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon} from 'lucide-react';
+import {ArchiveIcon, FileInputIcon} from 'lucide-react';
 import {memo, useRef} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -31,6 +31,16 @@ function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
     // Quietest subtitle on dark while staying above AA (~5.5:1); light stays at muted-soft.
     tone: 'text-muted-soft dark:text-[color-mix(in_oklch,var(--color-muted-soft)_86%,var(--color-floor))]',
   };
+}
+
+function importedSourceLabel(thread: ThreadSummary): string | null {
+  const imported = thread.imported;
+  if (!imported) return null;
+
+  if (imported.source?.kind === 'agent-session')
+    return imported.source.agent === 'claude' ? 'Claude Code' : 'Codex';
+
+  return 'Imported';
 }
 
 /**
@@ -124,6 +134,15 @@ function ThreadItemInner({
   // says what.
   const state = threadStatus(thread);
   const status = nested ? state : null;
+  const importedFrom = importedSourceLabel(thread);
+
+  const rowTitle = [
+    thread.title,
+    project && showProject ? project.name : null,
+    importedFrom ? `Imported from ${importedFrom}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <li data-archive-row={thread.id}>
@@ -145,11 +164,7 @@ function ThreadItemInner({
             if (!active) scheduleThreadPrefetch(thread.id);
           }}
           onMouseLeave={() => cancelThreadPrefetch(thread.id)}
-          title={
-            project && showProject
-              ? `${thread.title} · ${project.name}`
-              : thread.title
-          }
+          title={rowTitle}
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -161,7 +176,7 @@ function ThreadItemInner({
             >
               {thread.title}
             </span>
-            {(status || place || (showProject && project)) && (
+            {(status || place || importedFrom || (showProject && project)) && (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
                 {/* On Home, its project icon first (project name on hover), separated from the branch by a dot. */}
                 {showProject && project && (
@@ -181,7 +196,7 @@ function ThreadItemInner({
                     </TooltipContent>
                   </Tooltip>
                 )}
-                {showProject && project && place && (
+                {showProject && project && (place || importedFrom) && (
                   <span aria-hidden className="shrink-0 text-muted-soft">
                     ·
                   </span>
@@ -189,6 +204,22 @@ function ThreadItemInner({
                 {status && (
                   <span className={cn('shrink-0', status.tone)}>
                     {status.label}
+                  </span>
+                )}
+                {status && importedFrom && (
+                  <span aria-hidden className="shrink-0 text-muted-soft">
+                    ·
+                  </span>
+                )}
+                {importedFrom && (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-soft">
+                    <FileInputIcon size={10.5} className="shrink-0" />
+                    <span>{importedFrom}</span>
+                  </span>
+                )}
+                {importedFrom && place && (
+                  <span aria-hidden className="shrink-0 text-muted-soft">
+                    ·
                   </span>
                 )}
                 {/* Where it works, in the monospace the place headers use. */}

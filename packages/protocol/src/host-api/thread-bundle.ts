@@ -9,6 +9,7 @@ import {
   PermissionRule,
   SubagentAccess,
 } from '../index.ts';
+import {AgentSessionAgent} from './agent-sessions.ts';
 
 /**
  * A thread exported to one `.loopthread` file (a zip), so someone else can open it in their app: to see what went wrong,
@@ -60,6 +61,15 @@ const ManifestFields = {
   secretsRedacted: z.number().int().nonnegative(),
   /** What couldn't be included, in words, e.g. "subagent a1b2 (unreadable)". */
   missing: z.array(z.string()),
+  /** Present when the bundle was generated from an external coding agent session rather than Loop. */
+  source: z
+    .object({
+      kind: z.literal('agent-session'),
+      agent: AgentSessionAgent,
+      sessionId: z.string(),
+      filePath: z.string().optional(),
+    })
+    .optional(),
 };
 
 /** `manifest.json`. Unknown keys are kept, so an older app can still read a newer minor version. */
@@ -119,6 +129,16 @@ export const BundleRuntime = z.looseObject({
 });
 export type BundleRuntime = z.infer<typeof BundleRuntime>;
 
+/** When an imported thread came from an external coding agent session rather than another Loop export. */
+export const ImportedSource = z.object({
+  kind: z.literal('agent-session'),
+  agent: AgentSessionAgent,
+  sessionId: z.string(),
+  /** The source session file on this machine, when imported locally (for "Reveal source"). */
+  filePath: z.string().optional(),
+});
+export type ImportedSource = z.infer<typeof ImportedSource>;
+
 /** On a thread that was imported: where it came from. */
 export const ImportedFrom = z.object({
   /** The thread's id in the exporter's app. */
@@ -135,6 +155,8 @@ export const ImportedFrom = z.object({
   runtime: BundleRuntime.optional(),
   /** The bundle had no Context snapshot, so the Context page can't show what their model was sent. */
   noContext: z.boolean().optional(),
+  /** Present when imported from an external agent session (e.g. Claude Code). */
+  source: ImportedSource.optional(),
 });
 export type ImportedFrom = z.infer<typeof ImportedFrom>;
 

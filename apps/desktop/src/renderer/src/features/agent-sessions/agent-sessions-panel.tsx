@@ -8,6 +8,8 @@ import {
   CheckIcon,
   CopyIcon,
   FolderOpenIcon,
+  Loader2Icon,
+  MessageSquarePlusIcon,
   PlayIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -53,6 +55,10 @@ const AGENT_SHORT: Record<AgentSessionAgent, string> = {
   codex: 'Codex',
 };
 
+function canImportToLoop(session: AgentSession): boolean {
+  return session.agent === 'claude';
+}
+
 function CopySessionIdButton({id}: {id: string}) {
   const [copied, setCopied] = useState(false);
 
@@ -81,15 +87,18 @@ function CopySessionIdButton({id}: {id: string}) {
 function SessionContextMenu({
   session,
   onRun,
+  onImport,
   onOpen,
   children,
 }: {
   session: AgentSession;
   onRun?: (command: string) => void;
+  onImport?: (session: AgentSession) => void;
   onOpen: (session: AgentSession) => void;
   children: ReactElement;
 }) {
   const command = onRun && resumeCommand(session);
+  const canImport = Boolean(onImport && canImportToLoop(session));
 
   return (
     <ContextMenu>
@@ -98,6 +107,11 @@ function SessionContextMenu({
         <DropdownMenuItem onClick={() => onOpen(session)}>
           View transcript
         </DropdownMenuItem>
+        {canImport && onImport && (
+          <DropdownMenuItem onClick={() => onImport(session)}>
+            Continue in Loop
+          </DropdownMenuItem>
+        )}
         {command && (
           <DropdownMenuItem onClick={() => onRun(command)}>
             Resume in terminal
@@ -125,21 +139,31 @@ function SessionRow({
   session,
   snippet,
   showCwd,
+  importing,
   onRun,
+  onImport,
   onOpen,
 }: {
   session: AgentSession;
   /** The matching text from a content search, shown under the meta line. */
   snippet?: string;
   showCwd: boolean;
+  importing: boolean;
   onRun?: (command: string) => void;
+  onImport?: (session: AgentSession) => void;
   onOpen: (session: AgentSession) => void;
 }) {
   const command = onRun && resumeCommand(session);
+  const canImport = Boolean(onImport && canImportToLoop(session));
   const cwd = showCwd ? shortCwd(session.cwd) : null;
 
   return (
-    <SessionContextMenu session={session} onRun={onRun} onOpen={onOpen}>
+    <SessionContextMenu
+      session={session}
+      onRun={onRun}
+      onImport={onImport}
+      onOpen={onOpen}
+    >
       <div className="group flex items-start gap-1.5 rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover">
         <button
           type="button"
@@ -175,7 +199,33 @@ function SessionRow({
             </div>
           )}
         </button>
-        <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-0.5 pt-0.5 transition-opacity [@media(hover:none)]:opacity-100',
+            importing
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+          )}
+        >
+          {canImport && onImport && (
+            <button
+              type="button"
+              disabled={importing}
+              title="Continue in Loop"
+              aria-label="Continue in Loop"
+              onClick={e => {
+                e.stopPropagation();
+                onImport(session);
+              }}
+              className="flex size-6 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink disabled:cursor-wait disabled:opacity-60"
+            >
+              {importing ? (
+                <Loader2Icon size={12} className="animate-spin" />
+              ) : (
+                <MessageSquarePlusIcon size={12} />
+              )}
+            </button>
+          )}
           {command && (
             <button
               type="button"
@@ -225,8 +275,32 @@ export function AgentSessionsPanel(props: {
   const [query, setQuery] = useState('');
   const [matches, setMatches] = useState<Map<string, string>>(new Map());
   const [open, setOpen] = useState<AgentSession | null>(null);
+  const [importingId, setImportingId] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const {checkoutSessions, allSessions, loading, error, reload} =
     useAgentSessions(place, active);
+
+  const handleImport = async (session: AgentSession) => {
+    const api = localApi();
+    if (!api || !place || importingId) return;
+    const key = matchKey(session.agent, session.id);
+    setImportingId(key);
+    setImportError(null);
+
+    try {
+      await api.importAgentSession(
+        session.filePath,
+        session.agent,
+        place.projectId,
+      );
+
+      setOpen(null);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setImportingId(null);
+    }
+  };
 
   const sessions = scope === 'checkout' ? checkoutSessions : allSessions;
 
@@ -352,15 +426,16 @@ export function AgentSessionsPanel(props: {
 
         <p className="mt-0.5 px-1 text-[11px] leading-snug text-muted-soft">
           Past sessions from Agentic Development Environments (like Claude Code,
-          Codex, etc.) on this machine. Click to read or resume in a terminal.
+          Codex, etc.) on this machine. Click to read, continue in Loop, or
+          resume in a terminal.
         </p>
 
-        {error && (
+        {(error || importError) && (
           <p
             aria-live="polite"
             className="mt-2 px-1 type-caption text-destructive"
           >
-            {error}
+            {importError ?? error}
           </p>
         )}
 
@@ -477,16 +552,22 @@ export function AgentSessionsPanel(props: {
                   </span>
                 </div>
                 <div className="space-y-0.5">
-                  {group.sessions.map(session => (
-                    <SessionRow
-                      key={matchKey(session.agent, session.id)}
-                      session={session}
-                      snippet={matches.get(matchKey(session.agent, session.id))}
-                      showCwd={scope === 'all'}
-                      onRun={onRun}
-                      onOpen={setOpen}
-                    />
-                  ))}
+                  {group.sessions.map(session => {
+                    const key = matchKey(session.agent, session.id);
+
+                    return (
+                      <SessionRow
+                        key={key}
+                        session={session}
+                        snippet={matches.get(key)}
+                        showCwd={scope === 'all'}
+                        importing={importingId === key}
+                        onRun={onRun}
+                        onImport={s => void handleImport(s)}
+                        onOpen={setOpen}
+                      />
+                    );
+                  })}
                 </div>
               </section>
             ))}
@@ -496,8 +577,14 @@ export function AgentSessionsPanel(props: {
 
       <SessionTranscriptDialog
         session={open}
+        importing={
+          open !== null && importingId === matchKey(open.agent, open.id)
+        }
         onClose={() => setOpen(null)}
         onRun={onRun}
+        onImport={
+          open && canImportToLoop(open) ? s => void handleImport(s) : undefined
+        }
       />
     </div>
   );

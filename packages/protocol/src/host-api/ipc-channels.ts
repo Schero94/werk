@@ -213,6 +213,7 @@ export const invokeChannels = {
   searchAgentSessions: 'sessions:search',
   revealAgentSessionFile: 'sessions:reveal',
   readAgentSessionTranscript: 'sessions:transcript',
+  importAgentSession: 'sessions:import',
   accountStatus: 'account:status',
   accountSignIn: 'account:sign-in',
   accountSignOut: 'account:sign-out',

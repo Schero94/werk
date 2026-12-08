@@ -55,6 +55,7 @@ const LOCAL_ONLY_INVOKES = [
   'searchAgentSessions',
   'revealAgentSessionFile',
   'readAgentSessionTranscript',
+  'importAgentSession',
   'watchFiles',
   'unwatchFiles',
   'watchCheckout',

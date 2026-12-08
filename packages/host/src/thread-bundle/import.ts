@@ -169,6 +169,7 @@ export async function importThreadBundle(
       repos: manifest.repos,
       ...(runtime && {runtime}),
       ...(!hasContext && {noContext: true}),
+      ...(manifest.source && {source: manifest.source}),
     };
 
     // Pages go in the project folder, outside the thread's own folders, so they're written last.

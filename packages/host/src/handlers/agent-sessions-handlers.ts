@@ -5,6 +5,7 @@ import type {Place} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
+import {importAgentSession} from './agent-sessions-import';
 import {
   readSessionTranscript,
   scanAgentSessions,
@@ -17,6 +18,7 @@ type AgentSessionsHandlers = Pick<
   | 'searchAgentSessions'
   | 'revealAgentSessionFile'
   | 'readAgentSessionTranscript'
+  | 'importAgentSession'
 >;
 
 /** Whether `filePath` sits inside one of the agent session folders this scan reads, so reveal can't open anything else. */
@@ -61,6 +63,22 @@ export function agentSessionsHandlers(ctx: AppContext): AgentSessionsHandlers {
         throw new Error('Not a session file.');
 
       return readSessionTranscript(filePath, agent);
+    },
+
+    async importAgentSession(filePath, agent, projectId) {
+      if (!isSessionFile(filePath, ctx.env.homeDir))
+        throw new Error('Not a session file.');
+
+      const meta = await importAgentSession(
+        {store: ctx.store, settings: ctx.settings},
+        filePath,
+        agent,
+        projectId,
+      );
+
+      ctx.activate(meta.projectId, meta.id);
+
+      return {threadId: meta.id};
     },
   };
 }

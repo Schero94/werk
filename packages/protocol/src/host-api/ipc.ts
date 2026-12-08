@@ -959,6 +959,10 @@ export const invokes = {
   readAgentSessionTranscript: returns<AgentSessionTranscript>()(
     z.tuple([z.string().min(1).max(4096), AgentSessionAgent]),
   ),
+  /** Imports a past external agent session (e.g. Claude Code) as a new Loop thread in `projectId` and opens it. */
+  importAgentSession: returns<{threadId: string}>()(
+    z.tuple([z.string().min(1).max(4096), AgentSessionAgent, Id]),
+  ),
   /** Desktop cloud account status: signed in/out, configured server URL, and account details. */
   accountStatus: returns<AccountStatus>()(none),
   /** Starts desktop sign-in via the system browser + loopback PKCE and switches to the cloud host. */

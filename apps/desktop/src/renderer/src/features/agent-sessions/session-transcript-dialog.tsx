@@ -5,8 +5,12 @@ import type {
 } from '@n8n-loop/protocol/host-api/agent-sessions';
 import {
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
+  FolderIcon,
   FolderOpenIcon,
+  Loader2Icon,
+  MessageSquarePlusIcon,
   PlayIcon,
   WrenchIcon,
 } from 'lucide-react';
@@ -18,11 +22,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import {local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 import {shortCwd} from './agent-sessions-pure';
 import {resumeCommand} from './resume-command';
@@ -59,15 +65,61 @@ function groupTranscriptEntries(
   return items;
 }
 
-/** Shows an ADE session's conversation: user prompts, assistant replies, and collapsed tool runs, with actions to resume or inspect. */
+/** Collapsible group of tool calls matching Loop's inline transcript step rows. */
+function ToolRunGroup({tools}: {tools: string[]}) {
+  const [expanded, setExpanded] = useState(false);
+  const label =
+    tools.length === 1
+      ? tools[0]
+      : `Used ${tools.length} tools · ${tools.slice(0, 2).join(', ')}${tools.length > 2 ? `, +${tools.length - 2}` : ''}`;
+
+  return (
+    <div className="min-w-0">
+      <button
+        type="button"
+        onClick={() => setExpanded(v => !v)}
+        aria-expanded={expanded}
+        className="group/tools inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-(--radius-xs) py-0.5 text-left text-[12px] text-muted-soft transition-colors hover:text-ink"
+      >
+        <ChevronRightIcon
+          size={12}
+          className={cn(
+            'shrink-0 text-muted-soft/80 transition-transform duration-150',
+            expanded && 'rotate-90',
+          )}
+        />
+        <WrenchIcon size={11.5} className="shrink-0 opacity-70" />
+        <span className="truncate">{label}</span>
+      </button>
+      {expanded && (
+        <div className="mt-1.5 ml-[18px] flex flex-wrap gap-1 border-l border-hairline-soft pl-2.5">
+          {tools.map((tool, j) => (
+            <span
+              key={j}
+              className="rounded-(--radius-xs) border border-hairline-soft bg-surface-card px-1.5 py-[1px] font-mono text-[10.5px] text-muted-ink"
+            >
+              {tool}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Shows an ADE session's conversation: user prompts, assistant replies, and collapsible tool runs, with actions to continue in Loop, resume, or inspect. */
 export function SessionTranscriptDialog({
   session,
+  importing = false,
   onClose,
   onRun,
+  onImport,
 }: {
   session: AgentSession | null;
+  importing?: boolean;
   onClose: () => void;
   onRun?: (command: string) => void;
+  onImport?: (session: AgentSession) => void;
 }): ReactElement {
   const [entries, setEntries] = useState<AgentSessionTranscriptEntry[]>([]);
   const [truncated, setTruncated] = useState(false);
@@ -96,51 +148,89 @@ export function SessionTranscriptDialog({
   const command = session && onRun ? resumeCommand(session) : null;
   const cwd = session ? shortCwd(session.cwd) : null;
   const items = groupTranscriptEntries(entries);
+  const turnCount = entries.filter(e => e.role === 'user').length;
+  const shortId = session?.id.slice(0, 8) ?? '';
+  const ago = session
+    ? relativeTime(new Date(session.updatedAt).getTime())
+    : '';
 
   return (
     <Dialog open={session !== null} onOpenChange={open => !open && onClose()}>
-      <DialogContent flush className="flex max-h-[80vh] flex-col sm:max-w-2xl">
-        <DialogHeader className="shrink-0 gap-1.5 border-b border-hairline-soft px-5 pt-4 pb-3.5 pr-12">
-          <DialogTitle className="truncate text-[14px] font-semibold text-ink">
-            {session?.title}
-          </DialogTitle>
+      <DialogContent
+        flush
+        initialFocus={false}
+        overlayClassName="bg-black/45 backdrop-blur-[2px]"
+        className="flex max-h-[82vh] flex-col overflow-hidden rounded-[16px] sm:max-w-[660px]"
+      >
+        <DialogHeader className="shrink-0 gap-2 border-b border-hairline-soft bg-surface-card px-5 pt-4 pb-3.5 pr-12">
           {session && (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-soft">
-              <span className="rounded-(--radius-xs) bg-sidebar px-1.5 py-[1px] text-[10.5px] font-medium text-muted-ink">
+              <span className="inline-flex items-center rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 py-[1px] text-[10.5px] font-medium text-ink">
                 {AGENT_LABEL[session.agent]}
               </span>
-              <span className="font-mono text-[10.5px] tabular-nums">
-                {relativeTime(new Date(session.updatedAt).getTime())}
-              </span>
-              {cwd && (
+              <button
+                type="button"
+                title={`Copy session ID ${session.id}`}
+                onClick={() => {
+                  void navigator.clipboard.writeText(session.id);
+                  setCopied(true);
+                  window.setTimeout(() => setCopied(false), 1200);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-(--radius-xs) border border-hairline-soft bg-surface px-1.5 py-[1px] font-mono text-[10.5px] text-muted-ink transition-colors hover:border-hairline hover:text-ink"
+              >
+                {copied ? (
+                  <CheckIcon size={10} className="text-diff-insert-ink" />
+                ) : (
+                  <CopyIcon size={10} className="opacity-70" />
+                )}
+                <span>{copied ? 'Copied' : shortId}</span>
+              </button>
+              {turnCount > 0 && (
                 <>
                   <span aria-hidden>·</span>
-                  <span
-                    title={session.cwd ?? undefined}
-                    className="truncate font-mono text-[10.5px]"
-                  >
-                    {cwd}
+                  <span className="tabular-nums">
+                    {turnCount === 1 ? '1 turn' : `${turnCount} turns`}
                   </span>
                 </>
               )}
+              <span aria-hidden>·</span>
+              <span className="tabular-nums">
+                {ago === 'now' ? 'just now' : `${ago} ago`}
+              </span>
             </div>
           )}
+
+          <DialogTitle className="truncate text-[15px] leading-snug font-semibold text-ink">
+            {session?.title}
+          </DialogTitle>
+
+          {cwd && (
+            <div
+              title={session?.cwd ?? undefined}
+              className="flex items-center gap-1.5 text-[11.5px] text-muted-soft"
+            >
+              <FolderIcon size={11.5} className="shrink-0 opacity-70" />
+              <span className="truncate font-mono">{cwd}</span>
+            </div>
+          )}
+
           {truncated && (
-            <DialogDescription className="mt-1 text-[11.5px] text-muted-soft">
+            <DialogDescription className="text-[11.5px] text-muted-soft">
               Long session — showing the beginning of the conversation.
             </DialogDescription>
           )}
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-surface px-5 py-4">
           {error && <p className="type-small text-destructive">{error}</p>}
           {loading && !error && (
-            <p className="py-6 text-center text-[12px] text-muted-soft">
-              Loading transcript…
-            </p>
+            <div className="flex items-center justify-center gap-2 py-10 text-[12.5px] text-muted-soft">
+              <Loader2Icon size={14} className="animate-spin" />
+              <span>Loading transcript…</span>
+            </div>
           )}
           {!loading && !error && items.length === 0 && (
-            <p className="py-6 text-center text-[12px] text-muted-soft">
+            <p className="py-10 text-center text-[12.5px] text-muted-soft">
               No messages in this session.
             </p>
           )}
@@ -148,28 +238,13 @@ export function SessionTranscriptDialog({
             <div className="flex flex-col gap-4">
               {items.map((item, i) => {
                 if (item.kind === 'tools') {
-                  return (
-                    <div
-                      key={i}
-                      className="flex flex-wrap items-center gap-1.5 pl-0.5 text-[11px] text-muted-soft"
-                    >
-                      <WrenchIcon size={11} className="shrink-0 opacity-70" />
-                      {item.tools.map((tool, j) => (
-                        <span
-                          key={j}
-                          className="rounded-(--radius-xs) bg-sidebar px-1.5 py-[1px] font-mono text-[10.5px] text-muted-ink"
-                        >
-                          {tool}
-                        </span>
-                      ))}
-                    </div>
-                  );
+                  return <ToolRunGroup key={i} tools={item.tools} />;
                 }
 
                 if (item.role === 'user') {
                   return (
                     <div key={i} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-(--radius-md) bg-sidebar px-3.5 py-2 text-[12.5px] text-ink">
+                      <div className="max-w-[82%] rounded-[18px] rounded-br-[6px] bg-surface-card px-3.5 py-2 text-[13px] leading-[1.55] text-ink dark:bg-surface-strong">
                         <Markdown text={item.text} />
                       </div>
                     </div>
@@ -177,7 +252,10 @@ export function SessionTranscriptDialog({
                 }
 
                 return (
-                  <div key={i} className="min-w-0 text-[12.5px] text-body">
+                  <div
+                    key={i}
+                    className="min-w-0 text-[13px] leading-[1.6] text-prose"
+                  >
                     <Markdown text={item.text} />
                   </div>
                 );
@@ -187,52 +265,52 @@ export function SessionTranscriptDialog({
         </div>
 
         {session && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-hairline-soft px-4 py-2.5">
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1.5 px-2 text-[11.5px] text-muted-ink hover:text-ink"
-                onClick={() => {
-                  void navigator.clipboard.writeText(session.id);
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1200);
-                }}
-              >
-                {copied ? (
-                  <CheckIcon size={12} className="text-diff-insert-ink" />
-                ) : (
-                  <CopyIcon size={12} />
-                )}
-                <span>{copied ? 'Copied ID' : 'Copy ID'}</span>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1.5 px-2 text-[11.5px] text-muted-ink hover:text-ink"
-                onClick={() =>
-                  void localApi()?.revealAgentSessionFile(session.filePath)
-                }
-              >
-                <FolderOpenIcon size={12} />
-                <span>Reveal file</span>
-              </Button>
+          <DialogFooter className="shrink-0 items-center justify-between gap-2 border-t border-hairline-soft bg-surface-card px-4 py-3 sm:flex-row">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mr-auto h-7 gap-1.5 px-2 text-[12px] text-muted-ink hover:text-ink"
+              onClick={() =>
+                void localApi()?.revealAgentSessionFile(session.filePath)
+              }
+            >
+              <FolderOpenIcon size={12.5} />
+              <span>Reveal source file</span>
+            </Button>
+
+            <div className="flex items-center gap-2">
+              {command && onRun && (
+                <Button
+                  variant={onImport ? 'outline' : 'default'}
+                  size="sm"
+                  className="h-7.5 gap-1.5 px-2.5 text-[12px]"
+                  onClick={() => {
+                    onRun(command);
+                    onClose();
+                  }}
+                >
+                  <PlayIcon size={11} />
+                  <span>Resume in terminal</span>
+                </Button>
+              )}
+              {onImport && (
+                <Button
+                  variant="default"
+                  size="sm"
+                  disabled={importing}
+                  className="h-7.5 gap-1.5 px-3 text-[12px]"
+                  onClick={() => onImport(session)}
+                >
+                  {importing ? (
+                    <Loader2Icon size={12} className="animate-spin" />
+                  ) : (
+                    <MessageSquarePlusIcon size={12} />
+                  )}
+                  <span>{importing ? 'Importing…' : 'Continue in Loop'}</span>
+                </Button>
+              )}
             </div>
-            {command && onRun && (
-              <Button
-                variant="default"
-                size="sm"
-                className="h-7 gap-1.5 px-3 text-[11.5px]"
-                onClick={() => {
-                  onRun(command);
-                  onClose();
-                }}
-              >
-                <PlayIcon size={11} />
-                <span>Resume in terminal</span>
-              </Button>
-            )}
-          </div>
+          </DialogFooter>
         )}
       </DialogContent>
     </Dialog>
