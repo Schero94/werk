@@ -20,11 +20,12 @@ export function formatTokens(n: number): string {
   return `${Math.round(n / 1000)}K`;
 }
 
-/** The one smaller size offered: the usual window, for models that accept much more at a higher price. */
+/** Step between offered context-window sizes. */
 const CONTEXT_STEP = 200_000;
 
 /**
- * Context-window sizes to offer for a model, smallest first: 200K when it's below the model's window, the full
+ * Context-window sizes to offer for a model, smallest first: increments of 200K below the model's window
+ * (skipping a trailing step within half a step of the full window, e.g. 1M when the window is 1.05M), the full
  * window, and `current` if it's something else (e.g. set by the agent).
  */
 export function contextLimitOptions(
@@ -32,7 +33,12 @@ export function contextLimitOptions(
   current?: number,
 ): number[] {
   const sizes = new Set([contextWindow]);
-  if (CONTEXT_STEP < contextWindow) sizes.add(CONTEXT_STEP);
+
+  for (let n = CONTEXT_STEP; n < contextWindow; n += CONTEXT_STEP) {
+    if (n > CONTEXT_STEP && contextWindow - n < CONTEXT_STEP / 2) break;
+    sizes.add(n);
+  }
+
   if (current && current < contextWindow) sizes.add(current);
 
   return [...sizes].sort((a, b) => a - b);
