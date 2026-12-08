@@ -30,10 +30,10 @@ export interface ShowcaseFeature {
 export const SHOWCASE_FEATURES: ShowcaseFeature[] = [
   {
     id: 'bots-team',
-    shortLabel: 'Bots that collaborate',
-    title: 'Bots talk to each other and hand off work',
+    shortLabel: 'Connected automations',
+    title: 'Bots work together and hand off tasks',
     subtitle:
-      'Give each bot a clear role. They message peer bots for answers, run scheduled routines, and surface approvals right in your chat.',
+      'Give each bot a focused job. They run scheduled routines, ask other bots for help, and surface approvals right in your chat.',
     icon: CalendarClockIcon,
   },
   {

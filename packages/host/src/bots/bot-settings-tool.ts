@@ -128,7 +128,7 @@ const Input = z.object({
     .max(20_000)
     .optional()
     .describe(
-      'create: required. Who the bot is, which it reads before every turn for as long as it exists: its role, the goals it keeps working towards, what it leaves to others and when to check with the user. Written to the bot ("You look after…"), 2 to 5 short sentences, general enough to cover the whole area. Never the one task that prompted it: "summarise this week\'s AI news" makes a bot that keeps the user up to date on AI, not one that only does this week\'s summary. Hand the task over with message_bot once it exists, and put recurring work in routines.',
+      'create: required. What the bot automates and how it should behave, which it reads before every turn for as long as it exists: its scope, what it keeps track of, what it leaves to other bots, and when to check with the user. Written to the bot ("You keep track of…"), 2 to 5 short sentences, general enough to cover the whole workflow. Never just the one task that prompted it: "summarise this week\'s AI news" makes a bot that tracks AI news on an ongoing basis, not one that only does this week\'s summary. Hand the task over with message_bot once it exists, and put recurring work in routines.',
     ),
   apps: z
     .array(z.string().min(1).max(200))

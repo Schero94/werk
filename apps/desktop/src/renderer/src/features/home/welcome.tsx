@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/imports';
 import {
   BotIcon,
-  CalendarClockIcon,
+  BugIcon,
   CheckIcon,
   ChevronRightIcon,
   DownloadIcon,
@@ -57,50 +57,50 @@ interface BotStarter {
   id: string;
   name: string;
   detail: string;
-  icon: typeof CalendarClockIcon;
+  icon: typeof BugIcon;
   draft: BotInput;
 }
 
 const BOT_STARTERS: BotStarter[] = [
   {
-    id: 'briefing',
-    name: 'Morning briefing',
-    detail: 'Summarize Linear, Gmail, and Calendar at 9:00 AM',
-    icon: CalendarClockIcon,
+    id: 'bug-monitor',
+    name: 'Bug monitor',
+    detail: 'Watch error spikes & Slack bug reports, then draft Linear tickets',
+    icon: BugIcon,
     draft: {
-      name: 'Morning briefing',
-      job: 'You prepare a concise morning briefing every weekday: priorities in Linear, emails that need a reply, and today’s schedule. Keep it scannable and flag anything urgent.',
+      name: 'Bug monitor',
+      job: 'You watch PostHog error spikes and Slack bug reports for regressions. Group duplicates, summarize likely impact and repro steps, and ask before filing or escalating Linear tickets.',
       face: 'citrus',
       shape: 'orb',
-      mcpServers: ['linear', 'gmail'],
-      policy: 'auto',
+      mcpServers: ['posthog', 'linear', 'slack'],
+      policy: 'ask',
       routines: [
         {
           prompt:
-            'Brief me on today: urgent Linear issues assigned to me and unread emails that need a reply.',
-          schedule: {kind: 'weekdays', time: '09:00'},
+            'Check for new error spikes or bug reports from the last hour. Group duplicates and flag any regressions that need a Linear ticket.',
+          schedule: {kind: 'hourly', minute: 0},
           enabled: true,
         },
       ],
     },
   },
   {
-    id: 'triage',
-    name: 'Inbox triage',
-    detail: 'Flag urgent Slack & email threads that need a reply',
+    id: 'feedback-triage',
+    name: 'Feedback triage',
+    detail: 'Pull user feedback from Slack & email and link themes to Linear',
     icon: InboxIcon,
     draft: {
-      name: 'Inbox triage',
-      job: 'You watch my Slack and Gmail for messages that need my attention. Summarize what matters, draft short replies when asked, and always check with me before sending anything.',
+      name: 'Feedback triage',
+      job: 'You collect product feedback from Slack channels and Gmail threads. Group recurring themes, link them to existing Linear issues or draft new ones, and ask before posting updates.',
       face: 'lagoon',
       shape: 'cushion',
-      mcpServers: ['gmail', 'slack'],
+      mcpServers: ['slack', 'gmail', 'linear'],
       policy: 'ask',
       routines: [
         {
           prompt:
-            'Check Slack mentions and unread emails from the last hour. List anything that needs a reply today.',
-          schedule: {kind: 'hourly', minute: 0},
+            'Review new customer feedback in Slack and Gmail from the last day. Group recurring themes and map them to Linear issues.',
+          schedule: {kind: 'weekdays', time: '09:00'},
           enabled: true,
         },
       ],

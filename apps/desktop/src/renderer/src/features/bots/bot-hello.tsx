@@ -46,7 +46,7 @@ export function BotHello({
         <BotFace face={bot.face} shape={bot.shape} size={72} seed={bot.id} />
         <div className="flex max-w-[480px] flex-col items-center gap-1.5">
           <h1 className="text-[20px] leading-tight font-normal text-ink">
-            Say hi to {bot.name}
+            {bot.name}
           </h1>
           {jobLine(bot) && (
             <p className="line-clamp-3 type-body text-muted-ink">

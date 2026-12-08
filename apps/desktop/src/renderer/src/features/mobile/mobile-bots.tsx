@@ -48,8 +48,7 @@ export const MobileBotsView = memo(function MobileBotsView({
         <div className="space-y-1">
           <p className="text-[14px] font-semibold text-ink">No bots yet</p>
           <p className="text-[12.5px] text-muted-ink">
-            Create an automated teammate to handle routines, reviews, and
-            alerts.
+            Create an automation to handle routines, reviews, and alerts.
           </p>
         </div>
         <button

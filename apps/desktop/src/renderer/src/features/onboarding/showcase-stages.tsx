@@ -285,9 +285,9 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
               shape="cushion"
               mood="working"
               size={22}
-              seed="chief-of-staff"
+              seed="bug-monitor"
             />
-            <span className="font-medium text-ink">Chief of Staff</span>
+            <span className="font-medium text-ink">Bug Monitor</span>
             <span>asked</span>
             <span className="inline-flex items-center gap-1.5 font-medium text-ink">
               <BotFace
@@ -295,12 +295,12 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                 shape="orb"
                 mood="waiting"
                 size={16}
-                seed="inbox-triage"
+                seed="feedback-triage"
               />
-              Inbox Triage
+              Feedback Triage
             </span>
             <span className="min-w-0 flex-1 truncate text-muted-ink">
-              “Any urgent partner emails before 11am?”
+              “Are users hitting the checkout timeout too?”
             </span>
           </div>
 
@@ -312,8 +312,8 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                 border: `1px solid color-mix(in srgb, ${botColor('lagoon')} 26%, transparent)`,
               }}
             >
-              Found 1 urgent thread from Acme Legal. They want the Q4 renewal
-              redlines before noon, so I drafted a reply in Gmail.
+              Found 3 reports in #support and Gmail since the 10am deploy. All
+              mention Safari timeouts, so I drafted a Linear bug ticket.
             </div>
           </div>
 
@@ -324,21 +324,21 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                 shape="orb"
                 mood={botApproved ? 'done' : 'waiting'}
                 size={22}
-                seed="inbox-triage"
+                seed="feedback-triage"
               />
             </span>
             <div className="min-w-0 flex-1 overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
               <div className="flex items-start justify-between gap-2 px-3.5 pt-2.5 pb-2">
                 <div className="min-w-0">
                   <div className="text-[12.5px] font-medium text-ink">
-                    Send renewal reply to Acme Legal in Gmail
+                    Create Urgent issue in Linear and alert #eng-oncall
                   </div>
                   <div className="text-[11px] text-muted-ink">
-                    Inbox Triage needs your OK · surfaced in Chief of Staff
+                    Feedback Triage needs your OK · surfaced in Bug Monitor
                   </div>
                 </div>
                 <span className="shrink-0 rounded-full border border-hairline-soft bg-surface px-2 py-0.5 text-[10px] text-muted-soft">
-                  Weekdays · 8:30 AM
+                  Hourly · :00
                 </span>
               </div>
               <div className="flex items-center justify-end gap-1.5 border-t border-hairline-soft px-3 py-2">
@@ -348,8 +348,8 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                     onClick={() => setBotApproved(false)}
                     className="inline-flex items-center gap-1 text-[11px] text-muted-ink hover:text-ink"
                   >
-                    <CheckIcon className="size-3" /> Allowed · Inbox Triage sent
-                    it · Reset
+                    <CheckIcon className="size-3" /> Allowed · Feedback Triage
+                    filed it · Reset
                   </button>
                 ) : (
                   <>
@@ -402,10 +402,10 @@ export function ShowcaseStage({id}: {id: FeatureId}) {
                   shape="puff"
                   mood="done"
                   size={22}
-                  seed="research-bot"
+                  seed="pricing-research"
                 />
                 <span>
-                  <span className="font-medium text-ink">Research Bot</span>{' '}
+                  <span className="font-medium text-ink">Pricing Research</span>{' '}
                   started a thread for the deep dive and got its answer back:
                 </span>
               </div>

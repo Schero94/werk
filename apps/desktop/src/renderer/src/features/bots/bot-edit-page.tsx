@@ -244,7 +244,7 @@ function RoutineRow({
         <Textarea
           value={routine.prompt}
           onChange={e => onChange({...routine, prompt: e.target.value})}
-          placeholder="What to do, e.g. Brief me on today: my calendar and mail that needs me"
+          placeholder="What to do, e.g. Check Slack and PostHog for new bug reports and group duplicates"
           className="min-h-10 flex-1"
         />
         <Button
@@ -799,21 +799,21 @@ export function BotEditPage({
             start && isNew
               ? 'Here is how it would work. Change anything, then add it.'
               : isNew
-                ? 'A teammate with a job of its own, the apps it needs, and things it does on a schedule or when something happens.'
+                ? 'An automation with a job of its own, the apps it needs, and routines or triggers that run on their own.'
                 : 'Its job, what it may do, and what it did.'
           }
         />
 
         <SettingsSection
           title="Name and job"
-          hint="Describe its job like you would to a new teammate. It reads this before every message."
+          hint="Describe what it should automate and how it should behave. It reads this before every run."
         >
           <div className="flex items-center gap-2">
             <BotFacePicker face={d.face} shape={d.shape} onChange={set} />
             <Input
               value={d.name}
               onChange={e => set({name: e.target.value})}
-              placeholder="Name, e.g. Mira"
+              placeholder="Name, e.g. Bug monitor"
               aria-label="Name"
               className="h-10 flex-1 type-body font-medium"
               autoFocus={isNew}
@@ -823,7 +823,7 @@ export function BotEditPage({
             value={d.job}
             onChange={e => set({job: e.target.value})}
             aria-label="Its job"
-            placeholder="e.g. You're my chief of staff. Keep my calendar sane, draft replies to mail that needs me, and brief me every morning. Keep messages short."
+            placeholder="e.g. Watch Slack bug reports and error spikes for regressions, group duplicates, and draft Linear tickets with repro context. Keep updates short and ask before creating issues."
             className="min-h-32"
           />
         </SettingsSection>
@@ -910,7 +910,7 @@ export function BotEditPage({
             {d.routines.length === 0 && (
               <SettingsRow
                 title="No routines yet"
-                description="Add one to have it brief you or check on things by itself."
+                description="Add one to have it run checks or summaries on a schedule."
               />
             )}
             {d.routines.map((r, i) => (
