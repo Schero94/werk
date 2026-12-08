@@ -43,6 +43,15 @@ import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {askAsComment, type ReviewComment} from './review';
+import {
+  getReviewDrafts,
+  getReviewSummary,
+  removeReviewDraft,
+  type ReviewDraft,
+  setReviewSummary,
+  startReviewDraft,
+  updateReviewDraftText,
+} from './review-drafts';
 import {useCommitFlow} from './use-commit-flow';
 import {
   fileStatus,
@@ -119,14 +128,29 @@ export function ChangesPage({
       review.generateGuide();
   };
 
-  const [draft, setDraft] = useState<(Draft & {path: string}) | null>(null);
+  const [draftsState, setDraftsState] = useState<{
+    threadId: string | null;
+    drafts: ReviewDraft[];
+  }>(() => ({
+    threadId: review.threadId,
+    drafts: getReviewDrafts(review.threadId),
+  }));
+
+  const drafts =
+    draftsState.threadId === review.threadId
+      ? draftsState.drafts
+      : getReviewDrafts(review.threadId);
+
   const tree = useMemo(() => buildTree(changes), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
   // Files the user folded (true) or opened (false) by hand. Otherwise a file is open until it's marked viewed, so
-  // a viewed file can be opened again without unmarking it, and "expand all" leaves viewed files closed.
+  // a viewed file can be opened again without unmarking it, and "expand all" leaves viewed files closed. Files with
+  // an in-progress draft stay open by default so returning to the review shows the draft right away.
   const [folds, setFolds] = useState<Map<string, boolean>>(() => new Map());
   const isOpen = (path: string) =>
-    folds.has(path) ? !folds.get(path) : !viewed.has(path);
+    folds.has(path)
+      ? !folds.get(path)
+      : !viewed.has(path) || drafts.some(d => d.path === path);
 
   const viewedCount = changes.filter(c => viewed.has(c.path)).length;
   const allViewed = viewedCount === changes.length;
@@ -212,6 +236,7 @@ export function ChangesPage({
           />
           <GroupSeparator />
           <ReviewMenu
+            threadId={review.threadId}
             count={comments.length + review.quotes.length}
             fromThread={review.quotes.length}
             running={running}
@@ -289,22 +314,43 @@ export function ChangesPage({
         onToggleViewed={() => toggleViewed(path)}
         comments={comments.filter(c => c.path === path)}
         reviewing={comments.length > 0}
-        draft={draft?.path === path ? draft : null}
-        onStartDraft={d => setDraft({...d, path})}
-        onCancelDraft={() => setDraft(null)}
-        onAddComment={text => {
-          if (!draft) return;
-          onComments([...comments, {id: crypto.randomUUID(), text, ...draft}]);
-
-          setDraft(null);
+        drafts={drafts.filter(d => d.path === path)}
+        onStartDraft={d =>
+          setDraftsState({
+            threadId: review.threadId,
+            drafts: startReviewDraft(review.threadId, path, d),
+          })
+        }
+        onChangeDraft={(key, text) =>
+          updateReviewDraftText(review.threadId, key, text)
+        }
+        onCancelDraft={key =>
+          setDraftsState({
+            threadId: review.threadId,
+            drafts: removeReviewDraft(review.threadId, key),
+          })
+        }
+        onAddComment={(key, text) => {
+          const target = drafts.find(d => d.key === key);
+          if (!target) return;
+          const {key: _k, text: _t, ...where} = target;
+          onComments([...comments, {id: crypto.randomUUID(), text, ...where}]);
+          setDraftsState({
+            threadId: review.threadId,
+            drafts: removeReviewDraft(review.threadId, key),
+          });
         }}
         onAsk={
           asking
-            ? question => {
-                if (!draft) return;
-                const {path: _, ...where} = draft;
+            ? (key, question) => {
+                const target = drafts.find(d => d.key === key);
+                if (!target) return;
+                const {key: _k, text: _t, path: _p, ...where} = target;
                 review.ask({question, path, ...where});
-                setDraft(null);
+                setDraftsState({
+                  threadId: review.threadId,
+                  drafts: removeReviewDraft(review.threadId, key),
+                });
               }
             : undefined
         }
@@ -390,15 +436,16 @@ function FileCard({
   onToggleViewed,
   comments,
   reviewing,
-  draft,
+  drafts,
   onStartDraft,
+  onChangeDraft,
   onCancelDraft,
   onAddComment,
   onAsk,
   notes,
   onDeleteComment,
 }: {
-  onAsk?: (text: string) => void;
+  onAsk?: (key: string, text: string) => void;
   notes?: ComponentProps<typeof DiffViewer>['notes'];
   /** Undefined while it loads. */
   diff: LoadedDiff | undefined;
@@ -409,10 +456,11 @@ function FileCard({
   onToggleViewed: () => void;
   comments: ReviewComment[];
   reviewing: boolean;
-  draft: Draft | null;
+  drafts: ReviewDraft[];
   onStartDraft: (draft: Draft) => void;
-  onCancelDraft: () => void;
-  onAddComment: (text: string) => void;
+  onChangeDraft: (key: string, text: string) => void;
+  onCancelDraft: (key: string) => void;
+  onAddComment: (key: string, text: string) => void;
   onDeleteComment: (id: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
@@ -537,7 +585,10 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-muted-ink">
               Binary file changed; there's no text diff to show.
             </p>
-          ) : !near && !draft && comments.length === 0 && !notes?.length ? (
+          ) : !near &&
+            drafts.length === 0 &&
+            comments.length === 0 &&
+            !notes?.length ? (
             // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
             <div style={{height: placeholderHeight(change, diff)}} />
           ) : (
@@ -546,9 +597,10 @@ function FileCard({
               original={diff.original}
               modified={diff.modified}
               comments={comments}
-              draft={draft}
+              drafts={drafts}
               reviewing={reviewing}
               onStartDraft={onStartDraft}
+              onChangeDraft={onChangeDraft}
               onCancelDraft={onCancelDraft}
               onAddComment={onAddComment}
               onAsk={onAsk}
@@ -873,11 +925,13 @@ function CommitMenu({
 }
 
 function ReviewMenu({
+  threadId,
   count,
   fromThread,
   running,
   onSend,
 }: {
+  threadId: string | null;
   /** Everything pending: comments on lines, and quotes from the thread, which go out with them. */
   count: number;
   fromThread: number;
@@ -885,13 +939,27 @@ function ReviewMenu({
   onSend: (summary: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [summary, setSummary] = useState('');
+  const [summaryState, setSummaryState] = useState<{
+    threadId: string | null;
+    text: string;
+  }>(() => ({threadId, text: getReviewSummary(threadId)}));
+
+  const summary =
+    summaryState.threadId === threadId
+      ? summaryState.text
+      : getReviewSummary(threadId);
+
+  const updateSummary = (text: string) => {
+    setSummaryState({threadId, text});
+    setReviewSummary(threadId, text);
+  };
+
   const canSend = !running && (count > 0 || summary.trim() !== '');
 
   const send = () => {
     if (!canSend) return;
     onSend(summary);
-    setSummary('');
+    updateSummary('');
     setOpen(false);
   };
 
@@ -937,7 +1005,7 @@ function ReviewMenu({
                 rows={5}
                 placeholder="Leave a comment"
                 className={cn(FIELD, 'resize-y')}
-                onChange={e => setSummary(e.target.value)}
+                onChange={e => updateSummary(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Escape') setOpen(false);
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send();

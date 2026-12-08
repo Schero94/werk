@@ -8,6 +8,7 @@ import {type ReactNode, useState} from 'react';
 import {Button} from '@/components/ui/button';
 
 import {lineLabel} from './review';
+import {getAskDraft, setAskDraft} from './review-drafts';
 
 /** Plain text with `code` in backticks shown as code. */
 export function Inline({text}: {text: string}) {
@@ -56,13 +57,24 @@ function Answer({turn, pending}: {turn: ReviewAskReply; pending: boolean}) {
 }
 
 /** The box under a finished answer to ask a follow-up in the same thread. */
-function ReplyBox({onReply}: {onReply: (text: string) => void}) {
-  const [text, setText] = useState('');
+function ReplyBox({
+  askId,
+  onReply,
+}: {
+  askId: string;
+  onReply: (text: string) => void;
+}) {
+  const [text, setText] = useState(() => getAskDraft(`reply:${askId}`));
+
+  const update = (next: string) => {
+    setText(next);
+    setAskDraft(`reply:${askId}`, next);
+  };
 
   const submit = () => {
     if (!text.trim()) return;
     onReply(text.trim());
-    setText('');
+    update('');
   };
 
   return (
@@ -72,7 +84,7 @@ function ReplyBox({onReply}: {onReply: (text: string) => void}) {
         rows={1}
         placeholder="Ask a follow-up…"
         className="block min-h-[24px] w-full resize-none self-center bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
-        onChange={e => setText(e.target.value)}
+        onChange={e => update(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
@@ -175,26 +187,35 @@ export function AskCard({
           <Answer turn={r} pending={answering && i === replies.length - 1} />
         </div>
       ))}
-      {onReply && !answering && <ReplyBox onReply={onReply} />}
+      {onReply && !answering && <ReplyBox askId={ask.id} onReply={onReply} />}
     </div>
   );
 }
 
 /** Under a step's explanation: earlier questions about the step, then a box to ask one. */
 export function StepAsk({
+  draftKey,
   children,
   onAsk,
 }: {
+  draftKey: string;
   children: ReactNode;
   onAsk: (text: string) => void;
 }) {
-  const [text, setText] = useState('');
-  const [open, setOpen] = useState(false);
+  const [text, setText] = useState(() => getAskDraft(`step:${draftKey}`));
+  const [open, setOpen] = useState(
+    () => getAskDraft(`step:${draftKey}`) !== '',
+  );
+
+  const update = (next: string) => {
+    setText(next);
+    setAskDraft(`step:${draftKey}`, next);
+  };
 
   const submit = () => {
     if (!text.trim()) return;
     onAsk(text.trim());
-    setText('');
+    update('');
   };
 
   return (
@@ -208,7 +229,7 @@ export function StepAsk({
             rows={1}
             placeholder="Ask about this step…"
             className="block min-h-[24px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
-            onChange={e => setText(e.target.value)}
+            onChange={e => update(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();

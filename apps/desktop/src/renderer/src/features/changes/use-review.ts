@@ -24,6 +24,7 @@ const SAVE_DELAY_MS = 500;
 type NewQuote = Omit<SavedQuote, 'id' | 'at'>;
 
 export interface ReviewApi {
+  threadId: string | null;
   comments: ReviewComment[];
   /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
@@ -372,6 +373,7 @@ export function useReview(
   };
 
   return {
+    threadId,
     comments: review.comments,
     setComments: comments =>
       update(r => {

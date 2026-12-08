@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import {mock, test} from 'node:test';
+
+const store = new Map<string, unknown>();
+
+mock.module('@/lib/view-state', {
+  exports: {
+    viewState: {
+      get: (key: string) => store.get(key),
+      set: (key: string, value: unknown) => {
+        if (value === undefined) store.delete(key);
+        else store.set(key, value);
+      },
+      subscribe: () => () => {},
+    },
+  },
+});
+
+const load = () =>
+  import('../src/renderer/src/features/changes/review-drafts.ts');
+
+const sampleDraft = (line: number) => ({
+  side: 'new' as const,
+  startLine: line,
+  endLine: line,
+  anchor: line,
+  code: `const x = ${line};`,
+});
+
+test('in-progress line drafts persist across reads and thread switches', async () => {
+  const {
+    draftKey,
+    getReviewDrafts,
+    removeReviewDraft,
+    startReviewDraft,
+    updateReviewDraftText,
+  } = await load();
+
+  const first = sampleDraft(10);
+  const firstKey = draftKey('src/a.ts', first);
+  startReviewDraft('thread-1', 'src/a.ts', first);
+  updateReviewDraftText('thread-1', firstKey, 'Check null handling here');
+
+  // Another thread has its own drafts; thread-1 stays intact.
+  assert.deepEqual(getReviewDrafts('thread-2'), []);
+  const kept = getReviewDrafts('thread-1');
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0]?.text, 'Check null handling here');
+
+  // Re-clicking "+" on the same line preserves typed text.
+  const reopened = startReviewDraft('thread-1', 'src/a.ts', first);
+  assert.equal(reopened.length, 1);
+  assert.equal(reopened[0]?.text, 'Check null handling here');
+
+  // Non-empty draft is persisted to viewState.
+  const persisted = store.get('reviewDrafts') as Record<string, unknown[]>;
+  assert.equal(persisted['thread-1']?.length, 1);
+
+  removeReviewDraft('thread-1', firstKey);
+  assert.deepEqual(getReviewDrafts('thread-1'), []);
+  assert.equal(store.get('reviewDrafts'), undefined);
+});
+
+test('opening another draft keeps non-empty drafts and drops empty ones', async () => {
+  const {draftKey, removeReviewDraft, startReviewDraft, updateReviewDraftText} =
+    await load();
+
+  const a = sampleDraft(5);
+  const b = sampleDraft(12);
+  const c = sampleDraft(20);
+  const keyA = draftKey('src/a.ts', a);
+  const keyB = draftKey('src/b.ts', b);
+  const keyC = draftKey('src/c.ts', c);
+
+  // Empty draft on A is replaced when opening B.
+  startReviewDraft('thread-3', 'src/a.ts', a);
+  const afterB = startReviewDraft('thread-3', 'src/b.ts', b);
+  assert.deepEqual(
+    afterB.map(d => d.key),
+    [keyB],
+  );
+
+  // Once B has text, opening C keeps B open too.
+  updateReviewDraftText('thread-3', keyB, 'Important note');
+  const afterC = startReviewDraft('thread-3', 'src/c.ts', c);
+  assert.deepEqual(
+    afterC.map(d => d.key),
+    [keyB, keyC],
+  );
+
+  assert.equal(afterC.find(d => d.key === keyB)?.text, 'Important note');
+
+  // Removing C leaves B intact.
+  const afterRemoveC = removeReviewDraft('thread-3', keyC);
+  assert.deepEqual(
+    afterRemoveC.map(d => d.key),
+    [keyB],
+  );
+
+  removeReviewDraft('thread-3', keyA);
+  removeReviewDraft('thread-3', keyB);
+});
+
+test('review summaries and ask drafts persist per key and clear when emptied', async () => {
+  const {getAskDraft, getReviewSummary, setAskDraft, setReviewSummary} =
+    await load();
+
+  setReviewSummary('thread-1', 'Overall looks good, two nits');
+  assert.equal(getReviewSummary('thread-1'), 'Overall looks good, two nits');
+  assert.equal(getReviewSummary('thread-2'), '');
+  setReviewSummary('thread-1', '');
+  assert.equal(getReviewSummary('thread-1'), '');
+
+  setAskDraft('step:thread-1:core', 'Why was this moved?');
+  assert.equal(getAskDraft('step:thread-1:core'), 'Why was this moved?');
+  setAskDraft('step:thread-1:core', '');
+  assert.equal(getAskDraft('step:thread-1:core'), '');
+});

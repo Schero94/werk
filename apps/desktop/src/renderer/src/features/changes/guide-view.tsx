@@ -215,6 +215,7 @@ function Step({
         {step.id !== 'new-since' && (
           <div className={cn('pt-1', indent)}>
             <StepAsk
+              draftKey={`${review.threadId ?? ''}:${step.id}`}
               onAsk={question => review.ask({question, stepId: step.id})}
             >
               {asks.map(a => (

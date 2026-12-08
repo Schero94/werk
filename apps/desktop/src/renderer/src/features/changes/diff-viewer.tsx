@@ -16,6 +16,7 @@ import {EDITOR_OPTIONS} from './editor-options';
 import './diff-viewer.css';
 import {languageFor, monaco} from './monaco';
 import {lineLabel, type ReviewComment} from './review';
+import type {ReviewDraft} from './review-drafts';
 
 export type Draft = Pick<
   ReviewComment,
@@ -40,14 +41,15 @@ interface Props {
   original: string;
   modified: string;
   comments?: ReviewComment[];
-  draft?: Draft | null;
+  drafts?: ReviewDraft[];
   /** Other comments are waiting, so a new one joins the review rather than starting it. */
   reviewing?: boolean;
   onStartDraft?: (draft: Draft) => void;
-  onCancelDraft?: () => void;
-  onAddComment?: (text: string) => void;
+  onChangeDraft?: (key: string, text: string) => void;
+  onCancelDraft?: (key: string) => void;
+  onAddComment?: (key: string, text: string) => void;
   /** Asks about the drafted lines instead of commenting; without it the draft can only comment. */
-  onAsk?: (text: string) => void;
+  onAsk?: (key: string, text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
   notes?: DiffNote[];
@@ -57,6 +59,7 @@ interface Props {
 const UNFOLDED_HEIGHT = 400;
 
 const NO_COMMENTS: ReviewComment[] = [];
+const NO_DRAFTS: ReviewDraft[] = [];
 const NO_NOTES: DiffNote[] = [];
 
 /**
@@ -69,8 +72,7 @@ export function DiffViewer(props: Props) {
     original,
     modified,
     comments = NO_COMMENTS,
-    draft = null,
-    reviewing = false,
+    drafts = NO_DRAFTS,
     notes = NO_NOTES,
   } = props;
 
@@ -623,207 +625,96 @@ export function DiffViewer(props: Props) {
     };
   }, [path, original, modified, lineNumbers]);
 
-  // Comments and the open draft are view zones: gaps between lines that hold React-rendered cards.
+  // A removed line's draft is in Monaco's removed-lines block, which can't be decorated. A deleted file's lines
+  // are the plain editor's own, so its drafts are "old" and can be.
+  const highlightKey = drafts
+    .filter(d => d.side === 'new' || deletedFile)
+    .map(d => `${d.startLine}:${d.endLine}`)
+    .join(',');
+
   useEffect(() => {
-    if (!editor) return;
-    const side = editor;
-    const items: {line: number; node: ReactNode}[] = comments.map(c => ({
-      line: c.anchor,
+    if (!editor || !highlightKey) return;
+    const ranges = highlightKey.split(',').map(pair => {
+      const [start = 1, end = 1] = pair.split(':').map(Number);
+
+      return {
+        range: new monaco.Range(start, 1, end, 1),
+        options: {
+          isWholeLine: true,
+          className: 'review-draft-line',
+          linesDecorationsClassName: 'review-draft-gutter',
+        },
+      };
+    });
+
+    const highlight = editor.createDecorationsCollection(ranges);
+
+    return () => {
+      try {
+        highlight.clear();
+      } catch {
+        // The editor was disposed first, taking its decorations with it.
+      }
+    };
+  }, [editor, highlightKey]);
+
+  // Comments and open drafts keep one zone and React root each while their key and place stay, so a half-typed
+  // comment survives the parent rendering again (e.g. git status refreshes or review updates).
+  const commentItems: ViewZoneItem[] = comments.map(c => ({
+    key: `comment:${c.id}`,
+    line: c.anchor,
+    // A high ordinal puts comments after Monaco's removed-lines block when both follow the same line.
+    ordinal: 100_000,
+    initialHeight: 120,
+    node: (
+      <CommentCard
+        comment={c}
+        onDelete={() => latest.current.onDeleteComment?.(c.id)}
+      />
+    ),
+  }));
+
+  for (const d of drafts) {
+    commentItems.push({
+      key: `draft:${d.key}`,
+      line: d.anchor,
+      ordinal: 100_001,
+      initialHeight: 120,
       node: (
-        <CommentCard
-          comment={c}
-          onDelete={() => latest.current.onDeleteComment?.(c.id)}
+        <DraftCard
+          label={lineLabel(d)}
+          initialText={d.text}
+          onChangeText={text => latest.current.onChangeDraft?.(d.key, text)}
+          onCancel={() => latest.current.onCancelDraft?.(d.key)}
+          onSubmit={text => latest.current.onAddComment?.(d.key, text)}
+          onAsk={
+            canAsk ? text => latest.current.onAsk?.(d.key, text) : undefined
+          }
         />
       ),
-    }));
-
-    if (draft) {
-      items.push({
-        line: draft.anchor,
-        node: (
-          <DraftCard
-            label={lineLabel(draft)}
-            onCancel={() => latest.current.onCancelDraft?.()}
-            onSubmit={text => latest.current.onAddComment?.(text)}
-            onAsk={canAsk ? text => latest.current.onAsk?.(text) : undefined}
-          />
-        ),
-      });
-    }
-
-    // A removed line's draft is in Monaco's removed-lines block, which can't be decorated. A deleted file's lines
-    // are the plain editor's own, so its drafts are "old" and can be.
-    const highlight = side.createDecorationsCollection(
-      draft && (draft.side === 'new' || deletedFile)
-        ? [
-            {
-              range: new monaco.Range(draft.startLine, 1, draft.endLine, 1),
-              options: {
-                isWholeLine: true,
-                className: 'review-draft-line',
-                linesDecorationsClassName: 'review-draft-gutter',
-              },
-            },
-          ]
-        : [],
-    );
-
-    const made: {id: string; root: Root}[] = [];
-    side.changeViewZones(accessor => {
-      for (const item of items) {
-        const dom = document.createElement('div');
-        dom.className = 'review-zone';
-
-        // Clicks and keys in a card would bubble up to Monaco, which captures the pointer on press and takes keys
-        // for its own shortcuts. The card's events stay with the card.
-        for (const type of [
-          'pointerdown',
-          'mousedown',
-          'mouseup',
-          'click',
-          'keydown',
-          'keyup',
-          'keypress',
-        ]) {
-          dom.addEventListener(type, e => e.stopPropagation());
-        }
-
-        // A high ordinal puts comments after Monaco's removed-lines block when both follow the same line.
-        const zone = {
-          afterLineNumber: item.line,
-          ordinal: 100_000,
-          heightInPx: 120,
-          domNode: dom,
-          suppressMouseDown: true,
-        };
-
-        const id = accessor.addZone(zone);
-        const root = createRoot(dom);
-
-        const onHeight = (h: number) => {
-          if (!h || Math.abs(h - zone.heightInPx) < 1) return;
-          zone.heightInPx = h;
-          side.changeViewZones(a => a.layoutZone(id));
-        };
-
-        root.render(<ZoneBox onHeight={onHeight}>{item.node}</ZoneBox>);
-        made.push({id, root});
-      }
     });
+  }
 
-    return () => {
-      highlight.clear();
-      side.changeViewZones(accessor => {
-        for (const {id} of made) accessor.removeZone(id);
-      });
+  useViewZones(editor, commentItems);
 
-      // Unmounting while React is still committing is an error, so wait for it to finish.
-      setTimeout(() => {
-        for (const {root} of made) root.unmount();
-      });
-    };
-  }, [editor, comments, draft, reviewing, deletedFile, canAsk]);
+  // Notes sit below Monaco's removed-lines block and above pending comments on the same line.
+  const noteItems: ViewZoneItem[] = notes.flatMap(n => {
+    const line = noteAnchor(n, wholeFile, lineChanges);
 
-  // Notes keep one zone and React root each while their key and place stay, so state in them (a half-typed reply)
-  // survives the parent rendering again.
-  const noteZones = useRef(
-    new Map<
-      string,
-      {id: string; line: number; root: Root; onHeight: (h: number) => void}
-    >(),
-  );
-
-  useEffect(() => {
-    if (!editor) return;
-    const zones = noteZones.current;
-
-    return () => {
-      const roots = [...zones.values()].map(z => z.root);
-
-      try {
-        editor.changeViewZones(a => {
-          for (const z of zones.values()) a.removeZone(z.id);
-        });
-      } catch {
-        // The editor was disposed first, taking its zones with it.
-      }
-
-      zones.clear();
-      setTimeout(() => {
-        for (const root of roots) root.unmount();
-      });
-    };
-  }, [editor]);
-
-  useEffect(() => {
-    if (!editor) return;
-    const zones = noteZones.current;
-    const placed = notes.flatMap(n => {
-      const line = noteAnchor(n, wholeFile, lineChanges);
-
-      return line === null ? [] : [{...n, anchor: line}];
-    });
-
-    const wanted = new Map(placed.map(n => [n.key, n]));
-    const stale: Root[] = [];
-    editor.changeViewZones(accessor => {
-      for (const [key, z] of zones) {
-        if (wanted.get(key)?.anchor === z.line) continue;
-        accessor.removeZone(z.id);
-        stale.push(z.root);
-        zones.delete(key);
-      }
-
-      for (const note of placed) {
-        let z = zones.get(note.key);
-
-        if (!z) {
-          const dom = document.createElement('div');
-          dom.className = 'review-zone';
-
-          for (const type of [
-            'pointerdown',
-            'mousedown',
-            'mouseup',
-            'click',
-            'keydown',
-            'keyup',
-            'keypress',
-          ]) {
-            dom.addEventListener(type, e => e.stopPropagation());
-          }
-
-          // Below Monaco's removed-lines block, and above pending comments on the same line.
-          const zone = {
-            afterLineNumber: note.anchor,
+    return line === null
+      ? []
+      : [
+          {
+            key: n.key,
+            line,
             ordinal: 50_000,
-            heightInPx: 80,
-            domNode: dom,
-            suppressMouseDown: true,
-          };
+            initialHeight: 80,
+            node: n.node,
+          },
+        ];
+  });
 
-          const id = accessor.addZone(zone);
-
-          const onHeight = (h: number) => {
-            if (!h || Math.abs(h - zone.heightInPx) < 1) return;
-            zone.heightInPx = h;
-            editor.changeViewZones(a => a.layoutZone(id));
-          };
-
-          z = {id, line: note.anchor, root: createRoot(dom), onHeight};
-          zones.set(note.key, z);
-        }
-
-        z.root.render(<ZoneBox onHeight={z.onHeight}>{note.node}</ZoneBox>);
-      }
-    });
-
-    if (stale.length) {
-      setTimeout(() => {
-        for (const root of stale) root.unmount();
-      });
-    }
-  }, [editor, notes, wholeFile, lineChanges]);
+  useViewZones(editor, noteItems);
 
   return (
     <div ref={frame} className="relative">
@@ -851,6 +742,134 @@ export function DiffViewer(props: Props) {
       )}
     </div>
   );
+}
+
+interface ViewZoneItem {
+  key: string;
+  line: number;
+  ordinal: number;
+  initialHeight: number;
+  node: ReactNode;
+}
+
+/**
+ * Keeps one Monaco view zone and React root per item while its key and anchor line stay, so state inside a card
+ * (a half-typed comment or reply) survives parent re-renders.
+ */
+function useViewZones(
+  editor: monaco.editor.ICodeEditor | null,
+  items: ViewZoneItem[],
+) {
+  const zonesRef = useRef(
+    new Map<
+      string,
+      {
+        id: string;
+        line: number;
+        ordinal: number;
+        root: Root;
+        onHeight: (h: number) => void;
+      }
+    >(),
+  );
+
+  useEffect(() => {
+    if (!editor) return;
+    const zones = zonesRef.current;
+
+    return () => {
+      const roots = [...zones.values()].map(z => z.root);
+
+      try {
+        editor.changeViewZones(a => {
+          for (const z of zones.values()) a.removeZone(z.id);
+        });
+      } catch {
+        // The editor was disposed first, taking its zones with it.
+      }
+
+      zones.clear();
+      setTimeout(() => {
+        for (const root of roots) root.unmount();
+      });
+    };
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const zones = zonesRef.current;
+    const wanted = new Map(items.map(item => [item.key, item]));
+    const stale: Root[] = [];
+
+    editor.changeViewZones(accessor => {
+      for (const [key, z] of zones) {
+        const next = wanted.get(key);
+        if (next && next.line === z.line && next.ordinal === z.ordinal)
+          continue;
+        accessor.removeZone(z.id);
+        stale.push(z.root);
+        zones.delete(key);
+      }
+
+      for (const item of items) {
+        let z = zones.get(item.key);
+
+        if (!z) {
+          const dom = document.createElement('div');
+          dom.className = 'review-zone';
+
+          // Clicks and keys in a card would bubble up to Monaco, which captures the pointer on press and takes keys
+          // for its own shortcuts. The card's events stay with the card.
+          for (const type of [
+            'pointerdown',
+            'mousedown',
+            'mouseup',
+            'click',
+            'keydown',
+            'keyup',
+            'keypress',
+          ]) {
+            dom.addEventListener(type, e => e.stopPropagation());
+          }
+
+          const zone = {
+            afterLineNumber: item.line,
+            ordinal: item.ordinal,
+            heightInPx: item.initialHeight,
+            domNode: dom,
+            suppressMouseDown: true,
+          };
+
+          const id = accessor.addZone(zone);
+
+          const onHeight = (h: number) => {
+            if (!h || Math.abs(h - zone.heightInPx) < 1) return;
+            if (zones.get(item.key)?.id !== id) return;
+            zone.heightInPx = h;
+            editor.changeViewZones(a => a.layoutZone(id));
+          };
+
+          z = {
+            id,
+            line: item.line,
+            ordinal: item.ordinal,
+            root: createRoot(dom),
+            onHeight,
+          };
+
+          zones.set(item.key, z);
+        }
+
+        z.root.render(<ZoneBox onHeight={z.onHeight}>{item.node}</ZoneBox>);
+      }
+    });
+
+    if (stale.length) {
+      setTimeout(() => {
+        for (const root of stale) root.unmount();
+      });
+    }
+  }, [editor, items]);
 }
 
 /**
@@ -1004,18 +1023,27 @@ function CommentCard({
 
 function DraftCard({
   label,
+  initialText,
+  onChangeText,
   onCancel,
   onSubmit,
   onAsk,
 }: {
   label: string;
+  initialText: string;
+  onChangeText: (text: string) => void;
   onCancel: () => void;
   onSubmit: (text: string) => void;
   onAsk?: (text: string) => void;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const focusOnMount = useRef(initialText === '');
+
+  useEffect(() => {
+    if (focusOnMount.current) ref.current?.focus();
+  }, []);
+
   const submit = () => text.trim() && onSubmit(text.trim());
 
   return (
@@ -1031,7 +1059,11 @@ function DraftCard({
             : `Comment on ${label.toLowerCase()}…`
         }
         className="block min-h-[44px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
-        onChange={e => setText(e.target.value)}
+        onChange={e => {
+          const next = e.target.value;
+          setText(next);
+          onChangeText(next);
+        }}
         onKeyDown={e => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
           if (e.key === 'Escape') onCancel();
