@@ -99,7 +99,7 @@ import {UserMessageText} from './user-message-text';
 /** What the working row says while the agent runs, rotated so a long turn feels alive. */
 const WORKING_LINES = [
   'Pinning data…',
-  'Merging branches…',
+  'Herding nodes…',
   'Bribing the IF…',
   'Flipping Switches…',
   'Poking the Webhook…',
@@ -109,7 +109,7 @@ const WORKING_LINES = [
   'Mowing Fields…',
   'Whispering $json…',
   'Code node cooking…',
-  'HTTP-ing…',
+  'Knocking on APIs…',
   'Wait-ing…',
   'Calling backup…',
   'Jiggling creds…',
@@ -117,7 +117,7 @@ const WORKING_LINES = [
   'Hyping the Agent…',
   'Webhook-ing back…',
   'Dodging errors…',
-  'No-Op-ing…',
+  'Tickling the Cron…',
 ];
 
 const WORKING_INTERVAL_MS = 4000;
