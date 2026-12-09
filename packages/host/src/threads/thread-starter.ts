@@ -14,7 +14,7 @@ import {formatQueuedBotItem} from '../bots/bot-guidance';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
-import {threadOwnSettings} from './thread-defaults';
+import {chooseModel, threadOwnSettings} from './thread-defaults';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
 const ANSWER_CHARS = 4000;
@@ -193,9 +193,35 @@ export function threadStarterHost(
   };
 
   return {
-    async plan({title, prompt, project, branch, from}): Promise<ThreadPlan> {
+    async plan({
+      title,
+      prompt,
+      project,
+      branch,
+      from,
+      model: modelName,
+      effort: effortName,
+      contextLimit: limit,
+    }): Promise<ThreadPlan> {
       const parent = own();
       if (!parent) throw new Error('This thread is gone.');
+      // This thread's model, effort and context window, unless the agent asked for others. A bot answers on a quick
+      // model; the work it hands off (code, long research) gets the default one.
+      const bot = ctx.bots.ofThread(parentId);
+      const choice = chooseModel(
+        ctx.settings,
+        bot ? undefined : parent,
+        {model: modelName, effort: effortName, contextLimit: limit},
+        bot ? null : parent.modelId,
+      );
+
+      const runsOn = {
+        modelId: choice.model.id,
+        modelName: choice.model.name,
+        ...(choice.effort && {effort: choice.effort}),
+        contextLimit: choice.contextLimit,
+      };
+
       const all = places();
       if (!all.length)
         throw new Error('There is nowhere to run a new thread on this host.');
@@ -265,6 +291,7 @@ export function threadStarterHost(
             branch,
             base: await baseFor(projectId, branch, from, main.placement),
           },
+          ...runsOn,
         };
       }
 
@@ -276,6 +303,7 @@ export function threadStarterHost(
         worktreeId: place.worktreeId,
         placement: place.placement,
         places: all,
+        ...runsOn,
       };
     },
 
@@ -301,9 +329,16 @@ export function threadStarterHost(
           `${p.worktreeId ? 'That worktree' : 'That project'} isn't there anymore.`,
         );
 
-      // A bot answers on a quick model; the work it hands off (code, long research) gets the default one.
+      // The model planned for it, if it's still enabled; else, as proposals from older builds, this thread's. A bot
+      // answers on a quick model; the work it hands off (code, long research) gets the default one.
       const bot = ctx.bots.ofThread(parentId);
-      const model = ctx.settings.modelFor(bot ? null : parent.modelId);
+      const planned = p.modelId ? ctx.settings.model(p.modelId) : undefined;
+      if (p.modelId && !planned)
+        throw new Error(
+          `${p.modelName ?? p.modelId} isn't enabled anymore. Ask again with another model.`,
+        );
+      const model =
+        planned ?? ctx.settings.modelFor(bot ? null : parent.modelId);
 
       if (!model) throw new Error('There is no model to run it on.');
       // Throws, saying why, when the project has no folder or the model has no key.
@@ -340,6 +375,13 @@ export function threadStarterHost(
               model.id,
               bot && !p.private ? undefined : parent,
             ),
+            // The effort and context window planned for it, which already default to this thread's.
+            ...(p.modelId && {
+              effort: p.effort,
+              ...(p.contextLimit && {
+                contextLimit: Math.min(p.contextLimit, model.contextWindow),
+              }),
+            }),
             id: p.threadId,
             startedBy: parentId,
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
@@ -385,9 +427,12 @@ export function threadStarterHost(
           ? name
           : `${place.projectName}, ${name}`;
 
+      const meta = store.thread(threadId!);
+      const on = `${model.name}${meta?.effort ? ` at ${meta.effort} effort` : ''}`;
+
       return bot
-        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
-        : `Started the thread "${p.title}" (id ${threadId}) in ${where}. It works on its own and doesn't report back; check on it with action check.`;
+        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
+        : `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. It works on its own and doesn't report back; check on it with action check.`;
     },
 
     list(project?: string) {

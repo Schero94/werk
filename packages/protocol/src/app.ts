@@ -199,6 +199,15 @@ export const AppProposal = z.discriminatedUnion('domain', [
         base: z.string().min(1).max(200),
       })
       .optional(),
+    /**
+     * start: the model it runs on, its reasoning effort and context window cap. This thread's unless the user asked for
+     * others. Absent in proposals from older builds, which start on this thread's model.
+     */
+    modelId: z.string().min(1).max(200).optional(),
+    /** start: `modelId`'s name as people know it, e.g. "Claude Opus 5.5", for the card. */
+    modelName: z.string().max(200).optional(),
+    effort: z.string().max(40).optional(),
+    contextLimit: z.number().int().positive().optional(),
     /** update: what changes, in words, one row per setting, for the card. */
     changes: z.array(ProposalChange).max(10).optional(),
     /** update: whether to archive (true) or unarchive (false) the thread. */

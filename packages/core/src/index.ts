@@ -2,6 +2,9 @@ export {
   type AgentRecord,
   type AgentStore,
   agentTools,
+  type AgentToolsOptions,
+  type SubagentModel,
+  type SubagentModelRequest,
 } from './control/capabilities/agents/agents.ts';
 export {
   type Approved,
@@ -20,6 +23,7 @@ export type {
   ProjectPlan,
   ProjectPlanInput,
 } from './control/capabilities/app/project-tool.ts';
+export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export type {
   ThreadPlan,

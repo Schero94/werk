@@ -16,6 +16,32 @@ import {threadStarterHost} from '../src/threads/thread-starter.ts';
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
 
+/** The enabled models: the thread's own, and a stronger one with more effort levels and a bigger window. */
+const MODELS = [
+  {
+    id: 'model-1',
+    name: 'Sonnet',
+    modelId: 'sonnet',
+    reasoning: {via: 'effort', levels: ['low', 'medium', 'high']},
+    effort: 'medium',
+    contextWindow: 200_000,
+  },
+  {
+    id: 'model-2',
+    name: 'Opus',
+    modelId: 'opus',
+    reasoning: {via: 'effort', levels: ['low', 'medium', 'high', 'max']},
+    effort: 'high',
+    contextWindow: 1_000_000,
+  },
+  // The app's default, which a bot's hand-offs run on.
+  {id: 'default', name: 'Default', modelId: 'default', contextWindow: 100_000},
+];
+
+/** A model by id; ids the test doesn't list (as older threads' models) stand in as a model with no reasoning. */
+const modelOf = (id: string) =>
+  MODELS.find(m => m.id === id) ?? {id, name: id, contextWindow: 100_000};
+
 async function setup(
   opts: {
     failStart?: boolean;
@@ -126,7 +152,9 @@ async function setup(
     settings: {
       policy: opts.appPolicy ?? 'auto',
       network: opts.appNetwork ?? 'git',
-      modelFor: (id?: string) => ({id: id ?? 'default'}),
+      models: MODELS,
+      model: (id: string) => MODELS.find(m => m.id === id),
+      modelFor: (id?: string | null) => modelOf(id ?? 'default'),
       worktreeCopy: ['.env*'],
     },
     placements: () => ['local'],
@@ -230,6 +258,56 @@ test('starting a thread makes it with the planned id, links it to its parent and
   await assert.rejects(
     async () => host.start({domain: 'thread', ...plan}),
     /already been started/,
+  );
+});
+
+test("a new thread runs on this thread's model, effort and context window unless asked for others", async () => {
+  const {host, store, parent} = await setup();
+  store.updateThread(parent.id, {effort: 'low', contextLimit: 150_000});
+
+  const same = await host.plan({title: 'Same', prompt: 'p'});
+  assert.equal(same.modelId, 'model-1');
+  assert.equal(same.effort, 'low');
+  assert.equal(same.contextLimit, 150_000);
+
+  // Another model keeps the effort and window it can.
+  const opus = await host.plan({title: 'Opus', prompt: 'p', model: 'opus'});
+  assert.equal(opus.modelId, 'model-2');
+  assert.equal(opus.modelName, 'Opus');
+  assert.equal(opus.effort, 'low');
+  assert.equal(opus.contextLimit, 150_000);
+
+  const asked = await host.plan({
+    title: 'Opus max',
+    prompt: 'p',
+    model: 'Opus',
+    effort: 'MAX',
+    contextLimit: 600_000,
+  });
+
+  assert.equal(asked.effort, 'max');
+  assert.equal(asked.contextLimit, 600_000);
+
+  await host.start({domain: 'thread', ...asked});
+  const child = store.thread(asked.threadId)!;
+  assert.equal(child.modelId, 'model-2');
+  assert.equal(child.effort, 'max');
+  assert.equal(child.contextLimit, 600_000);
+
+  // Sonnet has no "max", and its window is smaller.
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', effort: 'max'}),
+    /offers low, medium, high effort/,
+  );
+
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', contextLimit: 600_000}),
+    /can't exceed/,
+  );
+
+  await assert.rejects(
+    async () => host.plan({title: 't', prompt: 'p', model: 'gemini'}),
+    /No enabled model matches/,
   );
 });
 

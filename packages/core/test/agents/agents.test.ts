@@ -21,7 +21,12 @@ import {
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {Jobs} from '../../src/execution/jobs.ts';
-import {type AgentRecord, agentTools, Session} from '../../src/index.ts';
+import {
+  type AgentRecord,
+  type AgentToolsOptions,
+  agentTools,
+  Session,
+} from '../../src/index.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 function setup(
@@ -36,6 +41,7 @@ function setup(
     policy?: ApprovalPolicy;
     parentJobs?: Jobs;
     longRunning?: boolean;
+    chooseModel?: AgentToolsOptions['chooseModel'];
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -146,6 +152,50 @@ test('a subagent works in its own context and only its report reaches the parent
   assert.equal(record?.report, 'login is defined at auth.ts:1.');
   assert.equal(record?.model, 'Test Model');
   assert.ok(record && record.events.length > 0 && record.history.length === 4);
+});
+
+test("a subagent asked to run on another model gets that model, effort and context window; the rest stay the thread's", async () => {
+  const other = new MockLanguageModelV4({
+    doStream: [textStep('Opus says auth.ts.')],
+  });
+
+  const asked: unknown[] = [];
+  const {model, events, session, store} = setup(
+    [
+      spawn('call-1', {task: 'Where?', model: 'opus', effort: 'high'}),
+      spawn('call-2', {task: 'Where?', model: 'gemini'}),
+      textStep('Done.'),
+    ],
+    undefined,
+    undefined,
+    {
+      chooseModel: request => {
+        asked.push(request);
+        if (request.model === 'gemini')
+          throw new Error('No enabled model matches "gemini".');
+
+        return {model: other, modelName: 'Opus', contextWindow: 300_000};
+      },
+    },
+  );
+
+  await session.handle({type: 'session.message', text: 'where?'});
+
+  // The parent's mock answered only the parent; the subagent ran on the model it was given.
+  assert.equal(other.doStreamCalls.length, 1);
+  assert.equal(model.doStreamCalls.length, 3);
+  assert.deepEqual(asked, [{model: 'opus', effort: 'high'}, {model: 'gemini'}]);
+  assert.equal(store.load('call-1')?.model, 'Opus');
+  const started = events.find(e => e.type === 'agent.started');
+  assert.equal(started?.type === 'agent.started' && started.model, 'Opus');
+
+  // A model that can't be used is refused, saying why, and nothing runs.
+  assert.match(
+    JSON.stringify(model.doStreamCalls[2]!.prompt),
+    /No enabled model matches \\"gemini\\"/,
+  );
+
+  assert.equal(store.load('call-2'), undefined);
 });
 
 test('resuming a subagent that already finished returns its saved report without running it again', async () => {

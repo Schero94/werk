@@ -170,6 +170,24 @@ export class MemoryAgentStore implements AgentStore {
   }
 }
 
+/** What the main agent asked one subagent to run on; each part absent to keep the default. */
+export interface SubagentModelRequest {
+  /** An enabled model, by name or id. */
+  model?: string;
+  effort?: string;
+  contextLimit?: number;
+}
+
+/** A model ready to call, for one subagent. */
+export interface SubagentModel {
+  model: LanguageModel;
+  modelName: string;
+  providerOptions?: ProviderOptions;
+  modelHarness?: ModelHarness;
+  /** Its context window in tokens. */
+  contextWindow?: number;
+}
+
 export interface AgentToolsOptions {
   /** The model subagents run on; the parent session's by default. */
   model?: LanguageModel;
@@ -178,6 +196,11 @@ export interface AgentToolsOptions {
   providerOptions?: ProviderOptions;
   /** `model`'s harness, from `resolveModel`. */
   modelHarness?: ModelHarness;
+  /**
+   * Resolves the model, effort or context limit the main agent asked one subagent to run on, starting from this
+   * thread's; throws, saying why, when it can't. Without it, asking for them fails.
+   */
+  chooseModel?: (request: SubagentModelRequest) => SubagentModel;
   /** Where subagents work; the parent session's sandbox by default. */
   sandbox?: Sandbox;
   /**
@@ -347,6 +370,7 @@ const section = (
 - Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
 ${changes}
+- It runs on this thread's subagent model and effort. When the user asks for subagents on another model, effort or context limit, pass model, effort or context_limit; otherwise leave them out.
 - A subagent can't see this conversation. Brief it like a colleague who just walked in: the goal, what you already know, where to start, and what its report should contain.
 - Its report is a lead, not a fact: check what you rely on before acting on it.
 - Its report is notes for you, not your answer: don't paste it to the user. Work out what matters and say it in your own words, as Your reply describes.`;
@@ -379,6 +403,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
         .describe(
           'The id of a previous subagent to continue instead of starting from scratch: resumes an interrupted subagent (using the id given when it stopped), or continues a completed subagent with a new follow-up task on its saved history',
         ),
+      ...MODEL_INPUTS,
     }),
     async run(input, ctx) {
       // Asked again for work a subagent stopped partway through: it carries on rather than a new one redoing its reading.
@@ -408,6 +433,24 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       const id = saved?.id ?? agentIdFor(ctx.callId ?? randomUUID());
       if (active.has(id)) return fail(`Subagent ${id} is already running.`);
       if (!canSpawn(ctx)) return fail("This session can't start subagents.");
+      const request = modelRequest(input);
+      let runOn: SubagentModel | undefined;
+
+      if (request) {
+        try {
+          if (!opts.chooseModel)
+            throw new Error(
+              "This session can't pick a model for subagents: leave out model, effort and context_limit.",
+            );
+          runOn = opts.chooseModel(request);
+        } catch (err) {
+          if (match) noteOutcome(opts.parentId, match);
+          else if (saved && wasListed) noteOutcome(opts.parentId, saved);
+
+          return fail((err as Error).message);
+        }
+      }
+
       const report = (e: AgentEventInput) => ctx.onAgent(e);
 
       // It already finished this exact task (e.g. before the app stopped); return its saved report without running again.
@@ -457,7 +500,16 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
 
       try {
         const result = await runAgent(
-          opts,
+          runOn
+            ? {
+                ...opts,
+                model: runOn.model,
+                modelName: runOn.modelName,
+                providerOptions: runOn.providerOptions,
+                modelHarness: runOn.modelHarness,
+                contextWindow: runOn.contextWindow,
+              }
+            : opts,
           type,
           input,
           saved,
@@ -492,6 +544,51 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
   };
 }
 
+/** The inputs for running one subagent on another model, effort or context limit than the thread's. */
+const MODEL_INPUTS = {
+  model: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "An enabled model to run it on, by name or id, e.g. 'Claude Opus 5.5'. Only when the user asked for one; the thread's subagent model when absent",
+    ),
+  effort: z
+    .string()
+    .max(40)
+    .optional()
+    .describe(
+      "Its reasoning effort, a level the model offers, e.g. 'high'. Only when the user asked for one; the thread's when absent",
+    ),
+  context_limit: z
+    .number()
+    .int()
+    .min(1000)
+    .optional()
+    .describe(
+      "A cap on its context window in tokens, up to the model's window. Only when the user asked for one; the thread's when absent",
+    ),
+};
+
+/** What a call asked to run on, or undefined to run as the thread's subagents do. */
+function modelRequest(input: {
+  model?: string;
+  effort?: string;
+  context_limit?: number;
+}): SubagentModelRequest | undefined {
+  const model = input.model?.trim();
+  const effort = input.effort?.trim();
+  if (!model && !effort && input.context_limit === undefined) return undefined;
+
+  return {
+    ...(model && {model}),
+    ...(effort && {effort}),
+    ...(input.context_limit !== undefined && {
+      contextLimit: input.context_limit,
+    }),
+  };
+}
+
 /** The connected services' tools a kind of subagent that works in services gets, where there are any. */
 function servicesFor(
   type: AgentType,
@@ -507,7 +604,7 @@ function servicesFor(
 }
 
 async function runAgent(
-  opts: AgentToolsOptions,
+  opts: AgentToolsOptions & {contextWindow?: number},
   type: AgentType,
   input: {description: string; task: string},
   saved: AgentRecord | undefined,
@@ -565,6 +662,7 @@ async function runAgent(
     ...(opts.model ? {model: opts.model} : {}),
     ...(opts.providerOptions ? {providerOptions: opts.providerOptions} : {}),
     ...(opts.modelHarness ? {modelHarness: opts.modelHarness} : {}),
+    ...(opts.contextWindow ? {contextWindow: opts.contextWindow} : {}),
     ...(opts.sandbox ? {sandbox: opts.sandbox} : {}),
     ...(childJobs ? {jobs: childJobs} : {}),
     policy: type.policy ?? 'read-only',

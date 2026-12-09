@@ -1,4 +1,4 @@
-import type {ModelConfig} from '@n8n-loop/core';
+import {type ModelConfig, norm, pick} from '@n8n-loop/core';
 
 import type {SettingsStore} from '../stores/settings-store';
 import type {ThreadMeta} from '../stores/workspace/types';
@@ -48,4 +48,90 @@ export function threadOwnSettings(
     ...(sameModel && from.effort && {effort: from.effort}),
     ...(sameModel && from.contextLimit && {contextLimit: from.contextLimit}),
   };
+}
+
+/** What the agent asked for a new thread or subagent to run on; each part absent to keep the parent's. */
+export interface ModelRequest {
+  /** An enabled model, by name or id. */
+  model?: string;
+  effort?: string;
+  contextLimit?: number;
+}
+
+/** The model a new thread or subagent runs on, at what effort and with what context window. */
+export interface ModelChoice {
+  model: ModelConfig;
+  /** One of the model's levels, or undefined when it has none. */
+  effort: string | undefined;
+  /** At most the model's window. */
+  contextLimit: number;
+}
+
+/**
+ * The model, effort and context window for work started from `parent`: what the agent asked for where it did, else the
+ * parent's. A different model keeps the parent's effort when it offers that level, else its own setting, and the
+ * parent's context cap up to its own window. Throws, saying why, when a request doesn't fit what's enabled.
+ */
+export function chooseModel(
+  settings: Pick<SettingsStore, 'models' | 'modelFor'>,
+  parent: Pick<ThreadMeta, 'modelId' | 'effort' | 'contextLimit'> | undefined,
+  request: ModelRequest,
+  /** The model when none is asked for; the parent's by default. */
+  fallbackId: string | null | undefined = parent?.modelId,
+): ModelChoice {
+  const model = request.model?.trim()
+    ? pick(
+        settings.models,
+        request.model,
+        m => [m.name, m.id, m.modelId],
+        'enabled model',
+      )
+    : settings.modelFor(fallbackId);
+
+  if (!model) throw new Error('There is no model to run it on.');
+  const parentModel = parent && settings.modelFor(parent.modelId);
+  const sameModel = parentModel?.id === model.id;
+  const levels = model.reasoning?.levels ?? [];
+
+  let effort: string | undefined;
+
+  if (request.effort?.trim()) {
+    if (!levels.length)
+      throw new Error(`${model.name} has no reasoning effort to set.`);
+    effort = levels.find(l => norm(l) === norm(request.effort!));
+    if (!effort)
+      throw new Error(`${model.name} offers ${levels.join(', ')} effort.`);
+  } else {
+    const inherited =
+      parent?.effort ?? (sameModel ? parentModel?.effort : undefined);
+
+    effort =
+      inherited && levels.includes(inherited)
+        ? inherited
+        : (model.effort ?? undefined);
+  }
+
+  const own = modelOwnSettings(model).contextLimit!;
+  let contextLimit: number;
+
+  if (request.contextLimit !== undefined) {
+    // Also refuses NaN and Infinity, which slip past the range checks below.
+    if (!Number.isInteger(request.contextLimit))
+      throw new Error(
+        `A context limit is a whole number of tokens, not ${request.contextLimit}.`,
+      );
+    if (request.contextLimit < 1000)
+      throw new Error('A context limit is at least 1,000 tokens.');
+    if (request.contextLimit > model.contextWindow)
+      throw new Error(
+        `Context limit (${request.contextLimit.toLocaleString('en-US')}) can't exceed ${model.name}'s window (${model.contextWindow.toLocaleString('en-US')} tokens).`,
+      );
+    contextLimit = request.contextLimit;
+  } else {
+    contextLimit = parent?.contextLimit
+      ? Math.min(parent.contextLimit, model.contextWindow)
+      : own;
+  }
+
+  return {model, effort, contextLimit};
 }

@@ -25,6 +25,7 @@ import {plural} from '../../../shared/units.ts';
 import {type ActionNeeds, appActionTool} from '../tools/action-tool.ts';
 import {fail, ok, type ToolResult} from '../tools/define-tool.ts';
 import type {Approved, ProposalOf} from './app-tool.ts';
+import {norm, pick} from './pick.ts';
 
 /** Per-thread settings snapshot beyond model and approval policy. */
 export interface ThreadSettingsSnapshot {
@@ -180,37 +181,6 @@ Each thread keeps the model, effort, approval policy, internet access, context l
 Themes: n8n is built in; the user's own are folders in ~/.n8n-loop/themes, each with a theme.css that overrides n8n's CSS colour variables (the example folder there shows which). To make one, write its theme.css there, then set_theme to it: it shows up within a second.`;
 
 type Proposal = ProposalOf<'settings'>;
-
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[\s._/-]+/g, ' ')
-    .trim();
-
-/** The one item `query` names: an exact match on any of its names, else the only partial one. */
-function pick<T>(
-  items: readonly T[],
-  query: string,
-  names: (t: T) => (string | undefined)[],
-  what: string,
-): T {
-  const q = norm(query);
-  const matches = (exact: boolean) =>
-    items.filter(t =>
-      names(t).some(
-        n => n !== undefined && (exact ? norm(n) === q : norm(n).includes(q)),
-      ),
-    );
-
-  const exact = matches(true);
-  const found = exact.length > 0 ? exact : matches(false);
-  if (found.length === 1) return found[0]!;
-  if (found.length === 0) throw new Error(`No ${what} matches "${query}".`);
-  const options = found.slice(0, 8).map(t => names(t)[0]);
-  throw new Error(
-    `"${query}" could be ${options.join(', ')}${found.length > 8 ? ', …' : ''}. Say which.`,
-  );
-}
 
 function proposal(request: SettingsRequest, subject: string): Proposal {
   const parsed = SettingsRequest.safeParse(request);

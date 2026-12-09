@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import {type AppProposal, ContextLimit} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {fail, ok} from '../tools/define-tool.ts';
@@ -21,6 +21,12 @@ export interface ThreadStarterHost {
     project?: string;
     branch?: string;
     from?: string;
+    /** An enabled model, by name or id; this thread's when absent. */
+    model?: string;
+    /** A reasoning level `model` offers; this thread's when it offers that one, else the model's setting. */
+    effort?: string;
+    /** A cap on its context window, in tokens; this thread's (up to the model's window) when absent. */
+    contextLimit?: number;
   }): ThreadPlan | Promise<ThreadPlan>;
   /** Starts the thread the user approved, without opening it, making its worktree first when it asks for a new one. */
   start(proposal: Proposal): string | Promise<string>;
@@ -101,6 +107,23 @@ const Input = z.object({
     .describe(
       'start, with branch: the branch to cut it from; the branch this thread is on when absent (the default branch for another workspace).',
     ),
+  model: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      "start: the enabled model to run it on, by name or id, e.g. 'Claude Opus 5.5'. Only when the user asked for one; this thread's model when absent.",
+    ),
+  effort: z
+    .string()
+    .max(40)
+    .optional()
+    .describe(
+      "start: its reasoning effort, a level the model offers, e.g. 'high'. Only when the user asked for one; this thread's effort when absent (the model's own setting when that model doesn't offer it).",
+    ),
+  context_limit: ContextLimit.optional().describe(
+    "start: a cap on its context window in tokens, up to the model's window. Only when the user asked for one; this thread's when absent.",
+  ),
   thread: z
     .string()
     .optional()
@@ -138,7 +161,7 @@ const Input = z.object({
 });
 
 const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists, messages, or updates existing threads; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
+- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. It runs on this thread's model, effort and context limit unless the user asked for others: then pass model, effort or context_limit (the enabled models are listed by loop_settings show). The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here.
 - list: the user's recent threads, with their ids, in workspace when given. Runs right away.
 - message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Always asks the user on a card first. It doesn't report back here.
 - update: proposes renaming or archiving/unarchiving this thread (or another thread named in \`thread\`). Shown to the user as a card before saving.
@@ -150,7 +173,7 @@ Use it for work that should go on independently of this thread, e.g. separate ta
  * one conversation, so its threads go in the user's workspaces, never its own place.
  */
 const BOT_DESCRIPTION = `Hands work to a thread in one of the user's workspaces, a new one or one already there; updates threads; and checks on the threads you started.
-- start: starts a new thread with title, prompt and workspace (one of the user's workspaces, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model, and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
+- start: starts a new thread with title, prompt and workspace (one of the user's workspaces, by name; required), or with branch in a new worktree made for it. It starts at once, runs in the background on a stronger model (the default one, unless the user asked for another: then pass model, effort or context_limit), and asks the user itself when it needs to. It's your own working thread, kept out of the user's sidebar, unless you set for_user: do that only when the user asked for a thread or will want to follow this one. When it's done, its answer arrives as a new message in this conversation, starting "[Message from <title>]".
 - list: the user's recent threads, with their ids, in workspace when given. Runs right away.
 - message: queues message for an existing thread, by its id in thread, in the thread's bot message queue. If the user is actively working on that thread or typing, the queue pauses until activity stalls or the input box is empty. Its answer arrives here when it finishes. Check queued bot messages first if other bots may already be messaging the same thread, or if you already have a message queued from an earlier run.
 - queue_list: lists queued bot messages waiting on a thread (or across all threads when \`thread\` is absent), including their message ids, senders, and pause status. Runs right away.
@@ -229,6 +252,8 @@ export function threadAppTool(
       const branch = input.branch?.trim();
       const from = input.from?.trim();
       const workspace = input.workspace?.trim() || input.project?.trim();
+      const model = input.model?.trim();
+      const effort = input.effort?.trim();
       if (!title || !prompt)
         throw new Error('start needs a title and a prompt.');
       if (from && !branch)
@@ -244,6 +269,11 @@ export function threadAppTool(
           ...(workspace && {project: workspace}),
           ...(branch && {branch}),
           ...(from && {from}),
+          ...(model && {model}),
+          ...(effort && {effort}),
+          ...(input.context_limit !== undefined && {
+            contextLimit: input.context_limit,
+          }),
         })),
         ...(input.reason && {reason: input.reason}),
         // A bot's thread is its own unless the user asked for it.

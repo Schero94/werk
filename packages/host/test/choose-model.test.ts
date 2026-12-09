@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import {mkdtempSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+
+import {listProviders, snapshotCatalog} from '@n8n-loop/core';
+
+import {testEnv} from './host-env.ts';
+
+const catalog = snapshotCatalog();
+
+/** Two Anthropic models enabled, the way the settings page adds them. */
+async function twoModels() {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {chooseModel} = await import('../src/threads/thread-defaults.ts');
+  const home = mkdtempSync(path.join(tmpdir(), 'rokura-choose-'));
+  const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
+  const credentialId = settings.addCredential(
+    {
+      name: 'Anthropic',
+      providerId: 'anthropic',
+      adapter: 'anthropic',
+      apiKey: 'key',
+    },
+    listProviders(catalog),
+  );
+
+  const ids = settings.addModels(
+    ['claude-sonnet-5-5', 'claude-opus-5-5'].map(modelId => ({
+      kind: 'catalog' as const,
+      providerId: 'anthropic',
+      modelId,
+      credentialId,
+    })),
+    catalog,
+  );
+
+  const [sonnet, opus] = ids.map(id => settings.model(id)!);
+
+  return {settings, sonnet: sonnet!, opus: opus!, chooseModel};
+}
+
+test("with nothing asked, it runs on the parent's model, effort and context window", async () => {
+  const {settings, sonnet, chooseModel} = await twoModels();
+  const effort = sonnet.reasoning!.levels[0]!;
+  const choice = chooseModel(
+    settings,
+    {
+      modelId: sonnet.id,
+      effort,
+      contextLimit: 120_000,
+    },
+    {},
+  );
+
+  assert.equal(choice.model.id, sonnet.id);
+  assert.equal(choice.effort, effort);
+  assert.equal(choice.contextLimit, 120_000);
+});
+
+test("another model by name keeps the parent's effort and context window where it can", async () => {
+  const {settings, sonnet, opus, chooseModel} = await twoModels();
+  const effort = opus.reasoning!.levels.at(-1)!;
+  const choice = chooseModel(
+    settings,
+    {modelId: sonnet.id, effort, contextLimit: 120_000},
+    {model: opus.name},
+  );
+
+  assert.equal(choice.model.id, opus.id);
+  assert.equal(choice.effort, effort);
+  assert.equal(choice.contextLimit, Math.min(120_000, opus.contextWindow));
+});
+
+test('effort and context limit can be asked for, and are checked against the model', async () => {
+  const {settings, sonnet, opus, chooseModel} = await twoModels();
+  const parent = {modelId: sonnet.id, effort: undefined, contextLimit: 100_000};
+  const level = opus.reasoning!.levels[0]!;
+  const choice = chooseModel(settings, parent, {
+    model: 'opus',
+    effort: level.toUpperCase(),
+    contextLimit: 50_000,
+  });
+
+  assert.equal(choice.effort, level);
+  assert.equal(choice.contextLimit, 50_000);
+
+  assert.throws(
+    () => chooseModel(settings, parent, {effort: 'ludicrous'}),
+    /offers .* effort/,
+  );
+
+  assert.throws(
+    () =>
+      chooseModel(settings, parent, {contextLimit: sonnet.contextWindow + 1}),
+    /can't exceed/,
+  );
+
+  assert.throws(
+    () => chooseModel(settings, parent, {model: 'gpt-9'}),
+    /No enabled model matches "gpt-9"/,
+  );
+
+  assert.throws(
+    () => chooseModel(settings, parent, {model: 'claude'}),
+    /could be .* Say which/,
+  );
+});
+
+test('a model name of only separators matches nothing, even with one model enabled', async () => {
+  const {settings, sonnet, opus, chooseModel} = await twoModels();
+  settings.removeModel(opus.id);
+  const parent = {modelId: sonnet.id};
+
+  for (const model of ['---', ' . / _ '])
+    assert.throws(
+      () => chooseModel(settings, parent, {model}),
+      /No enabled model matches/,
+    );
+});
+
+test('a context limit that is not a whole number is refused', async () => {
+  const {settings, sonnet, chooseModel} = await twoModels();
+  const parent = {modelId: sonnet.id};
+
+  for (const contextLimit of [Number.NaN, Infinity, -Infinity, 1500.5])
+    assert.throws(
+      () => chooseModel(settings, parent, {contextLimit}),
+      /whole number of tokens/,
+    );
+});

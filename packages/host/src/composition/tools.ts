@@ -5,6 +5,7 @@ import {
   memoryTools,
   mergeProviders,
   skillsForSession,
+  type SubagentModelRequest,
   type ToolProvider,
 } from '@n8n-loop/core';
 import {mcpAppTool} from '@n8n-loop/mcp';
@@ -22,7 +23,7 @@ import {isPgStorage} from '../data/pg/pg-storage';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
-import {resolveSubagentModel} from '../runtime';
+import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
@@ -88,11 +89,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // moves to a worktree mid-turn.
     const sandbox = sessionSandbox ?? runtime.sandbox;
 
+    // When the agent asks for one subagent on another model, effort or context limit, the rest stays the thread's.
+    const chooseModel = (request: SubagentModelRequest) => {
+      const thread = store.thread(threadId);
+      if (!thread) throw new Error('This thread is gone.');
+
+      return resolveRequestedSubagentModel(settings, thread, request);
+    };
+
     const subagents = agentTools({
       model,
       modelName,
       providerOptions,
       modelHarness,
+      chooseModel,
       sandbox,
       services: reviewer ? [] : (mcp.deferred ?? []),
       // A reviewer's subagents read, like it.
@@ -129,6 +139,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         modelName,
         providerOptions,
         modelHarness,
+        chooseModel,
         sandbox,
         // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
         services: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],

@@ -5,6 +5,7 @@ import {
   type Catalog,
   effectiveContextWindow,
   type MemoryModel,
+  type SubagentModel,
   memoryLimits,
   type ModelConfig,
   type ModelKeys,
@@ -22,6 +23,7 @@ import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
 import type {ThreadMeta} from './stores/workspace/types';
+import {chooseModel, type ModelRequest} from './threads/thread-defaults';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
 export class ProjectError extends Error {}
@@ -318,4 +320,53 @@ export function resolveSubagentModel(
 
     return undefined;
   }
+}
+
+/**
+ * The model one subagent runs on when the agent asked for another model, effort or context limit for it. Whatever it
+ * didn't ask for comes from the thread's subagents: their model (else the thread's), their effort (else the thread's,
+ * where the model offers it) and the thread's context window, up to the model's. Throws, saying why, when the request
+ * doesn't fit what's enabled or the model has no key.
+ */
+export function resolveRequestedSubagentModel(
+  settings: SettingsStore,
+  thread: Pick<
+    ThreadMeta,
+    | 'id'
+    | 'projectId'
+    | 'modelId'
+    | 'effort'
+    | 'contextLimit'
+    | 'subagentModelId'
+    | 'subagentEffort'
+  >,
+  request: ModelRequest,
+): SubagentModel {
+  const subagentModel = settings.subagentModelFor(thread.subagentModelId);
+  const choice = chooseModel(
+    settings,
+    {
+      modelId: subagentModel?.id ?? thread.modelId,
+      effort: thread.subagentEffort ?? thread.effort,
+      contextLimit: thread.contextLimit,
+    },
+    request,
+  );
+
+  const {config: connected, keys, env} = settings.connection(choice.model.id)!;
+  const {model, providerOptions, modelHarness} = resolveModel(
+    {...connected, ...(choice.effort && {effort: choice.effort})},
+    keys,
+    env,
+    {},
+    {feature: 'subagent', threadId: thread.id, projectId: thread.projectId},
+  );
+
+  return {
+    model,
+    modelName: choice.model.name,
+    providerOptions,
+    modelHarness,
+    contextWindow: effectiveContextWindow(connected, choice.contextLimit),
+  };
 }

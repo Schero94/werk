@@ -59,6 +59,8 @@ export interface ChildOptions {
   providerOptions?: ProviderOptions;
   /** The harness for `model`; required in practice when `model` differs from the parent's. */
   modelHarness?: ModelHarness;
+  /** Its context window in tokens; it stops with `context-full` rather than going over. None by default. */
+  contextWindow?: number;
   sandbox?: Sandbox;
   /** Child-scoped background commands, owned by the caller and stopped when the child finishes. */
   jobs?: Jobs;

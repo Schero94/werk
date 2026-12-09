@@ -24,6 +24,7 @@ import {Mark} from '@/features/transcript/question-card';
 import {focusArrived} from '@/lib/focus';
 import {cn} from '@/lib/utils';
 
+import {runsOn} from './runs-on';
 import {StartedThreadsCard} from './started-card';
 import {ThreadsContext} from './threads-context';
 
@@ -629,6 +630,7 @@ function Pending({
 /** The new thread's title, with what it will be told and why folded beneath it. */
 function Details({proposal}: {proposal: ThreadProposal}) {
   const [open, setOpen] = useState(false);
+  const on = runsOn(proposal);
 
   return (
     <div className="flex flex-col px-2.5">
@@ -646,6 +648,11 @@ function Details({proposal}: {proposal: ThreadProposal}) {
           )}
         />
         <span className="min-w-0 truncate">{proposal.title}</span>
+        {on && (
+          <span className="ml-auto shrink-0 pl-2 type-caption text-muted-soft">
+            {on}
+          </span>
+        )}
       </button>
       {open && (
         <div className="mx-1.5 mt-1 mb-1 flex max-h-64 flex-col gap-2 overflow-y-auto border-l border-hairline pl-3">
