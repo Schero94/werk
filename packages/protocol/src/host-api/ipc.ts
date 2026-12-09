@@ -909,6 +909,11 @@ export const invokes = {
     ]),
   ),
   /**
+   * The browser tab the user has in front of the pane in focus: the one its thread's agent acts in from now on. Said
+   * apart from where the tabs sit, since several can be in view at once.
+   */
+  browserSetCurrent: returns()(z.tuple([BrowserId])),
+  /**
    * Opens the find bar over the app window (null) or a browser tab, with `seed` as its query when it isn't blank (the
    * text the user had selected); otherwise the last query. `editor`: the window's focused code editor is searched,
    * through its own find (every line of the file, not only those on screen), instead of the page.
@@ -1143,13 +1148,15 @@ export interface Pushes {
   settingsKey: null;
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
-   * see; `touched` when the user clicked, typed or scrolled in the page themselves.
+   * see; `touched` when the user clicked, typed or scrolled in the page themselves; `pressed` too when that was a
+   * click or a key, which puts the keyboard in the page.
    */
   browserChanged: {
     tab: BrowserTab;
     reveal?: boolean;
     closed?: boolean;
     touched?: boolean;
+    pressed?: boolean;
   };
   /** To the find bar: it was opened, with the query to show and search for. */
   findShow: {query: string};

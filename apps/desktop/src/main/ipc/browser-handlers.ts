@@ -10,6 +10,7 @@ type BrowserHandlers = Pick<
   | 'browserNavigate'
   | 'browserGo'
   | 'browserSetBounds'
+  | 'browserSetCurrent'
   | 'browserThumb'
 >;
 
@@ -22,6 +23,7 @@ export function browserHandlers(browser: AppBrowser): BrowserHandlers {
     browserNavigate: (id, url) => browser.navigate(id, url),
     browserGo: (id, where) => browser.go(id, where),
     browserSetBounds: (id, bounds) => browser.setBounds(id, bounds),
+    browserSetCurrent: id => browser.setCurrent(id),
     browserThumb: id => browser.thumb(id),
   };
 }

@@ -237,7 +237,8 @@ const find = (target: string, pageFirstRef: number, nextRef: number) =>
 
 /**
  * The browser built into the app. Like artifacts, its tabs belong to threads, and a thread can have several; each is
- * its own page, sharing the sign-ins. The agent of a thread drives the tab of that thread the user last looked at.
+ * its own page, sharing the sign-ins. The agent of a thread drives the tab of that thread the user last had in front,
+ * with the focus: of two side by side, the one they last chose.
  */
 export class AppBrowser {
   private readonly tabs = new Map<string, BrowserTabView>();
@@ -274,7 +275,8 @@ export class AppBrowser {
         this.window.push('browserChanged', {
           tab: info,
           ...(how === 'reveal' ? {reveal: true} : {}),
-          ...(how === 'touched' ? {touched: true} : {}),
+          ...(how === 'touched' || how === 'pressed' ? {touched: true} : {}),
+          ...(how === 'pressed' ? {pressed: true} : {}),
         }),
       key => this.onFindKey?.(id, key) ?? false,
     );
@@ -314,13 +316,21 @@ export class AppBrowser {
     return this.get(id).go(where);
   }
 
-  /** Where a tab's page sits, or null when it's hidden. A tab the user shows becomes the one the agent acts in. */
+  /**
+   * Where a tab's page sits, or null when it's hidden. It says nothing of which tab the agent acts in: pages side by
+   * side are all placed again whenever the panes change, or a menu opens over one.
+   */
   setBounds(id: string, bounds: Bounds | null): void {
     const tab = this.tabs.get(id);
     if (!tab) return;
-    if (bounds) this.current.set(tab.threadId, id);
     tab.setBounds(bounds && this.toWindow(bounds));
     this.onPlaced?.(id, tab.placed());
+  }
+
+  /** The tab the user brought to the front, or chose among the ones in view, becomes the one the agent acts in. */
+  setCurrent(id: string): void {
+    const tab = this.tabs.get(id);
+    if (tab) this.current.set(tab.threadId, id);
   }
 
   /** A small picture of a tab's page, for the chat's peek while it's hidden; null when there's nothing to show. */
@@ -417,7 +427,7 @@ class BrowserTabView {
     private readonly window: MainWindow,
     private readonly onChange: (
       tab: BrowserTab,
-      how?: 'reveal' | 'touched',
+      how?: 'reveal' | 'touched' | 'pressed',
     ) => void,
     private readonly onFindKey: (key: FindKey) => boolean,
   ) {}
@@ -889,19 +899,26 @@ class BrowserTabView {
     wc.on('before-input-event', (e, input) => {
       const key = findKey(input, process.platform);
       if (key && this.onFindKey(key)) e.preventDefault();
-      this.window.takeWindowKeys(e, input);
+      // What the app's page does with one of its own keys (the picker for a new tab, a new thread, Settings) is
+      // typed into next, and this page may stay in view beside it: the keyboard goes back with the key.
+      if (this.window.takeWindowKeys(e, input)) this.window.focusPage();
     });
 
     // The user using the page themselves; the agent's own input events come while it acts, so they don't count.
+    // A click or a key puts the keyboard in the page, which the app's window can't see for itself: that's said
+    // sooner than a scroll, so the page's pane takes the focus when the keyboard does.
     let lastTouch = 0;
+    let lastPress = 0;
     wc.on('input-event', (_e, input) => {
       if (this.agentActions > 0) return;
       if (!/^(mouseDown|keyDown|rawKeyDown|mouseWheel)$/.test(input.type))
         return;
       const now = Date.now();
-      if (now - lastTouch < 1000) return;
+      const pressed = input.type !== 'mouseWheel' && now - lastPress >= 250;
+      if (!pressed && now - lastTouch < 1000) return;
       lastTouch = now;
-      this.push('touched');
+      if (pressed) lastPress = now;
+      this.push(pressed ? 'pressed' : 'touched');
     });
 
     wc.on('did-navigate', () => {
@@ -977,7 +994,7 @@ class BrowserTabView {
     }
   }
 
-  push(how?: 'reveal' | 'touched'): void {
+  push(how?: 'reveal' | 'touched' | 'pressed'): void {
     this.onChange(this.info(), how);
   }
 

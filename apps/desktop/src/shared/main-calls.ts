@@ -24,6 +24,7 @@ export const MAIN_CALLS = [
   'browserNavigate',
   'browserGo',
   'browserSetBounds',
+  'browserSetCurrent',
   'browserThumb',
   'findOpen',
   'findQuery',
