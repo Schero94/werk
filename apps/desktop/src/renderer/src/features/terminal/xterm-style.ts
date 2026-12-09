@@ -1,6 +1,7 @@
 import type {ITerminalOptions, ITheme} from '@xterm/xterm';
 
-import {codeFont, cssColor} from '@/lib/code-style';
+import {cssColor, terminalFont} from '@/lib/code-style';
+import {getTerminalSettings} from '@/lib/terminal-settings';
 
 /**
  * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
@@ -37,19 +38,44 @@ function codeTerminalTheme(): ITheme {
 }
 
 /**
- * The look every xterm in the app shares, the Terminal tab and the transcript's run_command calls alike: the code
- * type style (xterm takes line height as a multiple of the size) and the code surface's colours.
+ * The look every xterm in the app shares, the Terminal tab and the transcript's run_command calls alike: the active
+ * theme's terminal/code tokens with any user overrides from Settings -> Terminal layered on top.
  */
 export function terminalLook(): Pick<
   ITerminalOptions,
   'fontFamily' | 'fontSize' | 'lineHeight' | 'theme'
 > {
-  const font = codeFont();
+  const theme = terminalFont();
+  const user = getTerminalSettings();
+  const customFont = user.fontFamily.trim();
 
   return {
-    fontFamily: font.family,
-    fontSize: font.size,
-    lineHeight: font.lineHeight / font.size,
+    fontFamily: customFont ? `${customFont}, ${theme.family}` : theme.family,
+    fontSize: user.fontSize ?? theme.size,
+    lineHeight: user.lineHeight ?? theme.lineHeight / theme.size,
     theme: codeTerminalTheme(),
+  };
+}
+
+/** Full xterm options for interactive Terminal tabs: `terminalLook()` plus cursor and behavior preferences. */
+export function terminalOptions(): Pick<
+  ITerminalOptions,
+  | 'fontFamily'
+  | 'fontSize'
+  | 'lineHeight'
+  | 'theme'
+  | 'cursorStyle'
+  | 'cursorBlink'
+  | 'macOptionIsMeta'
+  | 'scrollback'
+> {
+  const user = getTerminalSettings();
+
+  return {
+    ...terminalLook(),
+    cursorStyle: user.cursorStyle,
+    cursorBlink: user.cursorBlink,
+    macOptionIsMeta: user.macOptionIsMeta,
+    scrollback: user.scrollback,
   };
 }

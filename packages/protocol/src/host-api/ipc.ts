@@ -138,6 +138,7 @@ import type {
   SharedFile,
   StagedChange,
   ThreadEventsSince,
+  TerminalShellConfig,
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
@@ -840,6 +841,26 @@ export const invokes = {
   ),
   /** Forgets a shell's past output, so a tab shown again later doesn't replay what ⌘K cleared. */
   terminalClear: returns()(z.tuple([Id])),
+  /** Local shell configuration used when opening new desktop terminal tabs. */
+  terminalShellConfig: returns<TerminalShellConfig>()(none),
+  /** Updates the local shell configuration persisted on this machine. */
+  setTerminalShellConfig: returns<TerminalShellConfig>()(
+    z.tuple([
+      z.object({
+        shell: z.string().max(1000),
+        args: z.string().max(1000),
+        startupCommand: z.string().max(2000),
+        env: z
+          .array(
+            z.object({
+              key: z.string().max(200),
+              value: z.string().max(4000),
+            }),
+          )
+          .max(100),
+      }),
+    ]),
+  ),
   /** Every built-in browser tab open, in every thread, with its page. */
   browserTabs: returns<BrowserTab[]>()(none),
   /** Opens an empty browser tab in a thread and returns it. */

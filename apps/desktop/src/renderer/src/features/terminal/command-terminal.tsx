@@ -8,6 +8,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
 import {describeQuote} from '@/lib/comments-message';
+import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 
 import {continueLive, type Live, liveAfter, statusOf} from './live-output';
@@ -212,9 +213,23 @@ export function CommandTerminal({
     const fit = new FitAddon();
     t.loadAddon(fit);
     t.open(el);
-    const offTheme = subscribeTheme(() => {
-      t.options.theme = terminalLook().theme;
-    });
+
+    const applyLook = () => {
+      const next = terminalLook();
+      const metricsChanged =
+        t.options.fontFamily !== next.fontFamily ||
+        t.options.fontSize !== next.fontSize ||
+        t.options.lineHeight !== next.lineHeight;
+
+      t.options.theme = next.theme;
+      t.options.fontFamily = next.fontFamily;
+      t.options.fontSize = next.fontSize;
+      t.options.lineHeight = next.lineHeight;
+      if (metricsChanged) refit(t, fit);
+    };
+
+    const offTheme = subscribeTheme(applyLook);
+    const offSettings = subscribeTerminalSettings(applyLook);
 
     // Columns first, so the output wraps once at the width it's shown at. Nothing is written yet, so nothing is above.
     fitToContent(t, fit, fill);
@@ -271,6 +286,7 @@ export function CommandTerminal({
       offSelection.dispose();
       observer.disconnect();
       offTheme();
+      offSettings();
       t.dispose();
       state.current = null;
     };

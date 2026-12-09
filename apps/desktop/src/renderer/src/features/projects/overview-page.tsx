@@ -283,47 +283,51 @@ export function OverviewPage({
     <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-col px-6 pt-8 pb-10">
       <header
         className={cn(
-          'flex items-center gap-3',
-          hasThreads ? 'pb-6' : 'border-b border-hairline-soft pb-5',
+          'flex items-center gap-2.5',
+          hasThreads ? 'pb-5' : 'border-b border-hairline-soft pb-5',
         )}
       >
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) border border-hairline-soft bg-surface-soft">
-          <ProjectGlyph icon={project.icon} size={18} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
-            {project.name}
-          </h1>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <ProjectGlyph icon={project.icon} size={22} />
+        <h1 className="min-w-0 flex-1 truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
+          {project.name}
+        </h1>
+        <div className="flex shrink-0 items-center gap-1">
           {onEditProject && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-7.5 px-2.5 type-caption text-muted-ink hover:text-ink"
-              onClick={onEditProject}
-            >
-              <SettingsIcon size={13} />
-              Settings
-            </Button>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-7 text-muted-ink hover:text-ink"
+                    aria-label="Workspace settings"
+                    onClick={onEditProject}
+                  />
+                }
+              >
+                <SettingsIcon size={14} />
+              </TooltipTrigger>
+              <TooltipContent>Workspace settings</TooltipContent>
+            </Tooltip>
           )}
           {hasThreads && (
             <Button
               type="button"
+              variant="outline"
               size="sm"
-              className="h-7.5 px-3 type-caption"
+              className="h-7 border-hairline bg-surface-soft/60 px-2.5 type-caption text-ink hover:bg-floor-hover"
               onClick={() => void host.newThread(project.id)}
             >
-              <PlusIcon size={12.5} /> New thread
+              <PlusIcon size={12} /> New thread
             </Button>
           )}
         </div>
       </header>
 
       {hasThreads && (
-        <div className="flex flex-wrap items-center gap-2 border-b border-hairline-soft pb-3">
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-4 border-b border-hairline-soft">
+          <div className="flex items-center gap-4">
             {tabs.map(tab => {
               const on = filter === tab.id;
 
@@ -333,10 +337,8 @@ export function OverviewPage({
                   type="button"
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
-                    on
-                      ? 'bg-selected text-ink'
-                      : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
+                    'relative inline-flex cursor-pointer items-center gap-1.5 pb-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
+                    on ? 'text-ink' : 'text-muted-ink hover:text-ink',
                   )}
                 >
                   {tab.label}
@@ -348,6 +350,9 @@ export function OverviewPage({
                   >
                     {tab.count}
                   </span>
+                  {on && (
+                    <span className="absolute right-0 -bottom-px left-0 h-[1.5px] rounded-full bg-ink" />
+                  )}
                 </button>
               );
             })}
@@ -355,18 +360,18 @@ export function OverviewPage({
 
           <span className="flex-1" />
 
-          <div className="relative w-52">
+          <div className="relative mb-1.5 w-44">
             <SearchIcon
-              size={12.5}
-              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
+              size={12}
+              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
             />
             <input
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="Filter threads…"
+              placeholder="Filter…"
               aria-label="Filter threads"
               spellCheck={false}
-              className="h-7 w-full rounded-(--radius-sm) border border-hairline-soft bg-surface-soft/50 pr-7 pl-7.5 type-caption text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:bg-surface-soft"
+              className="h-6.5 w-full rounded-(--radius-sm) border border-transparent bg-transparent pr-6 pl-6.5 type-caption text-ink outline-none placeholder:text-muted-soft hover:bg-floor-hover/60 focus:border-hairline focus:bg-floor-hover"
             />
             {query && (
               <button
@@ -375,7 +380,7 @@ export function OverviewPage({
                 onClick={() => setQuery('')}
                 className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
               >
-                <XIcon size={11.5} />
+                <XIcon size={11} />
               </button>
             )}
           </div>

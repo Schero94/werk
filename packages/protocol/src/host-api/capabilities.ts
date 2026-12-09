@@ -28,6 +28,8 @@ const LOCAL_ONLY_INVOKES = [
   'pagePath',
   'openPage',
   'savePage',
+  'terminalShellConfig',
+  'setTerminalShellConfig',
   'browserTabs',
   'browserOpen',
   'browserClose',

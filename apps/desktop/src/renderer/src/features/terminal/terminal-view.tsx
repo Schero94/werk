@@ -8,10 +8,11 @@ import {Terminal} from '@xterm/xterm';
 import {useEffect, useRef} from 'react';
 
 import {host as rokura, terminals} from '@/lib/host';
+import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
-import {terminalLook} from './xterm-style';
+import {terminalOptions} from './xterm-style';
 
 /**
  * One shell's screen. The shell runs in the desktop app's main process, or on a cloud machine through the host, and
@@ -30,12 +31,7 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     );
 
     if (!el || !api) return;
-    const t = new Terminal({
-      ...terminalLook(),
-      cursorBlink: true,
-      scrollback: 10_000,
-      macOptionIsMeta: true,
-    });
+    const t = new Terminal(terminalOptions());
 
     const fit = new FitAddon();
     t.loadAddon(fit);
@@ -58,10 +54,6 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     }
 
     term.current = t;
-    const offTheme = subscribeTheme(() => {
-      t.options.theme = terminalLook().theme;
-    });
-
     let disposed = false;
 
     // Nothing is written until the screen has its real size: output is laid out for the width the shell was told,
@@ -103,6 +95,32 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
 
       flush();
     };
+
+    const applyLook = () => {
+      if (disposed) return;
+      const next = terminalOptions();
+      const metricsChanged =
+        t.options.fontFamily !== next.fontFamily ||
+        t.options.fontSize !== next.fontSize ||
+        t.options.lineHeight !== next.lineHeight;
+
+      t.options.theme = next.theme;
+      t.options.fontFamily = next.fontFamily;
+      t.options.fontSize = next.fontSize;
+      t.options.lineHeight = next.lineHeight;
+      t.options.cursorStyle = next.cursorStyle;
+      t.options.cursorBlink = next.cursorBlink;
+      t.options.macOptionIsMeta = next.macOptionIsMeta;
+      t.options.scrollback = next.scrollback;
+
+      if (metricsChanged) {
+        webgl?.clearTextureAtlas();
+        resize();
+      }
+    };
+
+    const offTheme = subscribeTheme(applyLook);
+    const offSettings = subscribeTerminalSettings(applyLook);
 
     const offData = api.onTerminalData(e => {
       if (e.id !== id) return;
@@ -159,6 +177,7 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       disposed = true;
       observer.disconnect();
       offTheme();
+      offSettings();
       offData();
       offExit();
       input.dispose();

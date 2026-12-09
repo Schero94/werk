@@ -3,8 +3,14 @@ import {accessSync, chmodSync, constants, existsSync, statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {dirname, join} from 'node:path';
 
-import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
+import type {
+  TerminalShellConfig,
+  TerminalShellEnvVar,
+  TerminalSnapshot,
+} from '@n8n-loop/protocol/host-api/types';
 import {type IPty, spawn} from 'node-pty';
+
+import {parseShellArgs} from './terminal-config';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
 const MAX_BUFFER = 256 * 1024;
@@ -42,7 +48,10 @@ export interface TerminalEvents {
 export class Terminals {
   private readonly shells = new Map<string, Shell>();
 
-  constructor(private readonly events: TerminalEvents) {}
+  constructor(
+    private readonly events: TerminalEvents,
+    private readonly getConfig?: () => TerminalShellConfig,
+  ) {}
 
   /**
    * A login shell for `path`, by id. It actually starts on the first `resize`, once its tab knows how big it is: a
@@ -69,19 +78,23 @@ export class Terminals {
   }
 
   private spawn(shell: Shell, cols: number, rows: number): void {
+    const config = this.getConfig?.();
+    const command = config?.shell.trim() || shellCommand();
+    const args = config?.args.trim()
+      ? parseShellArgs(config.args)
+      : process.platform === 'win32'
+        ? []
+        : ['-l'];
+
     try {
       ensureSpawnHelper();
-      shell.pty = spawn(
-        shellCommand(),
-        process.platform === 'win32' ? [] : ['-l'],
-        {
-          name: 'xterm-256color',
-          cols,
-          rows,
-          cwd: shell.path,
-          env: shellEnv(),
-        },
-      );
+      shell.pty = spawn(command, args, {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd: shell.path,
+        env: shellEnv(config?.env),
+      });
     } catch (err) {
       this.output(
         shell,
@@ -96,6 +109,8 @@ export class Terminals {
     }
 
     shell.pty.onData(data => this.output(shell, data));
+    const startup = config?.startupCommand.trim();
+    if (startup) shell.pty.write(`${startup}\r`);
     if (shell.typed) shell.pty.write(shell.typed);
     shell.typed = '';
     shell.pty.onExit(({exitCode}) => {
@@ -229,18 +244,25 @@ function shellCommand(): string {
   return process.env.SHELL || '/bin/zsh';
 }
 
-/** The app's environment, minus what only makes sense to Electron itself. */
-function shellEnv(): Record<string, string> {
+/** The app's environment, minus what only makes sense to Electron itself, plus any user-configured variables. */
+function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
   const env: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !key.startsWith('ELECTRON_')) env[key] = value;
   }
 
-  return {
-    ...env,
-    TERM: 'xterm-256color',
-    COLORTERM: 'truecolor',
-    TERM_PROGRAM: 'n8n Loop',
-  };
+  env.TERM = 'xterm-256color';
+  env.COLORTERM = 'truecolor';
+
+  if (extra) {
+    for (const entry of extra) {
+      const key = entry.key.trim();
+      if (key) env[key] = entry.value;
+    }
+  }
+
+  env.TERM_PROGRAM = 'n8n Loop';
+
+  return env;
 }

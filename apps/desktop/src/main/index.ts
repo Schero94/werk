@@ -48,6 +48,7 @@ import {serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
+import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
 import {APP_ICON, MainWindow} from './window';
@@ -174,6 +175,8 @@ const onAccountUnauthorized = () => {
   });
 };
 
+const terminalConfig = new TerminalConfigStore(() => app.getPath('userData'));
+
 let terminals: Terminals | undefined;
 let tabs: Tabs | undefined;
 /** What main serves: what only the desktop can, and this computer's terminal tabs (the host has the cloud's). */
@@ -244,13 +247,16 @@ async function connectCloudSession(
 function bootApp(): void {
   safeDispose(() => terminals?.shutdown());
 
-  const shells = new Terminals({
-    onData: (id, data, end) => events.push('terminalData', {id, data, end}),
-    onExit: (id, exitCode) => {
-      events.push('terminalExit', {id, exitCode});
-      placeTabs.terminalExited(id);
+  const shells = new Terminals(
+    {
+      onData: (id, data, end) => events.push('terminalData', {id, data, end}),
+      onExit: (id, exitCode) => {
+        events.push('terminalExit', {id, exitCode});
+        placeTabs.terminalExited(id);
+      },
     },
-  });
+    () => terminalConfig.get(),
+  );
 
   const placeTabs = new Tabs(shells, t => events.push('tabsChanged', t));
   terminals = shells;
@@ -263,6 +269,8 @@ function bootApp(): void {
       shells,
       () => runtime.handlers() as TerminalHandlers | undefined,
     ),
+    terminalShellConfig: () => terminalConfig.get(),
+    setTerminalShellConfig: config => terminalConfig.set(config),
     ...browserHandlers(browser),
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),

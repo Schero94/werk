@@ -178,6 +178,8 @@ export const invokeChannels = {
   terminalWrite: 'terminal:write',
   terminalResize: 'terminal:resize',
   terminalClear: 'terminal:clear',
+  terminalShellConfig: 'terminal:shell-config',
+  setTerminalShellConfig: 'terminal:set-shell-config',
   browserTabs: 'browser:tabs',
   browserOpen: 'browser:open',
   browserClose: 'browser:close',

@@ -4,6 +4,7 @@ import {
   FlaskConicalIcon,
   MonitorIcon,
   PlugIcon,
+  TerminalIcon,
 } from 'lucide-react';
 
 import {ShieldIcon, SparkIcon} from '@/components/icons';
@@ -25,6 +26,15 @@ export const SETTINGS_TABS = [
     blurb: 'Set how n8n Loop looks and reads on this device.',
     keywords:
       'appearance theme dark mode light composer send enter cmd shortcut working status words',
+  },
+  {
+    id: 'terminal',
+    label: 'Terminal',
+    icon: TerminalIcon,
+    blurb:
+      'Fonts, cursor, shell, and startup environment for embedded terminal tabs.',
+    keywords:
+      'terminal font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
   },
   {
     id: 'models',

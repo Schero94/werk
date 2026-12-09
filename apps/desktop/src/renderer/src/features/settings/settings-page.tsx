@@ -14,6 +14,7 @@ import {
   ModelsTab,
 } from './models-tab';
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
+import {TerminalTab} from './terminal-tab';
 import {UpdatesTab} from './updates-tab';
 
 export function SettingsPage({
@@ -53,6 +54,7 @@ export function SettingsPage({
         )}
 
         {tab === 'editor' && <EditorTab blurb={current.blurb} />}
+        {tab === 'terminal' && <TerminalTab blurb={current.blurb} />}
         {tab === 'models' && (
           <ModelsTab
             settings={settings}

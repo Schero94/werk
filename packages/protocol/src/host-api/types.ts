@@ -888,6 +888,24 @@ export interface TerminalSnapshot {
   end: number;
 }
 
+/** One extra environment variable passed into local desktop shells. */
+export interface TerminalShellEnvVar {
+  key: string;
+  value: string;
+}
+
+/** Local shell configuration for desktop terminal tabs, persisted on this machine. */
+export interface TerminalShellConfig {
+  /** Shell executable path; empty string uses the system default ($SHELL / COMSPEC). */
+  shell: string;
+  /** Arguments passed to the shell; empty string uses the default (`-l` on POSIX). */
+  args: string;
+  /** Optional command written to the shell once it starts. */
+  startupCommand: string;
+  /** Extra environment variables merged into every local shell. */
+  env: TerminalShellEnvVar[];
+}
+
 /**
  * Progress of an ephemeral `/btw` side question on a thread. Never persisted to the thread's log or history;
  * `id` lets the client ignore stale chunks after the user asks a new question or dismisses the card.
