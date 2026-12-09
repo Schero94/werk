@@ -1,14 +1,6 @@
-import {MessagesSquareIcon} from 'lucide-react';
-
 import {SettingsIcon} from '@/components/icons';
 
 export const PROJECT_TABS = [
-  {
-    id: 'threads',
-    label: 'Threads',
-    icon: MessagesSquareIcon,
-    blurb: 'Every thread in this workspace, most recently updated first.',
-  },
   {
     id: 'general',
     label: 'General',

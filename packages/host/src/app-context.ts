@@ -1100,7 +1100,11 @@ export class AppContext {
     }
 
     if (this.env.cloudOnly) {
-      if (!store.activeThreadId && store.draftPlacement !== 'cloud') {
+      if (
+        !store.activeThreadId &&
+        !store.overview &&
+        store.draftPlacement !== 'cloud'
+      ) {
         store.setActive(
           store.activeProjectId,
           null,

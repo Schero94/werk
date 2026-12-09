@@ -68,6 +68,7 @@ export class WorkspaceFile implements DataBackend {
         draftWorktreeId: s.draftWorktreeId,
       }),
       ...(s.draftPlacement !== undefined && {draftPlacement: s.draftPlacement}),
+      ...(s.overview !== undefined && {overview: s.overview}),
     };
 
     return [selection];
@@ -90,6 +91,7 @@ export class WorkspaceFile implements DataBackend {
       const {id: _, ...rest} = selection;
       delete s.draftWorktreeId;
       delete s.draftPlacement;
+      delete s.overview;
       Object.assign(s, rest);
     }
 

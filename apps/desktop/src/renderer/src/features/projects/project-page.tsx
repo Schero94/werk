@@ -4,7 +4,6 @@ import {
   DEFAULT_WORKTREE_COPY,
   type Project,
   type ProjectIcon,
-  type ThreadSummary,
   type WorktreeCopy,
   worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
@@ -65,7 +64,6 @@ import {
   sourceInput,
   sourceKey,
 } from './sources';
-import {ThreadList} from './thread-list';
 
 interface Draft {
   input: SourceInput;
@@ -104,13 +102,10 @@ const splitPatterns = (s: string) =>
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
   project,
-  threads = [],
-  tab = 'threads',
+  tab = 'general',
   onClose,
 }: {
   project?: Project;
-  /** The project's threads, most recently updated first. */
-  threads?: ThreadSummary[];
   tab?: ProjectTabId;
   onClose: () => void;
 }) {
@@ -360,187 +355,156 @@ export function ProjectPage({
   return (
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>
       <PageBody key={tab}>
-        <SettingsHeader title={current.label} description={current.blurb}>
-          {tab === 'threads' && (
-            <Button
-              size="sm"
-              onClick={() => {
-                void host.newThread(project.id);
-                onClose();
-              }}
-            >
-              <PlusIcon size={13} /> New thread
-            </Button>
-          )}
-        </SettingsHeader>
+        <SettingsHeader title={current.label} description={current.blurb} />
 
-        {tab === 'threads' ? (
-          <ThreadList
-            threads={threads}
-            onOpen={id => {
-              void host.openThread(id);
-              onClose();
-            }}
-          />
-        ) : (
-          <>
-            <PageForm onSubmit={onSubmit}>
-              <SettingsGroup>
-                <SettingsGroupHead>
-                  <SettingsGroupTitle>Workspace</SettingsGroupTitle>
-                </SettingsGroupHead>
-                <SettingsCard>
-                  <SettingsRow
-                    title="Name and icon"
-                    description="Shown in the sidebar and the title bar."
-                  >
-                    <div className="flex items-center gap-2 max-md:w-full">
-                      <ProjectIconPicker value={icon} onChange={setIcon} />
-                      <Input
-                        id="project-name"
-                        aria-label="Workspace name"
-                        className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
-                        value={name}
-                        onChange={e => setName(e.target.value)}
-                        placeholder={drafts[0]?.name ?? 'My workspace'}
-                      />
-                    </div>
-                  </SettingsRow>
-                </SettingsCard>
-              </SettingsGroup>
+        <PageForm onSubmit={onSubmit}>
+          <SettingsGroup>
+            <SettingsGroupHead>
+              <SettingsGroupTitle>Workspace</SettingsGroupTitle>
+            </SettingsGroupHead>
+            <SettingsCard>
+              <SettingsRow
+                title="Name and icon"
+                description="Shown in the sidebar and the title bar."
+              >
+                <div className="flex items-center gap-2 max-md:w-full">
+                  <ProjectIconPicker value={icon} onChange={setIcon} />
+                  <Input
+                    id="project-name"
+                    aria-label="Workspace name"
+                    className="h-8 w-64 max-md:min-w-0 max-md:flex-1"
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder={drafts[0]?.name ?? 'My workspace'}
+                  />
+                </div>
+              </SettingsRow>
+            </SettingsCard>
+          </SettingsGroup>
 
-              <SettingsGroup>
-                <SettingsGroupHead>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <SettingsGroupTitle>
-                      {onLaptop ? 'Folders' : 'Repositories'}{' '}
-                      <SettingsCount>{drafts.length}</SettingsCount>
-                    </SettingsGroupTitle>
-                    <SettingsGroupHint>
-                      {onLaptop
-                        ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
-                        : 'Each thread clones these into its own cloud sandbox.'}
-                    </SettingsGroupHint>
-                  </div>
-                  {(drafts.length > 0 || onLaptop) && (
-                    <AddMenu onAdd={add} variant="outline" />
-                  )}
-                </SettingsGroupHead>
-                <FolderList
-                  drafts={drafts}
-                  firstFolder={firstFolder}
-                  folderCount={folderCount}
-                  onAdd={add}
-                  onRemove={draft =>
-                    setDrafts(current => current.filter(x => x !== draft))
-                  }
-                />
-              </SettingsGroup>
-
-              <SettingsGroup>
-                <SettingsGroupHead>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <SettingsGroupTitle>Behaviour</SettingsGroupTitle>
-                    <SettingsGroupHint>
-                      {hasGit
-                        ? 'How threads in this workspace commit and remember.'
-                        : 'How threads in this workspace use memory.'}
-                    </SettingsGroupHint>
-                  </div>
-                </SettingsGroupHead>
-                <SettingsCard>
-                  {hasGit && (
-                    <SettingsRow
-                      title="Warn about files other threads changed"
-                      description="Threads in the same checkout can touch the same files. Before committing, list them and ask whether to commit only this thread's edits, include everything, or leave them out."
-                    >
-                      <Switch
-                        aria-label="Warn about files other threads changed"
-                        checked={warnShared}
-                        onCheckedChange={setWarnShared}
-                      />
-                    </SettingsRow>
-                  )}
-                  <SettingsRow
-                    title="Use long-term memory"
-                    description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this workspace's threads out of memory entirely."
-                  >
-                    <Switch
-                      aria-label="Use long-term memory"
-                      checked={memoryOn}
-                      onCheckedChange={setMemoryOn}
-                    />
-                  </SettingsRow>
-                  {hasGit && (
-                    <SettingsRow
-                      title="Copy into new worktrees"
-                      description={
-                        copied.length ? (
-                          <>
-                            New worktrees get{' '}
-                            <span className="font-mono text-xs text-ink">
-                              {copied.join(', ')}
-                            </span>
-                          </>
-                        ) : (
-                          'New worktrees get no copied files.'
-                        )
-                      }
-                    >
-                      {copyMode !== 'default' && (
-                        <Input
-                          aria-label="This workspace's patterns"
-                          className="h-8 w-48 font-mono text-xs max-md:w-full"
-                          value={ownCopy}
-                          placeholder={
-                            copyMode === 'add' ? 'Nothing more' : 'Nothing'
-                          }
-                          spellCheck={false}
-                          onChange={e => setOwnCopy(e.target.value)}
-                        />
-                      )}
-                      <SettingsSelect
-                        title="Copy into new worktrees"
-                        aria-label="How this workspace uses the default"
-                        label={
-                          COPY_MODES.find(m => m.value === copyMode)!.label
-                        }
-                        value={copyMode}
-                        onValueChange={v => setCopyMode(v as CopyMode)}
-                        options={COPY_MODES}
-                      />
-                    </SettingsRow>
-                  )}
-                </SettingsCard>
-              </SettingsGroup>
-
-              {error && (
-                <Alert variant="destructive">
-                  <CircleAlertIcon />
-                  <AlertDescription>{error}</AlertDescription>
-                </Alert>
+          <SettingsGroup>
+            <SettingsGroupHead>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <SettingsGroupTitle>
+                  {onLaptop ? 'Folders' : 'Repositories'}{' '}
+                  <SettingsCount>{drafts.length}</SettingsCount>
+                </SettingsGroupTitle>
+                <SettingsGroupHint>
+                  {onLaptop
+                    ? 'n8n Loop reads and changes files only inside these. Commands run in the first one.'
+                    : 'Each thread clones these into its own cloud sandbox.'}
+                </SettingsGroupHint>
+              </div>
+              {(drafts.length > 0 || onLaptop) && (
+                <AddMenu onAdd={add} variant="outline" />
               )}
-
-              <PageActions>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={onClose}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" size="sm">
-                  Save
-                </Button>
-              </PageActions>
-            </PageForm>
-            <DeleteProjectSection
-              name={project.name}
-              onDelete={() => void remove()}
+            </SettingsGroupHead>
+            <FolderList
+              drafts={drafts}
+              firstFolder={firstFolder}
+              folderCount={folderCount}
+              onAdd={add}
+              onRemove={draft =>
+                setDrafts(current => current.filter(x => x !== draft))
+              }
             />
-          </>
-        )}
+          </SettingsGroup>
+
+          <SettingsGroup>
+            <SettingsGroupHead>
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <SettingsGroupTitle>Behaviour</SettingsGroupTitle>
+                <SettingsGroupHint>
+                  {hasGit
+                    ? 'How threads in this workspace commit and remember.'
+                    : 'How threads in this workspace use memory.'}
+                </SettingsGroupHint>
+              </div>
+            </SettingsGroupHead>
+            <SettingsCard>
+              {hasGit && (
+                <SettingsRow
+                  title="Warn about files other threads changed"
+                  description="Threads in the same checkout can touch the same files. Before committing, list them and ask whether to commit only this thread's edits, include everything, or leave them out."
+                >
+                  <Switch
+                    aria-label="Warn about files other threads changed"
+                    checked={warnShared}
+                    onCheckedChange={setWarnShared}
+                  />
+                </SettingsRow>
+              )}
+              <SettingsRow
+                title="Use long-term memory"
+                description="Threads see what was remembered in earlier ones, and suggest new facts to keep. Off keeps this workspace's threads out of memory entirely."
+              >
+                <Switch
+                  aria-label="Use long-term memory"
+                  checked={memoryOn}
+                  onCheckedChange={setMemoryOn}
+                />
+              </SettingsRow>
+              {hasGit && (
+                <SettingsRow
+                  title="Copy into new worktrees"
+                  description={
+                    copied.length ? (
+                      <>
+                        New worktrees get{' '}
+                        <span className="font-mono text-xs text-ink">
+                          {copied.join(', ')}
+                        </span>
+                      </>
+                    ) : (
+                      'New worktrees get no copied files.'
+                    )
+                  }
+                >
+                  {copyMode !== 'default' && (
+                    <Input
+                      aria-label="This workspace's patterns"
+                      className="h-8 w-48 font-mono text-xs max-md:w-full"
+                      value={ownCopy}
+                      placeholder={
+                        copyMode === 'add' ? 'Nothing more' : 'Nothing'
+                      }
+                      spellCheck={false}
+                      onChange={e => setOwnCopy(e.target.value)}
+                    />
+                  )}
+                  <SettingsSelect
+                    title="Copy into new worktrees"
+                    aria-label="How this workspace uses the default"
+                    label={COPY_MODES.find(m => m.value === copyMode)!.label}
+                    value={copyMode}
+                    onValueChange={v => setCopyMode(v as CopyMode)}
+                    options={COPY_MODES}
+                  />
+                </SettingsRow>
+              )}
+            </SettingsCard>
+          </SettingsGroup>
+
+          {error && (
+            <Alert variant="destructive">
+              <CircleAlertIcon />
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+
+          <PageActions>
+            <Button type="button" size="sm" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm">
+              Save
+            </Button>
+          </PageActions>
+        </PageForm>
+        <DeleteProjectSection
+          name={project.name}
+          onDelete={() => void remove()}
+        />
       </PageBody>
     </Page>
   );

@@ -179,6 +179,11 @@ export class WorkspaceStore {
     return this.selection.draftPlacement;
   }
 
+  /** Whether the open project's Overview is showing instead of a thread. */
+  get overview(): boolean {
+    return this.selection.overview;
+  }
+
   /** Where a thread, or the blank one (null), runs. */
   placement(threadId: string | null): 'local' | 'cloud' {
     return threadId
@@ -253,6 +258,11 @@ export class WorkspaceStore {
     placement: 'local' | 'cloud' = 'local',
   ): void {
     this.selection.set(projectId, threadId, worktreeId, placement);
+  }
+
+  /** Opens a project's Overview: no thread open, and no blank one. */
+  setOverview(projectId: string): void {
+    this.selection.setOverview(projectId);
   }
 
   /** Coalesces multiple mutations into a single commit; see `DataStore.batch`. */

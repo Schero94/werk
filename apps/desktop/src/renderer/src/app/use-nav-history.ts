@@ -13,6 +13,8 @@ const LIMIT = 100;
  */
 export interface NavLocation {
   thread: string | null;
+  /** The project whose Overview is open, with no thread. */
+  overview: string | null;
   view: View;
   settingsTab: string;
   settingsProvider: string | null;
@@ -44,7 +46,7 @@ function visible(l: NavLocation): string {
             context: l.view.page.kind === 'context',
           };
 
-  return JSON.stringify({thread: l.thread, ...page});
+  return JSON.stringify({thread: l.thread, overview: l.overview, ...page});
 }
 
 /** Whether a Bots page is what's on screen, rather than a page over it. */
@@ -75,8 +77,12 @@ export function useNavHistory(
     const want = pending.current;
 
     if (want) {
-      // Still waiting for the thread to open.
-      if (want.thread !== location.thread) return;
+      // Still waiting for the thread, or the Overview, to open.
+      if (
+        want.thread !== location.thread ||
+        want.overview !== location.overview
+      )
+        return;
       pending.current = null;
 
       if (visible(want) !== key) {
@@ -118,6 +124,17 @@ export function useNavHistory(
     if (entry.thread && entry.thread !== location.thread && !isHubPage(entry)) {
       pending.current = entry;
       void host.openThread(entry.thread);
+
+      return;
+    }
+
+    if (
+      entry.overview &&
+      entry.overview !== location.overview &&
+      !isHubPage(entry)
+    ) {
+      pending.current = entry;
+      void host.openOverview(entry.overview);
 
       return;
     }

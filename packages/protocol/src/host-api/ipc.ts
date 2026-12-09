@@ -233,6 +233,8 @@ export const invokes = {
     z.tuple([Id, Id.nullable().optional(), Placement.optional()]),
   ),
   openThread: returns()(z.tuple([Id])),
+  /** Opens a project's Overview: its thread closes, and no blank one takes its place. */
+  openOverview: returns()(z.tuple([Id])),
   /** Warms a thread's events on the host ahead of a click (e.g. sidebar hover). */
   prefetchThread: returns()(z.tuple([Id])),
   /** A page covers the open thread (true) or no longer does, so the host knows whether the user can see it. */

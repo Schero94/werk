@@ -35,6 +35,19 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
         return Reflect.apply(value, window.n8nLoop, args);
       };
 
+    // Opening Overview leaves any cover or thread page even when Overview is already open underneath, and cancels an
+    // in-flight optimistic thread open so it doesn't swallow the Overview session.
+    if (key === 'openOverview')
+      return (...args: unknown[]) => {
+        window.dispatchEvent(
+          new CustomEvent<string>(OPEN_OVERVIEW_EVENT, {
+            detail: args[0] as string,
+          }),
+        );
+
+        return Reflect.apply(value, window.n8nLoop, args);
+      };
+
     if (key !== 'newThread') return value;
 
     // Starting a thread on the draft already open pushes no new session, so tell the app to leave its pages itself.
@@ -51,6 +64,9 @@ export const NEW_THREAD_EVENT = 'n8n-loop:new-thread';
 
 /** Fired on every `host.openThread` call, before it reaches the host; `detail` is the thread's id. */
 export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
+
+/** Fired on every `host.openOverview` call, before it reaches the host; `detail` is the project's id. */
+export const OPEN_OVERVIEW_EVENT = 'n8n-loop:open-overview';
 
 /** Fired when a remote host's event stream reconnects after a drop, so missed events can be caught up. */
 export const HOST_RECONNECTED_EVENT = 'n8n-loop:host-reconnected';

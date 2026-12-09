@@ -29,7 +29,11 @@ import {
 import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
-import {ProjectPage, type ProjectTabId} from '@/features/projects';
+import {
+  OverviewPage,
+  ProjectPage,
+  type ProjectTabId,
+} from '@/features/projects';
 import {SettingsPage, type SettingsTabId} from '@/features/settings';
 import {canNewWorktree, requestNewWorktree} from '@/features/sidebar';
 import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
@@ -61,6 +65,7 @@ export type MainPageKind =
   | 'changes'
   | 'context'
   | 'project'
+  | 'overview'
   | 'welcome'
   | 'start-error'
   | 'cloud-setup'
@@ -339,23 +344,30 @@ export function MainPage(props: Props): ReactNode {
         <ProjectPage
           key={editingProject?.id ?? 'new'}
           project={editingProject ?? undefined}
-          threads={
-            editingProject
-              ? // Runs of the old automations are listed with the bot that took each over.
-                workspace.threads.filter(
-                  t =>
-                    t.projectId === editingProject.id &&
-                    !t.automationId &&
-                    !t.reviewOf &&
-                    !t.privateTo,
-                )
-              : []
-          }
           tab={props.projectTab}
           onClose={nav.closeProject}
         />
       );
     }
+
+    case 'overview':
+      return (
+        project && (
+          <OverviewPage
+            key={project.id}
+            project={project}
+            onEditProject={() => nav.openProject(project)}
+            // Runs of the old automations are listed with the bot that took each over.
+            threads={workspace.threads.filter(
+              t =>
+                t.projectId === project.id &&
+                !t.automationId &&
+                !t.reviewOf &&
+                !t.privateTo,
+            )}
+          />
+        )
+      );
 
     case 'welcome':
       return (

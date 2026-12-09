@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ListIcon} from 'lucide-react';
+import {LayoutGridIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {
@@ -48,6 +48,7 @@ import {ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
+  SidebarNav,
   SidebarScroll,
   SidebarSection,
   SidebarTop,
@@ -225,10 +226,15 @@ export function ProjectColumn({
     );
   };
 
+  // The workspace's Overview is open, with no thread.
+  const overviewOpen =
+    workspace.activeProjectId === project.id && Boolean(workspace.overview);
+
   // The new thread view, open in this project, keeps the New thread button lit.
   const drafting =
     workspace.activeProjectId === project.id &&
-    workspace.activeThreadId === null;
+    workspace.activeThreadId === null &&
+    !workspace.overview;
 
   const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
 
@@ -271,12 +277,6 @@ export function ProjectColumn({
                       Open terminal
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem
-                    onClick={() => onEditProject(project, 'threads')}
-                  >
-                    <ListIcon size={13} />
-                    All threads
-                  </DropdownMenuItem>
                 </>
               )
             }
@@ -284,6 +284,20 @@ export function ProjectColumn({
         }
       />
       <SidebarScroll className="pt-0.5">
+        {/* The workspace's own page: every thread in it, with none open. */}
+        <div className="pb-1">
+          <SidebarNav
+            active={overviewOpen}
+            aria-current={overviewOpen ? 'page' : undefined}
+            onClick={() => {
+              onOpenThread?.();
+              void host.openOverview(project.id);
+            }}
+          >
+            <LayoutGridIcon size={14} />
+            Overview
+          </SidebarNav>
+        </div>
         <SidebarSection
           // 6px down puts the caption level with the rail's Projects button, as the header is with the logo.
           className={plain ? 'mt-1.5' : 'mt-1.5 mb-2'}
@@ -464,7 +478,9 @@ export function HomeColumn({
     (workspace.activePlacement === 'cloud' ? 'cloud' : 'local');
 
   const drafting =
-    workspace.activeProjectId !== null && workspace.activeThreadId === null
+    workspace.activeProjectId !== null &&
+    workspace.activeThreadId === null &&
+    !workspace.overview
       ? `${workspace.activeProjectId}:${openPlace}`
       : null;
 
@@ -508,7 +524,8 @@ export function HomeColumn({
               <NewThreadAction
                 active={
                   workspace.activeProjectId !== null &&
-                  workspace.activeThreadId === null
+                  workspace.activeThreadId === null &&
+                  !workspace.overview
                 }
                 onClick={onNewThread}
               />

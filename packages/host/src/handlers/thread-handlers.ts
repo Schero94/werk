@@ -49,6 +49,7 @@ type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
   | 'openThread'
+  | 'openOverview'
   | 'prefetchThread'
   | 'coverThread'
   | 'renameThread'
@@ -242,6 +243,15 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
+    },
+
+    openOverview(projectId) {
+      if (!store.project(projectId)) throw new Error('Project not found.');
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
+      ctx.store.batch(() => store.setOverview(projectId));
+      ctx.broadcastWorkspace();
+      void ctx.broadcastSession();
     },
 
     prefetchThread(id) {

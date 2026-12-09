@@ -28,6 +28,24 @@ export class SelectionState {
     return this.file.data.draftPlacement ?? this.defaultPlacement;
   }
 
+  /** Whether the project's Overview is open: no thread, not even a blank one. */
+  get overview(): boolean {
+    return Boolean(this.file.data.overview);
+  }
+
+  /** Opens a project's Overview, closing its thread without starting a blank one. */
+  setOverview(projectId: string): void {
+    this.file.refresh();
+    const {data} = this.file;
+    data.activeProjectId = projectId;
+    data.activeThreadId = null;
+    data.draftWorktreeId = null;
+    data.draftPlacement = null;
+    data.overview = true;
+    this.check();
+    this.file.save();
+  }
+
   /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
   set(
     projectId: string | null,
@@ -41,6 +59,7 @@ export class SelectionState {
     data.activeThreadId = threadId;
     data.draftWorktreeId = threadId ? null : worktreeId;
     data.draftPlacement = !threadId && placement === 'cloud' ? 'cloud' : null;
+    data.overview = null;
     this.check();
     this.file.save();
   }
@@ -54,8 +73,11 @@ export class SelectionState {
   /** Opens another project, unsaved, when `id` was the open one. */
   closeProject(id: string): void {
     const {data} = this.file;
-    if (data.activeProjectId === id)
+
+    if (data.activeProjectId === id) {
       data.activeProjectId = data.projects[0]?.id ?? null;
+      data.overview = null;
+    }
   }
 
   /** Lets go of what no longer exists: a removed project, thread or worktree. Unsaved. */
@@ -81,5 +103,6 @@ export class SelectionState {
     }
 
     if (data.activeThreadId) data.draftPlacement = null;
+    if (data.activeThreadId || !data.activeProjectId) data.overview = null;
   }
 }

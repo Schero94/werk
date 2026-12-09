@@ -42,7 +42,12 @@ import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
 import {archiveThreads} from '@/lib/archive';
-import {host, NEW_THREAD_EVENT, OPEN_THREAD_EVENT} from '@/lib/host';
+import {
+  host,
+  NEW_THREAD_EVENT,
+  OPEN_OVERVIEW_EVENT,
+  OPEN_THREAD_EVENT,
+} from '@/lib/host';
 import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
@@ -415,10 +420,12 @@ export function MobileShell({
 
     window.addEventListener(OPEN_THREAD_EVENT, onOpen);
     window.addEventListener(NEW_THREAD_EVENT, onOpen);
+    window.addEventListener(OPEN_OVERVIEW_EVENT, onOpen);
 
     return () => {
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       window.removeEventListener(NEW_THREAD_EVENT, onOpen);
+      window.removeEventListener(OPEN_OVERVIEW_EVENT, onOpen);
     };
   }, []);
 

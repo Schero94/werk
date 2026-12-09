@@ -29,6 +29,7 @@ export function Titlebar({
   projectTab,
   projectSettings,
   creatingProject = false,
+  overview = false,
   project,
   place,
   tabs,
@@ -58,6 +59,8 @@ export function Titlebar({
   projectSettings: Project | undefined;
   /** The new-project form is open; the breadcrumb names it instead of the thread. */
   creatingProject?: boolean;
+  /** The project's Overview is open: the breadcrumb ends on it instead of a thread. */
+  overview?: boolean;
   project: Project | undefined;
   /**
    * Where the thread works, for a git project: Local's branch, a worktree, or Cloud. Shown after the project name in
@@ -176,6 +179,15 @@ export function Titlebar({
             <FolderPlusIcon size={14} />
             <BreadcrumbText className="text-ink">New workspace</BreadcrumbText>
           </span>
+        </Breadcrumb>
+      ) : overview && project ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <ProjectGlyph icon={project.icon} size={14} />
+            <BreadcrumbText>{project.name}</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>Overview</BreadcrumbCurrent>
         </Breadcrumb>
       ) : bot ? (
         <Breadcrumb>

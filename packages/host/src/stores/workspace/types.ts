@@ -136,6 +136,8 @@ export interface Selection {
   draftWorktreeId?: string | null;
   /** Where the blank thread will run, when it isn't this computer. */
   draftPlacement?: 'cloud' | null;
+  /** The project's Overview is open instead of a thread: no thread, and no blank one either. */
+  overview?: true | null;
 }
 
 /** workspace.json as it's kept in memory. */

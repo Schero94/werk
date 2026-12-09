@@ -158,6 +158,13 @@ export class WorkspaceRecords {
         if (p === undefined) delete selection().draftPlacement;
         else selection().draftPlacement = p;
       },
+      get overview() {
+        return selection().overview;
+      },
+      set overview(on) {
+        if (on === undefined) delete selection().overview;
+        else selection().overview = on;
+      },
     };
   }
 }

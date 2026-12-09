@@ -1,0 +1,475 @@
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  FileInputIcon,
+  SearchIcon,
+  SettingsIcon,
+  XIcon,
+} from 'lucide-react';
+import {useMemo, useState} from 'react';
+
+import {PlusIcon, TrashIcon} from '@/components/icons';
+import {Mascot} from '@/components/mascot';
+import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {ProjectGlyph} from '@/features/projects/project-icon';
+import {isPlainProject} from '@/features/sidebar/project-places';
+import {hasMark} from '@/features/sidebar/thread-needs';
+import {threadPlace} from '@/features/sidebar/thread-place';
+import {ThreadStatusMark} from '@/features/sidebar/thread-row';
+import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
+import {archiveThreads} from '@/lib/archive';
+import {host} from '@/lib/host';
+import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
+
+type Filter = 'active' | 'archived' | 'all';
+
+type ThreadState =
+  | 'waiting'
+  | 'failed'
+  | 'interrupted'
+  | 'running'
+  | 'unread'
+  | 'idle';
+
+function stateOf(t: ThreadSummary): ThreadState {
+  if (t.status === 'waiting') return 'waiting';
+  if (t.failed) return 'failed';
+  if (t.interrupted) return 'interrupted';
+  if (t.status === 'running') return 'running';
+  if (t.unread) return 'unread';
+
+  return 'idle';
+}
+
+const STATE_RANK: Record<ThreadState, number> = {
+  waiting: 0,
+  failed: 1,
+  interrupted: 2,
+  running: 3,
+  unread: 4,
+  idle: 5,
+};
+
+/** Compact state label and colour matching the sidebar's ThreadItem. */
+function threadStatus(
+  thread: ThreadSummary,
+  archived: boolean,
+): {label: string; tone: string} {
+  if (archived) return {label: 'Archived', tone: 'text-muted-soft'};
+  if (thread.status === 'running')
+    return {label: 'Running', tone: 'text-muted-soft'};
+  if (thread.status === 'waiting')
+    return {label: 'Needs input', tone: 'font-medium text-attention-ink'};
+  if (thread.failed) return {label: 'Failed', tone: 'font-medium text-danger'};
+  if (thread.interrupted)
+    return {label: 'Interrupted', tone: 'font-medium text-danger'};
+  if (thread.unread) return {label: 'Finished', tone: 'text-muted-soft'};
+
+  return {
+    label: 'Idle',
+    tone: 'text-muted-soft dark:text-[color-mix(in_oklch,var(--color-muted-soft)_86%,var(--color-floor))]',
+  };
+}
+
+function importedSourceLabel(thread: ThreadSummary): string | null {
+  const imported = thread.imported;
+  if (!imported) return null;
+
+  if (imported.source?.kind === 'agent-session')
+    return imported.source.agent === 'claude' ? 'Claude Code' : 'Codex';
+
+  return 'Imported';
+}
+
+function shortenPath(raw: string): string {
+  return raw.replace(/^\/(?:Users|home)\/[^/]+/, '~');
+}
+
+function sourceLabel(project: Project): string | null {
+  const first = project.sources[0];
+  if (!first) return null;
+  const base = first.kind === 'folder' ? shortenPath(first.path) : first.url;
+  const extra = project.sources.length - 1;
+
+  return extra > 0 ? `${base} +${extra}` : base;
+}
+
+function ThreadListRow({
+  thread,
+  project,
+  localBranch,
+  cloudBranch,
+}: {
+  thread: ThreadSummary;
+  project: Project;
+  localBranch: string | null;
+  cloudBranch: string | null;
+}) {
+  const archived = Boolean(thread.archivedAt);
+  const mark = !archived && hasMark(thread);
+  const needsYou = mark && thread.status !== 'running';
+  const status = threadStatus(thread, archived);
+  const place = threadPlace(thread, project, localBranch, cloudBranch);
+  const importedFrom = importedSourceLabel(thread);
+
+  return (
+    <li>
+      <div className="group/row relative flex items-center rounded-(--radius-sm) transition-colors duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover">
+        <button
+          type="button"
+          onClick={() => void host.openThread(thread.id)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 pr-2 pl-2.5 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span
+              className={cn(
+                'truncate type-small',
+                archived
+                  ? 'font-normal text-muted-ink'
+                  : needsYou
+                    ? 'font-semibold text-ink'
+                    : 'font-normal text-prose',
+              )}
+            >
+              {thread.title}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5 type-caption">
+              <span className={cn('shrink-0', status.tone)}>
+                {status.label}
+              </span>
+              {place && (
+                <>
+                  <span aria-hidden className="shrink-0 text-muted-soft">
+                    ·
+                  </span>
+                  <span className="flex min-w-0 items-center gap-1 text-muted-soft">
+                    <span className="flex shrink-0">{place.icon}</span>
+                    <span className="truncate font-mono text-[11px] tracking-[0.01em]">
+                      {place.label}
+                    </span>
+                  </span>
+                </>
+              )}
+              {importedFrom && (
+                <>
+                  <span aria-hidden className="shrink-0 text-muted-soft">
+                    ·
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-muted-soft">
+                    <FileInputIcon size={10.5} className="shrink-0" />
+                    <span>{importedFrom}</span>
+                  </span>
+                </>
+              )}
+            </span>
+          </span>
+        </button>
+
+        <span className="grid shrink-0 pr-2 *:col-start-1 *:row-start-1">
+          <span className="flex items-center justify-end gap-2 transition-opacity duration-(--duration-fast) group-focus-within/row:pointer-events-none group-focus-within/row:opacity-0 group-hover/row:pointer-events-none group-hover/row:opacity-0 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:opacity-0">
+            {mark && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className="flex size-4 items-center justify-center"
+                      aria-label={status.label}
+                    />
+                  }
+                >
+                  <ThreadStatusMark thread={thread} titled={false} />
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  <span className={status.tone}>{status.label}</span>
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <span className="pointer-events-none text-right type-caption text-muted-soft tabular-nums dark:text-[color-mix(in_oklch,var(--color-muted-soft)_90%,var(--color-floor))]">
+              {relativeTime(thread.updatedAt)}
+            </span>
+          </span>
+          <span className="pointer-events-none flex items-center justify-end gap-0.5 opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
+              title={archived ? 'Unarchive' : 'Archive'}
+              aria-label={archived ? 'Unarchive thread' : 'Archive thread'}
+              onClick={() => void archiveThreads([thread.id], !archived)}
+            >
+              {archived ? (
+                <ArchiveRestoreIcon size={12.5} />
+              ) : (
+                <ArchiveIcon size={12.5} />
+              )}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="size-6"
+              title="Delete"
+              aria-label="Delete thread"
+              onClick={() => {
+                if (confirm(`Delete "${thread.title}"? This can't be undone.`))
+                  void host.deleteThread(thread.id);
+              }}
+            >
+              <TrashIcon size={12.5} />
+            </Button>
+          </span>
+        </span>
+      </div>
+    </li>
+  );
+}
+
+/**
+ * A workspace's Overview: its own page, with no thread open behind it. Shows the workspace header and a filterable
+ * list of every thread in the workspace, styled after the sidebar's thread rows.
+ */
+export function OverviewPage({
+  project,
+  threads: all,
+  onEditProject,
+}: {
+  project: Project;
+  /** The workspace's threads, most recently updated first. */
+  threads: ThreadSummary[];
+  onEditProject?: () => void;
+}) {
+  const [filter, setFilter] = useState<Filter>('active');
+  const [query, setQuery] = useState('');
+
+  const localStatus = cachedWorktreeStatus(project.id, 'local');
+  const plain = isPlainProject(localStatus, project);
+  const localBranch = plain ? null : (localStatus?.branch ?? 'Local');
+  const cloudBranch = cachedWorktreeStatus(project.id, 'cloud')?.branch ?? null;
+  const location = sourceLabel(project);
+
+  const counts = useMemo(() => {
+    let active = 0;
+    let archived = 0;
+
+    for (const t of all) {
+      if (t.archivedAt) archived++;
+      else active++;
+    }
+
+    return {active, archived, all: all.length};
+  }, [all]);
+
+  const needle = query.trim().toLowerCase();
+
+  const sorted = useMemo(() => {
+    const filtered = all.filter(t => {
+      if (filter === 'archived' && !t.archivedAt) return false;
+      if (filter === 'active' && t.archivedAt) return false;
+      if (needle && !t.title.toLowerCase().includes(needle)) return false;
+
+      return true;
+    });
+
+    return filtered.sort((a, b) => {
+      if (Boolean(a.archivedAt) !== Boolean(b.archivedAt))
+        return a.archivedAt ? 1 : -1;
+
+      return (
+        STATE_RANK[stateOf(a)] - STATE_RANK[stateOf(b)] ||
+        b.updatedAt - a.updatedAt
+      );
+    });
+  }, [all, filter, needle]);
+
+  const tabs: {id: Filter; label: string; count: number}[] = [
+    {id: 'active', label: 'Active', count: counts.active},
+    {id: 'archived', label: 'Archived', count: counts.archived},
+    {id: 'all', label: 'All', count: counts.all},
+  ];
+
+  return (
+    <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-col px-6 pt-8 pb-10">
+      <header className="flex items-start gap-3 pb-6">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-(--radius-md) border border-hairline-soft bg-surface-soft">
+          <ProjectGlyph icon={project.icon} size={18} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
+            {project.name}
+          </h1>
+          {location && (
+            <p className="mt-0.5 truncate type-caption text-muted-soft">
+              {location}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onEditProject && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7.5 px-2.5 type-caption text-muted-ink hover:text-ink"
+              onClick={onEditProject}
+            >
+              <SettingsIcon size={13} />
+              Settings
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            className="h-7.5 px-3 type-caption"
+            onClick={() => void host.newThread(project.id)}
+          >
+            <PlusIcon size={12.5} /> New thread
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-hairline-soft pb-3">
+        <div className="flex items-center gap-1">
+          {tabs.map(tab => {
+            const on = filter === tab.id;
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={cn(
+                  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
+                  on
+                    ? 'bg-selected text-ink'
+                    : 'text-muted-ink hover:bg-floor-hover hover:text-ink',
+                )}
+              >
+                {tab.label}
+                <span
+                  className={cn(
+                    'text-[11px] tabular-nums',
+                    on ? 'text-muted-ink' : 'text-muted-soft',
+                  )}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="flex-1" />
+
+        {all.length > 0 && (
+          <div className="relative w-52">
+            <SearchIcon
+              size={12.5}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-soft"
+            />
+            <input
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              placeholder="Filter threads…"
+              aria-label="Filter threads"
+              spellCheck={false}
+              className="h-7 w-full rounded-(--radius-sm) border border-hairline-soft bg-surface-soft/50 pr-7 pl-7.5 type-caption text-ink outline-none placeholder:text-muted-soft focus:border-hairline-strong focus:bg-surface-soft"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setQuery('')}
+                className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
+              >
+                <XIcon size={11.5} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {sorted.length > 0 ? (
+        <ul className="-mx-2.5 mt-2 flex flex-1 flex-col gap-px">
+          {sorted.map(t => (
+            <ThreadListRow
+              key={t.id}
+              thread={t}
+              project={project}
+              localBranch={localBranch}
+              cloudBranch={cloudBranch}
+            />
+          ))}
+        </ul>
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 py-16 text-center">
+          <Mascot size={36} expression="sleepy" animated={false} />
+          {all.length === 0 ? (
+            <>
+              <div className="flex flex-col gap-0.5">
+                <span className="type-small font-semibold text-ink">
+                  No threads yet
+                </span>
+                <span className="type-caption text-muted-ink">
+                  Start a thread in {project.name} to see it here.
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void host.newThread(project.id)}
+              >
+                <PlusIcon size={13} /> New thread
+              </Button>
+            </>
+          ) : needle ? (
+            <>
+              <div className="flex flex-col gap-0.5">
+                <span className="type-small font-semibold text-ink">
+                  No matching threads
+                </span>
+                <span className="type-caption text-muted-ink">
+                  Nothing here matches &ldquo;{query.trim()}&rdquo;.
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setQuery('')}
+              >
+                Clear search
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-col gap-0.5">
+                <span className="type-small font-semibold text-ink">
+                  {filter === 'archived'
+                    ? 'No archived threads'
+                    : 'No active threads'}
+                </span>
+                <span className="type-caption text-muted-ink">
+                  Switch filters to see other threads in this workspace.
+                </span>
+              </div>
+              {filter !== 'all' && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFilter('all')}
+                >
+                  Show all threads
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

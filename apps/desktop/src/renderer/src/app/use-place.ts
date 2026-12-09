@@ -62,6 +62,9 @@ export function usePlace(
     if (!workspace?.activeProjectId) return;
     const {activeProjectId, activeThreadId} = workspace;
 
+    // The Overview isn't a place's new thread view: what's remembered for the place stays as it was.
+    if (workspace.overview) return;
+
     if (activeThreadId === null) {
       rememberPlaceView(
         {

@@ -29,6 +29,7 @@ export const invokeChannels = {
   moveProject: 'project:move',
   newThread: 'thread:new',
   openThread: 'thread:open',
+  openOverview: 'project:overview',
   prefetchThread: 'thread:prefetch',
   coverThread: 'thread:cover',
   renameThread: 'thread:rename',

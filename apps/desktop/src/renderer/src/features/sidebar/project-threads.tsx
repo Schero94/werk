@@ -98,7 +98,7 @@ export function ProjectThreads({
   // The place a new thread is being started in: 'local', 'cloud' or a worktree's id. While a thread is open, its own
   // row is the lit one, so no place is.
   const activePlace =
-    active && workspace.activeThreadId === null
+    active && workspace.activeThreadId === null && !workspace.overview
       ? (workspace.activeWorktreeId ??
         (workspace.activePlacement === 'cloud' ? 'cloud' : 'local'))
       : null;
