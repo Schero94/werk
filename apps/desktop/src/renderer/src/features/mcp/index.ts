@@ -1,6 +1,7 @@
 export {McpLogo} from './mcp-icons';
 export {McpPanel} from './mcp-panel';
 export {McpProposalCard} from './mcp-proposal-card';
+export {OpenMcpSettingsContext} from './open-mcp-settings';
 export {ServerRow} from './server-row';
 export {serverRowActions} from './server-status';
 export {signInFileOf} from './sign-in-clients';

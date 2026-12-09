@@ -8,7 +8,7 @@ import {
   mcpSecretRefs,
 } from '@n8n-loop/protocol';
 import {CircleAlertIcon} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CheckIcon, PencilIcon, SpinnerIcon, XIcon} from '@/components/icons';
 import {
@@ -19,12 +19,14 @@ import {
   ProposalNote,
 } from '@/components/proposal-card';
 import {SettingsCard} from '@/components/settings-group';
+import {StatusDot} from '@/components/status-dot';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
 
+import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
 import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
@@ -78,7 +80,6 @@ export function McpProposalCard({
   if (request.type === 'mcp.signIn')
     return (
       <PendingSignIn
-        proposal={proposal}
         request={request}
         view={view}
         run={run}
@@ -245,12 +246,14 @@ function PendingSave({
 
     return (
       <PendingSignIn
-        proposal={{...proposal, request: s}}
         request={{type: 'mcp.signIn', name: s.name}}
         view={view}
         run={run}
         send={send}
-        title={`${saved.existed ? 'Update' : 'Add'} ${info?.name ?? s.name}`}
+        heading={{
+          verb: saved.existed ? 'Update' : 'Add',
+          name: info?.name ?? s.name,
+        }}
         secretInfo={info?.secrets}
         onAnswer={approved =>
           approved
@@ -395,37 +398,36 @@ function PendingSave({
 type SignInRequest = Extract<McpRequest, {type: 'mcp.signIn'}>;
 
 /**
- * Connecting a server that needs the user, while the agent waits. Sign in opens the browser right from the card, Edit
- * changes the server's address, headers or command (say, to use a token instead), and the card asks for any secret
- * the config needs. It stays open through failed attempts and settles itself once the server connects; Cancel lets
- * the agent go on without it.
+ * Connecting a server that needs the user, while the agent waits, in the commit card's frame: a header line saying
+ * where it stands, and an inset panel with what to do. Sign in opens the browser right from the card; the server's
+ * name opens it in Settings, where its address, headers or a token can be changed. The card asks for any secret the
+ * config needs, stays open through failed attempts and settles itself once the server connects; Skip lets the agent
+ * go on without it.
  */
 function PendingSignIn({
-  proposal,
   request,
   view,
   run,
   send,
   onAnswer,
-  title,
+  heading,
   secretInfo,
 }: {
-  proposal: McpProposal;
   request: SignInRequest;
   view: McpView;
   run: (req: McpRequest) => Promise<boolean>;
   send: (req: McpRequest) => Promise<void>;
   onAnswer: (approved: boolean) => Promise<void>;
-  /** Overrides the heading, e.g. for a server the user just added from the card. */
-  title?: string;
+  /** Overrides the heading, e.g. "Add" for a server the user just added from the card. */
+  heading?: {verb: string; name: string};
   /** What the catalog says about the server's secrets: labels and where to get them. */
   secretInfo?: SecretAsk[];
 }) {
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const openSettings = useContext(OpenMcpSettingsContext);
   const server = view.servers.find(s => s.name === request.name);
 
   const connected = server?.state === 'connected';
@@ -476,42 +478,9 @@ function PendingSignIn({
   const needsSecrets = asks.some(a => missing.includes(a.name));
   const typed = asks.filter(a => secrets[a.name]?.trim());
 
-  // A remote server can take a token instead of a sign-in, e.g. Slack, whose sign-in Rokura can't register for.
-  const tokenName = `${request.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_TOKEN`;
-  // Signs in with a client from the n8n sign-in file, which has to be imported first; it never takes a token.
+  // Signs in with a client from the n8n sign-in file, which has to be imported first.
   const client = server?.client;
   const needsFile = Boolean(client && !view.clients.includes(client));
-  const tokenAsk =
-    !client &&
-    server?.config.url &&
-    view.canSaveSecrets &&
-    (server.state === 'needs-auth' || server.state === 'authorizing') &&
-    !hasAuthHeader
-      ? [{name: tokenName}]
-      : [];
-
-  const [token, setToken] = useState<Record<string, string>>({});
-  // Signing in and pasting a token are two ways to do one thing, so the card shows one at a time and the footer
-  // button always does the one on screen.
-  const [tokenMode, setTokenMode] = useState(false);
-  const usingToken = tokenMode && tokenAsk.length > 0;
-  const connectWithToken = () =>
-    act(async () => {
-      if (!server) return;
-      await saveSecrets(tokenAsk, token);
-      setToken({});
-      await host.mcp({
-        type: 'mcp.save',
-        ...ref,
-        config: {
-          ...server.config,
-          headers: {
-            ...server.config.headers,
-            Authorization: `Bearer \${${tokenName}}`,
-          },
-        },
-      });
-    });
 
   const signIn = () => {
     if (server?.state === 'authorizing' && server.authorizationUrl) {
@@ -531,7 +500,7 @@ function PendingSignIn({
       await run({type: 'mcp.restart', ...ref});
     });
 
-  const cancel = async () => {
+  const skip = async () => {
     setBusy(true);
     await onAnswer(false).catch(() => setBusy(false));
   };
@@ -545,101 +514,134 @@ function PendingSignIn({
   const waiting =
     server?.state === 'starting' || server?.state === 'idle' || connected;
 
-  const status = !server
+  const where = 'check the server in Settings';
+  const message = !server
     ? `${request.name} is no longer set up.`
     : connected
-      ? 'Connected'
-      : usingToken
-        ? `Paste a token for ${request.name} to connect without signing in.`
-        : needsFile
-          ? 'Choose the n8n sign-in file to sign in.'
-          : authorizing
-            ? 'Finish signing in in your browser…'
-            : needsSecrets
-              ? 'Paste the value below. It is saved encrypted on this computer.'
-              : broken && asks.length > 0
-                ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or cancel to go on without it.`
-                : server.state === 'error'
-                  ? "Couldn't connect. Try again, edit the server, or cancel to go on without it."
-                  : failed
-                    ? "Sign-in didn't finish. Try again, edit the server, or cancel to go on without it."
-                    : server.state === 'needs-auth'
-                      ? server.signedIn
-                        ? 'Your sign-in expired. Sign in again to continue.'
-                        : 'The agent is waiting for you to sign in.'
-                      : 'Connecting…';
+      ? 'The agent is using its tools now.'
+      : needsFile
+        ? 'Choose the n8n sign-in file to sign in.'
+        : authorizing
+          ? 'Finish signing in in your browser…'
+          : needsSecrets
+            ? 'Paste the value below. It is saved encrypted on this computer.'
+            : broken && asks.length > 0
+              ? `Couldn't connect. Paste a new ${asks.length === 1 ? 'value' : 'value for any that changed'} and try again, or skip to go on without it.`
+              : server.state === 'error'
+                ? `Couldn't connect. Try again, ${where}, or skip to go on without it.`
+                : failed
+                  ? `Sign-in didn't finish. Try again, or ${where}.`
+                  : server.state === 'needs-auth'
+                    ? server.signedIn
+                      ? 'Your sign-in expired. Sign in again and the agent picks up where it left off.'
+                      : `The agent needs ${request.name} for this task and is waiting for you to sign in.`
+                    : 'Connecting…';
+
+  const verb =
+    heading?.verb ??
+    (connected
+      ? 'Connected to'
+      : server && (!server.config.url || hasAuthHeader)
+        ? 'Connect'
+        : 'Sign in to');
+
+  const name = heading?.name ?? request.name;
+
+  const aside = connected
+    ? `${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`
+    : failed
+      ? server?.state === 'error'
+        ? "couldn't connect"
+        : "didn't finish"
+      : server?.state === 'needs-auth' && server.signedIn
+        ? 'sign-in expired'
+        : null;
 
   const primary =
     !server || needsFile
       ? null
-      : usingToken
-        ? {label: 'Save and connect', run: connectWithToken}
-        : broken && (needsSecrets || typed.length > 0)
-          ? {
-              label: needsSecrets ? 'Save and connect' : 'Save and try again',
-              run: saveAndConnect,
-            }
-          : broken
-            ? {label: 'Try again', run: retry}
-            : server.state === 'needs-auth'
-              ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
-              : authorizing
-                ? {label: 'Open it again', run: signIn}
-                : null;
+      : broken && (needsSecrets || typed.length > 0)
+        ? {
+            label: needsSecrets ? 'Save and connect' : 'Save and try again',
+            run: saveAndConnect,
+          }
+        : broken
+          ? {label: 'Try again', run: retry}
+          : server.state === 'needs-auth'
+            ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
+            : authorizing
+              ? {label: 'Open it again', run: signIn}
+              : null;
 
-  const ready = usingToken
-    ? Boolean(token[tokenName]?.trim())
-    : asks.every(a => !missing.includes(a.name) || secrets[a.name]?.trim());
+  const ready = asks.every(
+    a => !missing.includes(a.name) || secrets[a.name]?.trim(),
+  );
 
   return (
-    <ProposalFrame>
-      <ProposalBody>
-        <div className="flex items-center gap-3">
-          <ServerTile server={server ?? {config: {}}} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-1">
-              <span className="min-w-0 flex-1 truncate type-body-strong text-ink">
-                {title ??
-                  (server && (!server.config.url || hasAuthHeader)
-                    ? `Connect ${request.name}`
-                    : describeProposal(proposal))}
-              </span>
-              {server && !connected && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="-mr-1.5 shrink-0 text-muted-ink"
-                  onClick={() => setEditing(true)}
-                  disabled={busy || starting}
-                >
-                  <PencilIcon size={13} />
-                  Edit
-                </Button>
-              )}
-            </div>
-            {endpoint && (
-              <span
-                className="truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]"
-                title={endpoint}
-              >
-                {endpoint}
-              </span>
+    <div className="w-[480px] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        <ServerTile
+          server={server ?? {config: {}}}
+          className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
+        />
+        <span className="min-w-0 truncate type-small font-medium text-ink">
+          {verb}{' '}
+          {openSettings ? (
+            <button
+              type="button"
+              title={`Open ${name} in Settings`}
+              onClick={openSettings}
+              className="cursor-pointer rounded-sm font-medium text-ink underline decoration-muted-soft decoration-dotted underline-offset-4 hover:decoration-ink hover:decoration-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring"
+            >
+              {name}
+            </button>
+          ) : (
+            name
+          )}
+        </span>
+        {aside && (
+          <span
+            className={cn(
+              'shrink-0 type-caption',
+              failed ? 'text-error-ink' : 'text-muted-ink',
             )}
-          </div>
-        </div>
-        <p
-          className={cn(
-            'flex items-center gap-1.5 type-caption',
-            failed ? 'text-error-ink' : 'text-muted-ink',
-          )}
-        >
-          {((authorizing && !usingToken) || waiting) && (
+          >
+            · {aside}
+          </span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-2 type-caption text-muted-soft">
+          {connected ? (
+            <StatusDot tone="good" />
+          ) : authorizing || (waiting && server) || starting ? (
             <SpinnerIcon size={12} />
+          ) : server ? (
+            <StatusDot tone="warn" />
+          ) : null}
+        </span>
+      </div>
+
+      <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        <div className="flex flex-col gap-1">
+          <p
+            className={cn(
+              'type-small text-pretty',
+              authorizing ? 'animate-thinking text-muted-ink' : 'text-ink',
+            )}
+          >
+            {message}
+          </p>
+          {endpoint && (
+            <p
+              className="truncate font-mono text-[11.5px] text-muted-ink"
+              title={endpoint}
+            >
+              {endpoint}
+            </p>
           )}
-          {status}
-        </p>
-        {failed && !usingToken && server?.error && (
-          <pre className="max-h-32 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 whitespace-pre-wrap font-mono text-[11px] text-error-ink">
+        </div>
+
+        {failed && server?.error && (
+          <pre className="-mx-1 max-h-32 overflow-auto rounded-[8px] border border-hairline-soft bg-surface-card/60 px-2.5 py-1.5 whitespace-pre-wrap font-mono text-[11.5px] text-error-ink">
             {server.error}
           </pre>
         )}
@@ -659,37 +661,6 @@ function PendingSignIn({
             saved={asks.map(a => a.name).filter(n => !missing.includes(n))}
           />
         )}
-        {usingToken && (
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              if (ready && !busy && !starting) void connectWithToken();
-            }}
-          >
-            <SecretFields
-              asks={tokenAsk}
-              values={token}
-              onChange={setToken}
-              disabled={busy || starting}
-            />
-          </form>
-        )}
-        {tokenAsk.length > 0 && (
-          <div>
-            <Button
-              size="sm"
-              variant="link"
-              className="h-auto p-0 type-caption text-muted-ink"
-              onClick={() => {
-                setTokenMode(m => !m);
-                setError(null);
-              }}
-              disabled={busy || starting}
-            >
-              {usingToken ? 'Sign in instead' : 'Use a token instead'}
-            </Button>
-          </div>
-        )}
         {!view.canSaveSecrets && server?.missingSecrets?.length ? (
           <p className="type-caption text-muted-ink">
             Set {server.missingSecrets.join(', ')} as environment variables for
@@ -702,43 +673,32 @@ function PendingSignIn({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-      </ProposalBody>
-      <ProposalActions>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void cancel()}
-          disabled={busy || connected}
-        >
-          Cancel
-        </Button>
-        {primary && (
-          <Button
-            size="sm"
-            onClick={() => void primary.run()}
-            disabled={busy || starting || !ready}
-          >
-            {starting && <SpinnerIcon size={13} />}
-            {primary.label}
-          </Button>
-        )}
-      </ProposalActions>
 
-      {editing && server && (
-        <ServerDialog
-          server={{name: server.name, config: server.config}}
-          where="in every workspace"
-          onClose={() => setEditing(false)}
-          // The agent is waiting on this server, so it keeps its name; only how it connects changes.
-          onSave={async ([entry]: ServerEntry[]) => {
-            if (!entry) return;
-            await act(() =>
-              host.mcp({type: 'mcp.save', ...ref, config: entry.config}),
-            );
-          }}
-        />
-      )}
-    </ProposalFrame>
+        {!connected && (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-ink"
+              onClick={() => void skip()}
+              disabled={busy}
+            >
+              Skip
+            </Button>
+            {primary && (
+              <Button
+                size="sm"
+                onClick={() => void primary.run()}
+                disabled={busy || starting || !ready}
+              >
+                {starting && <SpinnerIcon size={13} />}
+                {primary.label}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
