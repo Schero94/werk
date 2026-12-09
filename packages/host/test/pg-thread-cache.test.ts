@@ -246,9 +246,7 @@ test('readEvents skips thread_messages and empty journals skip thread_journal', 
 
 test('readEventsWithMeta batches meta + events + journal in one transaction and journalIds returns only journaled threads', async () => {
   const db = await counted();
-  const log = new PgThreadLog(db.sql, undefined, 'default', {
-    sharedWriter: true,
-  });
+  const log = new PgThreadLog(db.sql, undefined, 'default', true);
 
   await log.write('clean', {history: [], events: events(3)});
   await log.write('dirty', {history: [], events: events(2)});
@@ -256,9 +254,7 @@ test('readEventsWithMeta batches meta + events + journal in one transaction and 
 
   assert.deepEqual(await log.journalIds(), ['dirty']);
 
-  const reader = new PgThreadLog(db.sql, undefined, 'default', {
-    sharedWriter: true,
-  });
+  const reader = new PgThreadLog(db.sql, undefined, 'default', true);
 
   const q0 = db.queries();
   const clean = await reader.readEventsWithMeta('clean');

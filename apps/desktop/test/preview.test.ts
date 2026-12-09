@@ -185,6 +185,7 @@ test('a page is html or dir, never both or neither', async () => {
 });
 
 test("a canvas is written onto the kit under the thread's data", async () => {
+  const {readPreviewFileBytes} = await load();
   const {data, run} = await setup();
   const result = await run({
     title: 'Flow',
@@ -195,16 +196,13 @@ test("a canvas is written onto the kit under the thread's data", async () => {
   assert.match(result.output, /Showing the page inside your reply/);
   // No desktop here to draw it.
   assert.match(result.output, /couldn't be drawn here/);
-  const saved = readFileSync(
-    path.join(
-      data,
-      THREAD,
-      'previews',
-      previewKey('toolu_01AbC'),
-      'index.html',
-    ),
-    'utf8',
+  const savedBytes = await readPreviewFileBytes(
+    path.join(data, THREAD, 'previews', previewKey('toolu_01AbC')),
+    'index.html',
   );
+
+  assert.ok(savedBytes, 'saved canvas index.html should be readable');
+  const saved = savedBytes.toString('utf8');
 
   assert.match(saved, /window\.canvas = /);
   assert.match(saved, /<h1>How it flows<\/h1>/);

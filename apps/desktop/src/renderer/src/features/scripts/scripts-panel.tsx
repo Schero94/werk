@@ -470,8 +470,8 @@ export function ScriptsPanel({
                             className={cn(
                               'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) transition-colors',
                               isRunning
-                                ? 'text-destructive hover:bg-surface'
-                                : 'text-muted-soft hover:bg-surface hover:text-ink',
+                                ? 'text-destructive hover:bg-floor-hover'
+                                : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
                             )}
                           />
                         }
@@ -562,7 +562,7 @@ export function ScriptsPanel({
                                   setEditScriptName(s.name);
                                   setEditScriptCommand(s.command);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-surface hover:text-ink"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
                               />
                             }
                           >
@@ -583,7 +583,7 @@ export function ScriptsPanel({
                                   e.stopPropagation();
                                   void deleteScript(s.id);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-surface hover:text-destructive"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-destructive"
                               />
                             }
                           >
@@ -661,8 +661,8 @@ export function ScriptsPanel({
                           className={cn(
                             'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) transition-colors',
                             isRunning
-                              ? 'text-destructive hover:bg-surface'
-                              : 'text-muted-soft hover:bg-surface hover:text-ink',
+                              ? 'text-destructive hover:bg-floor-hover'
+                              : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
                           )}
                         />
                       }
@@ -732,7 +732,7 @@ export function ScriptsPanel({
                                   setEditingHookId(h.id);
                                   setEditHookCommand(h.command);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-surface hover:text-ink"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-floor-hover hover:text-ink"
                               />
                             }
                           >
@@ -753,7 +753,7 @@ export function ScriptsPanel({
                                   e.stopPropagation();
                                   void deleteHook(h.id);
                                 }}
-                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-surface hover:text-destructive"
+                                className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-floor-hover hover:text-destructive"
                               />
                             }
                           >
@@ -783,8 +783,8 @@ export function ScriptsPanel({
                             className={cn(
                               'flex cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1.5 py-0.5 text-[10.5px] transition-colors',
                               h.enabled
-                                ? 'text-muted-ink hover:bg-surface hover:text-ink'
-                                : 'text-muted-soft hover:bg-surface hover:text-ink',
+                                ? 'text-muted-ink hover:bg-floor-hover hover:text-ink'
+                                : 'text-muted-soft hover:bg-floor-hover hover:text-ink',
                             )}
                           />
                         }

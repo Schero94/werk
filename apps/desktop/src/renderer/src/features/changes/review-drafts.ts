@@ -1,6 +1,10 @@
-import {viewState} from '@/lib/view-state';
+import {viewState} from '../../lib/view-state';
+import type {ReviewComment} from './review';
 
-import type {Draft} from './diff-viewer';
+export type Draft = Pick<
+  ReviewComment,
+  'side' | 'startLine' | 'endLine' | 'anchor' | 'code'
+>;
 
 /** An in-progress line comment or question, kept per thread so navigating away never loses typed text. */
 export interface ReviewDraft extends Draft {

@@ -378,10 +378,11 @@ test('manual resume overrides composing consistently and resets on new user acti
   assert.deepEqual(started, ['First bot item']);
 
   // The bot drain's own turn.started does not re-pause the remaining item.
-  queue.onEvent(T, {
+  queue.onEvent({
     type: 'turn.started',
-    turnId: 't1',
-    prompt: 'First bot item',
+    sessionId: T,
+    seq: 0,
+    text: 'First bot item',
   });
 
   assert.equal(queue.botQueueState(T).paused, false);

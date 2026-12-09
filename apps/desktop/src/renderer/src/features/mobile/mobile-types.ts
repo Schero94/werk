@@ -2,7 +2,7 @@ import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
-import type {PanelTab} from '@/app/panel-state';
+import type {PanelTab} from '../../app/panel-state';
 
 export type MobileTab = 'inbox' | 'workspaces' | 'bots' | 'more';
 export type MobileScreen = 'root' | 'project' | 'content';

@@ -105,7 +105,6 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
       );
 
       await storage1.threadLog.write('thread-0-0', {
-        version: 1,
         history: [],
         events: makeEvents('thread-0-0', 3),
       });
@@ -177,7 +176,10 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
                 `data: ${JSON.stringify({scope: 'workspace', origin})}\n\n`,
               );
             }
-          } else if (body.op === 'threadLog.write') {
+          } else if (
+            body.op === 'threadLog.write' ||
+            body.op === 'threadLog.writePatch'
+          ) {
             const tid = body.args[0] as string;
 
             for (const c of sseClients) {
@@ -247,7 +249,6 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
 
         // Device B writes thread-0-0 -> Device A receives granular `{threadId: 'thread-0-0'}`!
         await deviceB.threadLog.write('thread-0-0', {
-          version: 1,
           history: [],
           events: makeEvents('thread-0-0', 5),
         });
@@ -258,7 +259,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
         assert.deepEqual(receivedScopes[0], {threadId: 'thread-0-0'});
 
         // Device A reads updated thread and sees all 5 events.
-        const updatedEvents = await deviceA.threadLog.readEvents('thread-0-0');
+        const updatedEvents = await deviceA.threadLog.readEvents!('thread-0-0');
         assert.equal(updatedEvents.length, 5);
       } finally {
         watcherA.stop();
@@ -438,16 +439,15 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
         );
 
         // 2. threadLog.ids cache is invalidated after threadLog.write of a new thread.
-        const idsBefore = await remote.threadLog.ids();
+        const idsBefore = await remote.threadLog.ids!();
         assert.equal(idsBefore.length, 120);
 
         await remote.threadLog.write('thread-new-121', {
-          version: 1,
           history: [],
           events: makeEvents('thread-new-121', 2),
         });
 
-        const idsAfter = await remote.threadLog.ids();
+        const idsAfter = await remote.threadLog.ids!();
         assert.equal(
           idsAfter.length,
           121,

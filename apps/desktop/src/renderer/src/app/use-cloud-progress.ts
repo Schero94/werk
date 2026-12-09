@@ -27,9 +27,9 @@ export function useCloudProgress(
   threadId: string | null,
   enabled = true,
 ): CloudProgressState | null {
-  const [byThread, setByThread] = useState<
-    Record<string, CloudProgressState>
-  >({});
+  const [byThread, setByThread] = useState<Record<string, CloudProgressState>>(
+    {},
+  );
 
   useEffect(() => {
     const offProgress = host.onCloudProgress((p: CloudProgressEvent) =>

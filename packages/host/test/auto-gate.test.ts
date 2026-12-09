@@ -308,6 +308,7 @@ describe('decisionThreadModel', () => {
       reasoning: {via: 'effort', levels: ['low', 'medium', 'high']},
       effort: 'high',
       contextWindow: 128_000,
+      maxOutput: 16_384,
     };
 
     const fakeCtx = {
@@ -328,6 +329,7 @@ describe('decisionThreadModel', () => {
 
     const resolved = decisionThreadModel(fakeCtx, 't1');
     assert.ok(resolved);
+    assert.ok(typeof resolved.model !== 'string');
     assert.equal(resolved.model.modelId, decisionCfg.modelId);
     assert.equal(
       (resolved.providerOptions?.openai as {reasoningEffort?: string})

@@ -1,4 +1,15 @@
-import type {GitError, GitErrorAction} from './use-git-state';
+export type GitErrorAction =
+  | 'commit'
+  | 'push'
+  | 'pull'
+  | 'agent'
+  | 'discard'
+  | 'stage';
+
+export interface GitError {
+  action: GitErrorAction;
+  message: string;
+}
 
 const ACTION_TITLE: Record<GitErrorAction, string> = {
   commit: 'Commit failed',

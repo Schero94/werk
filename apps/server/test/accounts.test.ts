@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after, before, test} from 'node:test';
 
-import {MemoryBlobStore, ServerSql} from '@n8n-loop/host';
+import {MemoryBlobStore, ServerSql, STORAGE_RPC_PATH} from '@n8n-loop/host';
 import {
   API_VERSION_HEADER,
   HOST_API_VERSION,
@@ -324,7 +324,7 @@ test(
 
     // Desktop remote storage RPC uses plainCipher: reads must return `plain:`-prefixed secrets and writes must strip
     // `plain:` before encrypting with KeyCipher so both desktop and cloud-web hosts can read the same credentials.
-    const rpcRead1 = await fetch(`${base}/api/storage/rpc`, {
+    const rpcRead1 = await fetch(`${base}${STORAGE_RPC_PATH}`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${user.token}`,
@@ -341,7 +341,7 @@ test(
 
     assert.equal(parsed1.daytona?.gitToken, 'plain:ghp_uploaded');
 
-    const rpcWrite = await fetch(`${base}/api/storage/rpc`, {
+    const rpcWrite = await fetch(`${base}${STORAGE_RPC_PATH}`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${user.token}`,
@@ -361,7 +361,7 @@ test(
 
     assert.equal(rpcWrite.status, 200);
 
-    const rpcRead2 = await fetch(`${base}/api/storage/rpc`, {
+    const rpcRead2 = await fetch(`${base}${STORAGE_RPC_PATH}`, {
       method: 'POST',
       headers: {
         authorization: `Bearer ${user.token}`,

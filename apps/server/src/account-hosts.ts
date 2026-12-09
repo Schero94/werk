@@ -78,6 +78,7 @@ export interface AccountHost {
 interface Entry {
   account: AccountHost;
   lastUsedAt: number;
+  internalListeners: number;
 }
 
 interface ProviderEntry {
@@ -245,7 +246,11 @@ export class AccountHosts {
 
     const p = this.open(accountId)
       .then(made => {
-        this.hosts.set(accountId, {account: made, lastUsedAt: this.now()});
+        this.hosts.set(accountId, {
+          account: made,
+          lastUsedAt: this.now(),
+          internalListeners: made.host.events.listenerCount,
+        });
 
         return made;
       })
@@ -373,7 +378,7 @@ export class AccountHosts {
     for (const [accountId, entry] of this.hosts.entries()) {
       if (entry.lastUsedAt > cutoff) continue;
 
-      if (entry.account.host.events.listenerCount > 0) {
+      if (entry.account.host.events.listenerCount > entry.internalListeners) {
         entry.lastUsedAt = this.now();
         continue;
       }

@@ -16,12 +16,9 @@ import {EDITOR_OPTIONS} from './editor-options';
 import './diff-viewer.css';
 import {languageFor, monaco} from './monaco';
 import {lineLabel, type ReviewComment} from './review';
-import type {ReviewDraft} from './review-drafts';
+import type {Draft, ReviewDraft} from './review-drafts';
 
-export type Draft = Pick<
-  ReviewComment,
-  'side' | 'startLine' | 'endLine' | 'anchor' | 'code'
->;
+export type {Draft};
 
 /** Something shown under a line of either side, such as a conversation already on it. Keys keep its state. */
 export interface DiffNote {

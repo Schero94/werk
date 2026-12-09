@@ -1,6 +1,6 @@
 import type {ReviewAsk} from '@n8n-loop/protocol/host-api/review';
 
-import {formatReviewMessage} from '@/lib/review-message';
+import {formatReviewMessage} from '../../lib/review-message';
 
 /** A comment on lines of a file, waiting to be sent to the agent with the rest of the review. */
 export interface ReviewComment {

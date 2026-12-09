@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 import {mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -167,11 +168,15 @@ test('turn history over its cap squashes the oldest turns into one patch', async
     () => {},
   );
 
-  // A cap of a few KB: each turn adds a 2 KB file.
+  // A cap of a few KB: each turn adds ~4 KB of incompressible data so gzipped patches still exceed the cap.
   Object.defineProperty(settings, 'turnHistoryBytes', {value: 5000});
 
   for (let i = 1; i <= 4; i++) {
-    writeFileSync(path.join(repo, `f${i}.txt`), `${i}`.repeat(2000));
+    writeFileSync(
+      path.join(repo, `f${i}.txt`),
+      randomBytes(3000).toString('base64'),
+    );
+
     await snapshots.request(thread.id);
   }
 

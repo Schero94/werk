@@ -10,19 +10,9 @@ import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {FileChange} from './file-changes';
+import type {GitError, GitErrorAction} from './git-error-summary';
 
-export type GitErrorAction =
-  | 'commit'
-  | 'push'
-  | 'pull'
-  | 'agent'
-  | 'discard'
-  | 'stage';
-
-export interface GitError {
-  action: GitErrorAction;
-  message: string;
-}
+export type {GitError, GitErrorAction};
 
 export interface GitActions {
   state: GitState | null;

@@ -131,6 +131,7 @@ test('syncing brings the base in, around uncommitted work', async () => {
     missing: false,
     conflicts: 0,
     unfinished: false,
+    unpushed: 1,
     movedFromBase: true,
   });
 
@@ -574,6 +575,7 @@ test('the main checkouts are read together: a detached one gets its line, confli
       missing: false,
       conflicts: 0,
       unfinished: false,
+      unpushed: 1,
       repos: [
         {name: 'app', branch: 'feat', baseBranch: 'main', dirty: 1, ahead: 1},
         {name: 'app', branch: null, baseBranch: null, dirty: 2, ahead: 0},
