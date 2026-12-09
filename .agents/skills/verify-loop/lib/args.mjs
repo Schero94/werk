@@ -11,6 +11,7 @@ const BOOLEAN = new Set([
   'help',
   'json',
   'all',
+  'cancel',
 ]);
 
 export function parseArgs(argv) {
@@ -55,6 +56,31 @@ export function numberFlag(flags, name, fallback) {
   if (!Number.isFinite(n)) throw new Error(`--${name} must be a number`);
 
   return n;
+}
+
+/** A point given as "x,y", in CSS pixels; null when the value isn't one. */
+export function parsePoint(value) {
+  const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(
+    String(value),
+  );
+
+  return m ? {x: Number(m[1]), y: Number(m[2])} : null;
+}
+
+const INSET = {
+  left: [0.1, 0.5],
+  right: [0.9, 0.5],
+  top: [0.5, 0.1],
+  bottom: [0.5, 0.9],
+};
+
+/** Where in a box something is dropped: its middle, or with an edge, a tenth of the way in from it. */
+export function pointIn(box, edge) {
+  if (edge !== undefined && !Object.hasOwn(INSET, edge))
+    throw new Error('--edge takes left, right, top or bottom');
+  const [fx, fy] = edge ? INSET[edge] : [0.5, 0.5];
+
+  return {x: box.x + box.width * fx, y: box.y + box.height * fy};
 }
 
 /** Matches a name against an exact string or a /regex/flags pattern. */

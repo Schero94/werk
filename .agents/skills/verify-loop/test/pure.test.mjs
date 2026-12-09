@@ -10,7 +10,13 @@ import {
   validateScript,
   valueFor,
 } from '../fake-model/script.mjs';
-import {nameMatcher, numberFlag, parseArgs} from '../lib/args.mjs';
+import {
+  nameMatcher,
+  numberFlag,
+  parseArgs,
+  parsePoint,
+  pointIn,
+} from '../lib/args.mjs';
 import {findNodes, formatTree, suggestions} from '../lib/ax.mjs';
 import {parseKey} from '../lib/input.mjs';
 
@@ -33,6 +39,43 @@ test('parseArgs splits positionals, value flags and boolean flags', () => {
   assert.equal(numberFlag(flags, 'nth', 0), 1);
   assert.equal(numberFlag(flags, 'timeout', 5000), 5000);
   assert.throws(() => numberFlag({nth: 'x'}, 'nth', 0), /must be a number/);
+});
+
+test('parseArgs: --cancel takes no value, so the flag after it is still read', () => {
+  const {flags} = parseArgs([
+    'drag',
+    'tab',
+    'notes.md',
+    '--to',
+    '10,20',
+    '--cancel',
+    '--task',
+    'demo',
+  ]);
+
+  assert.equal(flags.cancel, true);
+  assert.equal(flags.task, 'demo');
+});
+
+test('parsePoint reads "x,y" and nothing else', () => {
+  assert.deepEqual(parsePoint('1030,780'), {x: 1030, y: 780});
+  assert.deepEqual(parsePoint(' 10.5 , -4 '), {x: 10.5, y: -4});
+  assert.equal(parsePoint('e123'), null);
+  assert.equal(parsePoint('10'), null);
+  assert.equal(parsePoint('10,'), null);
+  assert.equal(parsePoint(true), null);
+});
+
+test('pointIn is the middle of a box, or a tenth of the way in from an edge', () => {
+  const box = {x: 100, y: 200, width: 400, height: 300};
+
+  assert.deepEqual(pointIn(box), {x: 300, y: 350});
+  assert.deepEqual(pointIn(box, 'left'), {x: 140, y: 350});
+  assert.deepEqual(pointIn(box, 'right'), {x: 460, y: 350});
+  assert.deepEqual(pointIn(box, 'top'), {x: 300, y: 230});
+  assert.deepEqual(pointIn(box, 'bottom'), {x: 300, y: 470});
+  assert.throws(() => pointIn(box, 'rigth'), /--edge takes/);
+  assert.throws(() => pointIn(box, true), /--edge takes/);
 });
 
 test('nameMatcher is exact unless given /regex/flags', () => {

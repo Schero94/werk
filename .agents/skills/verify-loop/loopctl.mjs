@@ -4,7 +4,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {numberFlag, parseArgs} from './lib/args.mjs';
+import {numberFlag, parseArgs, parsePoint, pointIn} from './lib/args.mjs';
 import {
   boxOf,
   describe,
@@ -16,7 +16,7 @@ import {
   suggestions,
 } from './lib/ax.mjs';
 import {logStep, nextFile, taskName, writeIndex} from './lib/evidence.mjs';
-import {click, hover, insertText, press} from './lib/input.mjs';
+import {click, drag, hover, insertText, press} from './lib/input.mjs';
 import {
   cleanup,
   doctor,
@@ -55,8 +55,9 @@ const HELP = {
   eval: '<js>  run in the renderer (setup/read only, never proof of an action)',
   call: '<method> [json-args-array]  window.n8nLoop[method](...args) (setup/read only)',
   click:
-    '<role> <name> [--nth n] [--double] [--right] [--then-press-first keys] [--then-type text] [--then-press keys]  or click <ref>',
+    '<role> <name> [--nth n] [--double] [--right] [--then-press-first keys] [--then-type text] [--then-press keys]  or click <ref>, or click --at x,y for what no snapshot lists (inside a frame), in CSS pixels',
   hover: '<role> <name> [--nth n]  or hover <ref>',
+  drag: '<role> <name> --to <ref|x,y> [--edge left|right|top|bottom] [--shot label] [--cancel]  drag an element onto another (its middle, or just inside an edge) or to a point, in CSS pixels: a drag and drop where it is draggable, else the pointer held down (a resize handle); --shot takes a screenshot while it is held there; --cancel lets go without dropping',
   type: '<role> <name> <text> [--nth n]  click the element, then insert the text',
   press: '<keys>  e.g. Enter, Escape, Meta+K, "Shift+Tab Enter"',
   insert:
@@ -323,8 +324,17 @@ const commands = {
 
   click: ({positionals, flags}) =>
     withPage(async cdp => {
-      const {node} = await target(cdp, positionals, flags);
-      const box = await boxOf(cdp, node.backendDOMNodeId);
+      // A point, for what the accessibility tree doesn't hold: a frame's page is another document.
+      const at = flags.at === undefined ? null : parsePoint(flags.at);
+
+      if (flags.at !== undefined && !at)
+        throw new LoopctlError('--at takes a point (x,y)');
+
+      const node = at ? null : (await target(cdp, positionals, flags)).node;
+      const box = at
+        ? {cx: at.x, cy: at.y}
+        : await boxOf(cdp, node.backendDOMNodeId);
+
       await click(cdp, box.cx, box.cy, {
         button: flags.right ? 'right' : 'left',
         clickCount: flags.double ? 2 : 1,
@@ -340,8 +350,58 @@ const commands = {
         await press(cdp, flags['then-press']);
 
       return ok({
-        clicked: describe(node),
+        ...(node && {clicked: describe(node)}),
         at: {x: Math.round(box.cx), y: Math.round(box.cy)},
+      });
+    }),
+
+  drag: ({positionals, flags, task}) =>
+    withPage(async cdp => {
+      const {node} = await target(cdp, positionals, flags);
+      const from = await boxOf(cdp, node.backendDOMNodeId);
+      const where = String(need(flags.to, '--to <ref|x,y>'));
+      let to;
+
+      if (flags.shot === true)
+        throw new LoopctlError('--shot takes a label for the screenshot');
+
+      if (/^e\d+$/.test(where)) {
+        const box = await boxOf(cdp, Number(where.slice(1))).catch(() => {
+          throw new LoopctlError(
+            `no element ${where} on the page now: take a new snapshot`,
+          );
+        });
+
+        try {
+          to = pointIn(box, flags.edge);
+        } catch (err) {
+          throw new LoopctlError(err.message);
+        }
+      } else {
+        to = parsePoint(where);
+
+        if (!to)
+          throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
+      }
+
+      let held;
+
+      const how = await drag(
+        cdp,
+        {x: from.cx, y: from.cy},
+        to,
+        typeof flags.shot === 'string'
+          ? async () => (held = await screenshot(cdp, task, flags.shot))
+          : undefined,
+        {cancel: Boolean(flags.cancel)},
+      );
+
+      return ok({
+        dragged: describe(node),
+        how,
+        ...(flags.cancel && {cancelled: true}),
+        to: {x: Math.round(to.x), y: Math.round(to.y)},
+        ...(held && {file: held}),
       });
     }),
 
