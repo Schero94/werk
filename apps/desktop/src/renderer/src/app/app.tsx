@@ -1,7 +1,11 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {
+  ChangeStage,
+  Project,
+  ThreadSummary,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -205,6 +209,8 @@ import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {WindowBar} from './window-bar';
 
+const EMPTY_WORKTREES: {id: string; name: string}[] = [];
+
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
@@ -238,7 +244,11 @@ export function App() {
     [dispatch],
   );
 
-  const openPage = (page: ThreadPage) => dispatch({type: 'open-page', page});
+  const openPage = useCallback(
+    (page: ThreadPage) => dispatch({type: 'open-page', page}),
+    [dispatch],
+  );
+
   const closePage = (kind: ThreadPage['kind']) =>
     dispatch({type: 'close-page', kind});
 
@@ -774,25 +784,31 @@ export function App() {
    * Opens a new file named in the tree ("folder-name/rest") as an unsaved tab; nothing is written until it's saved.
    * Returns why it can't be, when the name is taken.
    */
-  const createFile = async (path: string): Promise<string | null> => {
-    const at = path.lastIndexOf('/');
-    const name = path.slice(at + 1);
-    // Its folder may not exist yet (the name made it); then nothing in it can be in the way.
-    // Pass `dotfiles: true` so creating a dotfile that already exists on disk is still caught on gitless folders.
-    const there = await host
-      .listDir(path.slice(0, Math.max(at, 0)), {dotfiles: true, ignored: true})
-      .then(list => list.find(e => e.name === name))
-      .catch(() => undefined);
+  const createFile = useCallback(
+    async (path: string): Promise<string | null> => {
+      const at = path.lastIndexOf('/');
+      const name = path.slice(at + 1);
+      // Its folder may not exist yet (the name made it); then nothing in it can be in the way.
+      // Pass `dotfiles: true` so creating a dotfile that already exists on disk is still caught on gitless folders.
+      const there = await host
+        .listDir(path.slice(0, Math.max(at, 0)), {
+          dotfiles: true,
+          ignored: true,
+        })
+        .then(list => list.find(e => e.name === name))
+        .catch(() => undefined);
 
-    if (there)
-      return there.dir
-        ? `${name} is a folder there`
-        : `${name} already exists there`;
-    startNewFile(explorerKey ?? '', path);
-    setActiveTabId(openFileTab(path, {from: 'tree'}));
+      if (there)
+        return there.dir
+          ? `${name} is a folder there`
+          : `${name} already exists there`;
+      startNewFile(explorerKey ?? '', path);
+      setActiveTabId(openFileTab(path, {from: 'tree'}));
 
-    return null;
-  };
+      return null;
+    },
+    [explorerKey, setActiveTabId, openFileTab],
+  );
 
   const warnShared = Boolean(currentProject?.warnSharedCommits);
   // What git works on: the thread, or before a new thread starts, the checkout it will work in.
@@ -995,6 +1011,272 @@ export function App() {
     [dispatch],
   );
 
+  /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
+  const runInTerminal = useCallback(
+    async (command: string) => {
+      if (!place || !shells || !explorerKey) return;
+
+      try {
+        const tab = await shells.openTerminalTab(place, explorerKey);
+        selectTab(tab.id);
+        // The shell starts once its tab is drawn; what's written before then is typed when it does.
+        await shells.terminalWrite(tab.terminalId, `${command}\r`);
+      } catch (err) {
+        console.error(err);
+      }
+    },
+    [place, shells, explorerKey, selectTab],
+  );
+
+  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
+  const openBrowserTab = browserTabs.open;
+  const openInBrowserTab = useCallback(
+    async (url: string) => {
+      const id = local ? await openBrowserTab() : null;
+      if (!id || !local) return void window.open(url, '_blank');
+      selectTab(id);
+      await local.browserNavigate(id, url);
+    },
+    [local, openBrowserTab, selectTab],
+  );
+
+  const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
+    () => ({changes: changes.length}),
+    [changes.length],
+  );
+
+  const panelSize = useMemo(
+    () => ({
+      width: panelWidth.width,
+      resizing: panelWidth.resizing,
+      setResizing: panelWidth.setResizing,
+      setWidth: panelWidth.setWidth,
+    }),
+    [
+      panelWidth.width,
+      panelWidth.resizing,
+      panelWidth.setResizing,
+      panelWidth.setWidth,
+    ],
+  );
+
+  const onAskedNewFile = useCallback(() => setAskNewFile(false), []);
+  const onSelectTreeFile = useCallback(
+    (path: string) => setActiveTabId(openFileTab(path, {from: 'tree'})),
+    [setActiveTabId, openFileTab],
+  );
+
+  const onRunCommandInTerminal = useCallback(
+    (command: string) => {
+      void runInTerminal(command);
+    },
+    [runInTerminal],
+  );
+
+  const onOpenDiffFile = useCallback(
+    (path: string, stage: ChangeStage, base?: string) =>
+      setActiveTabId(openFileTab(path, {diff: stage, base})),
+    [setActiveTabId, openFileTab],
+  );
+
+  const onViewAllChanges = useCallback(
+    () => openPage({kind: 'changes', all: true}),
+    [openPage],
+  );
+
+  const onAskAgentText = useCallback(
+    (text: string) => {
+      void askAgent(text);
+    },
+    [askAgent],
+  );
+
+  const onOpenPortUrl = useCallback(
+    (url: string) => {
+      void openInBrowserTab(url);
+    },
+    [openInBrowserTab],
+  );
+
+  const front = frontCover(view);
+  const showingThreadArea = Boolean(currentProject) && !front;
+  const revealForExplorer =
+    tabs.reveal?.key === explorerKey ? tabs.reveal : null;
+
+  const selectedTreePath =
+    showingThreadArea && tabs.active.file ? tabs.active.file.path : null;
+
+  const localTerminalRunner =
+    local && !cloudHere ? onRunCommandInTerminal : undefined;
+
+  const localPlace = cloudHere ? null : place;
+  const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
+
+  const panelContents = useMemo(
+    () => ({
+      files: (
+        // Keyed by thread, so each thread's tree starts at its own project.
+        <ProjectTree
+          key={explorerKey}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'files'
+              : activePanelTab === 'files'
+          }
+          hasGit={workspaceGitKnown ? workspaceHasGit : null}
+          reveal={revealForExplorer}
+          // Re-read when the user made a file, or the agent may have.
+          refresh={filesAdded + fileEdits}
+          askNew={askNewFile}
+          onAskedNew={onAskedNewFile}
+          onCreate={createFile}
+          selected={selectedTreePath}
+          onSelect={onSelectTreeFile}
+          search={fileSearch}
+        />
+      ),
+      agents: (
+        <AgentSessionsPanel
+          place={place}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'agents'
+              : activePanelTab === 'agents'
+          }
+          hasGit={workspaceHasGit}
+          onRun={localTerminalRunner}
+        />
+      ),
+      changes: (
+        <SourceControl
+          at={gitAt}
+          project={currentProject ?? undefined}
+          place={localPlace ?? undefined}
+          changes={changes}
+          diffs={diffs}
+          statuses={statuses}
+          comments={review}
+          viewed={viewed}
+          git={git}
+          running={transcript.running}
+          cloud={cloudHere}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'changes'
+              : activePanelTab === 'changes'
+          }
+          worktrees={projectWorktrees}
+          onOpenFile={onOpenDiffFile}
+          onViewAll={onViewAllChanges}
+          onAskAgent={onAskAgentText}
+        />
+      ),
+      ports: (
+        <PortsPanel
+          place={localPlace}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'ports'
+              : activePanelTab === 'ports'
+          }
+          onOpenUrl={onOpenPortUrl}
+        />
+      ),
+      scripts: (
+        <ScriptsPanel
+          place={localPlace}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'scripts'
+              : activePanelTab === 'scripts'
+          }
+          onOpenInTerminal={localTerminalRunner}
+        />
+      ),
+    }),
+    [
+      explorerKey,
+      isMobile,
+      mobileToolsOpen,
+      activePanelTab,
+      workspaceGitKnown,
+      workspaceHasGit,
+      revealForExplorer,
+      filesAdded,
+      fileEdits,
+      askNewFile,
+      onAskedNewFile,
+      createFile,
+      selectedTreePath,
+      onSelectTreeFile,
+      fileSearch,
+      place,
+      localTerminalRunner,
+      gitAt,
+      currentProject,
+      localPlace,
+      changes,
+      diffs,
+      statuses,
+      review,
+      viewed,
+      git,
+      transcript.running,
+      cloudHere,
+      projectWorktrees,
+      onOpenDiffFile,
+      onViewAllChanges,
+      onAskAgentText,
+      onOpenPortUrl,
+    ],
+  );
+
+  const rightPanelHeader = useMemo(
+    () =>
+      barPosition === 'top' ? (
+        <PanelTabs
+          tab={activePanelTab}
+          onTab={setPanelTab}
+          tabs={shownPanelTabs}
+          badges={panelBadges}
+          position={barPosition}
+          onPosition={setBarPosition}
+        />
+      ) : (
+        <PanelTitle tab={activePanelTab} />
+      ),
+    [
+      barPosition,
+      activePanelTab,
+      setPanelTab,
+      shownPanelTabs,
+      panelBadges,
+      setBarPosition,
+    ],
+  );
+
+  const rightPanelTabs = useMemo(
+    () =>
+      barPosition === 'side' && (
+        <PanelTabs
+          tab={activePanelTab}
+          onTab={setPanelTab}
+          tabs={shownPanelTabs}
+          badges={panelBadges}
+          position={barPosition}
+          onPosition={setBarPosition}
+        />
+      ),
+    [
+      barPosition,
+      activePanelTab,
+      setPanelTab,
+      shownPanelTabs,
+      panelBadges,
+      setBarPosition,
+    ],
+  );
+
   if (!settings || !workspace || !session)
     return (
       <AppLoading
@@ -1023,13 +1305,10 @@ export function App() {
   const project = currentProject;
   const thread = workspace.threads.find(t => t.id === session.threadId);
   const ready = Boolean(project && !session.error);
-  const front = frontCover(view);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = front?.kind === 'usage';
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
-  // Tabs and the thread's pages sit in the thread area; any cover hides them.
-  const showingThreadArea = Boolean(project) && !front;
 
   // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
   // project as open.
@@ -1073,7 +1352,6 @@ export function App() {
 
   const {active} = tabs;
   const showingTool = showingThreadArea && Boolean(active.tool);
-  const activeFile = active.file;
   const showingArtifact =
     showingThreadArea &&
     Boolean(active.artifact || active.file || active.command || active.browser);
@@ -1522,32 +1800,6 @@ export function App() {
 
       return true;
     },
-  };
-
-  /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
-  const runInTerminal = async (command: string) => {
-    if (!place || !shells || !explorerKey) return;
-
-    try {
-      const tab = await shells.openTerminalTab(place, explorerKey);
-      selectTab(tab.id);
-      // The shell starts once its tab is drawn; what's written before then is typed when it does.
-      await shells.terminalWrite(tab.terminalId, `${command}\r`);
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
-  const openInBrowserTab = async (url: string) => {
-    const id = local ? await browserTabs.open() : null;
-    if (!id || !local) return void window.open(url, '_blank');
-    selectTab(id);
-    await local.browserNavigate(id, url);
-  };
-
-  const panelBadges: Partial<Record<PanelTab, number>> = {
-    changes: changes.length,
   };
 
   /**
@@ -2038,98 +2290,6 @@ export function App() {
     !showSettings &&
     editingProject === undefined &&
     (!openBotOf || stops.length > 1);
-
-  const panelContents = {
-    files: (
-      // Keyed by thread, so each thread's tree starts at its own project.
-      <ProjectTree
-        key={explorerKey}
-        active={
-          isMobile
-            ? mobileToolsOpen && activePanelTab === 'files'
-            : activePanelTab === 'files'
-        }
-        hasGit={workspaceGitKnown ? workspaceHasGit : null}
-        reveal={tabs.reveal?.key === explorerKey ? tabs.reveal : null}
-        // Re-read when the user made a file, or the agent may have.
-        refresh={filesAdded + fileEdits}
-        askNew={askNewFile}
-        onAskedNew={() => setAskNewFile(false)}
-        onCreate={createFile}
-        selected={showingArtifact && activeFile ? activeFile.path : null}
-        onSelect={path => setActiveTabId(openFileTab(path, {from: 'tree'}))}
-        search={fileSearch}
-      />
-    ),
-    agents: (
-      <AgentSessionsPanel
-        place={place}
-        active={
-          isMobile
-            ? mobileToolsOpen && activePanelTab === 'agents'
-            : activePanelTab === 'agents'
-        }
-        hasGit={workspaceHasGit}
-        onRun={
-          local && !cloudHere
-            ? command => void runInTerminal(command)
-            : undefined
-        }
-      />
-    ),
-    changes: (
-      <SourceControl
-        at={gitAt}
-        project={project ?? undefined}
-        place={cloudHere ? undefined : (place ?? undefined)}
-        changes={changes}
-        diffs={diffs}
-        statuses={statuses}
-        comments={review}
-        viewed={viewed}
-        git={git}
-        running={transcript.running}
-        cloud={cloudHere}
-        active={
-          isMobile
-            ? mobileToolsOpen && activePanelTab === 'changes'
-            : activePanelTab === 'changes'
-        }
-        worktrees={project?.worktrees ?? []}
-        onOpenFile={(path, stage, base) =>
-          setActiveTabId(openFileTab(path, {diff: stage, base}))
-        }
-        onViewAll={() => openPage({kind: 'changes', all: true})}
-        onAskAgent={text => void askAgent(text)}
-      />
-    ),
-    ports: (
-      <PortsPanel
-        place={cloudHere ? null : place}
-        active={
-          isMobile
-            ? mobileToolsOpen && activePanelTab === 'ports'
-            : activePanelTab === 'ports'
-        }
-        onOpenUrl={url => void openInBrowserTab(url)}
-      />
-    ),
-    scripts: (
-      <ScriptsPanel
-        place={cloudHere ? null : place}
-        active={
-          isMobile
-            ? mobileToolsOpen && activePanelTab === 'scripts'
-            : activePanelTab === 'scripts'
-        }
-        onOpenInTerminal={
-          local && !cloudHere
-            ? command => void runInTerminal(command)
-            : undefined
-        }
-      />
-    ),
-  };
 
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -2848,33 +3008,9 @@ export function App() {
                     <RightPanel
                       tab={activePanelTab}
                       shown={shownPanelTabs}
-                      size={panelWidth}
-                      header={
-                        barPosition === 'top' ? (
-                          <PanelTabs
-                            tab={activePanelTab}
-                            onTab={setPanelTab}
-                            tabs={shownPanelTabs}
-                            badges={panelBadges}
-                            position={barPosition}
-                            onPosition={setBarPosition}
-                          />
-                        ) : (
-                          <PanelTitle tab={activePanelTab} />
-                        )
-                      }
-                      tabs={
-                        barPosition === 'side' && (
-                          <PanelTabs
-                            tab={activePanelTab}
-                            onTab={setPanelTab}
-                            tabs={shownPanelTabs}
-                            badges={panelBadges}
-                            position={barPosition}
-                            onPosition={setBarPosition}
-                          />
-                        )
-                      }
+                      size={panelSize}
+                      header={rightPanelHeader}
+                      tabs={rightPanelTabs}
                       panels={panelContents}
                     />
                   )}
