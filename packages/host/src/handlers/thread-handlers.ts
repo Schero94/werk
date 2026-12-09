@@ -149,6 +149,51 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     if (changed) ctx.broadcastWorkspace();
   };
 
+  /**
+   * Coalesces simultaneous identical git read RPCs (e.g. multiple hooks mounting or reacting to the same tick) into a
+   * single in-flight execution. Bounded to a short window so a file edit arriving mid-read on a slow repo never
+   * coalesces onto a stale read, and never shares across a host git mutation (`gitLocks.version` changes or busy).
+   */
+  const SHARE_GIT_READ_MS = 100;
+  const inflightGit = new Map<
+    string,
+    {at: number; locks: number; result: Promise<unknown>}
+  >();
+
+  const shareGitRead = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    const now = Date.now();
+    const existing = inflightGit.get(key);
+
+    if (
+      existing &&
+      now - existing.at < SHARE_GIT_READ_MS &&
+      existing.locks === ctx.gitLocks.version &&
+      !ctx.gitLocks.anyBusy()
+    ) {
+      return existing.result as Promise<T>;
+    }
+
+    const result = read();
+    const entry = {at: now, locks: ctx.gitLocks.version, result};
+    inflightGit.set(key, entry);
+    void result
+      .catch(() => undefined)
+      .then(() => {
+        if (inflightGit.get(key) === entry) inflightGit.delete(key);
+      });
+
+    return result;
+  };
+
+  const atKey = (
+    at:
+      | string
+      | {projectId: string; worktreeId: string | null; placement?: string},
+  ) =>
+    typeof at === 'string'
+      ? `t:${at}`
+      : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
+
   return {
     newThread(projectId, worktreeId, placement) {
       const project = store.project(projectId);
@@ -567,7 +612,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getGitState(threadId, paths) {
-      return threadGit(threadId).state(paths);
+      return shareGitRead(`state:${threadId}:${paths.join('\0')}`, () =>
+        threadGit(threadId).state(paths),
+      );
     },
 
     async commitChanges(threadId, paths, message, choice = 'own') {
@@ -595,15 +642,23 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getBranchLog(at, base) {
-      return threadGit(at).branchLog(base);
+      return shareGitRead(`branchLog:${atKey(at)}:${base ?? ''}`, () =>
+        threadGit(at).branchLog(base),
+      );
     },
 
     async getStagedChanges(at, paths) {
-      return threadGit(at).staged(paths);
+      return shareGitRead(
+        `staged:${atKey(at)}:${paths?.join('\0') ?? ''}`,
+        () => threadGit(at).staged(paths),
+      );
     },
 
     async getUnstagedChanges(at, paths) {
-      return threadGit(at).unstaged(paths);
+      return shareGitRead(
+        `unstaged:${atKey(at)}:${paths?.join('\0') ?? ''}`,
+        () => threadGit(at).unstaged(paths),
+      );
     },
 
     async stagePaths(at, paths) {
@@ -634,7 +689,9 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
     },
 
     async getBranchPr(threadId) {
-      return threadGit(threadId).branchPr();
+      return shareGitRead(`branchPr:${threadId}`, () =>
+        threadGit(threadId).branchPr(),
+      );
     },
 
     async commitStaged(at, message) {

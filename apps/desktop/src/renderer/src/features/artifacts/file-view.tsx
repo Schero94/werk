@@ -135,7 +135,7 @@ export function FileView({
 
   /** Reads the file again: fresh on a new tab or Reload, or checking for the agent's changes (`quiet`). */
   const load = useCallback(
-    (quiet = false) => {
+    (quiet = false, onDone?: () => void) => {
       let live = true;
 
       const stop = () => {
@@ -149,6 +149,7 @@ export function FileView({
         host.getFileDiff(at, tab.path, tab.diff, tab.base).then(
           d => {
             if (!current()) return;
+            onDone?.();
 
             // A binary file has no lines to show or count: a notice stands in, as for a file that can't be shown.
             if (d.binary) {
@@ -171,7 +172,11 @@ export function FileView({
 
             setError(null);
           },
-          (err: Error) => current() && setError(err.message),
+          (err: Error) => {
+            if (!current()) return;
+            onDone?.();
+            setError(err.message);
+          },
         );
 
         return stop;
@@ -180,6 +185,7 @@ export function FileView({
       host.readFile(tab.path).then(
         f => {
           if (!current()) return;
+          onDone?.();
           setError(null);
           const {file: was, draft: d} = latest.current;
 
@@ -221,6 +227,7 @@ export function FileView({
         },
         (err: Error) => {
           if (!current()) return;
+          onDone?.();
           const d = latest.current.draft;
 
           if (!d?.created) {
@@ -242,16 +249,35 @@ export function FileView({
     [tab.path, tab.diff, tab.base, at, scope],
   );
 
-  // `version` only triggers a read.
-  useEffect(() => load(), [load, version]);
+  // Only reload while this tab is active; hidden tabs stay mounted in ThreadTabDeck so skipping them avoids
+  // running git/fs reads on every 3s checkout-watch tick for every background tab.
+  const synced = useRef<{
+    load: typeof load;
+    version: number;
+    pulse: number;
+    loaded: boolean;
+    wasActive: boolean;
+  }>({load, version, pulse, loaded: false, wasActive: false});
 
-  // The agent edited something, or the tab came back to the front: see whether the file changed under it.
-  const checked = useRef({pulse, active});
   useEffect(() => {
-    const was = checked.current;
-    checked.current = {pulse, active};
-    if (pulse !== was.pulse || (active && !was.active)) return load(true);
-  }, [pulse, active, load]);
+    if (!active) {
+      synced.current.wasActive = false;
+
+      return;
+    }
+
+    const prev = synced.current;
+    const needRead =
+      !prev.loaded || prev.load !== load || prev.version !== version;
+
+    const needCheck = !prev.wasActive || prev.pulse !== pulse;
+
+    if (!needRead && !needCheck) return;
+
+    return load(!needRead, () => {
+      synced.current = {load, version, pulse, loaded: true, wasActive: true};
+    });
+  }, [active, load, version, pulse]);
 
   // Unless something in the tab has it already (a new file's editor).
   useEffect(() => {

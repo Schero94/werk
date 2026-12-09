@@ -6,11 +6,33 @@ import {git} from './git/git';
 /** How long changes are gathered before the folders they touched are pushed. */
 export const WATCH_DEBOUNCE_MS = 100;
 
-/** Churn nobody browses: git's own files, installed packages, and the Finder's .DS_Store. */
+/**
+ * Churn nobody browses and build/test caches that flood FSEvents during builds and test runs without changing
+ * tracked source files.
+ */
+const IGNORED_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  '.DS_Store',
+  '.turbo',
+  'dist',
+  '.next',
+  '.nuxt',
+  '.vite',
+  '.cache',
+  '.vitest',
+  'coverage',
+  '.pnpm-store',
+  '.parcel-cache',
+  '.svelte-kit',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+]);
+
 export const isIgnoredChange = (rel: string): boolean =>
-  rel
-    .split(/[\\/]/)
-    .some(s => s === '.git' || s === 'node_modules' || s === '.DS_Store');
+  rel.split(/[\\/]/).some(s => IGNORED_SEGMENTS.has(s));
 
 /** The folder holding `rel` in tree paths ("folder-name/rest"): `name` itself for something at a folder's top. */
 export const parentDir = (name: string, rel: string): string => {
@@ -42,26 +64,104 @@ export function coalesce(ms: number, flush: (dirs: string[]) => void) {
   };
 }
 
-/** Calls `fn` `delay` ms after the first call, then at most once every `gap` ms however often it's called. */
-export function throttle(delay: number, gap: number, fn: () => void) {
+/**
+ * Calls `fn` `delay` ms after the first call, then at most once every `gap` ms however often it's called. When
+ * `maxGap` is greater than `gap`, sustained churn that keeps arriving during the cooldown backs off exponentially
+ * up to `maxGap`, resetting to `gap` once a window passes quietly.
+ */
+export function throttle(
+  delay: number,
+  gap: number,
+  fn: () => void,
+  maxGap = gap,
+) {
   let timer: NodeJS.Timeout | undefined;
   let last = -Infinity;
+  let currentGap = gap;
 
   return {
     call() {
-      timer ??= setTimeout(
+      if (timer) return;
+      const now = Date.now();
+      const remaining = last + currentGap - now;
+      const sustained = remaining > 0;
+
+      if (!sustained) currentGap = gap;
+
+      timer = setTimeout(
         () => {
           timer = undefined;
           last = Date.now();
+          if (sustained) currentGap = Math.min(maxGap, currentGap * 2);
           fn();
         },
-        Math.max(delay, last + gap - Date.now()),
+        Math.max(delay, remaining),
       );
     },
     cancel() {
       clearTimeout(timer);
       timer = undefined;
+      currentGap = gap;
     },
+  };
+}
+
+interface SharedRootListener {
+  onEvent(rel: string | null): void;
+  onError(): void;
+}
+
+interface SharedRootEntry {
+  watcher: FSWatcher;
+  listeners: Set<SharedRootListener>;
+}
+
+/**
+ * Shares one recursive `fs.watch` per resolved folder path across `FileWatch` and `CheckoutWatch` instances so the
+ * host opens one FSEvents stream per repo root instead of two.
+ */
+const sharedRoots = new Map<string, SharedRootEntry>();
+
+function acquireRootWatch(
+  abs: string,
+  listener: SharedRootListener,
+): () => void {
+  const key = resolve(abs);
+  let entry = sharedRoots.get(key);
+
+  if (!entry) {
+    const listeners = new Set<SharedRootListener>();
+    const watcher = watch(key, {recursive: true}, (_event, rel) => {
+      for (const l of Array.from(listeners)) l.onEvent(rel);
+    });
+
+    entry = {watcher, listeners};
+    const created = entry;
+
+    watcher.on('error', () => {
+      if (sharedRoots.get(key) === created) sharedRoots.delete(key);
+      watcher.close();
+      for (const l of Array.from(listeners)) l.onError();
+      listeners.clear();
+    });
+
+    sharedRoots.set(key, entry);
+  }
+
+  entry.listeners.add(listener);
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    const current = sharedRoots.get(key);
+    if (!current) return;
+    current.listeners.delete(listener);
+
+    if (current.listeners.size === 0) {
+      sharedRoots.delete(key);
+      current.watcher.close();
+    }
   };
 }
 
@@ -70,7 +170,7 @@ export function throttle(delay: number, gap: number, fn: () => void) {
  * recursive fs.watch: native on macOS and Windows, and on Linux since Node 20.
  */
 export class FileWatch {
-  private watchers: FSWatcher[] = [];
+  private releases: (() => void)[] = [];
   private batch: ReturnType<typeof coalesce> | undefined;
 
   constructor(
@@ -87,13 +187,16 @@ export class FileWatch {
 
     try {
       for (const {name, abs} of roots)
-        this.watchers.push(
-          watch(abs, {recursive: true}, (_event, rel) => {
-            if (rel && isIgnoredChange(rel)) return;
-            batch.add(parentDir(name, rel ?? ''));
-          }).on('error', () => {
-            this.stop();
-            this.onFailed();
+        this.releases.push(
+          acquireRootWatch(abs, {
+            onEvent: rel => {
+              if (rel && isIgnoredChange(rel)) return;
+              batch.add(parentDir(name, rel ?? ''));
+            },
+            onError: () => {
+              this.stop();
+              this.onFailed();
+            },
           }),
         );
     } catch (err) {
@@ -105,27 +208,31 @@ export class FileWatch {
   stop(): void {
     this.batch?.cancel();
     this.batch = undefined;
-    for (const w of this.watchers) w.close();
-    this.watchers = [];
+    for (const release of this.releases) release();
+    this.releases = [];
   }
 }
 
 /** git's files that say what's staged, which branch is out and where branches point; `refs/` holds the rest. */
 const GIT_STATE_FILES = new Set(['HEAD', 'index', 'packed-refs', 'config']);
 
-/** How long after a change the checkout is said to have changed, and the least time between two sayings. */
+/** How long after a change the checkout is said to have changed, and the min/max time between two sayings. */
 export const CHECKOUT_DELAY_MS = 125;
 export const CHECKOUT_GAP_MS = 3000;
+export const CHECKOUT_MAX_GAP_MS = 10_000;
 
 /**
  * Watches a checkout for anything that changes what git status says: its files, and git's own record of the index,
  * HEAD and branches, so a `git add` or a commit made in a terminal shows too. Calls `onChange` 125ms after a change,
- * then at most every 3s, so a build's churn asks git rarely.
+ * then at most every 3s, backing off to 10s during sustained churn so a build asks git rarely.
  * shortcut: one checkout per host, the last `start` wins; count watchers per checkout if two panels ever need one each.
  */
 export class CheckoutWatch {
-  private readonly changed = throttle(CHECKOUT_DELAY_MS, CHECKOUT_GAP_MS, () =>
-    this.onChange(),
+  private readonly changed = throttle(
+    CHECKOUT_DELAY_MS,
+    CHECKOUT_GAP_MS,
+    () => this.onChange(),
+    CHECKOUT_MAX_GAP_MS,
   );
 
   // A working-tree watch that fails stops quietly; the panel's own timer still refreshes.

@@ -77,6 +77,7 @@ import {
 } from '@/features/sidebar';
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {LruMap} from '@/lib/lru-map';
 import {cn} from '@/lib/utils';
 
 import {DiffMeter, LineStat} from './diff-meter';
@@ -170,6 +171,7 @@ export function SourceControl({
   git,
   running = false,
   cloud,
+  active = true,
   worktrees,
   onOpenFile,
   onViewAll,
@@ -192,6 +194,8 @@ export function SourceControl({
   running?: boolean;
   /** A cloud thread's files can't be staged or committed from here yet (discard works). */
   cloud: boolean;
+  /** When false (the right-panel tab is hidden), pause git/PR polling until visible again. */
+  active?: boolean;
   /** The project's worktrees, so the branch picker can go to the one that holds a branch. */
   worktrees: {id: string; name: string}[];
   /** A file was clicked: open that row's change, staged, unstaged or committed on the branch since `base`, in a tab. */
@@ -233,11 +237,20 @@ export function SourceControl({
         : `${at.projectId}:${at.worktreeId ?? ''}`
       : null;
 
-  const log = useBranchLog(at, git, base, changes, checkoutKey);
-  const {staged, working} = useIndex(at, changes, git, cloud, checkoutKey);
+  const log = useBranchLog(at, git, base, changes, checkoutKey, active);
+  const {staged, working} = useIndex(
+    at,
+    changes,
+    git,
+    cloud,
+    checkoutKey,
+    active,
+  );
+
   const {status: placeStatus, reload: reloadPlaceStatus} = usePlaceStatus(
     place,
     git,
+    active,
   );
 
   const dirty = placeStatus?.current.dirty ?? 0;
@@ -248,11 +261,16 @@ export function SourceControl({
     log?.branch ?? null,
     git.version,
     checkoutKey,
+    active,
   );
 
   // Reuse the real Checks API for the PR tab and its inline status badge.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.
-  const checks = useChecks(place ?? null, tab === 'pr' || branchPr !== null);
+  const checks = useChecks(
+    place ?? null,
+    active && (tab === 'pr' || branchPr !== null),
+  );
+
   const openPrThreads = useMemo(
     () =>
       checks.view?.kind === 'pr'
@@ -2306,7 +2324,7 @@ function CompareBase({
 }
 
 /** Last loaded branch log per checkout+base so switching threads doesn't collapse or flash stale branch headers. */
-const branchLogCache = new Map<string, BranchLog | null>();
+const branchLogCache = new LruMap<string, BranchLog | null>(20);
 
 /**
  * The thread's branch and latest commits, loaded again after a commit, a push or a discard, when asked, and, for its
@@ -2318,6 +2336,7 @@ function useBranchLog(
   base: string | null,
   changes: FileChange[],
   checkoutKey: string | null,
+  active = true,
 ) {
   const cacheKey = at && checkoutKey ? `${checkoutKey}\n${base ?? ''}` : null;
   const [entry, setEntry] = useState<{
@@ -2335,7 +2354,7 @@ function useBranchLog(
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
   useEffect(() => {
-    if (!at || !cacheKey) return;
+    if (!at || !cacheKey || !active) return;
     let live = true;
 
     const load = () =>
@@ -2370,6 +2389,7 @@ function useBranchLog(
     reloads,
     base,
     edits,
+    active,
   ]);
 
   const log = !cacheKey
@@ -2382,14 +2402,18 @@ function useBranchLog(
 }
 
 /** The project's git status (dirty count, ahead/behind, defaultBranch), refreshed alongside the panel's git state. */
-function usePlaceStatus(place: Place | undefined, git: GitActions) {
+function usePlaceStatus(
+  place: Place | undefined,
+  git: GitActions,
+  active = true,
+) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [reloads, setReloads] = useState(0);
   const projectId = place?.projectId;
   const pl = place?.placement;
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || !active) return;
     let live = true;
     host.getWorktreeStatus(projectId, pl).then(
       s => live && setStatus(s),
@@ -2399,7 +2423,7 @@ function usePlaceStatus(place: Place | undefined, git: GitActions) {
     return () => {
       live = false;
     };
-  }, [projectId, pl, git.version, git.indexVersion, reloads]);
+  }, [projectId, pl, git.version, git.indexVersion, reloads, active]);
 
   return {
     status,
@@ -2408,7 +2432,7 @@ function usePlaceStatus(place: Place | undefined, git: GitActions) {
 }
 
 /** Last loaded PR per checkout+branch so switching threads doesn't hide and re-show the PR glance strip. */
-const branchPrCache = new Map<string, BranchPr | null>();
+const branchPrCache = new LruMap<string, BranchPr | null>(30);
 
 /** The branch's pull request, asked for again when the branch changes or after a commit or push. */
 function useBranchPr(
@@ -2416,6 +2440,7 @@ function useBranchPr(
   branch: string | null,
   version: number,
   checkoutKey: string | null,
+  active = true,
 ) {
   const cacheKey = branch && checkoutKey ? `${checkoutKey}\n${branch}` : null;
   const [entry, setEntry] = useState<{
@@ -2427,7 +2452,7 @@ function useBranchPr(
   }));
 
   useEffect(() => {
-    if (!threadId || !branch || !cacheKey) return;
+    if (!threadId || !branch || !cacheKey || !active) return;
     let live = true;
     host.getBranchPr(threadId).then(
       p => {
@@ -2442,7 +2467,7 @@ function useBranchPr(
     return () => {
       live = false;
     };
-  }, [threadId, branch, version, cacheKey]);
+  }, [threadId, branch, version, cacheKey, active]);
 
   // A pull request from the branch before a switch isn't this one's.
   if (!cacheKey) return null;

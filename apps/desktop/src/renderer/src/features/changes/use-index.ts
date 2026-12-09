@@ -6,6 +6,7 @@ import type {
 import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
+import {LruMap} from '@/lib/lru-map';
 
 import type {FileChange} from './file-changes';
 import type {GitActions} from './use-git-state';
@@ -16,7 +17,7 @@ interface IndexSnapshot {
 }
 
 /** Last loaded index per checkout so switching threads doesn't blank staged/working lists. */
-const indexCache = new Map<string, IndexSnapshot>();
+const indexCache = new LruMap<string, IndexSnapshot>(20);
 
 function fallbackKey(at: Checkout | null): string | null {
   if (!at) return null;
@@ -35,6 +36,8 @@ export function useIndex(
   cloud: boolean,
   /** Stable checkout key (e.g. project + worktree + placement) shared across threads in the same checkout. */
   checkoutKey?: string | null,
+  /** When false (e.g. the panel is hidden), skip polling until visible again. */
+  active = true,
 ): IndexSnapshot {
   const key = at && !cloud ? (checkoutKey ?? fallbackKey(at)) : null;
 
@@ -48,7 +51,7 @@ export function useIndex(
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
 
   useEffect(() => {
-    if (!at || cloud || !key) return;
+    if (!at || cloud || !key || !active) return;
     let live = true;
 
     const load = () => {
@@ -82,7 +85,7 @@ export function useIndex(
       window.removeEventListener('focus', load);
     };
     // `edits` only triggers a refresh.
-  }, [at, cloud, key, paths, edits, git.version, git.indexVersion]);
+  }, [at, cloud, key, paths, edits, git.version, git.indexVersion, active]);
 
   if (!key) return NONE;
 

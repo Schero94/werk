@@ -874,11 +874,10 @@ export async function indexedFiles(root: string): Promise<
     lines: LineCount | null;
   }[]
 > {
-  const [staged, unstaged] = await Promise.all([
-    changedFiles(root, ['--cached']),
-    git(root, ['diff', '--name-only', '-z', '--relative']),
-  ]);
+  const staged = await changedFiles(root, ['--cached']);
+  if (!staged.length) return [];
 
+  const unstaged = await git(root, ['diff', '--name-only', '-z', '--relative']);
   const partial = new Set(unstaged.split('\0').filter(Boolean));
 
   return staged.map(f => ({...f, partial: partial.has(f.rel)}));
@@ -978,8 +977,10 @@ function untrackedLines(root: string, rels: string[]) {
 export async function branchLines(
   root: string,
   base: string,
+  knownFork?: string,
 ): Promise<LineCount | null> {
-  const fork = await mergeBase(root, base);
+  const fork =
+    knownFork === undefined ? await mergeBase(root, base) : knownFork;
   if (!fork) return null;
 
   const [diff, untracked] = await Promise.all([
@@ -1003,13 +1004,18 @@ export async function branchLines(
 }
 
 /** The commit where the branch left `base`; "" when they share no history. */
-async function mergeBase(root: string, base: string): Promise<string> {
+export async function mergeBase(root: string, base: string): Promise<string> {
   return (await git(root, ['merge-base', base, 'HEAD']).catch(() => '')).trim();
 }
 
 /** The files committed on the branch since it left `base`, under the folder, with their lines; none when they share no history. */
-export async function branchFiles(root: string, base: string) {
-  const fork = await mergeBase(root, base);
+export async function branchFiles(
+  root: string,
+  base: string,
+  knownFork?: string,
+) {
+  const fork =
+    knownFork === undefined ? await mergeBase(root, base) : knownFork;
 
   return fork ? changedFiles(root, [fork, 'HEAD']) : [];
 }

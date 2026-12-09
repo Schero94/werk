@@ -836,10 +836,15 @@ export function App() {
     [pageAll, changes, index],
   );
 
+  const sourceControlOpen = isMobile
+    ? mobileToolsOpen && activePanelTab === 'changes'
+    : panelOpen && activePanelTab === 'changes';
+
   const diffs = useFileDiffs(
     readOnlyLocal ? null : (session?.threadId ?? null),
     pageChanges,
     git.version,
+    view.page.kind === 'changes' || sourceControlOpen,
   );
 
   const reviewState = useReview(
@@ -2085,6 +2090,11 @@ export function App() {
         git={git}
         running={transcript.running}
         cloud={cloudHere}
+        active={
+          isMobile
+            ? mobileToolsOpen && activePanelTab === 'changes'
+            : activePanelTab === 'changes'
+        }
         worktrees={project?.worktrees ?? []}
         onOpenFile={(path, stage, base) =>
           setActiveTabId(openFileTab(path, {diff: stage, base}))

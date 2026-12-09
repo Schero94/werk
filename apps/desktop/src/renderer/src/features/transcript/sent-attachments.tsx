@@ -9,8 +9,9 @@ import {
 } from '@/components/attachment-chip';
 import {Dialog} from '@/components/ui/dialog';
 import {host, local, previewSrc} from '@/lib/host';
+import {LruMap} from '@/lib/lru-map';
 
-const previewCache = new Map<string, string | null>();
+const previewCache = new LruMap<string, string | null>(100);
 
 /** An attachment's thumbnail: undefined while it loads, null when there is none. */
 function useAttachmentPreview(threadId: string, attachment: Attachment) {

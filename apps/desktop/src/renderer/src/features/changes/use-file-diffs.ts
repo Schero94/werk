@@ -19,11 +19,71 @@ export function fileStatus(
   return 'modified';
 }
 
-/** Each thread's last loaded diffs, so switching back shows them at once instead of the previous thread's. */
-const diffCache = new Map<string, Map<string, LoadedDiff>>();
+/**
+ * Byte-budgeted LRU of each thread's last loaded diffs, so switching back shows them at once without retaining
+ * gigabytes of before/after file text across long sessions.
+ */
+const MAX_DIFF_CACHE_THREADS = 8;
+const MAX_DIFF_CACHE_BYTES = 25 * 1024 * 1024;
+const diffCache = new Map<
+  string,
+  {diffs: Map<string, LoadedDiff>; bytes: number}
+>();
+
+let diffCacheBytes = 0;
+
+function diffMapBytes(map: Map<string, LoadedDiff>): number {
+  let total = 0;
+
+  for (const d of map.values()) {
+    total +=
+      ('error' in d ? d.error.length : d.original.length + d.modified.length) *
+      2;
+  }
+
+  return total;
+}
+
+function getCachedDiffs(threadId: string): Map<string, LoadedDiff> | undefined {
+  const hit = diffCache.get(threadId);
+  if (!hit) return undefined;
+  diffCache.delete(threadId);
+  diffCache.set(threadId, hit);
+
+  return hit.diffs;
+}
+
+function setCachedDiffs(
+  threadId: string,
+  diffs: Map<string, LoadedDiff>,
+): void {
+  const prev = diffCache.get(threadId);
+
+  if (prev) {
+    diffCacheBytes -= prev.bytes;
+    diffCache.delete(threadId);
+  }
+
+  const bytes = diffMapBytes(diffs);
+  diffCache.set(threadId, {diffs, bytes});
+  diffCacheBytes += bytes;
+
+  for (const [k, v] of diffCache) {
+    if (
+      diffCache.size <= MAX_DIFF_CACHE_THREADS &&
+      diffCacheBytes <= MAX_DIFF_CACHE_BYTES
+    )
+      break;
+    if (k === threadId) continue;
+    diffCache.delete(k);
+    diffCacheBytes -= v.bytes;
+  }
+}
 
 /** How long edits must pause before diffs reload, so a run of edits loads once instead of once per edit. */
 const RELOAD_DELAY_MS = 400;
+
+const EMPTY_DIFFS = new Map<string, LoadedDiff>();
 
 /** Each changed file's before and after text, loaded once for the review page and the sidebar's tree. */
 export function useFileDiffs(
@@ -31,20 +91,22 @@ export function useFileDiffs(
   changes: FileChange[],
   /** Changes when HEAD moves, e.g. after a commit, so the diffs load again. */
   version = 0,
+  /** When false (neither ChangesPage nor SourceControl is visible), defer loading until opened. */
+  enabled = true,
 ): Map<string, LoadedDiff> {
   const [entry, setEntry] = useState<{
     threadId: string | null;
     diffs: Map<string, LoadedDiff>;
   }>(() => ({
     threadId,
-    diffs: (threadId && diffCache.get(threadId)) || new Map(),
+    diffs: (threadId && getCachedDiffs(threadId)) || EMPTY_DIFFS,
   }));
 
   // Another thread's diffs may hold the same paths with different text, so they're never shown here.
   const diffs =
     entry.threadId === threadId
       ? entry.diffs
-      : (threadId && diffCache.get(threadId)) || new Map();
+      : (threadId && getCachedDiffs(threadId)) || EMPTY_DIFFS;
 
   // Each file's edit count: another edit to a listed file changes its hunks, not its path, and should load it again.
   // A file the thread didn't edit has no hunks; git's line counts for it change instead.
@@ -63,8 +125,10 @@ export function useFileDiffs(
     if (!threadId || !signature) {
       loaded.current = {threadId, version, edits: new Map()};
 
-      return setEntry({threadId, diffs: new Map()});
+      return setEntry({threadId, diffs: EMPTY_DIFFS});
     }
+
+    if (!enabled) return;
 
     const current = new Map(
       signature.split('\n').map(line => {
@@ -95,12 +159,12 @@ export function useFileDiffs(
           )
           .then(ds => {
             if (!live) return;
-            const next = new Map(diffCache.get(threadId) ?? []);
+            const next = new Map(getCachedDiffs(threadId) ?? []);
             stale.forEach((path, i) => next.set(path, ds[i]!));
             // Files the thread no longer lists drop out.
             for (const path of next.keys())
               if (!current.has(path)) next.delete(path);
-            diffCache.set(threadId, next);
+            setCachedDiffs(threadId, next);
             loaded.current = {threadId, version, edits: current};
             setEntry({threadId, diffs: next});
           });
@@ -112,7 +176,7 @@ export function useFileDiffs(
       live = false;
       clearTimeout(timer);
     };
-  }, [threadId, signature, version]);
+  }, [threadId, signature, version, enabled]);
 
   return diffs;
 }

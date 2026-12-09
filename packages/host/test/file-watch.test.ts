@@ -14,12 +14,20 @@ import {
   throttle,
 } from '../src/file-watch.ts';
 
-test('changes inside .git and node_modules are ignored', () => {
+test('changes inside .git, node_modules, and build/cache dirs are ignored', () => {
   assert.ok(isIgnoredChange('.git/index.lock'));
   assert.ok(isIgnoredChange('web/node_modules/x/y.js'));
   assert.ok(isIgnoredChange('src/.DS_Store'));
+  assert.ok(isIgnoredChange('.turbo/cache/abc'));
+  assert.ok(isIgnoredChange('packages/app/dist/index.js'));
+  assert.ok(isIgnoredChange('packages/app/.vitest/results.json'));
+  assert.ok(isIgnoredChange('coverage/lcov.info'));
   assert.ok(!isIgnoredChange('src/.gitignore'));
   assert.ok(!isIgnoredChange('src/node_modules_notes.md'));
+  assert.ok(!isIgnoredChange('src/distribute.ts'));
+  assert.ok(!isIgnoredChange('src/build/config.ts'));
+  assert.ok(!isIgnoredChange('scripts/out/gen.ts'));
+  assert.ok(!isIgnoredChange('src/target/index.ts'));
 });
 
 test('parentDir gives the tree path of the folder holding a change', () => {
@@ -109,6 +117,47 @@ test('throttle calls once after the delay, then at most once per gap', () => {
   t.cancel();
   mock.timers.tick(5000);
   assert.equal(calls, 2);
+  mock.timers.reset();
+});
+
+test('throttle backs off under sustained churn and resets once quiet', () => {
+  mock.timers.enable({apis: ['setTimeout', 'Date']});
+  let calls = 0;
+  const t = throttle(125, 3000, () => calls++, 10_000);
+
+  // First event fires after delay (125ms).
+  t.call();
+  mock.timers.tick(125);
+  assert.equal(calls, 1);
+
+  // Sustained churn: arrives during 3s cooldown -> fires at +3s, next gap doubles to 6s.
+  t.call();
+  mock.timers.tick(3000);
+  assert.equal(calls, 2);
+
+  // Arrives during 6s cooldown -> fires at +6s, next gap caps at 10s.
+  t.call();
+  mock.timers.tick(5999);
+  assert.equal(calls, 2);
+  mock.timers.tick(1);
+  assert.equal(calls, 3);
+
+  // Arrives during 10s cooldown -> fires at +10s.
+  t.call();
+  mock.timers.tick(9999);
+  assert.equal(calls, 3);
+  mock.timers.tick(1);
+  assert.equal(calls, 4);
+
+  // Quiet period > 10s -> resets gap back to 3s.
+  mock.timers.tick(11_000);
+  t.call();
+  mock.timers.tick(125);
+  assert.equal(calls, 5);
+  t.call();
+  mock.timers.tick(3000);
+  assert.equal(calls, 6);
+
   mock.timers.reset();
 });
 

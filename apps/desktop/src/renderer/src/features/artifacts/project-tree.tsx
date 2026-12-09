@@ -273,11 +273,15 @@ export function ProjectTree({
     scrollTo.current = revealPath;
   }, [revealPath, revealOpen, reveal?.n, load]);
 
-  // Files were added: read the open folders again, keeping what's shown until each new listing comes.
+  // Files were added: read only the root and currently open folders again, keeping what's shown until each listing comes.
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   useEffect(() => {
     if (!refresh) return;
-    for (const dir of listingsRef.current.keys()) load(dir);
-  }, [refresh, load]);
+    load(rootDir);
+    if (rootDir !== '') load('');
+    for (const dir of expandedRef.current) load(dir);
+  }, [refresh, rootDir, load]);
 
   const reload = () => {
     setListings(new Map());
@@ -355,8 +359,31 @@ export function ProjectTree({
   const toggle = (dir: string) => {
     const next = new Set(expanded);
 
-    if (next.has(dir)) next.delete(dir);
-    else {
+    if (next.has(dir)) {
+      const prefix = `${dir}/`;
+      next.delete(dir);
+
+      for (const k of next) {
+        if (k.startsWith(prefix)) next.delete(k);
+      }
+
+      // Drop cached listings for the collapsed folder and any nested subfolders so memory stays bounded.
+      setListings(prev => {
+        let changed = false;
+        const pruned = new Map(prev);
+
+        for (const k of pruned.keys()) {
+          if (k === '' || k === rootDir) continue;
+
+          if (k === dir || k.startsWith(prefix)) {
+            pruned.delete(k);
+            changed = true;
+          }
+        }
+
+        return changed ? pruned : prev;
+      });
+    } else {
       next.add(dir);
       if (!listings.has(dir)) load(dir);
     }
@@ -873,7 +900,18 @@ export function ProjectTree({
             render={
               <SidebarAction
                 aria-label="Collapse all"
-                onClick={() => setExpanded(new Set())}
+                onClick={() => {
+                  setExpanded(new Set());
+                  setListings(prev => {
+                    const kept = new Map(prev);
+
+                    for (const k of kept.keys()) {
+                      if (k !== '' && k !== rootDir) kept.delete(k);
+                    }
+
+                    return kept;
+                  });
+                }}
               />
             }
           >

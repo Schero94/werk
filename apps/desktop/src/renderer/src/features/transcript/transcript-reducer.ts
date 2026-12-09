@@ -12,6 +12,9 @@ import type {
   Usage,
 } from '@n8n-loop/protocol';
 
+/** Cap tool output stored in renderer state so massive command/read dumps don't pin megabytes per turn. */
+const MAX_TOOL_OUTPUT_CHARS = 128 * 1024;
+
 /** A subagent's work as its parent's transcript shows it: on the `spawn_agent` call that runs it. */
 export interface AgentInfo {
   /** The thread it works for, where its transcript is saved. */
@@ -808,19 +811,24 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       });
 
     case 'tool.finished':
-      return update(state, e.callId, item =>
-        item.kind === 'tool'
-          ? {
-              ...item,
-              status: e.ok ? 'ok' : 'error',
-              summary: e.summary,
-              output: e.output ?? item.output,
-              // A call stopped or rejected while still being written never gets a tool.started with input, so it
-              // stops reading as "Writing…" once it's finished.
-              writing: undefined,
-            }
-          : item,
-      );
+      return update(state, e.callId, item => {
+        if (item.kind !== 'tool') return item;
+        const raw = e.output ?? item.output;
+        const output =
+          raw && raw.length > MAX_TOOL_OUTPUT_CHARS
+            ? `${raw.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n… [output truncated for display]`
+            : raw;
+
+        return {
+          ...item,
+          status: e.ok ? 'ok' : 'error',
+          summary: e.summary,
+          output,
+          // A call stopped or rejected while still being written never gets a tool.started with input, so it
+          // stops reading as "Writing…" once it's finished.
+          writing: undefined,
+        };
+      });
 
     case 'context.updated':
       return {

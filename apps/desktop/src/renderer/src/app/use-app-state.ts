@@ -159,11 +159,21 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     // Recently viewed threads stay in memory so switching back is instant instead of blanking while the host reloads.
-    const MAX_CACHED_SESSIONS = 16;
+    // Bounded by both session count and total cached events so long threads don't grow renderer memory unboundedly.
+    const MAX_CACHED_SESSIONS = 6;
+    const MAX_CACHED_EVENTS = 12_000;
     const sessionCache = new Map<
       string,
       {info: SessionInfo; events: CoreEvent[]}
     >();
+
+    const totalCachedEvents = () => {
+      let total = 0;
+
+      for (const v of sessionCache.values()) total += v.events.length;
+
+      return total;
+    };
 
     const cacheSession = (
       id: string,
@@ -173,9 +183,17 @@ export function useAppState(callbacks: Callbacks) {
       sessionCache.delete(id);
       sessionCache.set(id, {info, events: events.slice()});
 
-      if (sessionCache.size > MAX_CACHED_SESSIONS) {
-        const oldest = sessionCache.keys().next().value;
-        if (oldest !== undefined) sessionCache.delete(oldest);
+      let cachedEvents = totalCachedEvents();
+
+      for (const [k, v] of sessionCache) {
+        if (
+          sessionCache.size <= MAX_CACHED_SESSIONS &&
+          cachedEvents <= MAX_CACHED_EVENTS
+        )
+          break;
+        if (k === id) continue;
+        sessionCache.delete(k);
+        cachedEvents -= v.events.length;
       }
     };
 

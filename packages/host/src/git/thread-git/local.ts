@@ -21,10 +21,10 @@ import {mapLimit} from '../../map-limit';
 import {branchPr, prMatchesCheckout} from '../branch-pr';
 import {
   currentBranch,
-  defaultBranch,
+  defaultBranch as rawDefaultBranch,
   git,
   hasUpstream,
-  isRepo,
+  isRepo as rawIsRepo,
   localRepos,
 } from '../git';
 import type {GitLocks} from '../git-locks';
@@ -35,6 +35,7 @@ import {
   parseLog,
   parseNumstat,
 } from '../parse';
+import {byRefs} from '../ref-cache';
 import {
   branchFiles,
   branchLines,
@@ -46,6 +47,7 @@ import {
   headAndIndex,
   headTexts,
   indexedFiles,
+  mergeBase,
   type OtherThread,
   otherStaged,
   othersOnly,
@@ -528,6 +530,11 @@ export class LocalThreadGit implements ThreadGit {
   }
 }
 
+const isRepo = (root: string) => byRefs(root, 'isRepo', () => rawIsRepo(root));
+
+const defaultBranch = (root: string) =>
+  byRefs(root, 'defaultBranch', () => rawDefaultBranch(root));
+
 /** How many commits the log shows. */
 const LOG_LIMIT = 50;
 
@@ -541,53 +548,81 @@ async function branchLog(
   /** Put before each file's path, naming the folder when the thread has several. */
   prefix: string,
 ): Promise<BranchLog> {
-  const [branch, defaultB] = await Promise.all([
-    currentBranch(root),
-    defaultBranch(root),
-  ]);
+  // Everything except `branchLines` depends only on git refs, not working-tree edits. Caching it by ref stamp skips
+  // ~11 git spawns whenever a build or edit touches files without moving HEAD or any branch.
+  const refPart = await byRefs(
+    root,
+    `branchLog:${baseOverride ?? ''}`,
+    async () => {
+      const [branch, defaultB] = await Promise.all([
+        currentBranch(root),
+        defaultBranch(root),
+      ]);
 
-  const remote = defaultB && `origin/${defaultB}`;
-  const autoBase =
-    remote && (await localRepos.remoteBranchExists(root, remote))
-      ? remote
-      : defaultB;
+      const remote = defaultB && `origin/${defaultB}`;
+      const autoBase =
+        remote && (await localRepos.remoteBranchExists(root, remote))
+          ? remote
+          : defaultB;
 
-  const base = baseOverride ?? autoBase;
+      const base = baseOverride ?? autoBase;
+      const fork = base ? await mergeBase(root, base) : '';
 
-  // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
-  // Before the first commit there's nothing to log.
-  const [{ahead, behind}, tips, out, hasUp, upstreamCounts, lines, files] =
-    await Promise.all([
-      base ? localRepos.aheadBehind(root, base, 'HEAD') : {ahead: 0, behind: 0},
-      git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(() => ''),
-      git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
-      hasUpstream(root),
-      localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
-      base ? branchLines(root, base) : null,
-      base ? branchFiles(root, base) : [],
-    ]);
+      // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
+      // Before the first commit there's nothing to log.
+      const [{ahead, behind}, tips, out, hasUp, upstreamCounts, files] =
+        await Promise.all([
+          base
+            ? localRepos.aheadBehind(root, base, 'HEAD')
+            : {ahead: 0, behind: 0},
+          git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(
+            () => '',
+          ),
+          git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
+          hasUpstream(root),
+          localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
+          base ? branchFiles(root, base, fork) : [],
+        ]);
 
-  const [head, baseTip] = tips.split('\n');
+      const [head, baseTip] = tips.split('\n');
 
-  const commits = parseLog(out).map(c => {
-    const refs = [
-      c.hash === head && branch,
-      c.hash === baseTip && base !== branch && base,
-    ];
+      const commits = parseLog(out).map(c => {
+        const refs = [
+          c.hash === head && branch,
+          c.hash === baseTip && base !== branch && base,
+        ];
 
-    return {...c, refs: refs.filter(r => typeof r === 'string')};
-  });
+        return {...c, refs: refs.filter(r => typeof r === 'string')};
+      });
+
+      return {
+        branch,
+        base,
+        defaultBranch: defaultB,
+        ahead,
+        behind,
+        upstream: hasUp ? upstreamCounts : null,
+        fork,
+        files,
+        commits,
+      };
+    },
+  );
+
+  const lines = refPart.base
+    ? await branchLines(root, refPart.base, refPart.fork)
+    : null;
 
   return {
-    branch,
-    base,
-    defaultBranch: defaultB,
-    ahead,
-    behind,
-    upstream: hasUp ? upstreamCounts : null,
+    branch: refPart.branch,
+    base: refPart.base,
+    defaultBranch: refPart.defaultBranch,
+    ahead: refPart.ahead,
+    behind: refPart.behind,
+    upstream: refPart.upstream,
     lines,
-    files: files.map(({rel, ...f}) => ({path: prefix + rel, ...f})),
-    commits,
+    files: refPart.files.map(({rel, ...f}) => ({path: prefix + rel, ...f})),
+    commits: refPart.commits,
   };
 }
 

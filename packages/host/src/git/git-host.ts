@@ -18,6 +18,46 @@ import {promisify} from 'node:util';
 const run = promisify(execFile);
 
 /**
+ * Prevents read-only git commands (diff, ls-files, log, rev-parse, etc.) from taking optional locks or rewriting
+ * `.git/index`. Calls that opt into git's untracked cache (`core.untrackedCache=true`, i.e. `CACHED_STATUS`) are
+ * allowed optional locks so git can persist the untracked cache in `.git/index` and avoid full directory walks.
+ */
+const gitEnv = (
+  args: readonly string[],
+  env?: Record<string, string>,
+): NodeJS.ProcessEnv =>
+  args.includes('core.untrackedCache=true')
+    ? {...process.env, ...env}
+    : {...process.env, GIT_OPTIONAL_LOCKS: '0', ...env};
+
+/** Caps concurrent local `git` child processes so a multi-hook refresh burst cannot saturate CPU/I/O on large repos. */
+export const MAX_CONCURRENT_GIT = 8;
+let activeGit = 0;
+const gitWaiters: (() => void)[] = [];
+
+export async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeGit < MAX_CONCURRENT_GIT) {
+    activeGit++;
+  } else {
+    await new Promise<void>(resolve => gitWaiters.push(resolve));
+  }
+
+  try {
+    return await work();
+  } finally {
+    const next = gitWaiters.shift();
+
+    if (next) {
+      // Hand the slot directly to the next waiter without decrementing `activeGit`, so a synchronous
+      // caller arriving in the microtask gap cannot steal the slot and exceed MAX_CONCURRENT_GIT.
+      next();
+    } else {
+      activeGit--;
+    }
+  }
+}
+
+/**
  * The machine a repository lives on, as far as snapshots, turn diffs and rebuilds need it: git, file sizes and scratch
  * files. The laptop's is `localGit`; a cloud sandbox supplies its own, so the same code snapshots and rebuilds there.
  */
@@ -55,41 +95,45 @@ export interface GitHost {
 
 export const localGit: GitHost = {
   async git(cwd, args, env = {}) {
-    const {stdout} = await run('git', ['-C', cwd, ...args], {
-      env: {...process.env, ...env},
-      maxBuffer: 256 * 1024 * 1024,
-    });
-
-    return stdout.trim();
-  },
-  async gitRaw(cwd, args, env) {
-    try {
-      const {stdout} = await run('git', [...args], {
-        cwd,
-        maxBuffer: 20 * 1024 * 1024,
-        ...(env && {env: {...process.env, ...env}}),
+    return withGitSlot(async () => {
+      const {stdout} = await run('git', ['-C', cwd, ...args], {
+        env: gitEnv(args, env),
+        maxBuffer: 256 * 1024 * 1024,
       });
 
-      return stdout;
-    } catch (err) {
-      const e = err as {
-        stderr?: string;
-        stdout?: string;
-        code?: number | string;
-        signal?: string;
-      };
+      return stdout.trim();
+    });
+  },
+  async gitRaw(cwd, args, env) {
+    return withGitSlot(async () => {
+      try {
+        const {stdout} = await run('git', [...args], {
+          cwd,
+          maxBuffer: 20 * 1024 * 1024,
+          env: gitEnv(args, env),
+        });
 
-      // Some git failures print nothing, so say which command failed and how rather than repeating Node's own wording.
-      const how = e.signal
-        ? `was stopped by ${e.signal}`
-        : `failed (exit ${e.code ?? 'unknown'})`;
+        return stdout;
+      } catch (err) {
+        const e = err as {
+          stderr?: string;
+          stdout?: string;
+          code?: number | string;
+          signal?: string;
+        };
 
-      throw new Error(
-        e.stderr?.trim() ||
-          e.stdout?.trim() ||
-          `git ${args.slice(0, 2).join(' ')} ${how} without saying why.`,
-      );
-    }
+        // Some git failures print nothing, so say which command failed and how rather than repeating Node's own wording.
+        const how = e.signal
+          ? `was stopped by ${e.signal}`
+          : `failed (exit ${e.code ?? 'unknown'})`;
+
+        throw new Error(
+          e.stderr?.trim() ||
+            e.stdout?.trim() ||
+            `git ${args.slice(0, 2).join(' ')} ${how} without saying why.`,
+        );
+      }
+    });
   },
   exists: async abs => existsSync(abs),
   async realpath(abs) {
@@ -139,16 +183,24 @@ export function localGitBuffer(
   cwd: string,
   args: readonly string[],
 ): Promise<Buffer> {
-  return new Promise((resolve, reject) =>
-    execFile(
-      'git',
-      [...args],
-      {cwd, encoding: 'buffer', maxBuffer: 512 * 1024 * 1024},
-      (err, stdout, stderr) =>
-        err
-          ? reject(new Error(stderr.toString().trim() || err.message))
-          : resolve(stdout),
-    ),
+  return withGitSlot(
+    () =>
+      new Promise((resolve, reject) =>
+        execFile(
+          'git',
+          [...args],
+          {
+            cwd,
+            encoding: 'buffer',
+            maxBuffer: 512 * 1024 * 1024,
+            env: gitEnv(args),
+          },
+          (err, stdout, stderr) =>
+            err
+              ? reject(new Error(stderr.toString().trim() || err.message))
+              : resolve(stdout),
+        ),
+      ),
   );
 }
 
@@ -158,22 +210,29 @@ export function localGitWithInput(
   args: readonly string[],
   input: string,
 ): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('git', [...args], {cwd});
-    const chunks: Buffer[] = [];
+  return withGitSlot(
+    () =>
+      new Promise((resolve, reject) => {
+        const child = spawn('git', [...args], {
+          cwd,
+          env: gitEnv(args),
+        });
 
-    child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
-    // Outside a repository git exits before reading its input; the exit code reports that, not the broken pipe.
-    child.stdin.on('error', () => {});
-    child.on('error', reject);
-    child.on('close', code =>
-      code === 0
-        ? resolve(Buffer.concat(chunks))
-        : reject(new Error(`git ${args[0]} exited with ${code}`)),
-    );
+        const chunks: Buffer[] = [];
 
-    child.stdin.end(input);
-  });
+        child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+        // Outside a repository git exits before reading its input; the exit code reports that, not the broken pipe.
+        child.stdin.on('error', () => {});
+        child.on('error', reject);
+        child.on('close', code =>
+          code === 0
+            ? resolve(Buffer.concat(chunks))
+            : reject(new Error(`git ${args[0]} exited with ${code}`)),
+        );
+
+        child.stdin.end(input);
+      }),
+  );
 }
 
 /**
@@ -185,18 +244,21 @@ export function localGitProbe(
   args: readonly string[],
   timeoutMs: number,
 ): Promise<{code: number | null; stdout: string}> {
-  return new Promise(done =>
-    execFile(
-      'git',
-      ['-C', cwd, ...args],
-      {timeout: timeoutMs},
-      (error, stdout) => {
-        if (!error) return done({code: 0, stdout});
-        const code = typeof error.code === 'number' ? error.code : null;
+  return withGitSlot(
+    () =>
+      new Promise(done =>
+        execFile(
+          'git',
+          ['-C', cwd, ...args],
+          {timeout: timeoutMs, env: gitEnv(args)},
+          (error, stdout) => {
+            if (!error) return done({code: 0, stdout});
+            const code = typeof error.code === 'number' ? error.code : null;
 
-        done({code: error.killed ? null : code, stdout});
-      },
-    ),
+            done({code: error.killed ? null : code, stdout});
+          },
+        ),
+      ),
   );
 }
 

@@ -392,10 +392,13 @@ export function ChangesPage({
   }
 }
 
-/** How far outside the view a file's diff starts loading, so scrolling rarely meets a placeholder. */
-const NEAR_MARGIN = '800px 0px';
+/** How far outside the view a file's diff stays mounted, so scrolling rarely meets a placeholder. */
+const NEAR_MARGIN = '1200px 0px';
 
-/** Whether the element has come near the view while `active`; it stays true after, so a mounted diff isn't torn down. */
+/**
+ * Whether the element is currently within `NEAR_MARGIN` of the viewport while `active`. Offscreen cards unmount
+ * their Monaco diff editors to cap renderer memory, keeping their measured height so scrolling never jumps.
+ */
 function useNearView(
   ref: RefObject<HTMLElement | null>,
   active: boolean,
@@ -404,10 +407,10 @@ function useNearView(
 
   useEffect(() => {
     const el = ref.current;
-    if (!active || near || !el) return;
+    if (!active || !el) return;
     const observer = new IntersectionObserver(
       entries => {
-        if (entries.some(e => e.isIntersecting)) setNear(true);
+        setNear(entries.some(e => e.isIntersecting));
       },
       {rootMargin: NEAR_MARGIN},
     );
@@ -415,7 +418,7 @@ function useNearView(
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [ref, active, near]);
+  }, [ref, active]);
 
   return near;
 }
@@ -484,6 +487,29 @@ function FileCard({
   };
 
   const near = useNearView(section, open);
+  const diffHost = useRef<HTMLDivElement>(null);
+  const measuredHeight = useRef<number | null>(null);
+  const showDiff =
+    open &&
+    Boolean(diff && !('error' in diff) && !diff.binary) &&
+    (near ||
+      drafts.length > 0 ||
+      comments.length > 0 ||
+      Boolean(notes?.length));
+
+  useEffect(() => {
+    const el = diffHost.current;
+    if (!showDiff || !el) return;
+    const observer = new ResizeObserver(entries => {
+      const h = entries[0]?.contentRect.height;
+      if (h && h > 0) measuredHeight.current = h;
+    });
+
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [showDiff]);
+
   const status = fileStatus(diff);
   const isNew = status === 'new';
   const isDeleted = status === 'deleted';
@@ -585,28 +611,33 @@ function FileCard({
             <p className="px-4 py-6 text-center type-small text-muted-ink">
               Binary file changed; there's no text diff to show.
             </p>
-          ) : !near &&
-            drafts.length === 0 &&
-            comments.length === 0 &&
-            !notes?.length ? (
-            // Off screen, a placeholder about the diff's size stands in: an editor per file stalls a page of hundreds.
-            <div style={{height: placeholderHeight(change, diff)}} />
-          ) : (
-            <DiffViewer
-              path={change.path}
-              original={diff.original}
-              modified={diff.modified}
-              comments={comments}
-              drafts={drafts}
-              reviewing={reviewing}
-              onStartDraft={onStartDraft}
-              onChangeDraft={onChangeDraft}
-              onCancelDraft={onCancelDraft}
-              onAddComment={onAddComment}
-              onAsk={onAsk}
-              notes={notes}
-              onDeleteComment={onDeleteComment}
+          ) : !showDiff ? (
+            // Off screen, a placeholder stands in at the card's last measured (or estimated) height so Monaco editors
+            // unmount cleanly without shifting scroll position.
+            <div
+              style={{
+                height:
+                  measuredHeight.current ?? placeholderHeight(change, diff),
+              }}
             />
+          ) : (
+            <div ref={diffHost}>
+              <DiffViewer
+                path={change.path}
+                original={diff.original}
+                modified={diff.modified}
+                comments={comments}
+                drafts={drafts}
+                reviewing={reviewing}
+                onStartDraft={onStartDraft}
+                onChangeDraft={onChangeDraft}
+                onCancelDraft={onCancelDraft}
+                onAddComment={onAddComment}
+                onAsk={onAsk}
+                notes={notes}
+                onDeleteComment={onDeleteComment}
+              />
+            </div>
           )}
         </div>
       )}

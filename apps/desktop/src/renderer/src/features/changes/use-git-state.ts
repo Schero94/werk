@@ -8,6 +8,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {LruMap} from '@/lib/lru-map';
 
 import type {FileChange} from './file-changes';
 import type {GitError, GitErrorAction} from './git-error-summary';
@@ -56,7 +57,7 @@ export interface GitActions {
 }
 
 /** Each thread's or checkout's last known git state, so switching back shows it at once instead of the previous one's. */
-const stateCache = new Map<string, GitState | null>();
+const stateCache = new LruMap<string, GitState | null>(30);
 
 /** How long edits must pause before git is asked again, so a run of edits refreshes once. */
 const REFRESH_DELAY_MS = 400;

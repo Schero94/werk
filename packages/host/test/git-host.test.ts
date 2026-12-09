@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {MAX_CONCURRENT_GIT, withGitSlot} from '../src/git/git-host.ts';
+
+test('withGitSlot caps concurrency under a synchronous Promise.all burst and waiter handoff', async () => {
+  let active = 0;
+  let maxActive = 0;
+  let completed = 0;
+  let injected = false;
+  const extras: Promise<void>[] = [];
+
+  const runTask = () =>
+    withGitSlot(async () => {
+      active++;
+      if (active > maxActive) maxActive = active;
+
+      // Let microtasks and timers interleave while this slot is held.
+      await new Promise(resolve => setTimeout(resolve, 15));
+
+      // Right before releasing the first slot while waiters are queued, fire synchronous callers
+      // to ensure they cannot steal the handed-off slot and exceed MAX_CONCURRENT_GIT.
+      if (!injected) {
+        injected = true;
+
+        for (let i = 0; i < 4; i++) {
+          extras.push(runTask());
+        }
+      }
+
+      active--;
+      completed++;
+    });
+
+  await Promise.all(Array.from({length: 20}, () => runTask()));
+  await Promise.all(extras);
+
+  assert.equal(active, 0);
+  assert.equal(completed, 24);
+  assert.equal(maxActive, MAX_CONCURRENT_GIT);
+});
+
+test('withGitSlot releases the slot when work rejects', async () => {
+  await assert.rejects(
+    withGitSlot(async () => {
+      throw new Error('boom');
+    }),
+    /boom/,
+  );
+
+  // Fill all slots afterwards to prove none leaked.
+  let maxActive = 0;
+  let active = 0;
+
+  await Promise.all(
+    Array.from({length: MAX_CONCURRENT_GIT + 2}, () =>
+      withGitSlot(async () => {
+        active++;
+        if (active > maxActive) maxActive = active;
+        await new Promise(resolve => setTimeout(resolve, 10));
+        active--;
+      }),
+    ),
+  );
+
+  assert.equal(active, 0);
+  assert.equal(maxActive, MAX_CONCURRENT_GIT);
+});
