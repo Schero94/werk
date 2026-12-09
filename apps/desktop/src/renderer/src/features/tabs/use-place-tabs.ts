@@ -3,19 +3,27 @@ import {useEffect, useState} from 'react';
 
 import {terminals} from '@/lib/host';
 
+const NONE: ToolTab[] = [];
+
 /**
  * The tabs of a checkout, kept up to date as they open, close, rename or end anywhere in the app. A project's Local and
  * its cloud machine are separate checkouts with separate tabs, even with the same worktree id (null).
+ *
+ * `loaded` once the checkout's tabs are known: until then a tab that isn't among them may only be on its way.
  */
 export function usePlaceTabs(
   projectId: string | null,
   worktreeId: string | null,
   placement: Placement = 'local',
-): ToolTab[] {
-  const [tabs, setTabs] = useState<ToolTab[]>([]);
+): {tabs: ToolTab[]; loaded: boolean} {
+  const at = `${projectId}\n${worktreeId}\n${placement}`;
+
+  // Kept with the checkout they're of, so the last checkout's tabs are never taken for this one's while its own load.
+  const [known, setKnown] = useState<{at: string; tabs: ToolTab[]} | null>(
+    null,
+  );
 
   useEffect(() => {
-    setTabs([]);
     const api = terminals(placement);
     // Where no terminal can open (this computer, from the web app) there are no tabs.
     if (!projectId || !api) return;
@@ -26,19 +34,24 @@ export function usePlaceTabs(
       if (p.projectId !== projectId || p.worktreeId !== worktreeId) return;
       if ((p.placement ?? 'local') !== placement) return;
       pushed = true;
-      setTabs(p.tabs);
+      setKnown({at, tabs: p.tabs});
     });
 
     api
       .getTabs({projectId, worktreeId, placement})
-      .then(list => live && !pushed && setTabs(list))
+      .then(list => live && !pushed && setKnown({at, tabs: list}))
       .catch(() => undefined);
 
     return () => {
       live = false;
       off();
     };
-  }, [projectId, worktreeId, placement]);
+  }, [projectId, worktreeId, placement, at]);
 
-  return tabs;
+  const own = known?.at === at ? known.tabs : null;
+
+  return {
+    tabs: own ?? NONE,
+    loaded: own !== null || !projectId || !terminals(placement),
+  };
 }

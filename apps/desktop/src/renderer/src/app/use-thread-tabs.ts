@@ -49,30 +49,32 @@ interface Options {
     worktreeId: string | null;
     placement?: Placement;
   } | null;
+  /** Whether the checkout is the thread's for sure: before the workspace lists the thread it's taken for Local. */
+  placeKnown: boolean;
   projectId: string | null;
   worktreeId: string | null;
   artifacts: Artifacts;
   items: Item[];
   running: boolean;
-  /** The tab in front, or null for the thread's page. */
-  activeTabId: string | null;
+  /** Brings a tab to the front, or the thread's page with null. */
   setActiveTabId(id: string | null): void;
 }
 
 /**
  * The tabs over the thread: its artifacts, project files, commands' output and browser pages, and the tool tabs
- * (terminals) it opened in its checkout. Which one is in front lives with the rest of the view.
+ * (terminals) it opened in its checkout. Which one is in front lives with the rest of the view, and which pane each
+ * is in with the panes.
  */
 export function useThreadTabs({
   threadId,
   explorerKey,
   place,
+  placeKnown,
   projectId,
   worktreeId,
   artifacts,
   items,
   running,
-  activeTabId,
   setActiveTabId,
 }: Options) {
   const artifactTabs = useArtifactTabs(threadId, artifacts);
@@ -85,7 +87,12 @@ export function useThreadTabs({
   const lastToolTab = useRef<string | null>(null);
   // The checkout's tabs are kept by the host for every thread there; this thread shows the ones it opened.
   const placement = place?.placement ?? 'local';
-  const placeTabs = usePlaceTabs(projectId, worktreeId, placement);
+  const {tabs: placeTabs, loaded: placeLoaded} = usePlaceTabs(
+    projectId,
+    worktreeId,
+    placement,
+  );
+
   // Undefined where no terminal can open: this computer, seen from the web app.
   const shells = terminals(placement);
   const toolTabs = useMemo(
@@ -152,7 +159,13 @@ export function useThreadTabs({
   // front: the chat stays put and its peek shows what the agent is doing, opening the tab when the user clicks it.
   // The browser tab the agent last acted in, which the chat's peek opens.
   const [agentBrowserId, setAgentBrowserId] = useState<string | null>(null);
-  const browserTabs = useBrowserTabs(threadId, setAgentBrowserId);
+  // A page is a view of its own over the window, so a press in it never reaches the tab it's drawn in: it comes to
+  // the front here instead, and its pane takes the focus as the keyboard goes to the page.
+  const browserTabs = useBrowserTabs(
+    threadId,
+    setAgentBrowserId,
+    setActiveTabId,
+  );
 
   // What the agent needs from the user, shown beside a browser page so they can act without leaving it.
   const browserAsk = useMemo(() => agentAsk(items, running), [items, running]);
@@ -223,6 +236,27 @@ export function useThreadTabs({
     });
   };
 
+  const hasArtifactTab = artifactTabs.has;
+  const browserLoaded = browserTabs.loaded;
+
+  /**
+   * Whether a tab that isn't open won't be again, rather than being on its way: every tab of its kind is here and it
+   * isn't one of them. A terminal ended with the app, the agent closed its page. Until the checkout's terminals and
+   * the browser's pages have been listed a missing one may still come, as may a terminal another thread is handing
+   * over (`adopt`) and an artifact's tab waiting for its artifact. Nor is a terminal missing from a checkout that
+   * may not be the thread's: the list read before the workspace placed the thread is Local's.
+   */
+  const gone = useCallback(
+    (id: string) => {
+      if (isFileTabId(id) || isCommandTabId(id)) return true;
+      if (isArtifactTabId(id)) return !hasArtifactTab(id);
+      if (isBrowserTabId(id)) return browserLoaded;
+
+      return placeKnown && placeLoaded && !placeTabs.some(t => t.id === id);
+    },
+    [hasArtifactTab, browserLoaded, placeKnown, placeLoaded, placeTabs],
+  );
+
   /** Whether a tab of the current thread is still open; another thread's tabs are checked once it's shown. */
   const tabOpen = (tab: string) =>
     browserTabs.tabs.some(t => t.id === tab) ||
@@ -264,9 +298,8 @@ export function useThreadTabs({
     else void openTerminalTab();
   };
 
+  /** Closes a tab. What takes its place in front is its pane's to say. */
   const closeTab = (id: string) => {
-    // The neighbour to the left takes its place, or the conversation when it was the first.
-    if (id === activeTabId) selectTab(order[order.indexOf(id) - 1] ?? null);
     forget(id);
 
     if (isBrowserTabId(id)) browserTabs.close(id);
@@ -316,20 +349,21 @@ export function useThreadTabs({
     revealPath,
     openProjectFile,
     tabOpen,
+    gone,
     selectTab,
     openTerminalTab,
     showTerminal,
     closeTab,
     /** Every open tab's id, in the order the tab strip lists them. */
     order,
-    /** The tab in front, by what it shows. */
-    active: {
-      tool: toolTabs.find(t => t.id === activeTabId),
-      artifact: artifactTabs.tabs.find(t => t.id === activeTabId),
-      file: fileTabs.tabs.find(t => t.id === activeTabId),
-      command: commandTabs.tabs.find(t => t.id === activeTabId),
-      browser: browserTabs.tabs.find(t => t.id === activeTabId),
-    },
+    /** A tab by what it shows, e.g. the one in front. */
+    tabOf: (id: string | null) => ({
+      tool: toolTabs.find(t => t.id === id),
+      artifact: artifactTabs.tabs.find(t => t.id === id),
+      file: fileTabs.tabs.find(t => t.id === id),
+      command: commandTabs.tabs.find(t => t.id === id),
+      browser: browserTabs.tabs.find(t => t.id === id),
+    }),
   };
 }
 

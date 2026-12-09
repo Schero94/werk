@@ -1,0 +1,332 @@
+import {
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from 'react';
+
+import {cn} from '@/lib/utils';
+
+import type {Divider, Edge, PaneResize, ShownPane} from './layout';
+import {paneStyle, pct} from './pane-style';
+import type {PaneLayoutState} from './use-pane-layout';
+
+/** What a dragged tab carries, so only a tab's drag lands on a pane. */
+const TAB_TYPE = 'application/x-n8n-loop-tab';
+
+/** No pane is dragged narrower or shorter than this. */
+const MIN_PANE = 180;
+
+/** Makes a strip's tabs draggable to other panes and to their edges. */
+export interface TabDrag {
+  start: (tab: string, e: DragEvent) => void;
+  end: () => void;
+}
+
+type Zone = Edge | 'center';
+
+/** The part of a pane a point is over: an edge within a quarter of the way in, else the middle. */
+function zoneAt(box: DOMRect, x: number, y: number): Zone {
+  const fx = (x - box.left) / box.width;
+  const fy = (y - box.top) / box.height;
+
+  const edges: [Edge, number][] = [
+    ['left', fx],
+    ['right', 1 - fx],
+    ['top', fy],
+    ['bottom', 1 - fy],
+  ];
+
+  const [edge, distance] = edges.reduce((a, b) => (b[1] < a[1] ? b : a));
+
+  return distance < 0.25 ? edge : 'center';
+}
+
+const ZONE: Record<Zone, string> = {
+  center: 'inset-0',
+  left: 'inset-y-0 left-0 w-1/2',
+  right: 'inset-y-0 right-0 w-1/2',
+  top: 'inset-x-0 top-0 h-1/2',
+  bottom: 'inset-x-0 bottom-0 h-1/2',
+};
+
+/**
+ * The panes' frames over the thread area: each one's tab strip, the lines between them that drag to resize, and,
+ * while a tab is dragged, where it can be dropped. What the panes show is drawn under these, placed by
+ * `paneBodyStyle`.
+ */
+export function PaneFrames({
+  layout,
+  strip,
+}: {
+  layout: PaneLayoutState;
+  /** A pane's tab strip. `drag` is absent when there's nowhere to drag a tab to. */
+  strip: (pane: ShownPane, drag: TabDrag | undefined) => ReactNode;
+}) {
+  const [held, setHeld] = useState<string | null>(null);
+  const {panes} = layout;
+  // A tab that went while it was dragged (the agent closed its page, its terminal ended) never says the drag is
+  // over: with it gone there's nothing held, and the panes are theirs again.
+  const dragging = held !== null && layout.paneOf(held) ? held : null;
+
+  // With one tab in all there's nothing to split it from.
+  const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
+
+  const drag: TabDrag = {
+    start: (tab, e) => {
+      e.dataTransfer.setData(TAB_TYPE, tab);
+      e.dataTransfer.effectAllowed = 'move';
+      // Once the drag is under way: drawing over the page as it starts would end it.
+      setTimeout(() => setHeld(tab), 0);
+    },
+    end: () => setHeld(null),
+  };
+
+  return (
+    <>
+      {panes.map(pane => (
+        <div
+          key={pane.id}
+          data-pane={pane.id}
+          // What it shows, for whoever finds the keyboard on its strip (lib/focus).
+          data-front={pane.front}
+          data-focused={pane.id === layout.focus || undefined}
+          style={paneStyle(pane.rect)}
+          className="pointer-events-none absolute z-10 flex flex-col"
+        >
+          <div className="pointer-events-auto relative shrink-0">
+            {strip(pane, canDrag ? drag : undefined)}
+            {dragging && layout.paneOf(dragging)?.id !== pane.id && (
+              <StripZone
+                onDrop={() => {
+                  layout.moveTo(dragging, pane.id);
+                  setHeld(null);
+                }}
+              />
+            )}
+          </div>
+          {dragging && (
+            <DropZone
+              pane={pane}
+              tab={dragging}
+              layout={layout}
+              onDone={() => setHeld(null)}
+            />
+          )}
+        </div>
+      ))}
+      {layout.dividers.map(d => (
+        <PaneDivider
+          key={`${d.split}:${d.before}`}
+          divider={d}
+          onResize={layout.resizeTo}
+          onEnd={layout.endResize}
+        />
+      ))}
+    </>
+  );
+}
+
+const DROP = 'bg-cta/12 ring-1 ring-cta/40 ring-inset';
+
+/** A pane's strip while a tab of another pane is dragged: dropped here it joins the pane's tabs, at their end. */
+function StripZone({onDrop}: {onDrop: () => void}) {
+  const [over, setOver] = useState(false);
+
+  return (
+    <div
+      className={cn('absolute inset-0', over && DROP)}
+      onDragOver={e => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={e => {
+        e.preventDefault();
+        onDrop();
+      }}
+    />
+  );
+}
+
+/** A pane's body while a tab is dragged: dropped in the middle the tab joins the pane, on an edge it splits it. */
+function DropZone({
+  pane,
+  tab,
+  layout,
+  onDone,
+}: {
+  pane: ShownPane;
+  tab: string;
+  layout: PaneLayoutState;
+  onDone: () => void;
+}) {
+  const [zone, setZone] = useState<Zone | null>(null);
+
+  // The middle of the pane the tab is already in does nothing, and a pane's only tab can't split from itself.
+  const over = (e: DragEvent<HTMLDivElement>): Zone | null => {
+    const at = zoneAt(
+      e.currentTarget.getBoundingClientRect(),
+      e.clientX,
+      e.clientY,
+    );
+
+    const allowed =
+      at === 'center'
+        ? layout.paneOf(tab)?.id !== pane.id
+        : layout.canSplit(tab, pane.id);
+
+    return allowed ? at : null;
+  };
+
+  return (
+    <div
+      // Read by the browser tab, whose page is drawn over the window and would hide this: it steps aside.
+      data-slot="pane-drop"
+      className="pointer-events-auto relative min-h-0 flex-1"
+      onDragOver={e => {
+        const at = over(e);
+        setZone(at);
+        if (!at) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }}
+      onDragLeave={() => setZone(null)}
+      onDrop={e => {
+        e.preventDefault();
+        const at = over(e);
+        if (at === 'center') layout.moveTo(tab, pane.id);
+        else if (at) layout.splitOff(tab, pane.id, at);
+        onDone();
+      }}
+    >
+      {zone && (
+        <div
+          className={cn(
+            'pointer-events-none absolute transition-[inset,width,height] duration-(--duration-fast) ease-(--ease-out)',
+            DROP,
+            ZONE[zone],
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The line between two panes. Drag to resize them; double-click to share the space evenly. */
+function PaneDivider({
+  divider,
+  onResize,
+  onEnd,
+}: {
+  divider: Divider;
+  onResize: (at: PaneResize) => void;
+  onEnd: (at: PaneResize | null) => void;
+}) {
+  const row = divider.dir === 'row';
+  const [first, second] = divider.sizes;
+  const total = first + second;
+
+  // Where the drag began, and the sizes then: the divider's own change under it as it moves.
+  const start = useRef<{
+    pos: number;
+    span: number;
+    first: number;
+    total: number;
+  } | null>(null);
+
+  const last = useRef<PaneResize | null>(null);
+
+  const to = (share: number): PaneResize => ({
+    split: divider.split,
+    before: divider.before,
+    after: divider.after,
+    share,
+  });
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const area = e.currentTarget.parentElement?.getBoundingClientRect();
+    if (e.button !== 0 || !area) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    start.current = {
+      pos: row ? e.clientX : e.clientY,
+      span: row ? area.width : area.height,
+      first,
+      total,
+    };
+
+    last.current = null;
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const from = start.current;
+    if (!from || from.span <= 0) return;
+    const moved = ((row ? e.clientX : e.clientY) - from.pos) / from.span;
+    const min = Math.min(MIN_PANE / from.span, from.total / 2);
+
+    const size = Math.min(Math.max(from.first + moved, min), from.total - min);
+    const share = size / from.total;
+    // Held against its limit, or moved along the line: nothing to lay out again.
+    if (last.current?.share === share) return;
+
+    last.current = to(share);
+    onResize(last.current);
+  };
+
+  const end = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!start.current) return;
+    start.current = null;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    onEnd(last.current);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation={row ? 'vertical' : 'horizontal'}
+      aria-label="Resize panes"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round((first / total) * 100)}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onDoubleClick={() => onEnd(to(0.5))}
+      onKeyDown={e => {
+        const step = e.shiftKey ? 0.1 : 0.02;
+        const back = row ? 'ArrowLeft' : 'ArrowUp';
+        const forward = row ? 'ArrowRight' : 'ArrowDown';
+        if (e.key !== back && e.key !== forward) return;
+        e.preventDefault();
+        const share = first / total + (e.key === back ? -step : step);
+        onEnd(to(Math.min(Math.max(share, 0.1), 0.9)));
+      }}
+      style={
+        row
+          ? {
+              left: pct(divider.at),
+              top: pct(divider.from),
+              height: pct(divider.length),
+            }
+          : {
+              top: pct(divider.at),
+              left: pct(divider.from),
+              width: pct(divider.length),
+            }
+      }
+      className={cn(
+        'absolute z-20 touch-none outline-none select-none',
+        'after:absolute after:bg-hairline-soft after:transition-colors hover:after:bg-hairline-strong focus-visible:after:bg-hairline-strong active:after:bg-hairline-strong',
+        row
+          ? 'w-[7px] -translate-x-1/2 cursor-col-resize after:inset-y-0 after:left-[3px] after:w-px'
+          : 'h-[7px] -translate-y-1/2 cursor-row-resize after:inset-x-0 after:top-[3px] after:h-px',
+      )}
+    />
+  );
+}

@@ -28,6 +28,7 @@ export function CommandView({
   tab,
   call,
   active,
+  focused,
   onBack,
   onClose,
 }: {
@@ -35,14 +36,16 @@ export function CommandView({
   /** Absent when the call is no longer in the thread's transcript. */
   call: CommandCall | undefined;
   active: boolean;
+  /** It has the keyboard too. */
+  focused: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
   onClose: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) root.current?.focus();
-  }, [active]);
+    if (focused) root.current?.focus();
+  }, [focused]);
 
   return (
     <div

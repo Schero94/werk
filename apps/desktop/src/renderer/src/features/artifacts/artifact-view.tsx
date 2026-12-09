@@ -998,6 +998,8 @@ interface ArtifactViewProps {
   at: ArtifactAt;
   /** The tab is in front; only then does its panel take the sidebar. */
   active: boolean;
+  /** It has the keyboard too: with the thread area split, a tab in front of another pane doesn't. */
+  focused: boolean;
   /** Where the versions panel goes, over the app's sidebar; null puts it at the view's left edge. */
   sidebarHost: HTMLElement | null;
   onMove: (at: ArtifactAt) => void;
@@ -1191,6 +1193,7 @@ function PageArtifactView({
   artifact,
   at,
   active,
+  focused,
   sidebarHost,
   onMove,
   onBack,
@@ -1240,8 +1243,8 @@ function PageArtifactView({
 
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) root.current?.focus();
-  }, [active]);
+    if (focused) root.current?.focus();
+  }, [focused]);
 
   const api = local();
   // Saving writes the page shown as one HTML file; on desktop it opens a native dialog, on web it downloads directly.
