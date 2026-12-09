@@ -7,6 +7,9 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+/** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
+const REFRESH_DELAY_MS = 400;
+
 const cacheKeyOf = (projectId: string, placement: Placement) =>
   placement === 'cloud'
     ? `rokura.worktreeStatus.cloud.${projectId}`
@@ -74,7 +77,7 @@ export function useWorktreePrs(
       return;
     }
 
-    const timer = setTimeout(() => void load(), 500);
+    const timer = setTimeout(() => void load(), REFRESH_DELAY_MS);
 
     return () => clearTimeout(timer);
   }, [enabled, load, signature]);
@@ -161,7 +164,7 @@ export function useWorktreeStatus(
       return;
     }
 
-    const timer = setTimeout(load, 500);
+    const timer = setTimeout(load, REFRESH_DELAY_MS);
 
     return () => clearTimeout(timer);
   }, [enabled, load, signature]);

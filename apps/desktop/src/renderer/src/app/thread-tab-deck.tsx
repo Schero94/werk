@@ -1,5 +1,6 @@
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {Placement} from '@n8n-loop/protocol/host-api/types';
+import {useMemo, useState} from 'react';
 
 import type {useAppState} from '@/app/use-app-state';
 import type {useThreadTabs} from '@/app/use-thread-tabs';
@@ -9,6 +10,7 @@ import {
   CommandView,
   FileView,
   PickFileView,
+  useDirtyPaths,
 } from '@/features/artifacts';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserView} from '@/features/browser/browser-view';
@@ -17,6 +19,30 @@ import {cn} from '@/lib/utils';
 
 type ThreadTabsState = ReturnType<typeof useThreadTabs>;
 type AnswerFn = ReturnType<typeof useAppState>['answer'];
+
+/** Cap on background mounted FileView tabs so Monaco editors and DOM nodes don't accumulate unboundedly. */
+const MAX_MOUNTED_FILE_TABS = 4;
+
+function updateRecentFileTabs(
+  prev: string[],
+  activeTabId: string | null,
+  openIds: ReadonlySet<string>,
+): string[] {
+  const filtered = prev.filter(id => openIds.has(id));
+  const next =
+    activeTabId && openIds.has(activeTabId)
+      ? [activeTabId, ...filtered.filter(id => id !== activeTabId)].slice(
+          0,
+          MAX_MOUNTED_FILE_TABS,
+        )
+      : filtered.slice(0, MAX_MOUNTED_FILE_TABS);
+
+  if (next.length === prev.length && next.every((id, i) => id === prev[i])) {
+    return prev;
+  }
+
+  return next;
+}
 
 export interface ThreadTabDeckProps {
   hasProject: boolean;
@@ -84,6 +110,28 @@ export function ThreadTabDeck({
   onShowFolder,
 }: ThreadTabDeckProps) {
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
+  const dirtyPaths = useDirtyPaths(explorerKey);
+  const [recentFileTabIds, setRecentFileTabIds] = useState<string[]>([]);
+
+  const openFileTabIds = useMemo(
+    () => new Set(fileTabs.tabs.map(t => t.id)),
+    [fileTabs.tabs],
+  );
+
+  const nextRecentFileTabIds = updateRecentFileTabs(
+    recentFileTabIds,
+    activeTabId,
+    openFileTabIds,
+  );
+
+  if (nextRecentFileTabIds !== recentFileTabIds) {
+    setRecentFileTabIds(nextRecentFileTabIds);
+  }
+
+  const recentFileTabSet = useMemo(
+    () => new Set(nextRecentFileTabIds),
+    [nextRecentFileTabIds],
+  );
 
   return (
     <>
@@ -133,6 +181,14 @@ export function ThreadTabDeck({
           })}
           {fileTabs.tabs.map(t => {
             const isActive = showingArtifact && t.id === activeTabId;
+            const isDirty = !t.diff && dirtyPaths.has(t.path);
+            const shouldMount =
+              t.id === activeTabId ||
+              askingClose === t.id ||
+              isDirty ||
+              recentFileTabSet.has(t.id);
+
+            if (!shouldMount) return null;
 
             return (
               <div

@@ -80,7 +80,7 @@ test('a window that fell behind gets the changes it missed, or the whole workspa
 });
 
 test("the feed doesn't miss a change made in place to an object the view shares", () => {
-  const shared = view(['a']);
+  const shared = view(['a', 'b']);
   const pushed: WorkspaceUpdate[] = [];
   const feed = new WorkspaceFeed(
     () => shared,
@@ -91,6 +91,21 @@ test("the feed doesn't miss a change made in place to an object the view shares"
   (shared.threads[0] as {title: string}).title = 'changed in place';
   feed.changed();
   assert.equal(pushed.length, 2);
+
+  // Subsequent in-place mutations on both the previously changed and untouched threads are still detected.
+  (shared.threads[0] as {title: string}).title = 'changed again';
+  (shared.threads[1] as {title: string}).title = 'second changed';
+  feed.changed();
+  assert.equal(pushed.length, 3);
+  const delta = pushed[2]!;
+  assert.ok(delta.kind === 'delta');
+  assert.deepEqual(delta.threads, {
+    put: [
+      {id: 't0', title: 'changed again'},
+      {id: 't1', title: 'second changed'},
+    ],
+    delete: [],
+  });
 });
 
 test('a window over the wire keeps its copy from the pushes as a real host changes', async () => {

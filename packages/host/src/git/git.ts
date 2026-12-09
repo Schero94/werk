@@ -1,7 +1,7 @@
 import {isAbsolute, join} from 'node:path';
 
 import {type GitHost, localGit} from './git-host';
-import {porcelainCounts, UNMERGED_CODES} from './parse';
+import {porcelainCounts, porcelainV2Summary, UNMERGED_CODES} from './parse';
 
 export type Strategy = 'merge' | 'rebase';
 
@@ -229,6 +229,29 @@ export class Git {
       );
     } catch {
       return {changed: 0, unmerged: 0};
+    }
+  }
+
+  /**
+   * Like `changeCounts`, using `--porcelain=v2 --branch` so the same `git status` call also reports the branch name
+   * and commits ahead of its configured upstream (`@{u}`), avoiding a follow-up `rev-list @{u}..HEAD` process.
+   */
+  async statusSummary(cwd: string): Promise<{
+    changed: number;
+    unmerged: number;
+    branch: string | null;
+    upstreamAhead: number | null;
+  }> {
+    try {
+      return porcelainV2Summary(
+        await this.git(cwd, [
+          ...(await this.statusAll(cwd)),
+          '--porcelain=v2',
+          '--branch',
+        ]),
+      );
+    } catch {
+      return {changed: 0, unmerged: 0, branch: null, upstreamAhead: null};
     }
   }
 

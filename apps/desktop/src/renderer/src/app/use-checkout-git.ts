@@ -7,6 +7,9 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {cachedWorktreeStatus} from '@/features/sidebar';
 import {host} from '@/lib/host';
 
+/** Aligned with `useGitState` and `useWorktreeStatus` so turn-end bursts coalesce. */
+const REFRESH_DELAY_MS = 400;
+
 /** Last loaded status per checkout so switching projects never drops git tabs while waiting to re-fetch. */
 const checkoutGitCache = new Map<string, WorktreeStatus>();
 
@@ -56,7 +59,7 @@ export function useCheckoutGit(
     // Switching projects reads right away; turns end in bursts so signature updates wait.
     const switched = shownKey.current !== key;
     shownKey.current = key;
-    const timer = setTimeout(load, switched ? 0 : 300);
+    const timer = setTimeout(load, switched ? 0 : REFRESH_DELAY_MS);
     window.addEventListener('focus', load);
 
     return () => {
@@ -68,6 +71,11 @@ export function useCheckoutGit(
 
   // Never another project's (or machine's) answer while this one's is on its way.
   const status = read?.key === key ? read.status : start;
+  const git = status?.git;
+  const branch = status?.branch;
 
-  return status ? {git: status.git, branch: status.branch} : null;
+  return useMemo(
+    () => (git !== undefined ? {git, branch: branch ?? null} : null),
+    [git, branch],
+  );
 }

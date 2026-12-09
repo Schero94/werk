@@ -1,5 +1,5 @@
 import {describeProposal, describeQuestions} from '@n8n-loop/protocol';
-import {useContext} from 'react';
+import {useContext, useState} from 'react';
 
 import {
   CheckIcon,
@@ -47,6 +47,9 @@ export function ActivityGroup({
   // Keyed by every item, so the group still counts as open after the finished turn's fold regroups it.
   const expanded = useContext(ExpandedContext);
   const keys = groupKeys(items);
+  const open = isOpen(expanded, keys);
+  // Only mount the tool rows while open so collapsed activity groups add zero inner DOM nodes.
+  const [renderBody, setRenderBody] = useState(open);
 
   const {done, live} = activitySummary(items);
   const shown = done.slice(0, MAX_VISIBLE_PARTS);
@@ -73,14 +76,25 @@ export function ActivityGroup({
   return (
     <details
       className="group/activity"
-      open={isOpen(expanded, keys)}
+      open={open}
       onToggle={e => {
         // React also runs this for the tool rows' <details> inside.
-        if (e.target === e.currentTarget)
-          setOpen(expanded, keys, e.currentTarget.open);
+        if (e.target !== e.currentTarget) return;
+        const next = e.currentTarget.open;
+        setOpen(expanded, keys, next);
+        setRenderBody(next);
       }}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden">
+      <summary
+        // Mount before the browser opens <details> so it never opens empty for a frame.
+        onClick={e => {
+          const details = e.currentTarget
+            .parentElement as HTMLDetailsElement | null;
+
+          if (details && !details.open) setRenderBody(true);
+        }}
+        className="flex cursor-pointer list-none items-center gap-1.5 rounded-(--radius-sm) px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden"
+      >
         <ChevronRightIcon
           size={12}
           className="shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) group-open/activity:rotate-90"
@@ -144,15 +158,17 @@ export function ActivityGroup({
           </span>
         ) : null}
       </summary>
-      <div className="mt-0.5 mb-1 ml-[11px] border-l border-hairline pl-2">
-        {items.map(item =>
-          item.kind === 'tool' ? (
-            <ToolRow key={item.id} item={item} />
-          ) : (
-            <ResolvedApproval key={item.id} item={item} />
-          ),
-        )}
-      </div>
+      {(renderBody || open) && (
+        <div className="mt-0.5 mb-1 ml-[11px] border-l border-hairline pl-2">
+          {items.map(item =>
+            item.kind === 'tool' ? (
+              <ToolRow key={item.id} item={item} />
+            ) : (
+              <ResolvedApproval key={item.id} item={item} />
+            ),
+          )}
+        </div>
+      )}
     </details>
   );
 }

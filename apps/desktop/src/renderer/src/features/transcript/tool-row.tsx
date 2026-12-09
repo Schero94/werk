@@ -124,12 +124,13 @@ function toolSubject(tool: string, input: unknown): string {
 export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   const mcp = parseMcpToolName(item.tool);
   const appLabel = APP_TOOL_LABELS[item.tool];
-  // The result mounts on first open and stays: React renders closed <details> content anyway, and an edit's
-  // diff is a Monaco editor, too heavy to build for every call in a long thread.
+  // The result only mounts while open: React renders closed <details> content anyway, and an edit's
+  // diff is a Monaco editor, too heavy to build or keep mounted for every call in a long thread.
   // Open state lives in the transcript's store, so the row stays open when the finished turn's fold remounts it.
   const expanded = useContext(ExpandedContext);
   const keys = [toolKey(item.id)];
-  const [opened, setOpened] = useState(() => isOpen(expanded, keys));
+  const open = isOpen(expanded, keys);
+  const [renderBody, setRenderBody] = useState(open);
   const path = toolCallSubject(item.input) ?? '';
   const {openCommand} = useArtifacts();
   const command = item.tool === 'run_command' ? commandInput(item.input) : null;
@@ -162,15 +163,24 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
       }
       data-quote-item={item.id}
       className="group/tool type-small"
-      open={isOpen(expanded, keys)}
+      open={open}
       onToggle={e => {
         // React also runs this for <details> nested in the result.
         if (e.target !== e.currentTarget) return;
-        setOpen(expanded, keys, e.currentTarget.open);
-        if (e.currentTarget.open) setOpened(true);
+        const next = e.currentTarget.open;
+        setOpen(expanded, keys, next);
+        setRenderBody(next);
       }}
     >
-      <summary className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden">
+      <summary
+        onClick={e => {
+          const details = e.currentTarget
+            .parentElement as HTMLDetailsElement | null;
+
+          if (details && !details.open) setRenderBody(true);
+        }}
+        className="group/summary flex cursor-pointer list-none items-center gap-2 rounded-(--radius-sm) py-1.5 pr-2.5 pl-1.5 text-muted-ink transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover [&::-webkit-details-marker]:hidden"
+      >
         {mcp ? (
           <span
             className={cn(
@@ -259,7 +269,8 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
         />
       </summary>
-      {!opened ? null : item.tool === 'read_file' && item.status === 'ok' ? (
+      {!(renderBody || open) ? null : item.tool === 'read_file' &&
+        item.status === 'ok' ? (
         <FileExcerpt output={item.output} path={path} />
       ) : command ? (
         <div className={RESULT_MARGIN}>

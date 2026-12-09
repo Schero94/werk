@@ -95,3 +95,50 @@ export function porcelainCounts(out: string): {
     unmerged: lines.filter(l => UNMERGED_CODES.has(l.slice(0, 2))).length,
   };
 }
+
+/**
+ * Parses `git status --porcelain=v2 --branch` output into dirty/unmerged file counts, current branch name,
+ * and commits ahead of the configured upstream (`# branch.ab +A -B`), avoiding separate `rev-list @{u}..HEAD`
+ * subprocesses on every status check.
+ */
+export function porcelainV2Summary(out: string): {
+  changed: number;
+  unmerged: number;
+  branch: string | null;
+  upstreamAhead: number | null;
+} {
+  let changed = 0;
+  let unmerged = 0;
+  let branch: string | null = null;
+  let upstreamAhead: number | null = null;
+
+  for (const line of out.split('\n')) {
+    if (!line) continue;
+
+    if (line.startsWith('# ')) {
+      if (line.startsWith('# branch.head ')) {
+        const head = line.slice('# branch.head '.length).trim();
+        branch = head && head !== '(detached)' ? head : null;
+      } else if (line.startsWith('# branch.ab ')) {
+        const match = /^\+(\d+)\s+-(\d+)/.exec(
+          line.slice('# branch.ab '.length).trim(),
+        );
+
+        if (match) upstreamAhead = Number(match[1]);
+      }
+
+      continue;
+    }
+
+    const prefix = line[0];
+
+    if (prefix === 'u') {
+      changed++;
+      unmerged++;
+    } else if (prefix === '1' || prefix === '2' || prefix === '?') {
+      changed++;
+    }
+  }
+
+  return {changed, unmerged, branch, upstreamAhead};
+}

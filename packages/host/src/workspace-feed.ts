@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {Workspace} from '@n8n-loop/protocol/host-api/types';
 import {
+  applyWorkspaceDelta,
   diffWorkspace,
   type WorkspaceChanges,
   type WorkspaceCursor,
@@ -55,18 +56,38 @@ export class WorkspaceFeed {
   }
 
   private advance(): WorkspaceUpdate | null {
-    // A copy: the view may share objects with the stores, which change them in place.
-    const next = structuredClone(this.view());
+    const raw = this.view();
 
     if (!this.last) {
+      // A copy: the view may share objects with the stores, which change them in place.
+      const next = structuredClone(raw);
       this.last = next;
       this.seq = 1;
 
       return {kind: 'full', cursor: this.cursor, workspace: next};
     }
 
-    const diff = diffWorkspace(this.last, next);
-    if (!diff) return null;
+    // `this.last` is already isolated from the stores, so diffing against `raw` catches in-place mutations
+    // without cloning unchanged projects and threads.
+    const rawDiff = diffWorkspace(this.last, raw);
+    if (!rawDiff) return null;
+
+    const diff: Omit<WorkspaceDelta, 'kind' | 'base' | 'cursor'> = {
+      ...(rawDiff.projects && {
+        projects: {
+          ...rawDiff.projects,
+          put: rawDiff.projects.put.map(p => structuredClone(p)),
+        },
+      }),
+      ...(rawDiff.threads && {
+        threads: {
+          ...rawDiff.threads,
+          put: rawDiff.threads.put.map(t => structuredClone(t)),
+        },
+      }),
+      ...(rawDiff.set && {set: structuredClone(rawDiff.set)}),
+    };
+
     const base = this.cursor;
     this.seq += 1;
     const delta: WorkspaceDelta = {
@@ -78,7 +99,7 @@ export class WorkspaceFeed {
 
     this.kept.push(delta);
     if (this.kept.length > KEPT) this.kept.splice(0, this.kept.length - KEPT);
-    this.last = next;
+    this.last = applyWorkspaceDelta(this.last, diff);
 
     return delta;
   }

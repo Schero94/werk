@@ -276,3 +276,84 @@ test('readEventsWithMeta batches meta + events + journal in one transaction and 
   assert.equal(dirty.events.length, 2);
   assert.equal(dirty.journal.length, 1);
 });
+
+test('incremental writes reuse unchanged prefixes for appends and tail replacements while keeping reads and cache exact', async () => {
+  const db = await counted();
+  const log = new PgThreadLog(db.sql);
+
+  const m0 = {
+    role: 'user',
+    content: 'turn 1 question',
+    providerOptions: {rokura: {context: {cwd: '/repo', branch: 'main'}}},
+  } as never;
+
+  const m1 = {
+    role: 'assistant',
+    content: 'turn 1 answer',
+  } as never;
+
+  const e0 = {type: 'turn.started', seq: 1} as never;
+  const e1 = {type: 'assistant.delta', seq: 2, text: 'hello '} as never;
+  const e2 = {type: 'assistant.delta', seq: 3, text: 'world'} as never;
+  const e3 = {type: 'turn.finished', seq: 4} as never;
+
+  await log.write('inc', {history: [m0, m1], events: [e0, e1, e2, e3]});
+
+  // 1. Background memory completion: replaces only the last message and appends a memory.updated event.
+  const m1WithObs = {
+    role: 'assistant',
+    content: 'turn 1 answer',
+    providerOptions: {
+      rokura: {observation: {observations: 'fact 1\n'}},
+    },
+  } as never;
+
+  const e4 = {type: 'memory.updated', seq: 5} as never;
+  await log.write('inc', {
+    history: [m0, m1WithObs],
+    events: [e0, e1, e2, e3, e4],
+  });
+
+  // Cache stays warm (0 SQL queries on read) and matches a fresh DB reader.
+  const qAfterTailReplace = db.queries();
+  const cachedAfterReplace = await log.read('inc');
+  assert.equal(db.queries(), qAfterTailReplace);
+  const fresh1 = await new PgThreadLog(db.sql).read('inc');
+  assert.deepEqual(cachedAfterReplace, fresh1);
+  assert.equal(fresh1.history.length, 2);
+  assert.equal(fresh1.events.length, 4); // e1+e2 compacted into 1 delta
+
+  // 2. Turn 2 append: same prefix refs + new turn with delta-packed context & observation.
+  const m2 = {
+    role: 'user',
+    content: 'turn 2 question',
+    providerOptions: {
+      rokura: {context: {cwd: '/repo', branch: 'feat'}},
+    },
+  } as never;
+
+  const m3 = {
+    role: 'assistant',
+    content: 'turn 2 answer',
+    providerOptions: {
+      rokura: {observation: {observations: 'fact 1\nfact 2\n'}},
+    },
+  } as never;
+
+  const e5 = {type: 'turn.started', seq: 6} as never;
+  const e6 = {type: 'turn.finished', seq: 7} as never;
+  await log.write('inc', {
+    history: [m0, m1WithObs, m2, m3],
+    events: [e0, e1, e2, e3, e4, e5, e6],
+  });
+
+  const qAfterAppend = db.queries();
+  const cachedAfterAppend = await log.read('inc');
+  assert.equal(db.queries(), qAfterAppend);
+  const fresh2 = new PgThreadLog(db.sql);
+  assert.deepEqual(cachedAfterAppend, await fresh2.read('inc'));
+  assert.equal(await fresh2.size('inc'), await log.size('inc'));
+  const win = await fresh2.readTurnWindow('inc', 2);
+  assert.equal(win?.totalTurns, 2);
+  assert.equal(win?.messages.length, 2);
+});

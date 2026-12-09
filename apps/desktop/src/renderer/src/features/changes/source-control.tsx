@@ -4,7 +4,6 @@ import type {
   BranchLog,
   BranchPr,
   ChangeStage,
-  LineCount,
   LogCommit,
   Project,
   StagedChange,
@@ -33,7 +32,15 @@ import {
   Undo2Icon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   isBoolean,
@@ -64,6 +71,7 @@ import {
 import {menuItemClass} from '@/components/ui/menu-styles';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {VirtualRows} from '@/components/virtual-rows';
 import {useChecks} from '@/features/checks/use-checks';
 import {
   BranchPicker,
@@ -155,11 +163,40 @@ function groupByFolder<T extends {path: string}>(items: T[]) {
   return Array.from(map.entries());
 }
 
+/** Row heights for virtualized file lists: two-line rows in flat mode, single-line rows (and folder headers) in grouped mode. */
+const FLAT_ROW_HEIGHT = 44;
+const GROUPED_ROW_HEIGHT = 30;
+
+type ListRow<T> = {kind: 'folder'; dir: string} | {kind: 'file'; item: T};
+
+function buildListRows<T extends {path: string}>(
+  items: T[],
+  grouped: boolean,
+): ListRow<T>[] {
+  if (!grouped) return items.map(item => ({kind: 'file', item}));
+
+  const rows: ListRow<T>[] = [];
+
+  for (const [dir, groupItems] of groupByFolder(items)) {
+    rows.push({kind: 'folder', dir});
+
+    for (const item of groupItems) {
+      rows.push({kind: 'file', item});
+    }
+  }
+
+  return rows;
+}
+
+function listRowKey<T extends {path: string}>(row: ListRow<T>): string {
+  return row.kind === 'folder' ? `dir:${row.dir}` : row.item.path;
+}
+
 /**
  * The right panel's Changes tab (Source Control): branch header with diff bar and primary action,
  * and 3-way Changes / Commits / PR underline tabs.
  */
-export function SourceControl({
+export const SourceControl = memo(function SourceControl({
   at,
   project,
   place,
@@ -223,6 +260,8 @@ export function SourceControl({
   const [fetching, setFetching] = useState(false);
   const [writing, setWriting] = useState(false);
   const [filter, setFilter] = useState('');
+  const [stagedMenuPath, setStagedMenuPath] = useState<string | null>(null);
+  const [workingMenuPath, setWorkingMenuPath] = useState<string | null>(null);
   const [base, setBase] = useStoredState<string | null>(
     `sourceControlBase:${place?.projectId ?? ''}`,
     null,
@@ -368,7 +407,37 @@ export function SourceControl({
     ];
   }, [shownUnstaged]);
 
-  const open = (path: string) => onOpenFile(path, 'unstaged');
+  const openUnstaged = useCallback(
+    (path: string) => onOpenFile(path, 'unstaged'),
+    [onOpenFile],
+  );
+
+  const openStaged = useCallback(
+    (path: string) => onOpenFile(path, 'staged'),
+    [onOpenFile],
+  );
+
+  const logBase = log?.base ?? undefined;
+  const openBranch = useCallback(
+    (path: string) => onOpenFile(path, 'branch', logBase),
+    [onOpenFile, logBase],
+  );
+
+  const {stage: gitStage, unstage: gitUnstage, discard: gitDiscard} = git;
+
+  const stageOne = useCallback(
+    (path: string) => {
+      void gitStage([path]);
+    },
+    [gitStage],
+  );
+
+  const unstageOne = useCallback(
+    (path: string) => {
+      void gitUnstage([path]);
+    },
+    [gitUnstage],
+  );
 
   const notesByPath = useMemo(() => {
     const counts = new Map<string, number>();
@@ -637,174 +706,144 @@ export function SourceControl({
     log?.base,
   ]);
 
-  const discard = async (paths: string[]) => {
-    const what =
-      paths.length === 1
-        ? paths[0]?.split(/[\\/]/).at(-1)
-        : `all ${paths.length} files`;
+  const discard = useCallback(
+    async (paths: string[]) => {
+      const what =
+        paths.length === 1
+          ? paths[0]?.split(/[\\/]/).at(-1)
+          : `all ${paths.length} files`;
 
-    if (!confirm(`Discard the changes in ${what}? This can't be undone.`))
-      return;
-    // The Changes list holds what isn't staged, so what's staged stays.
-    const skipped = await git.discard(paths, 'unstaged');
-    setNote(
-      skipped?.length
-        ? `${skipped.length === 1 ? 'One file was' : `${skipped.length} files were`} left as they are: other threads changed them too, or they're outside git.`
-        : null,
-    );
-  };
-
-  const renderUnstagedRow = (
-    change: FileChange | UnstagedChange,
-    showDir: 'below' | 'none' = 'below',
-  ) => {
-    const {path} = change;
-    const ours = 'hunks' in change;
-    const status = ours ? statuses.get(path) : change.status;
-    const diff = diffs.get(path);
-    const stats = ours ? lineStats(change, diff) : change.lines;
-    const binary = diff && !('error' in diff) && diff.binary;
-    const notes = notesByPath.get(path) ?? 0;
-    const seen = viewed.has(path);
-
-    return (
-      <ContextMenu key={path}>
-        <ContextMenuTrigger
-          render={
-            <div>
-              <FileRow
-                path={path}
-                status={status}
-                lines={stats && !binary ? stats : undefined}
-                showDir={showDir}
-                seen={seen}
-                notes={notes}
-                onSelect={() => open(path)}
-                actions={
-                  <>
-                    {!cloud && (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <SidebarAction
-                              aria-label={`Stage ${path}`}
-                              disabled={git.busy !== null}
-                              onClick={e => {
-                                e.stopPropagation();
-                                void git.stage([path]);
-                              }}
-                            />
-                          }
-                        >
-                          <PlusIcon size={13} />
-                        </TooltipTrigger>
-                        <TooltipContent>Stage</TooltipContent>
-                      </Tooltip>
-                    )}
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <SidebarAction
-                            aria-label={`Discard changes in ${path}`}
-                            disabled={!canDiscard}
-                            onClick={e => {
-                              e.stopPropagation();
-                              void discard([path]);
-                            }}
-                          />
-                        }
-                      >
-                        <Undo2Icon size={13} />
-                      </TooltipTrigger>
-                      <TooltipContent>Discard changes</TooltipContent>
-                    </Tooltip>
-                  </>
-                }
-              />
-            </div>
-          }
-        />
-        <ContextMenuContent>
-          <FileRowMenu
-            path={path}
-            staged={false}
-            cloud={cloud}
-            busy={git.busy !== null}
-            canDiscard={canDiscard}
-            onOpen={() => open(path)}
-            onStage={() => void git.stage([path])}
-            onDiscard={() => void discard([path])}
-          />
-        </ContextMenuContent>
-      </ContextMenu>
-    );
-  };
-
-  const renderStagedRow = (
-    {path, status, partial, lines}: StagedChange,
-    showDir: 'below' | 'none' = 'below',
-  ) => (
-    <ContextMenu key={path}>
-      <ContextMenuTrigger
-        render={
-          <div>
-            <FileRow
-              path={path}
-              status={status}
-              lines={lines ?? undefined}
-              showDir={showDir}
-              badge={partial ? 'partly' : undefined}
-              badgeTitle="It has changes that aren't staged too"
-              onSelect={() => onOpenFile(path, 'staged')}
-              actions={
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <SidebarAction
-                        aria-label={`Unstage ${path}`}
-                        disabled={git.busy !== null}
-                        onClick={e => {
-                          e.stopPropagation();
-                          void git.unstage([path]);
-                        }}
-                      />
-                    }
-                  >
-                    <MinusIcon size={13} />
-                  </TooltipTrigger>
-                  <TooltipContent>Unstage</TooltipContent>
-                </Tooltip>
-              }
-            />
-          </div>
-        }
-      />
-      <ContextMenuContent>
-        <FileRowMenu
-          path={path}
-          staged
-          cloud={cloud}
-          busy={git.busy !== null}
-          canDiscard={false}
-          onOpen={() => onOpenFile(path, 'staged')}
-          onStage={() => void git.unstage([path])}
-        />
-      </ContextMenuContent>
-    </ContextMenu>
+      if (!confirm(`Discard the changes in ${what}? This can't be undone.`))
+        return;
+      // The Changes list holds what isn't staged, so what's staged stays.
+      const skipped = await gitDiscard(paths, 'unstaged');
+      setNote(
+        skipped?.length
+          ? `${skipped.length === 1 ? 'One file was' : `${skipped.length} files were`} left as they are: other threads changed them too, or they're outside git.`
+          : null,
+      );
+    },
+    [gitDiscard],
   );
 
-  const renderBranchFileRow = (
-    {path, status, lines}: BranchLog['files'][0],
-    showDir: 'below' | 'none' = 'below',
-  ) => (
-    <FileRow
-      key={path}
-      path={path}
-      status={status}
-      lines={lines ?? undefined}
-      showDir={showDir}
-      onSelect={() => onOpenFile(path, 'branch', log?.base ?? undefined)}
-    />
+  const discardOne = useCallback(
+    (path: string) => {
+      void discard([path]);
+    },
+    [discard],
+  );
+
+  const stagedRows = useMemo(
+    () => buildListRows(shownStaged, grouped),
+    [shownStaged, grouped],
+  );
+
+  const workingRows = useMemo(
+    () => buildListRows(files, grouped),
+    [files, grouped],
+  );
+
+  const branchRows = useMemo(
+    () => buildListRows(branchFiles, grouped),
+    [branchFiles, grouped],
+  );
+
+  const rowHeight = grouped ? GROUPED_ROW_HEIGHT : FLAT_ROW_HEIGHT;
+  const showDir = grouped ? 'none' : 'below';
+  const busy = git.busy !== null;
+
+  const renderWorkingListRow = useCallback(
+    (row: ListRow<FileChange | UnstagedChange>) => {
+      if (row.kind === 'folder') return <FolderRow dir={row.dir} />;
+      const change = row.item;
+      const {path} = change;
+      const ours = 'hunks' in change;
+      const status = ours ? statuses.get(path) : change.status;
+      const diff = diffs.get(path);
+      const stats = ours ? lineStats(change, diff) : change.lines;
+      const binary = diff && !('error' in diff) && diff.binary;
+      const lines = stats && !binary ? stats : undefined;
+      const notes = notesByPath.get(path) ?? 0;
+      const seen = viewed.has(path);
+
+      return (
+        <FileRow
+          path={path}
+          status={status}
+          additions={lines?.additions}
+          deletions={lines?.deletions}
+          showDir={showDir}
+          indented={grouped}
+          seen={seen}
+          notes={notes}
+          onSelect={openUnstaged}
+          onContextMenu={setWorkingMenuPath}
+          onStage={cloud ? undefined : stageOne}
+          onDiscard={discardOne}
+          stageDisabled={busy}
+          discardDisabled={!canDiscard}
+        />
+      );
+    },
+    [
+      statuses,
+      diffs,
+      notesByPath,
+      viewed,
+      showDir,
+      grouped,
+      openUnstaged,
+      cloud,
+      stageOne,
+      discardOne,
+      busy,
+      canDiscard,
+    ],
+  );
+
+  const renderStagedListRow = useCallback(
+    (row: ListRow<StagedChange>) => {
+      if (row.kind === 'folder') return <FolderRow dir={row.dir} />;
+      const {path, status, partial, lines} = row.item;
+
+      return (
+        <FileRow
+          path={path}
+          status={status}
+          additions={lines?.additions}
+          deletions={lines?.deletions}
+          showDir={showDir}
+          indented={grouped}
+          badge={partial ? 'partly' : undefined}
+          badgeTitle="It has changes that aren't staged too"
+          onSelect={openStaged}
+          onContextMenu={setStagedMenuPath}
+          onUnstage={unstageOne}
+          stageDisabled={busy}
+        />
+      );
+    },
+    [showDir, grouped, openStaged, unstageOne, busy],
+  );
+
+  const renderBranchListRow = useCallback(
+    (row: ListRow<BranchLog['files'][0]>) => {
+      if (row.kind === 'folder') return <FolderRow dir={row.dir} />;
+      const {path, status, lines} = row.item;
+
+      return (
+        <FileRow
+          path={path}
+          status={status}
+          additions={lines?.additions}
+          deletions={lines?.deletions}
+          showDir={showDir}
+          indented={grouped}
+          onSelect={openBranch}
+        />
+      );
+    },
+    [showDir, grouped, openBranch],
   );
 
   const tabs = [
@@ -1315,17 +1354,35 @@ export function SourceControl({
                       </Tooltip>
                     }
                   />
-                  {(showStaged || !!query) &&
-                    (grouped ? (
-                      <FolderGroupedList
-                        items={shownStaged}
-                        renderItem={item => renderStagedRow(item, 'none')}
+                  {(showStaged || !!query) && (
+                    <ContextMenu>
+                      <ContextMenuTrigger
+                        render={
+                          <div>
+                            <VirtualRows
+                              rows={stagedRows}
+                              rowHeight={rowHeight}
+                              rowKey={listRowKey}
+                              renderRow={renderStagedListRow}
+                            />
+                          </div>
+                        }
                       />
-                    ) : (
-                      <div className="space-y-0.5">
-                        {shownStaged.map(s => renderStagedRow(s))}
-                      </div>
-                    ))}
+                      <ContextMenuContent>
+                        {stagedMenuPath && (
+                          <FileRowMenu
+                            path={stagedMenuPath}
+                            staged
+                            cloud={cloud}
+                            busy={busy}
+                            canDiscard={false}
+                            onOpen={() => openStaged(stagedMenuPath)}
+                            onStage={() => unstageOne(stagedMenuPath)}
+                          />
+                        )}
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  )}
                 </section>
               )}
 
@@ -1386,17 +1443,36 @@ export function SourceControl({
                       </div>
                     }
                   />
-                  {(showWorking || !!query) &&
-                    (grouped ? (
-                      <FolderGroupedList
-                        items={files}
-                        renderItem={item => renderUnstagedRow(item, 'none')}
+                  {(showWorking || !!query) && (
+                    <ContextMenu>
+                      <ContextMenuTrigger
+                        render={
+                          <div>
+                            <VirtualRows
+                              rows={workingRows}
+                              rowHeight={rowHeight}
+                              rowKey={listRowKey}
+                              renderRow={renderWorkingListRow}
+                            />
+                          </div>
+                        }
                       />
-                    ) : (
-                      <div className="space-y-0.5">
-                        {files.map(c => renderUnstagedRow(c))}
-                      </div>
-                    ))}
+                      <ContextMenuContent>
+                        {workingMenuPath && (
+                          <FileRowMenu
+                            path={workingMenuPath}
+                            staged={false}
+                            cloud={cloud}
+                            busy={busy}
+                            canDiscard={canDiscard}
+                            onOpen={() => openUnstaged(workingMenuPath)}
+                            onStage={() => stageOne(workingMenuPath)}
+                            onDiscard={() => discardOne(workingMenuPath)}
+                          />
+                        )}
+                      </ContextMenuContent>
+                    </ContextMenu>
+                  )}
                 </section>
               )}
 
@@ -1425,17 +1501,14 @@ export function SourceControl({
                       ) : undefined
                     }
                   />
-                  {(showBranch || !!query) &&
-                    (grouped ? (
-                      <FolderGroupedList
-                        items={branchFiles}
-                        renderItem={item => renderBranchFileRow(item, 'none')}
-                      />
-                    ) : (
-                      <div className="space-y-0.5">
-                        {branchFiles.map(f => renderBranchFileRow(f))}
-                      </div>
-                    ))}
+                  {(showBranch || !!query) && (
+                    <VirtualRows
+                      rows={branchRows}
+                      rowHeight={rowHeight}
+                      rowKey={listRowKey}
+                      renderRow={renderBranchListRow}
+                    />
+                  )}
                 </section>
               )}
 
@@ -1535,7 +1608,7 @@ export function SourceControl({
       )}
     </div>
   );
-}
+});
 
 /** Headline and remote-sync detail for the ahead/behind counter tooltip. */
 function formatAheadBehind(log: BranchLog): {
@@ -1685,40 +1758,71 @@ function SectionHeading({
   );
 }
 
-function FileRow({
+const FolderRow = memo(function FolderRow({dir}: {dir: string}) {
+  return (
+    <div
+      onContextMenu={e => e.stopPropagation()}
+      className="flex h-full items-center gap-1.5 px-2 pt-1 text-[11px] text-muted-soft"
+    >
+      <FolderIcon size={11} className="shrink-0 opacity-70" />
+      <span className="truncate font-mono">{dir}</span>
+    </div>
+  );
+});
+
+const FileRow = memo(function FileRow({
   path,
   status,
-  lines,
+  additions,
+  deletions,
   showDir = 'below',
+  indented = false,
   seen,
   notes = 0,
   badge,
   badgeTitle,
   onSelect,
-  actions,
+  onContextMenu,
+  onStage,
+  onUnstage,
+  onDiscard,
+  stageDisabled = false,
+  discardDisabled = false,
 }: {
   path: string;
   status: FileStatus | undefined;
-  lines?: LineCount;
+  additions?: number;
+  deletions?: number;
   showDir?: 'below' | 'none';
+  indented?: boolean;
   seen?: boolean;
   notes?: number;
   badge?: string;
   badgeTitle?: string;
-  onSelect: () => void;
-  actions?: ReactNode;
+  onSelect: (path: string) => void;
+  onContextMenu?: (path: string) => void;
+  onStage?: (path: string) => void;
+  onUnstage?: (path: string) => void;
+  onDiscard?: (path: string) => void;
+  stageDisabled?: boolean;
+  discardDisabled?: boolean;
 }) {
   const {name, dir} = splitPath(path);
+  const hasActions = Boolean(onStage || onUnstage || onDiscard);
 
   return (
     <div
       title={path}
-      className="group/file flex items-center gap-2 rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover"
+      onContextMenu={onContextMenu ? () => onContextMenu(path) : undefined}
+      className={cn(
+        'group/file flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
+        indented ? 'pr-2 pl-4' : 'px-2',
+      )}
     >
       <button
         type="button"
         onPointerEnter={preloadDiffViewer}
-        onClick={onSelect}
+        onClick={() => onSelect(path)}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
       >
         <StatusIcon status={status} />
@@ -1726,7 +1830,7 @@ function FileRow({
           <div className="flex items-center gap-1.5">
             <span
               className={cn(
-                'truncate text-[13px] font-medium',
+                'truncate text-[13px] leading-tight font-medium',
                 seen ? 'text-muted-ink' : 'text-ink',
               )}
             >
@@ -1764,39 +1868,55 @@ function FileRow({
           {notes}
         </span>
       )}
-      {actions && (
+      {hasActions && (
         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/file:opacity-100 focus-within:opacity-100">
-          {actions}
+          {onStage && (
+            <SidebarAction
+              title="Stage"
+              aria-label={`Stage ${path}`}
+              disabled={stageDisabled}
+              onClick={e => {
+                e.stopPropagation();
+                onStage(path);
+              }}
+            >
+              <PlusIcon size={13} />
+            </SidebarAction>
+          )}
+          {onUnstage && (
+            <SidebarAction
+              title="Unstage"
+              aria-label={`Unstage ${path}`}
+              disabled={stageDisabled}
+              onClick={e => {
+                e.stopPropagation();
+                onUnstage(path);
+              }}
+            >
+              <MinusIcon size={13} />
+            </SidebarAction>
+          )}
+          {onDiscard && (
+            <SidebarAction
+              title="Discard changes"
+              aria-label={`Discard changes in ${path}`}
+              disabled={discardDisabled}
+              onClick={e => {
+                e.stopPropagation();
+                onDiscard(path);
+              }}
+            >
+              <Undo2Icon size={13} />
+            </SidebarAction>
+          )}
         </div>
       )}
-      {lines && <DiffMeter {...lines} side="left" align="center" />}
+      {additions !== undefined && deletions !== undefined && (
+        <DiffMeter additions={additions} deletions={deletions} nativeTooltip />
+      )}
     </div>
   );
-}
-
-function FolderGroupedList<T extends {path: string}>({
-  items,
-  renderItem,
-}: {
-  items: T[];
-  renderItem: (item: T) => ReactNode;
-}) {
-  const groups = useMemo(() => groupByFolder(items), [items]);
-
-  return (
-    <div className="space-y-2.5">
-      {groups.map(([dir, groupItems]) => (
-        <div key={dir}>
-          <div className="mb-0.5 flex items-center gap-1.5 px-2 text-[11px] text-muted-soft">
-            <FolderIcon size={11} className="shrink-0 opacity-70" />
-            <span className="truncate font-mono">{dir}</span>
-          </div>
-          <div className="space-y-0.5 pl-2">{groupItems.map(renderItem)}</div>
-        </div>
-      ))}
-    </div>
-  );
-}
+});
 
 /** A file row's right-click menu: open and copy its path, reveal it, and the same stage/unstage and discard the row offers. */
 function FileRowMenu({

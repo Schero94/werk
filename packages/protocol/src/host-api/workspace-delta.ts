@@ -46,24 +46,109 @@ export type WorkspaceUpdate = WorkspaceDelta | WorkspaceFull;
 /** The way from a cursor to now: the changes in order, or the whole workspace when they weren't all kept. */
 export type WorkspaceChanges = WorkspaceUpdate[];
 
-const same = (a: unknown, b: unknown) =>
-  a === b || JSON.stringify(a) === JSON.stringify(b);
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== 'object' ||
+    typeof b !== 'object'
+  ) {
+    return Number.isNaN(a) && Number.isNaN(b);
+  }
+
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+
+    return true;
+  }
+
+  if (Array.isArray(b)) return false;
+
+  if (a instanceof Date || b instanceof Date) {
+    return (
+      a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    );
+  }
+
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  let countA = 0;
+
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!;
+    const va = recA[k];
+    if (va === undefined) continue;
+    countA++;
+    if (!deepEqual(va, recB[k])) return false;
+  }
+
+  let countB = 0;
+
+  for (let i = 0; i < keysB.length; i++) {
+    if (recB[keysB[i]!] !== undefined) countB++;
+  }
+
+  return countA === countB;
+}
+
+const same = (a: unknown, b: unknown): boolean => deepEqual(a, b);
+
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+
+  return true;
+}
 
 function diffList<T extends {id: string}>(
   prev: readonly T[],
   next: readonly T[],
 ): ListDelta<T> | undefined {
-  const before = new Map(prev.map(r => [r.id, r]));
-  const after = new Set(next.map(r => r.id));
-  const put = next.filter(r => !same(before.get(r.id), r));
-  const removed = prev.filter(r => !after.has(r.id)).map(r => r.id);
+  const before = new Map<string, T>();
+
+  for (let i = 0; i < prev.length; i++) {
+    const r = prev[i]!;
+    before.set(r.id, r);
+  }
+
+  const after = new Set<string>();
+  const put: T[] = [];
+  const ids: string[] = [];
+
+  for (let i = 0; i < next.length; i++) {
+    const r = next[i]!;
+    after.add(r.id);
+    ids.push(r.id);
+    if (!same(before.get(r.id), r)) put.push(r);
+  }
 
   // Applying puts and deletes alone keeps old rows in place and adds new ones last; send the order when that's wrong.
-  const kept = prev.map(r => r.id).filter(id => after.has(id));
-  const added = next.map(r => r.id).filter(id => !before.has(id));
-  const implied = [...kept, ...added];
-  const ids = next.map(r => r.id);
-  const order = same(implied, ids) ? undefined : ids;
+  const removed: string[] = [];
+  const implied: string[] = [];
+
+  for (let i = 0; i < prev.length; i++) {
+    const id = prev[i]!.id;
+    if (after.has(id)) implied.push(id);
+    else removed.push(id);
+  }
+
+  for (let i = 0; i < next.length; i++) {
+    const id = next[i]!.id;
+    if (!before.has(id)) implied.push(id);
+  }
+
+  const order = sameStrings(implied, ids) ? undefined : ids;
 
   if (!put.length && !removed.length && !order) return undefined;
 

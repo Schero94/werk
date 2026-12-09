@@ -4,7 +4,14 @@ import type {
   GitState,
   SharedFile,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -190,59 +197,54 @@ export function useGitState(
   const loading =
     Boolean(threadId && paths) && state === null && answered !== asked;
 
-  const commit = useCallback(
-    async (message: string, shared?: SharedChoice) => {
-      if (!threadId || !paths) return false;
-      setBusy('commit');
-      setError(null);
+  // Keep volatile inputs in a ref so action callbacks keep stable identities across renders.
+  const latestRef = useRef({at, threadId, paths, setState});
 
-      try {
-        setState(
-          await host.commitChanges(
-            threadId,
-            paths.split('\n'),
-            message,
-            shared,
-          ),
-        );
+  useLayoutEffect(() => {
+    latestRef.current = {at, threadId, paths, setState};
+  }, [at, threadId, paths, setState]);
 
-        setVersion(v => v + 1);
-
-        return true;
-      } catch (err) {
-        setError({action: 'commit', message: ipcErrorMessage(err)});
-
-        return false;
-      } finally {
-        setBusy(null);
-      }
-    },
-    [threadId, paths, setState],
-  );
-
-  const sharedChanges = useCallback(async () => {
-    if (!threadId || !paths) return [];
+  const commit = useCallback(async (message: string, shared?: SharedChoice) => {
+    const {threadId: tid, paths: p, setState: set} = latestRef.current;
+    if (!tid || !p) return false;
+    setBusy('commit');
+    setError(null);
 
     try {
-      return await host.getSharedChanges(threadId, paths.split('\n'));
+      set(await host.commitChanges(tid, p.split('\n'), message, shared));
+
+      setVersion(v => v + 1);
+
+      return true;
+    } catch (err) {
+      setError({action: 'commit', message: ipcErrorMessage(err)});
+
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const sharedChanges = useCallback(async () => {
+    const {threadId: tid, paths: p} = latestRef.current;
+    if (!tid || !p) return [];
+
+    try {
+      return await host.getSharedChanges(tid, p.split('\n'));
     } catch {
       return [];
     }
-  }, [threadId, paths]);
+  }, []);
 
   const stageForAgent = useCallback(
     async (shared: SharedChoice, others?: 'include' | 'unstage') => {
-      if (!threadId || !paths) return null;
+      const {threadId: tid, paths: p} = latestRef.current;
+      if (!tid || !p) return null;
       setBusy('agent');
       setError(null);
 
       try {
-        return await host.stageForAgent(
-          threadId,
-          paths.split('\n'),
-          shared,
-          others,
-        );
+        return await host.stageForAgent(tid, p.split('\n'), shared, others);
       } catch (err) {
         setError({action: 'agent', message: ipcErrorMessage(err)});
 
@@ -251,30 +253,32 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [threadId, paths],
+    [],
   );
 
   const push = useCallback(async () => {
-    if (!at) return;
+    const {at: curAt, paths: p, setState: set} = latestRef.current;
+    if (!curAt) return;
     setBusy('push');
     setError(null);
 
     try {
-      setState(await host.pushChanges(at, paths ? paths.split('\n') : []));
+      set(await host.pushChanges(curAt, p ? p.split('\n') : []));
     } catch (err) {
       setError({action: 'push', message: ipcErrorMessage(err)});
     } finally {
       setBusy(null);
     }
-  }, [at, paths, setState]);
+  }, []);
 
   const pull = useCallback(async () => {
-    if (!at) return false;
+    const {at: curAt, paths: p, setState: set} = latestRef.current;
+    if (!curAt) return false;
     setBusy('pull');
     setError(null);
 
     try {
-      setState(await host.pullChanges(at, paths ? paths.split('\n') : []));
+      set(await host.pullChanges(curAt, p ? p.split('\n') : []));
 
       // Pulled commits leave the unpushed count alone, so the branch log needs telling.
       setVersion(v => v + 1);
@@ -287,44 +291,53 @@ export function useGitState(
     } finally {
       setBusy(null);
     }
-  }, [at, paths, setState]);
+  }, []);
 
-  const discard = useCallback(
-    async (files: string[], stage?: 'unstaged') => {
-      if (!at) return null;
-      setBusy('discard');
-      setError(null);
+  const discard = useCallback(async (files: string[], stage?: 'unstaged') => {
+    const {
+      at: curAt,
+      threadId: tid,
+      paths: p,
+      setState: set,
+    } = latestRef.current;
 
-      try {
-        const skipped = await host.discardChanges(at, files, stage);
-        if (threadId && paths)
-          setState(await host.getGitState(threadId, paths.split('\n')));
-        setVersion(v => v + 1);
+    if (!curAt) return null;
+    setBusy('discard');
+    setError(null);
 
-        return skipped;
-      } catch (err) {
-        setError({action: 'discard', message: ipcErrorMessage(err)});
+    try {
+      const skipped = await host.discardChanges(curAt, files, stage);
+      if (tid && p) set(await host.getGitState(tid, p.split('\n')));
+      setVersion(v => v + 1);
 
-        return null;
-      } finally {
-        setBusy(null);
-      }
-    },
-    [at, threadId, paths, setState],
-  );
+      return skipped;
+    } catch (err) {
+      setError({action: 'discard', message: ipcErrorMessage(err)});
+
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  }, []);
 
   /** Runs an index change, then refreshes what the index and a commit move: git state, and with a commit, the diffs. */
   const changeIndex = useCallback(
     async (work: (at: Checkout) => Promise<unknown>, commit = false) => {
-      if (!at) return false;
+      const {
+        at: curAt,
+        threadId: tid,
+        paths: p,
+        setState: set,
+      } = latestRef.current;
+
+      if (!curAt) return false;
       const action: GitErrorAction = commit ? 'commit' : 'stage';
       setBusy(action);
       setError(null);
 
       try {
-        await work(at);
-        if (threadId && paths)
-          setState(await host.getGitState(threadId, paths.split('\n')));
+        await work(curAt);
+        if (tid && p) set(await host.getGitState(tid, p.split('\n')));
         if (commit) setVersion(v => v + 1);
         setIndexVersion(v => v + 1);
 
@@ -337,7 +350,7 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [at, threadId, paths, setState],
+    [],
   );
 
   const stage = useCallback(
@@ -360,24 +373,48 @@ export function useGitState(
     [changeIndex],
   );
 
-  return {
-    state,
-    loading,
-    busy,
-    error,
-    clearError,
-    warnShared,
-    commit,
-    sharedChanges,
-    stageForAgent,
-    push,
-    pull,
-    discard,
-    stage,
-    unstage,
-    commitStaged,
-    refresh,
-    version,
-    indexVersion: indexVersion + outside,
-  };
+  const combinedIndexVersion = indexVersion + outside;
+
+  return useMemo(
+    () => ({
+      state,
+      loading,
+      busy,
+      error,
+      clearError,
+      warnShared,
+      commit,
+      sharedChanges,
+      stageForAgent,
+      push,
+      pull,
+      discard,
+      stage,
+      unstage,
+      commitStaged,
+      refresh,
+      version,
+      indexVersion: combinedIndexVersion,
+    }),
+    [
+      state,
+      loading,
+      busy,
+      error,
+      clearError,
+      warnShared,
+      commit,
+      sharedChanges,
+      stageForAgent,
+      push,
+      pull,
+      discard,
+      stage,
+      unstage,
+      commitStaged,
+      refresh,
+      version,
+      combinedIndexVersion,
+    ],
+  );
 }

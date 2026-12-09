@@ -358,6 +358,8 @@ export function TranscriptView({
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
+  const fork = useLatest(onFork);
+  const retryMemory = useLatest(onRetryMemory);
   const top = useRef<HTMLDivElement>(null);
 
   // What the user opened, kept per thread so it survives the fold and coming back to the thread.
@@ -461,6 +463,8 @@ export function TranscriptView({
     onJumpToEnd,
     onUnfollow,
   );
+
+  const observeTurn = useTurnObserver(follow, threadId);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
   const askedOpen = useMemo(
@@ -733,194 +737,39 @@ export function TranscriptView({
                                       {segments
                                         .slice(hidden)
                                         .map((seg, i, visible) => {
-                                          // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
-                                          const workedId = seg.items.findLast(
-                                            i => i.kind === 'worked',
-                                          )?.id;
-
-                                          const marks: Marks = {
-                                            threadId,
-                                            recalled: seg.recalled,
-                                            learned: learnedIn.get(seg.key),
-                                          };
-
-                                          // A bot's folded work: its "Show work" sits on the footer's line, not a row of its own.
-                                          const botWorked = seg.items.find(
-                                            (
-                                              x,
-                                            ): x is Extract<
-                                              Grouped,
-                                              {kind: 'worked'}
-                                            > =>
-                                              x.kind === 'worked' &&
-                                              Boolean(x.bot),
-                                          );
-
-                                          const footerMarks =
-                                            (workedId === undefined ||
-                                              botWorked !== undefined) &&
-                                            (seg.recalled ||
-                                              learnedIn.has(seg.key));
-
                                           const isLatest =
                                             i === visible.length - 1;
 
-                                          const memory = memorySummary(
-                                            seg.memory,
-                                          );
-
-                                          // While a turn is running (no fork-point yet), fold its context-refresh note
-                                          // into its last activity row instead of adding a standalone footer row.
-                                          const activityId =
-                                            !seg.fork &&
-                                            memory &&
-                                            memory.resumes.length > 0 &&
-                                            memory.pending?.phase !== 'failed'
-                                              ? seg.items.findLast(
-                                                  x => x.kind === 'activity',
-                                                )?.id
-                                              : undefined;
-
-                                          const footerMemory = activityId
-                                            ? null
-                                            : memory;
-
-                                          const footer = ((seg.fork &&
-                                            (onFork || seg.at !== undefined)) ||
-                                            footerMemory ||
-                                            footerMarks) && (
-                                            <TurnFooter
-                                              inline={botWorked !== undefined}
-                                              at={seg.fork ? seg.at : undefined}
-                                              memory={footerMemory}
-                                              marks={
-                                                footerMarks ? marks : undefined
-                                              }
-                                              onFork={
-                                                onFork && seg.fork
-                                                  ? () =>
-                                                      onFork(seg.fork as number)
-                                                  : undefined
-                                              }
-                                              onRetryMemory={
-                                                isLatest && !running
-                                                  ? onRetryMemory
-                                                  : undefined
-                                              }
-                                            />
-                                          );
+                                          const hasLastWorked =
+                                            lastWorked !== undefined &&
+                                            seg.items.some(
+                                              x =>
+                                                x.kind === 'worked' &&
+                                                x.id === lastWorked,
+                                            );
 
                                           return (
-                                            <div
+                                            <TurnRow
                                               key={seg.key}
-                                              data-turn={hidden + i}
-                                              data-turn-key={seg.key}
-                                              className="group/turn flex flex-col gap-3"
-                                            >
-                                              {seg.items.map((item, k) =>
-                                                // A bot's bubbles, the cards it shows and its lines about asking other bots have
-                                                // its icon on their left, so they line up as its words; once for several bubbles
-                                                // in a row.
-                                                bot &&
-                                                (item.kind === 'assistant' ||
-                                                  item.kind === 'asked-bot' ||
-                                                  item.kind === 'preview' ||
-                                                  item.kind === 'proposal' ||
-                                                  item.kind === 'question') ? (
-                                                  <div
-                                                    key={item.id}
-                                                    data-bot-reply={
-                                                      item.kind === 'assistant'
-                                                        ? ''
-                                                        : undefined
-                                                    }
-                                                    className={cn(
-                                                      BOT_ROW,
-                                                      (item.kind ===
-                                                        'preview' ||
-                                                        item.kind ===
-                                                          'proposal' ||
-                                                        item.kind ===
-                                                          'question') &&
-                                                        'w-full',
-                                                    )}
-                                                  >
-                                                    <span
-                                                      className={cn(
-                                                        'flex size-[22px] shrink-0',
-                                                        item.kind !==
-                                                          'asked-bot' &&
-                                                          'mt-2.5',
-                                                        item.kind ===
-                                                          'assistant' &&
-                                                          seg.items[k - 1]
-                                                            ?.kind ===
-                                                            'assistant' &&
-                                                          'invisible',
-                                                      )}
-                                                    >
-                                                      {bot.avatar}
-                                                    </span>
-                                                    {item.kind === 'preview' ||
-                                                    item.kind === 'proposal' ||
-                                                    item.kind === 'question' ? (
-                                                      <div className="min-w-0 flex-1">
-                                                        <GroupedItem
-                                                          item={item}
-                                                          pricing={pricing}
-                                                          onShowCost={showCost}
-                                                          onAnswer={answer}
-                                                        />
-                                                      </div>
-                                                    ) : (
-                                                      <GroupedItem
-                                                        item={item}
-                                                        pricing={pricing}
-                                                        onShowCost={showCost}
-                                                        onAnswer={answer}
-                                                      />
-                                                    )}
-                                                  </div>
-                                                ) : item === botWorked ? (
-                                                  <BotWork
-                                                    key={item.id}
-                                                    item={botWorked}
-                                                    pricing={pricing}
-                                                    onShowCost={showCost}
-                                                    onAnswer={answer}
-                                                    footer={footer || null}
-                                                  />
-                                                ) : (
-                                                  <GroupedItem
-                                                    key={item.id}
-                                                    item={item}
-                                                    pricing={pricing}
-                                                    onShowCost={showCost}
-                                                    onAnswer={answer}
-                                                    marks={
-                                                      item.id === workedId
-                                                        ? marks
-                                                        : undefined
-                                                    }
-                                                    activityMemory={
-                                                      item.id === activityId
-                                                        ? (memory ?? undefined)
-                                                        : undefined
-                                                    }
-                                                  />
-                                                ),
-                                              )}
-                                              {!botWorked &&
-                                                footer &&
-                                                // A bot's tucks into the space before the next message, as its "Show work" does.
-                                                (isBot ? (
-                                                  <div className="-mb-2">
-                                                    {footer}
-                                                  </div>
-                                                ) : (
-                                                  footer
-                                                ))}
-                                            </div>
+                                              seg={seg}
+                                              turnIndex={hidden + i}
+                                              isLatest={isLatest}
+                                              hasLastWorked={hasLastWorked}
+                                              threadId={threadId}
+                                              learned={learnedIn.get(seg.key)}
+                                              isBot={isBot}
+                                              botAvatar={bot?.avatar}
+                                              pricing={pricing}
+                                              onShowCost={showCost}
+                                              onAnswer={answer}
+                                              onFork={fork}
+                                              onRetryMemory={
+                                                isLatest && !running
+                                                  ? retryMemory
+                                                  : undefined
+                                              }
+                                              observeTurn={observeTurn}
+                                            />
                                           );
                                         })}
                                       {askedOpen.length > 0 && (
@@ -1035,6 +884,314 @@ export function TranscriptView({
         </BotAvatarContext.Provider>
       </BotColorContext.Provider>
     </InBotContext.Provider>
+  );
+}
+
+/** Overscan margin (px) above and below the scroll viewport for keeping offscreen turns mounted. */
+const TURN_OVERSCAN_PX = 1800;
+
+type TurnVisibilityCallback = (visible: boolean, el: HTMLElement) => void;
+type ObserveTurn = (el: HTMLElement, cb: TurnVisibilityCallback) => () => void;
+
+/**
+ * Shares a single IntersectionObserver across all rendered turns so turns far outside the viewport unmount their
+ * inner DOM while preserving their measured height.
+ */
+function useTurnObserver(
+  follow: FollowEnd,
+  threadId: string | null,
+): ObserveTurn {
+  const callbacks = useRef(new Map<HTMLElement, TurnVisibilityCallback>());
+  const observerRef = useRef<IntersectionObserver | null>(null);
+
+  useEffect(() => {
+    const scroller = follow.scroller();
+    if (!scroller || typeof IntersectionObserver === 'undefined') return;
+    const root = scroller === document.scrollingElement ? null : scroller;
+
+    const observer = new IntersectionObserver(
+      entries => {
+        // Ignore callbacks when the scroll container is hidden (e.g. an inactive tab with display:none).
+        if (scroller.clientHeight === 0) return;
+
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          callbacks.current.get(el)?.(entry.isIntersecting, el);
+        }
+      },
+      {
+        root,
+        rootMargin: `${TURN_OVERSCAN_PX}px 0px ${TURN_OVERSCAN_PX}px 0px`,
+      },
+    );
+
+    observerRef.current = observer;
+
+    for (const el of callbacks.current.keys()) {
+      observer.observe(el);
+    }
+
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [follow, threadId]);
+
+  return useCallback((el: HTMLElement, cb: TurnVisibilityCallback) => {
+    callbacks.current.set(el, cb);
+    observerRef.current?.observe(el);
+
+    return () => {
+      callbacks.current.delete(el);
+      observerRef.current?.unobserve(el);
+    };
+  }, []);
+}
+
+function sameArray<T>(
+  a: readonly T[] | undefined,
+  b: readonly T[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+
+  return true;
+}
+
+function sameSegment(a: Segment, b: Segment): boolean {
+  return (
+    a === b ||
+    (a.key === b.key &&
+      a.fork === b.fork &&
+      a.at === b.at &&
+      a.recalled === b.recalled &&
+      sameArray(a.memory, b.memory) &&
+      sameArray(a.items, b.items))
+  );
+}
+
+interface TurnRowProps {
+  seg: Segment;
+  turnIndex: number;
+  isLatest: boolean;
+  hasLastWorked: boolean;
+  threadId: string | null;
+  learned?: MemoryLearned[];
+  isBot: boolean;
+  botAvatar?: ReactNode;
+  pricing: ModelPricing | null;
+  onShowCost?: (turnsAfter: number) => void;
+  onAnswer: Answer;
+  onFork?: (turns: number) => void;
+  onRetryMemory?: () => void;
+  observeTurn: ObserveTurn;
+}
+
+const TurnRow = memo(
+  TurnRowBody,
+  (a: TurnRowProps, b: TurnRowProps) =>
+    a.turnIndex === b.turnIndex &&
+    a.isLatest === b.isLatest &&
+    a.hasLastWorked === b.hasLastWorked &&
+    a.threadId === b.threadId &&
+    a.isBot === b.isBot &&
+    a.botAvatar === b.botAvatar &&
+    a.pricing === b.pricing &&
+    a.onShowCost === b.onShowCost &&
+    a.onAnswer === b.onAnswer &&
+    a.onFork === b.onFork &&
+    a.onRetryMemory === b.onRetryMemory &&
+    a.observeTurn === b.observeTurn &&
+    sameArray(a.learned, b.learned) &&
+    sameSegment(a.seg, b.seg),
+);
+
+function TurnRowBody({
+  seg,
+  turnIndex,
+  isLatest,
+  hasLastWorked,
+  threadId,
+  learned,
+  isBot,
+  botAvatar,
+  pricing,
+  onShowCost,
+  onAnswer,
+  onFork,
+  onRetryMemory,
+  observeTurn,
+}: TurnRowProps) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [unmountedHeight, setUnmountedHeight] = useState<number | null>(null);
+  const keepMounted = isLatest || hasLastWorked;
+  const collapsed = !keepMounted && unmountedHeight !== null;
+
+  useEffect(() => {
+    const el = rowRef.current;
+
+    if (!el || keepMounted) {
+      setUnmountedHeight(null);
+
+      return;
+    }
+
+    return observeTurn(el, (visible, target) => {
+      if (visible) {
+        setUnmountedHeight(null);
+      } else {
+        const h = target.getBoundingClientRect().height;
+        if (h > 0) setUnmountedHeight(prev => prev ?? h);
+      }
+    });
+  }, [keepMounted, observeTurn]);
+
+  if (collapsed) {
+    return (
+      <div
+        ref={rowRef}
+        data-turn={turnIndex}
+        data-turn-key={seg.key}
+        className="group/turn flex flex-col gap-3"
+        style={{height: unmountedHeight}}
+      />
+    );
+  }
+
+  // Memory marks sit beside the turn's cost; a plain reply has no work block, so its footer shows them.
+  const workedId = seg.items.findLast(item => item.kind === 'worked')?.id;
+
+  const marks: Marks = {
+    threadId,
+    recalled: seg.recalled,
+    learned,
+  };
+
+  // A bot's folded work: its "Show work" sits on the footer's line, not a row of its own.
+  const botWorked = seg.items.find(
+    (x): x is Extract<Grouped, {kind: 'worked'}> =>
+      x.kind === 'worked' && Boolean(x.bot),
+  );
+
+  const footerMarks =
+    (workedId === undefined || botWorked !== undefined) &&
+    (seg.recalled || learned !== undefined);
+
+  const memory = memorySummary(seg.memory);
+
+  // While a turn is running (no fork-point yet), fold its context-refresh note
+  // into its last activity row instead of adding a standalone footer row.
+  const activityId =
+    !seg.fork &&
+    memory &&
+    memory.resumes.length > 0 &&
+    memory.pending?.phase !== 'failed'
+      ? seg.items.findLast(x => x.kind === 'activity')?.id
+      : undefined;
+
+  const footerMemory = activityId ? null : memory;
+
+  const footer = ((seg.fork && (onFork || seg.at !== undefined)) ||
+    footerMemory ||
+    footerMarks) && (
+    <TurnFooter
+      inline={botWorked !== undefined}
+      at={seg.fork ? seg.at : undefined}
+      memory={footerMemory}
+      marks={footerMarks ? marks : undefined}
+      onFork={onFork && seg.fork ? () => onFork(seg.fork as number) : undefined}
+      onRetryMemory={onRetryMemory}
+    />
+  );
+
+  return (
+    <div
+      ref={rowRef}
+      data-turn={turnIndex}
+      data-turn-key={seg.key}
+      className="group/turn flex flex-col gap-3"
+    >
+      {seg.items.map((item, k) =>
+        // A bot's bubbles, the cards it shows and its lines about asking other bots have
+        // its icon on their left, so they line up as its words; once for several bubbles
+        // in a row.
+        isBot &&
+        (item.kind === 'assistant' ||
+          item.kind === 'asked-bot' ||
+          item.kind === 'preview' ||
+          item.kind === 'proposal' ||
+          item.kind === 'question') ? (
+          <div
+            key={item.id}
+            data-bot-reply={item.kind === 'assistant' ? '' : undefined}
+            className={cn(
+              BOT_ROW,
+              (item.kind === 'preview' ||
+                item.kind === 'proposal' ||
+                item.kind === 'question') &&
+                'w-full',
+            )}
+          >
+            <span
+              className={cn(
+                'flex size-[22px] shrink-0',
+                item.kind !== 'asked-bot' && 'mt-2.5',
+                item.kind === 'assistant' &&
+                  seg.items[k - 1]?.kind === 'assistant' &&
+                  'invisible',
+              )}
+            >
+              {botAvatar}
+            </span>
+            {item.kind === 'preview' ||
+            item.kind === 'proposal' ||
+            item.kind === 'question' ? (
+              <div className="min-w-0 flex-1">
+                <GroupedItem
+                  item={item}
+                  pricing={pricing}
+                  onShowCost={onShowCost}
+                  onAnswer={onAnswer}
+                />
+              </div>
+            ) : (
+              <GroupedItem
+                item={item}
+                pricing={pricing}
+                onShowCost={onShowCost}
+                onAnswer={onAnswer}
+              />
+            )}
+          </div>
+        ) : item === botWorked ? (
+          <BotWork
+            key={item.id}
+            item={botWorked}
+            pricing={pricing}
+            onShowCost={onShowCost}
+            onAnswer={onAnswer}
+            footer={footer || null}
+          />
+        ) : (
+          <GroupedItem
+            key={item.id}
+            item={item}
+            pricing={pricing}
+            onShowCost={onShowCost}
+            onAnswer={onAnswer}
+            marks={item.id === workedId ? marks : undefined}
+            activityMemory={
+              item.id === activityId ? (memory ?? undefined) : undefined
+            }
+          />
+        ),
+      )}
+      {!botWorked &&
+        footer &&
+        // A bot's tucks into the space before the next message, as its "Show work" does.
+        (isBot ? <div className="-mb-2">{footer}</div> : footer)}
+    </div>
   );
 }
 
@@ -2326,10 +2483,10 @@ function WorkedGroup({
   // Folds closed unless the user opened something inside while the turn ran, or chose to open or close it before.
   const expanded = useContext(ExpandedContext);
   const open = workedOpen(expanded, item);
-  // A closed fold's work isn't rendered until it's first opened: most never are, and a long thread has hundreds. The
+  // A closed fold's work isn't rendered while closed: most never are, and a long thread has hundreds. The
   // latest turn's always is, as the reader may be partway through it when it folds (see `useKeepReading`).
   const latest = useContext(LatestWorkedContext) === item.id;
-  const [opened, setOpened] = useState(open);
+  const [renderBody, setRenderBody] = useState(open);
 
   return (
     <details
@@ -2339,13 +2496,19 @@ function WorkedGroup({
       onToggle={e => {
         // React also runs this for every <details> nested inside.
         if (e.target !== e.currentTarget) return;
-        setWorked(expanded, item.id, e.currentTarget.open);
-        if (e.currentTarget.open) setOpened(true);
+        const next = e.currentTarget.open;
+        setWorked(expanded, item.id, next);
+        setRenderBody(next);
       }}
     >
       <summary
         // Rendered before the fold opens, so it never opens empty for a frame.
-        onClick={() => setOpened(true)}
+        onClick={e => {
+          const details = e.currentTarget
+            .parentElement as HTMLDetailsElement | null;
+
+          if (details && !details.open) setRenderBody(true);
+        }}
         className="flex cursor-pointer list-none items-center gap-1.5 px-1.5 py-[3px] type-small text-muted-soft transition-[color] duration-(--duration-fast) ease-(--ease-out) hover:text-ink [&::-webkit-details-marker]:hidden"
       >
         {item.durationMs === undefined
@@ -2368,7 +2531,7 @@ function WorkedGroup({
           )}
         </span>
       </summary>
-      {(opened || open || latest) && (
+      {(renderBody || open || latest) && (
         <div className="mt-2 flex flex-col gap-3">
           {item.items.map(child => (
             <GroupedItem

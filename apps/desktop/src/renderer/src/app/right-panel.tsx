@@ -8,7 +8,7 @@ import {
   SendIcon,
   SquareTerminalIcon,
 } from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {memo, type ReactNode, useState} from 'react';
 
 import {
   ContextMenu,
@@ -214,7 +214,7 @@ export function BotPanelTabs({
  * once first opened and then kept, so switching back keeps its state (a tree's open folders). Its left edge drags to
  * resize it.
  */
-export function RightPanel({
+export const RightPanel = memo(function RightPanel({
   tab,
   shown = PANEL_TABS,
   size,
@@ -255,7 +255,7 @@ export function RightPanel({
         ))}
     </PanelAside>
   );
-}
+});
 
 /**
  * The right panel's frame, its left edge dragging to resize it: the files and changes, or a bot's requests; with

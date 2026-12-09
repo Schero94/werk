@@ -2,7 +2,11 @@ import {createHash} from 'node:crypto';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 
-import {packHistory, unpackHistory} from '../../stores/thread-packing';
+import {
+  packHistory,
+  packHistoryFrom,
+  unpackHistory,
+} from '../../stores/thread-packing';
 import {
   compactEvents,
   type ThreadLog,
@@ -428,6 +432,56 @@ interface Row {
 const joinRows = (rows: readonly Row[]): string =>
   `[${rows.map(r => r.json).join(',')}]`;
 
+/**
+ * Updates a cached JSON array string (`"[r0,r1,...]"`) by keeping its first `prefixCount` elements and replacing the
+ * tail with `tailRows`, avoiding O(N) re-serialization on incremental appends or tail updates.
+ */
+function spliceCachedJson(
+  prevJson: string | undefined,
+  prefixCount: number,
+  prevLengths: readonly number[] | undefined,
+  tailRows: readonly Row[],
+): string | undefined {
+  if (prefixCount === 0) return joinRows(tailRows);
+  if (prevJson === undefined || !prevLengths) return undefined;
+
+  if (tailRows.length === 0 && prefixCount === prevLengths.length) {
+    return prevJson;
+  }
+
+  let base: string;
+
+  if (prefixCount === prevLengths.length) {
+    base = prevJson.slice(0, -1);
+  } else {
+    let dropChars = 1; // trailing ']'
+
+    for (let i = prefixCount; i < prevLengths.length; i++) {
+      dropChars += prevLengths[i]! + 1; // row + preceding ','
+    }
+
+    base = prevJson.slice(0, prevJson.length - dropChars);
+  }
+
+  if (tailRows.length === 0) return `${base}]`;
+
+  return `${base},${tailRows.map(r => r.json).join(',')}]`;
+}
+
+/** Max threads whose incremental write-prefix state is retained in memory (LRU). */
+const MAX_WRITTEN_STATE = 16;
+
+interface WrittenState {
+  historyRefs: readonly unknown[];
+  msgLengths: number[];
+  userCounts: number[];
+  eventRefs: readonly CoreEvent[];
+  evtLengths: number[];
+  compactedCount: number;
+  lastCompactedEvent: CoreEvent | undefined;
+  openToolOutputCallIds: Set<string>;
+}
+
 const rowsOf = (items: readonly unknown[]): Row[] =>
   items.map(item => {
     const json = JSON.stringify(item);
@@ -474,6 +528,9 @@ export class PgThreadLog implements ThreadLog {
     string,
     {messages: string[]; events: string[]}
   >();
+
+  /** Bounded LRU of last-written element references for O(tail) incremental `write()` in single-writer mode. */
+  private readonly written = new Map<string, WrittenState>();
 
   /** Every thread's saved state, loaded whole on first use. */
   private metas: Map<string, ThreadMeta> | undefined;
@@ -608,19 +665,171 @@ export class PgThreadLog implements ThreadLog {
     return row.body;
   }
 
+  private rememberWritten(id: string, state: WrittenState): void {
+    this.written.delete(id);
+    this.written.set(id, state);
+
+    while (this.written.size > MAX_WRITTEN_STATE) {
+      const oldest = this.written.keys().next().value;
+      if (oldest === undefined) break;
+      this.written.delete(oldest);
+    }
+  }
+
   async write(id: string, data: ThreadData): Promise<void> {
-    const searchTexts = data.history.map(extractMessageSearchText);
-    const turnNums = computeMessageTurnNumbers(data.history);
-    const messages = rowsOf(packHistory(data.history));
-    const compacted = compactEvents(data.events);
-    const events = rowsOf(compacted);
-    const size = [...messages, ...events].reduce(
-      (n, r) => n + r.json.length,
-      0,
-    );
+    const prev = !this.sharedWriter ? this.written.get(id) : undefined;
+    const prevKept = prev ? this.kept.get(id) : undefined;
+
+    // Messages: reuse unchanged reference-identical prefix (packHistory, search text, JSON, SHA-1).
+    let msgPrefix = 0;
+
+    if (
+      prev &&
+      prevKept &&
+      prevKept.messages.length === prev.historyRefs.length
+    ) {
+      const maxMsg = Math.min(data.history.length, prev.historyRefs.length);
+
+      while (
+        msgPrefix < maxMsg &&
+        data.history[msgPrefix] === prev.historyRefs[msgPrefix]
+      ) {
+        msgPrefix++;
+      }
+    }
+
+    const tailHistory =
+      msgPrefix === 0 ? data.history : data.history.slice(msgPrefix);
+
+    const tailSearchTexts = tailHistory.map(extractMessageSearchText);
+    const tailTurnNums: number[] = [];
+    const tailUserCounts: number[] = [];
+    let userCount =
+      msgPrefix > 0 && prev ? (prev.userCounts[msgPrefix - 1] ?? 0) : 0;
+
+    for (let i = 0; i < tailHistory.length; i++) {
+      if (tailHistory[i]!.role === 'user') userCount++;
+      tailUserCounts.push(userCount);
+      tailTurnNums.push(Math.max(1, userCount));
+    }
+
+    const tailMsgRows = rowsOf(packHistoryFrom(data.history, msgPrefix));
+    const msgHashes =
+      msgPrefix > 0 && prevKept
+        ? [
+            ...prevKept.messages.slice(0, msgPrefix),
+            ...tailMsgRows.map(m => m.hash),
+          ]
+        : tailMsgRows.map(m => m.hash);
+
+    const msgLengths =
+      msgPrefix > 0 && prev
+        ? [
+            ...prev.msgLengths.slice(0, msgPrefix),
+            ...tailMsgRows.map(m => m.json.length),
+          ]
+        : tailMsgRows.map(m => m.json.length);
+
+    const userCounts =
+      msgPrefix > 0 && prev
+        ? [...prev.userCounts.slice(0, msgPrefix), ...tailUserCounts]
+        : tailUserCounts;
+
+    // Events: incremental append fast-path when all previous raw event references match and the new tail
+    // neither finishes an open tool.output nor merges into a trailing assistant.delta.
+    let evtPrefix = 0;
+    let compactedTail: CoreEvent[];
+    let openToolOutputCallIds: Set<string>;
+    let lastCompactedEvent: CoreEvent | undefined;
+
+    const canAppendEvents = (() => {
+      if (
+        !prev ||
+        !prevKept ||
+        prevKept.events.length !== prev.compactedCount ||
+        data.events.length < prev.eventRefs.length
+      ) {
+        return false;
+      }
+
+      for (let i = 0; i < prev.eventRefs.length; i++) {
+        if (data.events[i] !== prev.eventRefs[i]) return false;
+      }
+
+      const tailStart = prev.eventRefs.length;
+
+      if (
+        tailStart < data.events.length &&
+        data.events[tailStart]!.type === 'assistant.delta' &&
+        prev.lastCompactedEvent?.type === 'assistant.delta'
+      ) {
+        return false;
+      }
+
+      if (prev.openToolOutputCallIds.size > 0) {
+        for (let i = tailStart; i < data.events.length; i++) {
+          const e = data.events[i]!;
+
+          if (
+            e.type === 'tool.finished' &&
+            e.output !== undefined &&
+            prev.openToolOutputCallIds.has(e.callId)
+          ) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    })();
+
+    if (canAppendEvents && prev) {
+      evtPrefix = prev.compactedCount;
+      const rawTail =
+        prev.eventRefs.length === data.events.length
+          ? []
+          : data.events.slice(prev.eventRefs.length);
+
+      compactedTail = rawTail.length === 0 ? [] : compactEvents(rawTail);
+      openToolOutputCallIds = new Set(prev.openToolOutputCallIds);
+
+      for (const e of compactedTail) {
+        if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
+      }
+
+      lastCompactedEvent =
+        compactedTail.length > 0
+          ? compactedTail[compactedTail.length - 1]
+          : prev.lastCompactedEvent;
+    } else {
+      compactedTail = compactEvents(data.events);
+      openToolOutputCallIds = new Set<string>();
+
+      for (const e of compactedTail) {
+        if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
+      }
+
+      lastCompactedEvent = compactedTail[compactedTail.length - 1];
+    }
+
+    const tailEvtRows = rowsOf(compactedTail);
+    const evtHashes =
+      evtPrefix > 0 && prevKept
+        ? [...prevKept.events, ...tailEvtRows.map(e => e.hash)]
+        : tailEvtRows.map(e => e.hash);
+
+    const evtLengths =
+      evtPrefix > 0 && prev
+        ? [...prev.evtLengths, ...tailEvtRows.map(e => e.json.length)]
+        : tailEvtRows.map(e => e.json.length);
+
+    let size = 0;
+    for (let i = 0; i < msgLengths.length; i++) size += msgLengths[i]!;
+    for (let i = 0; i < evtLengths.length; i++) size += evtLengths[i]!;
 
     let version = 0;
     let journal = 0;
+    const prevText = this.texts.get(id);
     this.dropText(id);
 
     try {
@@ -628,11 +837,13 @@ export class PgThreadLog implements ThreadLog {
         version = await this.writeRows(
           tx,
           id,
-          messages,
-          searchTexts,
-          turnNums,
-          events,
-          compacted,
+          msgPrefix,
+          tailMsgRows,
+          tailSearchTexts,
+          tailTurnNums,
+          evtPrefix,
+          tailEvtRows,
+          compactedTail,
           size,
         );
 
@@ -648,13 +859,27 @@ export class PgThreadLog implements ThreadLog {
     } catch (err) {
       // Rolled back; to be safe, the next write reads what's kept from the database instead of trusting the hashes.
       this.kept.delete(id);
+      this.written.delete(id);
       throw err;
     }
 
     this.kept.set(id, {
-      messages: messages.map(m => m.hash),
-      events: events.map(e => e.hash),
+      messages: msgHashes,
+      events: evtHashes,
     });
+
+    if (!this.sharedWriter) {
+      this.rememberWritten(id, {
+        historyRefs: [...data.history],
+        msgLengths,
+        userCounts,
+        eventRefs: [...data.events],
+        evtLengths,
+        compactedCount: evtHashes.length,
+        lastCompactedEvent,
+        openToolOutputCallIds,
+      });
+    }
 
     this.emptyJournals.add(id);
     const prevMeta = await this.meta(id);
@@ -665,11 +890,27 @@ export class PgThreadLog implements ThreadLog {
       size,
     });
 
-    this.keepText(id, {
-      version,
-      messages: joinRows(messages),
-      events: joinRows(events),
-    });
+    const nextMessagesText = spliceCachedJson(
+      prevText?.messages,
+      msgPrefix,
+      prev?.msgLengths,
+      tailMsgRows,
+    );
+
+    const nextEventsText = spliceCachedJson(
+      prevText?.events,
+      evtPrefix,
+      prev?.evtLengths,
+      tailEvtRows,
+    );
+
+    if (nextMessagesText !== undefined || nextEventsText !== undefined) {
+      this.keepText(id, {
+        version,
+        ...(nextMessagesText !== undefined && {messages: nextMessagesText}),
+        ...(nextEventsText !== undefined && {events: nextEventsText}),
+      });
+    }
   }
 
   /**
@@ -831,10 +1072,13 @@ export class PgThreadLog implements ThreadLog {
       });
     } catch (err) {
       this.kept.delete(id);
+      this.written.delete(id);
       throw err;
     }
 
     if (!applied) return {applied: false};
+
+    this.written.delete(id);
 
     if (patch.msgFrom === 0 && patch.evtFrom === 0) {
       this.kept.set(id, {
@@ -1046,12 +1290,17 @@ export class PgThreadLog implements ThreadLog {
         }
       });
     } catch (err) {
-      for (const entry of prepared) this.kept.delete(entry.id);
+      for (const entry of prepared) {
+        this.kept.delete(entry.id);
+        this.written.delete(entry.id);
+      }
+
       throw err;
     }
 
     for (const entry of prepared) {
       const version = versions.get(entry.id) ?? 0;
+      this.written.delete(entry.id);
       this.kept.set(entry.id, {
         messages: entry.messages.map(m => m.hash),
         events: entry.events.map(e => e.hash),
@@ -1075,11 +1324,13 @@ export class PgThreadLog implements ThreadLog {
   private async writeRows(
     tx: Sql,
     id: string,
-    messages: readonly Row[],
-    searchTexts: readonly string[],
-    turnNums: readonly number[],
-    events: readonly Row[],
-    compacted: readonly CoreEvent[],
+    msgPrefix: number,
+    tailMessages: readonly Row[],
+    tailSearchTexts: readonly string[],
+    tailTurnNums: readonly number[],
+    evtPrefix: number,
+    tailEvents: readonly Row[],
+    compactedTail: readonly CoreEvent[],
     size: number,
   ): Promise<number> {
     const kept = this.kept.get(id) ?? (await this.keptHashes(tx, id));
@@ -1088,13 +1339,26 @@ export class PgThreadLog implements ThreadLog {
       'thread_messages',
       id,
       kept.messages,
-      messages,
-      i => [searchTexts[i] ?? '', turnNums[i] ?? 1],
+      msgPrefix,
+      tailMessages,
+      i => [
+        tailSearchTexts[i - msgPrefix] ?? '',
+        tailTurnNums[i - msgPrefix] ?? 1,
+      ],
     );
 
-    await this.rewrite(tx, 'thread_events', id, kept.events, events, i => [
-      (compacted[i] as {seq?: number} | undefined)?.seq ?? null,
-    ]);
+    await this.rewrite(
+      tx,
+      'thread_events',
+      id,
+      kept.events,
+      evtPrefix,
+      tailEvents,
+      i => [
+        (compactedTail[i - evtPrefix] as {seq?: number} | undefined)?.seq ??
+          null,
+      ],
+    );
 
     const res = await tx.query<{version: string}>(
       `insert into thread_logs (account_id, thread_id, version, size) values ($1, $2, nextval('versions'), $3)
@@ -1247,6 +1511,7 @@ export class PgThreadLog implements ThreadLog {
     });
 
     this.kept.delete(id);
+    this.written.delete(id);
     this.dropText(id);
     this.emptyJournals.delete(id);
     this.metas?.delete(id);
@@ -1255,6 +1520,7 @@ export class PgThreadLog implements ThreadLog {
   /** Drops what it remembers, after the tables were changed behind its back. */
   forget(): void {
     this.kept.clear();
+    this.written.clear();
     this.texts.clear();
     this.textChars = 0;
     this.emptyJournals.clear();
@@ -1305,6 +1571,7 @@ export class PgThreadLog implements ThreadLog {
       if (existing && existing.version !== version) {
         this.dropText(id);
         this.kept.delete(id);
+        this.written.delete(id);
       }
 
       if (row && !hasJournal) {
@@ -1446,6 +1713,7 @@ export class PgThreadLog implements ThreadLog {
         if (cached && cached.version !== latest.version) {
           this.dropText(id);
           this.kept.delete(id);
+          this.written.delete(id);
         }
 
         if (row && !row.has_journal) {
@@ -1549,17 +1817,23 @@ export class PgThreadLog implements ThreadLog {
     table: 'thread_messages' | 'thread_events',
     id: string,
     kept: readonly string[],
-    rows: readonly Row[],
+    prefixOffset: number,
+    tailRows: readonly Row[],
     extra: (i: number) => SqlValue[],
   ): Promise<void> {
-    let from = 0;
+    let tailIdx = 0;
+
     while (
-      from < rows.length &&
-      from < kept.length &&
-      rows[from]!.hash === kept[from]
-    )
-      from++;
-    if (from === rows.length && from === kept.length) return;
+      tailIdx < tailRows.length &&
+      prefixOffset + tailIdx < kept.length &&
+      tailRows[tailIdx]!.hash === kept[prefixOffset + tailIdx]
+    ) {
+      tailIdx++;
+    }
+
+    const from = prefixOffset + tailIdx;
+    const total = prefixOffset + tailRows.length;
+    if (from === total && from === kept.length) return;
 
     if (from < kept.length)
       await tx.query(
@@ -1567,7 +1841,7 @@ export class PgThreadLog implements ThreadLog {
         [this.accountId, id, from],
       );
 
-    const toInsert = rows.slice(from);
+    const toInsert = tailIdx === 0 ? tailRows : tailRows.slice(tailIdx);
     if (toInsert.length === 0) return;
 
     if (table === 'thread_events') {

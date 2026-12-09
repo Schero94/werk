@@ -114,6 +114,7 @@ export function DiffMeter({
   side,
   align = 'start',
   onClick,
+  nativeTooltip = false,
 }: {
   additions: number;
   deletions: number;
@@ -121,10 +122,28 @@ export function DiffMeter({
   side?: 'top' | 'bottom' | 'left' | 'right';
   align?: 'start' | 'center' | 'end';
   onClick?: () => void;
+  /** Use a native `title` attribute instead of a floating Tooltip, for virtualized rows. */
+  nativeTooltip?: boolean;
 }): ReactNode {
   if (additions === 0 && deletions === 0) return null;
 
   const label = formatLineStat(additions, deletions);
+
+  if (nativeTooltip) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center py-0.5"
+        title={detail ? `${label} — ${detail}` : label}
+        aria-label={label}
+      >
+        <DiffBar
+          additions={additions}
+          deletions={deletions}
+          scale="magnitude"
+        />
+      </span>
+    );
+  }
 
   return (
     <Tooltip>

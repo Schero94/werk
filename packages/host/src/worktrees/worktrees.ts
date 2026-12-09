@@ -826,20 +826,17 @@ interface CheckoutStatus {
 
 /**
  * Commits on HEAD that have not been pushed to its remote tracking branch (`@{u}` or `origin/<branch>`).
- * Falls back to `ahead` when the branch has never been pushed yet.
+ * Uses `upstreamAhead` from `git status --porcelain=v2 --branch` when present, falling back to `origin/<branch>`
+ * and then `ahead` when the branch has never been pushed yet.
  */
 async function unpushedCount(
   path: string,
   branch: string | null,
   ahead: number,
+  upstreamAhead: number | null,
   g: Git,
 ): Promise<number> {
-  const fromUpstream = await g
-    .git(path, ['rev-list', '--count', '@{u}..HEAD'])
-    .then(out => Number.parseInt(out.trim(), 10))
-    .catch(() => Number.NaN);
-
-  if (!Number.isNaN(fromUpstream)) return fromUpstream;
+  if (upstreamAhead !== null) return upstreamAhead;
 
   if (branch) {
     const fromOrigin = await g
@@ -869,7 +866,7 @@ async function checkoutStatus(
   if (!(await g.exists(path))) return null;
   const resolved = Promise.resolve(compare);
   const [files, unfinished, counts] = await Promise.all([
-    g.changeCounts(path),
+    g.statusSummary(path),
     g.integrationInProgress(path),
     resolved.then(c =>
       c ? g.aheadBehind(path, c.base, c.branch) : {ahead: 0, behind: 0},
@@ -879,8 +876,9 @@ async function checkoutStatus(
   const c = await resolved;
   const unpushed = await unpushedCount(
     path,
-    c?.branch ?? null,
+    c?.branch ?? files.branch,
     counts.ahead,
+    files.upstreamAhead,
     g,
   );
 

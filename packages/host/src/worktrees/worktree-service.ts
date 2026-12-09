@@ -42,10 +42,12 @@ import * as wt from './worktrees';
 const STATUS_CONCURRENCY = 6;
 
 /**
- * How soon after a status read starts another call may share it. Callers that fire together (on focus) land within a
- * few milliseconds; the UI's reads after a change wait 300ms or more, so they always start a read of their own.
+ * How long a status read (in-flight or settled) is reused for the same project and placement when no host git
+ * operation has started or finished since. Covers renderer hooks (e.g. `useCheckoutGit` at 300ms and
+ * `useWorktreeStatus` at 500ms) that ask for the same project's status slightly apart without spawning duplicate
+ * `git status` runs.
  */
-const SHARE_STATUS_MS = 100;
+const STATUS_CACHE_TTL_MS = 750;
 
 const EMPTY: BranchStatus = {
   dirty: 0,
@@ -620,39 +622,48 @@ export function worktreeService(ctx: AppContext) {
     return {git: roots.length > 0, ...main, worktrees};
   };
 
-  /** Status reads under way, by project and placement, for callers arriving together to share. */
-  const reading = new Map<
+  /** Recent and in-flight status reads, by project, placement and cloud boxId, for callers arriving together or shortly apart to share. */
+  const statusCache = new Map<
     string,
     {started: number; locks: number; result: Promise<WorktreeStatus>}
   >();
 
   /**
-   * The sidebar, title bar and composer each ask for a project's status, all at once when the window regains focus,
-   * and in a large repository each read is several `git status` runs of half a second that slow each other down. A
-   * call shares a read that started at most `SHARE_STATUS_MS` before it, as long as no git change the host made started
-   * or finished since, so it never gets an answer from before the user's own commit, switch or new worktree. Changes
-   * from elsewhere (a terminal, an agent) reach the UI through reads that wait longer than that after them.
+   * The sidebar, title bar and composer each ask for a project's status, often within a few hundred milliseconds of
+   * each other, and in a large repository each read is several `git status` runs that slow each other down. A call
+   * shares an in-flight or recently settled read for `STATUS_CACHE_TTL_MS`, as long as no git change the host made
+   * started or finished since, so it never gets an answer from before the user's own commit, switch or new worktree.
    */
   const status: Handlers['getWorktreeStatus'] = (projectId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
-    const key = `${effective}:${projectId}`;
+    const boxId =
+      effective === 'cloud'
+        ? (store.project(projectId)?.cloud?.boxId ?? '')
+        : '';
+
+    const key = `${effective}:${projectId}:${boxId}`;
     const now = Date.now();
-    const under = reading.get(key);
+    const cached = statusCache.get(key);
+
     if (
-      under &&
-      now - under.started < SHARE_STATUS_MS &&
-      under.locks === ctx.gitLocks.version &&
+      cached &&
+      now - cached.started < STATUS_CACHE_TTL_MS &&
+      cached.locks === ctx.gitLocks.version &&
       !ctx.gitLocks.anyBusy()
-    )
-      return under.result;
+    ) {
+      return cached.result;
+    }
+
+    const locks = ctx.gitLocks.version;
     const result = readStatus(projectId, effective);
-    const entry = {started: now, locks: ctx.gitLocks.version, result};
-    reading.set(key, entry);
-    void result
-      .catch(() => undefined)
-      .then(() => {
-        if (reading.get(key) === entry) reading.delete(key);
+    const entry = {started: now, locks, result};
+
+    if (!ctx.gitLocks.anyBusy()) {
+      statusCache.set(key, entry);
+      void result.catch(() => {
+        if (statusCache.get(key) === entry) statusCache.delete(key);
       });
+    }
 
     return result;
   };

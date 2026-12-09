@@ -49,9 +49,13 @@ function delta(prev: string, next: string): Delta {
 const apply = (prev: string, d: Delta) =>
   prev.slice(0, d.keep) + d.mid + prev.slice(prev.length - d.tail);
 
-export function packHistory(history: readonly unknown[]): unknown[] {
-  let context: Json | undefined;
-  let log: string | undefined;
+function packHistoryWithState(
+  history: readonly unknown[],
+  initialContext: Json | undefined,
+  initialLog: string | undefined,
+): unknown[] {
+  let context = initialContext;
+  let log = initialLog;
 
   return history.map(m => {
     const rokura = rokuraOf(m);
@@ -94,6 +98,47 @@ export function packHistory(history: readonly unknown[]): unknown[] {
 
     return out === rokura ? m : withRokura(m, out);
   });
+}
+
+export function packHistory(history: readonly unknown[]): unknown[] {
+  return packHistoryWithState(history, undefined, undefined);
+}
+
+/**
+ * Packs `history.slice(startIdx)` using the context and observation state established by `history[0..startIdx - 1]`.
+ * Produces the exact same output as `packHistory(history).slice(startIdx)` without touching the unchanged prefix.
+ */
+export function packHistoryFrom(
+  history: readonly unknown[],
+  startIdx: number,
+): unknown[] {
+  if (startIdx <= 0) return packHistory(history);
+  if (startIdx >= history.length) return [];
+
+  let context: Json | undefined;
+  let log: string | undefined;
+
+  for (let i = startIdx - 1; i >= 0; i--) {
+    const rokura = rokuraOf(history[i]);
+    if (!rokura) continue;
+
+    if (
+      context === undefined &&
+      rokura.context &&
+      typeof rokura.context === 'object'
+    ) {
+      context = rokura.context as Json;
+    }
+
+    if (log === undefined) {
+      const obs = rokura.observation as Json | undefined;
+      if (obs && typeof obs.observations === 'string') log = obs.observations;
+    }
+
+    if (context !== undefined && log !== undefined) break;
+  }
+
+  return packHistoryWithState(history.slice(startIdx), context, log);
 }
 
 export function unpackHistory<T>(history: readonly T[]): T[] {

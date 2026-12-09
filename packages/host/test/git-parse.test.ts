@@ -7,6 +7,7 @@ import {
   parseLog,
   parseNumstat,
   porcelainCounts,
+  porcelainV2Summary,
 } from '../src/git/parse.ts';
 
 test('parseLog reads the records LOG_FORMAT writes', () => {
@@ -84,4 +85,36 @@ test('porcelainCounts counts every listed file, and the conflicted ones among th
 
   assert.deepEqual(porcelainCounts(out), {changed: 12, unmerged: 7});
   assert.deepEqual(porcelainCounts(''), {changed: 0, unmerged: 0});
+});
+
+test('porcelainV2Summary extracts branch, upstream ahead count, and dirty/unmerged file counts', () => {
+  const out = [
+    '# branch.oid abc123',
+    '# branch.head feat/fast',
+    '# branch.upstream origin/feat/fast',
+    '# branch.ab +3 -1',
+    '1 .M N... 100644 100644 100644 a a src/a.ts',
+    '2 R. N... 100644 100644 100644 a a R100 new.ts\told.ts',
+    'u UU N... 100644 100644 100644 100644 a b c conflict.ts',
+    '? untracked.txt',
+    '! ignored.log',
+    '',
+  ].join('\n');
+
+  assert.deepEqual(porcelainV2Summary(out), {
+    changed: 4,
+    unmerged: 1,
+    branch: 'feat/fast',
+    upstreamAhead: 3,
+  });
+
+  assert.deepEqual(
+    porcelainV2Summary('# branch.oid abc\n# branch.head (detached)\n'),
+    {
+      changed: 0,
+      unmerged: 0,
+      branch: null,
+      upstreamAhead: null,
+    },
+  );
 });
