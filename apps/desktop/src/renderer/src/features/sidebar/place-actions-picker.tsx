@@ -85,7 +85,8 @@ export function PlaceActionsPicker({
   /** Custom trigger label; when given, replaces the default icon button. */
   trigger?: ReactNode;
   triggerClassName?: string;
-  triggerTitle?: string;
+  /** Native tooltip text; pass `null` when a custom `<Tooltip>` wraps the trigger. */
+  triggerTitle?: string | null;
   side?: 'top' | 'bottom';
   align?: 'start' | 'end' | 'center';
 }): ReactNode {
@@ -118,7 +119,11 @@ export function PlaceActionsPicker({
       {trigger ? (
         <PopoverTrigger
           className={triggerClassName}
-          title={triggerTitle ?? `Git actions for ${name}`}
+          title={
+            triggerTitle === null
+              ? undefined
+              : (triggerTitle ?? `Git actions for ${name}`)
+          }
           aria-label={triggerTitle ?? `Git actions for ${name}`}
         >
           {trigger}
@@ -126,7 +131,11 @@ export function PlaceActionsPicker({
       ) : (
         <PopoverTrigger
           className={PLACE_ICON_BUTTON}
-          title={triggerTitle ?? `Git actions for ${name}`}
+          title={
+            triggerTitle === null
+              ? undefined
+              : (triggerTitle ?? `Git actions for ${name}`)
+          }
           aria-label={triggerTitle ?? `Git actions for ${name}`}
         >
           {icon}

@@ -55,7 +55,8 @@ export function BranchPicker({
   /** Custom trigger label; when given, replaces the default branch-line trigger. */
   trigger?: ReactNode;
   triggerClassName?: string;
-  triggerTitle?: string;
+  /** Native tooltip text; pass `null` when a custom `<Tooltip>` wraps the trigger. */
+  triggerTitle?: string | null;
   side?: 'top' | 'bottom';
   projectId: string;
   /** Whose branches: Local's, or Cloud's on the project's machine. */
@@ -261,7 +262,14 @@ export function BranchPicker({
         </PopoverTrigger>
       ) : trigger ? (
         <PopoverTrigger
-          title={triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')}
+          title={
+            triggerTitle === null
+              ? undefined
+              : (triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches'))
+          }
+          aria-label={
+            triggerTitle ?? (repo ? `${repo}'s branches` : 'Branches')
+          }
           className={triggerClassName}
         >
           {trigger}

@@ -229,6 +229,7 @@ export function WorkspaceLine({
         {projectId: project.id, worktreeId: wtId, placement},
         [],
       );
+
       setNotice({
         result: {
           message: `Pulled ${target}.`,
@@ -256,6 +257,7 @@ export function WorkspaceLine({
         {projectId: project.id, worktreeId: wtId, placement},
         [],
       );
+
       setNotice({
         result: {
           message: `Pushed ${target}.`,
@@ -345,116 +347,175 @@ export function WorkspaceLine({
         })
       : [];
 
-  const where = worktree
-    ? `${worktree.name}, on ${branch}${base ? `, made from ${base}` : ''}`
-    : `${cloud ? 'Cloud' : 'Local'}, on ${branch}`;
-
   const branchContent = (
     <>
       {/* A worktree's icon, as on its row in the sidebar. */}
-      {worktree ? <GitForkIcon size={11} /> : <GitBranchIcon size={11} />}
-      {branch}
+      {worktree ? (
+        <GitForkIcon size={11} className="shrink-0" />
+      ) : (
+        <GitBranchIcon size={11} className="shrink-0" />
+      )}
+      <span className="min-w-0 max-w-[180px] truncate">{branch}</span>
       {worktree
         ? base && (
-            <span className="inline-flex items-center gap-[5px] dark:opacity-70">
-              (from
-              <GitBranchIcon size={11} />
-              {base})
+            <span className="inline-flex min-w-0 shrink items-center gap-[5px] text-muted-soft">
+              <span className="shrink-0">from</span>
+              <GitBranchIcon size={11} className="shrink-0" />
+              <span className="min-w-0 max-w-[96px] truncate">{base}</span>
             </span>
           )
         : // The machine says itself beside the branch on Cloud.
-          !cloud && <span className="dark:opacity-70">(Local)</span>}
+          !cloud && <span className="shrink-0 text-muted-soft">(Local)</span>}
     </>
   );
 
+  const branchTriggerClass =
+    '-my-0.5 inline-flex min-w-0 max-w-full cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 text-left outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink';
+
+  const branchControl = branch ? (
+    canPickPlace ? (
+      <PlaceMenu
+        project={project}
+        worktreeId={worktreeId}
+        placement={placement}
+        mainLabel={mainLabel}
+        onPlace={onPlace}
+        onNewWorktree={onNewWorktree}
+        align="start"
+        side="top"
+        triggerClassName={branchTriggerClass}
+      >
+        {branchContent}
+        <ChevronDownIcon size={11} className="shrink-0" />
+      </PlaceMenu>
+    ) : canPickBranch ? (
+      <BranchPicker
+        projectId={project.id}
+        placement={placement}
+        current={currentBranch}
+        dirty={localDirty}
+        disabled={busy}
+        side="top"
+        triggerTitle={null}
+        triggerClassName={branchTriggerClass}
+        trigger={
+          <>
+            {branchContent}
+            <ChevronDownIcon size={11} className="shrink-0" />
+          </>
+        }
+        onSwitch={(target, create) => void switchBranch(target, create)}
+        onWorktree={target =>
+          void host.createWorktree(project.id, {
+            existing: target,
+            placement,
+          })
+        }
+        onGoTo={name => {
+          const w = worktrees.find(x => x.name === name);
+          if (!w) return;
+          if (onGoToWorktree) onGoToWorktree(w.id);
+          else void host.newThread(project.id, w.id, placement);
+        }}
+        onAgent={text => void askAgentHere(text)}
+        onNewWorktree={() => {
+          if (onNewWorktree) onNewWorktree();
+          else void host.createWorktree(project.id, {placement});
+        }}
+        actions={branchActions}
+      />
+    ) : worktree && wtActions.length > 0 ? (
+      <PlaceActionsPicker
+        name={worktree.name}
+        actions={wtActions}
+        side="top"
+        triggerTitle={null}
+        triggerClassName={branchTriggerClass}
+        trigger={
+          <>
+            {branchContent}
+            <ChevronDownIcon size={11} className="shrink-0" />
+          </>
+        }
+      />
+    ) : (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-[5px]">
+        {branchContent}
+      </span>
+    )
+  ) : null;
+
   return (
     <div className="flex items-center gap-3 pr-1 pl-3 text-[12px] text-muted-soft max-md:gap-2 max-md:px-1">
-      <p className="flex min-w-0 flex-1 flex-wrap items-center gap-3 max-md:flex-nowrap max-md:gap-2.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[scrollbar-width:none]">
+      <p className="flex min-w-0 flex-1 flex-nowrap items-center gap-3 overflow-hidden max-md:gap-2.5 max-md:overflow-x-auto max-md:whitespace-nowrap max-md:[scrollbar-width:none]">
         {project.sources.map(a => (
           <span
             key={a.id}
-            className="inline-flex items-center gap-[5px]"
+            className="inline-flex shrink-0 items-center gap-[5px] whitespace-nowrap"
             title={a.problem ?? sourceDetail(a)}
           >
             <SourceIcon kind={a.kind} size={11} />
             {sourceNames?.get(a.id) ?? a.name}
           </span>
         ))}
-        {branch &&
-          (canPickPlace ? (
-            <PlaceMenu
-              project={project}
-              worktreeId={worktreeId}
-              placement={placement}
-              mainLabel={mainLabel}
-              onPlace={onPlace}
-              onNewWorktree={onNewWorktree}
+        {branchControl && (
+          <Tooltip>
+            <TooltipTrigger
+              render={<span className="inline-flex min-w-0 max-w-full" />}
+            >
+              {branchControl}
+            </TooltipTrigger>
+            <TooltipContent
+              side="top"
               align="start"
-              side="top"
-              title={`${worktree ? worktree.name : mainLabel}. Choose where the thread starts`}
-              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
+              className="max-w-sm flex-col items-start gap-1.5 px-3 py-2 font-normal"
             >
-              {branchContent}
-              <ChevronDownIcon size={11} className="shrink-0" />
-            </PlaceMenu>
-          ) : canPickBranch ? (
-            <BranchPicker
-              projectId={project.id}
-              placement={placement}
-              current={currentBranch}
-              dirty={localDirty}
-              disabled={busy}
-              side="top"
-              triggerTitle="Switch branch"
-              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
-              trigger={
-                <>
-                  {branchContent}
-                  <ChevronDownIcon size={11} className="shrink-0" />
-                </>
-              }
-              onSwitch={(target, create) => void switchBranch(target, create)}
-              onWorktree={target =>
-                void host.createWorktree(project.id, {
-                  existing: target,
-                  placement,
-                })
-              }
-              onGoTo={name => {
-                const w = worktrees.find(x => x.name === name);
-                if (!w) return;
-                if (onGoToWorktree) onGoToWorktree(w.id);
-                else void host.newThread(project.id, w.id, placement);
-              }}
-              onAgent={text => void askAgentHere(text)}
-              onNewWorktree={() => {
-                if (onNewWorktree) onNewWorktree();
-                else void host.createWorktree(project.id, {placement});
-              }}
-              actions={branchActions}
-            />
-          ) : worktree && wtActions.length > 0 ? (
-            <PlaceActionsPicker
-              name={worktree.name}
-              actions={wtActions}
-              side="top"
-              triggerTitle={`Git actions for ${worktree.name}`}
-              triggerClassName="-my-0.5 inline-flex cursor-pointer items-center gap-[5px] rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:bg-selected data-popup-open:text-ink"
-              trigger={
-                <>
-                  {branchContent}
-                  <ChevronDownIcon size={11} className="shrink-0" />
-                </>
-              }
-            />
-          ) : (
-            <span
-              className="inline-flex items-center gap-[5px]"
-              title={worktree ? `Worktree ${where}` : where}
-            >
-              {branchContent}
-            </span>
-          ))}
+              <div className="flex w-full items-start gap-2.5">
+                <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                  Branch
+                </span>
+                <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-ink">
+                  {worktree ? (
+                    <GitForkIcon
+                      size={11}
+                      className="mt-0.5 shrink-0 text-muted-soft"
+                    />
+                  ) : (
+                    <GitBranchIcon
+                      size={11}
+                      className="mt-0.5 shrink-0 text-muted-soft"
+                    />
+                  )}
+                  <span>{branch}</span>
+                </span>
+              </div>
+              {base && (
+                <div className="flex w-full items-start gap-2.5">
+                  <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                    Base
+                  </span>
+                  <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-muted-ink">
+                    <GitBranchIcon
+                      size={11}
+                      className="mt-0.5 shrink-0 text-muted-soft"
+                    />
+                    <span>{base}</span>
+                  </span>
+                </div>
+              )}
+              {!worktree && !cloud && (
+                <div className="flex w-full items-center gap-2.5">
+                  <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                    Where
+                  </span>
+                  <span className="text-[11.5px] leading-4 text-muted-ink">
+                    Local checkout
+                  </span>
+                </div>
+              )}
+            </TooltipContent>
+          </Tooltip>
+        )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
       {cost !== undefined && (
