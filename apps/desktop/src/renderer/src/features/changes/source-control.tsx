@@ -733,6 +733,24 @@ export const SourceControl = memo(function SourceControl({
     [discard],
   );
 
+  const stagedPathSet = useMemo(
+    () => new Set(shownStaged.map(s => s.path)),
+    [shownStaged],
+  );
+
+  const workingPathSet = useMemo(
+    () => new Set(files.map(f => f.path)),
+    [files],
+  );
+
+  const activeStagedMenuPath =
+    stagedMenuPath && stagedPathSet.has(stagedMenuPath) ? stagedMenuPath : null;
+
+  const activeWorkingMenuPath =
+    workingMenuPath && workingPathSet.has(workingMenuPath)
+      ? workingMenuPath
+      : null;
+
   const stagedRows = useMemo(
     () => buildListRows(shownStaged, grouped),
     [shownStaged, grouped],
@@ -777,7 +795,6 @@ export const SourceControl = memo(function SourceControl({
           seen={seen}
           notes={notes}
           onSelect={openUnstaged}
-          onContextMenu={setWorkingMenuPath}
           onStage={cloud ? undefined : stageOne}
           onDiscard={discardOne}
           stageDisabled={busy}
@@ -817,7 +834,6 @@ export const SourceControl = memo(function SourceControl({
           badge={partial ? 'partly' : undefined}
           badgeTitle="It has changes that aren't staged too"
           onSelect={openStaged}
-          onContextMenu={setStagedMenuPath}
           onUnstage={unstageOne}
           stageDisabled={busy}
         />
@@ -1355,10 +1371,43 @@ export const SourceControl = memo(function SourceControl({
                     }
                   />
                   {(showStaged || !!query) && (
-                    <ContextMenu>
+                    <ContextMenu
+                      open={activeStagedMenuPath !== null}
+                      onOpenChange={(open, details) => {
+                        if (!open) {
+                          setStagedMenuPath(null);
+
+                          return;
+                        }
+
+                        const target = details.event?.target;
+                        const path =
+                          target instanceof Element
+                            ? (target.closest<HTMLElement>('[data-file-path]')
+                                ?.dataset.filePath ?? null)
+                            : null;
+
+                        if (path && stagedPathSet.has(path)) {
+                          setStagedMenuPath(path);
+                        }
+                      }}
+                    >
                       <ContextMenuTrigger
                         render={
-                          <div>
+                          <div
+                            onContextMenuCapture={e => {
+                              const path =
+                                e.target instanceof Element
+                                  ? (e.target.closest<HTMLElement>(
+                                      '[data-file-path]',
+                                    )?.dataset.filePath ?? null)
+                                  : null;
+
+                              if (!path || !stagedPathSet.has(path)) {
+                                e.stopPropagation();
+                              }
+                            }}
+                          >
                             <VirtualRows
                               rows={stagedRows}
                               rowHeight={rowHeight}
@@ -1369,15 +1418,15 @@ export const SourceControl = memo(function SourceControl({
                         }
                       />
                       <ContextMenuContent>
-                        {stagedMenuPath && (
+                        {activeStagedMenuPath && (
                           <FileRowMenu
-                            path={stagedMenuPath}
+                            path={activeStagedMenuPath}
                             staged
                             cloud={cloud}
                             busy={busy}
                             canDiscard={false}
-                            onOpen={() => openStaged(stagedMenuPath)}
-                            onStage={() => unstageOne(stagedMenuPath)}
+                            onOpen={() => openStaged(activeStagedMenuPath)}
+                            onStage={() => unstageOne(activeStagedMenuPath)}
                           />
                         )}
                       </ContextMenuContent>
@@ -1444,10 +1493,43 @@ export const SourceControl = memo(function SourceControl({
                     }
                   />
                   {(showWorking || !!query) && (
-                    <ContextMenu>
+                    <ContextMenu
+                      open={activeWorkingMenuPath !== null}
+                      onOpenChange={(open, details) => {
+                        if (!open) {
+                          setWorkingMenuPath(null);
+
+                          return;
+                        }
+
+                        const target = details.event?.target;
+                        const path =
+                          target instanceof Element
+                            ? (target.closest<HTMLElement>('[data-file-path]')
+                                ?.dataset.filePath ?? null)
+                            : null;
+
+                        if (path && workingPathSet.has(path)) {
+                          setWorkingMenuPath(path);
+                        }
+                      }}
+                    >
                       <ContextMenuTrigger
                         render={
-                          <div>
+                          <div
+                            onContextMenuCapture={e => {
+                              const path =
+                                e.target instanceof Element
+                                  ? (e.target.closest<HTMLElement>(
+                                      '[data-file-path]',
+                                    )?.dataset.filePath ?? null)
+                                  : null;
+
+                              if (!path || !workingPathSet.has(path)) {
+                                e.stopPropagation();
+                              }
+                            }}
+                          >
                             <VirtualRows
                               rows={workingRows}
                               rowHeight={rowHeight}
@@ -1458,16 +1540,16 @@ export const SourceControl = memo(function SourceControl({
                         }
                       />
                       <ContextMenuContent>
-                        {workingMenuPath && (
+                        {activeWorkingMenuPath && (
                           <FileRowMenu
-                            path={workingMenuPath}
+                            path={activeWorkingMenuPath}
                             staged={false}
                             cloud={cloud}
                             busy={busy}
                             canDiscard={canDiscard}
-                            onOpen={() => openUnstaged(workingMenuPath)}
-                            onStage={() => stageOne(workingMenuPath)}
-                            onDiscard={() => discardOne(workingMenuPath)}
+                            onOpen={() => openUnstaged(activeWorkingMenuPath)}
+                            onStage={() => stageOne(activeWorkingMenuPath)}
+                            onDiscard={() => discardOne(activeWorkingMenuPath)}
                           />
                         )}
                       </ContextMenuContent>
@@ -1782,7 +1864,6 @@ const FileRow = memo(function FileRow({
   badge,
   badgeTitle,
   onSelect,
-  onContextMenu,
   onStage,
   onUnstage,
   onDiscard,
@@ -1800,7 +1881,6 @@ const FileRow = memo(function FileRow({
   badge?: string;
   badgeTitle?: string;
   onSelect: (path: string) => void;
-  onContextMenu?: (path: string) => void;
   onStage?: (path: string) => void;
   onUnstage?: (path: string) => void;
   onDiscard?: (path: string) => void;
@@ -1813,7 +1893,7 @@ const FileRow = memo(function FileRow({
   return (
     <div
       title={path}
-      onContextMenu={onContextMenu ? () => onContextMenu(path) : undefined}
+      data-file-path={path}
       className={cn(
         'group/file flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
         indented ? 'pr-2 pl-4' : 'px-2',

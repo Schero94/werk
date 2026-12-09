@@ -480,6 +480,7 @@ interface WrittenState {
   compactedCount: number;
   lastCompactedEvent: CoreEvent | undefined;
   openToolOutputCallIds: Set<string>;
+  finishedToolCallIds: Set<string>;
 }
 
 const rowsOf = (items: readonly unknown[]): Row[] =>
@@ -736,13 +737,15 @@ export class PgThreadLog implements ThreadLog {
         : tailUserCounts;
 
     // Events: incremental append fast-path when all previous raw event references match and the new tail
-    // neither finishes an open tool.output nor merges into a trailing assistant.delta.
+    // neither finishes an open tool.output, adds a late tool.output for an already-finished tool,
+    // nor merges into a trailing assistant.delta after compaction.
     let evtPrefix = 0;
-    let compactedTail: CoreEvent[];
-    let openToolOutputCallIds: Set<string>;
+    let compactedTail: CoreEvent[] | null = null;
+    let openToolOutputCallIds = new Set<string>();
+    let finishedToolCallIds = new Set<string>();
     let lastCompactedEvent: CoreEvent | undefined;
 
-    const canAppendEvents = (() => {
+    const canTryAppendEvents = (() => {
       if (
         !prev ||
         !prevKept ||
@@ -759,14 +762,9 @@ export class PgThreadLog implements ThreadLog {
       const tailStart = prev.eventRefs.length;
 
       if (
-        tailStart < data.events.length &&
-        data.events[tailStart]!.type === 'assistant.delta' &&
-        prev.lastCompactedEvent?.type === 'assistant.delta'
+        prev.openToolOutputCallIds.size > 0 ||
+        prev.finishedToolCallIds.size > 0
       ) {
-        return false;
-      }
-
-      if (prev.openToolOutputCallIds.size > 0) {
         for (let i = tailStart; i < data.events.length; i++) {
           const e = data.events[i]!;
 
@@ -777,36 +775,60 @@ export class PgThreadLog implements ThreadLog {
           ) {
             return false;
           }
+
+          if (
+            e.type === 'tool.output' &&
+            prev.finishedToolCallIds.has(e.callId)
+          ) {
+            return false;
+          }
         }
       }
 
       return true;
     })();
 
-    if (canAppendEvents && prev) {
-      evtPrefix = prev.compactedCount;
+    if (canTryAppendEvents && prev) {
       const rawTail =
         prev.eventRefs.length === data.events.length
           ? []
           : data.events.slice(prev.eventRefs.length);
 
-      compactedTail = rawTail.length === 0 ? [] : compactEvents(rawTail);
-      openToolOutputCallIds = new Set(prev.openToolOutputCallIds);
+      const candidateTail = rawTail.length === 0 ? [] : compactEvents(rawTail);
 
-      for (const e of compactedTail) {
-        if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
+      if (
+        !(
+          prev.lastCompactedEvent?.type === 'assistant.delta' &&
+          candidateTail[0]?.type === 'assistant.delta'
+        )
+      ) {
+        evtPrefix = prev.compactedCount;
+        compactedTail = candidateTail;
+        openToolOutputCallIds = new Set(prev.openToolOutputCallIds);
+        finishedToolCallIds = new Set(prev.finishedToolCallIds);
+
+        for (const e of compactedTail) {
+          if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
+          else if (e.type === 'tool.finished' && e.output !== undefined)
+            finishedToolCallIds.add(e.callId);
+        }
+
+        lastCompactedEvent =
+          compactedTail.length > 0
+            ? compactedTail[compactedTail.length - 1]
+            : prev.lastCompactedEvent;
       }
+    }
 
-      lastCompactedEvent =
-        compactedTail.length > 0
-          ? compactedTail[compactedTail.length - 1]
-          : prev.lastCompactedEvent;
-    } else {
+    if (compactedTail === null) {
       compactedTail = compactEvents(data.events);
       openToolOutputCallIds = new Set<string>();
+      finishedToolCallIds = new Set<string>();
 
       for (const e of compactedTail) {
         if (e.type === 'tool.output') openToolOutputCallIds.add(e.callId);
+        else if (e.type === 'tool.finished' && e.output !== undefined)
+          finishedToolCallIds.add(e.callId);
       }
 
       lastCompactedEvent = compactedTail[compactedTail.length - 1];
@@ -878,6 +900,7 @@ export class PgThreadLog implements ThreadLog {
         compactedCount: evtHashes.length,
         lastCompactedEvent,
         openToolOutputCallIds,
+        finishedToolCallIds,
       });
     }
 

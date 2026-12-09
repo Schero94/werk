@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   createContext,
+  isValidElement,
   memo,
   startTransition,
   useCallback,
@@ -959,6 +960,20 @@ function sameArray<T>(
   return true;
 }
 
+function sameElement(a: ReactNode, b: ReactNode): boolean {
+  if (a === b) return true;
+  if (!isValidElement(a) || !isValidElement(b)) return false;
+  if (a.type !== b.type || a.key !== b.key) return false;
+  const pa = a.props as Record<string, unknown>;
+  const pb = b.props as Record<string, unknown>;
+  const ka = Object.keys(pa);
+  const kb = Object.keys(pb);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (pa[k] !== pb[k]) return false;
+
+  return true;
+}
+
 function sameSegment(a: Segment, b: Segment): boolean {
   return (
     a === b ||
@@ -996,7 +1011,7 @@ const TurnRow = memo(
     a.hasLastWorked === b.hasLastWorked &&
     a.threadId === b.threadId &&
     a.isBot === b.isBot &&
-    a.botAvatar === b.botAvatar &&
+    sameElement(a.botAvatar, b.botAvatar) &&
     a.pricing === b.pricing &&
     a.onShowCost === b.onShowCost &&
     a.onAnswer === b.onAnswer &&

@@ -254,6 +254,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             type="button"
             onClick={e => {
               e.preventDefault();
+              e.stopPropagation();
               showJobRow(actedOn, ref, openCommand);
             }}
             className={cn(

@@ -35,22 +35,38 @@ export function VirtualRows<T>({
         scroller.getBoundingClientRect().top - list.getBoundingClientRect().top;
 
       const first = Math.max(0, Math.floor(above / rowHeight) - OVERSCAN);
-      const last =
-        Math.ceil((above + scroller.clientHeight) / rowHeight) + OVERSCAN;
+      const last = Math.max(
+        first,
+        Math.ceil((above + scroller.clientHeight) / rowHeight) + OVERSCAN,
+      );
 
       setRange(prev =>
         prev[0] === first && prev[1] === last ? prev : [first, last],
       );
     };
 
-    // Fires once on observing, then whenever the view or the list changes size.
+    // Fires once on observing, then whenever the view, the list, or sibling sections inside the scroller resize.
     const resize = new ResizeObserver(update);
     resize.observe(scroller);
     resize.observe(list);
+
+    const observeScrollerChildren = () => {
+      for (const child of scroller.children) resize.observe(child);
+    };
+
+    observeScrollerChildren();
+
+    const mutations = new MutationObserver(() => {
+      observeScrollerChildren();
+      update();
+    });
+
+    mutations.observe(scroller, {childList: true});
     scroller.addEventListener('scroll', update, {passive: true});
 
     return () => {
       resize.disconnect();
+      mutations.disconnect();
       scroller.removeEventListener('scroll', update);
     };
   }, [rowHeight]);

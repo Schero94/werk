@@ -14,7 +14,7 @@ import {codeEditorOptions} from './code-theme';
 import {EDITOR_OPTIONS} from './editor-options';
 
 import './diff-viewer.css';
-import {ensureMonacoLanguage, languageFor, monaco} from './monaco';
+import {languageFor, monaco} from './monaco';
 import {lineLabel, type ReviewComment} from './review';
 import type {Draft, ReviewDraft} from './review-drafts';
 
@@ -99,7 +99,6 @@ export function DiffViewer(props: Props) {
 
   useEffect(() => {
     const language = languageFor(path);
-    void ensureMonacoLanguage(language);
     const originalModel = monaco.editor.createModel(original, language);
     const modifiedModel = monaco.editor.createModel(modified, language);
 

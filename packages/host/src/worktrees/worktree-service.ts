@@ -41,14 +41,6 @@ import * as wt from './worktrees';
 /** Worktrees whose status is read at once: enough to overlap git's waits, few enough not to swamp the disk. */
 const STATUS_CONCURRENCY = 6;
 
-/**
- * How long a status read (in-flight or settled) is reused for the same project and placement when no host git
- * operation has started or finished since. Covers renderer hooks (e.g. `useCheckoutGit` at 300ms and
- * `useWorktreeStatus` at 500ms) that ask for the same project's status slightly apart without spawning duplicate
- * `git status` runs.
- */
-const STATUS_CACHE_TTL_MS = 750;
-
 const EMPTY: BranchStatus = {
   dirty: 0,
   ahead: 0,
@@ -622,17 +614,17 @@ export function worktreeService(ctx: AppContext) {
     return {git: roots.length > 0, ...main, worktrees};
   };
 
-  /** Recent and in-flight status reads, by project, placement and cloud boxId, for callers arriving together or shortly apart to share. */
-  const statusCache = new Map<
+  /** In-flight status reads, by project, placement and cloud boxId, so concurrent callers share one git sweep. */
+  const inFlightStatus = new Map<
     string,
-    {started: number; locks: number; result: Promise<WorktreeStatus>}
+    {locks: number; result: Promise<WorktreeStatus>}
   >();
 
   /**
-   * The sidebar, title bar and composer each ask for a project's status, often within a few hundred milliseconds of
-   * each other, and in a large repository each read is several `git status` runs that slow each other down. A call
-   * shares an in-flight or recently settled read for `STATUS_CACHE_TTL_MS`, as long as no git change the host made
-   * started or finished since, so it never gets an answer from before the user's own commit, switch or new worktree.
+   * The sidebar, title bar and composer each ask for a project's status at the same time, and in a large repository
+   * each read is several `git status` runs that slow each other down. Concurrent callers share the in-flight read as
+   * long as no host git operation has started or finished since, and the entry is removed as soon as it settles so
+   * later refreshes always see external file or git changes.
    */
   const status: Handlers['getWorktreeStatus'] = (projectId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
@@ -642,27 +634,28 @@ export function worktreeService(ctx: AppContext) {
         : '';
 
     const key = `${effective}:${projectId}:${boxId}`;
-    const now = Date.now();
-    const cached = statusCache.get(key);
+    const existing = inFlightStatus.get(key);
 
     if (
-      cached &&
-      now - cached.started < STATUS_CACHE_TTL_MS &&
-      cached.locks === ctx.gitLocks.version &&
+      existing &&
+      existing.locks === ctx.gitLocks.version &&
       !ctx.gitLocks.anyBusy()
     ) {
-      return cached.result;
+      return existing.result;
     }
 
     const locks = ctx.gitLocks.version;
     const result = readStatus(projectId, effective);
-    const entry = {started: now, locks, result};
+    const entry = {locks, result};
 
     if (!ctx.gitLocks.anyBusy()) {
-      statusCache.set(key, entry);
-      void result.catch(() => {
-        if (statusCache.get(key) === entry) statusCache.delete(key);
-      });
+      inFlightStatus.set(key, entry);
+
+      const cleanup = () => {
+        if (inFlightStatus.get(key) === entry) inFlightStatus.delete(key);
+      };
+
+      result.then(cleanup, cleanup);
     }
 
     return result;

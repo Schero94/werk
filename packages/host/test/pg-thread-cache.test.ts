@@ -357,3 +357,73 @@ test('incremental writes reuse unchanged prefixes for appends and tail replaceme
   assert.equal(win?.totalTurns, 2);
   assert.equal(win?.messages.length, 2);
 });
+
+test('incremental event compaction falls back when dropping a leading tool.output exposes an adjacent assistant.delta', async () => {
+  const db = await counted();
+  const log = new PgThreadLog(db.sql);
+
+  const d1 = {type: 'assistant.delta', seq: 1, text: 'hello '} as never;
+  await log.write('merge-delta', {history: [], events: [d1]});
+
+  const out = {
+    type: 'tool.output',
+    seq: 2,
+    callId: 'c1',
+    chunk: 'partial',
+  } as never;
+
+  const d2 = {type: 'assistant.delta', seq: 3, text: 'world'} as never;
+  const fin = {
+    type: 'tool.finished',
+    seq: 4,
+    callId: 'c1',
+    output: 'full output',
+  } as never;
+
+  await log.write('merge-delta', {history: [], events: [d1, out, d2, fin]});
+
+  const stored = await new PgThreadLog(db.sql).read('merge-delta');
+  assert.deepEqual(stored.events, [
+    {type: 'assistant.delta', seq: 3, text: 'hello world'},
+    fin,
+  ]);
+
+  assert.deepEqual((await log.read('merge-delta')).events, stored.events);
+});
+
+test('incremental event compaction drops a late tool.output for a previously finished tool call', async () => {
+  const db = await counted();
+  const log = new PgThreadLog(db.sql);
+
+  const fin = {
+    type: 'tool.finished',
+    seq: 1,
+    callId: 'c1',
+    output: 'done',
+  } as never;
+
+  await log.write('late-output', {history: [], events: [fin]});
+
+  const lateOut = {
+    type: 'tool.output',
+    seq: 2,
+    callId: 'c1',
+    chunk: 'stale chunk',
+  } as never;
+
+  const after = {
+    type: 'assistant.delta',
+    seq: 3,
+    text: 'all set',
+  } as never;
+
+  await log.write('late-output', {
+    history: [],
+    events: [fin, lateOut, after],
+  });
+
+  const expected = [fin, after];
+  assert.deepEqual((await log.read('late-output')).events, expected);
+  const fresh = await new PgThreadLog(db.sql).read('late-output');
+  assert.deepEqual(fresh.events, expected);
+});

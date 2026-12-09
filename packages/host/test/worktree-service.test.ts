@@ -490,9 +490,10 @@ test('status calls made together share one read, but never one from before a git
 
   await Promise.all(together);
 
-  // A settled read is reused within the short TTL window so staggered hooks share one git status run.
-  const cached = h.getWorktreeStatus(projectId);
-  assert.equal(cached, together[0], 'settled read reused within TTL');
+  // Once settled, the entry is evicted so external file/git changes are never masked by stale cache.
+  const fresh = h.getWorktreeStatus(projectId);
+  assert.notEqual(fresh, together[0], 'settled read is not reused');
+  await fresh;
 
   // A read still under way when the user's own switch lands isn't shared with the reads after it.
   const before = h.getWorktreeStatus(projectId);
