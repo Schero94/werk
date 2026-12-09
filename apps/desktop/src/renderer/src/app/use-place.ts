@@ -155,6 +155,11 @@ export function usePlace(
   return {
     worktreeId,
     placement,
+    /**
+     * Whether the place was read rather than guessed: a thread's comes from the workspace's list, and until it's
+     * there the thread counts as Local.
+     */
+    known: threadId ? Boolean(thread) : Boolean(workspace),
     cloudThread,
     localOnCloud,
     /** The checkout in view, by `placeKey`. */

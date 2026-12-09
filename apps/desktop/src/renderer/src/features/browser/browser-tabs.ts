@@ -23,21 +23,32 @@ export const hostOf = (url: string) => {
   }
 };
 
+const samePage = (a: BrowserTab, b: BrowserTab) =>
+  a.url === b.url &&
+  a.title === b.title &&
+  a.loading === b.loading &&
+  a.canGoBack === b.canGoBack &&
+  a.canGoForward === b.canGoForward &&
+  a.threadId === b.threadId;
+
 /**
  * The browser tabs open in a thread. Main keeps every thread's tabs, like artifact tabs are kept while the app runs;
- * `onReveal` runs when the agent opens a page in the current thread, with the tab to bring to the front.
+ * `onReveal` runs when the agent opens a page in the current thread, with the tab to bring to the front. `loaded`
+ * once main has said which tabs there are: until then a tab that isn't among them may only be on its way.
  */
 export function useBrowserTabs(
   threadId: string | null,
   onReveal: (id: string) => void,
-  /** The user clicked, typed or scrolled in a page of the current thread themselves. */
-  onTouched?: () => void,
+  /** The user pressed or typed in a page of the current thread: the keyboard is in that page now. */
+  onPressed?: (id: string) => void,
 ) {
   const [all, setAll] = useState<readonly BrowserTab[]>([]);
+  // Where no page can open (the web app) there are none to wait for.
+  const [loaded, setLoaded] = useState(() => !localApi());
   const reveal = useRef(onReveal);
   reveal.current = onReveal;
-  const touched = useRef(onTouched);
-  touched.current = onTouched;
+  const pressed = useRef(onPressed);
+  pressed.current = onPressed;
   const thread = useRef(threadId);
   thread.current = threadId;
 
@@ -46,11 +57,13 @@ export function useBrowserTabs(
     if (!local) return;
     let live = true;
     const off = local.onBrowserChanged(
-      ({tab, closed, reveal: show, touched: byUser}) => {
+      ({tab, closed, reveal: show, pressed: byUser}) => {
         setAll(prev => {
           const rest = prev.filter(t => t.id !== tab.id);
           if (closed) return rest;
           const at = prev.findIndex(t => t.id === tab.id);
+          // A press in the page says nothing new about it: nothing to draw again.
+          if (at >= 0 && samePage(prev[at]!, tab)) return prev;
 
           return at < 0
             ? [...prev, tab]
@@ -59,13 +72,18 @@ export function useBrowserTabs(
 
         if (show && !closed && tab.threadId === thread.current)
           reveal.current(tab.id);
-        if (byUser && tab.threadId === thread.current) touched.current?.();
+        if (byUser && !closed && tab.threadId === thread.current)
+          pressed.current?.(tab.id);
       },
     );
 
     local
       .browserTabs()
-      .then(tabs => live && setAll(tabs))
+      .then(tabs => {
+        if (!live) return;
+        setAll(tabs);
+        setLoaded(true);
+      })
       .catch(() => undefined);
 
     return () => {
@@ -97,5 +115,5 @@ export function useBrowserTabs(
       .catch((err: unknown) => console.error(err));
   }, []);
 
-  return {tabs, open, close};
+  return {tabs, open, close, loaded};
 }

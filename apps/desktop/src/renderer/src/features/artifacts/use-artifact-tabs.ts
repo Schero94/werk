@@ -32,13 +32,18 @@ export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
     [threadId],
   );
 
-  const tabs = useMemo(
-    () =>
-      (threadId ? (byThread.get(threadId) ?? []) : []).filter(t =>
-        artifacts.byGroup.has(t.group),
-      ),
-    [byThread, threadId, artifacts],
+  const kept = useMemo(
+    () => (threadId ? (byThread.get(threadId) ?? []) : []),
+    [byThread, threadId],
   );
+
+  const tabs = useMemo(
+    () => kept.filter(t => artifacts.byGroup.has(t.group)),
+    [kept, artifacts],
+  );
+
+  /** Whether a tab is open in the thread, shown or still waiting for its artifact to load. */
+  const has = useCallback((id: string) => kept.some(t => t.id === id), [kept]);
 
   /** Opens an artifact's tab at `at`, or moves its open tab there; returns the tab's id. */
   const open = useCallback(
@@ -61,5 +66,5 @@ export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
     [update],
   );
 
-  return {tabs, open, close};
+  return {tabs, open, close, has};
 }
