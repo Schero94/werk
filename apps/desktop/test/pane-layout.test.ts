@@ -1,0 +1,378 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+
+import {
+  CHAT,
+  closeTab,
+  focusFront,
+  isPaneLayout,
+  kept,
+  leaves,
+  moveTab,
+  type PaneLayout,
+  resizeSplit,
+  resolve,
+  splitTab,
+} from '../src/renderer/src/features/panes/layout.ts';
+
+const all = () => true;
+
+/** The layout a thread with these tabs open starts with. */
+const start = (...ids: string[]) => resolve(undefined, ids, null).layout;
+
+/** The panes as drawn: each one's tabs, with the one in front in brackets. */
+const drawn = (
+  layout: PaneLayout | undefined,
+  ids: string[],
+  viewTab: string | null = null,
+) =>
+  resolve(layout, ids, viewTab).panes.map(p =>
+    p.tabs.map(t => (t === p.front ? `[${t}]` : t)).join(' '),
+  );
+
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9);
+
+test('a thread starts as one pane: the chat, then its tabs in the order they opened', () => {
+  const r = resolve(undefined, ['a', 'b'], null);
+
+  assert.deepEqual(drawn(undefined, ['a', 'b']), ['[chat] a b']);
+  assert.deepEqual(r.panes[0]!.rect, {x: 0, y: 0, w: 1, h: 1});
+  assert.equal(r.focusTab, null);
+  assert.equal(r.dividers.length, 0);
+  // One pane is how every thread starts, so there's nothing to keep.
+  assert.equal(kept(r.layout), undefined);
+});
+
+test('the tab the view has in front is in front of its pane, which has the focus', () => {
+  const r = resolve(undefined, ['a', 'b'], 'b');
+
+  assert.deepEqual(drawn(undefined, ['a', 'b'], 'b'), ['chat a [b]']);
+  assert.equal(r.focusTab, 'b');
+});
+
+test('splitting a tab to the right gives it a pane of its own beside the one it was in', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const r = resolve(split, ['a', 'b'], 'b');
+
+  assert.deepEqual(drawn(split, ['a', 'b'], 'b'), ['[chat] a', '[b]']);
+  assert.deepEqual(r.panes[0]!.rect, {x: 0, y: 0, w: 0.5, h: 1});
+  assert.deepEqual(r.panes[1]!.rect, {x: 0.5, y: 0, w: 0.5, h: 1});
+  assert.equal(r.focus, r.panes[1]!.id);
+  assert.equal(r.dividers.length, 1);
+  assert.equal(r.dividers[0]!.dir, 'row');
+  assert.equal(r.dividers[0]!.at, 0.5);
+});
+
+test('splitting down stacks, and splits nest', () => {
+  let layout = splitTab(start('a', 'b', 'c'), 'b', 'p1', 'right', all);
+  layout = splitTab(layout, 'c', 'p2', 'bottom', all);
+  const r = resolve(layout, ['a', 'b', 'c'], null);
+
+  assert.deepEqual(
+    r.panes.map(p => p.rect),
+    [
+      {x: 0, y: 0, w: 0.5, h: 1},
+      {x: 0.5, y: 0, w: 0.5, h: 0.5},
+      {x: 0.5, y: 0.5, w: 0.5, h: 0.5},
+    ],
+  );
+
+  // The line that runs through comes after the one that ends on it: drawn in this order, it's on top where they meet.
+  assert.deepEqual(
+    r.dividers.map(d => d.dir),
+    ['column', 'row'],
+  );
+});
+
+test('splitting the same way again adds a sibling rather than nesting', () => {
+  let layout = splitTab(start('a', 'b'), 'a', 'p1', 'right', all);
+  layout = splitTab(layout, 'b', 'p1', 'right', all);
+
+  assert.equal(layout.root.kind, 'split');
+  assert.deepEqual(leaves(layout.root), ['p1', 'p3', 'p2']);
+  assert.deepEqual(
+    layout.root.kind === 'split' && layout.root.sizes,
+    [0.25, 0.25, 0.5],
+  );
+});
+
+test("a pane's only tab can't split away from itself", () => {
+  const layout = splitTab(start('a'), 'a', 'p1', 'right', all);
+
+  assert.equal(splitTab(layout, 'a', 'p2', 'bottom', all), layout);
+  assert.equal(splitTab(start(), CHAT, 'p1', 'right', all).root.kind, 'pane');
+});
+
+test('the chat moves like any tab, and stays first in its pane', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const moved = moveTab(split, CHAT, 'p2', all);
+  const r = resolve(moved, ['a', 'b'], null);
+
+  assert.deepEqual(drawn(moved, ['a', 'b']), ['[a]', '[chat] b']);
+  assert.equal(r.chatPane, 'p2');
+  assert.equal(r.focus, 'p2');
+});
+
+test('moving the last tab out of a pane closes the pane', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const back = moveTab(split, 'b', 'p1', all);
+
+  assert.equal(back.root.kind, 'pane');
+  assert.equal(kept(back), undefined);
+  assert.deepEqual(drawn(back, ['a', 'b'], 'b'), ['chat a [b]']);
+});
+
+test('closing a tab brings its left neighbour to the front, as in a browser', () => {
+  const {layout, focus} = closeTab(
+    resolve(undefined, ['a', 'b', 'c'], 'b').layout,
+    'b',
+    all,
+  );
+
+  assert.equal(focus, 'a');
+  assert.deepEqual(drawn(layout, ['a', 'c'], focus), ['chat [a] c']);
+  assert.equal(closeTab(start('a'), 'a', all).focus, CHAT);
+});
+
+test("closing a pane's last tab closes the pane and returns to the one in focus before", () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  // The chat's pane had the focus, then the new one.
+  const focused = resolve(
+    resolve(split, ['a', 'b'], 'a').layout,
+    ['a', 'b'],
+    'b',
+  ).layout;
+
+  const {layout, focus} = closeTab(focused, 'b', all);
+
+  assert.equal(layout.root.kind, 'pane');
+  assert.equal(focus, 'a');
+});
+
+test('closing the first tab of a pane without the chat brings the next one forward', () => {
+  let layout = splitTab(start('a', 'b', 'c'), 'b', 'p1', 'right', all);
+  layout = moveTab(layout, 'c', 'p2', all);
+  layout = resolve(layout, ['a', 'b', 'c'], 'b').layout;
+
+  assert.equal(closeTab(layout, 'b', all).focus, 'c');
+});
+
+test('a tab opened from the chat opens in the pane beside it', () => {
+  const split = splitTab(start('a'), 'a', 'p1', 'right', all);
+  const atChat = resolve(split, ['a'], null).layout;
+
+  assert.deepEqual(drawn(atChat, ['a', 'new'], 'new'), ['[chat]', 'a [new]']);
+});
+
+test('a tab opened from another tab opens in the pane with the focus', () => {
+  let layout = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  layout = resolve(layout, ['a', 'b'], 'a').layout;
+
+  assert.deepEqual(drawn(layout, ['a', 'b', 'new'], 'new'), [
+    'chat a [new]',
+    '[b]',
+  ]);
+});
+
+test('a tab opens in the pane it was asked for in', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const atB = resolve(split, ['a', 'b'], 'b').layout;
+  const r = resolve(atB, ['a', 'b', 'new'], 'b', {openIn: 'p1'});
+
+  assert.deepEqual(
+    r.panes.map(p => p.tabs),
+    [[CHAT, 'a', 'new'], ['b']],
+  );
+
+  assert.ok(r.placed);
+});
+
+test("a tab that opens without coming to the front leaves its pane's front as it was", () => {
+  const split = splitTab(start('a'), 'a', 'p1', 'right', all);
+  const atChat = resolve(split, ['a'], null).layout;
+
+  assert.deepEqual(drawn(atChat, ['a', 'new']), ['[chat]', '[a] new']);
+});
+
+test('a pane whose tabs have not arrived yet is not drawn, and comes back with them', () => {
+  const split = resolve(
+    splitTab(start('a', 'term'), 'term', 'p1', 'right', all),
+    ['a', 'term'],
+    null,
+  ).layout;
+
+  const before = resolve(split, ['a'], null);
+
+  assert.deepEqual(
+    before.panes.map(p => p.rect),
+    [{x: 0, y: 0, w: 1, h: 1}],
+  );
+
+  assert.equal(before.dividers.length, 0);
+  // Its place is kept.
+  assert.deepEqual(before.layout, split);
+  assert.deepEqual(drawn(before.layout, ['a', 'term']), ['[chat] a', '[term]']);
+});
+
+test('a tab the view names that is not open leaves the panes as they were left', () => {
+  let layout = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  layout = resolve(layout, ['a', 'b'], 'a').layout;
+  layout = resolve(layout, ['a', 'b'], 'b').layout;
+  const r = resolve(layout, ['a', 'b'], 'gone');
+
+  assert.deepEqual(drawn(layout, ['a', 'b'], 'gone'), ['chat [a]', '[b]']);
+  assert.equal(r.focusTab, 'b');
+  assert.deepEqual(r.layout, layout);
+});
+
+test('a file picked in the tree takes the place of the file tab it replaced', () => {
+  const file = (id: string) => id.startsWith('file:');
+  let layout = splitTab(start('file:a', 'b'), 'file:a', 'p1', 'right', all);
+  layout = resolve(layout, ['file:a', 'b'], null).layout;
+  const r = resolve(layout, ['b', 'file:c'], 'file:c', {swaps: file});
+
+  assert.deepEqual(
+    r.panes.map(p => [p.tabs, p.front]),
+    [
+      [[CHAT, 'b'], CHAT],
+      [['file:c'], 'file:c'],
+    ],
+  );
+});
+
+test('a pane whose only file is gone goes with it', () => {
+  const file = (id: string) => id.startsWith('file:');
+  const layout = splitTab(start('file:a', 'b'), 'file:a', 'p1', 'right', all);
+  const r = resolve(layout, ['b'], null, {swaps: file});
+
+  assert.equal(r.layout.root.kind, 'pane');
+  assert.equal(kept(r.layout), undefined);
+});
+
+test('a tab that will not come back loses its place, and a pane left with none goes', () => {
+  const split = splitTab(start('a', 'term'), 'term', 'p1', 'right', all);
+  // The terminal ended with the app: nothing is kept for it, and the thread is back to how every thread starts.
+  const r = resolve(split, ['a'], null, {gone: id => id === 'term'});
+
+  assert.deepEqual(
+    r.panes.map(p => p.tabs),
+    [[CHAT, 'a']],
+  );
+
+  assert.equal(r.layout.root.kind, 'pane');
+  assert.equal(kept(r.layout), undefined);
+});
+
+test('only the tabs that will not come back are dropped: one on its way keeps its place', () => {
+  let layout = splitTab(start('a', 'page', 'term'), 'page', 'p1', 'right', all);
+  layout = moveTab(layout, 'term', 'p2', all);
+  // The agent closed its page; the terminal hasn't been listed yet.
+  const r = resolve(layout, ['a'], null, {gone: id => id === 'page'});
+
+  assert.deepEqual(r.layout.panes.p2, {tabs: ['term'], front: 'term'});
+  assert.deepEqual(drawn(r.layout, ['a']), ['[chat] a']);
+  assert.deepEqual(drawn(r.layout, ['a', 'term']), ['[chat] a', '[term]']);
+});
+
+test('when the tab in front will not come back, the one beside it comes to the front', () => {
+  let layout = splitTab(start('a', 'b', 'term'), 'a', 'p1', 'right', all);
+  layout = moveTab(layout, 'b', 'p2', all);
+  layout = moveTab(layout, 'term', 'p2', all);
+  // The terminal in front of the second pane ended with the app.
+  const r = resolve(layout, ['a', 'b'], null, {gone: id => id === 'term'});
+
+  assert.deepEqual(r.layout.panes.p2, {tabs: ['a', 'b'], front: 'b'});
+  assert.deepEqual(drawn(r.layout, ['a', 'b']), ['[chat]', 'a [b]']);
+});
+
+test('a tab that is open is never taken for gone', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const r = resolve(split, ['a', 'b'], 'b', {gone: all});
+
+  assert.deepEqual(drawn(r.layout, ['a', 'b'], 'b'), ['[chat] a', '[b]']);
+  assert.deepEqual(r.layout, resolve(split, ['a', 'b'], 'b').layout);
+});
+
+test('resolving what was resolved changes nothing', () => {
+  let layout = splitTab(start('a', 'b', 'c'), 'b', 'p1', 'right', all);
+  layout = splitTab(layout, 'c', 'p2', 'bottom', all);
+
+  for (const tab of [null, 'a', 'b', 'c', 'new']) {
+    const ids = ['a', 'b', 'c', 'new'];
+    const once = resolve(layout, ids, tab).layout;
+    assert.deepEqual(resolve(once, ids, tab).layout, once);
+  }
+});
+
+test('dragging a divider shares the space between its two neighbours only', () => {
+  let layout = splitTab(start('a', 'b'), 'a', 'p1', 'right', all);
+  layout = splitTab(layout, 'b', 'p1', 'right', all);
+  const [first] = resolve(layout, ['a', 'b'], null).dividers;
+  const resized = resizeSplit(layout, {...first!, share: 0.2});
+
+  const sizes = resized.root.kind === 'split' ? resized.root.sizes : [];
+  near(sizes[0]!, 0.1);
+  near(sizes[1]!, 0.4);
+  near(sizes[2]!, 0.5);
+});
+
+test('a divider between panes on either side of one that is not drawn resizes those two', () => {
+  let layout = splitTab(start('a', 'term', 'b'), 'term', 'p1', 'right', all);
+  layout = splitTab(layout, 'b', 'p2', 'right', all);
+  // The middle pane's terminal hasn't arrived.
+  const r = resolve(layout, ['a', 'b'], null);
+
+  assert.equal(r.dividers.length, 1);
+  assert.deepEqual([r.dividers[0]!.before, r.dividers[0]!.after], [0, 2]);
+  near(r.dividers[0]!.at, 2 / 3);
+});
+
+test('a kept layout says which tab it was left on: the front of the pane last in focus', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  // Left with a file in front of the chat, in the chat's pane.
+  const onFile = resolve(split, ['a', 'b'], 'a').layout;
+
+  assert.equal(focusFront(onFile), 'a');
+  // Shown again on that tab, every pane is as it was left; told nothing, the chat's pane goes back to the chat.
+  assert.deepEqual(drawn(onFile, ['a', 'b'], focusFront(onFile)), [
+    'chat [a]',
+    '[b]',
+  ]);
+
+  assert.deepEqual(drawn(onFile, ['a', 'b'], null), ['[chat] a', '[b]']);
+
+  assert.equal(focusFront(resolve(split, ['a', 'b'], 'b').layout), 'b');
+  assert.equal(focusFront(resolve(onFile, ['a', 'b'], null).layout), null);
+  // A pane that's gone from the tree no longer counts as the last in focus.
+  assert.equal(focusFront({...onFile, recent: ['p9', 'p2']}), 'b');
+});
+
+test('while the tab a thread was left on is on its way, the focus is only lent to another pane', () => {
+  // A file beside the chat and a terminal `t` in its own pane, left with the terminal in focus.
+  const split = splitTab(start('a', 't'), 't', 'p1', 'right', all);
+  const left = resolve(split, ['a', 't'], 't').layout;
+
+  // Shown again before the terminal is back: another pane stands in, and what's kept stays as it was left.
+  const waiting = resolve(left, ['a'], 't');
+  assert.equal(waiting.awaiting, true);
+  assert.deepEqual(waiting.layout, left);
+
+  const back = resolve(waiting.layout, ['a', 't'], 't');
+  assert.equal(back.awaiting, false);
+  assert.equal(back.focusTab, 't');
+
+  // A tab that won't come back isn't waited for, nor one no pane has.
+  const ended = resolve(left, ['a'], 't', {gone: id => id === 't'});
+  assert.equal(ended.awaiting, false);
+  assert.equal(resolve(left, ['a'], 'x').awaiting, false);
+  assert.equal(resolve(left, ['a', 't'], null).awaiting, false);
+});
+
+test('a layout read back is checked before it is used', () => {
+  const layout = splitTab(start('a'), 'a', 'p1', 'right', all);
+
+  assert.ok(isPaneLayout(JSON.parse(JSON.stringify(layout))));
+  assert.ok(!isPaneLayout({root: {kind: 'pane', id: 'p1'}, panes: {}}));
+  assert.ok(!isPaneLayout({...layout, panes: {p1: layout.panes.p1}}));
+  assert.ok(!isPaneLayout(null));
+});
