@@ -113,7 +113,16 @@ const Input = z.object({
   action: z
     .enum(['show', 'create', 'update'])
     .describe(
-      'show: your own settings and the other bots. create: make a new bot. update: change your own settings (only the fields you pass change).',
+      "show: inspect bots (or your own settings in a bot conversation). create: make a new bot. update: change a bot's settings (only the fields you pass change).",
+    ),
+  bot: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'update (from a regular thread): which bot to change, by id or name. Ignored in a bot conversation, which only updates itself.',
     ),
   name: z
     .string()
@@ -437,13 +446,14 @@ function widens(input: BotInput): boolean {
 }
 
 /**
- * Lets a bot change its own settings and make other bots, as the settings page would. Every change goes through the
- * approval card unless the bot acts without asking; a change to what it may reach or do unasked (apps, access,
- * policy, folders, making bots) is always asked about, so a bot can't widen its own reach. It makes a bot only when the
- * user asked for one in this turn, or gave it the right in its settings.
+ * Lets a bot change its own settings and make other bots, and lets a regular thread inspect, create, or update bots,
+ * as the settings page would. In a bot conversation, every change goes through the approval card unless the bot acts
+ * without asking; a change to what it may reach or do unasked (apps, access, policy, folders, making bots) is always
+ * asked about, so a bot can't widen its own reach, and it makes a bot only when the user asked for one in this turn
+ * or gave it the right in its settings. In a regular thread, every create or update is always shown on a card.
  */
 export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
-  if (!deps.self()) return {tools: {}};
+  const isBot = Boolean(deps.self());
 
   const check = (input: Input) => {
     const apps = new Set(deps.apps());
@@ -484,12 +494,12 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
 
   const propose = (input: Input): BotProposal | null => {
     const me = deps.self();
-    if (!me) throw new Error('This conversation is no longer a bot.');
+    if (isBot && !me) throw new Error('This conversation is no longer a bot.');
     if (input.action === 'show') return null;
     check(input);
 
     if (input.action === 'create') {
-      if (!me.canCreateBots && !userAsked(deps.events(me.threadId)))
+      if (me && !me.canCreateBots && !userAsked(deps.events(me.threadId)))
         throw new Error(
           'You can make a bot only when the user asks you to in their message, or turns on "Makes other bots" in your settings. Tell the user what bot you\'d make instead.',
         );
@@ -498,7 +508,9 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       const taken = input.name.trim().toLowerCase();
       if (deps.bots().some(b => b.name.trim().toLowerCase() === taken))
         throw new Error(
-          `There's already a bot called ${input.name}. Pick another name, or ask that bot with message_bot.`,
+          me
+            ? `There's already a bot called ${input.name}. Pick another name, or ask that bot with message_bot.`
+            : `There's already a bot called ${input.name}. Pick another name, or update it with action: "update".`,
         );
 
       const apps = input.apps ?? [];
@@ -538,7 +550,48 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       };
     }
 
-    const before = inputOf(me);
+    let target: StoredBot;
+
+    if (me) {
+      if (
+        input.bot &&
+        input.bot !== me.id &&
+        input.bot.toLowerCase() !== me.name.trim().toLowerCase()
+      )
+        throw new Error('A bot can change only its own settings.');
+      target = me;
+    } else {
+      if (!input.bot)
+        throw new Error(
+          'Specify which bot to update in `bot` (by id or name). Call show first to list them.',
+        );
+      const q = input.bot.toLowerCase();
+      const found = deps
+        .bots()
+        .find(b => b.id === input.bot || b.name.trim().toLowerCase() === q);
+
+      if (!found)
+        throw new Error(
+          `There's no bot called ${input.bot}. Call show to list existing bots.`,
+        );
+      target = found;
+    }
+
+    if (input.name) {
+      const taken = input.name.trim().toLowerCase();
+      if (
+        deps
+          .bots()
+          .some(
+            b => b.id !== target.id && b.name.trim().toLowerCase() === taken,
+          )
+      )
+        throw new Error(
+          `There's already a bot called ${input.name}. Pick another name.`,
+        );
+    }
+
+    const before = inputOf(target);
     const apps = input.apps ?? before.mcpServers;
     const after = BotInput.parse({
       ...before,
@@ -570,12 +623,16 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     );
 
     if (!changed.length)
-      throw new Error('That changes nothing: your settings already say so.');
+      throw new Error(
+        me
+          ? 'That changes nothing: your settings already say so.'
+          : `That changes nothing: ${target.name}'s settings already say so.`,
+      );
 
     return {
       domain: 'bot',
       action: 'update',
-      botId: me.id,
+      botId: target.id,
       name: after.name,
       input: after,
       changes: changed.map((d): Change => {
@@ -608,24 +665,49 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     tools: {
       loop_bots: appTool({
         domain: 'bot',
-        description:
-          'See and change your own settings as a bot (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9") or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.',
+        description: isBot
+          ? 'See and change your own settings as a bot (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9") or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
+          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
         schema: Input,
         propose,
-        // A change follows the bot's own policy; one that widens what a bot may reach or do unasked always asks.
+        // In a bot conversation, a change follows the bot's own policy unless it widens reach; a regular thread always asks.
         autoApprove: proposal => {
           const me = deps.self();
 
           return (
+            !!me &&
             !proposal.sensitive &&
-            (me?.policy === 'auto' || me?.policy === 'yolo')
+            (me.policy === 'auto' || me.policy === 'yolo')
           );
         },
         async run(input, approved) {
           const me = deps.self();
-          if (!me) return fail('This conversation is no longer a bot.');
+          if (isBot && !me)
+            return fail('This conversation is no longer a bot.');
 
           if (!approved) {
+            if (!me) {
+              const all = deps.bots();
+
+              return ok(
+                [
+                  all.length
+                    ? `Bots:\n${JSON.stringify(
+                        all.map(b => ({id: b.id, ...inputOf(b)})),
+                        null,
+                        2,
+                      )}`
+                    : 'Bots: none.',
+                  `Apps a bot could be given: ${listOr(deps.apps(), 'none')}.`,
+                  `Projects a trigger can narrow to: ${listOr(
+                    (deps.projects?.() ?? []).map(p => `${p.name} (${p.id})`),
+                    'none',
+                  )}.`,
+                ].join('\n'),
+                'Listed bots',
+              );
+            }
+
             const others = deps.bots().filter(b => b.id !== me.id);
 
             return ok(
@@ -651,13 +733,20 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             );
 
           if (proposal.action === 'update') {
-            if (proposal.botId !== me.id)
+            if (me && proposal.botId !== me.id)
               return fail('A bot can change only its own settings.');
-            deps.save(me.id, parsed.data);
+            const target = me ?? deps.bots().find(b => b.id === proposal.botId);
+            if (!target) return fail('That bot no longer exists.');
+            deps.save(target.id, parsed.data);
+            const labels = proposal.changes
+              .map(c => c.label.toLowerCase())
+              .join(', ');
 
             return ok(
-              `Saved. They apply from your next turn: ${proposal.changes.map(c => c.label.toLowerCase()).join(', ')}.`,
-              `Changed ${proposal.changes.map(c => c.label.toLowerCase()).join(', ')}`,
+              me
+                ? `Saved. They apply from your next turn: ${labels}.`
+                : `Saved ${parsed.data.name}'s settings: ${labels}.`,
+              `Changed ${labels}`,
             );
           }
 
@@ -668,9 +757,14 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             if (b.id !== made.id) deps.rebuild(b.threadId);
 
           const runs = made.routines.filter(r => r.enabled);
+          const scheduleNote = runs.length
+            ? ` It runs ${runs.map(r => describeSchedule(r.schedule).toLowerCase()).join(' and ')} on its own.`
+            : '';
 
           return ok(
-            `Made ${made.name}.${runs.length ? ` It runs ${runs.map(r => describeSchedule(r.schedule).toLowerCase()).join(' and ')} on its own.` : ''} You can hand it work with message_bot now. Tell the user in a line.`,
+            me
+              ? `Made ${made.name}.${scheduleNote} You can hand it work with message_bot now. Tell the user in a line.`
+              : `Made ${made.name} (id ${made.id}).${scheduleNote} Link its conversation to the user as [${made.name}](loop://thread/${made.threadId}).`,
             `Made ${made.name}`,
           );
         },

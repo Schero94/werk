@@ -33,10 +33,10 @@ function bot(
   } as StoredBot;
 }
 
-function world(self: StoredBot, intent?: object) {
+function world(self?: StoredBot, intent?: object) {
   const saved: {id: string | null; input: BotInput}[] = [];
   const rebuilt: string[] = [];
-  const bots = [self, bot('b', 'Scout')];
+  const bots = self ? [self, bot('b', 'Scout')] : [bot('b', 'Scout')];
   const deps: BotSettingsDeps = {
     self: () => self,
     bots: () => bots,
@@ -62,16 +62,17 @@ function world(self: StoredBot, intent?: object) {
     apps: () => ['slack', 'linear'],
     knownModel: id => id === 'fast',
     rebuild: id => rebuilt.push(id),
+    projects: () => [{id: 'p1', name: 'rokura'}],
   };
 
   const tool = botSettingsTools(deps).tools.loop_bots!;
   const ctx = {signal: new AbortController().signal} as never;
 
   const approval = async (input: object) => tool.policy.approval?.(input, ctx);
-  const run = async (input: object, proposal: BotProposal) =>
+  const run = async (input: object, proposal?: BotProposal) =>
     tool.run(input, {
       ...(ctx as object),
-      approved: {kind: 'app', proposal},
+      ...(proposal && {approved: {kind: 'app', proposal}}),
     } as never) as Promise<{
       ok: boolean;
       output?: string;
@@ -93,12 +94,70 @@ const MAKE = {
   ],
 };
 
-test('only a bot conversation gets the tool', () => {
-  const tools = botSettingsTools({
-    self: () => undefined,
-  } as unknown as BotSettingsDeps).tools;
+test('a regular thread can inspect, create, and update bots on a card', async () => {
+  const w = world();
 
-  assert.equal(tools.loop_bots, undefined);
+  // show lists existing bots, apps, and projects without a card.
+  assert.equal(await w.approval({action: 'show'}), null);
+  const shown = await w.run({action: 'show'});
+  assert.ok(shown.ok, shown.error);
+  assert.match(shown.output ?? '', /Scout/);
+  assert.match(shown.output ?? '', /rokura \(p1\)/);
+
+  // create always asks on a card, saves the bot, and links its conversation.
+  const a = await w.approval(MAKE);
+  assert.ok(a && a.action.kind === 'app' && a.action.proposal.domain === 'bot');
+  assert.equal(a.decision, 'ask');
+  assert.equal(a.action.proposal.action, 'create');
+
+  const made = await w.run(MAKE, a.action.proposal);
+  assert.ok(made.ok, made.error);
+  assert.equal(w.saved[0]?.id, null);
+  assert.match(
+    made.output ?? '',
+    /\[AI News Scout\]\(loop:\/\/thread\/t-new\)/,
+  );
+
+  assert.deepEqual(w.rebuilt, ['t-b']);
+
+  // update requires naming the bot, asks on a card, and saves by its id.
+  await assert.rejects(
+    w.approval({action: 'update', job: 'New job.'}),
+    /Specify which bot to update/,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', bot: 'Missing', job: 'New job.'}),
+    /no bot called Missing/,
+  );
+
+  const u = await w.approval({
+    action: 'update',
+    bot: 'scout',
+    job: 'Updated job.',
+  });
+
+  assert.ok(u && u.action.kind === 'app' && u.action.proposal.domain === 'bot');
+  assert.equal(u.decision, 'ask');
+  assert.equal(u.action.proposal.action, 'update');
+  assert.equal(u.action.proposal.botId, 'b');
+
+  const updated = await w.run(
+    {action: 'update', bot: 'scout', job: 'Updated job.'},
+    u.action.proposal,
+  );
+
+  assert.ok(updated.ok, updated.error);
+  assert.equal(w.saved[1]?.id, 'b');
+  assert.equal(w.saved[1]?.input.job, 'Updated job.');
+});
+
+test('a bot cannot update another bot even if it passes bot', async () => {
+  const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
+  await assert.rejects(
+    w.approval({action: 'update', bot: 'Scout', job: 'Hijacked.'}),
+    /only its own settings/,
+  );
 });
 
 test('a bot makes a bot when the user asks, on a card under ask', async () => {

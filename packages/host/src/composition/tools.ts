@@ -107,6 +107,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const review = reviewer && ctx.agentReviews.tools(threadId);
     if (review) return mergeProviders(subagents, skills, review);
 
+    const isBot = Boolean(ctx.bots.ofThread(threadId));
+    const botSettings = botSettingsTools({
+      self: () => ctx.bots.ofThread(threadId),
+      bots: () => ctx.bots.all(),
+      events: id => ctx.threads.cachedEvents(id),
+      save: (id, input) => ctx.bots.save(id, input),
+      apps: () => usableApps(ctx),
+      knownModel: id => !!settings.model(id),
+      rebuild: id => ctx.threads.invalidate(id),
+      // Bots' own places aren't projects a trigger can watch.
+      projects: () =>
+        store.projects
+          .filter(p => !ctx.bots.ofProject(p.id))
+          .map(({id, name}) => ({id, name})),
+    });
+
     return mergeProviders(
       agentTools({
         model,
@@ -161,21 +177,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
-      // Only a bot's conversation: it changes its own settings, and makes bots when asked or allowed to.
-      botSettingsTools({
-        self: () => ctx.bots.ofThread(threadId),
-        bots: () => ctx.bots.all(),
-        events: id => ctx.threads.cachedEvents(id),
-        save: (id, input) => ctx.bots.save(id, input),
-        apps: () => usableApps(ctx),
-        knownModel: id => !!settings.model(id),
-        rebuild: id => ctx.threads.invalidate(id),
-        // Bots' own places aren't projects a trigger can watch.
-        projects: () =>
-          store.projects
-            .filter(p => !ctx.bots.ofProject(p.id))
-            .map(({id, name}) => ({id, name})),
-      }),
+      // A bot gets loop_bots directly; regular threads get it deferred in the loop namespace via appTools below.
+      ...(isBot ? [botSettings] : []),
       ctx.userEdits.guidance(threadId),
       displayTools({
         guide: codeGuideTools({
@@ -221,6 +224,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           project: threadProjectHost(ctx, threadId),
         }),
         threads: threadStarterHost(ctx, threadId),
+        ...(!isBot && {bots: botSettings.tools.loop_bots}),
         // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
         // run while nobody watches, and the thread asks the user itself before anything risky.
         ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),

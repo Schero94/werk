@@ -31,6 +31,8 @@ export interface AppToolsOptions {
   project?: ProjectHost;
   /** Starting other threads; only for hosts that keep threads. */
   threads?: ThreadStarterHost;
+  /** Creating and managing bots; provided by the host since core doesn't know bots. */
+  bots?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
   /** Which of these changes the user lets run without a card; each asks when absent or false. */
@@ -63,6 +65,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
         autoApproveWorktree: opts.autoApprove.worktree,
       }),
     });
+  if (opts.bots) deferred[APP_TOOLS.bot] = opts.bots;
   if (Object.keys(deferred).length === 0) return {tools: {}};
   const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -88,8 +91,12 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ? ` To point the user to a thread, link it by its id as a markdown link, [its title](loop://thread/<id>): clicking it opens the thread, even one that isn't in the sidebar.`
     : '';
 
+  const bots = opts.bots
+    ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${ROKURA_NAMESPACE} namespace): changes are shown to the user on a card they approve.`
+    : '';
+
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
@@ -105,6 +112,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
         ]
       : []),
     ...(opts.threads ? ['starting, messaging, and updating threads'] : []),
+    ...(opts.bots ? ['creating and managing bots'] : []),
   ];
 
   const namespace: ToolNamespace = {
