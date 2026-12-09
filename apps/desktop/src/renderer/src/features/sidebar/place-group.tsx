@@ -25,7 +25,7 @@ const reducedMotion = () =>
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
  * `place-folds`). An open place shows five threads, and "More" adds five at a time; the open thread is always
- * listed, wherever it falls.
+ * listed, wherever it falls — including peeking under its header while the place is folded.
  */
 export function PlaceGroup({
   project,
@@ -54,24 +54,27 @@ export function PlaceGroup({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
-  const hasActiveThread =
-    activeThreadId !== null && threads.some(t => t.id === activeThreadId);
 
   let folded = false;
 
   if (header) {
-    folded = defaultFolded
-      ? !openedHere && !hasActiveThread && !drafting
-      : folds.has(place);
+    folded = defaultFolded ? !openedHere : folds.has(place);
   }
 
   const own = [...threads].sort(byRecent);
+  const activeThread =
+    activeThreadId !== null
+      ? (own.find(t => t.id === activeThreadId) ?? null)
+      : null;
+
   const worktree = project.worktrees.find(w => w.id === place);
   const mainPlacement = place === 'cloud' ? 'cloud' : 'local';
   const placement = worktree ? (worktree.placement ?? 'local') : mainPlacement;
   const draftKey = newThreadKey(project.id, worktree?.id ?? null, placement);
 
   const hasDraft = useHasDraft(draftKey);
+  const peekingThread = folded && activeThread !== null;
+  const peekingDraft = folded && drafting && hasDraft;
 
   const startNewThread = () => {
     onOpenThread?.();
@@ -81,15 +84,22 @@ export function PlaceGroup({
   const within = (n: number) =>
     own.filter((t, i) => i < n || t.id === activeThreadId);
 
-  // Rows stay rendered while folded, so folding can slide them shut rather than drop them.
+  // Rows stay rendered while folded, so folding can slide them shut rather than drop them. The active thread peeks
+  // above the fold so it stays visible without rendering twice during the transition.
   const shown = within(limit);
+  const bodyShown = peekingThread
+    ? shown.filter(t => t.id !== activeThreadId)
+    : shown;
 
   const listed = new Set(shown.map(t => t.id));
-  const offscreen = folded ? own : own.filter(t => !listed.has(t.id));
+  const offscreen = folded
+    ? own.filter(t => t.id !== activeThreadId)
+    : own.filter(t => !listed.has(t.id));
+
   const rest = own.length - shown.length;
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
-  const hasRows = shown.length > 0;
+  const hasRows = bodyShown.length > 0;
   const listRef = useRef<HTMLUListElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [animate, setAnimate] = useState(false);
@@ -156,20 +166,29 @@ export function PlaceGroup({
         },
         offscreen,
       })}
+      <FoldedActivePeek
+        project={project}
+        place={place}
+        draft={peekingDraft}
+        thread={peekingThread ? activeThread : null}
+        onOpenThread={onOpenThread}
+      />
       {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}
       <div
         className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
       >
         <div className="min-h-0 overflow-hidden" inert={folded}>
           {/* A new thread being shaped here, above the threads already started. */}
-          <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
-            <DraftItem
-              project={project}
-              place={place}
-              active={drafting}
-              onOpen={onOpenThread}
-            />
-          </ul>
+          {!peekingDraft && (
+            <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
+              <DraftItem
+                project={project}
+                place={place}
+                active={drafting}
+                onOpen={onOpenThread}
+              />
+            </ul>
+          )}
           {/* Open with nothing under it, it says so and offers a quiet inline trigger to start the first thread here. */}
           {own.length === 0 && !hasDraft && (
             <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
@@ -183,7 +202,7 @@ export function PlaceGroup({
               </button>
             </p>
           )}
-          {shown.length > 0 && (
+          {bodyShown.length > 0 && (
             <div
               className={`mt-0.5 mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
               style={{height: clip ?? height ?? undefined}}
@@ -192,7 +211,7 @@ export function PlaceGroup({
               }}
             >
               <ul ref={listRef} className="flex flex-col gap-px">
-                {shown.map(t => (
+                {bodyShown.map(t => (
                   <ThreadItem
                     key={t.id}
                     thread={t}
@@ -216,5 +235,50 @@ export function PlaceGroup({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * While a place is folded, keep its active draft or active thread visible right under the header.
+ */
+function FoldedActivePeek({
+  project,
+  place,
+  draft,
+  thread,
+  onOpenThread,
+}: {
+  project: Project;
+  place: string;
+  draft: boolean;
+  thread: ThreadSummary | null;
+  onOpenThread?: () => void;
+}): ReactNode {
+  if (!draft && !thread) return null;
+
+  return (
+    <>
+      {draft && (
+        <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
+          <DraftItem
+            project={project}
+            place={place}
+            active
+            onOpen={onOpenThread}
+          />
+        </ul>
+      )}
+      {thread && (
+        <ul className="mt-0.5 mb-1 flex flex-col gap-px">
+          <ThreadItem
+            thread={thread}
+            active
+            project={project}
+            nested
+            onOpen={onOpenThread}
+          />
+        </ul>
+      )}
+    </>
   );
 }

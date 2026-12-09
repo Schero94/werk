@@ -587,6 +587,14 @@ export function PlaceTree({
     .map(({w, info}) => renderWorktree(w, info));
 
   const finishedEntries = classified.filter(({info}) => info.finished !== null);
+  const shownFinishedEntries = finishedOpen
+    ? finishedEntries
+    : finishedEntries.filter(
+        ({w, info}) =>
+          shared.draftPlace === w.id ||
+          (shared.activeThreadId !== null &&
+            info.own.some(t => t.id === shared.activeThreadId)),
+      );
 
   const cleanupAllFinished = () => {
     const dirtyCount = finishedEntries.filter(
@@ -689,9 +697,9 @@ export function PlaceTree({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          {finishedOpen && (
+          {shownFinishedEntries.length > 0 && (
             <div>
-              {finishedEntries.map(({w, info}) => renderWorktree(w, info))}
+              {shownFinishedEntries.map(({w, info}) => renderWorktree(w, info))}
             </div>
           )}
         </div>
