@@ -176,7 +176,10 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
                 `data: ${JSON.stringify({scope: 'workspace', origin})}\n\n`,
               );
             }
-          } else if (body.op === 'threadLog.write') {
+          } else if (
+            body.op === 'threadLog.write' ||
+            body.op === 'threadLog.writePatch'
+          ) {
             const tid = body.args[0] as string;
 
             for (const c of sseClients) {

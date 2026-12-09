@@ -198,7 +198,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
     },
     changed: () => {
       ctx.events.push('botsChanged', null);
-      void ctx.commitWatch.refresh();
+      void ctx.commitWatch?.refresh();
     },
     describeWork: async (message, signal, bot) => {
       const small = smallModel(ctx);

@@ -7,6 +7,7 @@ import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 import {packHistory} from '../stores/thread-packing';
 import {
   compactEvents,
+  type ThreadLog,
   type ThreadLogPatch,
   type ThreadLogPatchResult,
   type ThreadLogRecoverResult,

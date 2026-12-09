@@ -52,6 +52,8 @@ const ALLOWED: Record<string, string> = {
   'git/ref-cache.ts': 'git',
   'git/thread-commit.ts': 'git',
   'git/thread-git/local.ts': 'git',
+  'triggers/git-commit-watch.ts':
+    'git: watches local .git refs for commit triggers',
   'worktrees/thread-project.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
   'stores/workspace-store.ts':
@@ -87,6 +89,8 @@ const ALLOWED: Record<string, string> = {
   'memory/memory-import.ts':
     "host: an earlier copy of the app's data, read once",
   'memory/memory-source.ts': "host: other apps' memory files, read once",
+  'handlers/agent-sessions-import.ts':
+    "host: other agents' session files, only read",
   'handlers/agent-sessions-scan.ts':
     "host: other agents' session files, only read",
   'data/optimize-storage.ts':
