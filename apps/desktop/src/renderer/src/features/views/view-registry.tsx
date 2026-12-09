@@ -1,6 +1,6 @@
 import {defineRegistry} from '@json-render/react';
-import {viewCatalog} from '@n8n-loop/protocol/host-api/views';
-import {Children} from 'react';
+import {type ViewSpec, viewCatalog} from '@n8n-loop/protocol/host-api/views';
+import {Children, useContext} from 'react';
 
 import {cn} from '@/lib/utils';
 
@@ -13,10 +13,36 @@ import {
   Mark,
   Range,
   Row,
+  RowAct,
   Steps,
   Tile,
 } from './view-kit';
-import {TONE_TEXT, type Tone, iconOf} from './view-shared';
+import {
+  RowsLayoutContext,
+  TONE_TEXT,
+  type Tone,
+  ViewSpecContext,
+  iconOf,
+} from './view-shared';
+
+function isOpenAction(
+  spec: ViewSpec | null,
+  title: string,
+  button: string,
+): boolean {
+  if (!spec) return /^open\b/i.test(button);
+  const match = Object.values(spec.elements).find(
+    el =>
+      el.type === 'Row' &&
+      el.props.title === title &&
+      el.props.button === button,
+  );
+
+  const press = match?.on?.press;
+  const list = Array.isArray(press) ? press : press ? [press] : [];
+
+  return list.some(b => b.action === 'open');
+}
 
 const toneText = (good?: boolean) =>
   good === undefined
@@ -56,23 +82,36 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
     Group: ({props}) => <Group label={props.label} count={props.count} />,
 
     Row: ({props, children, emit, on}) => {
+      const {aligned, hasButton} = useContext(RowsLayoutContext);
+      const spec = useContext(ViewSpecContext);
       const press = on('press').bound;
       const mark = props.mark && iconOf(props.mark.icon);
+      const railTone = (props.mark?.tone ??
+        props.tag?.tone ??
+        props.valueTone) as Tone | undefined;
+
       const lead = props.tile ? (
         <Tile
           text={props.tile.text}
           icon={iconOf(props.tile.icon)}
           color={props.tile.color}
         />
-      ) : mark ? (
+      ) : !aligned && mark ? (
         <Mark icon={mark} tone={props.mark?.tone} />
       ) : undefined;
 
       const hasDetails = Children.count(children) > 0;
+      const external =
+        Boolean(props.button) &&
+        press &&
+        isOpenAction(spec, props.title, props.button!);
 
       return (
         <Row
           lead={lead}
+          railTone={railTone}
+          aligned={aligned}
+          reserveAction={aligned && hasButton}
           title={<Inline text={props.title} />}
           qualifier={props.qualifier && <Inline text={props.qualifier} />}
           tag={
@@ -80,24 +119,15 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
           }
           sub={props.sub && <Inline text={props.sub} />}
           value={props.value && <Inline text={props.value} />}
-          valueSub={
-            props.valueSub && (
-              <span
-                className={
-                  props.valueTone
-                    ? TONE_TEXT[props.valueTone as Tone]
-                    : undefined
-                }
-              >
-                <Inline text={props.valueSub} />
-              </span>
-            )
-          }
+          valueSub={props.valueSub && <Inline text={props.valueSub} />}
+          valueTone={props.valueTone as Tone | undefined}
           quiet={props.quiet}
           open={props.open}
           action={
             props.button && press ? (
-              <Act onClick={() => emit('press')}>{props.button}</Act>
+              <RowAct external={external} onClick={() => emit('press')}>
+                {props.button}
+              </RowAct>
             ) : undefined
           }
           onPress={!props.button && press ? () => emit('press') : undefined}

@@ -2,13 +2,18 @@
 // of bands split by soft hairlines, rows with a leading mark or tile, a title and grey line, quiet values on the right,
 // and a chevron that opens details under a 42px indent. Matches features/transcript/agent-row.tsx so views and
 // subagents read as one family.
-import {ArrowRightIcon, ChevronRightIcon, type LucideIcon} from 'lucide-react';
+import {
+  ArrowRightIcon,
+  ArrowUpRightIcon,
+  ChevronRightIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
-import type {Tone} from './view-shared';
+import {RAIL_TONE, TONE_TEXT, type Tone} from './view-shared';
 
 /** Marks in text: " · " as a quiet dot, " → " as a quiet arrow, ^x^ raised ("+1" day), `code`, and a quiet ★. */
 export function Inline({text}: {text: string}): ReactNode {
@@ -67,7 +72,7 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <div className="w-full max-w-[680px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+    <div className="w-full max-w-[780px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
       <div className="flex items-start gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
         <Icon size={14} className="mt-[3px] shrink-0 text-muted-ink" />
         <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
@@ -92,7 +97,7 @@ export function Card({
 /** The inset surface a card's content sits on. */
 export function Panel({children}: {children: ReactNode}) {
   return (
-    <div className="mx-2 mb-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
+    <div className="@container mx-2 mb-2 overflow-hidden rounded-[12px] border border-hairline-soft bg-surface">
       {children}
     </div>
   );
@@ -121,7 +126,7 @@ export function Band({
 /** A caption line heading a group of rows ("In Progress 2"). */
 export function Group({label, count}: {label: string; count?: number}) {
   return (
-    <li className="flex items-center gap-1.5 bg-surface-soft/60 px-3.5 py-1.5 type-caption font-medium text-muted-soft [&+*]:border-t [&+*]:border-hairline-soft [*+&]:border-t [*+&]:border-hairline-soft">
+    <li className="flex items-center gap-1.5 bg-surface-soft/60 px-4 py-1.5 type-caption font-medium text-muted-soft [&+*]:border-t [&+*]:border-hairline-soft [*+&]:border-t [*+&]:border-hairline-soft">
       {label}
       {count !== undefined && (
         <span className="font-normal tabular-nums">{count}</span>
@@ -132,12 +137,16 @@ export function Group({label, count}: {label: string; count?: number}) {
 
 export function Row({
   lead,
+  railTone,
+  aligned,
+  reserveAction,
   title,
   qualifier,
   tag,
   sub,
   value,
   valueSub,
+  valueTone,
   quiet,
   open: startOpen = false,
   action,
@@ -145,12 +154,16 @@ export function Row({
   children,
 }: {
   lead?: ReactNode;
+  railTone?: Tone;
+  aligned?: boolean;
+  reserveAction?: boolean;
   title: ReactNode;
   qualifier?: ReactNode;
   tag?: ReactNode;
   sub?: ReactNode;
   value?: ReactNode;
   valueSub?: ReactNode;
+  valueTone?: Tone;
   quiet?: boolean;
   open?: boolean;
   action?: ReactNode;
@@ -186,7 +199,102 @@ export function Row({
     return () => ro.disconnect();
   }, [sub, open, clickable]);
 
-  const body = (
+  const alignedBody = (
+    <>
+      {railTone && (
+        <span
+          aria-hidden
+          className={cn(
+            'absolute inset-y-1.5 left-0 w-[2.5px] rounded-r-full',
+            RAIL_TONE[railTone],
+          )}
+        />
+      )}
+
+      <span className="col-start-1 row-start-1 flex min-w-0 flex-col">
+        <span
+          className={cn(
+            'truncate type-small',
+            quiet ? 'text-muted-ink' : 'font-medium text-ink',
+          )}
+        >
+          {title}
+        </span>
+        {qualifier && (
+          <span className="truncate font-mono text-[11px] text-muted-soft">
+            {qualifier}
+          </span>
+        )}
+      </span>
+
+      <span className="col-span-2 flex min-w-0 flex-col gap-1 @[520px]:col-span-1 @[520px]:col-start-2 @[520px]:row-start-1">
+        {sub && (
+          <span
+            ref={subRef}
+            className={cn(
+              'min-w-0 pt-px type-caption leading-[1.45]',
+              quiet ? 'text-muted-soft' : 'text-muted-ink',
+              !open && 'line-clamp-2',
+            )}
+          >
+            {sub}
+          </span>
+        )}
+        {tag && (
+          <span className="flex flex-wrap items-center gap-1.5">{tag}</span>
+        )}
+      </span>
+
+      <span className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-2 pt-0.5 @[520px]:col-start-3">
+        {(value || valueSub) && (
+          <span className="flex shrink-0 flex-col items-end gap-px">
+            {value && (
+              <span
+                className={cn(
+                  'min-w-7 text-right type-caption tabular-nums',
+                  valueTone
+                    ? TONE_TEXT[valueTone]
+                    : railTone === 'bad'
+                      ? TONE_TEXT.bad
+                      : 'text-muted-soft',
+                )}
+              >
+                {value}
+              </span>
+            )}
+            {valueSub && (
+              <span
+                className={cn(
+                  'text-right type-caption tabular-nums',
+                  valueTone ? TONE_TEXT[valueTone] : 'text-muted-soft',
+                )}
+              >
+                {valueSub}
+              </span>
+            )}
+          </span>
+        )}
+        {action ??
+          (reserveAction && (
+            <span
+              aria-hidden
+              className="hidden w-[58px] @[520px]:inline-block"
+            />
+          ))}
+        {expandable && (
+          <ChevronRightIcon
+            size={14}
+            className={cn(
+              'shrink-0 self-center text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
+              open && 'rotate-90',
+            )}
+          />
+        )}
+      </span>
+    </>
+  );
+
+  const stackedBody = (
     <>
       {lead}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -226,7 +334,12 @@ export function Row({
             </span>
           )}
           {valueSub && (
-            <span className="type-caption text-muted-soft tabular-nums">
+            <span
+              className={cn(
+                'type-caption tabular-nums',
+                valueTone ? TONE_TEXT[valueTone] : 'text-muted-soft',
+              )}
+            >
               {valueSub}
             </span>
           )}
@@ -245,32 +358,60 @@ export function Row({
     </>
   );
 
-  const cls = cn(
-    'group flex w-full gap-2.5 px-3.5 py-2.5 text-left',
-    sub ? 'items-start' : 'items-center',
-    clickable &&
-      'cursor-pointer transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
-  );
+  const body = aligned ? alignedBody : stackedBody;
+
+  const cls = aligned
+    ? cn(
+        'group relative grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-4 text-left transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover @[520px]:grid-cols-[minmax(140px,200px)_minmax(0,1fr)_auto] @[520px]:gap-x-4 @[520px]:gap-y-0',
+        quiet ? 'py-2' : 'py-2.5',
+        clickable && 'cursor-pointer',
+      )
+    : cn(
+        'group flex w-full gap-2.5 px-3.5 py-2.5 text-left',
+        sub ? 'items-start' : 'items-center',
+        clickable &&
+          'cursor-pointer transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
+      );
+
+  const toggle = () => (expandable ? setOpen(!open) : onPress?.());
 
   return (
     <li className="[&+&]:border-t [&+&]:border-hairline-soft">
-      {clickable ? (
+      {clickable && !action ? (
         <button
           type="button"
           aria-expanded={expandable ? open : undefined}
-          onClick={() => (expandable ? setOpen(!open) : onPress?.())}
+          onClick={toggle}
           className={cls}
         >
           {body}
         </button>
+      ) : clickable ? (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={expandable ? open : undefined}
+          onClick={toggle}
+          onKeyDown={e => {
+            if (e.target !== e.currentTarget) return;
+
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggle();
+            }
+          }}
+          className={cls}
+        >
+          {body}
+        </div>
       ) : (
         <div className={cls}>{body}</div>
       )}
       {open && hasChildren && (
         <div
           className={cn(
-            'flex flex-col gap-3 pt-1 pr-3.5 pb-3.5',
-            lead ? 'pl-[44px]' : 'pl-3.5',
+            'flex flex-col gap-3 pt-1 pb-3.5',
+            aligned ? 'px-4' : lead ? 'pr-3.5 pl-[44px]' : 'px-3.5',
           )}
         >
           {children}
@@ -287,11 +428,11 @@ export function Mark({icon: Icon, tone}: {icon: LucideIcon; tone?: Tone}) {
       className={cn(
         'mt-px inline-flex size-5 shrink-0 items-center justify-center rounded-full',
         tone === 'good'
-          ? 'bg-success-soft text-success-ink'
+          ? 'bg-success-soft text-success-ink ring-1 ring-inset ring-success-ink/20'
           : tone === 'warn'
-            ? 'bg-warning-soft text-warning-ink'
+            ? 'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-ink/20'
             : tone === 'bad'
-              ? 'bg-error-soft text-error-ink'
+              ? 'bg-error-soft text-error-ink ring-1 ring-inset ring-error-ink/20'
               : 'bg-ink/10 text-ink',
       )}
     >
@@ -347,13 +488,16 @@ export function Chip({
   onClick?: () => void;
 }) {
   const cls = cn(
-    'inline-flex h-5 shrink-0 items-center gap-1 rounded-full border px-2 type-caption font-normal whitespace-nowrap',
+    'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 whitespace-nowrap',
+    tone
+      ? 'h-[18px] text-[10.5px] font-medium'
+      : 'h-5 type-caption font-normal',
     tone === 'good'
-      ? 'border-transparent bg-success-soft text-success-ink'
+      ? 'border-success-ink/20 bg-success-soft text-success-ink'
       : tone === 'warn'
-        ? 'border-transparent bg-warning-soft text-warning-ink'
+        ? 'border-warning-ink/20 bg-warning-soft text-warning-ink'
         : tone === 'bad'
-          ? 'border-transparent bg-error-soft text-error-ink'
+          ? 'border-error-ink/20 bg-error-soft text-error-ink'
           : active
             ? 'border-hairline bg-ink/10 text-ink'
             : 'border-hairline-soft bg-surface text-muted-ink',
@@ -412,6 +556,35 @@ export function Footer({
         {children}
       </span>
     </div>
+  );
+}
+
+export function RowAct({
+  children,
+  external,
+  onClick,
+}: {
+  children: ReactNode;
+  external?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-[6px] border border-hairline-soft bg-surface-soft/50 px-2 text-[11px] text-muted-ink transition-all hover:border-hairline hover:bg-ink/8 hover:text-ink"
+      onClick={e => {
+        e.stopPropagation();
+        onClick?.();
+      }}
+      onKeyDown={e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.stopPropagation();
+        }
+      }}
+    >
+      {children}
+      {external && <ArrowUpRightIcon size={11} className="text-muted-soft" />}
+    </button>
   );
 }
 

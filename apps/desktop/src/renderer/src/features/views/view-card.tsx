@@ -1,6 +1,7 @@
 import {JSONUIProvider, Renderer} from '@json-render/react';
 import {
   type ShowViewInput,
+  type ViewElement,
   type ViewSpec,
   checkView,
 } from '@n8n-loop/protocol/host-api/views';
@@ -12,7 +13,33 @@ import {host} from '@/lib/host';
 
 import {Band, Card, Chip, Footer, Inline, Panel, TabChips} from './view-kit';
 import {viewRegistry} from './view-registry';
-import {FLUSH, type ViewValues, ViewValuesContext, iconOf} from './view-shared';
+import {
+  FLUSH,
+  type RowsLayout,
+  RowsLayoutContext,
+  ViewSpecContext,
+  type ViewValues,
+  ViewValuesContext,
+  iconOf,
+} from './view-shared';
+
+function rowsLayoutFor(spec: ViewSpec, key: string): RowsLayout {
+  const el = spec.elements[key];
+  if (!el || el.type !== 'Rows') return {aligned: false, hasButton: false};
+
+  const rows = el.children
+    .map(c => spec.elements[c])
+    .filter((c): c is ViewElement => c?.type === 'Row');
+
+  const hasSub = rows.some(r => Boolean(r.props.sub));
+  const hasTile = rows.some(r => Boolean(r.props.tile));
+  const hasButton = rows.some(r => Boolean(r.props.button));
+
+  return {
+    aligned: hasSub && !hasTile,
+    hasButton,
+  };
+}
 
 /** Whether an element is only buttons: a Button, or a Stack holding nothing but Buttons. */
 function onlyButtons(spec: ViewSpec, key: string): boolean {
@@ -146,43 +173,49 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
       data-quote-item={callId}
     >
       <JSONUIProvider registry={viewRegistry} handlers={handlers}>
-        <ViewValuesContext.Provider value={values}>
-          <Card
-            icon={Icon}
-            title={<Inline text={given?.title ?? 'View'} />}
-            meta={given?.meta}
-            right={
-              given?.status ? (
-                <Chip tone={given.status.tone}>{given.status.label}</Chip>
-              ) : (
-                given?.right
-              )
-            }
-          >
-            {tabsProps && (
-              <TabChips
-                tabs={tabsProps.tabs}
-                value={tab}
-                onChange={setTab}
-                className="px-4 pb-2"
-              />
-            )}
-            <Panel key={body}>
-              {bands.map(key => (
-                <Band key={key} flush={isFlush(spec, key)}>
-                  {draw(key)}
-                </Band>
-              ))}
-            </Panel>
-            {(actions.length > 0 || given?.source) && (
-              <Footer source={given?.source}>
-                {actions.map(key => (
-                  <Fragment key={key}>{draw(key)}</Fragment>
+        <ViewSpecContext.Provider value={spec}>
+          <ViewValuesContext.Provider value={values}>
+            <Card
+              icon={Icon}
+              title={<Inline text={given?.title ?? 'View'} />}
+              meta={given?.meta}
+              right={
+                given?.status ? (
+                  <Chip tone={given.status.tone}>{given.status.label}</Chip>
+                ) : (
+                  given?.right
+                )
+              }
+            >
+              {tabsProps && (
+                <TabChips
+                  tabs={tabsProps.tabs}
+                  value={tab}
+                  onChange={setTab}
+                  className="px-4 pb-2"
+                />
+              )}
+              <Panel key={body}>
+                {bands.map(key => (
+                  <Band key={key} flush={isFlush(spec, key)}>
+                    <RowsLayoutContext.Provider
+                      value={rowsLayoutFor(spec, key)}
+                    >
+                      {draw(key)}
+                    </RowsLayoutContext.Provider>
+                  </Band>
                 ))}
-              </Footer>
-            )}
-          </Card>
-        </ViewValuesContext.Provider>
+              </Panel>
+              {(actions.length > 0 || given?.source) && (
+                <Footer source={given?.source}>
+                  {actions.map(key => (
+                    <Fragment key={key}>{draw(key)}</Fragment>
+                  ))}
+                </Footer>
+              )}
+            </Card>
+          </ViewValuesContext.Provider>
+        </ViewSpecContext.Provider>
       </JSONUIProvider>
     </div>
   );

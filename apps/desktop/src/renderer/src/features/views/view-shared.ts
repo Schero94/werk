@@ -1,4 +1,4 @@
-import type {VIEW_ICONS} from '@n8n-loop/protocol/host-api/views';
+import type {VIEW_ICONS, ViewSpec} from '@n8n-loop/protocol/host-api/views';
 // What view-kit.tsx, view-registry.tsx and view-card.tsx share that isn't a component: the icon map, tone colours,
 // and the picked/typed values a card's buttons read. Kept out of the .tsx files so fast refresh keeps working.
 import {
@@ -100,12 +100,31 @@ export const ICONS: Record<(typeof VIEW_ICONS)[number], LucideIcon> = {
 export const iconOf = (name?: string): LucideIcon | undefined =>
   name ? ICONS[name as keyof typeof ICONS] : undefined;
 
-/** Coloured words: good news, attention, bad news. The diff colours read in both themes, as the sidebar's marks do. */
+/** Coloured words: good news, attention, bad news. Readable in both light and dark themes. */
 export const TONE_TEXT: Record<Tone, string> = {
-  good: 'text-diff-insert-ink',
-  warn: 'text-attention',
-  bad: 'text-diff-delete-ink',
+  good: 'text-success-ink',
+  warn: 'text-warning-ink',
+  bad: 'text-error-ink',
 };
+
+/** Left-edge priority rail colours for aligned rows. */
+export const RAIL_TONE: Record<Tone, string> = {
+  good: 'bg-success-ink/80',
+  warn: 'bg-warning-ink/80',
+  bad: 'bg-error-ink/80',
+};
+
+export interface RowsLayout {
+  aligned: boolean;
+  hasButton: boolean;
+}
+
+export const RowsLayoutContext = createContext<RowsLayout>({
+  aligned: false,
+  hasButton: false,
+});
+
+export const ViewSpecContext = createContext<ViewSpec | null>(null);
 
 /**
  * What the reader picked and typed in a view's Choice and Form elements, by name, so a button's reply can carry it
