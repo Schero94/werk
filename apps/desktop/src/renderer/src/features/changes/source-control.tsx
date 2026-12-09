@@ -88,7 +88,7 @@ import {
   sourceControlAction,
   sourceControlMenuItems,
 } from './source-control-action';
-import {PrGlanceStrip, SourceControlPrTab} from './source-control-pr';
+import {PrTabStatus, SourceControlPrTab} from './source-control-pr';
 import {type FileStatus, type LoadedDiff, lineStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 import {useIndex} from './use-index';
@@ -156,7 +156,7 @@ function groupByFolder<T extends {path: string}>(items: T[]) {
 
 /**
  * The right panel's Changes tab (Source Control): branch header with diff bar and primary action,
- * pinned PR glance strip, and 3-way Changes / Commits / PR underline tabs.
+ * and 3-way Changes / Commits / PR underline tabs.
  */
 export function SourceControl({
   at,
@@ -250,7 +250,7 @@ export function SourceControl({
     checkoutKey,
   );
 
-  // Reuse the real Checks API for the PR glance strip and PR tab.
+  // Reuse the real Checks API for the PR tab and its inline status badge.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.
   const checks = useChecks(place ?? null, tab === 'pr' || branchPr !== null);
   const openPrThreads = useMemo(
@@ -261,15 +261,10 @@ export function SourceControl({
     [checks.view],
   );
 
-  const glancePr =
+  const prNumber =
     checks.view?.kind === 'pr'
-      ? {
-          number: checks.view.pr.number,
-          title: checks.view.pr.title,
-          state: checks.view.pr.state,
-          isDraft: checks.view.pr.isDraft,
-        }
-      : branchPr;
+      ? checks.view.pr.number
+      : (branchPr?.number ?? null);
 
   const writeMessage = async () => {
     if (!threadId) return;
@@ -1213,16 +1208,6 @@ export function SourceControl({
           </div>
         )}
 
-        {/* Pinned PR glance strip */}
-        {glancePr && (
-          <PrGlanceStrip
-            pr={glancePr}
-            view={checks.view}
-            active={tab === 'pr'}
-            onClick={() => setTab('pr')}
-          />
-        )}
-
         {/* 3-way underline tabs */}
         <div className="mt-2 flex items-center gap-5" role="tablist">
           {tabs.map(t => (
@@ -1238,6 +1223,9 @@ export function SourceControl({
               )}
             >
               <span>{t.label}</span>
+              {t.id === 'pr' && prNumber !== null && (
+                <PrTabStatus number={prNumber} view={checks.view} />
+              )}
               {t.count && (
                 <span className="font-mono text-[11px] tabular-nums opacity-70">
                   {t.count}

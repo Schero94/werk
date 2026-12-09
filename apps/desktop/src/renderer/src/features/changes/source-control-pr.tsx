@@ -10,7 +10,6 @@ import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
 import {
   CheckCircle2Icon,
   CheckIcon,
-  ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
   GitBranchIcon,
@@ -145,98 +144,34 @@ function formatReviewDecision(decision: string | null): {
   return {label: 'None', tone: 'muted'};
 }
 
-/**
- * Elevated 2-line PR glance card pinned in the Source Control header.
- * Clicking it switches to the PR tab.
- */
-export function PrGlanceStrip({
-  pr,
+/** Inline PR check status and number shown inside the Source Control PR tab. */
+export function PrTabStatus({
+  number,
   view,
-  active,
-  onClick,
 }: {
-  pr: {
-    number: number;
-    title: string;
-    state: BranchPr['state'] | PullRequestInfo['state'];
-    isDraft?: boolean;
-  };
+  number: number;
   view: ChecksView | null;
-  active: boolean;
-  onClick: () => void;
-}) {
+}): ReactNode {
   const summary = summarizeChecksView(view);
-  const meta = prStateMeta(pr.state, pr.isDraft);
-  const Icon = meta.icon;
-  const review = summary ? formatReviewDecision(summary.reviewDecision) : null;
+  let statusIcon: ReactNode = null;
+
+  if (summary && summary.total > 0) {
+    if (summary.failed > 0) {
+      statusIcon = <XCircleIcon size={10} className="text-diff-delete-ink" />;
+    } else if (summary.pending > 0) {
+      statusIcon = <Loader2Icon size={10} className="animate-spin" />;
+    } else {
+      statusIcon = (
+        <CheckCircle2Icon size={10} className="text-diff-insert-ink" />
+      );
+    }
+  }
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'mt-2.5 flex w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2.5 py-2 text-left transition-colors',
-        active
-          ? 'bg-selected/12 ring-1 ring-selected/25'
-          : 'bg-surface hover:bg-floor-hover',
-      )}
-    >
-      <Icon size={13} className={cn('shrink-0', meta.iconClass)} />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="font-mono text-[12px] font-semibold text-ink tabular-nums">
-            #{pr.number}
-          </span>
-          <span className="truncate text-[12px] text-muted-soft">
-            {pr.title}
-          </span>
-        </div>
-        <div className="mt-0.5 flex items-center gap-2.5 text-[11px] text-muted-soft tabular-nums">
-          {summary ? (
-            <>
-              {summary.total > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  {summary.failed > 0 ? (
-                    <XCircleIcon size={10} className="text-diff-delete-ink" />
-                  ) : summary.pending > 0 ? (
-                    <Loader2Icon size={10} className="animate-spin" />
-                  ) : (
-                    <CheckCircle2Icon
-                      size={10}
-                      className="text-diff-insert-ink"
-                    />
-                  )}
-                  {summary.passed}/{summary.total} checks
-                </span>
-              )}
-              {summary.openThreads > 0 && (
-                <span className="inline-flex items-center gap-1">
-                  <MessageSquareIcon size={10} />
-                  {summary.openThreads} open
-                </span>
-              )}
-              {review?.tone === 'good' && (
-                <span className="inline-flex items-center gap-0.5 text-diff-insert-ink">
-                  <CheckIcon size={10} />
-                  Approved
-                </span>
-              )}
-              {review?.tone === 'warn' && (
-                <span className="inline-flex items-center gap-0.5 text-diff-delete-ink">
-                  Changes requested
-                </span>
-              )}
-              {summary.total === 0 &&
-                summary.openThreads === 0 &&
-                review?.tone === 'muted' && <span>{meta.label}</span>}
-            </>
-          ) : (
-            <span>{meta.label}</span>
-          )}
-        </div>
-      </div>
-      <ChevronRightIcon size={13} className="shrink-0 text-muted-soft" />
-    </button>
+    <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums opacity-80">
+      {statusIcon}
+      <span>#{number}</span>
+    </span>
   );
 }
 
