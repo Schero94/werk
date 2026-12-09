@@ -1,7 +1,49 @@
-/** Whether the user is part-way through writing outside `within`: a field or text box holds the focus with text in it. */
-function writingElsewhere(within: Element | null): boolean {
+/**
+ * What a pane of the thread area shows that `el` is part of: the conversation's box or a tab's, each marked with
+ * `data-pane-content` and its id. With the area split more than one is in view, and the keyboard is in one of them.
+ */
+export const paneContentOf = (el: Element | null): HTMLElement | null =>
+  el?.closest<HTMLElement>('[data-pane-content]') ?? null;
+
+/**
+ * Puts the keyboard in the composer inside `box` (the conversation's), after what's written there, where the typing
+ * goes on. False when there's none to take it: a conversation that can't be written to.
+ */
+export function focusComposerIn(box: Element | null | undefined): boolean {
+  const composer = box?.querySelector<HTMLElement>('[data-composer-input]');
+  if (!composer) return false;
+
+  composer.focus({preventScroll: true});
+  const selection = window.getSelection();
+  selection?.selectAllChildren(composer);
+  selection?.collapseToEnd();
+
+  return true;
+}
+
+/**
+ * Whether the user is at work outside `within`: a field or text box holds the focus with text in it, or the keyboard
+ * is in another pane. There it counts whatever it's on: a terminal and an editor take their keys through a field
+ * that's always empty, and a tab of that pane's strip or its close button is a press of Enter away from acting.
+ */
+function workingElsewhere(within: Element | null): boolean {
   const at = document.activeElement;
   if (!(at instanceof HTMLElement) || within?.contains(at)) return false;
+
+  const pane = paneContentOf(at);
+  if (pane && within && !pane.contains(within)) return true;
+
+  // A pane's strip sits in its frame (`data-pane`), which names what the pane shows (`data-front`).
+  const strip = pane
+    ? undefined
+    : at.closest<HTMLElement>('[data-pane]')?.dataset.front;
+
+  if (
+    strip !== undefined &&
+    within &&
+    paneContentOf(within)?.dataset.paneContent !== strip
+  )
+    return true;
 
   if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement)
     return at.value !== '';
@@ -11,12 +53,13 @@ function writingElsewhere(within: Element | null): boolean {
 
 /**
  * Gives the keys to something that just appeared on its own (a card the agent put in the transcript), so it can be
- * answered from the keyboard, unless the user is in the middle of writing: a half-written message keeps the focus,
- * and its Enter never lands on the card. `within` is the card when `el` is a field inside it.
+ * answered from the keyboard, unless the user is at work somewhere else: a half-written message keeps the focus, as
+ * does a terminal or a file in the pane beside the conversation, and their Enter never lands on the card. `within`
+ * is the card when `el` is a field inside it.
  */
 export function focusArrived(
   el: HTMLElement | null | undefined,
   within: Element | null = el ?? null,
 ): void {
-  if (el && !writingElsewhere(within)) el.focus({preventScroll: true});
+  if (el && !workingElsewhere(within)) el.focus({preventScroll: true});
 }
