@@ -1,6 +1,9 @@
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {worktreeService} from '../worktrees/worktree-service';
+import {
+  worktreeService,
+  type WorktreeService,
+} from '../worktrees/worktree-service';
 
 type WorktreeHandlers = Pick<
   Handlers,
@@ -28,9 +31,10 @@ type WorktreeHandlers = Pick<
 >;
 
 /** The worktree calls, forwarded to the worktree service; the git queue's jobs are run or dropped here. */
-export function worktreeHandlers(ctx: AppContext): WorktreeHandlers {
-  const s = worktreeService(ctx);
-
+export function worktreeHandlers(
+  ctx: AppContext,
+  s: WorktreeService = worktreeService(ctx),
+): WorktreeHandlers {
   return {
     getWorktreeStatus: s.status,
     getWorktreePrs: s.prs,

@@ -31,6 +31,8 @@ import {
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
+
 /**
  * The quiet line under the composer: the folders the thread works in and the branch, on the left, and the thread's
  * cost and a button that opens a terminal there, on the right. Shown under a new thread's composer and the docked one alike.
@@ -74,6 +76,7 @@ export function WorkspaceLine({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const cloud = placement === 'cloud';
+  const freshPicked = useFreshWorktree(project.id, placement);
 
   const loadStatus = useCallback(() => {
     return host
@@ -123,8 +126,11 @@ export function WorkspaceLine({
       ].join(', ') || null
     : null;
 
+  const isGit = Boolean(status?.git);
   const canSwitch = !!onPlacement && (placements?.length ?? 0) > 1;
-  const canPickPlace = !!onPlace && (worktrees.length > 0 || !!onNewWorktree);
+  const canPickPlace =
+    !!onPlace && (worktrees.length > 0 || isGit || !!onNewWorktree);
+
   const canPickBranch = !canPickPlace && !worktree && !!currentBranch;
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
   const mainLabel = currentBranch ?? localName;
@@ -306,6 +312,19 @@ export function WorkspaceLine({
       ? defaultBranch
       : null;
 
+  // A blank thread can start in a new worktree of its own in any git workspace, even when the sidebar is collapsed.
+  const freshOffered = !!onPlace && isGit;
+  const fresh = freshOffered
+    ? {
+        on: freshPicked.on,
+        base: defaultBranch,
+        first: freshPicked.byDefault,
+        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+      }
+    : undefined;
+
+  const freshNow = !!fresh?.on && !worktreeId;
+
   const stuckWorktree = (w: Project['worktrees'][number]) =>
     !!defaultBranch &&
     currentBranch !== defaultBranch &&
@@ -347,7 +366,19 @@ export function WorkspaceLine({
         })
       : [];
 
-  const branchContent = (
+  const branchContent = freshNow ? (
+    <>
+      <GitForkIcon size={11} className="shrink-0" />
+      <span className="shrink-0">New worktree</span>
+      {defaultBranch && (
+        <span className="inline-flex min-w-0 shrink items-center gap-[5px] text-muted-soft">
+          <span className="shrink-0">from</span>
+          <GitBranchIcon size={11} className="shrink-0" />
+          <span className="min-w-0 max-w-[96px] truncate">{defaultBranch}</span>
+        </span>
+      )}
+    </>
+  ) : (
     <>
       {/* A worktree's icon, as on its row in the sidebar. */}
       {worktree ? (
@@ -381,6 +412,7 @@ export function WorkspaceLine({
         mainLabel={mainLabel}
         onPlace={onPlace}
         onNewWorktree={onNewWorktree}
+        fresh={fresh}
         align="start"
         side="top"
         triggerClassName={branchTriggerClass}
@@ -470,48 +502,58 @@ export function WorkspaceLine({
               align="start"
               className="max-w-sm flex-col items-start gap-1.5 px-3 py-2 font-normal"
             >
-              <div className="flex w-full items-start gap-2.5">
-                <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
-                  Branch
+              {freshNow ? (
+                <span className="text-[11.5px] leading-4 text-muted-ink">
+                  Starts in a new worktree
+                  {defaultBranch ? ` from ${defaultBranch}` : ''}, its branch
+                  named from your first message.
                 </span>
-                <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-ink">
-                  {worktree ? (
-                    <GitForkIcon
-                      size={11}
-                      className="mt-0.5 shrink-0 text-muted-soft"
-                    />
-                  ) : (
-                    <GitBranchIcon
-                      size={11}
-                      className="mt-0.5 shrink-0 text-muted-soft"
-                    />
+              ) : (
+                <>
+                  <div className="flex w-full items-start gap-2.5">
+                    <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                      Branch
+                    </span>
+                    <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-ink">
+                      {worktree ? (
+                        <GitForkIcon
+                          size={11}
+                          className="mt-0.5 shrink-0 text-muted-soft"
+                        />
+                      ) : (
+                        <GitBranchIcon
+                          size={11}
+                          className="mt-0.5 shrink-0 text-muted-soft"
+                        />
+                      )}
+                      <span>{branch}</span>
+                    </span>
+                  </div>
+                  {base && (
+                    <div className="flex w-full items-start gap-2.5">
+                      <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                        Base
+                      </span>
+                      <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-muted-ink">
+                        <GitBranchIcon
+                          size={11}
+                          className="mt-0.5 shrink-0 text-muted-soft"
+                        />
+                        <span>{base}</span>
+                      </span>
+                    </div>
                   )}
-                  <span>{branch}</span>
-                </span>
-              </div>
-              {base && (
-                <div className="flex w-full items-start gap-2.5">
-                  <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
-                    Base
-                  </span>
-                  <span className="inline-flex min-w-0 items-start gap-1.5 font-mono text-[11.5px] leading-4 break-all text-muted-ink">
-                    <GitBranchIcon
-                      size={11}
-                      className="mt-0.5 shrink-0 text-muted-soft"
-                    />
-                    <span>{base}</span>
-                  </span>
-                </div>
-              )}
-              {!worktree && !cloud && (
-                <div className="flex w-full items-center gap-2.5">
-                  <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
-                    Where
-                  </span>
-                  <span className="text-[11.5px] leading-4 text-muted-ink">
-                    Local checkout
-                  </span>
-                </div>
+                  {!worktree && !cloud && (
+                    <div className="flex w-full items-center gap-2.5">
+                      <span className="w-11 shrink-0 text-[11px] leading-4 text-muted-soft">
+                        Where
+                      </span>
+                      <span className="text-[11.5px] leading-4 text-muted-ink">
+                        Local checkout
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
             </TooltipContent>
           </Tooltip>

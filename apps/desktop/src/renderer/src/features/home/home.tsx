@@ -31,6 +31,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  pickFreshWorktree,
+  useFreshWorktree,
+} from '@/features/composer/fresh-worktree';
 import {McpLogo} from '@/features/mcp';
 import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
@@ -487,9 +491,9 @@ export function PixelDither() {
 }
 
 /**
- * "on <place>" under the greeting: where the new thread starts, Local by its branch or a worktree by its name, as a
- * menu to start it elsewhere. Only shown when the project has worktrees on this machine; with just the main checkout
- * there is nothing to choose.
+ * "on <place>" under the greeting: where the new thread starts, Local by its branch, a worktree by its name, or a new
+ * worktree, as a menu to start it elsewhere. Only shown when there's a choice: worktrees on this machine, or a new one
+ * to make.
  */
 function PlacePicker({
   project,
@@ -505,16 +509,24 @@ function PlacePicker({
   onNewWorktree?: () => void;
 }) {
   const worktrees = project.worktrees.filter(w => w.placement === placement);
-  const shown = worktrees.length > 0;
   const key = `${project.id}:${placement}`;
+  const freshPicked = useFreshWorktree(project.id, placement);
 
   // The branch git last gave for this project and placement; undefined while it hasn't answered yet.
-  const [read, setRead] = useState<{key: string; branch: string | null}>();
+  const [read, setRead] = useState<{
+    key: string;
+    git: boolean;
+    branch: string | null;
+    defaultBranch?: string | null;
+  }>();
 
   // Until git answers, start from what the sidebar last read, so the line opens on the branch rather than on "Local"
   // and then jumping to it a moment later.
   const cached =
     read?.key === key ? null : cachedWorktreeStatus(project.id, placement);
+
+  const isGit = read?.key === key ? read.git : Boolean(cached?.git);
+  const shown = worktrees.length > 0 || isGit || !!onNewWorktree;
 
   let branch: string | null | undefined;
 
@@ -523,13 +535,21 @@ function PlacePicker({
 
   // Local's branch can change outside the app, so it's read again when the window comes back into focus.
   useEffect(() => {
-    if (!shown) return;
     let live = true;
     const load = () =>
       host
         .getWorktreeStatus(project.id, placement)
-        .then(s => live && setRead({key, branch: s.git ? s.branch : null}))
-        .catch(() => live && setRead({key, branch: null}));
+        .then(
+          s =>
+            live &&
+            setRead({
+              key,
+              git: s.git,
+              branch: s.git ? s.branch : null,
+              defaultBranch: s.git ? s.defaultBranch : null,
+            }),
+        )
+        .catch(() => live && setRead({key, git: false, branch: null}));
 
     load();
     window.addEventListener('focus', load);
@@ -538,7 +558,7 @@ function PlacePicker({
       live = false;
       window.removeEventListener('focus', load);
     };
-  }, [project.id, placement, shown, key]);
+  }, [project.id, placement, key]);
 
   if (!shown) return null;
 
@@ -548,15 +568,34 @@ function PlacePicker({
 
   const localName = placement === 'cloud' ? 'Cloud' : 'Local';
   const mainLabel = branch ?? localName;
-  const name = current ? current.name : mainLabel;
-  const Icon = current ? GitForkIcon : GitBranchIcon;
+  const defaultBranch =
+    read?.key === key
+      ? (read.defaultBranch ?? null)
+      : cached?.git
+        ? cached.defaultBranch
+        : null;
+
+  const fresh = isGit
+    ? {
+        on: freshPicked.on,
+        base: defaultBranch,
+        first: freshPicked.byDefault,
+        onPick: (on: boolean) => pickFreshWorktree(project.id, placement, on),
+      }
+    : undefined;
+
+  const freshNow = !!fresh?.on && !current;
+  let name = current ? current.name : mainLabel;
+  if (freshNow) name = 'a new worktree';
+
+  const Icon = current || freshNow ? GitForkIcon : GitBranchIcon;
 
   return (
     <p
       className={cn(
         'inline-flex max-w-56 items-center gap-1 text-[13px] text-muted-soft',
         // Nothing read yet on Local: hold the line's room but leave it blank rather than flash "Local".
-        !current && branch === undefined && 'invisible',
+        !current && !freshNow && branch === undefined && 'invisible',
       )}
     >
       <span className="shrink-0 opacity-70">on</span>
@@ -567,6 +606,7 @@ function PlacePicker({
         mainLabel={mainLabel}
         onPlace={onPlace}
         onNewWorktree={onNewWorktree}
+        fresh={fresh}
         title={`${name}. Choose where the thread starts`}
         triggerClassName="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-floor-hover hover:text-ink data-popup-open:text-ink"
       >

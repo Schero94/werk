@@ -24,6 +24,9 @@ import {cn} from '@/lib/utils';
 const placeItemClass =
   'pr-2 data-checked:bg-selected data-checked:text-ink [&_[data-slot=dropdown-menu-radio-item-indicator]]:hidden';
 
+/** The radio value of "A new worktree": no worktree id can be it. */
+const FRESH = '@fresh';
+
 /**
  * Dropdown menu for choosing which place (main checkout or a worktree on the current machine) a new thread starts in,
  * plus "New worktree…". Shared by the greeting's "on <place>" picker and the composer's workspace line.
@@ -35,6 +38,7 @@ export function PlaceMenu({
   mainLabel,
   onPlace,
   onNewWorktree,
+  fresh,
   align = 'center',
   side = 'bottom',
   title,
@@ -48,6 +52,16 @@ export function PlaceMenu({
   mainLabel: string;
   onPlace: (worktreeId: string | null) => void;
   onNewWorktree?: () => void;
+  /**
+   * "A new worktree from <base>": a worktree of its own made when the first message is sent, its branch named for you.
+   * `first` lists it above the main checkout, when it's the default.
+   */
+  fresh?: {
+    on: boolean;
+    base: string | null;
+    first: boolean;
+    onPick: (on: boolean) => void;
+  };
   align?: 'start' | 'center' | 'end';
   side?: 'top' | 'bottom';
   title?: string;
@@ -57,6 +71,22 @@ export function PlaceMenu({
   const worktrees = project.worktrees.filter(w => w.placement === placement);
   const branchOf = (w: (typeof worktrees)[number]) =>
     [...new Set(w.repos.map(r => r.branch))].join(', ');
+
+  const freshItem = fresh && (
+    <DropdownMenuRadioItem
+      value={FRESH}
+      className={placeItemClass}
+      title="A worktree of its own, made when you send the first message. Its branch is named from what you ask."
+    >
+      <GitForkIcon />
+      <span className="min-w-0 truncate">A new worktree</span>
+      {fresh.base && (
+        <span className={cn(menuMetaClass, 'max-w-36 truncate')}>
+          from {fresh.base}
+        </span>
+      )}
+    </DropdownMenuRadioItem>
+  );
 
   return (
     <DropdownMenu>
@@ -70,18 +100,28 @@ export function PlaceMenu({
         className="w-72 max-w-none text-left"
       >
         <DropdownMenuRadioGroup
-          value={worktreeId ?? ''}
+          value={fresh?.on && !worktreeId ? FRESH : (worktreeId ?? '')}
           onValueChange={v => {
+            if (v === FRESH) {
+              fresh?.onPick(true);
+              if (worktreeId) onPlace(null);
+
+              return;
+            }
+
             const next = (v as string) || null;
+            if (fresh?.on) fresh.onPick(false);
             if (next !== worktreeId) onPlace(next);
           }}
         >
           <DropdownMenuGroup>
             <DropdownMenuLabel>Start this thread in</DropdownMenuLabel>
+            {fresh?.first && freshItem}
             <DropdownMenuRadioItem value="" className={placeItemClass}>
               <GitBranchIcon />
               <span className="min-w-0 truncate">{mainLabel}</span>
             </DropdownMenuRadioItem>
+            {fresh && !fresh.first && freshItem}
             {worktrees.map(w => {
               const b = branchOf(w);
 
@@ -110,7 +150,7 @@ export function PlaceMenu({
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={onNewWorktree}>
               <PlusIcon size={13} />
-              New worktree…
+              {fresh ? 'New worktree on a branch…' : 'New worktree…'}
             </DropdownMenuItem>
           </>
         )}

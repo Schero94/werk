@@ -8,6 +8,7 @@ import {
   MessageIntent,
   MessageWhileRunning,
   NetworkAccess,
+  StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
 } from '../index.ts';
@@ -74,6 +75,7 @@ export const SettingsUpdate = z.strictObject({
   memoryAskFirst: z.boolean().optional(),
   autoWorktrees: z.boolean().optional(),
   autoThreads: z.boolean().optional(),
+  startThreadsIn: StartThreadsIn.optional(),
   /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
   worktreeCopy: z.array(text(200)).max(50).optional(),
   /** Days archived threads are kept before permanent deletion; 0 keeps them forever. */
@@ -142,6 +144,8 @@ export const MessageInput = z
     text: text(200_000),
     attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
     intent: MessageIntent.optional(),
+    /** When starting a blank thread in the main checkout, make a new worktree from the default branch and start there. */
+    freshWorktree: z.boolean().optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,

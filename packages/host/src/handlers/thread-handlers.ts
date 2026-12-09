@@ -40,6 +40,10 @@ import {
 import {forkThreadData} from '../threads/fork';
 import {threadAfterArchive} from '../threads/sidebar-order';
 import {threadOwnSettings} from '../threads/thread-defaults';
+import {
+  worktreeService,
+  type WorktreeService,
+} from '../worktrees/worktree-service';
 
 type ThreadHandlers = Pick<
   Handlers,
@@ -95,7 +99,10 @@ type ThreadHandlers = Pick<
   | 'getBranchPr'
 >;
 
-export function threadHandlers(ctx: AppContext): ThreadHandlers {
+export function threadHandlers(
+  ctx: AppContext,
+  worktrees: WorktreeService = worktreeService(ctx),
+): ThreadHandlers {
   const {settings, store} = ctx;
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
@@ -350,19 +357,27 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
       run(session.handle(msg));
     },
 
-    async sendMessage({text, attachments, intent}) {
-      // Read before waiting on images, so the message goes where the user sent it even if they switch meanwhile.
+    async sendMessage({text, attachments, intent, freshWorktree}) {
+      // Read before waiting on images or worktree creation, so the message goes where the user sent it even if they switch meanwhile.
       let threadId = store.activeThreadId;
       const projectId = store.activeProjectId;
+      const draftWorktreeId = store.draftWorktreeId;
+      const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
-
-      const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
         if (!projectId) throw new Error('Create a project to start.');
         ctx.runtime(projectId, null);
+        let worktreeId = draftWorktreeId ?? undefined;
+
+        if (!worktreeId && freshWorktree && !intent) {
+          worktreeId =
+            (await worktrees.createForNewThread(projectId, placement, text)) ??
+            undefined;
+        }
+
         const title =
           text.trim() ||
           attachments
@@ -375,7 +390,7 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
           projectId,
           title,
           modelId,
-          store.draftWorktreeId ?? undefined,
+          worktreeId,
           placement,
           threadOwnSettings(settings, modelId),
         ).id;
@@ -396,8 +411,19 @@ export function threadHandlers(ctx: AppContext): ThreadHandlers {
         throw err;
       }
 
-      if (created) ctx.activate(projectId, threadId);
-      else await claim(threadId);
+      if (created) {
+        // Only switch to the new thread if the user is still on the blank draft they sent from; don't yank them back if they navigated away while a worktree was being created.
+        const stillOnDraft =
+          store.activeProjectId === projectId &&
+          !store.activeThreadId &&
+          store.draftWorktreeId === draftWorktreeId;
+
+        if (stillOnDraft) ctx.activate(projectId, threadId);
+        else ctx.broadcastWorkspace();
+      } else {
+        await claim(threadId);
+      }
+
       // A git change waiting to run in the thread's place goes first; the message waits for it.
       const message = {text, attachments: saved, ...(intent ? {intent} : {})};
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);

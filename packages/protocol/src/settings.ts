@@ -177,6 +177,10 @@ export type CloudMachineSize = z.infer<typeof CloudMachineSize>;
 export const ThreadPlacementDefault = z.enum(['local', 'cloud']);
 export type ThreadPlacementDefault = z.infer<typeof ThreadPlacementDefault>;
 
+/** Where a new thread in a git project starts unless picked otherwise: the main checkout, or a new worktree of its own. */
+export const StartThreadsIn = z.enum(['checkout', 'worktree']);
+export type StartThreadsIn = z.infer<typeof StartThreadsIn>;
+
 /** Which feature flags are on, as the host resolves them; every flag is listed. */
 export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
 export type FeatureFlags = z.infer<typeof FeatureFlags>;
@@ -222,6 +226,8 @@ export const SettingsView = z.object({
   autoWorktrees: z.boolean(),
   /** The agent starts new threads without a card, where it proposed them. Off by default. */
   autoThreads: z.boolean(),
+  /** Where new threads in a git project start unless the user picks another place: `checkout` by default. */
+  startThreadsIn: StartThreadsIn,
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.

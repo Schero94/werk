@@ -10,7 +10,13 @@ import {
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
-import {CornerDownRightIcon, ListEndIcon, OctagonXIcon} from 'lucide-react';
+import {
+  CornerDownRightIcon,
+  GitBranchIcon,
+  GitForkIcon,
+  ListEndIcon,
+  OctagonXIcon,
+} from 'lucide-react';
 import {useState} from 'react';
 
 import {XIcon} from '@/components/icons';
@@ -28,6 +34,22 @@ import {host} from '@/lib/host';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
 import {useProjects} from './use-projects';
+
+const START_IN = [
+  {
+    value: 'checkout',
+    label: 'The main checkout',
+    description: 'On whatever branch it has out, usually the default one.',
+    icon: <GitBranchIcon size={12} />,
+  },
+  {
+    value: 'worktree',
+    label: 'A new worktree',
+    description:
+      'Its own worktree from the default branch, named from what you ask.',
+    icon: <GitForkIcon size={12} />,
+  },
+];
 
 const MESSAGE_MODES: {
   value: MessageWhileRunning;
@@ -253,6 +275,23 @@ export function AgentTab({
         hint="When the agent moves to its own branch or hands work to a new thread."
       >
         <SettingsCard>
+          <SettingsRow
+            title="Start new threads in"
+            description="Where a new thread starts in a git workspace. You can still pick another place under the composer for one thread."
+          >
+            <SettingsSelect
+              title="Start new threads in"
+              label={
+                START_IN.find(o => o.value === settings.startThreadsIn)?.label
+              }
+              value={settings.startThreadsIn}
+              aria-label="Start new threads in"
+              onValueChange={v =>
+                void onSave({startThreadsIn: v as 'checkout' | 'worktree'})
+              }
+              options={START_IN}
+            />
+          </SettingsRow>
           <SettingsRow
             title="Create worktrees without asking"
             description="The agent moves its thread into a new or existing worktree without a card. It still asks when there are uncommitted changes."

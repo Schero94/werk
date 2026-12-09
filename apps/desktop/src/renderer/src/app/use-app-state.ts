@@ -13,10 +13,21 @@ import type {
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
+import {
+  clearFreshWorktree,
+  freshWorktree,
+  setStartThreadsIn,
+} from '@/features/composer/fresh-worktree';
 import {homePlacement} from '@/features/sidebar/project-places';
 import {type Action, type Answer, emptyTranscript} from '@/features/transcript';
 import {type ChimeKind, playChime} from '@/lib/chime';
-import {host, HOST_RECONNECTED_EVENT, OPEN_THREAD_EVENT} from '@/lib/host';
+import {
+  host,
+  HOST_RECONNECTED_EVENT,
+  NEW_THREAD_EVENT,
+  OPEN_OVERVIEW_EVENT,
+  OPEN_THREAD_EVENT,
+} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {shareStructure} from './share-structure';
@@ -101,6 +112,10 @@ export function useAppState(callbacks: Callbacks) {
     [],
   );
 
+  useEffect(() => {
+    if (settings) setStartThreadsIn(settings.startThreadsIn);
+  }, [settings]);
+
   const [queued, setQueued] = useState<QueuedMessage[]>([]);
   const [botQueueState, setBotQueueState] = useState<{
     paused: boolean;
@@ -112,6 +127,7 @@ export function useAppState(callbacks: Callbacks) {
   // Background threads keep streaming events; only the open thread's belong in the transcript.
   const openThread = useRef<string | null>(null);
   const openProject = useRef<string | null>(null);
+  const openOverview = useRef(false);
   const seenSession = useRef(false);
   const lastWorkspace = useRef<Workspace | null>(null);
   // The projects that are bots' places: a turn finishing there chimes as a bot.
@@ -220,6 +236,9 @@ export function useAppState(callbacks: Callbacks) {
       seenSession.current = true;
       openThread.current = info.threadId;
       openProject.current = info.projectId;
+      openOverview.current =
+        info.threadId === null && Boolean(lastWorkspace.current?.overview);
+
       setSession(info);
       setQueued(info.queued);
       setBotQueueState({
@@ -289,6 +308,8 @@ export function useAppState(callbacks: Callbacks) {
         .then(w => {
           if (disposed || gen !== loadGen) return;
           lastWorkspace.current ??= w;
+          if (openThread.current === null && lastWorkspace.current.overview)
+            openOverview.current = true;
           setWorkspace(lastWorkspace.current);
         })
         .catch(onBootstrapError);
@@ -441,11 +462,17 @@ export function useAppState(callbacks: Callbacks) {
       // Main pushes the workspace before the session, so the thread that was open is already archived or gone in it.
       const was = openThread.current;
       const before = lastWorkspace.current?.threads.find(t => t.id === was);
+      const nowOverview =
+        info.threadId === null && Boolean(lastWorkspace.current?.overview);
+
       const navigated =
-        info.threadId !== was || info.projectId !== openProject.current;
+        info.threadId !== was ||
+        info.projectId !== openProject.current ||
+        nowOverview !== openOverview.current;
 
       // Main opens the next thread in the list, or a blank one when there's none.
       const replaced =
+        !nowOverview &&
         was !== null &&
         info.threadId !== was &&
         info.projectId === openProject.current &&
@@ -522,6 +549,7 @@ export function useAppState(callbacks: Callbacks) {
 
       openThread.current = id;
       openProject.current = t.projectId;
+      openOverview.current = false;
       setQueued(cached?.info.queued ?? []);
       setBotQueueState({
         paused: Boolean(cached?.info.botQueuePaused),
@@ -536,6 +564,7 @@ export function useAppState(callbacks: Callbacks) {
         activeThreadId: id,
         activeWorktreeId: t.worktreeId ?? null,
         activePlacement: t.placement ?? homePlacement(ws),
+        overview: false,
         threads: t.unread
           ? ws.threads.map(x => (x.id === id ? {...x, unread: false} : x))
           : ws.threads,
@@ -576,6 +605,19 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     window.addEventListener(OPEN_THREAD_EVENT, onOpen);
+
+    // Switching to Overview or a new thread cancels an in-flight optimistic thread open so its guard doesn't drop the
+    // incoming `{threadId: null}` session.
+    const cancelOpening = () => {
+      if (!opening.current) return;
+      clearTimeout(fallback);
+      fallback = undefined;
+      opening.current = null;
+      setOpeningThread(null);
+    };
+
+    window.addEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
+    window.addEventListener(NEW_THREAD_EVENT, cancelOpening);
 
     // After a remote event stream drops and reconnects, catch up the open thread so a turn that finished while
     // disconnected never stays stuck streaming.
@@ -631,6 +673,7 @@ export function useAppState(callbacks: Callbacks) {
               activeThreadId: o.placeOf.activeThreadId,
               activeWorktreeId: o.placeOf.activeWorktreeId,
               activePlacement: o.placeOf.activePlacement,
+              overview: false,
               threads: pushed.threads.some(x => x.id === o.thread && x.unread)
                 ? pushed.threads.map(x =>
                     x.id === o.thread ? {...x, unread: false} : x,
@@ -699,6 +742,8 @@ export function useAppState(callbacks: Callbacks) {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
+      window.removeEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
+      window.removeEventListener(NEW_THREAD_EVENT, cancelOpening);
       window.removeEventListener(HOST_RECONNECTED_EVENT, onReconnected);
       offEvent();
       offSession();
@@ -735,18 +780,39 @@ export function useAppState(callbacks: Callbacks) {
       try {
         const inputs = await toAttachmentInputs(attachments);
         if (attempt.stopped) return giveBack();
+
+        // A blank thread in the main checkout set to start in a new worktree asks the host to create it atomically on send.
+        const ws = lastWorkspace.current;
+        const projectId = ws?.activeProjectId;
+        const placement = ws?.activePlacement ?? 'local';
+        const wantFresh = Boolean(
+          !threadId &&
+          !intent &&
+          ws &&
+          projectId &&
+          !ws.activeThreadId &&
+          !ws.activeWorktreeId &&
+          freshWorktree(projectId, placement),
+        );
+
         const input = {
           text,
           attachments: inputs,
           ...(intent ? {intent} : {}),
+          ...(wantFresh ? {freshWorktree: true} : {}),
         };
 
         const started = await (threadId
           ? host.messageThread(threadId, input)
           : host.sendMessage(input));
 
+        if (started && wantFresh && projectId) {
+          clearFreshWorktree(projectId, placement);
+        }
+
         if (!started) giveBack();
       } catch (err) {
+        giveBack();
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       } finally {
         if (attemptRef.current === attempt) {

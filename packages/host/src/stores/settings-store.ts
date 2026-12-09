@@ -115,6 +115,8 @@ interface StoredSettings {
   autoWorktrees?: boolean;
   /** The agent starts new threads without a card; off when absent. */
   autoThreads?: boolean;
+  /** Where new threads in a git project start; the main checkout when absent. */
+  startThreadsIn?: 'checkout' | 'worktree';
   /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -418,6 +420,10 @@ export class SettingsStore {
     return this.data.autoThreads ?? false;
   }
 
+  get startThreadsIn(): 'checkout' | 'worktree' {
+    return this.data.startThreadsIn ?? 'checkout';
+  }
+
   get worktreeCopy(): readonly string[] {
     return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   }
@@ -610,6 +616,8 @@ export class SettingsStore {
     if (u.autoWorktrees !== undefined)
       this.data.autoWorktrees = u.autoWorktrees;
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
+    if (u.startThreadsIn !== undefined)
+      this.data.startThreadsIn = u.startThreadsIn;
     if (u.worktreeCopy !== undefined)
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
@@ -1149,6 +1157,7 @@ export class SettingsStore {
       memoryAskFirst: this.memoryAskFirst,
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
+      startThreadsIn: this.startThreadsIn,
       worktreeCopy: [...this.worktreeCopy],
       archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,

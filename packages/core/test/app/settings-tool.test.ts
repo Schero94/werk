@@ -172,6 +172,7 @@ function memoryHost() {
     memoryAskFirst: false,
     autoWorktrees: false,
     autoThreads: false,
+    startThreadsIn: 'checkout',
     worktreeCopy: ['.env*'],
     featureFlags: {cloud: false},
     archiveRetentionDays: 3,

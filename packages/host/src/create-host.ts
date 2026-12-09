@@ -32,9 +32,11 @@ import {WorkspaceStore} from './stores/workspace-store';
 import {WorkspaceRecords} from './stores/workspace/workspace-records';
 import {ArchivePurger} from './threads/archive-purge';
 import {reviewHandlers} from './threads/review';
+import {worktreeService} from './worktrees/worktree-service';
 
 function hostHandlers(ctx: AppContext) {
-  const threads = threadHandlers(ctx);
+  const worktrees = worktreeService(ctx);
+  const threads = threadHandlers(ctx, worktrees);
 
   return {
     ...settingsHandlers(ctx),
@@ -50,7 +52,7 @@ function hostHandlers(ctx: AppContext) {
     ...fileHandlers(ctx),
     ...usageHandlers(ctx),
     ...viewStateHandlers(ctx),
-    ...worktreeHandlers(ctx),
+    ...worktreeHandlers(ctx, worktrees),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
     ...checksHandlers(ctx),

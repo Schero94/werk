@@ -379,6 +379,25 @@ function synced(
   );
 }
 
+/** A branch name from the first words of a message, e.g. `fix-the-login-redirect`; null when nothing usable is left. */
+function branchFromMessage(text: string): string | null {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/[\s-]+/)
+    .filter(Boolean);
+
+  let name = '';
+
+  for (const w of words) {
+    const next = name ? `${name}-${w}` : w;
+    if (next.length > 40) break;
+    name = next;
+  }
+
+  return name || null;
+}
+
 /**
  * A project's threads work in places: a main checkout (Local on this computer, Cloud on the project's cloud machine,
  * `worktreeId` null) or one of its worktrees, each of which is on one of those two machines. Cloud mirrors Local: the
@@ -919,6 +938,76 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
+  /**
+   * Makes a new worktree for a thread that is about to start from a blank main-checkout draft, without changing what's
+   * open on the host. Returns the new worktree's id, or null when the workspace has no git repositories.
+   */
+  const createForNewThread = (
+    projectId: string,
+    placement: Placement,
+    text: string,
+  ): Promise<string | null> =>
+    exclusive(
+      projectId,
+      placement,
+      async () => {
+        const m = machineFor(projectId, placement);
+        const roots = await m.roots();
+        const first = roots[0];
+        if (!first) return null;
+        if (placement === 'cloud') await checkCloudDiskSpace(projectId);
+
+        const id = randomUUID();
+        const from =
+          roots.length === 1
+            ? ((await m.g.defaultBranch(first)) ?? undefined)
+            : undefined;
+
+        const slug = branchFromMessage(text);
+        let branch = slug ? `rokura/${slug}` : `rokura/${id.slice(0, 8)}`;
+
+        if (slug) {
+          const taken = (
+            await Promise.all(roots.map(r => m.g.branchExists(r, branch)))
+          ).some(Boolean);
+
+          if (taken) branch = `rokura/${id.slice(0, 8)}`;
+        }
+
+        let repos: WorktreeRepo[];
+
+        try {
+          repos = await wt.createWorktrees(
+            roots,
+            m.dirFor(id),
+            branch,
+            from,
+            m.g,
+            m.copy,
+          );
+        } catch (err) {
+          throw placement === 'cloud' ? classifyCloudGitError(err) : err;
+        }
+
+        store.addWorktree(projectId, {
+          id,
+          createdAt: Date.now(),
+          repos,
+          ...(placement === 'cloud' && {placement: 'cloud' as const}),
+        });
+
+        if (placement === 'local') {
+          void ctx.scripts.runHooksForTrigger(
+            {projectId, worktreeId: id, placement: 'local'},
+            'worktree:create',
+          );
+        }
+
+        return id;
+      },
+      true,
+    );
+
   const fetch: Handlers['fetchBranches'] = async (projectId, placement) => {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const m = machineFor(projectId, effective);
@@ -1370,6 +1459,7 @@ export function worktreeService(ctx: AppContext) {
     swap,
     open,
     create,
+    createForNewThread,
     fetch,
     branches,
     sync,
@@ -1384,3 +1474,5 @@ export function worktreeService(ctx: AppContext) {
     remove,
   };
 }
+
+export type WorktreeService = ReturnType<typeof worktreeService>;
