@@ -4,7 +4,12 @@ import {z} from 'zod';
 export const HOOK_TRIGGERS = [
   'worktree:create',
   'worktree:archive',
+  'worktree:land',
+  'agent:start',
   'agent:finished',
+  'thread:create',
+  'thread:archive',
+  'git:commit',
 ] as const;
 
 export type HookTrigger = (typeof HOOK_TRIGGERS)[number];

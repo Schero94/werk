@@ -1,4 +1,4 @@
-import {mkdirSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -282,7 +282,39 @@ export class AppContext {
     );
 
     this.triggers.add(this.loopEvents);
-    store.onArchived = ids => this.loopEvents.archived(ids);
+
+    store.onArchived = ids => {
+      this.loopEvents.archived(ids);
+
+      for (const id of ids) {
+        const meta = store.thread(id);
+
+        if (
+          meta &&
+          !meta.reviewOf &&
+          meta.placement === 'local' &&
+          !this.bots.ofProject(meta.projectId)
+        ) {
+          const place = {
+            projectId: meta.projectId,
+            worktreeId: meta.worktreeId,
+            placement: 'local' as const,
+          };
+
+          const mountPath = store.checkoutMounts(place)[0]?.path;
+          const effectivePlace =
+            meta.worktreeId && (!mountPath || !existsSync(mountPath))
+              ? {...place, worktreeId: null}
+              : place;
+
+          void this.scripts.runHooksForTrigger(
+            effectivePlace,
+            'thread:archive',
+            {LOOP_THREAD_ID: id},
+          );
+        }
+      }
+    };
 
     this.commitWatch = new GitCommitWatcher({
       active: () =>
@@ -292,7 +324,12 @@ export class AppContext {
             b.triggers?.some(
               t => t.enabled && t.when.event === 'git.committed',
             ),
-          ),
+          ) ||
+        store.projects.some(
+          p =>
+            !this.bots.ofProject(p.id) &&
+            p.hooks?.some(h => h.enabled && h.trigger === 'git:commit'),
+        ),
       listRepos: () => {
         if (env.cloudOnly) return [];
 
@@ -321,6 +358,29 @@ export class AppContext {
         });
 
         this.loopEvents.committed({...info, ...(threadId && {threadId})});
+
+        if (project && !this.bots.ofProject(info.projectId)) {
+          const matchingWorktree = (project.worktrees ?? []).find(
+            w =>
+              w.placement !== 'cloud' &&
+              w.repos.some(r => r.branch === info.branch),
+          );
+
+          void this.scripts.runHooksForTrigger(
+            {
+              projectId: info.projectId,
+              worktreeId: matchingWorktree?.id ?? null,
+              placement: 'local',
+            },
+            'git:commit',
+            {
+              LOOP_COMMIT_HASH: info.hash,
+              LOOP_COMMIT_BRANCH: info.branch,
+              LOOP_COMMIT_SUBJECT: info.subject,
+              ...(threadId && {LOOP_THREAD_ID: threadId}),
+            },
+          );
+        }
       },
     });
 
@@ -446,6 +506,37 @@ export class AppContext {
         this.bots.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
+
+        if (event.type === 'turn.started') {
+          const meta = store.thread(threadId);
+
+          if (
+            meta &&
+            !meta.reviewOf &&
+            meta.placement === 'local' &&
+            !this.bots.ofProject(meta.projectId)
+          ) {
+            const place = {
+              projectId: meta.projectId,
+              worktreeId: meta.worktreeId,
+              placement: 'local' as const,
+            };
+
+            const turns = this.threads
+              .cachedEvents(threadId)
+              .filter(e => e.type === 'turn.started').length;
+
+            if (turns <= 1) {
+              void this.scripts.runHooksForTrigger(place, 'thread:create', {
+                LOOP_THREAD_ID: threadId,
+              });
+            }
+
+            void this.scripts.runHooksForTrigger(place, 'agent:start', {
+              LOOP_THREAD_ID: threadId,
+            });
+          }
+        }
       },
       onTurnFinished: threadId => {
         void this.snapshots.request(threadId);
@@ -482,6 +573,7 @@ export class AppContext {
               placement: 'local',
             },
             'agent:finished',
+            {LOOP_THREAD_ID: threadId},
           );
         }
       },

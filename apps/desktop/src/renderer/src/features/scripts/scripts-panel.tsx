@@ -33,7 +33,12 @@ type ScriptsTab = 'scripts' | 'hooks';
 const HOOK_TRIGGER_LABELS: Record<HookTrigger, string> = {
   'worktree:create': 'On worktree create',
   'worktree:archive': 'On worktree archive',
+  'worktree:land': 'On worktree land',
+  'agent:start': 'Before agent starts',
   'agent:finished': 'After agent finishes',
+  'thread:create': 'On thread create',
+  'thread:archive': 'On thread archive',
+  'git:commit': 'On git commit',
 };
 
 function formatRunMeta(run: ScriptRunState | undefined): string | undefined {
@@ -599,8 +604,8 @@ export function ScriptsPanel({
           <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
             <p className="text-[12px] font-medium text-ink">No hooks yet</p>
             <p className="mt-1 text-[11px] text-muted-soft">
-              Run commands automatically when creating or archiving a worktree,
-              or after an agent finishes.
+              Run commands automatically on worktree, thread, agent, or git
+              lifecycle events.
             </p>
             {!creating && (
               <button

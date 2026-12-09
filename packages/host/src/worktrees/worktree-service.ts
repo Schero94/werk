@@ -528,11 +528,22 @@ export function worktreeService(ctx: AppContext) {
       : `${target} already has everything.`;
 
     // Everything is in the target now, so the worktree is done: close it, and its threads carry on in the main checkout.
+    const fireLandHook = () => {
+      if (m.placement === 'local') {
+        void ctx.scripts.runHooksForTrigger(
+          {projectId, worktreeId: null, placement: 'local'},
+          'worktree:land',
+        );
+      }
+    };
+
     try {
       const removed = await closeWorktree(projectId, worktreeId, {
         threads: 'local',
         force: false,
       });
+
+      fireLandHook();
 
       return result(
         `${message} Removed the worktree; its threads moved to ${m.label}.`,
@@ -543,6 +554,8 @@ export function worktreeService(ctx: AppContext) {
       );
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
+
+      fireLandHook();
 
       return result(message, {
         ...report,

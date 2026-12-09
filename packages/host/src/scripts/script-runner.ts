@@ -20,10 +20,12 @@ const TRUNCATED_SUFFIX = '… [truncated]';
 const STREAM_PUSH_MS = 80;
 /** Max wait (ms) for a worktree:archive hook before proceeding with removal. */
 const ARCHIVE_HOOK_TIMEOUT_MS = 60_000;
+/** Max pending event-driven hook runs queued per (place, hookId). */
+const MAX_QUEUED_HOOK_RUNS = 32;
 
 /** Strips ANSI CSI/OSC escape sequences so output renders cleanly in plain text. */
-// eslint-disable-next-line no-control-regex
 const ANSI_RE =
+  // eslint-disable-next-line no-control-regex
   /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))/g;
 
 function stripAnsi(text: string): string {
@@ -51,6 +53,15 @@ interface ActiveRun {
   done: Promise<ScriptRunState>;
 }
 
+interface QueuedHookRun {
+  place: Place;
+  hookId: string;
+  trigger: HookTrigger;
+  command: string;
+  env: Record<string, string>;
+  resolve: () => void;
+}
+
 /**
  * Runs project scripts and lifecycle hooks in local checkouts, streaming their output and letting callers stop or
  * inspect them.
@@ -58,6 +69,8 @@ interface ActiveRun {
 export class ScriptRunner {
   /** Keyed by `${placeKey}::${itemId}`. */
   private readonly runs = new Map<string, ActiveRun>();
+  /** Pending FIFO event-driven hook runs keyed by `${placeKey}::${hookId}`. */
+  private readonly hookQueues = new Map<string, QueuedHookRun[]>();
   /** Pending throttled change notifications keyed by projectId. */
   private readonly pendingPush = new Map<
     string,
@@ -106,12 +119,22 @@ export class ScriptRunner {
       );
     }
 
-    return this.startCommand(place, input.id, input.kind, command).state;
+    const key = `${placeKey(place)}::${input.id}`;
+    this.clearHookQueue(key);
+
+    const active = this.startCommand(place, input.id, input.kind, command);
+
+    if (input.kind === 'hook') {
+      void active.done.finally(() => this.drainHookQueue(key));
+    }
+
+    return active.state;
   }
 
   /** Stops a running script or hook in `place`. Returns whether a running process was signalled. */
   stop(place: Place, id: string): boolean {
     const key = `${placeKey(place)}::${id}`;
+    this.clearHookQueue(key);
     const entry = this.runs.get(key);
     if (!entry?.child || entry.state.status !== 'running') return false;
 
@@ -129,6 +152,10 @@ export class ScriptRunner {
     const suffix = `::${id}`;
     const prefix = `${projectId}:`;
 
+    this.clearHookQueuesMatching(
+      key => key.startsWith(prefix) && key.endsWith(suffix),
+    );
+
     for (const [key, entry] of this.runs) {
       if (!key.startsWith(prefix) || !key.endsWith(suffix)) continue;
       if (entry.child) this.killChild(entry.child);
@@ -142,6 +169,8 @@ export class ScriptRunner {
   stopPlace(place: Place): void {
     const prefix = `${placeKey(place)}::`;
     let changed = false;
+
+    this.clearHookQueuesMatching(key => key.startsWith(prefix));
 
     for (const [key, entry] of this.runs) {
       if (!key.startsWith(prefix)) continue;
@@ -169,6 +198,8 @@ export class ScriptRunner {
 
     const prefix = `${projectId}:`;
 
+    this.clearHookQueuesMatching(key => key.startsWith(prefix));
+
     for (const [key, entry] of this.runs) {
       if (!key.startsWith(prefix)) continue;
 
@@ -183,9 +214,14 @@ export class ScriptRunner {
 
   /**
    * Runs every enabled hook on `place.projectId` matching `trigger`.
+   * Event-driven runs for the same `(place, hookId)` are queued FIFO rather than killing an in-flight run.
    * For `worktree:archive`, awaits completion (bounded by timeout) so cleanup finishes before the folder disappears.
    */
-  async runHooksForTrigger(place: Place, trigger: HookTrigger): Promise<void> {
+  async runHooksForTrigger(
+    place: Place,
+    trigger: HookTrigger,
+    extraEnv?: Record<string, string>,
+  ): Promise<void> {
     const project = this.store.project(place.projectId);
     const matching = (project?.hooks ?? []).filter(
       h => h.enabled && h.trigger === trigger && h.command.trim().length > 0,
@@ -193,22 +229,54 @@ export class ScriptRunner {
 
     if (matching.length === 0) return;
 
-    const runs: ActiveRun[] = [];
+    const dones: Promise<void>[] = [];
+    const hookEnv: Record<string, string> = {
+      LOOP_HOOK_TRIGGER: trigger,
+      ...extraEnv,
+    };
 
     for (const hook of matching) {
-      try {
-        runs.push(this.startCommand(place, hook.id, 'hook', hook.command));
-      } catch (err) {
-        console.error(`Hook ${hook.id} (${trigger}) failed to start:`, err);
-      }
+      dones.push(
+        new Promise<void>(resolve => {
+          const item: QueuedHookRun = {
+            place,
+            hookId: hook.id,
+            trigger,
+            command: hook.command,
+            env: hookEnv,
+            resolve,
+          };
+
+          const key = `${placeKey(place)}::${hook.id}`;
+          const existing = this.runs.get(key);
+          const busy =
+            existing?.state.status === 'running' || this.hookQueues.has(key);
+
+          if (busy) {
+            const queue = this.hookQueues.get(key) ?? [];
+
+            if (queue.length >= MAX_QUEUED_HOOK_RUNS) {
+              const dropped = queue.shift();
+              dropped?.resolve();
+            }
+
+            queue.push(item);
+            this.hookQueues.set(key, queue);
+
+            return;
+          }
+
+          this.startQueuedHook(key, item);
+        }),
+      );
     }
 
-    if (trigger === 'worktree:archive' && runs.length > 0) {
+    if (trigger === 'worktree:archive' && dones.length > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined;
 
       try {
         await Promise.race([
-          Promise.allSettled(runs.map(r => r.done)),
+          Promise.allSettled(dones),
           new Promise<void>(resolve => {
             timer = setTimeout(resolve, ARCHIVE_HOOK_TIMEOUT_MS);
             timer.unref();
@@ -225,6 +293,8 @@ export class ScriptRunner {
     for (const timer of this.pendingPush.values()) clearTimeout(timer);
     this.pendingPush.clear();
 
+    this.clearHookQueuesMatching(() => true);
+
     for (const entry of this.runs.values()) {
       if (entry.child) {
         this.killChild(entry.child);
@@ -235,11 +305,64 @@ export class ScriptRunner {
     this.runs.clear();
   }
 
+  private startQueuedHook(key: string, item: QueuedHookRun): void {
+    let active: ActiveRun;
+
+    try {
+      active = this.startCommand(
+        item.place,
+        item.hookId,
+        'hook',
+        item.command,
+        item.env,
+      );
+    } catch (err) {
+      console.error(
+        `Hook ${item.hookId} (${item.trigger}) failed to start:`,
+        err,
+      );
+
+      item.resolve();
+      this.drainHookQueue(key);
+
+      return;
+    }
+
+    void active.done.finally(() => {
+      item.resolve();
+      this.drainHookQueue(key);
+    });
+  }
+
+  private drainHookQueue(key: string): void {
+    if (this.runs.get(key)?.state.status === 'running') return;
+    const queue = this.hookQueues.get(key);
+    if (!queue || queue.length === 0) return;
+
+    const next = queue.shift();
+    if (queue.length === 0) this.hookQueues.delete(key);
+    if (next) this.startQueuedHook(key, next);
+  }
+
+  private clearHookQueue(key: string): void {
+    const queue = this.hookQueues.get(key);
+    if (!queue) return;
+    this.hookQueues.delete(key);
+    for (const item of queue) item.resolve();
+  }
+
+  private clearHookQueuesMatching(predicate: (key: string) => boolean): void {
+    for (const key of this.hookQueues.keys()) {
+      if (predicate(key)) this.clearHookQueue(key);
+    }
+  }
+
   private startCommand(
     place: Place,
     id: string,
     kind: 'script' | 'hook',
     command: string,
+    extraEnv?: Record<string, string>,
   ): ActiveRun {
     const mounts = this.store.checkoutMounts(place);
     const cwd = mounts[0]?.path;
@@ -273,6 +396,7 @@ export class ScriptRunner {
         LOOP_WORKSPACE_PATH: cwd,
         ...(rootFolder && {LOOP_PROJECT_PATH: rootFolder}),
         ...(place.worktreeId && {LOOP_WORKTREE_ID: place.worktreeId}),
+        ...extraEnv,
       },
     });
 

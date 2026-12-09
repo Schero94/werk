@@ -50,6 +50,7 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
     createHook(projectId, input) {
       const created = store.addProjectHook(projectId, input);
       ctx.events.push('scriptsChanged', {projectId});
+      void ctx.commitWatch?.refresh();
 
       return created;
     },
@@ -57,6 +58,7 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
     updateHook(projectId, input) {
       const updated = store.updateProjectHook(projectId, input);
       ctx.events.push('scriptsChanged', {projectId});
+      void ctx.commitWatch?.refresh();
 
       return updated;
     },
@@ -64,6 +66,7 @@ export function scriptsHandlers(ctx: AppContext): ScriptsHandlers {
     deleteHook(projectId, hookId) {
       store.removeProjectHook(projectId, hookId);
       scripts.removeItem(projectId, hookId);
+      void ctx.commitWatch?.refresh();
     },
 
     runScript(place, input) {

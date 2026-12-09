@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -117,6 +117,35 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
     await handlers.deleteScript(project.id, script.id);
     await handlers.deleteScript(project.id, longScript.id);
 
+    // New triggers + hook environment variables.
+    const commitHook = await handlers.createHook(project.id, {
+      trigger: 'git:commit',
+      command:
+        'echo "trigger=$LOOP_HOOK_TRIGGER hash=$LOOP_COMMIT_HASH branch=$LOOP_COMMIT_BRANCH"',
+      enabled: true,
+    });
+
+    await runner.runHooksForTrigger(place, 'git:commit', {
+      LOOP_COMMIT_HASH: 'abc1234',
+      LOOP_COMMIT_BRANCH: 'main',
+    });
+
+    await waitFor(
+      () => runner.runsForPlace(place)[commitHook.id]?.status === 'succeeded',
+    );
+
+    const commitOutput =
+      runner.runsForPlace(place)[commitHook.id]?.output ?? [];
+
+    assert.ok(
+      commitOutput.some(l =>
+        l.includes('trigger=git:commit hash=abc1234 branch=main'),
+      ),
+      `Expected hook env output, got: ${commitOutput.join('\n')}`,
+    );
+
+    await handlers.deleteHook(project.id, commitHook.id);
+
     const finalView = await handlers.listScripts(place);
     assert.equal(finalView.scripts.length, 0);
     assert.equal(finalView.hooks.length, 1);
@@ -140,6 +169,7 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
       totalChars < 10_000,
       `Expected capped output, got ${totalChars} chars`,
     );
+
     assert.ok(
       hugeOutput.some(l => l.endsWith('… [truncated]')),
       'Expected truncated suffix on oversized line',
@@ -159,6 +189,98 @@ test('scriptsHandlers creates, updates, runs, stops, and deletes scripts and hoo
 
     runner.stopProject(project.id);
     assert.deepEqual(runner.runsForPlace(place), {});
+  } finally {
+    runner.shutdown();
+    await store.flush();
+    rmSync(dir, {recursive: true, force: true});
+    rmSync(workDir, {recursive: true, force: true});
+  }
+});
+
+test('runHooksForTrigger queues burst events FIFO without killing in-flight hook runs', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-scripts-burst-'));
+  const workDir = mkdtempSync(join(tmpdir(), 'loop-scripts-burst-cwd-'));
+  const logFile = join(workDir, 'burst.log');
+  const store = await WorkspaceStore.open(null, dir);
+  const events = new HostEvents();
+
+  const project = store.createProject({
+    name: 'Burst Project',
+    sources: [{kind: 'folder', path: workDir}],
+  });
+
+  const place: Place = {
+    projectId: project.id,
+    worktreeId: null,
+    placement: 'local',
+  };
+
+  const runner = new ScriptRunner(store, projectId =>
+    events.push('scriptsChanged', {projectId}),
+  );
+
+  const ctx = {store, scripts: runner, events} as unknown as AppContext;
+  const handlers = scriptsHandlers(ctx);
+
+  try {
+    const hook = await handlers.createHook(project.id, {
+      trigger: 'thread:archive',
+      command: `sleep 0.15 && echo "$LOOP_THREAD_ID" >> '${logFile}'`,
+      enabled: true,
+    });
+
+    void runner.runHooksForTrigger(place, 'thread:archive', {
+      LOOP_THREAD_ID: 'thread-1',
+    });
+
+    void runner.runHooksForTrigger(place, 'thread:archive', {
+      LOOP_THREAD_ID: 'thread-2',
+    });
+
+    void runner.runHooksForTrigger(place, 'thread:archive', {
+      LOOP_THREAD_ID: 'thread-3',
+    });
+
+    await waitFor(() => {
+      try {
+        const lines = readFileSync(logFile, 'utf8').trim().split('\n');
+
+        return lines.length === 3;
+      } catch {
+        return false;
+      }
+    });
+
+    await waitFor(
+      () => runner.runsForPlace(place)[hook.id]?.status === 'succeeded',
+    );
+
+    const lines = readFileSync(logFile, 'utf8').trim().split('\n');
+    assert.deepEqual(lines, ['thread-1', 'thread-2', 'thread-3']);
+
+    // Event-driven hook arriving during a manual hook run drains once the manual run finishes.
+    const manualRun = await handlers.runScript(place, {
+      id: hook.id,
+      kind: 'hook',
+    });
+
+    assert.equal(manualRun.status, 'running');
+
+    void runner.runHooksForTrigger(place, 'thread:archive', {
+      LOOP_THREAD_ID: 'after-manual',
+    });
+
+    await waitFor(() => {
+      try {
+        return readFileSync(logFile, 'utf8').includes('after-manual');
+      } catch {
+        return false;
+      }
+    });
+
+    await waitFor(
+      () => runner.runsForPlace(place)[hook.id]?.status === 'succeeded',
+    );
   } finally {
     runner.shutdown();
     await store.flush();
