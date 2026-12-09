@@ -88,7 +88,7 @@ export function StartError({
           onClick={onEditProject}
           className="bg-ink font-medium text-surface hover:bg-ink/85 hover:text-surface"
         >
-          Edit workspace
+          Workspace settings
           <ArrowRightIcon />
         </Button>
       ) : (

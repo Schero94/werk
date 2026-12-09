@@ -3,14 +3,14 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon, ListIcon} from 'lucide-react';
+import {ArchiveIcon, LayoutGridIcon} from 'lucide-react';
 import {type ReactNode, useMemo} from 'react';
 
 import {
   ChevronRightIcon,
   ComposeIcon,
   MoreIcon,
-  PencilIcon,
+  SettingsIcon,
   TerminalIcon,
   TrashIcon,
 } from '@/components/icons';
@@ -120,9 +120,14 @@ export function ProjectSection({
                 Open terminal
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={() => onEditProject(project, 'threads')}>
-              <ListIcon size={13} />
-              All threads
+            <DropdownMenuItem
+              onClick={() => {
+                onOpenThread?.();
+                void host.openOverview(project.id);
+              }}
+            >
+              <LayoutGridIcon size={13} />
+              Overview
             </DropdownMenuItem>
           </>
         )
@@ -245,7 +250,7 @@ function PlainProjectRow({
     workspace.activeProjectId === project.id &&
     (activeThread
       ? !activeThread.worktreeId && activeThread.placement !== 'cloud'
-      : workspace.activeThreadId === null);
+      : workspace.activeThreadId === null && !workspace.overview);
 
   const go = () => {
     if (here) return onNewThread();
@@ -393,8 +398,8 @@ export function ProjectMenu({
         )}
         {extra}
         <DropdownMenuItem onClick={onEdit}>
-          <PencilIcon size={13} />
-          Edit workspace
+          <SettingsIcon size={13} />
+          Workspace settings
         </DropdownMenuItem>
         {threadIds && (
           <DropdownMenuItem
