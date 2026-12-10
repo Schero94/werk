@@ -58,6 +58,20 @@ export function numberFlag(flags, name, fallback) {
   return n;
 }
 
+/**
+ * The label `--shot` gives its screenshot, or undefined without the flag. Throws when it has none: the flag came
+ * last, or the flag after it was taken for the label (`--shot --cancel` would drop for real).
+ */
+export function shotLabel(flags) {
+  const {shot} = flags;
+  if (shot === undefined) return undefined;
+
+  if (typeof shot !== 'string' || !shot || shot.startsWith('--'))
+    throw new Error('--shot takes a label for the screenshot');
+
+  return shot;
+}
+
 /** A point given as "x,y", in CSS pixels; null when the value isn't one. */
 export function parsePoint(value) {
   const m = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(

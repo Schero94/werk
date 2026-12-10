@@ -4,7 +4,13 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {numberFlag, parseArgs, parsePoint, pointIn} from './lib/args.mjs';
+import {
+  numberFlag,
+  parseArgs,
+  parsePoint,
+  pointIn,
+  shotLabel,
+} from './lib/args.mjs';
 import {
   boxOf,
   describe,
@@ -358,13 +364,18 @@ const commands = {
   drag: ({positionals, flags, task}) =>
     withPage(async cdp => {
       const {node} = await target(cdp, positionals, flags);
-      const from = await boxOf(cdp, node.backendDOMNodeId);
       const where = String(need(flags.to, '--to <ref|x,y>'));
       let to;
+      let label;
 
-      if (flags.shot === true)
-        throw new LoopctlError('--shot takes a label for the screenshot');
+      try {
+        label = shotLabel(flags);
+      } catch (err) {
+        throw new LoopctlError(err.message);
+      }
 
+      // The target first: measuring an element scrolls it into view, which can move what's dragged (a tab in a strip
+      // that scrolls), and the press has to land on it.
       if (/^e\d+$/.test(where)) {
         const box = await boxOf(cdp, Number(where.slice(1))).catch(() => {
           throw new LoopctlError(
@@ -384,14 +395,15 @@ const commands = {
           throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
       }
 
+      const from = await boxOf(cdp, node.backendDOMNodeId);
       let held;
 
       const how = await drag(
         cdp,
         {x: from.cx, y: from.cy},
         to,
-        typeof flags.shot === 'string'
-          ? async () => (held = await screenshot(cdp, task, flags.shot))
+        label
+          ? async () => (held = await screenshot(cdp, task, label))
           : undefined,
         {cancel: Boolean(flags.cancel)},
       );

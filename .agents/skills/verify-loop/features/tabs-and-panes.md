@@ -28,7 +28,7 @@ tabs and pick Move tab to split, then Right. Or drag the tab to the right edge o
 
 ```sh
 pnpm loopctl click tab greet.ts --right --task t
-pnpm loopctl click menuitem "Move tab to split" --task t   # opens the submenu
+pnpm loopctl hover menuitem "Move tab to split" --task t   # opens the submenu
 pnpm loopctl click menuitem Right --task t
 pnpm loopctl click tab greet.ts --right --task t
 pnpm loopctl click menuitem "Pin tab" --task t             # or a swatch: menuitem Blue, menuitem "No colour"
@@ -48,8 +48,8 @@ End state: one `[data-pane]` per pane, each with its `role=tab` elements; `data-
 - A held tab's screenshot shows where it would land, not the tab under the pointer: the system draws that.
 - Tabs keep their names when they move, so `tab "Chat"` finds the chat in whichever pane has it. `button "New
   artefact"` is there once per pane: pick with `--nth` (0-based, in the panes' order).
-- Move tab to split also opens when the pointer rests on it, and a click then closes it again: check the snapshot
-  for `(expanded)` before clicking a direction.
+- Move tab to split opens when the pointer rests on it, and a click on it then closes it again: `hover` it.
+- Close is named with its key: `click menuitem "/^Close .W$/"`.
 - Change title puts a `textbox "Tab name"` in the tab's place with the keyboard in it: `press Meta+A`, `insert`,
   `press Enter`.
 - Escape in a file, artefact or browser tab brings the chat to the front, so don't press it to dismiss a menu

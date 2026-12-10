@@ -16,6 +16,7 @@ import {
   parseArgs,
   parsePoint,
   pointIn,
+  shotLabel,
 } from '../lib/args.mjs';
 import {findNodes, formatTree, suggestions} from '../lib/ax.mjs';
 import {parseKey} from '../lib/input.mjs';
@@ -55,6 +56,16 @@ test('parseArgs: --cancel takes no value, so the flag after it is still read', (
 
   assert.equal(flags.cancel, true);
   assert.equal(flags.task, 'demo');
+});
+
+test('shotLabel refuses a --shot with no label, or with the next flag taken for one', () => {
+  const flagsOf = (...argv) => parseArgs(['drag', ...argv]).flags;
+
+  assert.equal(shotLabel(flagsOf('--to', '10,20')), undefined);
+  assert.equal(shotLabel(flagsOf('--shot', 'outline', '--cancel')), 'outline');
+  assert.throws(() => shotLabel(flagsOf('--shot', '--cancel')), /--shot takes/);
+  assert.throws(() => shotLabel(flagsOf('--shot')), /--shot takes/);
+  assert.throws(() => shotLabel(flagsOf('--shot=')), /--shot takes/);
 });
 
 test('parsePoint reads "x,y" and nothing else', () => {
