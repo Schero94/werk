@@ -4,7 +4,6 @@ import {
   DEFAULT_WORKTREE_COPY,
   type Project,
   type ProjectIcon,
-  type ThreadSummary,
   type WorktreeCopy,
   worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
@@ -48,8 +47,6 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {BoardPage} from '@/features/board/board-page';
-import {useFeatureFlag} from '@/features/feature-flags';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
@@ -105,20 +102,13 @@ const splitPatterns = (s: string) =>
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
   project,
-  threads = [],
   tab = 'general',
-  runningThreadIds,
-  onOpenModelSettings,
   onClose,
 }: {
   project?: Project;
-  threads?: ThreadSummary[];
   tab?: ProjectTabId;
-  runningThreadIds?: ReadonlySet<string>;
-  onOpenModelSettings?: () => void;
   onClose: () => void;
 }) {
-  const boardOn = useFeatureFlag('board');
   const [name, setName] = useState(project?.name ?? '');
   // A new project starts with a random icon, shown here so it can be changed or reset before creating.
   const [icon, setIcon] = useState<ProjectIcon | null>(() =>
@@ -360,30 +350,7 @@ export function ProjectPage({
     );
   }
 
-  const effectiveTab: ProjectTabId =
-    tab === 'board' && !boardOn ? 'general' : tab;
-
-  const current = PROJECT_TABS.find(t => t.id === effectiveTab)!;
-
-  if (effectiveTab === 'board') {
-    return (
-      <div
-        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-        onKeyDown={e => e.key === 'Escape' && onClose()}
-      >
-        <BoardPage
-          project={project}
-          threads={threads}
-          runningThreadIds={runningThreadIds}
-          onOpenModelSettings={onOpenModelSettings}
-          onOpenThread={id => {
-            void host.openThread(id);
-            onClose();
-          }}
-        />
-      </div>
-    );
-  }
+  const current = PROJECT_TABS.find(t => t.id === tab) ?? PROJECT_TABS[0];
 
   return (
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>

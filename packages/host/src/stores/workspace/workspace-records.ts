@@ -165,6 +165,13 @@ export class WorkspaceRecords {
         if (on === undefined) delete selection().overview;
         else selection().overview = on;
       },
+      get board() {
+        return selection().board;
+      },
+      set board(on) {
+        if (on === undefined) delete selection().board;
+        else selection().board = on;
+      },
     };
   }
 }

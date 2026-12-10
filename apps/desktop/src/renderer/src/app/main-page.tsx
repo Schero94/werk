@@ -11,6 +11,7 @@ import type {
 import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
+import {BoardPage} from '@/features/board/board-page';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
@@ -66,6 +67,7 @@ export type MainPageKind =
   | 'context'
   | 'project'
   | 'overview'
+  | 'board'
   | 'welcome'
   | 'start-error'
   | 'cloud-setup'
@@ -344,26 +346,7 @@ export function MainPage(props: Props): ReactNode {
         <ProjectPage
           key={editingProject?.id ?? 'new'}
           project={editingProject ?? undefined}
-          threads={
-            editingProject
-              ? workspace.threads.filter(
-                  t =>
-                    t.projectId === editingProject.id &&
-                    !t.automationId &&
-                    !t.reviewOf &&
-                    !t.privateTo,
-                )
-              : []
-          }
           tab={props.projectTab}
-          runningThreadIds={
-            new Set(
-              workspace.threads
-                .filter(t => t.status === 'running')
-                .map(t => t.id),
-            )
-          }
-          onOpenModelSettings={() => nav.openSettings('models')}
           onClose={nav.closeProject}
         />
       );
@@ -385,6 +368,34 @@ export function MainPage(props: Props): ReactNode {
                 !t.privateTo,
             )}
           />
+        )
+      );
+
+    case 'board':
+      return (
+        project && (
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+            <BoardPage
+              key={project.id}
+              project={project}
+              threads={workspace.threads.filter(
+                t =>
+                  t.projectId === project.id &&
+                  !t.automationId &&
+                  !t.reviewOf &&
+                  !t.privateTo,
+              )}
+              runningThreadIds={
+                new Set(
+                  workspace.threads
+                    .filter(t => t.status === 'running')
+                    .map(t => t.id),
+                )
+              }
+              onOpenModelSettings={() => nav.openSettings('models')}
+              onOpenThread={id => void host.openThread(id)}
+            />
+          </div>
         )
       );
 

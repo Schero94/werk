@@ -336,10 +336,12 @@ export interface Workspace {
   projects: Project[];
   threads: ThreadSummary[];
   activeProjectId: string | null;
-  /** Null while a project is selected but its next thread hasn't started yet, or while its Overview is open. */
+  /** Null while a project is selected but its next thread hasn't started yet, or while its Overview or Board is open. */
   activeThreadId: string | null;
   /** The active project's Overview is open: no thread is, not even a blank one. */
   overview?: boolean;
+  /** The active project's Board is open: no thread is, not even a blank one. */
+  board?: boolean;
   /** Where the blank thread will work: a worktree, or null for Local. Meaningless once a thread is open. */
   activeWorktreeId: string | null;
   /** Where the blank thread will run. Meaningless once a thread is open. */

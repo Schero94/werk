@@ -250,7 +250,9 @@ function PlainProjectRow({
     workspace.activeProjectId === project.id &&
     (activeThread
       ? !activeThread.worktreeId && activeThread.placement !== 'cloud'
-      : workspace.activeThreadId === null && !workspace.overview);
+      : workspace.activeThreadId === null &&
+        !workspace.overview &&
+        !workspace.board);
 
   const go = () => {
     if (here) return onNewThread();

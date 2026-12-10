@@ -158,6 +158,7 @@ import {
   host,
   local as localApi,
   NEW_THREAD_EVENT,
+  OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
   terminals,
 } from '@/lib/host';
@@ -909,6 +910,10 @@ export function App() {
         workspace?.overview && !session?.threadId
           ? (workspace.activeProjectId ?? null)
           : null,
+      board:
+        boardOn && workspace?.board && !session?.threadId
+          ? (workspace.activeProjectId ?? null)
+          : null,
       view,
       settingsTab,
       settingsProvider,
@@ -919,15 +924,21 @@ export function App() {
       const projectEditor = coverOf(l.view, 'project')?.editor;
 
       // No thread (startup, a new unsaved thread) can't be reopened, so it's only reachable while still on none. The
-      // Bots pages don't need theirs: they come back over whatever thread is open. An Overview reopens while its
-      // project is there.
+      // Bots pages don't need theirs: they come back over whatever thread is open. Overview and Board reopen while
+      // their project is there.
       return (
         (isHubPage(l) ||
           (l.overview
             ? (workspace?.projects.some(p => p.id === l.overview) ?? false)
-            : l.thread === null
-              ? !session?.threadId && !workspace?.overview
-              : (workspace?.threads.some(t => t.id === l.thread) ?? false))) &&
+            : l.board
+              ? boardOn &&
+                (workspace?.projects.some(p => p.id === l.board) ?? false)
+              : l.thread === null
+                ? !session?.threadId &&
+                  !workspace?.overview &&
+                  !(boardOn && workspace?.board)
+                : (workspace?.threads.some(t => t.id === l.thread) ??
+                  false))) &&
         (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
         (!projectEditor?.projectId ||
           (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
@@ -1017,16 +1028,20 @@ export function App() {
     return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
   }, [dispatch]);
 
-  // Opening Overview from anywhere leaves any cover or thread page, even when Overview is already open underneath.
+  // Opening Overview or Board from anywhere leaves any cover or thread page, even when already open underneath.
   useEffect(() => {
-    const onOverview = () => {
+    const onProjectPage = () => {
       dispatch({type: 'thread-shown', keepCovers: false});
       setContextOpen(false);
     };
 
-    window.addEventListener(OPEN_OVERVIEW_EVENT, onOverview);
+    window.addEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
+    window.addEventListener(OPEN_BOARD_EVENT, onProjectPage);
 
-    return () => window.removeEventListener(OPEN_OVERVIEW_EVENT, onOverview);
+    return () => {
+      window.removeEventListener(OPEN_OVERVIEW_EVENT, onProjectPage);
+      window.removeEventListener(OPEN_BOARD_EVENT, onProjectPage);
+    };
   }, [dispatch]);
 
   // The host notifies about a bot's cards only while the user can't see its conversation: a page over it counts.
@@ -1129,11 +1144,18 @@ export function App() {
   );
 
   const front = frontCover(view);
-  // The workspace's Overview: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
+  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
   const overviewOpen =
     Boolean(currentProject && workspace?.overview) && !session?.threadId;
 
-  const showingThreadArea = Boolean(currentProject) && !front && !overviewOpen;
+  const boardOpen =
+    boardOn &&
+    Boolean(currentProject && workspace?.board) &&
+    !session?.threadId;
+
+  const showingThreadArea =
+    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
@@ -1395,6 +1417,7 @@ export function App() {
   const showingProjectPage =
     Boolean(front) ||
     overviewOpen ||
+    boardOpen ||
     showingConflicts ||
     showingNewArtifact ||
     showingContextPage ||
@@ -1420,6 +1443,7 @@ export function App() {
     if (showingContextPage) return 'context';
     if (!project) return 'welcome';
     if (overviewOpen && !opening) return 'overview';
+    if (boardOpen && !opening) return 'board';
     // A thread being opened is a conversation whose turns are on their way, not a new thread's page.
     if (opening) return 'transcript';
     if (session.error && !hasItems) return 'start-error';
@@ -2761,6 +2785,7 @@ export function App() {
                     projectTab={editingProject ? projectTab : null}
                     creatingProject={editingProject === null}
                     overview={overviewOpen && !front}
+                    board={boardOpen && !front}
                     projectSettings={editingProject ?? undefined}
                     project={project}
                     place={placeStep && {...placeStep, onNewThread: newThread}}

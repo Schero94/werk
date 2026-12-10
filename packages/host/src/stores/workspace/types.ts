@@ -142,6 +142,8 @@ export interface Selection {
   draftPlacement?: 'cloud' | null;
   /** The project's Overview is open instead of a thread: no thread, and no blank one either. */
   overview?: true | null;
+  /** The project's Board is open instead of a thread: no thread, and no blank one either. */
+  board?: true | null;
 }
 
 /** workspace.json as it's kept in memory. */

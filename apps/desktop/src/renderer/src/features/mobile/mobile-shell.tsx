@@ -45,6 +45,7 @@ import {archiveThreads} from '@/lib/archive';
 import {
   host,
   NEW_THREAD_EVENT,
+  OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
   OPEN_THREAD_EVENT,
 } from '@/lib/host';
@@ -421,11 +422,13 @@ export function MobileShell({
     window.addEventListener(OPEN_THREAD_EVENT, onOpen);
     window.addEventListener(NEW_THREAD_EVENT, onOpen);
     window.addEventListener(OPEN_OVERVIEW_EVENT, onOpen);
+    window.addEventListener(OPEN_BOARD_EVENT, onOpen);
 
     return () => {
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       window.removeEventListener(NEW_THREAD_EVENT, onOpen);
       window.removeEventListener(OPEN_OVERVIEW_EVENT, onOpen);
+      window.removeEventListener(OPEN_BOARD_EVENT, onOpen);
     };
   }, []);
 

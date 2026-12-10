@@ -65,6 +65,7 @@ export function workspaceView(
     activeProjectId: store.activeProjectId,
     activeThreadId: store.activeThreadId,
     overview: store.overview,
+    board: store.board,
     activeWorktreeId: store.draftWorktreeId,
     // A cloud-only host has nowhere else to run threads, whatever was saved; elsewhere a saved Cloud that's since been
     // turned off (or disconnected) falls back to this computer.

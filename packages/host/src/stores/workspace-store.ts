@@ -185,6 +185,11 @@ export class WorkspaceStore {
     return this.selection.overview;
   }
 
+  /** Whether the open project's Board is showing instead of a thread. */
+  get board(): boolean {
+    return this.selection.board;
+  }
+
   /** Where a thread, or the blank one (null), runs. */
   placement(threadId: string | null): 'local' | 'cloud' {
     return threadId
@@ -264,6 +269,11 @@ export class WorkspaceStore {
   /** Opens a project's Overview: no thread open, and no blank one. */
   setOverview(projectId: string): void {
     this.selection.setOverview(projectId);
+  }
+
+  /** Opens a project's Board: no thread open, and no blank one. */
+  setBoard(projectId: string): void {
+    this.selection.setBoard(projectId);
   }
 
   /** Coalesces multiple mutations into a single commit; see `DataStore.batch`. */

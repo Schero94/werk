@@ -69,6 +69,7 @@ export class WorkspaceFile implements DataBackend {
       }),
       ...(s.draftPlacement !== undefined && {draftPlacement: s.draftPlacement}),
       ...(s.overview !== undefined && {overview: s.overview}),
+      ...(s.board !== undefined && {board: s.board}),
     };
 
     return [selection];
@@ -92,6 +93,7 @@ export class WorkspaceFile implements DataBackend {
       delete s.draftWorktreeId;
       delete s.draftPlacement;
       delete s.overview;
+      delete s.board;
       Object.assign(s, rest);
     }
 

@@ -50,6 +50,7 @@ type ThreadHandlers = Pick<
   | 'newThread'
   | 'openThread'
   | 'openOverview'
+  | 'openBoard'
   | 'prefetchThread'
   | 'coverThread'
   | 'renameThread'
@@ -250,6 +251,15 @@ export function threadHandlers(
       if (ctx.bots.ofProject(projectId))
         throw new Error('A bot has just the one conversation.');
       ctx.store.batch(() => store.setOverview(projectId));
+      ctx.broadcastWorkspace();
+      void ctx.broadcastSession();
+    },
+
+    openBoard(projectId) {
+      if (!store.project(projectId)) throw new Error('Project not found.');
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
+      ctx.store.batch(() => store.setBoard(projectId));
       ctx.broadcastWorkspace();
       void ctx.broadcastSession();
     },

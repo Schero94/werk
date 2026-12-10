@@ -33,6 +33,11 @@ export class SelectionState {
     return Boolean(this.file.data.overview);
   }
 
+  /** Whether the project's Board is open: no thread, not even a blank one. */
+  get board(): boolean {
+    return Boolean(this.file.data.board);
+  }
+
   /** Opens a project's Overview, closing its thread without starting a blank one. */
   setOverview(projectId: string): void {
     this.file.refresh();
@@ -42,6 +47,21 @@ export class SelectionState {
     data.draftWorktreeId = null;
     data.draftPlacement = null;
     data.overview = true;
+    data.board = null;
+    this.check();
+    this.file.save();
+  }
+
+  /** Opens a project's Board, closing its thread without starting a blank one. */
+  setBoard(projectId: string): void {
+    this.file.refresh();
+    const {data} = this.file;
+    data.activeProjectId = projectId;
+    data.activeThreadId = null;
+    data.draftWorktreeId = null;
+    data.draftPlacement = null;
+    data.overview = null;
+    data.board = true;
     this.check();
     this.file.save();
   }
@@ -60,6 +80,7 @@ export class SelectionState {
     data.draftWorktreeId = threadId ? null : worktreeId;
     data.draftPlacement = !threadId && placement === 'cloud' ? 'cloud' : null;
     data.overview = null;
+    data.board = null;
     this.check();
     this.file.save();
   }
@@ -77,6 +98,7 @@ export class SelectionState {
     if (data.activeProjectId === id) {
       data.activeProjectId = data.projects[0]?.id ?? null;
       data.overview = null;
+      data.board = null;
     }
   }
 
@@ -103,6 +125,12 @@ export class SelectionState {
     }
 
     if (data.activeThreadId) data.draftPlacement = null;
-    if (data.activeThreadId || !data.activeProjectId) data.overview = null;
+
+    if (data.activeThreadId || !data.activeProjectId) {
+      data.overview = null;
+      data.board = null;
+    } else if (data.overview && data.board) {
+      data.board = null;
+    }
   }
 }

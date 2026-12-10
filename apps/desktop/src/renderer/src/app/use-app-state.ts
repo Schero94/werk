@@ -25,6 +25,7 @@ import {
   host,
   HOST_RECONNECTED_EVENT,
   NEW_THREAD_EVENT,
+  OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
   OPEN_THREAD_EVENT,
 } from '@/lib/host';
@@ -128,6 +129,7 @@ export function useAppState(callbacks: Callbacks) {
   const openThread = useRef<string | null>(null);
   const openProject = useRef<string | null>(null);
   const openOverview = useRef(false);
+  const openBoard = useRef(false);
   const seenSession = useRef(false);
   const lastWorkspace = useRef<Workspace | null>(null);
   // The projects that are bots' places: a turn finishing there chimes as a bot.
@@ -239,6 +241,9 @@ export function useAppState(callbacks: Callbacks) {
       openOverview.current =
         info.threadId === null && Boolean(lastWorkspace.current?.overview);
 
+      openBoard.current =
+        info.threadId === null && Boolean(lastWorkspace.current?.board);
+
       setSession(info);
       setQueued(info.queued);
       setBotQueueState({
@@ -310,6 +315,8 @@ export function useAppState(callbacks: Callbacks) {
           lastWorkspace.current ??= w;
           if (openThread.current === null && lastWorkspace.current.overview)
             openOverview.current = true;
+          if (openThread.current === null && lastWorkspace.current.board)
+            openBoard.current = true;
           setWorkspace(lastWorkspace.current);
         })
         .catch(onBootstrapError);
@@ -465,14 +472,19 @@ export function useAppState(callbacks: Callbacks) {
       const nowOverview =
         info.threadId === null && Boolean(lastWorkspace.current?.overview);
 
+      const nowBoard =
+        info.threadId === null && Boolean(lastWorkspace.current?.board);
+
       const navigated =
         info.threadId !== was ||
         info.projectId !== openProject.current ||
-        nowOverview !== openOverview.current;
+        nowOverview !== openOverview.current ||
+        nowBoard !== openBoard.current;
 
       // Main opens the next thread in the list, or a blank one when there's none.
       const replaced =
         !nowOverview &&
+        !nowBoard &&
         was !== null &&
         info.threadId !== was &&
         info.projectId === openProject.current &&
@@ -550,6 +562,7 @@ export function useAppState(callbacks: Callbacks) {
       openThread.current = id;
       openProject.current = t.projectId;
       openOverview.current = false;
+      openBoard.current = false;
       setQueued(cached?.info.queued ?? []);
       setBotQueueState({
         paused: Boolean(cached?.info.botQueuePaused),
@@ -565,6 +578,7 @@ export function useAppState(callbacks: Callbacks) {
         activeWorktreeId: t.worktreeId ?? null,
         activePlacement: t.placement ?? homePlacement(ws),
         overview: false,
+        board: false,
         threads: t.unread
           ? ws.threads.map(x => (x.id === id ? {...x, unread: false} : x))
           : ws.threads,
@@ -617,6 +631,7 @@ export function useAppState(callbacks: Callbacks) {
     };
 
     window.addEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
+    window.addEventListener(OPEN_BOARD_EVENT, cancelOpening);
     window.addEventListener(NEW_THREAD_EVENT, cancelOpening);
 
     // After a remote event stream drops and reconnects, catch up the open thread so a turn that finished while
@@ -674,6 +689,7 @@ export function useAppState(callbacks: Callbacks) {
               activeWorktreeId: o.placeOf.activeWorktreeId,
               activePlacement: o.placeOf.activePlacement,
               overview: false,
+              board: false,
               threads: pushed.threads.some(x => x.id === o.thread && x.unread)
                 ? pushed.threads.map(x =>
                     x.id === o.thread ? {...x, unread: false} : x,
@@ -743,6 +759,7 @@ export function useAppState(callbacks: Callbacks) {
       clearTimeout(fallback);
       window.removeEventListener(OPEN_THREAD_EVENT, onOpen);
       window.removeEventListener(OPEN_OVERVIEW_EVENT, cancelOpening);
+      window.removeEventListener(OPEN_BOARD_EVENT, cancelOpening);
       window.removeEventListener(NEW_THREAD_EVENT, cancelOpening);
       window.removeEventListener(HOST_RECONNECTED_EVENT, onReconnected);
       offEvent();

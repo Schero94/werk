@@ -227,15 +227,19 @@ export function ProjectColumn({
     );
   };
 
-  // The workspace's Overview is open, with no thread.
+  // The workspace's Overview or Board is open, with no thread.
   const overviewOpen =
     workspace.activeProjectId === project.id && Boolean(workspace.overview);
+
+  const boardOpen =
+    workspace.activeProjectId === project.id && Boolean(workspace.board);
 
   // The new thread view, open in this project, keeps the New thread button lit.
   const drafting =
     workspace.activeProjectId === project.id &&
     workspace.activeThreadId === null &&
-    !workspace.overview;
+    !workspace.overview &&
+    !workspace.board;
 
   const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
 
@@ -306,7 +310,14 @@ export function ProjectColumn({
             Overview
           </SidebarNav>
           {boardOn && (
-            <SidebarNav onClick={() => onEditProject(project, 'board')}>
+            <SidebarNav
+              active={boardOpen}
+              aria-current={boardOpen ? 'page' : undefined}
+              onClick={() => {
+                onOpenThread?.();
+                void host.openBoard(project.id);
+              }}
+            >
               <Columns3Icon size={14} />
               <span className="flex-1 truncate">Board</span>
               {boardAttention > 0 && (
@@ -499,7 +510,8 @@ export function HomeColumn({
   const drafting =
     workspace.activeProjectId !== null &&
     workspace.activeThreadId === null &&
-    !workspace.overview
+    !workspace.overview &&
+    !workspace.board
       ? `${workspace.activeProjectId}:${openPlace}`
       : null;
 
@@ -544,7 +556,8 @@ export function HomeColumn({
                 active={
                   workspace.activeProjectId !== null &&
                   workspace.activeThreadId === null &&
-                  !workspace.overview
+                  !workspace.overview &&
+                  !workspace.board
                 }
                 onClick={onNewThread}
               />

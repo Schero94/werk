@@ -1117,6 +1117,7 @@ export class AppContext {
       if (
         !store.activeThreadId &&
         !store.overview &&
+        !store.board &&
         store.draftPlacement !== 'cloud'
       ) {
         store.setActive(

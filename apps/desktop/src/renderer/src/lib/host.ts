@@ -35,14 +35,17 @@ export const host: PortableApi = new Proxy({} as PortableApi, {
         return Reflect.apply(value, window.n8nLoop, args);
       };
 
-    // Opening Overview leaves any cover or thread page even when Overview is already open underneath, and cancels an
-    // in-flight optimistic thread open so it doesn't swallow the Overview session.
-    if (key === 'openOverview')
+    // Opening Overview or Board leaves any cover or thread page even when it is already open underneath, and cancels an
+    // in-flight optimistic thread open so it doesn't swallow the incoming session.
+    if (key === 'openOverview' || key === 'openBoard')
       return (...args: unknown[]) => {
         window.dispatchEvent(
-          new CustomEvent<string>(OPEN_OVERVIEW_EVENT, {
-            detail: args[0] as string,
-          }),
+          new CustomEvent<string>(
+            key === 'openOverview' ? OPEN_OVERVIEW_EVENT : OPEN_BOARD_EVENT,
+            {
+              detail: args[0] as string,
+            },
+          ),
         );
 
         return Reflect.apply(value, window.n8nLoop, args);
@@ -67,6 +70,9 @@ export const OPEN_THREAD_EVENT = 'n8n-loop:open-thread';
 
 /** Fired on every `host.openOverview` call, before it reaches the host; `detail` is the project's id. */
 export const OPEN_OVERVIEW_EVENT = 'n8n-loop:open-overview';
+
+/** Fired on every `host.openBoard` call, before it reaches the host; `detail` is the project's id. */
+export const OPEN_BOARD_EVENT = 'n8n-loop:open-board';
 
 /** Fired when a remote host's event stream reconnects after a drop, so missed events can be caught up. */
 export const HOST_RECONNECTED_EVENT = 'n8n-loop:host-reconnected';
