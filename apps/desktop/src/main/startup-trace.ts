@@ -11,9 +11,13 @@ const launchedAt = Date.now() - process.uptime() * 1000;
 const marks: string[] = [];
 let written = false;
 
+export function elapsedMs(): number {
+  return Math.round(Date.now() - launchedAt);
+}
+
 export function mark(stage: string): void {
   if (written) return;
-  marks.push(`${stage}=${Math.round(Date.now() - launchedAt)}ms`);
+  marks.push(`${stage}=${elapsedMs()}ms`);
 }
 
 /**

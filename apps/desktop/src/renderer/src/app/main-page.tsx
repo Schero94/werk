@@ -48,6 +48,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {host} from '@/lib/host';
 import {RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
+import {telemetry} from '@/lib/telemetry';
 
 import {LiveTranscriptView} from './live-transcript-view';
 import type {TranscriptStore} from './transcript-store';
@@ -273,6 +274,7 @@ export function MainPage(props: Props): ReactNode {
           conflicts={props.place.conflicts}
           running={props.running}
           onAskAgent={() => {
+            telemetry.track('conflict_resolved', {resolution: 'agent'});
             void props.askAgent(RESOLVE_CONFLICTS_PROMPT);
             nav.closePage('conflicts');
           }}

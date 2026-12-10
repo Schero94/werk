@@ -13,6 +13,7 @@ import {
   Dispatcher,
   type Handlers,
   HostEvents,
+  hostId,
   type Place,
   stagedDir,
   type TerminalHandlers,
@@ -48,7 +49,7 @@ import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
-import {finishAfterLoopProbe, mark} from './startup-trace';
+import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
 import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
 import {TerminalConfigStore} from './terminal-config';
@@ -216,7 +217,20 @@ const runtime = new HostRuntime({
   isWindowFocused: () => window.focused,
   buildInProcessEnv: onNotificationClick =>
     electronEnv(window, browser.control, onNotificationClick),
-  buildServerStartBasics: () => hostBasics(),
+  buildServerStartBasics: () => {
+    const signedIn = account.current;
+
+    return {
+      ...hostBasics(),
+      ...(signedIn?.accountId && {
+        account: {
+          id: signedIn.accountId,
+          email: signedIn.email,
+          name: signedIn.name,
+        },
+      }),
+    };
+  },
   onRuntimeChanged: () => bootApp(),
   onAccountUnauthorized,
 });
@@ -310,6 +324,7 @@ function bootApp(): void {
         const telemetry = getMainTelemetry();
         telemetry.track('cloud_signed_out', {unexpected: false});
         telemetry.reset();
+        telemetry.setDefaultDistinctId(hostId(app.getPath('userData')));
         await switchToLocalAndReload(50);
       },
     }),
@@ -416,6 +431,7 @@ app.whenReady().then(async () => {
   telemetry.track('app_opened', {
     is_signed_in: Boolean(signedIn),
     host_mode: useServer ? 'local-server' : 'in-process',
+    startup_ms: elapsedMs(),
   });
 
   const remoteStorage =

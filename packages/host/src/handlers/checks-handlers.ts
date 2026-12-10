@@ -296,7 +296,13 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
         throw new Error(cleaned || "Couldn't create the pull request.");
       }
 
-      return viewOf(r.dir, r.repo);
+      const view = await viewOf(r.dir, r.repo);
+      ctx.telemetry.track('pr_created', {
+        is_draft: view.kind === 'pr' ? Boolean(view.pr.isDraft) : false,
+        source: 'user',
+      });
+
+      return view;
     },
 
     async suggestPullRequest(place, input) {

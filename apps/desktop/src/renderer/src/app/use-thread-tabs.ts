@@ -17,6 +17,7 @@ import {usePlaceTabs} from '@/features/tabs';
 import {commandInput, commandState, type Item} from '@/features/transcript';
 import {terminals} from '@/lib/host';
 import {useKeptByKey} from '@/lib/kept-tabs';
+import {telemetry} from '@/lib/telemetry';
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 
@@ -243,6 +244,11 @@ export function useThreadTabs({
       selectTab(
         (await shells.openTerminalTab(place, explorerKey, folderIndex)).id,
       );
+
+      telemetry.track('terminal_opened', {
+        kind: place.placement === 'cloud' ? 'cloud' : 'local',
+        source: 'user',
+      });
     } catch (err) {
       console.error(err);
     }

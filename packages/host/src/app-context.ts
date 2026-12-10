@@ -190,11 +190,32 @@ export class AppContext {
     string,
     ReturnType<typeof setInterval>
   >();
-  /** Turn start timestamps and tool-call counts keyed by thread id, for duration & usage telemetry. */
+  /** Turn start timestamps, TTFT, cost, and tool-call counts keyed by thread id, for duration & usage telemetry. */
   private readonly activeTurns = new Map<
     string,
-    {startedAt: number; toolCalls: number; modelId?: string; isBot: boolean}
+    {
+      startedAt: number;
+      firstTokenAt?: number;
+      toolCalls: number;
+      costUsd: number;
+      modelId?: string;
+      isBot: boolean;
+    }
   >();
+  /** In-flight tool call names keyed by `callId`, for approval and failure telemetry. */
+  private readonly activeToolCalls = new Map<string, string>();
+  /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
+  private readonly pendingApprovals = new Map<
+    string,
+    {toolName: string; callId?: string}
+  >();
+  /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
+  private readonly deniedToolCalls = new Set<string>();
+
+  /** Resolves the tool or action name for a pending approval request, for telemetry. */
+  approvalToolName(requestId: string): string {
+    return this.pendingApprovals.get(requestId)?.toolName ?? 'unknown';
+  }
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
   /** The workspace as windows were last told it: pushes carry only what changed since. */
@@ -525,9 +546,83 @@ export class AppContext {
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
-        if (event.type === 'tool.started') {
+        if (event.type === 'assistant.delta') {
           const active = this.activeTurns.get(threadId);
-          if (active) active.toolCalls += 1;
+
+          if (active && active.firstTokenAt === undefined) {
+            active.firstTokenAt = Date.now();
+          }
+        }
+
+        if (event.type === 'context.updated') {
+          const active = this.activeTurns.get(threadId);
+
+          if (active && typeof event.step?.cost === 'number') {
+            active.costUsd += event.step.cost;
+          }
+        }
+
+        if (event.type === 'tool.started') {
+          if (!this.activeToolCalls.has(event.callId)) {
+            const active = this.activeTurns.get(threadId);
+            if (active) active.toolCalls += 1;
+          }
+
+          this.activeToolCalls.set(event.callId, event.tool);
+        }
+
+        if (event.type === 'approval.request') {
+          const toolName =
+            (event.callId
+              ? this.activeToolCalls.get(event.callId)
+              : undefined) ?? event.action.kind;
+
+          this.pendingApprovals.set(event.requestId, {
+            toolName,
+            callId: event.callId,
+          });
+        }
+
+        if (event.type === 'approval.resolved') {
+          const pending = this.pendingApprovals.get(event.requestId);
+          this.pendingApprovals.delete(event.requestId);
+
+          if (!event.approved && pending?.callId) {
+            this.deniedToolCalls.add(pending.callId);
+          }
+        }
+
+        if (event.type === 'tool.finished') {
+          const toolName = this.activeToolCalls.get(event.callId) ?? 'unknown';
+          this.activeToolCalls.delete(event.callId);
+          const wasDenied = this.deniedToolCalls.delete(event.callId);
+
+          if (!event.ok && !wasDenied) {
+            const parts = toolName.startsWith('mcp__')
+              ? toolName.split('__')
+              : undefined;
+
+            const mcpServer = parts && parts.length >= 3 ? parts[1] : undefined;
+            const errorType:
+              | 'tool_error'
+              | 'parse_error'
+              | 'unknown_tool'
+              | 'exception' = /unknown tool/i.test(event.summary)
+              ? 'unknown_tool'
+              : /invalid|parse|schema/i.test(event.summary)
+                ? 'parse_error'
+                : 'tool_error';
+
+            this.telemetry.track('tool_failed', {
+              tool_name: toolName,
+              ...(mcpServer ? {mcp_server: mcpServer} : {}),
+              error_type: errorType,
+            });
+          }
+        }
+
+        if (event.type === 'turn.steered') {
+          this.telemetry.track('turn_steered', {mode: 'steer'});
         }
 
         if (event.type === 'turn.finished') {
@@ -552,7 +647,24 @@ export class AppContext {
               model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
               outcome,
               duration_ms: Math.max(0, Date.now() - activeTurn.startedAt),
+              ...(activeTurn.firstTokenAt !== undefined
+                ? {
+                    time_to_first_token_ms: Math.max(
+                      0,
+                      activeTurn.firstTokenAt - activeTurn.startedAt,
+                    ),
+                  }
+                : {}),
               tool_call_count: activeTurn.toolCalls,
+              ...(event.usage
+                ? {
+                    input_tokens: event.usage.inputTokens,
+                    output_tokens: event.usage.outputTokens,
+                  }
+                : {}),
+              ...(activeTurn.costUsd > 0
+                ? {cost_usd: Number(activeTurn.costUsd.toFixed(6))}
+                : {}),
               is_bot: activeTurn.isBot,
             });
           }
@@ -565,6 +677,7 @@ export class AppContext {
           this.activeTurns.set(threadId, {
             startedAt: Date.now(),
             toolCalls: 0,
+            costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
           });

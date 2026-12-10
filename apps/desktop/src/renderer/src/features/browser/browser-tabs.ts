@@ -2,6 +2,7 @@ import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {local as localApi} from '@/lib/host';
+import {telemetry} from '@/lib/telemetry';
 
 export const isBrowserTabId = (id: string): boolean =>
   id.startsWith('browser:');
@@ -83,6 +84,7 @@ export function useBrowserTabs(
     const local = localApi();
     if (!local || !threadId) return null;
     const tab = await local.browserOpen(threadId);
+    telemetry.track('browser_opened', {source: 'user'});
     setAll(prev => (prev.some(t => t.id === tab.id) ? prev : [...prev, tab]));
 
     return tab.id;

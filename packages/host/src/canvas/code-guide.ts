@@ -32,9 +32,11 @@ export async function readCodeGuide(
 export function codeGuideTools({
   threadDir,
   deferred = false,
+  onShown,
 }: {
   threadDir: string;
   deferred?: boolean;
+  onShown?: () => void;
 }): ExtraTools {
   return {
     tools: {
@@ -132,6 +134,8 @@ export function codeGuideTools({
               JSON.stringify(guide),
               {flag: 'wx'},
             );
+
+            onShown?.();
 
             return ok(
               `Showing a code guide with ${references.length} references and ${files.length} saved files. The guide preserves the files as they are now; later edits do not change it.`,

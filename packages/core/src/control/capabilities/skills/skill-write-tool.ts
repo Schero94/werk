@@ -108,6 +108,8 @@ export interface SkillWriteToolOptions {
   threadId: string;
   /** Every skill the thread sees, by name, read again: what a change may touch, and the list after it. */
   skills: () => Promise<Map<string, SkillInfo>>;
+  /** Called after a learned skill is created or updated. */
+  onChanged?: (action: 'create' | 'update') => void;
 }
 
 /**
@@ -165,6 +167,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
         );
 
         await opts.skills();
+        opts.onChanged?.('create');
 
         return {
           output: `Created learned skill ${name}. It is in the skills list from the next turn on.`,
@@ -189,6 +192,7 @@ export function skillWriteTool(opts: SkillWriteToolOptions): Tool {
         );
 
         await opts.skills();
+        opts.onChanged?.('update');
 
         return {
           output: `Updated ${name} to version ${version}. The previous version can be restored from its history.`,

@@ -4,6 +4,7 @@ import type {SharedFile} from '@n8n-loop/protocol/host-api/types';
 import {useState} from 'react';
 
 import {commitRequest} from '@/lib/commit-message';
+import {telemetry} from '@/lib/telemetry';
 
 import type {GitActions} from './use-git-state';
 
@@ -36,12 +37,25 @@ export function useCommitFlow(
     if (result.otherStaged.length)
       return setWarning({kind: 'staged', shared, files: result.otherStaged});
     onAskAgent(commitRequest(result.staged));
+    telemetry.track('commit_created', {
+      generated_message: false,
+      source: 'agent',
+    });
+
     onDone();
   };
 
   const run = async (action: Action, shared: SharedChoice) => {
     if (action.kind === 'agent') return askAgent(shared);
-    if (await git.commit(action.message, shared)) onDone();
+
+    if (await git.commit(action.message, shared)) {
+      telemetry.track('commit_created', {
+        generated_message: false,
+        source: 'user',
+      });
+
+      onDone();
+    }
   };
 
   const start = async (action: Action) => {

@@ -373,6 +373,24 @@ export function threadHandlers(
         throw new Error('Messages are sent with sendMessage.');
       const threadId = store.activeThreadId;
       if (!threadId) return;
+
+      if (msg.type === 'approval.respond') {
+        ctx.telemetry.track('approval_responded', {
+          decision:
+            msg.decision === 'reject'
+              ? 'deny'
+              : msg.remember?.length
+                ? 'always'
+                : 'approve',
+          tool_name: ctx.approvalToolName(msg.requestId),
+        });
+      } else if (
+        msg.type === 'session.cancel' &&
+        ctx.threads.running(threadId)
+      ) {
+        ctx.telemetry.track('turn_steered', {mode: 'cancel'});
+      }
+
       const session = await ctx.threads.session(threadId);
       run(session.handle(msg));
     },
@@ -486,13 +504,24 @@ export function threadHandlers(
         (ctx.bots.ofThread(threadId) ? 'steer' : settings.messageWhileRunning);
 
       if (id && mode === 'steer') ctx.queue.steer(threadId, id);
-      else if (id && mode === 'interrupt') ctx.queue.sendNow(threadId, id);
+      else if (id && mode === 'interrupt') {
+        if (ctx.threads.running(threadId)) {
+          ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+        }
+
+        ctx.queue.sendNow(threadId, id);
+      }
     },
 
     queuedMessage(threadId, id, action) {
       if (!store.thread(threadId)) throw new Error('Thread not found.');
-      if (action === 'send') ctx.queue.sendNow(threadId, id);
-      else if (action === 'steer') ctx.queue.steer(threadId, id);
+      if (action === 'send') {
+        if (ctx.threads.running(threadId)) {
+          ctx.telemetry.track('turn_steered', {mode: 'interrupt'});
+        }
+
+        ctx.queue.sendNow(threadId, id);
+      } else if (action === 'steer') ctx.queue.steer(threadId, id);
       else if (action === 'unsteer') ctx.queue.unsteer(threadId, id);
       else ctx.queue.remove(threadId, id);
     },
@@ -583,6 +612,24 @@ export function threadHandlers(
       if (msg.type === 'session.message')
         throw new Error('Messages are sent with messageThread.');
       if (!store.thread(threadId)) throw new Error('Thread not found.');
+
+      if (msg.type === 'approval.respond') {
+        ctx.telemetry.track('approval_responded', {
+          decision:
+            msg.decision === 'reject'
+              ? 'deny'
+              : msg.remember?.length
+                ? 'always'
+                : 'approve',
+          tool_name: ctx.approvalToolName(msg.requestId),
+        });
+      } else if (
+        msg.type === 'session.cancel' &&
+        ctx.threads.running(threadId)
+      ) {
+        ctx.telemetry.track('turn_steered', {mode: 'cancel'});
+      }
+
       const session = await ctx.threads.session(threadId);
       run(session.handle(msg));
     },

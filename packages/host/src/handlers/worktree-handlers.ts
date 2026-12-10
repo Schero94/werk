@@ -67,7 +67,12 @@ export function worktreeHandlers(
     removeWorktree: s.remove,
     getConflicts: s.conflicts,
     resolveConflict: s.resolveConflict,
-    finishConflicts: s.finishConflicts,
+    finishConflicts: async place => {
+      const result = await s.finishConflicts(place);
+      ctx.telemetry.track('conflict_resolved', {resolution: 'manual'});
+
+      return result;
+    },
     abortConflicts: s.abortConflicts,
     gitJob(id, action) {
       if (action === 'run') ctx.gitQueue.runNow(id);

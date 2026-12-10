@@ -3,6 +3,8 @@ import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
 import {autoUpdater} from 'electron-updater';
 
+import {getMainTelemetry} from './telemetry';
+
 type UpdateHandlers = Pick<
   Handlers,
   'updateState' | 'updateCheck' | 'updateInstall'
@@ -89,6 +91,7 @@ export class Updater {
 
     autoUpdater.on('update-available', info => {
       if (info.version === this.readyVersion) return;
+      getMainTelemetry().track('update_available', {version: info.version});
       this.set({status: 'downloading', next: info.version, percent: 0});
       void autoUpdater.downloadUpdate().catch(() => {
         // The 'error' listener restores readyVersion or records the error.
@@ -101,6 +104,7 @@ export class Updater {
 
     autoUpdater.on('update-downloaded', info => {
       this.readyVersion = info.version;
+      getMainTelemetry().track('update_downloaded', {version: info.version});
       this.set({status: 'ready', next: info.version, percent: 100});
     });
 
@@ -121,6 +125,17 @@ export class Updater {
   }
 
   private handleError(e: Error): void {
+    const stage: 'check' | 'download' | 'install' =
+      this.state.status === 'downloading'
+        ? 'download'
+        : this.state.status === 'installing'
+          ? 'install'
+          : 'check';
+
+    const telemetry = getMainTelemetry();
+    telemetry.track('update_failed', {stage});
+    telemetry.captureError(e, {error_source: 'updater', handled: true});
+
     // A download that's already done stays installable even if a later check or newer download fails.
     if (this.readyVersion) {
       if (
@@ -177,6 +192,12 @@ export class Updater {
       updateCheck: () => this.check(),
       updateInstall: async () => {
         if (this.state.status !== 'ready') return;
+        const nextVersion = this.readyVersion ?? this.state.next;
+
+        if (nextVersion) {
+          getMainTelemetry().track('update_installed', {version: nextVersion});
+        }
+
         this.set({status: 'installing'});
         // The shutdown and the bundle swap take several seconds; hide the windows so the click visibly does something.
         for (const win of BrowserWindow.getAllWindows()) win.hide();

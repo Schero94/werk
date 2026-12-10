@@ -30,6 +30,7 @@ export function createPostHogNodeAdapter(
     flushAt: options.flushAt ?? 20,
     flushInterval: options.flushInterval ?? 10_000,
     enableExceptionAutocapture: options.enableExceptionAutocapture ?? false,
+    disableGeoip: false,
   });
 
   return {

@@ -528,10 +528,12 @@ function browserTool<S extends z.ZodType>(
 /** The tools that let the agent drive the browser built into the app, in a deferred catalog namespace. */
 export function browserTools({
   browser,
+  onOpen,
 }: {
   browser: BrowserControl;
   /** @deprecated Screenshots now go to the OS temp dir to avoid double-storing in threadDir. */
   threadDir?: string;
+  onOpen?: () => void;
 }): ExtraTools {
   let lastRead: {url: string; text: string} | null = null;
 
@@ -573,6 +575,7 @@ export function browserTools({
       }),
       run: async ({url}) => {
         await browser.open(url);
+        onOpen?.();
         lastRead = null;
 
         return readPage(true);

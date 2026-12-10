@@ -193,6 +193,13 @@ async function start(config: ServerStart): Promise<void> {
 
   telemetry.setDefaultDistinctId(hostId(config.dataDir));
 
+  if (config.account?.id) {
+    telemetry.identify(config.account.id, {
+      email: config.account.email,
+      name: config.account.name,
+    });
+  }
+
   const built = await createHost({
     storage,
     env: {

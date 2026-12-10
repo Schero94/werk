@@ -222,6 +222,8 @@ export interface AgentToolsOptions {
   maxSteps?: number;
   /** How long one run may take before it stops, to be resumed if needed; 10 minutes by default. */
   timeoutMs?: number;
+  /** Called when a subagent actually starts running (not for cached reports). */
+  onSpawn?: (info: {customModel: boolean}) => void;
 }
 
 const MAX_REPORT_CHARS = 20_000;
@@ -497,6 +499,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
       }
 
       if (match) match.autoResumes = (match.autoResumes ?? 0) + 1;
+      opts.onSpawn?.({customModel: Boolean(runOn)});
 
       try {
         const result = await runAgent(

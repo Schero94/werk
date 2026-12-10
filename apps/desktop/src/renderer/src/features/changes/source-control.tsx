@@ -86,6 +86,7 @@ import {
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {LruMap} from '@/lib/lru-map';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {DiffMeter, LineStat} from './diff-meter';
@@ -254,6 +255,7 @@ export const SourceControl = memo(function SourceControl({
   const [showUnpushed, setShowUnpushed] = useState(true);
   const [showOrigin, setShowOrigin] = useState(false);
   const [message, setMessage] = useState('');
+  const generatedMessageRef = useRef(false);
   const [note, setNote] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<Notice | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -330,6 +332,7 @@ export const SourceControl = memo(function SourceControl({
 
     try {
       setMessage(await host.suggestCommitMessage(threadId));
+      generatedMessageRef.current = true;
     } catch (err) {
       setNote(ipcErrorMessage(err));
     } finally {
@@ -453,7 +456,15 @@ export const SourceControl = memo(function SourceControl({
     !cloud && git.busy === null && staged.length > 0 && !!message.trim();
 
   const commit = async () => {
-    if (await git.commitStaged(message)) setMessage('');
+    if (await git.commitStaged(message)) {
+      telemetry.track('commit_created', {
+        generated_message: generatedMessageRef.current,
+        source: 'user',
+      });
+
+      generatedMessageRef.current = false;
+      setMessage('');
+    }
   };
 
   const hasUpstream = !!log && log.upstream !== null;
@@ -516,6 +527,12 @@ export const SourceControl = memo(function SourceControl({
 
       case 'commit-push':
         if (await git.commitStaged(message)) {
+          telemetry.track('commit_created', {
+            generated_message: generatedMessageRef.current,
+            source: 'user',
+          });
+
+          generatedMessageRef.current = false;
           setMessage('');
 
           return git.push();

@@ -58,6 +58,10 @@ export interface TelemetryEventMap {
     is_signed_in: boolean;
     host_mode: 'local-server' | 'in-process' | 'remote-account' | 'web';
     project_count?: number;
+    startup_ms?: number;
+  };
+  onboarding_step_completed: {
+    step: string;
   };
   onboarding_completed: {
     imported_from: string;
@@ -110,11 +114,20 @@ export interface TelemetryEventMap {
     model: string;
     outcome: 'completed' | 'cancelled' | 'error';
     duration_ms: number;
+    time_to_first_token_ms?: number;
     tool_call_count: number;
     input_tokens?: number;
     output_tokens?: number;
     cost_usd?: number;
     is_bot: boolean;
+  };
+  turn_steered: {
+    mode: 'steer' | 'interrupt' | 'cancel';
+  };
+  tool_failed: {
+    tool_name: string;
+    mcp_server?: string;
+    error_type: 'tool_error' | 'parse_error' | 'unknown_tool' | 'exception';
   };
   approval_responded: {
     decision: 'approve' | 'deny' | 'always';
@@ -189,6 +202,20 @@ export interface TelemetryEventMap {
   };
   command_palette_used: {
     mode: 'commands' | 'files';
+  };
+
+  // Auto-updater
+  update_available: {
+    version: string;
+  };
+  update_downloaded: {
+    version: string;
+  };
+  update_installed: {
+    version: string;
+  };
+  update_failed: {
+    stage: 'check' | 'download' | 'install';
   };
 }
 

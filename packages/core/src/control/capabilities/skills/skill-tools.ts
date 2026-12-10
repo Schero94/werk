@@ -52,6 +52,10 @@ export async function skillsForSession(
   appDir?: string,
   learned?: LearnedSkillsOptions,
   sandbox?: SkillSandbox,
+  callbacks?: {
+    onUsed?: (scope: SkillInfo['scope']) => void;
+    onChanged?: (action: 'create' | 'update') => void;
+  },
 ): Promise<ToolProvider> {
   const scan = () =>
     scanSkills(projectDirs, home, appDir, learned?.store.dir, sandbox);
@@ -169,6 +173,8 @@ export async function skillsForSession(
           : []),
       ].join('\n\n');
 
+      callbacks?.onUsed?.(skill.scope);
+
       return ok(output, `Loaded skill ${name}`);
     },
   });
@@ -179,6 +185,7 @@ export async function skillsForSession(
     tools[WRITE_SKILL] = skillWriteTool({
       ...learned,
       skills: async () => (byName = await scan()),
+      onChanged: callbacks?.onChanged,
     });
 
   return {

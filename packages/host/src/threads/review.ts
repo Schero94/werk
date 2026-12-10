@@ -299,7 +299,11 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       threadId: string,
       paths: string[],
       fingerprint: string,
-    ) => ctx.agentReviews.start(threadId, paths, fingerprint, diffs),
+    ) => {
+      ctx.telemetry.track('agent_review_started', {mode: 'review'});
+
+      return ctx.agentReviews.start(threadId, paths, fingerprint, diffs);
+    },
 
     stopAgentReview: (threadId: string) => ctx.agentReviews.stop(threadId),
 
@@ -308,6 +312,7 @@ export function reviewHandlers(ctx: AppContext, diffs: Diffs) {
       paths: string[],
       fingerprint: string,
     ): Promise<ReviewGuide> {
+      ctx.telemetry.track('agent_review_started', {mode: 'guide'});
       const loaded = await diffs(threadId, paths);
       const {model: m, providerOptions} = model(threadId, false);
       const proposed = await generateReviewGuideSteps({

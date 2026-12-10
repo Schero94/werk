@@ -12,7 +12,8 @@ import {
  */
 export function viewTools({
   deferred = false,
-}: {deferred?: boolean} = {}): ExtraTools {
+  onShown,
+}: {deferred?: boolean; onShown?: () => void} = {}): ExtraTools {
   const components = viewComponentsPrompt();
 
   return {
@@ -31,6 +32,8 @@ export function viewTools({
             return fail(
               `The view has problems; fix them and call ${SHOW_VIEW} again:\n${checked.problems.map(p => `- ${p}`).join('\n')}`,
             );
+
+          onShown?.();
 
           return ok(
             `Showing "${input.title}" with ${Object.keys(checked.spec.elements).length} elements. Don't repeat what it shows in your reply.`,

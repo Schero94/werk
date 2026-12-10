@@ -11,6 +11,7 @@ import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {telemetry} from '@/lib/telemetry';
 import {
   type ColorMode,
   getColorMode,
@@ -133,6 +134,7 @@ export function useOnboarding({
   // Track mount lifetime and active connection attempt so polling/timers cancel cleanly on unmount or reset.
   const mountedRef = useRef(true);
   const attemptRef = useRef(0);
+  const completedTrackedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -322,10 +324,22 @@ export function useOnboarding({
    * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
    * for one (its projects are git repositories), so there Home starts with no project.
    */
-  const finish = useCallback(async () => {
-    if (local()) await host.createPersonalProject();
-    if (mountedRef.current) onDone();
-  }, [onDone]);
+  const finish = useCallback(
+    async (importedFrom?: string) => {
+      if (!completedTrackedRef.current) {
+        completedTrackedRef.current = true;
+        telemetry.track('onboarding_completed', {
+          imported_from: importedFrom || 'none',
+          providers_configured_count: settings.credentials.length,
+          mcp_servers_count: mcp.view?.servers.length ?? 0,
+        });
+      }
+
+      if (local()) await host.createPersonalProject();
+      if (mountedRef.current) onDone();
+    },
+    [onDone, settings.credentials.length, mcp.view?.servers.length],
+  );
 
   const skip = useCallback(async () => {
     attemptRef.current += 1;
@@ -336,10 +350,11 @@ export function useOnboarding({
   }, [finish, onDone]);
 
   const advanceFrom = useCallback(
-    async (from: StepId) => {
+    async (from: StepId, importedFrom?: string) => {
+      telemetry.track('onboarding_step_completed', {step: from});
       const next = nextStep(steps, from);
       if (next) setCurrent(next);
-      else await finish();
+      else await finish(importedFrom);
     },
     [steps, finish],
   );

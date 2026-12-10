@@ -170,6 +170,7 @@ import {
   returnToPlace,
   samePlace,
 } from '@/lib/places';
+import {telemetry} from '@/lib/telemetry';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
 
@@ -1063,6 +1064,11 @@ export function App() {
 
       try {
         const tab = await shells.openTerminalTab(place, explorerKey);
+        telemetry.track('terminal_opened', {
+          kind: place.placement === 'cloud' ? 'cloud' : 'local',
+          source: 'user',
+        });
+
         selectTab(tab.id);
         // The shell starts once its tab is drawn; what's written before then is typed when it does.
         await shells.terminalWrite(tab.terminalId, `${command}\r`);

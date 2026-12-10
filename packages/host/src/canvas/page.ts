@@ -193,6 +193,7 @@ export function pageTools({
   inspect,
   blobs,
   deferred = false,
+  onShown,
 }: {
   threadId: string;
   threadDir: string;
@@ -207,6 +208,7 @@ export function pageTools({
   /** Optional cloud blob store: used when the sandbox runs in the cloud so previews are persisted there. */
   blobs?: BlobStore;
   deferred?: boolean;
+  onShown?: (kind: 'page' | 'prototype') => void;
 }): ExtraTools {
   const mounts = sandbox.mounts;
   const projectDir = mounts[0]?.path;
@@ -532,12 +534,23 @@ export function pageTools({
         return fail(
           'Give html for a canvas or dir for a built page, not both.',
         );
-      if (input.html !== undefined)
-        return showCanvas({...input, html: input.html}, ctx.callId);
-      if (input.dir !== undefined)
-        return showBuilt({...input, dir: input.dir}, ctx.callId, p =>
+
+      if (input.html !== undefined) {
+        const res = await showCanvas({...input, html: input.html}, ctx.callId);
+        if (res.ok) onShown?.('page');
+
+        return res;
+      }
+
+      if (input.dir !== undefined) {
+        const res = await showBuilt({...input, dir: input.dir}, ctx.callId, p =>
           ctx.sandbox.resolve(p),
         );
+
+        if (res.ok) onShown?.('prototype');
+
+        return res;
+      }
 
       return fail(
         'Give html (a canvas on the design kit) or dir (a folder you built in the pages folder).',

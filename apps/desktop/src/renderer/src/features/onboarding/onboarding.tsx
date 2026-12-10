@@ -178,7 +178,9 @@ export function Onboarding({
             >
               <ImportStep
                 scan={ob.scan}
-                onFinish={() => ob.advanceFrom('import')}
+                onFinish={importedFrom =>
+                  ob.advanceFrom('import', importedFrom)
+                }
                 editing={activeImportEdit}
                 onEditingChange={setEditingImport}
               />

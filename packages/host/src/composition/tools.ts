@@ -62,6 +62,22 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
           learned && {store: learned, threadId})(),
         ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
+        {
+          onUsed: scope =>
+            ctx.telemetry.track('skill_used', {
+              kind:
+                scope === 'app'
+                  ? 'built-in'
+                  : scope === 'learned'
+                    ? 'learned'
+                    : 'project',
+            }),
+          onChanged: action =>
+            ctx.telemetry.track(
+              action === 'create' ? 'skill_created' : 'skill_updated',
+              {source: 'agent'},
+            ),
+        },
       ),
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
@@ -98,6 +114,15 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       return resolveRequestedSubagentModel(settings, thread, request);
     };
 
+    const hasCustomSubagentModel = Boolean(
+      resolveSubagentModel(settings, store.thread(threadId)),
+    );
+
+    const onSubagentSpawn = ({customModel}: {customModel: boolean}) =>
+      ctx.telemetry.track('subagent_spawned', {
+        custom_model: customModel || hasCustomSubagentModel,
+      });
+
     const subagents = agentTools({
       model,
       modelName,
@@ -113,6 +138,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       maxConcurrent: settings.subagentMaxConcurrent,
       store: store.agentStore(threadId),
       parentId: threadId,
+      onSpawn: onSubagentSpawn,
     });
 
     const review = reviewer && ctx.agentReviews.tools(threadId);
@@ -154,6 +180,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         maxConcurrent: settings.subagentMaxConcurrent,
         store: store.agentStore(threadId),
         parentId: threadId,
+        onSpawn: onSubagentSpawn,
       }),
       skills,
       mcp,
@@ -200,8 +227,20 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         guide: codeGuideTools({
           threadDir: store.attachmentsDir(threadId),
           deferred: true,
+          onShown: () =>
+            ctx.telemetry.track('artifact_shown', {
+              kind: 'code_guide',
+              source: 'agent',
+            }),
         }),
-        view: viewTools({deferred: !ctx.bots.ofThread(threadId)}),
+        view: viewTools({
+          deferred: !ctx.bots.ofThread(threadId),
+          onShown: () =>
+            ctx.telemetry.track('artifact_shown', {
+              kind: 'view',
+              source: 'agent',
+            }),
+        }),
         page: pageTools({
           threadId,
           threadDir: store.attachmentsDir(threadId),
@@ -212,6 +251,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           inspect: env.desktop?.inspectPage,
           blobs: ctx.storage.blobs,
           deferred: true,
+          onShown: kind =>
+            ctx.telemetry.track('artifact_shown', {
+              kind,
+              source: 'agent',
+            }),
         }),
         directView: Boolean(ctx.bots.ofThread(threadId)),
       }),
@@ -220,6 +264,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             browserTools({
               browser: env.desktop.browser.forThread(threadId),
               threadDir: store.attachmentsDir(threadId),
+              onOpen: () =>
+                ctx.telemetry.track('browser_opened', {source: 'agent'}),
             }),
           ]
         : ctx.isCloudThread(threadId)
@@ -227,6 +273,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               browserTools({
                 browser: sandboxBrowser(sandbox, threadId),
                 threadDir: store.attachmentsDir(threadId),
+                onOpen: () =>
+                  ctx.telemetry.track('browser_opened', {source: 'agent'}),
               }),
             ]
           : []),

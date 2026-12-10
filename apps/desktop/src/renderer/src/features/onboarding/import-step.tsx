@@ -101,7 +101,7 @@ export function ImportStep({
 }: {
   scan: ImportScan;
   /** Ends setup, after an import or without one. */
-  onFinish: () => Promise<void>;
+  onFinish: (importedFrom?: string) => Promise<void>;
   /** Currently open per-kind editor subview, controlled by the host shell so Back stays in the footer. */
   editing: ImportKind | null;
   onEditingChange: (next: ImportKind | null) => void;
@@ -164,7 +164,7 @@ export function ImportStep({
           `Couldn't import ${result.problems.length === 1 ? result.problems[0] : `${result.problems.length} items`}`,
           'warning',
         );
-      await onFinish();
+      await onFinish([...choices.apps].sort().join(',') || 'none');
     });
 
   if (editing) {
