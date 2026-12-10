@@ -387,7 +387,7 @@ export function BoardPage({
 
   return (
     <div
-      className="relative flex h-full min-h-0 flex-col bg-canvas text-ink"
+      className="relative flex h-full min-h-0 flex-col text-ink"
       onKeyDown={e => {
         if (e.key !== 'Escape') return;
 
@@ -407,15 +407,14 @@ export function BoardPage({
       }}
     >
       {/* Header + actions */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-hairline-soft px-6 py-3.5">
+      <div className="flex flex-wrap items-center gap-3 px-6 pt-4 pb-2">
         <div className="flex items-center gap-2.5">
           <Columns3Icon size={16} className="text-muted-ink" />
           <h1 className="text-[15px] font-medium tracking-[-0.01em]">
             {project.name} Board
           </h1>
           <span className="rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
-            {boardThreads.length}{' '}
-            {boardThreads.length === 1 ? 'thread' : 'threads'}
+            {boardThreads.length} {boardThreads.length === 1 ? 'task' : 'tasks'}
           </span>
           {attentionCount > 0 && (
             <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
@@ -480,7 +479,7 @@ export function BoardPage({
       )}
 
       {/* Conveyor belt */}
-      <div className="flex min-h-0 flex-1 overflow-x-auto px-6 py-5">
+      <div className="flex min-h-0 flex-1 overflow-x-auto px-6 pt-2 pb-5">
         <div className="flex min-w-full items-stretch gap-3">
           {stages.map((stage, idx) => {
             const cards = byStage.get(stage.id) ?? [];
@@ -491,7 +490,7 @@ export function BoardPage({
             return (
               <div
                 key={stage.id}
-                className="flex min-w-[260px] flex-1 flex-col rounded-[14px] border border-hairline-soft bg-surface/60"
+                className="flex min-w-[260px] flex-1 flex-col rounded-[14px] border border-hairline-soft bg-surface-card/40"
               >
                 {/* Stage header */}
                 <div className="flex items-center justify-between gap-2 border-b border-hairline-soft px-3.5 py-2.5">
