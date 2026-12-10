@@ -17,7 +17,6 @@ import {
   resizeSplit,
   resolve,
   type ShownPane,
-  splits,
   splitTab,
 } from './layout';
 
@@ -141,19 +140,8 @@ export function usePaneLayout({
 
   const stored = key && enabled ? byKey.get(key) : undefined;
 
-  // A drag whose split went from under it (its pane's terminal ended, the thread changed) never hears the pointer let
-  // go: it's over, and nothing of it is left for the next split of that name.
-  const resize =
-    dragged &&
-    dragged.key === key &&
-    stored &&
-    splits(stored.root).includes(dragged.at.split)
-      ? dragged.at
-      : null;
-
-  useEffect(() => {
-    if (dragged && !resize) setDragged(null);
-  }, [dragged, resize]);
+  // Not in another thread's layout, which may have a split of the same name.
+  const resize = dragged && dragged.key === key ? dragged.at : null;
 
   const open = useMemo(
     () => (closing.size === 0 ? ids : ids.filter(id => !closing.has(id))),
@@ -169,6 +157,21 @@ export function usePaneLayout({
       gone,
     });
   }, [stored, resize, open, viewTab, openIn, key, swaps, gone]);
+
+  // A drag whose divider is no longer drawn (its pane's terminal ended, the thread changed) never hears the pointer
+  // let go: it's over, and what's kept is no longer held back for it.
+  const held =
+    resize !== null &&
+    resolved.dividers.some(
+      d =>
+        d.split === resize.split &&
+        d.before === resize.before &&
+        d.after === resize.after,
+    );
+
+  useEffect(() => {
+    if (dragged && !held) setDragged(null);
+  }, [dragged, held]);
 
   // What just opened has its pane now, and the pane with the focus shows the view's tab: kept, so the other panes
   // find it when the focus moves on. A drag keeps its own sizes until it ends.

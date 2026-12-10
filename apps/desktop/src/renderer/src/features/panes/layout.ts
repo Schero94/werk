@@ -123,7 +123,7 @@ const singlePane = (): PaneLayout => ({
 export const leaves = (node: PaneNode): string[] =>
   node.kind === 'pane' ? [node.id] : node.children.flatMap(leaves);
 
-export const splits = (node: PaneNode): string[] =>
+const splits = (node: PaneNode): string[] =>
   node.kind === 'pane' ? [] : [node.id, ...node.children.flatMap(splits)];
 
 /** The pane a tab is in. */
