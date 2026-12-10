@@ -118,6 +118,67 @@ const app = join(dist, 'mac-arm64', 'n8n Loop.app');
 // Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
 // latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
 run('pnpm', ['exec', 'electron-vite', 'build']);
+
+const posthogCliKey =
+  process.env.POSTHOG_CLI_API_KEY || process.env.POSTHOG_CLI_TOKEN;
+
+if (posthogCliKey) {
+  const posthogEnv = {
+    POSTHOG_CLI_API_KEY: posthogCliKey,
+    POSTHOG_CLI_PROJECT_ID: process.env.POSTHOG_CLI_PROJECT_ID || '393382',
+  };
+
+  const posthogHost = process.env.POSTHOG_CLI_HOST || 'https://eu.posthog.com';
+
+  for (const dir of [
+    join(root, 'out', 'main'),
+    join(root, 'out', 'renderer'),
+  ]) {
+    run(
+      'pnpm',
+      [
+        'dlx',
+        '@posthog/cli@latest',
+        '--host',
+        posthogHost,
+        'sourcemap',
+        'inject',
+        '-d',
+        dir,
+        '--release-name',
+        'n8n-loop',
+        '--release-version',
+        version,
+      ],
+      posthogEnv,
+    );
+
+    run(
+      'pnpm',
+      [
+        'dlx',
+        '@posthog/cli@latest',
+        '--host',
+        posthogHost,
+        'sourcemap',
+        'upload',
+        '-d',
+        dir,
+        '--release-name',
+        'n8n-loop',
+        '--release-version',
+        version,
+        '--delete-after',
+      ],
+      posthogEnv,
+    );
+  }
+} else {
+  console.log(
+    '\nSkipping PostHog source map upload (set POSTHOG_CLI_API_KEY or POSTHOG_CLI_TOKEN to enable).',
+  );
+}
+
 run('pnpm', ['exec', 'electron-builder', '--mac', '--publish', 'never'], {
   APPLE_KEYCHAIN_PROFILE: profile,
 });

@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
@@ -7,6 +11,29 @@ import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
 
 import {readConfig} from './env';
 import {createCloudServer} from './server';
+
+function resolveAppVersion(): string | undefined {
+  if (process.env.APP_VERSION) return process.env.APP_VERSION;
+
+  try {
+    const desktopPkg = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../desktop/package.json',
+    );
+
+    const parsed = JSON.parse(readFileSync(desktopPkg, 'utf8')) as {
+      version?: string;
+    };
+
+    if (parsed.version) return parsed.version;
+  } catch {
+    // Ignore when desktop package.json isn't present in a standalone deployment.
+  }
+
+  return process.env.K_REVISION;
+}
+
+const appVersion = resolveAppVersion();
 
 const telemetryConfig = resolveNodeTelemetryConfig({
   isProduction:
@@ -24,6 +51,7 @@ const telemetry = createTelemetryClient({
   superProperties: {
     runtime: 'cloud-server',
     env: telemetryConfig.env,
+    ...(appVersion ? {app_version: appVersion} : {}),
     platform: process.platform,
     arch: process.arch,
   },

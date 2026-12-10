@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -6,6 +7,11 @@ import react from '@vitejs/plugin-react';
 import {defineConfig} from 'vite';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const appVersion = (
+  JSON.parse(readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {
+    version?: string;
+  }
+).version;
 
 /**
  * The web client: the desktop renderer built for a browser, talking to a cloud host over HTTP (`src/web.tsx`). The
@@ -14,6 +20,9 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   root: path.resolve(root, 'src/renderer'),
   base: '/',
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   resolve: {
     alias: {'@': path.resolve(root, 'src/renderer/src')},
   },

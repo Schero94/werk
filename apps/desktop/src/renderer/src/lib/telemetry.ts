@@ -10,7 +10,13 @@ import {useEffect, useRef, useState} from 'react';
 import {useAccountStatus} from '@/lib/account';
 import {host, local} from '@/lib/host';
 
+declare const __APP_VERSION__: string | undefined;
+
 const isWeb = !local();
+const appVersion =
+  typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0
+    ? __APP_VERSION__
+    : undefined;
 
 const viteEnv = import.meta.env as unknown as Record<
   string,
@@ -46,6 +52,7 @@ export const telemetry: TelemetryClient = createTelemetryClient({
   superProperties: {
     runtime: isWeb ? 'web' : 'desktop-renderer',
     env: config.env,
+    ...(appVersion ? {app_version: appVersion} : {}),
     platform: host.platform,
   },
   enabled: false,

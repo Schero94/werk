@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -6,6 +7,11 @@ import react from '@vitejs/plugin-react';
 import {defineConfig} from 'electron-vite';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
+const appVersion = (
+  JSON.parse(readFileSync(path.resolve(root, 'package.json'), 'utf8')) as {
+    version?: string;
+  }
+).version;
 
 // Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime. More generally,
 // only package.json `dependencies` stay external and get copied into the installer, so that list is kept to native
@@ -45,6 +51,9 @@ export default defineConfig({
     build: {externalizeDeps: false},
   },
   renderer: {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     // electron-vite doesn't minify by default; the renderer parses all of its code at startup, so smaller is cheaper.
     build: {
       minify: true,
