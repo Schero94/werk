@@ -20,9 +20,13 @@ export function useTabMarks(key: string | null) {
   const set = useCallback(
     (id: string, change: {pinned?: boolean; color?: TabColor | null}) => {
       if (!key) return;
-      setByKey(prev =>
-        new Map(prev).set(key, withMark(prev.get(key) ?? [], id, change)),
-      );
+      setByKey(prev => {
+        const next = new Map(prev);
+        // Set again rather than in place, so the threads marked last are the ones kept.
+        next.delete(key);
+
+        return next.set(key, withMark(prev.get(key) ?? [], id, change));
+      });
     },
     [key, setByKey],
   );

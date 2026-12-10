@@ -19,9 +19,12 @@ export function usePlaceTabs(
   const at = `${projectId}\n${worktreeId}\n${placement}`;
 
   // Kept with the checkout they're of, so the last checkout's tabs are never taken for this one's while its own load.
-  const [known, setKnown] = useState<{at: string; tabs: ToolTab[]} | null>(
-    null,
-  );
+  // `stale` once nothing keeps them up to date: shown on coming back to the checkout, but not taken for all there is.
+  const [known, setKnown] = useState<{
+    at: string;
+    tabs: ToolTab[];
+    stale?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const api = terminals(placement);
@@ -45,13 +48,14 @@ export function usePlaceTabs(
     return () => {
       live = false;
       off();
+      setKnown(prev => (prev && !prev.stale ? {...prev, stale: true} : prev));
     };
   }, [projectId, worktreeId, placement, at]);
 
-  const own = known?.at === at ? known.tabs : null;
+  const own = known?.at === at ? known : null;
 
   return {
-    tabs: own ?? NONE,
-    loaded: own !== null || !projectId || !terminals(placement),
+    tabs: own?.tabs ?? NONE,
+    loaded: (own !== null && !own.stale) || !projectId || !terminals(placement),
   };
 }
