@@ -1242,8 +1242,10 @@ function PageArtifactView({
   const resetViewRef = useLatest(resetView);
 
   const root = useRef<HTMLDivElement>(null);
+  // Unless something in the tab has it already: a press in the page's frame is what brought the focus here.
   useEffect(() => {
-    if (focused) root.current?.focus();
+    if (focused && !root.current?.contains(document.activeElement))
+      root.current?.focus();
   }, [focused]);
 
   const api = local();
