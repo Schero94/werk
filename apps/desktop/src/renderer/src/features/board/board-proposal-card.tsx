@@ -2,13 +2,7 @@ import type {AppProposal} from '@n8n-loop/protocol';
 import {Columns3Icon} from 'lucide-react';
 import {useState} from 'react';
 
-import {
-  ProposalActions,
-  ProposalBody,
-  type ProposalCardProps,
-  ProposalFrame,
-  ProposalHeader,
-} from '@/components/proposal-card';
+import type {ProposalCardProps} from '@/components/proposal-card';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
@@ -87,22 +81,27 @@ export function BoardProposalCard({
 
   if (status === 'pending') {
     return (
-      <ProposalFrame>
-        <ProposalBody>
-          <ProposalHeader
-            icon={<Columns3Icon size={14} />}
-            eyebrow="Board"
-            title={proposalTitle(proposal, 'pending')}
-          />
-          {proposal.reason && (
-            <p className="type-caption text-muted-ink">{proposal.reason}</p>
-          )}
-        </ProposalBody>
-        <ProposalActions>
+      <div className="overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+        <div className="flex items-start gap-2 px-4 pt-2.5 pb-1 type-small text-ink">
+          <span className="flex h-5 w-[18px] shrink-0 items-center justify-center">
+            <Columns3Icon size={14} className="text-muted-ink" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="min-w-0 leading-5 font-medium text-pretty">
+              {proposalTitle(proposal, 'pending')}
+            </span>
+            {proposal.reason && (
+              <span className="type-caption text-pretty text-muted-ink">
+                {proposal.reason}
+              </span>
+            )}
+          </span>
+        </div>
+        <div className="flex items-center justify-end gap-2 px-4 py-2">
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="outline"
             disabled={answering}
             onClick={() => void answer(false)}
           >
@@ -116,8 +115,8 @@ export function BoardProposalCard({
           >
             Approve
           </Button>
-        </ProposalActions>
-      </ProposalFrame>
+        </div>
+      </div>
     );
   }
 
