@@ -563,6 +563,8 @@ function outcome(s: McpServerStatus): string {
       return `It couldn't start: ${s.error ?? 'unknown error'}`;
     case 'disabled':
       return "It's turned off.";
+    case 'idle':
+      return "It hasn't connected yet.";
     default:
       return "It's still starting; its tools become available from a later message once it connects.";
   }

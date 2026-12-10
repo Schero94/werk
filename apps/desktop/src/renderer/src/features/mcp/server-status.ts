@@ -58,11 +58,13 @@ export function describe(s: McpServerStatus): {
     case 'starting':
       return {tone: 'quiet', label: 'Connecting…'};
     case 'idle':
-      return {
-        tone: 'quiet',
-        label: 'Ready',
-        hint: 'Connects when you send a message',
-      };
+      return s.error
+        ? {tone: 'bad', label: "Sign-in didn't finish", hint: s.error}
+        : {
+            tone: 'quiet',
+            label: 'Ready',
+            hint: 'Connects when you send a message',
+          };
     case 'disabled':
       return {tone: 'quiet', label: 'Off'};
     case 'needs-auth':

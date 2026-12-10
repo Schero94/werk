@@ -791,7 +791,9 @@ export class McpService {
         ...base,
         // Like opencode and Codex: a server known to want a sign-in says so up front, not after it fails.
         state:
-          url && !base.signedIn && wantsSignIn(this.auth, p.launch.config)
+          url &&
+          !base.signedIn &&
+          (wantsSignIn(this.auth, p.launch.config) || Boolean(signIn?.error))
             ? 'needs-auth'
             : 'idle',
         error: signIn?.error,

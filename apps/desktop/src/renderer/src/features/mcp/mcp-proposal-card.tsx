@@ -506,13 +506,17 @@ function PendingSignIn({
   };
 
   const authorizing = server?.state === 'authorizing';
+  const canSignIn = Boolean(server?.config.url && !hasAuthHeader);
+  const idleNeedsSignIn =
+    server?.state === 'idle' && canSignIn && !server.signedIn;
+
   const failed =
-    (server?.state === 'needs-auth' && Boolean(server.error)) ||
+    ((server?.state === 'needs-auth' || idleNeedsSignIn) &&
+      Boolean(server?.error)) ||
     (broken && !needsSecrets);
 
   const endpoint = server ? commandLine(server.config) : undefined;
-  const waiting =
-    server?.state === 'starting' || server?.state === 'idle' || connected;
+  const waiting = server?.state === 'starting' || connected;
 
   const where = 'check the server in Settings';
   const message = !server
@@ -531,11 +535,13 @@ function PendingSignIn({
                 ? `Couldn't connect. Try again, ${where}, or skip to go on without it.`
                 : failed
                   ? `Sign-in didn't finish. Try again, or ${where}.`
-                  : server.state === 'needs-auth'
+                  : server.state === 'needs-auth' || idleNeedsSignIn
                     ? server.signedIn
                       ? 'Your sign-in expired. Sign in again and the agent picks up where it left off.'
                       : `The agent needs ${request.name} for this task and is waiting for you to sign in.`
-                    : 'Connecting…';
+                    : server.state === 'idle'
+                      ? `${request.name} isn't connected yet.`
+                      : 'Connecting…';
 
   const verb =
     heading?.verb ??
@@ -567,11 +573,13 @@ function PendingSignIn({
           }
         : broken
           ? {label: 'Try again', run: retry}
-          : server.state === 'needs-auth'
+          : server.state === 'needs-auth' || idleNeedsSignIn
             ? {label: failed ? 'Try again' : 'Sign in', run: signIn}
-            : authorizing
-              ? {label: 'Open it again', run: signIn}
-              : null;
+            : server.state === 'idle'
+              ? {label: 'Connect', run: retry}
+              : authorizing
+                ? {label: 'Open it again', run: signIn}
+                : null;
 
   const ready = asks.every(
     a => !missing.includes(a.name) || secrets[a.name]?.trim(),
