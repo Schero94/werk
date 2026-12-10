@@ -22,20 +22,13 @@ import {
   XIcon,
 } from '@/components/icons';
 import {
-  ItemDetail,
   ItemIcon,
   ItemMain,
   ItemName,
   ItemRow,
   ItemText,
 } from '@/components/item-row';
-import {
-  ProposalActions,
-  ProposalBody,
-  type ProposalCardProps,
-  ProposalFrame,
-  ProposalNote,
-} from '@/components/proposal-card';
+import {type ProposalCardProps, ProposalNote} from '@/components/proposal-card';
 import {SettingsCard} from '@/components/settings-group';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Button} from '@/components/ui/button';
@@ -132,27 +125,6 @@ export function SettingsProposalCard({
       providers={providers}
       onAnswer={onAnswer}
     />
-  );
-}
-
-/** The icon, name and detail line that say what a change is about. */
-function Subject({
-  tile,
-  name,
-  detail,
-}: {
-  tile: ReactNode;
-  name: ReactNode;
-  detail?: ReactNode;
-}) {
-  return (
-    <>
-      {tile}
-      <ItemText>
-        <ItemName>{name}</ItemName>
-        {detail && <ItemDetail>{detail}</ItemDetail>}
-      </ItemText>
-    </>
   );
 }
 
@@ -527,75 +499,75 @@ function PendingKey({
     }
   };
 
+  const detail = host
+    ? `Sent only to ${host}`
+    : existing
+      ? 'The new key replaces the saved one'
+      : undefined;
+
   return (
-    <ProposalFrame>
+    <div className="w-[480px] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        <ProviderAvatar
+          providerId={providerId}
+          name={name}
+          size={18}
+          className="rounded-[5px]"
+        />
+        <span className="min-w-0 truncate type-small font-medium text-ink">
+          {existing
+            ? `Replace your ${name} API key`
+            : `Add your ${name} API key`}
+        </span>
+      </div>
+
       <form
-        className="contents"
+        className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5"
         onSubmit={e => {
           e.preventDefault();
           void save();
         }}
       >
-        <ProposalBody>
-          <ItemMain>
-            <Subject
-              tile={<ProviderAvatar providerId={providerId} name={name} />}
-              name={
-                existing
-                  ? `Replace your ${name} API key`
-                  : `Add your ${name} API key`
-              }
-              detail={
-                host
-                  ? `Sent only to ${host}`
-                  : existing
-                    ? 'The new key replaces the saved one'
-                    : undefined
-              }
-            />
-          </ItemMain>
-          <label
-            htmlFor="settings-proposal-key"
-            className="flex h-9 items-center gap-2.5 rounded-(--radius-control) border border-hairline bg-surface px-3 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
-          >
-            <span className="sr-only">{name} API key</span>
-            <KeyIcon size={13} className="shrink-0 text-muted-ink" />
-            <Input
-              id="settings-proposal-key"
-              type="password"
-              className="h-auto flex-1 rounded-none border-0 bg-transparent px-0 py-0 focus-visible:ring-0 dark:bg-transparent"
-              value={key}
-              onChange={e => setKey(e.target.value)}
-              placeholder="Paste your API key"
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
-              disabled={busy}
-            />
-          </label>
-          {error && (
-            <Alert variant="destructive">
-              <CircleAlertIcon />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-        </ProposalBody>
-        <ProposalActions
-          leading={
-            <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
-              <ShieldIcon size={12} className="shrink-0" />
-              <span className="truncate">
-                {local()
-                  ? 'Encrypted on this computer. The agent never sees it.'
-                  : 'Saved encrypted in your account. The agent never sees it.'}
-              </span>
-            </span>
-          }
+        {detail && <p className="type-caption text-muted-ink">{detail}</p>}
+        <label
+          htmlFor="settings-proposal-key"
+          className="flex h-9 items-center gap-2.5 rounded-(--radius-control) border border-hairline bg-surface-card/40 px-3 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
         >
+          <span className="sr-only">{name} API key</span>
+          <KeyIcon size={13} className="shrink-0 text-muted-ink" />
+          <Input
+            id="settings-proposal-key"
+            type="password"
+            className="h-auto flex-1 rounded-none border-0 bg-transparent px-0 py-0 focus-visible:ring-0 dark:bg-transparent"
+            value={key}
+            onChange={e => setKey(e.target.value)}
+            placeholder="Paste your API key"
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+            disabled={busy}
+          />
+        </label>
+        {error && (
+          <Alert variant="destructive">
+            <CircleAlertIcon />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <span className="flex items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
+          <ShieldIcon size={12} className="shrink-0" />
+          <span>
+            {local()
+              ? 'Encrypted on this computer. The agent never sees it.'
+              : 'Saved encrypted in your account. The agent never sees it.'}
+          </span>
+        </span>
+        <div className="flex items-center justify-end gap-2">
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
+            className="text-muted-ink"
             onClick={() => void onAnswer(false)}
             disabled={busy}
           >
@@ -605,9 +577,9 @@ function PendingKey({
             {busy && <SpinnerIcon size={13} />}
             Save key
           </Button>
-        </ProposalActions>
+        </div>
       </form>
-    </ProposalFrame>
+    </div>
   );
 }
 

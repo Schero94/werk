@@ -11,13 +11,7 @@ import {CircleAlertIcon} from 'lucide-react';
 import {useContext, useEffect, useRef, useState} from 'react';
 
 import {CheckIcon, PencilIcon, SpinnerIcon, XIcon} from '@/components/icons';
-import {
-  ProposalActions,
-  ProposalBody,
-  type ProposalCardProps,
-  ProposalFrame,
-  ProposalNote,
-} from '@/components/proposal-card';
+import {type ProposalCardProps, ProposalNote} from '@/components/proposal-card';
 import {SettingsCard} from '@/components/settings-group';
 import {StatusDot} from '@/components/status-dot';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -42,6 +36,14 @@ type SaveRequest = Extract<McpRequest, {type: 'mcp.save'}>;
 
 const commandLine = (c: McpServerConfig) =>
   c.url ?? [c.command, ...(c.args ?? [])].join(' ');
+
+function McpBadge() {
+  return (
+    <span className="shrink-0 rounded-[5px] border border-hairline bg-surface px-1.5 py-px text-[10px] leading-[14px] font-medium tracking-[0.03em] text-muted-ink">
+      MCP
+    </span>
+  );
+}
 
 /**
  * A change to MCP servers the agent proposed. While it waits, the user can adjust it and enter the secrets it
@@ -267,44 +269,44 @@ function PendingSave({
   const endpoint = commandLine(draft.config);
 
   return (
-    <ProposalFrame>
-      <ProposalBody>
-        <div className="flex items-start gap-3">
-          <ServerTile server={{icon, config: draft.config}} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex items-center gap-1">
-              <span className="min-w-0 flex-1 truncate type-body-strong text-ink">
-                {existing ? 'Update' : 'Add'} {info?.name ?? draft.name}
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="-mr-1.5 shrink-0 text-muted-ink"
-                onClick={() => setEditing(true)}
-                disabled={busy}
-              >
-                <PencilIcon size={13} />
-                Edit
-              </Button>
-            </div>
-            {info?.description && (
-              <p
-                className="line-clamp-2 type-small text-body"
-                title={info.description}
-              >
-                {info.description}
-              </p>
-            )}
+    <div className="w-[480px] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        <ServerTile
+          server={{icon, config: draft.config}}
+          className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
+        />
+        <span className="min-w-0 truncate type-small font-medium text-ink">
+          {existing ? 'Update' : 'Add'} {info?.name ?? draft.name}
+        </span>
+        <McpBadge />
+        <Button
+          size="sm"
+          variant="ghost"
+          className="-my-1 -mr-1.5 ml-auto h-6 shrink-0 gap-1 px-1.5 type-caption text-muted-ink"
+          onClick={() => setEditing(true)}
+          disabled={busy}
+        >
+          <PencilIcon size={12} />
+          Edit
+        </Button>
+      </div>
+
+      <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        <div className="flex flex-col gap-1">
+          {info?.description && (
             <p
-              className={cn(
-                'truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]',
-                info?.description && 'mt-0.5',
-              )}
-              title={endpoint}
+              className="line-clamp-2 type-small text-pretty text-ink"
+              title={info.description}
             >
-              {endpoint}
+              {info.description}
             </p>
-          </div>
+          )}
+          <p
+            className="truncate font-mono text-[11.5px] text-muted-ink"
+            title={endpoint}
+          >
+            {endpoint}
+          </p>
         </div>
 
         {info?.source === 'registry' && (
@@ -355,30 +357,31 @@ function PendingSave({
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-      </ProposalBody>
 
-      <ProposalActions>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void onAnswer(false)}
-          disabled={busy}
-        >
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          onClick={() => void approve()}
-          disabled={busy || !ready}
-        >
-          {busy && <SpinnerIcon size={13} />}
-          {existing
-            ? 'Save changes'
-            : client
-              ? 'Add and sign in'
-              : 'Add server'}
-        </Button>
-      </ProposalActions>
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-ink"
+            onClick={() => void onAnswer(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => void approve()}
+            disabled={busy || !ready}
+          >
+            {busy && <SpinnerIcon size={13} />}
+            {existing
+              ? 'Save changes'
+              : client
+                ? 'Add and sign in'
+                : 'Add server'}
+          </Button>
+        </div>
+      </div>
 
       {editing && (
         <ServerDialog
@@ -391,7 +394,7 @@ function PendingSave({
           }}
         />
       )}
-    </ProposalFrame>
+    </div>
   );
 }
 
@@ -607,6 +610,7 @@ function PendingSignIn({
             name
           )}
         </span>
+        <McpBadge />
         {aside && (
           <span
             className={cn(
@@ -750,6 +754,13 @@ function PendingChange({
         ? {label: request.disabled ? 'Turn off' : 'Turn on'}
         : {label: 'Approve'};
 
+  const title =
+    request.type === 'mcp.remove'
+      ? `Remove ${request.name}?`
+      : request.type === 'mcp.setDisabled'
+        ? `${request.disabled ? 'Turn off' : 'Turn on'} ${request.name}?`
+        : `${describeProposal(proposal)}?`;
+
   const answer = async (approved: boolean) => {
     setBusy(true);
     await onAnswer(approved).catch(() => setBusy(false));
@@ -758,42 +769,49 @@ function PendingChange({
   const endpoint = server ? commandLine(server.config) : undefined;
 
   return (
-    <ProposalFrame>
-      <ProposalBody className="flex-row items-center">
-        <ServerTile server={server ?? {config: {}}} />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate type-body-strong text-ink">
-            {describeProposal(proposal)}?
-          </span>
-          {endpoint && (
-            <span
-              className="truncate type-caption font-mono text-muted-ink [--text-caption-size:11px]"
-              title={endpoint}
-            >
-              {endpoint}
-            </span>
-          )}
+    <div className="w-[480px] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-2 px-4 pt-2.5 pb-2">
+        <ServerTile
+          server={server ?? {config: {}}}
+          className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
+        />
+        <span className="min-w-0 truncate type-small font-medium text-ink">
+          {title}
+        </span>
+        <McpBadge />
+      </div>
+
+      <div className="mx-2 mb-2 flex flex-col gap-2.5 rounded-[12px] border border-hairline-soft bg-surface px-3 py-2.5">
+        {endpoint && (
+          <p
+            className="truncate font-mono text-[11.5px] text-muted-ink"
+            title={endpoint}
+          >
+            {endpoint}
+          </p>
+        )}
+
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-muted-ink"
+            onClick={() => void answer(false)}
+            disabled={busy}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant={'destructive' in action ? 'destructive' : 'default'}
+            onClick={() => void answer(true)}
+            disabled={busy}
+          >
+            {busy && <SpinnerIcon size={13} />}
+            {action.label}
+          </Button>
         </div>
-      </ProposalBody>
-      <ProposalActions>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void answer(false)}
-          disabled={busy}
-        >
-          Cancel
-        </Button>
-        <Button
-          size="sm"
-          variant={'destructive' in action ? 'destructive' : 'default'}
-          onClick={() => void answer(true)}
-          disabled={busy}
-        >
-          {busy && <SpinnerIcon size={13} />}
-          {action.label}
-        </Button>
-      </ProposalActions>
-    </ProposalFrame>
+      </div>
+    </div>
   );
 }
