@@ -10,7 +10,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {type IPty, spawn} from 'node-pty';
 
-import {parseShellArgs} from './terminal-config';
+import {isValidEnvVarKey, parseShellArgs} from './terminal-config';
 
 /** What a shell printed is kept up to this many characters, so a tab shown again later has recent output. */
 const MAX_BUFFER = 256 * 1024;
@@ -246,7 +246,7 @@ function shellCommand(): string {
 
 /** The app's environment, minus what only makes sense to Electron itself, plus any user-configured variables. */
 function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
-  const env: Record<string, string> = {};
+  const env = Object.create(null) as Record<string, string>;
 
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !key.startsWith('ELECTRON_')) env[key] = value;
@@ -258,7 +258,7 @@ function shellEnv(extra?: TerminalShellEnvVar[]): Record<string, string> {
   if (extra) {
     for (const entry of extra) {
       const key = entry.key.trim();
-      if (key) env[key] = entry.value;
+      if (isValidEnvVarKey(key)) env[key] = entry.value;
     }
   }
 

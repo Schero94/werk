@@ -41,6 +41,95 @@ export function codeFont(): {family: string; size: number; lineHeight: number} {
   return {family, size, lineHeight};
 }
 
+const NUMBER_OR_PX_RE = /^(\d+(?:\.\d+)?)(px)?$/i;
+const PX_RE = /^(\d+(?:\.\d+)?)px$/i;
+const PERCENT_RE = /^(\d+(?:\.\d+)?)%$/;
+const UNITLESS_RE = /^(\d+(?:\.\d+)?)$/;
+
+/** Resolves a CSS font-size token (px, unitless, rem, em, etc.) to pixels, or null if invalid. */
+export function parseCssFontSizePx(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const direct = NUMBER_OR_PX_RE.exec(trimmed);
+
+  if (direct) {
+    const n = Number.parseFloat(direct[1] ?? '');
+
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  if (typeof document === 'undefined' || !document.body) return null;
+
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  probe.style.fontSize = trimmed;
+  if (!probe.style.fontSize) return null;
+
+  document.body.append(probe);
+  const computed = getComputedStyle(probe).fontSize;
+  probe.remove();
+
+  const pxMatch = PX_RE.exec(computed.trim());
+  if (!pxMatch) return null;
+  const px = Number.parseFloat(pxMatch[1] ?? '');
+
+  return Number.isFinite(px) && px > 0 ? px : null;
+}
+
+/** Resolves a CSS line-height token (px, %, unitless multiple, or CSS length) to pixels, or null if invalid. */
+export function parseCssLineHeightPx(
+  raw: string,
+  sizePx: number,
+): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const pxMatch = PX_RE.exec(trimmed);
+
+  if (pxMatch) {
+    const px = Number.parseFloat(pxMatch[1] ?? '');
+
+    return Number.isFinite(px) && px > 0 ? px : null;
+  }
+
+  const pctMatch = PERCENT_RE.exec(trimmed);
+
+  if (pctMatch) {
+    const pct = Number.parseFloat(pctMatch[1] ?? '');
+
+    return Number.isFinite(pct) && pct > 0
+      ? Math.round(sizePx * (pct / 100))
+      : null;
+  }
+
+  const unitlessMatch = UNITLESS_RE.exec(trimmed);
+
+  if (unitlessMatch) {
+    const mult = Number.parseFloat(unitlessMatch[1] ?? '');
+
+    return Number.isFinite(mult) && mult > 0 ? Math.round(sizePx * mult) : null;
+  }
+
+  if (typeof document === 'undefined' || !document.body) return null;
+
+  const probe = document.createElement('span');
+  probe.style.display = 'none';
+  probe.style.fontSize = `${sizePx}px`;
+  probe.style.lineHeight = trimmed;
+  if (!probe.style.lineHeight) return null;
+
+  document.body.append(probe);
+  const computed = getComputedStyle(probe).lineHeight;
+  probe.remove();
+
+  const resolved = PX_RE.exec(computed.trim());
+  if (!resolved) return null;
+  const px = Number.parseFloat(resolved[1] ?? '');
+
+  return Number.isFinite(px) && px > 0 ? Math.round(px) : null;
+}
+
 /**
  * The terminal type style from the active theme: `--font-terminal`, `--text-terminal-size` and
  * `--text-terminal-leading` when a theme sets them, otherwise falling back to `codeFont()`.
@@ -54,26 +143,19 @@ export function terminalFont(): {
   const root = getComputedStyle(document.documentElement);
 
   const family = root.getPropertyValue('--font-terminal').trim() || base.family;
-  const rawSize = Number.parseFloat(
-    root.getPropertyValue('--text-terminal-size'),
-  );
-
-  const size = Number.isFinite(rawSize) && rawSize > 0 ? rawSize : base.size;
+  const size =
+    parseCssFontSizePx(root.getPropertyValue('--text-terminal-size')) ??
+    base.size;
 
   const rawLeading = root.getPropertyValue('--text-terminal-leading').trim();
   let lineHeight: number;
 
   if (rawLeading) {
-    if (rawLeading.endsWith('px')) {
-      const px = Number.parseFloat(rawLeading);
-      lineHeight = Number.isFinite(px) && px > 0 ? px : base.lineHeight;
-    } else {
-      const mult = Number.parseFloat(rawLeading);
-      lineHeight =
-        Number.isFinite(mult) && mult > 0
-          ? Math.round(size * mult)
-          : base.lineHeight;
-    }
+    lineHeight =
+      parseCssLineHeightPx(rawLeading, size) ??
+      (size === base.size
+        ? base.lineHeight
+        : Math.round(size * (base.lineHeight / base.size)));
   } else {
     // Keep the theme's code leading ratio when size was overridden without an explicit terminal leading.
     const baseRatio = base.lineHeight / base.size;

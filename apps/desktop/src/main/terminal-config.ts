@@ -13,6 +13,19 @@ export const DEFAULT_TERMINAL_SHELL_CONFIG: TerminalShellConfig = {
   env: [],
 };
 
+const FORBIDDEN_ENV_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const VALID_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Returns true when `key` is a safe environment variable name (no `=`, NUL, or prototype keys). */
+export function isValidEnvVarKey(key: string): boolean {
+  return (
+    VALID_ENV_KEY_RE.test(key) &&
+    !key.includes('=') &&
+    !key.includes('\0') &&
+    !FORBIDDEN_ENV_KEYS.has(key)
+  );
+}
+
 /** Normalizes persisted or incoming shell config to a clean shape. */
 export function normalizeTerminalShellConfig(
   raw: unknown,
@@ -35,7 +48,9 @@ export function normalizeTerminalShellConfig(
       const entry = item as Record<string, unknown>;
       if (typeof entry.key !== 'string' || typeof entry.value !== 'string')
         continue;
-      env.push({key: entry.key, value: entry.value});
+      const key = entry.key.trim();
+      if (!isValidEnvVarKey(key)) continue;
+      env.push({key, value: entry.value});
     }
   }
 

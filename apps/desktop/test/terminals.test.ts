@@ -6,10 +6,21 @@ import {test} from 'node:test';
 
 import {
   DEFAULT_TERMINAL_SHELL_CONFIG,
+  isValidEnvVarKey,
+  normalizeTerminalShellConfig,
   parseShellArgs,
   TerminalConfigStore,
 } from '../src/main/terminal-config.ts';
 import {Terminals} from '../src/main/terminals.ts';
+import {
+  parseCssFontSizePx,
+  parseCssLineHeightPx,
+} from '../src/renderer/src/lib/code-style.ts';
+import {
+  getTerminalSettings,
+  resetTerminalSettings,
+  setTerminalSettings,
+} from '../src/renderer/src/lib/terminal-settings.ts';
 
 test('parseShellArgs handles whitespace, quotes, and escapes', () => {
   assert.deepEqual(parseShellArgs(''), []);
@@ -42,6 +53,86 @@ test('TerminalConfigStore persists and normalizes shell config', () => {
 
   const reloaded = new TerminalConfigStore(() => dir);
   assert.deepEqual(reloaded.get(), saved);
+});
+
+test('normalizeTerminalShellConfig rejects invalid and prototype env keys', () => {
+  assert.equal(isValidEnvVarKey('STARSHIP_CONFIG'), true);
+  assert.equal(isValidEnvVarKey('FOO=BAR'), false);
+  assert.equal(isValidEnvVarKey('__proto__'), false);
+  assert.equal(isValidEnvVarKey('constructor'), false);
+  assert.equal(isValidEnvVarKey('prototype'), false);
+  assert.equal(isValidEnvVarKey('BAD\0KEY'), false);
+  assert.equal(isValidEnvVarKey(''), false);
+
+  const normalized = normalizeTerminalShellConfig({
+    shell: '/bin/sh',
+    args: '',
+    startupCommand: '',
+    env: [
+      {key: 'GOOD_KEY', value: 'ok'},
+      {key: 'FOO=BAR', value: 'injected'},
+      {key: '__proto__', value: 'polluted'},
+      {key: 'constructor', value: 'nope'},
+      {key: '   ', value: 'blank'},
+    ],
+  });
+
+  assert.deepEqual(normalized.env, [{key: 'GOOD_KEY', value: 'ok'}]);
+});
+
+test('setTerminalSettings clamps on write and keeps in-memory state when storage throws', () => {
+  const store = new Map<string, string>();
+  let failWrites = false;
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failWrites) throw new Error('QuotaExceededError');
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        if (failWrites) throw new Error('QuotaExceededError');
+        store.delete(k);
+      },
+    },
+  });
+
+  resetTerminalSettings();
+  setTerminalSettings({
+    fontSize: 999,
+    lineHeight: -5,
+    scrollback: 999_999_999,
+    fontFamily: 'A'.repeat(500),
+  });
+
+  const clamped = getTerminalSettings();
+  assert.equal(clamped.fontSize, 24);
+  assert.equal(clamped.lineHeight, 1);
+  assert.equal(clamped.scrollback, 100_000);
+  assert.equal(clamped.fontFamily.length, 300);
+
+  failWrites = true;
+  setTerminalSettings({fontSize: 16, cursorStyle: 'bar'});
+  const inMemory = getTerminalSettings();
+  assert.equal(inMemory.fontSize, 16);
+  assert.equal(inMemory.cursorStyle, 'bar');
+
+  failWrites = false;
+  resetTerminalSettings();
+});
+
+test('CSS font size and line height parsers handle px, %, unitless, and reject misparsed units', () => {
+  assert.equal(parseCssFontSizePx('14px'), 14);
+  assert.equal(parseCssFontSizePx('14'), 14);
+  assert.equal(parseCssFontSizePx('1rem'), null);
+  assert.equal(parseCssFontSizePx('-5px'), null);
+
+  assert.equal(parseCssLineHeightPx('21px', 14), 21);
+  assert.equal(parseCssLineHeightPx('1.5', 14), 21);
+  assert.equal(parseCssLineHeightPx('150%', 14), 21);
+  assert.equal(parseCssLineHeightPx('1.5rem', 14), null);
 });
 
 test('what is written before the shell starts is typed once it does', async () => {

@@ -39,6 +39,54 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
+export function normalizeTerminalSettings(
+  raw: Record<string, unknown>,
+): TerminalSettings {
+  const fontFamily =
+    typeof raw.fontFamily === 'string'
+      ? raw.fontFamily.slice(0, 300)
+      : DEFAULT_TERMINAL_SETTINGS.fontFamily;
+
+  const fontSize =
+    typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)
+      ? Math.round(clamp(raw.fontSize, 10, 24))
+      : null;
+
+  const lineHeight =
+    typeof raw.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
+      ? Math.round(clamp(raw.lineHeight, 1.0, 2.2) * 100) / 100
+      : null;
+
+  const cursorStyle = isTerminalCursorStyle(raw.cursorStyle)
+    ? raw.cursorStyle
+    : DEFAULT_TERMINAL_SETTINGS.cursorStyle;
+
+  const cursorBlink =
+    typeof raw.cursorBlink === 'boolean'
+      ? raw.cursorBlink
+      : DEFAULT_TERMINAL_SETTINGS.cursorBlink;
+
+  const macOptionIsMeta =
+    typeof raw.macOptionIsMeta === 'boolean'
+      ? raw.macOptionIsMeta
+      : DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta;
+
+  const scrollback =
+    typeof raw.scrollback === 'number' && Number.isFinite(raw.scrollback)
+      ? Math.round(clamp(raw.scrollback, 500, 100_000))
+      : DEFAULT_TERMINAL_SETTINGS.scrollback;
+
+  return {
+    fontFamily,
+    fontSize,
+    lineHeight,
+    cursorStyle,
+    cursorBlink,
+    macOptionIsMeta,
+    scrollback,
+  };
+}
+
 function parse(raw: string | null): TerminalSettings {
   if (!raw) return DEFAULT_TERMINAL_SETTINGS;
 
@@ -46,49 +94,7 @@ function parse(raw: string | null): TerminalSettings {
     const obj = JSON.parse(raw) as Record<string, unknown>;
     if (!obj || typeof obj !== 'object') return DEFAULT_TERMINAL_SETTINGS;
 
-    const fontFamily =
-      typeof obj.fontFamily === 'string'
-        ? obj.fontFamily.slice(0, 300)
-        : DEFAULT_TERMINAL_SETTINGS.fontFamily;
-
-    const fontSize =
-      typeof obj.fontSize === 'number' && Number.isFinite(obj.fontSize)
-        ? Math.round(clamp(obj.fontSize, 10, 24))
-        : null;
-
-    const lineHeight =
-      typeof obj.lineHeight === 'number' && Number.isFinite(obj.lineHeight)
-        ? Math.round(clamp(obj.lineHeight, 1.0, 2.2) * 100) / 100
-        : null;
-
-    const cursorStyle = isTerminalCursorStyle(obj.cursorStyle)
-      ? obj.cursorStyle
-      : DEFAULT_TERMINAL_SETTINGS.cursorStyle;
-
-    const cursorBlink =
-      typeof obj.cursorBlink === 'boolean'
-        ? obj.cursorBlink
-        : DEFAULT_TERMINAL_SETTINGS.cursorBlink;
-
-    const macOptionIsMeta =
-      typeof obj.macOptionIsMeta === 'boolean'
-        ? obj.macOptionIsMeta
-        : DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta;
-
-    const scrollback =
-      typeof obj.scrollback === 'number' && Number.isFinite(obj.scrollback)
-        ? Math.round(clamp(obj.scrollback, 500, 100_000))
-        : DEFAULT_TERMINAL_SETTINGS.scrollback;
-
-    return {
-      fontFamily,
-      fontSize,
-      lineHeight,
-      cursorStyle,
-      cursorBlink,
-      macOptionIsMeta,
-      scrollback,
-    };
+    return normalizeTerminalSettings(obj);
   } catch {
     return DEFAULT_TERMINAL_SETTINGS;
   }
@@ -104,8 +110,10 @@ function readRaw(): string | null {
 
 let cachedRaw: string | null | undefined;
 let cached: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
+let storageFailed = false;
 
 export function getTerminalSettings(): TerminalSettings {
+  if (storageFailed) return cached;
   const raw = readRaw();
 
   if (raw !== cachedRaw) {
@@ -117,14 +125,20 @@ export function getTerminalSettings(): TerminalSettings {
 }
 
 function commit(next: TerminalSettings): void {
-  const serialized = JSON.stringify(next);
-  cachedRaw = serialized;
-  cached = next;
+  const normalized = normalizeTerminalSettings(
+    next as unknown as Record<string, unknown>,
+  );
+
+  const serialized = JSON.stringify(normalized);
+  cached = normalized;
 
   try {
     localStorage.setItem(STORAGE_KEY, serialized);
+    cachedRaw = serialized;
+    storageFailed = false;
   } catch {
     // Keep the choice for this session when storage is unavailable.
+    storageFailed = true;
   }
 
   for (const listener of listeners) listener();
@@ -135,13 +149,14 @@ export function setTerminalSettings(patch: Partial<TerminalSettings>): void {
 }
 
 export function resetTerminalSettings(): void {
-  cachedRaw = null;
   cached = DEFAULT_TERMINAL_SETTINGS;
 
   try {
     localStorage.removeItem(STORAGE_KEY);
+    cachedRaw = null;
+    storageFailed = false;
   } catch {
-    // Ignore storage errors.
+    storageFailed = true;
   }
 
   for (const listener of listeners) listener();
@@ -164,6 +179,7 @@ export function subscribeTerminalSettings(listener: () => void): () => void {
 
   const onStorage = (event: StorageEvent) => {
     if (event.key === STORAGE_KEY || !event.key) {
+      storageFailed = false;
       cachedRaw = undefined;
       listener();
     }
