@@ -214,10 +214,13 @@ export function boardToolProvider(
 
               const tid = input.thread_id ?? currentThreadId;
               requireManageableThread(tid);
-              const res = await svc.sendToBoard({
-                threadId: tid,
-                ...(input.stage && {stageId: input.stage}),
-              });
+              const res = await svc.sendToBoard(
+                {
+                  threadId: tid,
+                  ...(input.stage && {stageId: input.stage}),
+                },
+                {enforceBotReview: true},
+              );
 
               return ok(
                 JSON.stringify(res, null, 2),

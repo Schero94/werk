@@ -1114,6 +1114,60 @@ test('failed or incomplete stage bot turns do not check off or auto-advance wait
   ]);
 });
 
+test('wildcard stage bots are enforced and loop_board send cannot bypass bot check-in', async () => {
+  const {ctx, threads} = makeFakeContext();
+  const svc = boardService(ctx);
+
+  // Bot listening to board.stage.finished across all projects/stages (omitted match filters).
+  const wildcardBot = ctx.bots!.save(null, {
+    name: 'Global Reviewer',
+    job: 'Review all finished board stages.',
+    mcpServers: [],
+    policy: 'ask',
+    routines: [],
+    triggers: [
+      {
+        when: {source: 'loop', event: 'board.stage.finished'},
+        prompt: 'Review this card.',
+        enabled: true,
+      },
+    ],
+  });
+
+  const card = await svc.sendToBoard({projectId: 'p1', title: 'Wildcard card'});
+  const provider = boardToolProvider(ctx, card.threadId);
+  const runTool = async (input: Record<string, unknown>) =>
+    (provider.tools!.loop_board as any).run(input, {
+      toolCallId: 'tc-send',
+      emit: () => {},
+      approved: {
+        kind: 'app',
+        proposal: {
+          domain: 'board',
+          action: input.action,
+          title: 'Wildcard card',
+        },
+      },
+    });
+
+  // Calling loop_board send on an already-on-board thread must not bypass bot check-in.
+  const sendRes = await runTool({action: 'send', stage: 'Build'});
+  const sendOutput =
+    typeof sendRes === 'string'
+      ? sendRes
+      : (sendRes?.output ?? JSON.stringify(sendRes));
+
+  assert.match(String(sendOutput), /Stage bots have not checked in/);
+  assert.equal(threads.get(card.threadId).board.stageId, 'prepare');
+
+  // Finishing the card's turn picks up the wildcard bot.
+  await svc.onTurnFinished(card.threadId);
+  assert.equal(threads.get(card.threadId).board.botReview.phase, 'waiting');
+  assert.deepEqual(threads.get(card.threadId).board.botReview.pendingBotIds, [
+    wildcardBot.id,
+  ]);
+});
+
 test('board feature flag disables board service, tool, and board bot triggers', async () => {
   const {ctx, threads} = makeFakeContext({boardEnabled: false});
   const svc = boardService(ctx);

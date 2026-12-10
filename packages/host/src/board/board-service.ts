@@ -20,6 +20,10 @@ import {
   type ThreadBoardState,
   type UpdateBoardConfigInput,
 } from '@n8n-loop/protocol/host-api/board';
+import {
+  type TriggerEvent,
+  triggerMatches,
+} from '@n8n-loop/protocol/host-api/triggers';
 
 import type {AppContext} from '../app-context';
 import type {StoredWorktree} from '../sources';
@@ -197,15 +201,20 @@ function stageBotsFor(
 ): {id: string; name: string}[] {
   if (!ctx.bots) return [];
 
+  const probe: TriggerEvent = {
+    source: 'loop',
+    type: 'board.stage.finished',
+    at: 0,
+    fields: {stage: stageId, project: projectId},
+    summary: '',
+    details: [],
+  };
+
   return ctx.bots
     .all()
     .filter(bot =>
       (bot.triggers ?? []).some(
-        t =>
-          t.enabled &&
-          t.when.event === 'board.stage.finished' &&
-          Boolean(t.when.match?.project?.includes(projectId)) &&
-          Boolean(t.when.match?.stage?.includes(stageId)),
+        t => t.enabled && triggerMatches(t.when, probe),
       ),
     )
     .map(b => ({id: b.id, name: b.name}));
@@ -353,6 +362,7 @@ export function boardService(ctx: AppContext) {
 
   async function sendToBoard(
     input: SendToBoardInput,
+    opts?: {enforceBotReview?: boolean},
   ): Promise<SendToBoardResult> {
     requireBoardEnabled();
 
@@ -401,11 +411,14 @@ export function boardService(ctx: AppContext) {
           };
         }
 
-        const moved = await moveBoardCard({
-          threadId: thread.id,
-          toStageId: stage.id,
-          force: true,
-        });
+        const moved = await moveBoardCard(
+          {
+            threadId: thread.id,
+            toStageId: stage.id,
+            force: !opts?.enforceBotReview,
+          },
+          {enforceBotReview: opts?.enforceBotReview},
+        );
 
         return {
           threadId: moved.threadId,
