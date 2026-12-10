@@ -3,6 +3,7 @@ import {randomUUID} from 'node:crypto';
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   type ApproveBoardCardInput,
+  type BoardPresetBot,
   type BoardStage,
   DEFAULT_BOARD_BOTS,
   DEFAULT_BOARD_STAGES,
@@ -22,6 +23,7 @@ import {
   type ThreadBoardState,
   type UpdateBoardConfigInput,
 } from '@n8n-loop/protocol/host-api/board';
+import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -283,6 +285,69 @@ function queueStagePrompt(
 }
 
 const MAX_BOT_NAME_LENGTH = 60;
+const MAX_BOT_FOLDERS = 20;
+
+function botToInput(bot: Bot, overrides?: Partial<BotInput>): BotInput {
+  return {
+    name: bot.name,
+    job: bot.job,
+    icon: bot.icon,
+    face: bot.face,
+    shape: bot.shape,
+    mcpServers: bot.mcpServers,
+    access: bot.access,
+    rules: bot.rules,
+    folders: bot.folders,
+    policy: bot.policy,
+    model: bot.model,
+    ...(bot.canCreateBots !== undefined && {
+      canCreateBots: bot.canCreateBots,
+    }),
+    ...(bot.muted !== undefined && {muted: bot.muted}),
+    routines: bot.routines.map(r => ({
+      id: r.id,
+      prompt: r.prompt,
+      schedule: r.schedule,
+      enabled: r.enabled,
+    })),
+    triggers: (bot.triggers ?? []).map(t => ({
+      id: t.id,
+      when: t.when,
+      prompt: t.prompt,
+      enabled: t.enabled,
+      ...(t.gather !== undefined && {gather: t.gather}),
+    })),
+    ...overrides,
+  };
+}
+
+/** Finds an existing preset bot for a stage that can be reused across projects instead of creating a duplicate. */
+function findReusablePresetBot(
+  bots: readonly Bot[],
+  preset: BoardPresetBot,
+): Bot | undefined {
+  const presetLower = preset.name.toLowerCase();
+  const hasStageTrigger = (bot: Bot) =>
+    (bot.triggers ?? []).some(
+      t =>
+        t.enabled &&
+        t.when.event === 'board.stage.finished' &&
+        Boolean(t.when.match?.stage?.includes(preset.stageId)),
+    );
+
+  // Prefer the canonical preset name over a legacy project-suffixed copy.
+  return (
+    bots.find(
+      bot => bot.name.toLowerCase() === presetLower && hasStageTrigger(bot),
+    ) ??
+    bots.find(
+      bot =>
+        (bot.name.toLowerCase().startsWith(`${presetLower} (`) ||
+          bot.job === preset.job) &&
+        hasStageTrigger(bot),
+    )
+  );
+}
 
 /**
  * Picks a unique bot name <= 60 chars, keeping the preset name intact by
@@ -861,36 +926,7 @@ export function boardService(ctx: AppContext) {
 
         if (!isProjectBoardBot) continue;
 
-        ctx.bots.save(bot.id, {
-          name: bot.name,
-          job: bot.job,
-          icon: bot.icon,
-          face: bot.face,
-          shape: bot.shape,
-          mcpServers: bot.mcpServers,
-          access: bot.access,
-          rules: bot.rules,
-          folders: bot.folders,
-          policy: bot.policy,
-          model: nextBoard.model,
-          ...(bot.canCreateBots !== undefined && {
-            canCreateBots: bot.canCreateBots,
-          }),
-          ...(bot.muted !== undefined && {muted: bot.muted}),
-          routines: bot.routines.map(r => ({
-            id: r.id,
-            prompt: r.prompt,
-            schedule: r.schedule,
-            enabled: r.enabled,
-          })),
-          triggers: (bot.triggers ?? []).map(t => ({
-            id: t.id,
-            when: t.when,
-            prompt: t.prompt,
-            enabled: t.enabled,
-            ...(t.gather !== undefined && {gather: t.gather}),
-          })),
-        });
+        ctx.bots.save(bot.id, botToInput(bot, {model: nextBoard.model}));
 
         if (targetEffort) {
           store.updateThread(bot.threadId, {effort: targetEffort});
@@ -976,18 +1012,79 @@ export function boardService(ctx: AppContext) {
         .map(s => s.path);
 
       for (const preset of DEFAULT_BOARD_BOTS) {
+        const finishedProbe: TriggerEvent = {
+          source: 'loop',
+          type: 'board.stage.finished',
+          at: 0,
+          fields: {stage: preset.stageId, project: project.id},
+          summary: '',
+          details: [],
+        };
+
+        const enteredProbe: TriggerEvent = {
+          ...finishedProbe,
+          type: 'board.stage.entered',
+        };
+
         const alreadyListening = existingBots.some(bot =>
           (bot.triggers ?? []).some(
             t =>
               t.enabled &&
-              (t.when.event === 'board.stage.finished' ||
-                t.when.event === 'board.stage.entered') &&
-              Boolean(t.when.match?.project?.includes(project.id)) &&
-              Boolean(t.when.match?.stage?.includes(preset.stageId)),
+              (triggerMatches(t.when, finishedProbe) ||
+                triggerMatches(t.when, enteredProbe)),
           ),
         );
 
         if (alreadyListening) continue;
+
+        const reusable = findReusablePresetBot(existingBots, preset);
+
+        if (reusable) {
+          const nextTriggers = (reusable.triggers ?? []).map(t => {
+            if (
+              !t.enabled ||
+              t.when.event !== 'board.stage.finished' ||
+              !t.when.match?.stage?.includes(preset.stageId) ||
+              !t.when.match.project?.length
+            ) {
+              return {
+                id: t.id,
+                when: t.when,
+                prompt: t.prompt,
+                enabled: t.enabled,
+                ...(t.gather !== undefined && {gather: t.gather}),
+              };
+            }
+
+            return {
+              id: t.id,
+              when: {
+                ...t.when,
+                match: {
+                  ...t.when.match,
+                  project: [...new Set([...t.when.match.project, project.id])],
+                },
+              },
+              prompt: t.prompt,
+              enabled: t.enabled,
+              ...(t.gather !== undefined && {gather: t.gather}),
+            };
+          });
+
+          const mergedFolders = [
+            ...new Set([...(reusable.folders ?? []), ...folders]),
+          ].slice(0, MAX_BOT_FOLDERS);
+
+          ctx.bots.save(
+            reusable.id,
+            botToInput(reusable, {
+              triggers: nextTriggers,
+              ...(mergedFolders.length > 0 && {folders: mergedFolders}),
+            }),
+          );
+
+          continue;
+        }
 
         const botName = uniqueBoardBotName(
           preset.name,
@@ -1057,6 +1154,10 @@ export function boardService(ctx: AppContext) {
     const deletedBotIds: string[] = [];
 
     if (ctx.bots) {
+      const projectFolders = new Set(
+        project.sources.filter(s => s.kind === 'folder').map(s => s.path),
+      );
+
       for (const bot of ctx.bots.all()) {
         const triggers = bot.triggers ?? [];
         const isBoardOnlyForProject =
@@ -1069,8 +1170,74 @@ export function boardService(ctx: AppContext) {
               t.when.match.project[0] === project.id,
           );
 
-        if (!isBoardOnlyForProject) continue;
-        deletedBotIds.push(bot.id);
+        if (isBoardOnlyForProject) {
+          deletedBotIds.push(bot.id);
+          continue;
+        }
+
+        const hasSharedProjectTrigger = triggers.some(
+          t =>
+            t.when.event.startsWith('board.') &&
+            (t.when.match?.project?.length ?? 0) > 1 &&
+            Boolean(t.when.match?.project?.includes(project.id)),
+        );
+
+        if (!hasSharedProjectTrigger) continue;
+
+        const nextTriggers = triggers.map(t => {
+          if (
+            !t.when.event.startsWith('board.') ||
+            (t.when.match?.project?.length ?? 0) <= 1 ||
+            !t.when.match?.project?.includes(project.id)
+          ) {
+            return {
+              id: t.id,
+              when: t.when,
+              prompt: t.prompt,
+              enabled: t.enabled,
+              ...(t.gather !== undefined && {gather: t.gather}),
+            };
+          }
+
+          return {
+            id: t.id,
+            when: {
+              ...t.when,
+              match: {
+                ...t.when.match,
+                project: t.when.match.project.filter(id => id !== project.id),
+              },
+            },
+            prompt: t.prompt,
+            enabled: t.enabled,
+            ...(t.gather !== undefined && {gather: t.gather}),
+          };
+        });
+
+        const remainingFolders = new Set<string>();
+
+        for (const t of nextTriggers) {
+          for (const pid of t.when.match?.project ?? []) {
+            const p = store.project(pid);
+            if (!p) continue;
+
+            for (const s of p.sources) {
+              if (s.kind === 'folder') remainingFolders.add(s.path);
+            }
+          }
+        }
+
+        const nextFolders = bot.folders?.filter(
+          f => !projectFolders.has(f) || remainingFolders.has(f),
+        );
+
+        ctx.bots.save(
+          bot.id,
+          botToInput(bot, {
+            triggers: nextTriggers,
+            folders: nextFolders?.length ? nextFolders : undefined,
+          }),
+        );
       }
 
       for (const botId of deletedBotIds) {

@@ -17,6 +17,7 @@ import {useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
 import {BotFace} from '@/features/bots/bot-face';
+import {useBots} from '@/features/bots/use-bots';
 import {PixelDither} from '@/features/home/home';
 import {useSettings} from '@/features/settings/use-settings';
 import {cn} from '@/lib/utils';
@@ -40,8 +41,43 @@ export function BoardOnboarding({
   onOpenModelSettings?: () => void;
 }): React.JSX.Element {
   const settings = useSettings();
+  const botsView = useBots();
   const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const botsToCreate = useMemo(() => {
+    const existing = botsView?.bots ?? [];
+
+    return DEFAULT_BOARD_BOTS.filter(preset => {
+      const presetLower = preset.name.toLowerCase();
+      const hasMatch = existing.some(bot =>
+        (bot.triggers ?? []).some(t => {
+          if (!t.enabled) return false;
+
+          if (
+            (t.when.event === 'board.stage.finished' ||
+              t.when.event === 'board.stage.entered') &&
+            (!t.when.match?.project?.length ||
+              t.when.match.project.includes(project.id)) &&
+            (!t.when.match?.stage?.length ||
+              t.when.match.stage.includes(preset.stageId))
+          ) {
+            return true;
+          }
+
+          return (
+            t.when.event === 'board.stage.finished' &&
+            Boolean(t.when.match?.stage?.includes(preset.stageId)) &&
+            (bot.name.toLowerCase() === presetLower ||
+              bot.name.toLowerCase().startsWith(`${presetLower} (`) ||
+              bot.job === preset.job)
+          );
+        }),
+      );
+
+      return !hasMatch;
+    }).length;
+  }, [botsView?.bots, project.id]);
 
   const {recommendedModel, defaultModelName} = useMemo(() => {
     const models = settings?.models ?? [];
@@ -71,6 +107,16 @@ export function BoardOnboarding({
     } finally {
       setEnabling(false);
     }
+  }
+
+  let setupSummary: string;
+
+  if (botsToCreate === 0) {
+    setupSummary = `Sets up the 3 stages and connects your existing board bots to ${project.name}.`;
+  } else if (botsToCreate === DEFAULT_BOARD_BOTS.length) {
+    setupSummary = `Creates the 3 stages and ${DEFAULT_BOARD_BOTS.length} bots for ${project.name}.`;
+  } else {
+    setupSummary = `Sets up the 3 stages for ${project.name} (reuses existing board bots, creates ${botsToCreate} missing).`;
   }
 
   return (
@@ -216,10 +262,7 @@ export function BoardOnboarding({
             <span>{enabling ? 'Setting up board…' : 'Enable board'}</span>
             {!enabling && <ArrowRightIcon size={14} />}
           </Button>
-          <span className="text-[12px] text-muted-soft">
-            Creates the 3 stages and {DEFAULT_BOARD_BOTS.length} bots for{' '}
-            {project.name}.
-          </span>
+          <span className="text-[12px] text-muted-soft">{setupSummary}</span>
         </div>
       </div>
     </div>

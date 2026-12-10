@@ -735,8 +735,60 @@ test('enableBoard falls back to thread defaults when Gemini 4 Neon is not enable
   assert.equal(threads.get(sent.threadId).effort, 'high');
 });
 
-test('enableBoard keeps bot names <= 60 chars and unique across long and duplicate project names', () => {
+test('enableBoard reuses existing preset bots across multiple projects instead of duplicating them', () => {
   const {ctx, projects, savedBots} = makeFakeContext();
+
+  projects.get('p1').sources = [{kind: 'folder', path: '/repos/relay'}];
+  projects.set('p2', {
+    id: 'p2',
+    name: 'Beacon',
+    sources: [{kind: 'folder', path: '/repos/beacon'}],
+    worktrees: [],
+    createdAt: 1001,
+  });
+
+  projects.set('p3', {
+    id: 'p3',
+    name: 'Harbor',
+    sources: [{kind: 'folder', path: '/repos/harbor'}],
+    worktrees: [],
+    createdAt: 1002,
+  });
+
+  const svc = boardService(ctx);
+  const first = svc.enableBoard({projectId: 'p1'});
+  const second = svc.enableBoard({projectId: 'p2'});
+  const third = svc.enableBoard({projectId: 'p3'});
+
+  assert.equal(first.createdBotIds.length, DEFAULT_BOARD_BOTS.length);
+  assert.equal(second.createdBotIds.length, 0);
+  assert.equal(third.createdBotIds.length, 0);
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
+
+  for (const bot of savedBots) {
+    assert.deepEqual(bot.triggers[0].when.match.project, ['p1', 'p2', 'p3']);
+    assert.deepEqual(bot.folders, [
+      '/repos/relay',
+      '/repos/beacon',
+      '/repos/harbor',
+    ]);
+  }
+});
+
+test('enableBoard keeps bot names <= 60 chars and unique when unrelated bots occupy preset names', () => {
+  const {ctx, projects, savedBots} = makeFakeContext();
+
+  // Unrelated bots occupying the preset names (no board triggers, so not reusable).
+  for (const preset of DEFAULT_BOARD_BOTS) {
+    ctx.bots!.save(null, {
+      name: preset.name,
+      job: 'Unrelated custom bot',
+      mcpServers: [],
+      policy: 'ask',
+      routines: [],
+      triggers: [],
+    });
+  }
 
   projects.set('p-long', {
     id: 'p-long',
@@ -746,29 +798,11 @@ test('enableBoard keeps bot names <= 60 chars and unique across long and duplica
     createdAt: 1001,
   });
 
-  projects.set('p-short-1', {
-    id: 'p-short-1',
-    name: 'Short',
-    sources: [],
-    worktrees: [],
-    createdAt: 1002,
-  });
-
-  projects.set('p-short-2', {
-    id: 'p-short-2',
-    name: 'Short',
-    sources: [],
-    worktrees: [],
-    createdAt: 1003,
-  });
-
   const svc = boardService(ctx);
-  svc.enableBoard({projectId: 'p1'});
-  svc.enableBoard({projectId: 'p-long'});
-  svc.enableBoard({projectId: 'p-short-1'});
-  svc.enableBoard({projectId: 'p-short-2'});
+  const res = svc.enableBoard({projectId: 'p-long'});
 
-  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length * 4);
+  assert.equal(res.createdBotIds.length, DEFAULT_BOARD_BOTS.length);
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length * 2);
 
   const seenLower = new Set<string>();
 
@@ -793,12 +827,7 @@ test('enableBoard keeps bot names <= 60 chars and unique across long and duplica
     seenLower.add(bot.name.toLowerCase());
   }
 
-  // Long project bots keep their distinct preset prefixes intact
-  const longBots = savedBots.slice(
-    DEFAULT_BOARD_BOTS.length,
-    DEFAULT_BOARD_BOTS.length * 2,
-  );
-
+  const longBots = savedBots.slice(DEFAULT_BOARD_BOTS.length);
   assert.ok(longBots[0].name.startsWith('Prepare Challenger ('));
   assert.ok(longBots[1].name.startsWith('Build Reviewer ('));
   assert.ok(longBots[2].name.startsWith('Proof Auditor ('));
@@ -1308,12 +1337,13 @@ test('board feature flag disables board service, tool, and board bot triggers', 
   );
 });
 
-test('deleteBoard clears config, removes project cards, and deletes only project-scoped board bots', async () => {
+test('deleteBoard clears config, removes project cards, detaches shared bots, and deletes project-only board bots', async () => {
   const {ctx, projects, threads, savedBots} = makeFakeContext();
+  projects.get('p1').sources = [{kind: 'folder', path: '/repos/p1'}];
   projects.set('p2', {
     id: 'p2',
     name: 'Other',
-    sources: [],
+    sources: [{kind: 'folder', path: '/repos/p2'}],
     worktrees: [],
     createdAt: 2000,
   });
@@ -1322,8 +1352,31 @@ test('deleteBoard clears config, removes project cards, and deletes only project
   svc.enableBoard({projectId: 'p1'});
   svc.enableBoard({projectId: 'p2'});
 
+  // Both projects share the single set of preset bots.
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
+
   const card1 = await svc.sendToBoard({projectId: 'p1', title: 'Task on p1'});
   const card2 = await svc.sendToBoard({projectId: 'p2', title: 'Task on p2'});
+
+  // Project-only custom board bot on p1: MUST be deleted.
+  const p1OnlyBot = (ctx.bots as any).save(null, {
+    name: 'P1 Security Check',
+    job: 'Checks p1 only.',
+    mcpServers: [],
+    policy: 'default',
+    routines: [],
+    triggers: [
+      {
+        when: {
+          source: 'loop',
+          event: 'board.stage.finished',
+          match: {project: ['p1'], stage: ['build']},
+        },
+        prompt: 'Review p1 build',
+        enabled: true,
+      },
+    ],
+  });
 
   // Bot that listens to p1 board AND has a routine: must NOT be deleted.
   const multiPurposeBot = (ctx.bots as any).save(null, {
@@ -1352,26 +1405,6 @@ test('deleteBoard clears config, removes project cards, and deletes only project
     ],
   });
 
-  // Bot that listens to both p1 and p2: must NOT be deleted.
-  const sharedBot = (ctx.bots as any).save(null, {
-    name: 'Shared Board Bot',
-    job: 'Watches both boards.',
-    mcpServers: [],
-    policy: 'default',
-    routines: [],
-    triggers: [
-      {
-        when: {
-          source: 'loop',
-          event: 'board.stage.finished',
-          match: {project: ['p1', 'p2'], stage: ['build']},
-        },
-        prompt: 'Review build',
-        enabled: true,
-      },
-    ],
-  });
-
   const res = svc.deleteBoard({projectId: 'p1'});
 
   assert.equal(projects.get('p1').board, undefined);
@@ -1381,10 +1414,10 @@ test('deleteBoard clears config, removes project cards, and deletes only project
   assert.equal(threads.get(card1.threadId).board, undefined);
   assert.ok(threads.get(card2.threadId).board);
 
-  assert.equal(res.deletedBotIds.length, DEFAULT_BOARD_BOTS.length);
+  // Only the p1-only board bot is deleted; shared preset bots are detached from p1 and stay for p2.
+  assert.deepEqual(res.deletedBotIds, [p1OnlyBot.id]);
   assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
-  assert.ok(savedBots.some(b => b.id === sharedBot.id));
-  // p2's board bots are still intact.
+
   const p2Bots = savedBots.filter(b =>
     (b.triggers ?? []).some(
       (t: any) =>
@@ -1393,4 +1426,13 @@ test('deleteBoard clears config, removes project cards, and deletes only project
   );
 
   assert.equal(p2Bots.length, DEFAULT_BOARD_BOTS.length);
+
+  for (const bot of p2Bots) {
+    assert.deepEqual(bot.folders, ['/repos/p2']);
+  }
+
+  // Deleting p2's board (the last project using those preset bots) now deletes them.
+  const res2 = svc.deleteBoard({projectId: 'p2'});
+  assert.equal(res2.deletedBotIds.length, DEFAULT_BOARD_BOTS.length);
+  assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
 });
