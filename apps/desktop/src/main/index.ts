@@ -50,6 +50,7 @@ import {serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
+import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
@@ -291,10 +292,26 @@ function bootApp(): void {
         reloadWindow(50);
       },
       onSignedIn: async session => {
+        const telemetry = getMainTelemetry();
+        telemetry.identify(session.accountId, {
+          email: session.email,
+          name: session.name,
+        });
+
+        telemetry.track('cloud_signed_in', {
+          provider: 'google',
+          synced_local_data: true,
+        });
+
         await connectCloudSession(session);
         reloadWindow(50);
       },
-      onSignedOut: () => switchToLocalAndReload(50),
+      onSignedOut: async () => {
+        const telemetry = getMainTelemetry();
+        telemetry.track('cloud_signed_out', {unexpected: false});
+        telemetry.reset();
+        await switchToLocalAndReload(50);
+      },
     }),
   };
 }
@@ -321,6 +338,7 @@ async function shutdown(): Promise<void> {
   }
 
   await runtime.dispose(QUIT_SNAPSHOT_MS);
+  await shutdownMainTelemetry();
 }
 
 /** The data folder this copy of the app holds; no other copy may use it meanwhile. */
@@ -386,6 +404,20 @@ app.whenReady().then(async () => {
   // Load the persisted cloud session only after Electron is ready so OS keychain (`safeStorage`) is initialized.
   account.init();
   const signedIn = account.current;
+  const telemetry = getMainTelemetry();
+
+  if (signedIn?.accountId) {
+    telemetry.identify(signedIn.accountId, {
+      email: signedIn.email,
+      name: signedIn.name,
+    });
+  }
+
+  telemetry.track('app_opened', {
+    is_signed_in: Boolean(signedIn),
+    host_mode: useServer ? 'local-server' : 'in-process',
+  });
+
   const remoteStorage =
     signedIn && account.usesRemoteHost
       ? {serverUrl: signedIn.serverUrl, token: signedIn.token}
@@ -421,6 +453,13 @@ app.whenReady().then(async () => {
   // Read on every call: the dev build rebuilds the host when it switches data folder.
   const dispatcher = new Dispatcher(
     () => ({...runtime.handlers(), ...appHandlers}) as Handlers,
+    (name, err) => {
+      getMainTelemetry().captureError(err, {
+        error_source: 'host_rpc',
+        method: name,
+        handled: true,
+      });
+    },
   );
 
   // The find bar's page may only drive find; the window's may make every call.

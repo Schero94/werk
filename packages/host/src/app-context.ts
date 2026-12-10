@@ -25,6 +25,7 @@ import type {
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
+import {noopTelemetry, type TelemetryClient} from '@n8n-loop/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
@@ -159,6 +160,8 @@ export class AppContext {
   readonly memoryCalls!: MemoryCallLog;
   /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
   readonly usage: UsageLedger;
+  /** Provider-agnostic product analytics and error tracking client. */
+  readonly telemetry: TelemetryClient;
   /** Cloud threads' sandboxes, one box each. */
   readonly cloud: CloudThreads;
   /** Terminal tabs on projects' cloud machines, and their shells; every client sees the same ones. */
@@ -186,6 +189,11 @@ export class AppContext {
   private readonly turnLeases = new Map<
     string,
     ReturnType<typeof setInterval>
+  >();
+  /** Turn start timestamps and tool-call counts keyed by thread id, for duration & usage telemetry. */
+  private readonly activeTurns = new Map<
+    string,
+    {startedAt: number; toolCalls: number; modelId?: string; isBot: boolean}
   >();
   /** Pages and files shown before they're part of a thread, served on the preview scheme. */
   readonly previewStage: PreviewStage;
@@ -222,7 +230,7 @@ export class AppContext {
     catalog: () => this.catalog,
     themes: () =>
       readThemes(themesDir(this.env)).map(({id, name}) => ({id, name})),
-    handle: req => applySettings(this, req),
+    handle: req => applySettings(this, req, 'agent'),
   };
 
   /** Everything host handlers work with: the stores, live threads, and the views pushed to clients. */
@@ -238,6 +246,8 @@ export class AppContext {
     mcpStore: McpConfigStore,
   ) {
     const push = events.push.bind(events);
+    this.telemetry = env.telemetry ?? noopTelemetry;
+    this.telemetry.setEnabled(settings.telemetryEnabled);
     // First, so every model call from here on is recorded.
     this.usage = composeUsage(this, () => this);
     this.themeChoices = new ThemeChoices(
@@ -515,8 +525,58 @@ export class AppContext {
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
+        if (event.type === 'tool.started') {
+          const active = this.activeTurns.get(threadId);
+          if (active) active.toolCalls += 1;
+        }
+
+        if (event.type === 'turn.finished') {
+          const activeTurn = this.activeTurns.get(threadId);
+
+          if (activeTurn) {
+            this.activeTurns.delete(threadId);
+            const meta = store.thread(threadId);
+            const modelCfg = settings.modelFor(
+              activeTurn.modelId ?? meta?.modelId,
+            );
+
+            const outcome: 'completed' | 'cancelled' | 'error' =
+              event.status === 'failed'
+                ? 'error'
+                : event.status === 'cancelled' || event.status === 'interrupted'
+                  ? 'cancelled'
+                  : 'completed';
+
+            this.telemetry.track('turn_completed', {
+              provider: modelCfg?.providerId ?? 'unknown',
+              model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+              outcome,
+              duration_ms: Math.max(0, Date.now() - activeTurn.startedAt),
+              tool_call_count: activeTurn.toolCalls,
+              is_bot: activeTurn.isBot,
+            });
+          }
+        }
+
         if (event.type === 'turn.started') {
           const meta = store.thread(threadId);
+          const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
+          const modelCfg = settings.modelFor(meta?.modelId);
+          this.activeTurns.set(threadId, {
+            startedAt: Date.now(),
+            toolCalls: 0,
+            modelId: modelCfg?.id ?? meta?.modelId,
+            isBot,
+          });
+
+          this.telemetry.track('turn_started', {
+            provider: modelCfg?.providerId ?? 'unknown',
+            model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+            ...(meta?.effort ? {effort: meta.effort} : {}),
+            has_attachments: (event.attachments?.length ?? 0) > 0,
+            is_bot: isBot,
+            source: isBot ? 'bot' : 'user',
+          });
 
           if (
             meta &&
@@ -853,7 +913,13 @@ export class AppContext {
         ...(intent ? {intent} : {}),
       })
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
-      .catch((err: Error) => console.error('Session error:', err))
+      .catch((err: Error) => {
+        console.error('Session error:', err);
+        this.telemetry.captureError(err, {
+          error_source: 'session_turn',
+          handled: true,
+        });
+      })
       .finally(() => {
         void this.releaseTurnLease(threadId);
       });

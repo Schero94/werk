@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {existsSync} from 'node:fs';
+import {existsSync, rmSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 
 import {
   baseURLProblem,
@@ -53,6 +54,7 @@ import {
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
 import type {HostEnv} from '../env';
+import {hostId} from '../host-id';
 
 /** Providers that always show up in Settings so their key can be added before any model is. */
 export const PRESET_PROVIDERS = [
@@ -133,6 +135,8 @@ interface StoredSettings {
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
   theme?: string;
+  /** Share anonymous usage & crash reports; on when absent. */
+  telemetryEnabled?: boolean;
   /** Daytona's API URL and cloud defaults. Versions up to 3 also kept its API key and git token here. */
   daytona?: {
     apiKey?: string;
@@ -184,6 +188,8 @@ export class SettingsStore {
   private readonly flagDefaults: HostEnv['featureFlags'];
   private readonly cloudManaged: boolean;
   private readonly cloudOnly: boolean;
+  private readonly dataDir: string;
+  private readonly installHostId: string;
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
@@ -205,6 +211,8 @@ export class SettingsStore {
     this.flagDefaults = env.featureFlags;
     this.cloudManaged = Boolean(env.cloudProvider || env.cloudOnly);
     this.cloudOnly = Boolean(env.cloudOnly);
+    this.dataDir = env.dataDir;
+    this.installHostId = hostId(env.dataDir);
     this.data = {...DEFAULTS, credentials: [], models: []};
   }
 
@@ -315,8 +323,29 @@ export class SettingsStore {
       );
 
     if (this.data.version < VERSION) this.migrate();
+    this.syncTelemetryOptOutMarker();
 
     return true;
+  }
+
+  /**
+   * Mirrors `telemetryEnabled === false` to a lightweight marker file in `dataDir`
+   * so Electron main can honor opt-out synchronously before PGlite/host startup.
+   */
+  private syncTelemetryOptOutMarker(): void {
+    if (this.cloudOnly) return;
+
+    try {
+      const marker = join(this.dataDir, 'telemetry-disabled');
+
+      if (this.telemetryEnabled) {
+        rmSync(marker, {force: true});
+      } else {
+        writeFileSync(marker, '1\n', 'utf8');
+      }
+    } catch {
+      // Best-effort; never fail settings load/save.
+    }
   }
 
   get policy(): ApprovalPolicy {
@@ -467,6 +496,10 @@ export class SettingsStore {
 
   get turnHistoryBytes(): number {
     return (this.data.turnHistoryMB ?? 50) * 1024 * 1024;
+  }
+
+  get telemetryEnabled(): boolean {
+    return this.data.telemetryEnabled ?? true;
   }
 
   /** Every secret value saved here, decrypted, so other stores can refuse to save a copy of one in plain text. */
@@ -630,6 +663,11 @@ export class SettingsStore {
     if (u.maxImages !== undefined) this.data.maxImages = u.maxImages;
     if (u.featureFlags)
       this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
+
+    if (u.telemetryEnabled !== undefined) {
+      this.data.telemetryEnabled = u.telemetryEnabled;
+      this.syncTelemetryOptOutMarker();
+    }
 
     if (
       u.daytonaApiKey !== undefined ||
@@ -1165,6 +1203,8 @@ export class SettingsStore {
       maxImages: this.maxImages,
       featureFlags: this.featureFlags,
       theme: this.theme,
+      telemetryEnabled: this.telemetryEnabled,
+      hostId: this.installHostId,
       daytona: {
         hasApiKey: Boolean(this.decrypt(this.auth.daytona?.apiKey)),
         apiUrl: this.data.daytona?.apiUrl ?? null,

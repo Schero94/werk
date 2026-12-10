@@ -159,7 +159,16 @@ export async function createHost({
     events,
     handlers,
     dispatcher: app =>
-      new Dispatcher(() => ({...handlers, ...app()}) as Handlers),
+      new Dispatcher(
+        () => ({...handlers, ...app()}) as Handlers,
+        (name, err) => {
+          context.telemetry.captureError(err, {
+            error_source: 'host_rpc',
+            method: name,
+            handled: true,
+          });
+        },
+      ),
     async dispose(snapshotMs = DISPOSE_SNAPSHOT_MS) {
       const bounded = (task: Promise<unknown>, ms: number): Promise<void> =>
         new Promise<void>(resolve => {

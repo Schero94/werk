@@ -22,13 +22,17 @@ export type SettingsDeps = Pick<
   | 'broadcastSession'
   | 'broadcastSettings'
 > &
-  Partial<Pick<AppContext, 'bots'>>;
+  Partial<Pick<AppContext, 'bots' | 'telemetry'>>;
 
 /**
  * Applies a settings change from any client: the settings page, a proposal card, or the agent's tool.
  * Sessions it affects pick it up from their next message.
  */
-export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
+export function applySettings(
+  ctx: SettingsDeps,
+  req: SettingsRequest,
+  source: 'user' | 'agent' = 'user',
+): void {
   const {settings, store, threads} = ctx;
   // A new or replaced key is checked straight away, so its card can say whether it works.
   let checkSoon: string | undefined;
@@ -102,6 +106,11 @@ export function applySettings(ctx: SettingsDeps, req: SettingsRequest): void {
         req.credential,
         listProviders(ctx.catalog),
       );
+
+      ctx.telemetry?.track('provider_connected', {
+        provider: req.credential.providerId,
+        source,
+      });
 
       break;
     case 'settings.updateCredential':

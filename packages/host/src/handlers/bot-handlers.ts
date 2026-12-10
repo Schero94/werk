@@ -20,14 +20,34 @@ type BotHandlers = Pick<
 >;
 
 export function botHandlers(
-  ctx: Pick<AppContext, 'bots' | 'settings' | 'catalog' | 'mcp' | 'threads'>,
+  ctx: Pick<
+    AppContext,
+    'bots' | 'settings' | 'catalog' | 'mcp' | 'threads' | 'telemetry'
+  >,
 ): BotHandlers {
   return {
     listBots: () => ctx.bots.view(),
-    saveBot: (id, input) => ctx.bots.save(id, input),
+    saveBot: (id, input) => {
+      const bot = ctx.bots.save(id, input);
+
+      if (!id) {
+        ctx.telemetry.track('bot_created', {
+          has_routines: (input.routines?.length ?? 0) > 0,
+          has_triggers: (input.triggers?.length ?? 0) > 0,
+          mcp_count: input.mcpServers?.length ?? 0,
+          source: 'user',
+        });
+      }
+
+      return bot;
+    },
     deleteBot: id => ctx.bots.delete(id),
     muteBot: (id, muted) => ctx.bots.setMuted(id, muted),
-    runBotRoutine: (botId, routineId) => ctx.bots.runRoutine(botId, routineId),
+    runBotRoutine: (botId, routineId) => {
+      ctx.telemetry.track('routine_triggered', {trigger_type: 'schedule'});
+
+      return ctx.bots.runRoutine(botId, routineId);
+    },
     draftBot: need => draftBot(ctx, need),
     botActivity: async id => {
       const bot = ctx.bots.all().find(b => b.id === id);

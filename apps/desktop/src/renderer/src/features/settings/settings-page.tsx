@@ -53,7 +53,13 @@ export function SettingsPage({
           <SettingsHeader title={current.label} description={current.blurb} />
         )}
 
-        {tab === 'editor' && <EditorTab blurb={current.blurb} />}
+        {tab === 'editor' && (
+          <EditorTab
+            settings={settings}
+            blurb={current.blurb}
+            onSave={onSave}
+          />
+        )}
         {tab === 'terminal' && <TerminalTab blurb={current.blurb} />}
         {tab === 'models' && (
           <ModelsTab

@@ -22,6 +22,7 @@ import {
 
 import {inspectPage} from './page-inspector';
 import {DESKTOP_FLAG_DEFAULTS} from './server-flag';
+import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
 
 /**
@@ -201,5 +202,6 @@ export function electronEnv(
     images: electronImages,
     sandboxes: localSandboxes('auto'),
     desktop: desktopShell(window, browser, onNotificationClick),
+    telemetry: getMainTelemetry(),
   };
 }

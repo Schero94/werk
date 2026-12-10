@@ -1,0 +1,31 @@
+export {
+  createScopedTelemetryClient,
+  createTelemetryClient,
+  noopTelemetry,
+  type ScopedTelemetryClientOptions,
+  type TelemetryClientOptions,
+} from './client.ts';
+export {
+  DEFAULT_POSTHOG_HOST,
+  DEFAULT_POSTHOG_KEY,
+  resolveBrowserTelemetryConfig,
+  resolveNodeTelemetryConfig,
+  type ResolvedTelemetryConfig,
+} from './config.ts';
+export type {
+  TelemetryEnvironment,
+  TelemetryErrorContext,
+  TelemetryEventMap,
+  TelemetryEventName,
+  TelemetryRuntime,
+  TelemetrySuperProperties,
+  TelemetryUserTraits,
+} from './events.ts';
+export {scrubError, scrubProperties, scrubString} from './scrub.ts';
+export {
+  CompositeTelemetryAdapter,
+  NoopTelemetryAdapter,
+  type TelemetryAdapter,
+  type TelemetryCaptureOptions,
+  type TelemetryClient,
+} from './types.ts';

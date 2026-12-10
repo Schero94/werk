@@ -1,0 +1,33 @@
+{
+  "name": "@n8n-loop/telemetry",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./posthog-node": "./src/posthog-node.ts",
+    "./posthog-browser": "./src/posthog-browser.ts",
+    "./react": "./src/react.tsx"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --import tsx --test 'test/**/*.test.ts'"
+  },
+  "dependencies": {
+    "posthog-js": "^1.240.0",
+    "posthog-node": "^5.9.0"
+  },
+  "devDependencies": {
+    "@n8n-loop/config": "workspace:*",
+    "@types/react": "^19.3.0",
+    "react": "^19.3.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  }
+}

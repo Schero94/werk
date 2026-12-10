@@ -48,7 +48,8 @@ export type ServerPush =
   | 'notify'
   | 'closePlace'
   | 'closeProject'
-  | 'accountUnauthorized';
+  | 'accountUnauthorized'
+  | 'telemetryEnabled';
 
 /** Calls main makes to the server. */
 export type ServerCall = 'placeFolders' | 'runningJobs' | 'dispose';

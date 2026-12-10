@@ -38,7 +38,15 @@ export function worktreeHandlers(
   return {
     getWorktreeStatus: s.status,
     getWorktreePrs: s.prs,
-    createWorktree: s.create,
+    createWorktree: async (projectId, opts) => {
+      const result = await s.create(projectId, opts);
+      ctx.telemetry.track('worktree_created', {
+        kind: opts.placement === 'cloud' ? 'cloud' : 'local',
+        source: 'user',
+      });
+
+      return result;
+    },
     listBranches: s.branches,
     fetchBranches: s.fetch,
     listLocalBranches: s.localBranches,
@@ -49,7 +57,12 @@ export function worktreeHandlers(
     syncWorktree: s.sync,
     syncCurrent: s.syncMain,
     pullCurrent: s.pullMain,
-    mergeWorktree: s.merge,
+    mergeWorktree: async (projectId, worktreeId, strategy) => {
+      const result = await s.merge(projectId, worktreeId, strategy);
+      ctx.telemetry.track('worktree_merged', {source: 'user'});
+
+      return result;
+    },
     mergeCurrent: s.mergeMain,
     removeWorktree: s.remove,
     getConflicts: s.conflicts,

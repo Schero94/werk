@@ -1,6 +1,7 @@
 import {Component, type ErrorInfo, type ReactNode} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {telemetry} from '@/lib/telemetry';
 
 interface State {
   error: Error | null;
@@ -18,6 +19,10 @@ export class AppErrorBoundary extends Component<{children: ReactNode}, State> {
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error('Unhandled render error:', error, info.componentStack);
+    telemetry.captureError(error, {
+      error_source: 'react_boundary',
+      handled: true,
+    });
   }
 
   override render(): ReactNode {

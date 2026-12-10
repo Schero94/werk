@@ -23,7 +23,10 @@ export interface DispatchOptions {
  * the table can be swapped (the dev build does when it changes data folder).
  */
 export class Dispatcher {
-  constructor(private readonly handlers: () => Handlers) {}
+  constructor(
+    private readonly handlers: () => Handlers,
+    private readonly onError?: (name: string, error: unknown) => void,
+  ) {}
 
   /** Whether `name` is a call in the contract. */
   static has(name: string): name is InvokeName {
@@ -35,7 +38,12 @@ export class Dispatcher {
     raw: readonly unknown[],
     {remote = false}: DispatchOptions = {},
   ): Promise<unknown> {
-    return this.callSync(name, raw, {remote});
+    try {
+      return await this.callSync(name, raw, {remote});
+    } catch (err) {
+      this.onError?.(name, err);
+      throw err;
+    }
   }
 
   /** As `call`, but returns what the handler returns, so a synchronous handler's errors throw here. */

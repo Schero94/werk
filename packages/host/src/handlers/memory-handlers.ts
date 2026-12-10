@@ -26,7 +26,7 @@ type MemoryHandlers = Pick<
 export function memoryHandlers(
   ctx: Pick<
     AppContext,
-    'memory' | 'dreamer' | 'memoryWatch' | 'store' | 'threads'
+    'memory' | 'dreamer' | 'memoryWatch' | 'store' | 'threads' | 'telemetry'
   >,
 ): MemoryHandlers {
   const {memory} = ctx;
@@ -60,6 +60,16 @@ export function memoryHandlers(
         undefined,
         source,
       );
+
+      ctx.telemetry.track('memory_updated', {
+        action:
+          change.kind === 'add'
+            ? 'remember'
+            : change.kind === 'remove'
+              ? 'forget'
+              : 'update',
+        source: 'user',
+      });
 
       if (removed) ctx.memoryWatch.removedByUser(removed);
 

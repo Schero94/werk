@@ -1,0 +1,85 @@
+import type {TelemetryEnvironment} from './events.ts';
+
+/**
+ * Public write-only PostHog project ingestion key for n8n Loop (EU Cloud, project 393382).
+ * Override via POSTHOG_API_KEY / VITE_POSTHOG_KEY if pointing at a different project.
+ */
+export const DEFAULT_POSTHOG_KEY =
+  'phc_oxjmmCXSEfADNpCyuUsRYJg7XMH7qfetqsqf6F7dpb2q';
+
+export const DEFAULT_POSTHOG_HOST = 'https://eu.i.posthog.com';
+
+export interface ResolvedTelemetryConfig {
+  enabled: boolean;
+  env: TelemetryEnvironment;
+  posthogKey: string;
+  posthogHost: string;
+}
+
+function isTruthy(value: string | undefined): boolean {
+  if (!value) return false;
+  const v = value.trim().toLowerCase();
+
+  return v === '1' || v === 'true' || v === 'yes';
+}
+
+export function resolveNodeTelemetryConfig(options: {
+  isProduction: boolean;
+  env?: Record<string, string | undefined>;
+}): ResolvedTelemetryConfig {
+  const globalProcess = (
+    globalThis as {process?: {env?: Record<string, string | undefined>}}
+  ).process;
+
+  const envVars = options.env ?? globalProcess?.env ?? {};
+  const isTest =
+    envVars.NODE_ENV === 'test' ||
+    isTruthy(envVars.VITEST) ||
+    isTruthy(envVars.LOOP_TEST);
+
+  const disabled = isTruthy(envVars.TELEMETRY_DISABLED);
+  const enableInDev =
+    isTruthy(envVars.POSTHOG_ENABLE_IN_DEV) ||
+    isTruthy(envVars.VITE_POSTHOG_ENABLE_IN_DEV);
+
+  const env: TelemetryEnvironment = isTest
+    ? 'test'
+    : options.isProduction
+      ? 'production'
+      : 'development';
+
+  const posthogKey =
+    envVars.POSTHOG_API_KEY || envVars.VITE_POSTHOG_KEY || DEFAULT_POSTHOG_KEY;
+
+  const posthogHost =
+    envVars.POSTHOG_HOST || envVars.VITE_POSTHOG_HOST || DEFAULT_POSTHOG_HOST;
+
+  const enabled =
+    !disabled &&
+    !isTest &&
+    Boolean(posthogKey) &&
+    (options.isProduction || enableInDev);
+
+  return {enabled, env, posthogKey, posthogHost};
+}
+
+export function resolveBrowserTelemetryConfig(options: {
+  isProduction: boolean;
+  env?: Record<string, string | undefined>;
+}): ResolvedTelemetryConfig {
+  const envVars = options.env ?? {};
+  const disabled = isTruthy(envVars.VITE_TELEMETRY_DISABLED);
+  const enableInDev = isTruthy(envVars.VITE_POSTHOG_ENABLE_IN_DEV);
+
+  const env: TelemetryEnvironment = options.isProduction
+    ? 'production'
+    : 'development';
+
+  const posthogKey = envVars.VITE_POSTHOG_KEY || DEFAULT_POSTHOG_KEY;
+  const posthogHost = envVars.VITE_POSTHOG_HOST || DEFAULT_POSTHOG_HOST;
+
+  const enabled =
+    !disabled && Boolean(posthogKey) && (options.isProduction || enableInDev);
+
+  return {enabled, env, posthogKey, posthogHost};
+}

@@ -1,3 +1,4 @@
+import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {
   CommandIcon,
   CornerDownLeftIcon,
@@ -20,6 +21,7 @@ import {
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
+import {Switch} from '@/components/ui/switch';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
 import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
@@ -43,6 +45,8 @@ import {
   setWorkingWords,
   useWorkingWords,
 } from '@/lib/working-words';
+
+import type {Save} from './agent-tab';
 
 const options = [
   {value: 'system', label: 'System', icon: <MonitorIcon size={12} />},
@@ -349,7 +353,15 @@ function WebAccountSection() {
   );
 }
 
-export function EditorTab({blurb}: {blurb: string}) {
+export function EditorTab({
+  settings,
+  blurb,
+  onSave,
+}: {
+  settings: AppSettings;
+  blurb: string;
+  onSave: Save;
+}) {
   const theme = useSyncExternalStore(subscribeTheme, getThemePreference);
   const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
   const themes = useSyncExternalStore(subscribeTheme, getUserThemes);
@@ -441,6 +453,26 @@ export function EditorTab({blurb}: {blurb: string}) {
               options={wordOptions}
               onValueChange={value => {
                 if (isWorkingWords(value)) setWorkingWords(value);
+              }}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Privacy"
+        hint="Control anonymous usage and error reporting."
+      >
+        <SettingsCard>
+          <SettingsRow
+            title="Share anonymous usage & crash reports"
+            description="Helps us understand feature usage and fix crashes. Never includes prompts, code, file paths, or secrets."
+          >
+            <Switch
+              aria-label="Share anonymous usage & crash reports"
+              checked={settings.telemetryEnabled}
+              onCheckedChange={checked => {
+                void onSave({telemetryEnabled: checked});
               }}
             />
           </SettingsRow>
