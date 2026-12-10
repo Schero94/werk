@@ -15,7 +15,11 @@ import {
   randomBotFace,
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
-import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
+import {
+  type Schedule,
+  nextRunAt,
+  onceScheduleAt,
+} from '@n8n-loop/protocol/host-api/schedule';
 import {
   type BotTriggerInput,
   GATHER_CHOICES,
@@ -104,6 +108,7 @@ const FREQS: {value: Freq; label: string}[] = [
   {value: 'weekdays', label: 'Weekdays'},
   {value: 'weekly', label: 'Every week'},
   {value: 'hourly', label: 'Every hour'},
+  {value: 'once', label: 'Once'},
 ];
 
 const DAYS = [
@@ -125,6 +130,17 @@ function withFreq(s: Schedule, freq: Freq): Schedule {
       return {kind: 'hourly', minute: s.kind === 'hourly' ? s.minute : 0};
     case 'weekly':
       return {kind: 'weekly', day: s.kind === 'weekly' ? s.day : 1, time};
+
+    case 'once': {
+      if (s.kind === 'once') return s;
+      const now = Date.now();
+      if (s.kind === 'hourly')
+        return onceScheduleAt(Math.ceil((now + 60 * 60_000) / 60_000) * 60_000);
+      const next = nextRunAt({kind: 'daily', time}, now);
+
+      return onceScheduleAt(next ?? now + 60 * 60_000);
+    }
+
     default:
       return {kind: freq, time};
   }
@@ -228,6 +244,7 @@ function RoutineRow({
   onRemove,
   onRun,
   cantRun,
+  lastRunAt,
 }: {
   routine: BotRoutineInput;
   onChange: (next: BotRoutineInput) => void;
@@ -236,8 +253,16 @@ function RoutineRow({
   onRun: () => void;
   /** Why it can't run now: not saved yet, or the bot is busy. */
   cantRun: string | undefined;
+  /** When this routine last ran, if ever. */
+  lastRunAt?: number | null;
 }) {
   const s = routine.schedule;
+  const [renderedAt] = useState(() => Date.now());
+  const ranOnce = s.kind === 'once' && !routine.enabled && lastRunAt != null;
+  const onceInPast =
+    s.kind === 'once' && routine.enabled && nextRunAt(s, renderedAt) === null;
+
+  const ranAgo = ranOnce ? relativeTime(lastRunAt) : null;
 
   return (
     <div className="flex flex-col gap-2 py-4 [&+&]:border-t [&+&]:border-hairline-soft">
@@ -278,6 +303,18 @@ function RoutineRow({
             options={DAYS.map((name, i) => ({value: String(i), label: name}))}
           />
         )}
+        {s.kind === 'once' && (
+          <Input
+            type="date"
+            aria-label="Date"
+            value={s.date}
+            onChange={e =>
+              e.target.value &&
+              onChange({...routine, schedule: {...s, date: e.target.value}})
+            }
+            className="h-7 w-[136px]"
+          />
+        )}
         {s.kind === 'hourly' ? (
           <SettingsSelect
             small
@@ -294,6 +331,7 @@ function RoutineRow({
         ) : (
           <Input
             type="time"
+            aria-label="Time"
             value={s.time}
             onChange={e =>
               e.target.value &&
@@ -301,6 +339,14 @@ function RoutineRow({
             }
             className="h-7 w-[104px]"
           />
+        )}
+        {ranAgo && (
+          <span className="type-caption text-muted-soft">
+            Ran {ranAgo === 'now' ? 'just now' : `${ranAgo} ago`}
+          </span>
+        )}
+        {onceInPast && (
+          <span className="type-caption text-warning-ink">In the past</span>
         )}
         <span className="flex-1" />
         {/* Wrapped so the reason still shows on hover while the button is disabled. */}
@@ -923,22 +969,27 @@ export function BotEditPage({
                 description="Add one to have it run checks or summaries on a schedule."
               />
             )}
-            {d.routines.map((r, i) => (
-              <RoutineRow
-                key={r.id ?? `new-${i}`}
-                routine={r}
-                onChange={next =>
-                  set({
-                    routines: d.routines.map((x, j) => (j === i ? next : x)),
-                  })
-                }
-                onRemove={() =>
-                  set({routines: d.routines.filter((_, j) => j !== i)})
-                }
-                onRun={() => r.id && onRunRoutine?.(r.id)}
-                cantRun={cantRun(r)}
-              />
-            ))}
+            {d.routines.map((r, i) => {
+              const saved = existing?.routines.find(x => x.id === r.id);
+
+              return (
+                <RoutineRow
+                  key={r.id ?? `new-${i}`}
+                  routine={r}
+                  onChange={next =>
+                    set({
+                      routines: d.routines.map((x, j) => (j === i ? next : x)),
+                    })
+                  }
+                  onRemove={() =>
+                    set({routines: d.routines.filter((_, j) => j !== i)})
+                  }
+                  onRun={() => r.id && onRunRoutine?.(r.id)}
+                  cantRun={cantRun(r)}
+                  lastRunAt={saved?.lastRunAt}
+                />
+              );
+            })}
           </SettingsCard>
           <Button
             variant="ghost"

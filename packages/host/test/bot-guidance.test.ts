@@ -53,7 +53,7 @@ test("a bot's context says what it can't do, so it doesn't promise it", () => {
   assert.match(limits, /Slack, phone or email/);
   assert.match(limits, /connected app/);
   // Every schedule kind listed; triggers on Loop's own events only, and polling as the way to watch a service.
-  for (const kind of ['daily', 'weekdays', 'weekly', 'hourly'])
+  for (const kind of ['daily', 'weekdays', 'weekly', 'hourly', 'once'])
     assert.match(limits, new RegExp(kind));
   assert.match(limits, /a thread finishes, a thread needs you/);
   assert.match(limits, /no webhook or outside-app triggers/);

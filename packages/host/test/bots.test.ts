@@ -139,6 +139,149 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   assert.equal(bot.routines[1]!.enabled, false);
 });
 
+test('a one-off routine fires once, turns itself off, and never re-fires across restarts', async () => {
+  const now = {t: NINE};
+  const docs = new MemoryDocuments();
+  const sent: {threadId: string; message: OutgoingMessage}[] = [];
+  const open = () =>
+    Bots.open({
+      documents: docs,
+      makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+      syncPlace: () => {},
+      removePlace: () => {},
+      busy: () => false,
+      send: (threadId, message) => {
+        sent.push({threadId, message});
+      },
+      post: (threadId, message) => {
+        sent.push({threadId, message});
+      },
+      events: () => [],
+      thread: () => undefined,
+      changed: () => {},
+      now: () => now.t,
+    });
+
+  const bots = await open();
+  const bot = bots.save(null, {
+    ...input,
+    routines: [
+      {
+        prompt: 'Check the deploy',
+        schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+        enabled: true,
+      },
+    ],
+  });
+
+  const expected = new Date(2026, 2, 10, 9, 30).getTime();
+  assert.equal(bot.routines[0]!.enabled, true);
+  assert.equal(bot.routines[0]!.nextRunAt, expected);
+
+  // Before due: nothing sent.
+  bots.tick();
+  assert.equal(sent.length, 0);
+
+  // At due time: fires once and turns itself off.
+  now.t = expected;
+  bots.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.message.intent?.kind, 'routine');
+
+  const after = (await bots.view()).bots[0]!.routines[0]!;
+  assert.equal(after.enabled, false);
+  assert.equal(after.nextRunAt, null);
+  assert.equal(after.lastRunAt, expected);
+
+  // Subsequent ticks and a fresh Bots.open (restart) do not re-fire it.
+  now.t = expected + 60_000;
+  bots.tick();
+  await bots.flush();
+  const reopened = await open();
+  reopened.tick();
+  assert.equal(sent.length, 1);
+
+  // Re-scheduling to a future time arms it again.
+  const rescheduled = reopened.save(bot.id, {
+    ...input,
+    routines: [
+      {
+        id: bot.routines[0]!.id,
+        prompt: 'Check the deploy',
+        schedule: {kind: 'once', date: '2026-03-10', time: '10:00'},
+        enabled: true,
+      },
+    ],
+  });
+
+  assert.equal(rescheduled.routines[0]!.enabled, true);
+  assert.equal(
+    rescheduled.routines[0]!.nextRunAt,
+    new Date(2026, 2, 10, 10, 0).getTime(),
+  );
+
+  now.t = new Date(2026, 2, 10, 10, 5).getTime();
+  reopened.tick();
+  assert.equal(sent.length, 2);
+  assert.equal((await reopened.view()).bots[0]!.routines[0]!.enabled, false);
+});
+
+test('a missed one-off routine fires once when the app reopens, and a past one-off stays off on save', async () => {
+  const now = {t: NINE};
+  const docs = new MemoryDocuments();
+  const sent: string[] = [];
+  const open = () =>
+    Bots.open({
+      documents: docs,
+      makePlace: () => ({projectId: 'p1', threadId: 't1'}),
+      syncPlace: () => {},
+      removePlace: () => {},
+      busy: () => false,
+      send: threadId => {
+        sent.push(threadId);
+      },
+      post: threadId => {
+        sent.push(threadId);
+      },
+      events: () => [],
+      thread: () => undefined,
+      changed: () => {},
+      now: () => now.t,
+    });
+
+  const bots = await open();
+  const bot = bots.save(null, {
+    ...input,
+    routines: [
+      {
+        prompt: 'Missed while closed',
+        schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
+        enabled: true,
+      },
+      {
+        prompt: 'Already in the past when saved',
+        schedule: {kind: 'once', date: '2026-03-10', time: '08:00'},
+        enabled: true,
+      },
+    ],
+  });
+
+  assert.equal(bot.routines[0]!.enabled, true);
+  assert.equal(bot.routines[1]!.enabled, false, 'past one-off saved off');
+  assert.equal(bot.routines[1]!.nextRunAt, null);
+
+  // Simulate app closed until 11:00, then reopened.
+  await bots.flush();
+  now.t = new Date(2026, 2, 10, 11, 0).getTime();
+  const reopened = await open();
+  reopened.tick();
+  assert.equal(sent.length, 1, 'missed one-off fires once');
+
+  reopened.tick();
+  assert.equal(sent.length, 1, 'does not fire again');
+  assert.equal((await reopened.view()).bots[0]!.routines[0]!.enabled, false);
+});
+
 const automation = {
   id: 'a1',
   name: 'Nightly triage',

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {answerSummary, runDigest} from '../src/host-api/run-digest.ts';
-import {nextRunAt} from '../src/host-api/schedule.ts';
+import {
+  Schedule,
+  describeSchedule,
+  nextRunAt,
+  onceScheduleAt,
+} from '../src/host-api/schedule.ts';
 import type {CoreEvent} from '../src/index.ts';
 
 const at = (d: number, h: number, m = 0) =>
@@ -50,9 +55,47 @@ test('hourly at a minute', () => {
 
 test('keeps the wall-clock time across a DST change', () => {
   // Wherever the tests run, the next day's run is at 09:00 local.
-  const next = new Date(nextRunAt({kind: 'daily', time: '09:00'}, at(28, 10)));
-  assert.equal(next.getHours(), 9);
-  assert.equal(next.getDate(), 29);
+  const next = nextRunAt({kind: 'daily', time: '09:00'}, at(28, 10));
+  assert.ok(next !== null);
+  const d = new Date(next);
+  assert.equal(d.getHours(), 9);
+  assert.equal(d.getDate(), 29);
+});
+
+test('once: fires at its local date/time, then returns null', () => {
+  const s = {kind: 'once', date: '2026-03-10', time: '14:30'} as const;
+  assert.equal(nextRunAt(s, at(10, 14, 0)), at(10, 14, 30));
+  assert.equal(nextRunAt(s, at(10, 14, 30)), null);
+  assert.equal(nextRunAt(s, at(10, 15, 0)), null);
+
+  assert.deepEqual(onceScheduleAt(at(10, 14, 30)), s);
+  assert.match(describeSchedule(s), /^Once on .+ at .+$/);
+
+  assert.ok(Schedule.safeParse(s).success);
+  assert.ok(
+    !Schedule.safeParse({kind: 'once', date: '2026-02-30', time: '09:00'})
+      .success,
+    'rejects impossible calendar dates',
+  );
+});
+
+test('once: handles DST fall-back overlap during the repeated hour', () => {
+  const prevTz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+
+  try {
+    // 2026-11-01 01:15 EST (second pass of the repeated 1 AM hour) -> 10 minutes later is 01:25 EST.
+    const now = Date.parse('2026-11-01T06:15:00.000Z');
+    const target = Date.parse('2026-11-01T06:25:00.000Z');
+    const s = onceScheduleAt(target);
+
+    assert.deepEqual(s, {kind: 'once', date: '2026-11-01', time: '01:25'});
+    assert.equal(nextRunAt(s, now), target);
+    assert.equal(nextRunAt(s, target), null);
+  } finally {
+    if (prevTz === undefined) delete process.env.TZ;
+    else process.env.TZ = prevTz;
+  }
 });
 
 const e = (seq: number, rest: object) =>

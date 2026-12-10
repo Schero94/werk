@@ -1,5 +1,4 @@
 import {type Bot, type BotRoutine} from '@n8n-loop/protocol/host-api/bots';
-import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import {CalendarClockIcon, Settings2Icon} from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
@@ -17,7 +16,7 @@ import {menuMetaClass} from '@/components/ui/menu-styles';
 import {PixelDither} from '@/features/home/home';
 
 import {BotFace} from './bot-face';
-import {routineLine} from './run-routine';
+import {routineLine, routineScheduleLabel} from './run-routine';
 
 /** The job's first line, for places with room for one. */
 function jobLine(bot: Bot): string {
@@ -86,7 +85,7 @@ export function BotHello({
                         {r.prompt.split('\n')[0]}
                       </span>
                       <span className="shrink-0 type-small text-muted-soft">
-                        {r.enabled ? describeSchedule(r.schedule) : 'Paused'}
+                        {routineScheduleLabel(r)}
                       </span>
                     </button>
                   </li>
@@ -144,9 +143,7 @@ export function BotHeader({
             >
               <CalendarClockIcon size={13} />
               <span className="min-w-0 flex-1 truncate">{routineLine(r)}</span>
-              <span className={menuMetaClass}>
-                {r.enabled ? describeSchedule(r.schedule) : 'Paused'}
-              </span>
+              <span className={menuMetaClass}>{routineScheduleLabel(r)}</span>
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
