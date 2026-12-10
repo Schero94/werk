@@ -120,6 +120,7 @@ export function PaneFrames({
         <PaneDivider
           key={`${d.split}:${d.before}`}
           divider={d}
+          layoutKey={layout.key}
           onResize={layout.resizeTo}
           onEnd={layout.endResize}
         />
@@ -218,10 +219,13 @@ function DropZone({
 /** The line between two panes. Drag to resize them; double-click to share the space evenly. */
 function PaneDivider({
   divider,
+  layoutKey,
   onResize,
   onEnd,
 }: {
   divider: Divider;
+  /** The thread whose layout this is. */
+  layoutKey: string | null;
   onResize: (at: PaneResize) => void;
   onEnd: (at: PaneResize | null) => void;
 }) {
@@ -229,12 +233,14 @@ function PaneDivider({
   const [first, second] = divider.sizes;
   const total = first + second;
 
-  // Where the drag began, and the sizes then: the divider's own change under it as it moves.
+  // Where the drag began, and the sizes then: the divider's own change under it as it moves. And the layout it began
+  // in: with another thread shown under the pointer, a split of the same name isn't this drag's to resize.
   const start = useRef<{
     pos: number;
     span: number;
     first: number;
     total: number;
+    layoutKey: string | null;
   } | null>(null);
 
   const last = useRef<PaneResize | null>(null);
@@ -257,6 +263,7 @@ function PaneDivider({
       span: row ? area.width : area.height,
       first,
       total,
+      layoutKey,
     };
 
     last.current = null;
@@ -264,7 +271,7 @@ function PaneDivider({
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const from = start.current;
-    if (!from || from.span <= 0) return;
+    if (!from || from.span <= 0 || from.layoutKey !== layoutKey) return;
     const moved = ((row ? e.clientX : e.clientY) - from.pos) / from.span;
     const min = Math.min(MIN_PANE / from.span, from.total / 2);
 
@@ -278,10 +285,11 @@ function PaneDivider({
   };
 
   const end = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!start.current) return;
+    const from = start.current;
+    if (!from) return;
     start.current = null;
     e.currentTarget.releasePointerCapture(e.pointerId);
-    onEnd(last.current);
+    onEnd(from.layoutKey === layoutKey ? last.current : null);
   };
 
   return (

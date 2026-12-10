@@ -359,6 +359,8 @@ export function usePaneLayout({
   const {panes} = resolved;
 
   return {
+    /** What the layout is kept by: a divider's drag is only this one's while it stays the same. */
+    key,
     panes,
     dividers: resolved.dividers,
     /** The pane with the focus. */
