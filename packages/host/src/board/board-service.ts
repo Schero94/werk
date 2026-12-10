@@ -567,7 +567,12 @@ export function boardService(ctx: AppContext) {
       hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
     });
 
-    queueStagePrompt(ctx, thread.id, text);
+    queueStagePrompt(ctx, thread.id, text, {
+      kind: 'board',
+      stageId: stage.id,
+      stageName: stage.name,
+      userPrompt,
+    });
 
     return {
       threadId: thread.id,

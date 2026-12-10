@@ -1,11 +1,14 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
+import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
 
 export interface BoardStageMessageInfo {
   stageName: string;
   fromStageName?: string;
   sentBack: boolean;
   reason?: string;
-  /** The stage instructions appended after the board header, if any. */
+  /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
+  userPrompt?: string;
+  /** The stage instructions appended after the board header or user prompt, if any. */
   prompt: string;
 }
 
@@ -13,6 +16,11 @@ const MOVED_RE = /^\[Board: moved to (.+)\](?:\r?\n|$)\s*/;
 const SENT_BACK_RE = /^\[Board: sent back from (.+?) to (.+)\](?:\r?\n|$)\s*/;
 const REASON_LABEL_RE = /^Reason:\s*/;
 const REASON_BLOCK_RE = /^Reason:\s*([\s\S]*?)(?:\r?\n\r?\n|$)/;
+const STAGE_BOTS_FOOTER_RE =
+  /^(?:\r?\n\r?\n)When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After they check in, address any relevant feedback \(or skip what is not\) and move to the next stage\.$/;
+
+const TRAILING_STAGE_BOTS_FOOTER_RE =
+  /(?:\r?\n\r?\n)(When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After they check in, address any relevant feedback \(or skip what is not\) and move to the next stage\.)$/;
 
 function stripExactHeader(rest: string, header: string): string | null {
   if (!rest.startsWith(header)) return null;
@@ -20,6 +28,65 @@ function stripExactHeader(rest: string, header: string): string | null {
   if (after.length > 0 && !/^\s/.test(after)) return null;
 
   return after.replace(/^\s*/, '');
+}
+
+function parseLegacyBoardTaskMessage(
+  trimmed: string,
+): BoardStageMessageInfo | null {
+  for (const stage of DEFAULT_BOARD_STAGES) {
+    const stagePrompt = stage.prompt.trim();
+    if (!stagePrompt) continue;
+
+    // Match `<userPrompt>\n\n<stage.prompt>` optionally followed by the stage-bots review footer.
+    for (const sep of ['\n\n', '\r\n\r\n']) {
+      const needle = `${sep}${stagePrompt}`;
+      const idx = trimmed.indexOf(needle);
+      if (idx <= 0) continue;
+
+      const userPrompt = trimmed.slice(0, idx).trim();
+      if (!userPrompt) continue;
+
+      const afterStagePrompt = trimmed.slice(idx + needle.length);
+
+      if (afterStagePrompt.length === 0) {
+        return {
+          stageName: stage.name,
+          sentBack: false,
+          userPrompt,
+          prompt: stagePrompt,
+        };
+      }
+
+      const footerMatch = STAGE_BOTS_FOOTER_RE.exec(afterStagePrompt);
+
+      if (footerMatch && footerMatch[1] === stage.name) {
+        return {
+          stageName: stage.name,
+          sentBack: false,
+          userPrompt,
+          prompt: trimmed.slice(idx + sep.length).trim(),
+        };
+      }
+    }
+  }
+
+  const botsOnlyMatch = TRAILING_STAGE_BOTS_FOOTER_RE.exec(trimmed);
+
+  if (botsOnlyMatch && botsOnlyMatch.index > 0) {
+    const userPrompt = trimmed.slice(0, botsOnlyMatch.index).trim();
+    const stageName = botsOnlyMatch[2]?.trim();
+
+    if (userPrompt && stageName) {
+      return {
+        stageName,
+        sentBack: false,
+        userPrompt,
+        prompt: botsOnlyMatch[1]!.trim(),
+      };
+    }
+  }
+
+  return null;
 }
 
 function stripReason(
@@ -69,6 +136,20 @@ export function parseBoardStageMessage(
   const trimmed = text.trim();
 
   if (intent?.kind === 'board') {
+    const userPrompt = intent.userPrompt?.trim() || undefined;
+
+    if (userPrompt) {
+      const stripped = stripExactHeader(trimmed, userPrompt);
+
+      return {
+        stageName: intent.stageName,
+        fromStageName: intent.fromStageName,
+        sentBack: false,
+        userPrompt,
+        prompt: (stripped ?? '').trim(),
+      };
+    }
+
     let rest = trimmed;
     let parsedFromStageName: string | undefined;
     let parsedSentBack = false;
@@ -161,5 +242,5 @@ export function parseBoardStageMessage(
     };
   }
 
-  return null;
+  return parseLegacyBoardTaskMessage(trimmed);
 }

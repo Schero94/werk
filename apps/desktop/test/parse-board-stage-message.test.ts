@@ -233,6 +233,71 @@ describe('parseBoardStageMessage', () => {
     );
   });
 
+  it('parses a new board task with structured userPrompt intent', () => {
+    const userPrompt =
+      'Lets do this - https://linear.app/team/issue/ENG-1/chat-scroll';
+
+    const stagePrompt =
+      'Before writing production code, gather baseline evidence.\n\nWhen you finish your work for Prepare, end your turn without calling loop_board move yet so the stage bots can review it. After they check in, address any relevant feedback (or skip what is not) and move to the next stage.';
+
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'prepare',
+      stageName: 'Prepare',
+      userPrompt,
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(`${userPrompt}\n\n${stagePrompt}`, intent),
+      {
+        stageName: 'Prepare',
+        fromStageName: undefined,
+        sentBack: false,
+        userPrompt,
+        prompt: stagePrompt,
+      },
+    );
+  });
+
+  it('parses a legacy new board task without intent using default stage prompts', () => {
+    const userPrompt =
+      'Lets do this - https://linear.app/team/issue/ENG-1/chat-scroll';
+
+    const stagePrompt = [
+      'Before writing production code, establish high-confidence baseline evidence for the builder.',
+      '',
+      '- Bug fixes: reproduce the issue up to 3 ways: automated tests, standalone scripts, and the actual running app (stronger with all 3). Capture baseline failure evidence (logs, stack traces, screenshots, or outputs).',
+      '- New features: scour the codebase and connected knowledge bases to gather all relevant context, constraints, prior decisions, and edge cases needed to design the feature.',
+      '',
+      'In both cases, return with clear confidence and concrete evidence. Address any relevant challenges or gaps raised by stage bots before moving on. When ready, move this thread to Build with loop_board.',
+      '',
+      'When you finish your work for Prepare, end your turn without calling loop_board move yet so the stage bots can review it. After they check in, address any relevant feedback (or skip what is not) and move to the next stage.',
+    ].join('\n');
+
+    assert.deepEqual(
+      parseBoardStageMessage(`${userPrompt}\n\n${stagePrompt}`),
+      {
+        stageName: 'Prepare',
+        sentBack: false,
+        userPrompt,
+        prompt: stagePrompt,
+      },
+    );
+  });
+
+  it('parses a legacy new board task with only the stage bots review footer', () => {
+    const userPrompt = 'Investigate memory spike';
+    const footer =
+      'When you finish your work for Triage, end your turn without calling loop_board move yet so the stage bots can review it. After they check in, address any relevant feedback (or skip what is not) and move to the next stage.';
+
+    assert.deepEqual(parseBoardStageMessage(`${userPrompt}\n\n${footer}`), {
+      stageName: 'Triage',
+      sentBack: false,
+      userPrompt,
+      prompt: footer,
+    });
+  });
+
   it('returns null for normal user messages', () => {
     assert.equal(parseBoardStageMessage('Can we move this to Build?'), null);
   });

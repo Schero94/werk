@@ -59,7 +59,7 @@ function makeFakeContext(opts?: {
   ]);
 
   const threads = new Map<string, any>();
-  const queued: {threadId: string; text: string}[] = [];
+  const queued: {threadId: string; text: string; intent?: unknown}[] = [];
   const emitted: TriggerEvent[] = [];
   let nextId = 1;
   let nextBotId = 1;
@@ -155,8 +155,8 @@ function makeFakeContext(opts?: {
     broadcastWorkspace: () => {},
     loopEvents,
     queue: {
-      add: (threadId: string, msg: {text: string}) => {
-        queued.push({threadId, text: msg.text});
+      add: (threadId: string, msg: {text: string; intent?: unknown}) => {
+        queued.push({threadId, text: msg.text, intent: msg.intent});
       },
       list: () => [],
     },
@@ -306,6 +306,12 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
   assert.equal(emitted[0]!.type, 'board.stage.entered');
   assert.equal(emitted[0]!.fields.stage, 'prepare');
   assert.equal(queued.length, 1);
+  assert.deepEqual(queued[0]!.intent, {
+    kind: 'board',
+    stageId: 'prepare',
+    stageName: 'Prepare',
+    userPrompt: 'Add webhook signatures',
+  });
 
   // 2. Move Prepare -> Build (Prepare has gate: 'auto', so moves immediately)
   const movedBuild = await svc.moveBoardCard({

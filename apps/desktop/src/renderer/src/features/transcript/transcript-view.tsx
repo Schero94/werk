@@ -2001,7 +2001,25 @@ function GroupedItemBody({
           ? parseBoardStageMessage(item.text, item.intent)
           : null;
 
-      if (boardStage) return <BoardStageMessage info={boardStage} />;
+      if (boardStage) {
+        if (boardStage.userPrompt) {
+          return (
+            <div className="flex flex-col">
+              <div
+                className="my-2 flex max-w-[80%] flex-col items-end gap-2 self-end"
+                data-user-bubble
+                data-quote="message"
+                data-quote-item={item.id}
+              >
+                <UserMessageText tint={botColor} text={boardStage.userPrompt} />
+              </div>
+              <BoardStageMessage info={boardStage} />
+            </div>
+          );
+        }
+
+        return <BoardStageMessage info={boardStage} />;
+      }
 
       // Another bot handed this over: whose request it is, then what they asked, rather than a bubble from the user.
       // Or another bot answered what this one asked it: the same line, saying whose answer it is. A thread a bot

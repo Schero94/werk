@@ -278,7 +278,7 @@ function QueueRow({
   const text = from
     ? stripHandoff(m.text)
     : boardStage
-      ? boardStage.reason || boardStage.prompt
+      ? boardStage.userPrompt || boardStage.reason || boardStage.prompt
       : m.text;
 
   const [open, setOpen] = useState(false);
@@ -377,7 +377,9 @@ function QueueRow({
                 ? `Sent back to ${boardStage.stageName}`
                 : boardStage.fromStageName
                   ? `${boardStage.fromStageName} → ${boardStage.stageName}`
-                  : `Moved to ${boardStage.stageName}`}
+                  : boardStage.userPrompt
+                    ? boardStage.stageName
+                    : `Moved to ${boardStage.stageName}`}
             </span>
             {text ? ' · ' : ''}
           </span>

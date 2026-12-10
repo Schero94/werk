@@ -319,9 +319,9 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     failed: z.boolean().optional(),
   }),
   /**
-   * The workspace board moved this thread to a stage (or sent it back from a later stage); nobody typed it. The text
-   * starts "[Board: …]" followed by the stage's instructions so the model knows what to do; clients show a stage
-   * transition milestone instead of a user bubble.
+   * The workspace board moved this thread to a stage (or sent it back from a later stage), or started a new board card.
+   * The text carries the user's task (for new cards) and/or "[Board: …]" followed by the stage's instructions so the
+   * model knows what to do; clients show the user's prompt cleanly and tuck stage boilerplate into a stage milestone.
    */
   z.object({
     kind: z.literal('board'),
@@ -330,6 +330,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromStageName: z.string().max(60).optional(),
     sentBack: z.boolean().optional(),
     reason: z.string().max(2000).optional(),
+    /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
+    userPrompt: z.string().max(50_000).optional(),
   }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
