@@ -69,17 +69,21 @@ function makeFakeContext(opts?: {
       const t = threads.get(id);
       if (!t) return undefined;
 
-      return {id: t.id, title: t.title, projectId: t.projectId};
+      return {id: t.id, title: t.title, projectId: t.projectId, board: t.board};
     },
     projectName: id => projects.get(id)?.name,
     ofBot: () => false,
-    events: () => [],
+    events: () => [
+      {type: 'turn.started', text: 'work'} as any,
+      {type: 'turn.finished', status: 'completed'} as any,
+    ],
   });
 
   loopEvents.start(e => emitted.push(e));
 
   const runningIds = new Set<string>();
   const botThreadIds = new Set<string>();
+  const cachedEventsByThread = new Map<string, any[]>();
 
   const ctx = {
     store: {
@@ -154,9 +158,11 @@ function makeFakeContext(opts?: {
       add: (threadId: string, msg: {text: string}) => {
         queued.push({threadId, text: msg.text});
       },
+      list: () => [],
     },
     threads: {
-      lastTurnStatus: () => 'idle',
+      lastTurnStatus: () => 'completed',
+      cachedEvents: (id: string) => cachedEventsByThread.get(id) ?? [],
       invalidate: () => {},
       running: (id: string) => runningIds.has(id),
     },
@@ -169,15 +175,42 @@ function makeFakeContext(opts?: {
     },
     env: {worktreesDir: '/tmp'},
     bots: {
-      ofProject: (id: string) => (id === 'bot-proj' ? {id: 'b1'} : undefined),
-      ofThread: (id: string) => (botThreadIds.has(id) ? {id: 'b1'} : undefined),
+      ofProject: (id: string) =>
+        id === 'bot-proj'
+          ? {id: 'b1'}
+          : savedBots.find(b => b.projectId === id),
+      ofThread: (id: string) =>
+        botThreadIds.has(id)
+          ? {id: 'b1'}
+          : savedBots.find(b => b.threadId === id),
       all: () => savedBots,
-      save: (_id: string | null, input: any) => {
-        const id = `bot-${nextBotId++}`;
-        const threadId = `bt-${id}`;
+      save: (id: string | null, input: any) => {
+        if (id) {
+          const idx = savedBots.findIndex(b => b.id === id);
+          if (idx < 0) throw new Error('Bot not found');
+          const old = savedBots[idx]!;
+          // Mirror real Bots.save(): rebuild StoredBot from input's fields so omitted fields are not silently preserved.
+          const updated = {
+            ...input,
+            id: old.id,
+            projectId: old.projectId,
+            threadId: old.threadId,
+            createdAt: old.createdAt,
+            updatedAt: Date.now(),
+          };
+
+          savedBots[idx] = updated;
+          const botThread = threads.get(old.threadId);
+          if (botThread && input.model) botThread.modelId = input.model;
+
+          return updated;
+        }
+
+        const newId = `bot-${nextBotId++}`;
+        const threadId = `bt-${newId}`;
         threads.set(threadId, {
           id: threadId,
-          projectId: `bp-${id}`,
+          projectId: `bp-${newId}`,
           title: input.name,
           modelId: input.model,
           effort: undefined,
@@ -185,8 +218,8 @@ function makeFakeContext(opts?: {
 
         const created = {
           ...input,
-          id,
-          projectId: `bp-${id}`,
+          id: newId,
+          projectId: `bp-${newId}`,
           threadId,
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -208,6 +241,7 @@ function makeFakeContext(opts?: {
     runningIds,
     botThreadIds,
     savedBots,
+    cachedEventsByThread,
   };
 }
 
@@ -623,7 +657,7 @@ test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium ef
   for (const bot of savedBots) {
     assert.equal(bot.model, 'google/gemini-4-neon');
     assert.equal(threads.get(bot.threadId).effort, 'medium');
-    assert.equal(bot.triggers[0].when.event, 'board.stage.entered');
+    assert.equal(bot.triggers[0].when.event, 'board.stage.finished');
     assert.deepEqual(bot.triggers[0].when.match.project, ['p1']);
   }
 
@@ -771,6 +805,313 @@ test('sendToBoard does not force saved board.effort when saved board.model is un
 
   assert.equal(threads.get(sent.threadId).modelId, 'anthropic/claude-sonnet');
   assert.equal(threads.get(sent.threadId).effort, 'high');
+});
+
+test('board.stage.finished emits only on completed turns of active board cards', () => {
+  const emitted: TriggerEvent[] = [];
+  const boardMap = new Map<string, {stageId: string; status: string}>([
+    ['t1', {stageId: 'prepare', status: 'working'}],
+    ['t2', {stageId: 'proof', status: 'done'}],
+  ]);
+
+  const eventsByThread = new Map<string, any[]>([
+    [
+      't1',
+      [
+        {type: 'turn.started', text: 'Repro bug'},
+        {type: 'text.delta', text: 'Reproduced across 3 paths.'},
+        {type: 'turn.finished', status: 'completed'},
+      ],
+    ],
+    [
+      't2',
+      [
+        {type: 'turn.started', text: 'Done card'},
+        {type: 'turn.finished', status: 'completed'},
+      ],
+    ],
+    [
+      't3',
+      [
+        {type: 'turn.started', text: 'Failed turn'},
+        {type: 'turn.finished', status: 'failed', error: 'boom'},
+      ],
+    ],
+  ]);
+
+  boardMap.set('t3', {stageId: 'build', status: 'working'});
+
+  const src = new LoopTriggerSource({
+    thread: id => ({
+      title: `Thread ${id}`,
+      projectId: 'p1',
+      board: boardMap.get(id),
+    }),
+    projectName: () => 'Relay',
+    stageName: (_pid, sid) =>
+      sid === 'prepare' ? 'Prepare' : sid === 'build' ? 'Build' : 'Proof',
+    ofBot: () => false,
+    events: id => eventsByThread.get(id) ?? [],
+    boardEnabled: () => true,
+  });
+
+  src.start(e => emitted.push(e));
+
+  src.boardStageFinished('t1');
+  src.boardStageFinished('t2');
+  src.boardStageFinished('t3');
+
+  const boardFinished = emitted.filter(e => e.type === 'board.stage.finished');
+  assert.equal(boardFinished.length, 1);
+  assert.equal(boardFinished[0]!.threadId, 't1');
+  assert.deepEqual(boardFinished[0]!.fields, {
+    stage: 'prepare',
+    project: 'p1',
+  });
+
+  assert.match(boardFinished[0]!.summary, /finished a turn in Prepare/);
+});
+
+test('updateBoardConfig with applyModelToBots updates board and its stage bots', () => {
+  const {ctx, projects, threads, savedBots} = makeFakeContext({
+    models: [
+      {
+        id: 'anthropic/claude-sonnet',
+        modelId: 'claude-sonnet',
+        name: 'Claude Sonnet',
+        contextWindow: 200_000,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high']},
+      },
+      {
+        id: 'google/gemini-4-neon',
+        modelId: 'gemini-4-neon',
+        name: 'Gemini 4 Neon',
+        contextWindow: 1_048_576,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high', 'xhigh']},
+      },
+    ],
+    defaultModelId: 'anthropic/claude-sonnet',
+  });
+
+  const svc = boardService(ctx);
+  svc.enableBoard({projectId: 'p1'});
+
+  for (const bot of savedBots) {
+    bot.model = 'anthropic/claude-sonnet';
+    bot.canCreateBots = true;
+    bot.muted = true;
+    threads.get(bot.threadId).effort = 'high';
+  }
+
+  projects.get('p1').board.model = 'anthropic/claude-sonnet';
+  projects.get('p1').board.effort = 'high';
+
+  ctx.bots!.save(null, {
+    name: 'Other Bot',
+    job: 'Other project',
+    mcpServers: [],
+    policy: 'default' as any,
+    model: 'anthropic/claude-sonnet',
+    routines: [],
+    triggers: [],
+  });
+
+  svc.updateBoardConfig({
+    projectId: 'p1',
+    board: {
+      stages: [...DEFAULT_BOARD_STAGES],
+      model: 'google/gemini-4-neon',
+      effort: 'medium',
+    },
+    applyModelToBots: true,
+  });
+
+  assert.equal(projects.get('p1').board.model, 'google/gemini-4-neon');
+  assert.equal(projects.get('p1').board.effort, 'medium');
+
+  for (const bot of savedBots.slice(0, DEFAULT_BOARD_BOTS.length)) {
+    assert.equal(bot.model, 'google/gemini-4-neon');
+    assert.equal(bot.canCreateBots, true);
+    assert.equal(bot.muted, true);
+    assert.equal(threads.get(bot.threadId).effort, 'medium');
+  }
+
+  const otherBot = savedBots.at(-1);
+  assert.equal(otherBot.model, 'anthropic/claude-sonnet');
+});
+
+test('stage bot check-in lifecycle: wait, feedback handoff, and clean auto-advance', async () => {
+  const {ctx, threads, savedBots, queued, emitted, cachedEventsByThread} =
+    makeFakeContext();
+
+  const svc = boardService(ctx);
+
+  svc.enableBoard({projectId: 'p1'});
+  const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
+  const buildBot = savedBots.find(b => b.name === 'Build Reviewer');
+  assert.ok(prepareBot);
+  assert.ok(buildBot);
+
+  // 1. Thread enters Prepare; prompt mentions waiting for stage bots.
+  const sent = await svc.sendToBoard({
+    projectId: 'p1',
+    title: 'Fix auth refresh race',
+  });
+
+  assert.match(queued.at(-1)!.text, /stage bots can review it/i);
+
+  // 2. Agent cannot skip bots before they check in.
+  await assert.rejects(
+    () =>
+      svc.moveBoardCard(
+        {threadId: sent.threadId, toStageId: 'build'},
+        {enforceBotReview: true},
+      ),
+    /have not checked in/i,
+  );
+
+  // 3. Card finishes its Prepare turn -> enters waiting and emits board.stage.finished once.
+  await svc.onTurnFinished(sent.threadId);
+  const card = threads.get(sent.threadId);
+  assert.equal(card.board.botReview.phase, 'waiting');
+  assert.deepEqual(card.board.botReview.pendingBotIds, [prepareBot.id]);
+  assert.equal(
+    emitted.filter(e => e.type === 'board.stage.finished').length,
+    1,
+  );
+
+  // Still cannot advance while bot is checking in.
+  await assert.rejects(
+    () =>
+      svc.moveBoardCard(
+        {threadId: sent.threadId, toStageId: 'build'},
+        {enforceBotReview: true},
+      ),
+    /still checking in/i,
+  );
+
+  // 4. Prepare bot reviews this card, sends feedback, and finishes its turn -> card is checked and prompted to address/skip & move.
+  cachedEventsByThread.set(prepareBot.threadId, [
+    {
+      type: 'turn.started',
+      text: `Review [Fix auth refresh race](loop://thread/${sent.threadId})`,
+    },
+    {type: 'turn.finished', status: 'completed'},
+  ]);
+
+  card.board.botReview.feedbackBotIds.push(prepareBot.id);
+  await svc.onTurnFinished(prepareBot.threadId);
+  assert.equal(card.board.botReview.phase, 'checked');
+  assert.match(queued.at(-1)!.text, /all stage bots have checked in/i);
+  assert.equal(card.board.stageId, 'prepare');
+
+  // 5. Agent addresses/skips feedback and moves to Build.
+  const moved = await svc.moveBoardCard(
+    {threadId: sent.threadId, toStageId: 'build'},
+    {enforceBotReview: true},
+  );
+
+  assert.equal(moved.stageId, 'build');
+  assert.equal(card.board.botReview, undefined);
+
+  // 6. Card finishes Build turn -> Build bot reviews it with NO feedback -> auto-advances to Proof.
+  await svc.onTurnFinished(sent.threadId);
+  assert.equal(card.board.botReview.phase, 'waiting');
+  cachedEventsByThread.set(buildBot.threadId, [
+    {
+      type: 'turn.started',
+      text: `Review [Fix auth refresh race](loop://thread/${sent.threadId})`,
+    },
+    {type: 'turn.finished', status: 'completed'},
+  ]);
+
+  await svc.onTurnFinished(buildBot.threadId);
+  assert.equal(card.board.stageId, 'proof');
+});
+
+test('unrelated bot turns do not check off other waiting cards, and deleted bots do not deadlock', async () => {
+  const {ctx, threads, savedBots, cachedEventsByThread} = makeFakeContext();
+  const svc = boardService(ctx);
+
+  svc.enableBoard({projectId: 'p1'});
+  const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
+  assert.ok(prepareBot);
+
+  const cardA = await svc.sendToBoard({projectId: 'p1', title: 'Card A'});
+  const cardB = await svc.sendToBoard({projectId: 'p1', title: 'Card B'});
+
+  await svc.onTurnFinished(cardA.threadId);
+  await svc.onTurnFinished(cardB.threadId);
+
+  assert.equal(threads.get(cardA.threadId).board.botReview.phase, 'waiting');
+  assert.equal(threads.get(cardB.threadId).board.botReview.phase, 'waiting');
+
+  // Unrelated bot chat (no loop://thread/ link) must not check off either card.
+  cachedEventsByThread.set(prepareBot.threadId, [
+    {type: 'turn.started', text: 'Routine morning check'},
+    {type: 'turn.finished', status: 'completed'},
+  ]);
+
+  await svc.onTurnFinished(prepareBot.threadId);
+  assert.equal(threads.get(cardA.threadId).board.stageId, 'prepare');
+  assert.equal(threads.get(cardB.threadId).board.stageId, 'prepare');
+
+  // Bot reviews Card A only -> Card A auto-advances, Card B stays waiting.
+  cachedEventsByThread.set(prepareBot.threadId, [
+    {
+      type: 'turn.started',
+      text: `Review [Card A](loop://thread/${cardA.threadId})`,
+    },
+    {type: 'turn.finished', status: 'completed'},
+  ]);
+
+  await svc.onTurnFinished(prepareBot.threadId);
+  assert.equal(threads.get(cardA.threadId).board.stageId, 'build');
+  assert.equal(threads.get(cardB.threadId).board.stageId, 'prepare');
+  assert.equal(threads.get(cardB.threadId).board.botReview.phase, 'waiting');
+
+  // If the waiting bot's trigger is disabled while Card B is waiting, Card B is no longer deadlocked.
+  prepareBot.triggers[0].enabled = false;
+  const movedB = await svc.moveBoardCard(
+    {threadId: cardB.threadId, toStageId: 'build'},
+    {enforceBotReview: true},
+  );
+
+  assert.equal(movedB.stageId, 'build');
+});
+
+test('failed or incomplete stage bot turns do not check off or auto-advance waiting cards', async () => {
+  const {ctx, threads, savedBots, cachedEventsByThread} = makeFakeContext();
+  const svc = boardService(ctx);
+
+  svc.enableBoard({projectId: 'p1'});
+  const prepareBot = savedBots.find(b => b.name === 'Prepare Challenger');
+  assert.ok(prepareBot);
+
+  const card = await svc.sendToBoard({projectId: 'p1', title: 'Card B'});
+  await svc.onTurnFinished(card.threadId);
+  assert.equal(threads.get(card.threadId).board.stageId, 'prepare');
+  assert.equal(threads.get(card.threadId).board.botReview.phase, 'waiting');
+
+  cachedEventsByThread.set(prepareBot.threadId, [
+    {
+      type: 'turn.started',
+      text: `Review [Card B](loop://thread/${card.threadId})`,
+    },
+    {type: 'turn.finished', status: 'failed'},
+  ]);
+
+  ctx.threads.lastTurnStatus = (id: string) =>
+    id === prepareBot.threadId ? 'failed' : 'completed';
+
+  await svc.onTurnFinished(prepareBot.threadId);
+  assert.equal(threads.get(card.threadId).board.stageId, 'prepare');
+  assert.equal(threads.get(card.threadId).board.botReview.phase, 'waiting');
+  assert.deepEqual(threads.get(card.threadId).board.botReview.pendingBotIds, [
+    prepareBot.id,
+  ]);
 });
 
 test('board feature flag disables board service, tool, and board bot triggers', async () => {

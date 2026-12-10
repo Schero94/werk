@@ -292,11 +292,14 @@ export function boardToolProvider(
               targetStageId = resolveStage(stages, targetStageId).id;
             }
 
-            const res = await svc.moveBoardCard({
-              threadId: tid,
-              toStageId: targetStageId,
-              ...(input.reason && {reason: input.reason}),
-            });
+            const res = await svc.moveBoardCard(
+              {
+                threadId: tid,
+                toStageId: targetStageId,
+                ...(input.reason && {reason: input.reason}),
+              },
+              {enforceBotReview: input.action === 'move'},
+            );
 
             if (res.pausedForGate) {
               const finalGate = res.pendingStageId === res.stageId;

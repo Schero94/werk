@@ -18,6 +18,7 @@ import {
   parseMcpFile,
 } from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
+import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {
   ModelPricing,
   Placement,
@@ -26,6 +27,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import {autoGate} from './auto-gate';
+import {boardService} from './board/board-service';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
@@ -93,6 +95,7 @@ import {
   placements,
   sessionView,
   threadPricing,
+  botsQueued,
   threadsWaiting,
   workspaceView,
 } from './views/workspace';
@@ -267,6 +270,10 @@ export class AppContext {
     this.loopEvents = new LoopTriggerSource({
       thread: id => store.thread(id),
       projectName: id => store.project(id)?.name,
+      stageName: (projectId, stageId) =>
+        projectBoardStages(store.project(projectId)?.board).find(
+          s => s.id === stageId,
+        )?.name,
       ofBot: id => {
         const t = store.thread(id);
 
@@ -560,6 +567,9 @@ export class AppContext {
         void this.bots.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
+        void boardService(this)
+          .onTurnFinished(threadId)
+          .catch(err => console.error('Board turnFinished error:', err));
 
         if (
           meta &&
@@ -688,7 +698,10 @@ export class AppContext {
         // A request waiting in a bot's queue shows in the asking bot's list.
         if (this.bots.ofThread(threadId)) this.events.push('botsChanged', null);
         // A message from another thread waiting here shows as queued on the card that sent it.
-        const waiting = threadsWaiting(queued).join(' ');
+        const waiting = [
+          ...threadsWaiting(queued),
+          ...botsQueued(queued).map(b => `bot:${b.botId}`),
+        ].join(' ');
 
         if (waiting !== (waitingFrom.get(threadId) ?? '')) {
           if (waiting) waitingFrom.set(threadId, waiting);

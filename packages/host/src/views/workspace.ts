@@ -45,7 +45,9 @@ export function workspaceView(
       .filter(t => !t.reviewOf || t.id === store.activeThreadId)
       .map(t => {
         const lastTurnStatus = ctx.threads.lastTurnStatus(t.id);
-        const waitingFrom = threadsWaiting(ctx.queue.list(t.id));
+        const queued = ctx.queue.list(t.id);
+        const waitingFrom = threadsWaiting(queued);
+        const queuedBots = botsQueued(queued);
 
         return {
           ...t,
@@ -56,6 +58,7 @@ export function workspaceView(
           failed: t.failed ?? false,
           ...(lastTurnStatus && {lastTurnStatus}),
           ...(waitingFrom.length && {waitingFrom}),
+          ...(queuedBots.length && {queuedBots}),
         };
       })
       .sort((a, b) => b.updatedAt - a.updatedAt),
@@ -85,6 +88,23 @@ export function threadsWaiting(queued: readonly QueuedMessage[]): string[] {
       ),
     ),
   ];
+}
+
+/** The bots that currently have messages sitting in the thread's bot queue, in order, each once. */
+export function botsQueued(
+  queued: readonly QueuedMessage[],
+): {botId: string; botName: string}[] {
+  const seen = new Set<string>();
+  const out: {botId: string; botName: string}[] = [];
+
+  for (const m of queued) {
+    if (!m.botQueue || m.intent?.kind !== 'task') continue;
+    if (seen.has(m.intent.fromId)) continue;
+    seen.add(m.intent.fromId);
+    out.push({botId: m.intent.fromId, botName: m.intent.fromName});
+  }
+
+  return out;
 }
 
 const warmingUsage = new WeakSet<AppContext['usage']>();

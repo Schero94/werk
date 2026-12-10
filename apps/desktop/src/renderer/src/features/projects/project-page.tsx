@@ -107,11 +107,15 @@ export function ProjectPage({
   project,
   threads = [],
   tab = 'general',
+  runningThreadIds,
+  onOpenModelSettings,
   onClose,
 }: {
   project?: Project;
   threads?: ThreadSummary[];
   tab?: ProjectTabId;
+  runningThreadIds?: ReadonlySet<string>;
+  onOpenModelSettings?: () => void;
   onClose: () => void;
 }) {
   const boardOn = useFeatureFlag('board');
@@ -370,6 +374,8 @@ export function ProjectPage({
         <BoardPage
           project={project}
           threads={threads}
+          runningThreadIds={runningThreadIds}
+          onOpenModelSettings={onOpenModelSettings}
           onOpenThread={id => {
             void host.openThread(id);
             onClose();

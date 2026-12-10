@@ -326,6 +326,8 @@ export interface ThreadSummary {
    * from the bot's conversation, until the user sends one a message and it becomes theirs.
    */
   privateTo?: string;
+  /** Bots that currently have feedback queued in this thread's bot queue. Absent when none do. */
+  queuedBots?: {botId: string; botName: string}[];
   /** Board stage and gate state when this thread is on its project's board. */
   board?: ThreadBoardState;
 }

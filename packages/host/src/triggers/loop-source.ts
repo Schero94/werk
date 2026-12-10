@@ -18,10 +18,17 @@ export interface CommittedInfo {
 
 /** What the Loop source needs to know about the app's threads and projects. */
 export interface LoopSourceDeps {
-  thread(
-    threadId: string,
-  ): {title: string; projectId: string; reviewOf?: string} | undefined;
+  thread(threadId: string):
+    | {
+        title: string;
+        projectId: string;
+        reviewOf?: string;
+        board?: {stageId: string; status: string};
+      }
+    | undefined;
   projectName(projectId: string): string | undefined;
+  /** Human-readable name for a project's board stage id. */
+  stageName?(projectId: string, stageId: string): string | undefined;
   /** Whether the thread is a bot's conversation, or in a bot's place: bots talk to each other by handoffs, not triggers. */
   ofBot(threadId: string): boolean;
   events(threadId: string): readonly CoreEvent[];
@@ -94,6 +101,34 @@ export class LoopTriggerSource implements TriggerSource {
       details: [
         ...p.lines,
         ...(digest.error ? [{label: 'Error', value: digest.error}] : []),
+        ...(answer ? [{label: 'Its last words', value: answer}] : []),
+      ],
+      threadId,
+    });
+  }
+
+  /** Fires `board.stage.finished` once when a board thread completes its stage work and is ready for bot check-in. */
+  boardStageFinished(threadId: string): void {
+    if (!this.emit || this.deps.boardEnabled?.() === false) return;
+    const p = this.place(threadId);
+    if (!p?.board || p.board.status === 'done') return;
+
+    const digest = runDigest(this.deps.events(threadId));
+    if (digest.status !== 'completed') return;
+
+    const answer = answerSummary(digest.answer, 300);
+    const stageName =
+      this.deps.stageName?.(p.projectId, p.board.stageId) ?? p.board.stageId;
+
+    this.emit({
+      source: 'loop',
+      type: 'board.stage.finished',
+      at: this.now(),
+      fields: {stage: p.board.stageId, project: p.projectId},
+      summary: `"${p.title}" finished a turn in ${stageName}`,
+      details: [
+        ...p.lines,
+        {label: 'Stage', value: stageName},
         ...(answer ? [{label: 'Its last words', value: answer}] : []),
       ],
       threadId,

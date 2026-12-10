@@ -78,6 +78,18 @@ export interface ThreadBoardState {
   sentBackReason?: string;
   /** Stage id it was sent back from. */
   sentBackFrom?: string;
+  /** Most recent bot that sent feedback to this card in its current stage. */
+  lastBotFeedback?: {
+    botId: string;
+    botName: string;
+    at: number;
+  };
+  /** Bot check-in state for the current stage. Absent when no check-in has started yet. */
+  botReview?: {
+    phase: 'waiting' | 'checked';
+    pendingBotIds: string[];
+    feedbackBotIds: string[];
+  };
   /** Timestamp of the last stage transition. */
   updatedAt: number;
 }
@@ -132,9 +144,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Tries to break reproduction logic and spots missing context.',
     face: 'citrus',
     shape: 'cushion',
-    job: 'You challenge and harden work in the Prepare stage before anything gets built. For bug fixes, check whether the agent reproduced the real root cause across automated tests, standalone scripts, and the running app, and probe for edge cases or false diagnoses. For new features, check whether all relevant codebase context, constraints, and knowledge-base details were gathered and try to break the proposed assumptions. Message the thread with concrete gaps or counterexamples so the agent can address what is relevant before moving to Build. Keep feedback tight and skip nitpicks.',
+    job: 'You challenge and harden completed work in the Prepare stage before anything gets built. For bug fixes, check whether the agent reproduced the real root cause across automated tests, standalone scripts, and the running app, and probe for edge cases or false diagnoses. For new features, check whether all relevant codebase context, constraints, and knowledge-base details were gathered and try to break the proposed assumptions. Message the thread with concrete gaps or counterexamples so the agent can address what is relevant before moving to Build. If the evidence and context are already solid with no material gaps, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Review this thread in Prepare. Try to break its reproduction logic or feature research: point out missing evidence, untested assumptions, or edge cases. Message the thread with concrete gaps worth addressing before Build.',
+      'Review this thread’s latest completed turn in Prepare. Try to break its reproduction logic or feature research: point out missing evidence, untested assumptions, or edge cases. Message the thread only if concrete gaps remain; if everything is solid, note that here and do not message the thread.',
   },
   {
     stageId: 'build',
@@ -142,9 +154,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Hardens architecture, edge cases, and keeps scope tight.',
     face: 'iris',
     shape: 'orb',
-    job: 'You challenge and harden work in the Build stage. Inspect the diff and implementation for architectural soundness, scope creep, edge-case bugs, regressions, and unnecessary complexity. Push back when changes do more than necessary or cut corners on correctness, and message the thread with specific, actionable fixes before it moves to Proof.',
+    job: 'You challenge and harden completed work in the Build stage. Inspect the diff and implementation for architectural soundness, scope creep, edge-case bugs, regressions, and unnecessary complexity. Push back when changes do more than necessary or cut corners on correctness, and message the thread with specific, actionable fixes before it moves to Proof. If the implementation is clean and no material issues remain, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Review this thread in Build. Challenge the architecture, look for edge cases or scope creep, and check that the implementation is clean and strictly scoped to what is necessary. Message the thread with concrete issues to harden before Proof.',
+      'Review this thread’s latest completed turn in Build. Challenge the architecture, look for edge cases or scope creep, and check that the implementation is clean and strictly scoped to what is necessary. Message the thread only if concrete issues remain; if everything looks solid, note that here and do not message the thread.',
   },
   {
     stageId: 'proof',
@@ -152,9 +164,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Checks before/after evidence and keeps handoff clear.',
     face: 'moss',
     shape: 'drop',
-    job: 'You challenge and harden the Proof stage before human handoff. Check that the thread gathered strong before/after evidence (benchmarks, screenshots, videos, and check or test outputs) and that claims are backed by observed results rather than assumptions. Push for missing proof and make sure the final summary is clear, concise, and easy for a human to review.',
+    job: 'You challenge and harden completed work in the Proof stage before human handoff. Check that the thread gathered strong before/after evidence (benchmarks, screenshots, videos, and check or test outputs) and that claims are backed by observed results rather than assumptions. Push for missing proof and make sure the final summary is clear, concise, and easy for a human to review. If the proof is complete and ready for human review, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Audit this thread in Proof before human review. Check whether before/after evidence (benchmarks, screenshots, videos, and check outputs) is complete and convincing, and message the thread with any missing proof or clarity gaps.',
+      'Audit this thread’s latest completed turn in Proof before human review. Check whether before/after evidence (benchmarks, screenshots, videos, and check outputs) is complete and convincing. Message the thread only if concrete proof or clarity gaps remain; if it is ready for review, note that here and do not message the thread.',
   },
 ];
 
@@ -205,6 +217,8 @@ export type RemoveFromBoardInput = z.infer<typeof RemoveFromBoardInput>;
 export const UpdateBoardConfigInput = z.object({
   projectId: Id,
   board: ProjectBoard,
+  /** When true, also update this project's board bots to match `board.model` and `board.effort`. */
+  applyModelToBots: z.boolean().optional(),
 });
 export type UpdateBoardConfigInput = z.infer<typeof UpdateBoardConfigInput>;
 

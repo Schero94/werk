@@ -550,7 +550,30 @@ export function threadStarterHost(
           },
         });
 
-        if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+        if (t.board) {
+          const prevReview = t.board.botReview;
+          const nextReview = prevReview
+            ? {
+                ...prevReview,
+                feedbackBotIds: prevReview.feedbackBotIds.includes(bot.id)
+                  ? prevReview.feedbackBotIds
+                  : [...prevReview.feedbackBotIds, bot.id],
+              }
+            : undefined;
+
+          store.setThreadBoard(threadId, {
+            ...t.board,
+            ...(nextReview && {botReview: nextReview}),
+            lastBotFeedback: {
+              botId: bot.id,
+              botName: bot.name,
+              at: Date.now(),
+            },
+          });
+        }
+
+        const markedUnread = ctx.attention.markUnread(threadId);
+        if (markedUnread || t.board) ctx.broadcastWorkspace();
 
         if (queuedId) {
           const state = ctx.queue.botQueueState(threadId);

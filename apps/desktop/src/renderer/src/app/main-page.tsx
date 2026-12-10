@@ -356,6 +356,14 @@ export function MainPage(props: Props): ReactNode {
               : []
           }
           tab={props.projectTab}
+          runningThreadIds={
+            new Set(
+              workspace.threads
+                .filter(t => t.status === 'running')
+                .map(t => t.id),
+            )
+          }
+          onOpenModelSettings={() => nav.openSettings('models')}
           onClose={nav.closeProject}
         />
       );

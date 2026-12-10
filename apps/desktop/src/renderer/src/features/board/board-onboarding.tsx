@@ -10,6 +10,7 @@ import {
   ArrowRightIcon,
   CheckCircle2Icon,
   Columns3Icon,
+  Settings2Icon,
   SparklesIcon,
 } from 'lucide-react';
 import {useMemo, useState} from 'react';
@@ -31,9 +32,11 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
 export function BoardOnboarding({
   project,
   onEnable,
+  onOpenModelSettings,
 }: {
   project: Project;
   onEnable: () => Promise<void>;
+  onOpenModelSettings?: () => void;
 }): React.JSX.Element {
   const settings = useSettings();
   const [enabling, setEnabling] = useState(false);
@@ -169,7 +172,7 @@ export function BoardOnboarding({
               className="mt-0.5 shrink-0 text-muted-ink"
             />
           )}
-          <div className="flex flex-col gap-0.5">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium text-ink">
               Recommended: {RECOMMENDED_BOARD_MODEL_LABEL} at{' '}
               {RECOMMENDED_BOARD_EFFORT} effort
@@ -180,6 +183,18 @@ export function BoardOnboarding({
                 : `${RECOMMENDED_BOARD_MODEL_LABEL} is not enabled yet, so your board and bots will use your thread defaults (${defaultModelName}).`}
             </span>
           </div>
+          {!recommendedModel && onOpenModelSettings && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onOpenModelSettings}
+              className="h-7 shrink-0 gap-1.5 self-center text-[11.5px]"
+            >
+              <Settings2Icon size={12} />
+              <span>Enable in Settings</span>
+            </Button>
+          )}
         </div>
 
         {error && (

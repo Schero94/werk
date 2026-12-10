@@ -20,6 +20,7 @@ export const TRIGGER_EVENT_TYPES = [
   'git.committed',
   'thread.archived',
   'board.stage.entered',
+  'board.stage.finished',
   'board.stage.left',
   'board.sent_back',
 ] as const;
@@ -260,6 +261,17 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     fields: [STAGE_FIELD, PROJECT_FIELD],
     example:
       'Challenge the work in this stage and message the thread with concrete gaps or fixes.',
+  }),
+  event({
+    type: 'board.stage.finished',
+    source: 'loop',
+    subject: 'board',
+    action: 'finishes a turn in a stage',
+    description:
+      'A thread on a project board completes a turn in a stage (Prepare, Build, or Proof).',
+    fields: [STAGE_FIELD, PROJECT_FIELD],
+    example:
+      'Review the completed work in this stage and message the thread only if concrete gaps remain.',
   }),
   event({
     type: 'board.stage.left',

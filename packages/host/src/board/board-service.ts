@@ -122,6 +122,7 @@ function stageTurnMessage(
     userPrompt?: string;
     sentBackFrom?: string;
     reason?: string;
+    hasStageBots?: boolean;
   } = {},
 ): string | null {
   const parts: string[] = [];
@@ -142,9 +143,72 @@ function stageTurnMessage(
     parts.push(stage.prompt.trim());
   }
 
+  if (opts.hasStageBots) {
+    parts.push(
+      `When you finish your work for ${stage.name}, end your turn without calling loop_board move yet so the stage bots can review it. After they check in, address any relevant feedback (or skip what is not) and move to the next stage.`,
+    );
+  }
+
   const text = parts.join('\n\n').trim();
 
   return text || null;
+}
+
+/** Extracts thread ids referenced via `loop://thread/<id>` in a bot's most recent turn prompt(s). */
+function reviewedCardIdsFromLastTurn(
+  ctx: AppContext,
+  botThreadId: string,
+): Set<string> {
+  const events = ctx.threads.cachedEvents?.(botThreadId) ?? [];
+  let start = -1;
+
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]?.type === 'turn.started') {
+      start = i;
+      break;
+    }
+  }
+
+  const ids = new Set<string>();
+  if (start < 0) return ids;
+
+  const pattern = /loop:\/\/thread\/([^\s)\]]+)/g;
+
+  for (let i = start; i < events.length; i++) {
+    const ev = events[i];
+
+    if (!ev || (ev.type !== 'turn.started' && ev.type !== 'turn.steered')) {
+      continue;
+    }
+
+    for (const match of ev.text.matchAll(pattern)) {
+      if (match[1]) ids.add(match[1]);
+    }
+  }
+
+  return ids;
+}
+
+/** Enabled bots configured to review completed work in a project's stage. */
+function stageBotsFor(
+  ctx: AppContext,
+  projectId: string,
+  stageId: string,
+): {id: string; name: string}[] {
+  if (!ctx.bots) return [];
+
+  return ctx.bots
+    .all()
+    .filter(bot =>
+      (bot.triggers ?? []).some(
+        t =>
+          t.enabled &&
+          t.when.event === 'board.stage.finished' &&
+          Boolean(t.when.match?.project?.includes(projectId)) &&
+          Boolean(t.when.match?.stage?.includes(stageId)),
+      ),
+    )
+    .map(b => ({id: b.id, name: b.name}));
 }
 
 /** Creates a board-managed worktree when the project has git repositories; returns null for non-git projects. */
@@ -399,7 +463,10 @@ export function boardService(ctx: AppContext) {
         branch,
       });
 
-      const prompt = stageTurnMessage(stage);
+      const prompt = stageTurnMessage(stage, {
+        hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
+      });
+
       queueStagePrompt(ctx, thread.id, prompt, {
         kind: 'board',
         stageId: stage.id,
@@ -482,7 +549,11 @@ export function boardService(ctx: AppContext) {
       ? `${input.title}\n\n${input.prompt.trim()}`
       : input.title;
 
-    const text = stageTurnMessage(stage, {userPrompt});
+    const text = stageTurnMessage(stage, {
+      userPrompt,
+      hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
+    });
+
     queueStagePrompt(ctx, thread.id, text);
 
     return {
@@ -495,6 +566,7 @@ export function boardService(ctx: AppContext) {
 
   async function moveBoardCard(
     input: MoveBoardCardInput,
+    opts?: {enforceBotReview?: boolean},
   ): Promise<MoveBoardCardResult> {
     requireBoardEnabled();
     const thread = requireThread(input.threadId);
@@ -523,6 +595,35 @@ export function boardService(ctx: AppContext) {
     const currentIdx = stages.findIndex(s => s.id === thread.board!.stageId);
     const targetIdx = stages.findIndex(s => s.id === target.id);
     const currentStage = currentIdx >= 0 ? stages[currentIdx]! : stages[0]!;
+
+    const isForwardOrFinalGate =
+      targetIdx > currentIdx ||
+      (targetIdx === currentIdx &&
+        currentIdx === stages.length - 1 &&
+        currentStage.gate === 'you');
+
+    if (opts?.enforceBotReview && isForwardOrFinalGate && !input.force) {
+      const stageBots = stageBotsFor(ctx, project.id, currentStage.id);
+
+      if (stageBots.length > 0 && thread.board.botReview?.phase !== 'checked') {
+        if (thread.board.botReview?.phase === 'waiting') {
+          const activeBotIds = new Set(stageBots.map(b => b.id));
+          const stillPending = thread.board.botReview.pendingBotIds.filter(id =>
+            activeBotIds.has(id),
+          );
+
+          if (stillPending.length > 0) {
+            throw new Error(
+              `Stage bots are still checking in for "${currentStage.name}". Wait for them to finish before moving on.`,
+            );
+          }
+        } else {
+          throw new Error(
+            `Stage bots have not checked in for "${currentStage.name}" yet. End your turn first so they can review your work before moving on.`,
+          );
+        }
+      }
+    }
 
     if (currentIdx >= 0 && targetIdx === currentIdx) {
       if (
@@ -631,6 +732,7 @@ export function boardService(ctx: AppContext) {
         sentBackFrom: currentStage.name,
         reason: input.reason,
       }),
+      hasStageBots: stageBotsFor(ctx, project.id, target.id).length > 0,
     });
 
     queueStagePrompt(ctx, thread.id, prompt, {
@@ -730,6 +832,61 @@ export function boardService(ctx: AppContext) {
 
     store.updateBoard(input.projectId, nextBoard);
 
+    if (input.applyModelToBots && ctx.bots && nextBoard.model) {
+      const targetModel = ctx.settings.model(nextBoard.model);
+      const targetEffort =
+        targetModel &&
+        nextBoard.effort &&
+        targetModel.reasoning?.levels?.includes(nextBoard.effort)
+          ? nextBoard.effort
+          : undefined;
+
+      for (const bot of ctx.bots.all()) {
+        const isProjectBoardBot = (bot.triggers ?? []).some(
+          t =>
+            t.when.event.startsWith('board.') &&
+            Boolean(t.when.match?.project?.includes(input.projectId)),
+        );
+
+        if (!isProjectBoardBot) continue;
+
+        ctx.bots.save(bot.id, {
+          name: bot.name,
+          job: bot.job,
+          icon: bot.icon,
+          face: bot.face,
+          shape: bot.shape,
+          mcpServers: bot.mcpServers,
+          access: bot.access,
+          rules: bot.rules,
+          folders: bot.folders,
+          policy: bot.policy,
+          model: nextBoard.model,
+          ...(bot.canCreateBots !== undefined && {
+            canCreateBots: bot.canCreateBots,
+          }),
+          ...(bot.muted !== undefined && {muted: bot.muted}),
+          routines: bot.routines.map(r => ({
+            id: r.id,
+            prompt: r.prompt,
+            schedule: r.schedule,
+            enabled: r.enabled,
+          })),
+          triggers: (bot.triggers ?? []).map(t => ({
+            id: t.id,
+            when: t.when,
+            prompt: t.prompt,
+            enabled: t.enabled,
+            ...(t.gather !== undefined && {gather: t.gather}),
+          })),
+        });
+
+        if (targetEffort) {
+          store.updateThread(bot.threadId, {effort: targetEffort});
+        }
+      }
+    }
+
     // Reconcile any cards pointing at stages that were removed.
     const validIds = new Set(input.board.stages.map(s => s.id));
     const fallbackStageId = input.board.stages[0]!.id;
@@ -812,7 +969,8 @@ export function boardService(ctx: AppContext) {
           (bot.triggers ?? []).some(
             t =>
               t.enabled &&
-              t.when.event === 'board.stage.entered' &&
+              (t.when.event === 'board.stage.finished' ||
+                t.when.event === 'board.stage.entered') &&
               Boolean(t.when.match?.project?.includes(project.id)) &&
               Boolean(t.when.match?.stage?.includes(preset.stageId)),
           ),
@@ -840,7 +998,7 @@ export function boardService(ctx: AppContext) {
             {
               when: {
                 source: 'loop',
-                event: 'board.stage.entered',
+                event: 'board.stage.finished',
                 match: {
                   project: [project.id],
                   stage: [preset.stageId],
@@ -871,6 +1029,149 @@ export function boardService(ctx: AppContext) {
     };
   }
 
+  /**
+   * Coordinates stage bot check-ins when turns finish:
+   * - When a board card completes its first turn in a stage with bots, marks the card as waiting
+   *   on those bots and emits `board.stage.finished` once.
+   * - When a stage bot finishes its turn, checks it off on any waiting card; once every bot has
+   *   checked in, either prompts the card to address/skip bot feedback and move on, or advances
+   *   automatically if no bot sent feedback.
+   */
+  async function onTurnFinished(threadId: string): Promise<void> {
+    if (!ctx.settings.featureFlag('board')) return;
+    if (ctx.threads.lastTurnStatus(threadId) !== 'completed') return;
+
+    const bot = ctx.bots?.ofThread(threadId);
+
+    if (bot) {
+      const reviewedIds = reviewedCardIdsFromLastTurn(ctx, threadId);
+      if (reviewedIds.size === 0) return;
+
+      const waitingCards = store.threads.filter(
+        t =>
+          !t.archivedAt &&
+          reviewedIds.has(t.id) &&
+          t.board?.botReview?.phase === 'waiting' &&
+          t.board.botReview.pendingBotIds.includes(bot.id),
+      );
+
+      for (const card of waitingCards) {
+        const board = card.board!;
+        const review = board.botReview!;
+        const activeBotIds = new Set(
+          stageBotsFor(ctx, card.projectId, board.stageId).map(b => b.id),
+        );
+
+        const remaining = review.pendingBotIds.filter(
+          id => id !== bot.id && activeBotIds.has(id),
+        );
+
+        const queuedFromBot = ctx.queue
+          .list(card.id)
+          .some(
+            m =>
+              m.botQueue &&
+              m.intent?.kind === 'task' &&
+              m.intent.fromId === bot.id,
+          );
+
+        const feedbackBotIds =
+          queuedFromBot && !review.feedbackBotIds.includes(bot.id)
+            ? [...review.feedbackBotIds, bot.id]
+            : review.feedbackBotIds;
+
+        if (remaining.length > 0) {
+          store.setThreadBoard(card.id, {
+            ...board,
+            botReview: {
+              phase: 'waiting',
+              pendingBotIds: remaining,
+              feedbackBotIds,
+            },
+          });
+
+          ctx.broadcastWorkspace();
+          continue;
+        }
+
+        store.setThreadBoard(card.id, {
+          ...board,
+          botReview: {
+            phase: 'checked',
+            pendingBotIds: [],
+            feedbackBotIds,
+          },
+        });
+
+        ctx.broadcastWorkspace();
+
+        const project = store.project(card.projectId);
+        if (!project) continue;
+        const stages = projectBoardStages(project.board);
+        const curIdx = stages.findIndex(s => s.id === board.stageId);
+        if (curIdx < 0) continue;
+        const currentStage = stages[curIdx]!;
+        const nextStage = stages[curIdx + 1];
+
+        if (feedbackBotIds.length === 0) {
+          // No bot raised any gaps: advance automatically (or pause at a final human gate).
+          const targetId = nextStage
+            ? nextStage.id
+            : currentStage.gate === 'you'
+              ? currentStage.id
+              : null;
+
+          if (targetId) {
+            await moveBoardCard({threadId: card.id, toStageId: targetId});
+          }
+        } else {
+          // Bots left feedback: hand control back to the card's agent to address or skip, then move on.
+          const nextStep = nextStage
+            ? `call loop_board (action: "move") to advance to ${nextStage.name}`
+            : currentStage.gate === 'you'
+              ? `call loop_board (action: "move") to request human review for ${currentStage.name}`
+              : 'wrap up this stage';
+
+          queueStagePrompt(
+            ctx,
+            card.id,
+            `[Board: all stage bots have checked in for ${currentStage.name}]\nReview the bot feedback above, address what is relevant or skip what is not, and then ${nextStep}.`,
+            {
+              kind: 'board',
+              stageId: currentStage.id,
+              stageName: currentStage.name,
+            },
+          );
+        }
+      }
+
+      return;
+    }
+
+    const thread = store.thread(threadId);
+
+    if (!thread?.board || thread.archivedAt || thread.board.status === 'done') {
+      return;
+    }
+
+    if (thread.board.botReview) return;
+
+    const stageBots = stageBotsFor(ctx, thread.projectId, thread.board.stageId);
+    if (stageBots.length === 0) return;
+
+    store.setThreadBoard(threadId, {
+      ...thread.board,
+      botReview: {
+        phase: 'waiting',
+        pendingBotIds: stageBots.map(b => b.id),
+        feedbackBotIds: [],
+      },
+    });
+
+    ctx.broadcastWorkspace();
+    ctx.loopEvents.boardStageFinished(threadId);
+  }
+
   return {
     sendToBoard,
     moveBoardCard,
@@ -878,5 +1179,6 @@ export function boardService(ctx: AppContext) {
     removeFromBoard,
     updateBoardConfig,
     enableBoard,
+    onTurnFinished,
   };
 }

@@ -15,6 +15,7 @@ import {
   Columns3Icon,
   CornerUpLeftIcon,
   GitBranchIcon,
+  MessageSquareIcon,
   PlusIcon,
   SlidersHorizontalIcon,
   XIcon,
@@ -35,6 +36,7 @@ import {NewTaskPopover} from './new-task-popover';
 
 const BOARD_EVENTS = new Set([
   'board.stage.entered',
+  'board.stage.finished',
   'board.stage.left',
   'board.sent_back',
 ]);
@@ -92,10 +94,14 @@ function worktreeBranch(
 export function BoardPage({
   project,
   threads,
+  runningThreadIds,
+  onOpenModelSettings,
   onOpenThread,
 }: {
   project: Project;
   threads: ThreadSummary[];
+  runningThreadIds?: ReadonlySet<string>;
+  onOpenModelSettings?: () => void;
   onOpenThread: (threadId: string) => void;
 }) {
   const stages = useMemo(
@@ -166,6 +172,8 @@ export function BoardPage({
   const editingStage = editingStageId
     ? (stages.find(s => s.id === editingStageId) ?? null)
     : null;
+
+  const botsById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots]);
 
   async function handleSendNew(input: string): Promise<boolean> {
     setError(null);
@@ -300,13 +308,13 @@ export function BoardPage({
         {
           when: {
             source: 'loop',
-            event: 'board.stage.entered',
+            event: 'board.stage.finished',
             match: {
               project: [project.id],
               stage: [stage.id],
             },
           },
-          prompt: `Review this thread in ${stage.name} according to your role and message the thread with concrete feedback.`,
+          prompt: `Review this thread’s latest completed turn in ${stage.name} according to your role. Message the thread only if concrete gaps remain; otherwise note that it looks solid here.`,
           enabled: true,
         },
       ],
@@ -314,7 +322,13 @@ export function BoardPage({
   }
 
   if (!project.board && boardThreads.length === 0) {
-    return <BoardOnboarding project={project} onEnable={handleEnableBoard} />;
+    return (
+      <BoardOnboarding
+        project={project}
+        onEnable={handleEnableBoard}
+        onOpenModelSettings={onOpenModelSettings}
+      />
+    );
   }
 
   return (
@@ -427,20 +441,35 @@ export function BoardPage({
 
                   {stageBots.length > 0 && (
                     <div className="flex shrink-0 items-center -space-x-1">
-                      {stageBots.slice(0, 3).map(bot => (
-                        <span
-                          key={bot.id}
-                          title={`Bot: ${bot.name}`}
-                          className="rounded-full ring-1 ring-surface"
-                        >
-                          <BotFace
-                            face={bot.face}
-                            shape={bot.shape}
-                            size={16}
-                            seed={bot.name}
-                          />
-                        </span>
-                      ))}
+                      {stageBots.slice(0, 3).map(bot => {
+                        const botRunning = Boolean(
+                          runningThreadIds?.has(bot.threadId),
+                        );
+
+                        return (
+                          <span
+                            key={bot.id}
+                            title={
+                              botRunning
+                                ? `${bot.name} · Reviewing`
+                                : `Bot: ${bot.name}`
+                            }
+                            className={cn(
+                              'rounded-full ring-1',
+                              botRunning
+                                ? 'animate-pulse ring-success-ink'
+                                : 'ring-surface',
+                            )}
+                          >
+                            <BotFace
+                              face={bot.face}
+                              shape={bot.shape}
+                              size={16}
+                              seed={bot.name}
+                            />
+                          </span>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -515,6 +544,22 @@ export function BoardPage({
                             <p className="rounded-[8px] bg-danger/8 px-2 py-1.5 text-[11.5px] leading-snug text-danger">
                               {b.sentBackReason}
                             </p>
+                          )}
+
+                          {(b.botReview?.phase === 'waiting' ||
+                            card.queuedBots?.length ||
+                            b.lastBotFeedback) && (
+                            <BotActivityRow
+                              waitingBotIds={
+                                b.botReview?.phase === 'waiting'
+                                  ? b.botReview.pendingBotIds
+                                  : undefined
+                              }
+                              queuedBots={card.queuedBots}
+                              lastFeedback={b.lastBotFeedback}
+                              botsById={botsById}
+                              onOpenThread={onOpenThread}
+                            />
                           )}
 
                           {isSendingBack ? (
@@ -702,6 +747,110 @@ function StatusPill({
       />
       {running ? 'Working' : 'In stage'}
     </span>
+  );
+}
+
+function BotActivityRow({
+  waitingBotIds,
+  queuedBots,
+  lastFeedback,
+  botsById,
+  onOpenThread,
+}: {
+  waitingBotIds?: string[];
+  queuedBots?: {botId: string; botName: string}[];
+  lastFeedback?: {botId: string; botName: string; at: number};
+  botsById: ReadonlyMap<string, Bot>;
+  onOpenThread: (threadId: string) => void;
+}) {
+  if (waitingBotIds && waitingBotIds.length > 0) {
+    const firstId = waitingBotIds[0];
+    const bot = firstId ? botsById.get(firstId) : undefined;
+    const extra = waitingBotIds.length - 1;
+    const label = bot
+      ? extra > 0
+        ? `Waiting for ${bot.name} +${extra}…`
+        : `Waiting for ${bot.name}…`
+      : 'Waiting for stage bots…';
+
+    return (
+      <button
+        type="button"
+        disabled={!bot}
+        onClick={() => bot && onOpenThread(bot.threadId)}
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default disabled:hover:bg-surface"
+      >
+        {bot ? (
+          <BotFace
+            face={bot.face}
+            shape={bot.shape}
+            size={14}
+            seed={bot.name}
+          />
+        ) : (
+          <MessageSquareIcon size={11} className="shrink-0 text-muted-soft" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-success-ink" />
+      </button>
+    );
+  }
+
+  if (queuedBots && queuedBots.length > 0) {
+    const first = queuedBots[0];
+    if (!first) return null;
+    const bot = botsById.get(first.botId);
+    const extra = queuedBots.length - 1;
+    const label =
+      extra > 0
+        ? `${first.botName} +${extra} queued feedback`
+        : `${first.botName} queued feedback`;
+
+    return (
+      <button
+        type="button"
+        disabled={!bot}
+        onClick={() => bot && onOpenThread(bot.threadId)}
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default disabled:hover:bg-surface"
+      >
+        {bot ? (
+          <BotFace
+            face={bot.face}
+            shape={bot.shape}
+            size={14}
+            seed={bot.name}
+          />
+        ) : (
+          <MessageSquareIcon size={11} className="shrink-0 text-muted-soft" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-warning-ink" />
+      </button>
+    );
+  }
+
+  if (!lastFeedback) return null;
+  const bot = botsById.get(lastFeedback.botId);
+
+  return (
+    <button
+      type="button"
+      disabled={!bot}
+      onClick={() => bot && onOpenThread(bot.threadId)}
+      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors hover:bg-hairline-soft/60 hover:text-ink disabled:cursor-default disabled:hover:bg-surface/70"
+    >
+      {bot ? (
+        <BotFace face={bot.face} shape={bot.shape} size={14} seed={bot.name} />
+      ) : (
+        <MessageSquareIcon size={11} className="shrink-0" />
+      )}
+      <span className="min-w-0 flex-1 truncate">
+        Feedback from {lastFeedback.botName}
+      </span>
+      <span className="shrink-0 text-[10px]">
+        {relativeTime(lastFeedback.at)}
+      </span>
+    </button>
   );
 }
 
