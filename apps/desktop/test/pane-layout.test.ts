@@ -277,6 +277,72 @@ test('a tab opened for a pane that has gone opens where it would have', () => {
   );
 });
 
+test('a tab opened for a pane whose own tabs are still on their way opens there, and the pane is drawn again', () => {
+  // The chat, a terminal's pane beside it and a file's below that, which is where a new tab would open.
+  let layout = splitTab(start('term', 'file'), 'term', 'p1', 'right', all);
+  const termPane = resolve(layout, ['term', 'file'], 'term').focus;
+  layout = splitTab(layout, 'file', termPane, 'bottom', all);
+  layout = resolve(layout, ['term', 'file'], 'file').layout;
+  layout = resolve(layout, ['term', 'file'], null).layout;
+
+  // A thread just started from a new thread's page lists its terminals a moment after its layout.
+  const openIn = {tab: 'picked', pane: termPane};
+  const waiting = resolve(layout, ['file'], null, {openIn});
+
+  assert.deepEqual(
+    waiting.panes.map(p => p.tabs),
+    [[CHAT], ['file']],
+  );
+
+  assert.ok(termPane in waiting.layout.panes);
+
+  // Before the terminal it was opened beside.
+  const first = resolve(waiting.layout, ['file', 'picked'], null, {openIn});
+
+  assert.deepEqual(
+    first.panes.map(p => [p.id, p.tabs]),
+    [
+      ['p1', [CHAT]],
+      [termPane, ['picked']],
+      [first.panes[2]!.id, ['file']],
+    ],
+  );
+
+  assert.deepEqual(first.panes[1]!.rect, {x: 0.5, y: 0, w: 0.5, h: 0.5});
+
+  // Or along with it. It was picked, so its pane shows it; the chat the view is on keeps the focus.
+  const both = resolve(waiting.layout, ['file', 'term', 'picked'], null, {
+    openIn,
+  });
+
+  assert.deepEqual(
+    both.panes.map(p => [p.tabs, p.front]),
+    [
+      [[CHAT], CHAT],
+      [['term', 'picked'], 'picked'],
+      [['file'], 'file'],
+    ],
+  );
+
+  assert.equal(both.focusTab, null);
+});
+
+test('a tab opened for the pane the view is on leaves the view what that pane shows', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const atChat = resolve(split, ['a', 'b'], null).layout;
+  const r = resolve(atChat, ['a', 'b', 'picked'], null, {
+    openIn: {tab: 'picked', pane: 'p1'},
+  });
+
+  assert.deepEqual(
+    r.panes.map(p => [p.tabs, p.front]),
+    [
+      [[CHAT, 'a', 'picked'], CHAT],
+      [['b'], 'b'],
+    ],
+  );
+});
+
 test("a tab that opens without coming to the front leaves its pane's front as it was", () => {
   const split = splitTab(start('a'), 'a', 'p1', 'right', all);
   const atChat = resolve(split, ['a'], null).layout;

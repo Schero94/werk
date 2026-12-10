@@ -193,7 +193,8 @@ export function usePaneLayout({
   }, [pending, save]);
 
   // Open and kept in a pane (or with only one to be in), the tab needs nothing held for it. Nor once its pane has
-  // gone: the next pane made may get the same name, and isn't the one that was asked for.
+  // gone: the next pane made may get the same name, and isn't the one that was asked for. A pane that isn't drawn
+  // hasn't gone: on a thread just started from a new thread's page, its terminals arrive a moment after its layout.
   useEffect(() => {
     if (!bound) return;
     const drawn = resolved.panes;
@@ -201,7 +202,9 @@ export function usePaneLayout({
       stored !== undefined && paneOf(stored, bound.tab) !== undefined;
 
     const settled = open.includes(bound.tab) && (saved || drawn.length < 2);
-    const paneGone = bound.key === key && !drawn.some(p => p.id === bound.pane);
+    const paneGone =
+      bound.key === key && !(bound.pane in resolved.layout.panes);
+
     if (settled || paneGone) setBound(null);
   }, [bound, key, open, stored, resolved]);
 

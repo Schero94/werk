@@ -542,13 +542,13 @@ function current(
  *
  * A tab that isn't in a pane yet just opened: it goes to the pane with the focus, or, when that pane shows the
  * conversation and there's another, to the other one, so what's opened from the chat opens beside it. `openIn`
- * names a tab that was opened for a pane (picked after its + was pressed) and goes there instead; any other tab that
- * opens meanwhile goes where it would have. Tabs that aren't open keep their place in the layout, since a thread's
- * terminals and pages arrive a moment after it does, and a pane with none open isn't drawn. Not the tabs `swaps`
- * accepts (files), which are there from the start: one that's gone gives its place to one that just opened (a file
- * picked in the tree replaces the file tab before it), or is dropped. Nor the ones `gone` accepts, which won't
- * arrive: they ended with the app, or something other than the user closed them. They lose their place, so nothing
- * is kept for them.
+ * names a tab that was opened for a pane (picked after its + was pressed) and goes there instead, in front; any
+ * other tab that opens meanwhile goes where it would have. Tabs that aren't open keep their place in the layout,
+ * since a thread's terminals and pages arrive a moment after it does, and a pane with none open isn't drawn. It's
+ * still there for the tab opened for it, which then brings it back. Not the tabs `swaps` accepts (files), which are
+ * there from the start: one that's gone gives its place to one that just opened (a file picked in the tree replaces
+ * the file tab before it), or is dropped. Nor the ones `gone` accepts, which won't arrive: they ended with the app,
+ * or something other than the user closed them. They lose their place, so nothing is kept for them.
  */
 export function resolve(
   stored: PaneLayout | undefined,
@@ -585,8 +585,11 @@ export function resolve(
     const {openIn} = options;
 
     for (const tab of fresh) {
-      const asked = openIn?.tab === tab && seen.includes(openIn.pane);
-      panes[asked ? openIn.pane : beside]!.tabs.push(tab);
+      const asked = openIn?.tab === tab && openIn.pane in panes;
+      const pane = panes[asked ? openIn.pane : beside]!;
+      pane.tabs.push(tab);
+      // Picked, so it's what its pane shows, even when the view has moved on (the thread it was picked for started).
+      if (asked) pane.front = tab;
     }
   }
 
@@ -623,7 +626,8 @@ export function resolve(
 
   return {
     layout: {root, panes, recent},
-    panes: seen.map(id => ({
+    // Asked again: what just opened may be the first tab open in its pane.
+    panes: order.filter(shows).map(id => ({
       id,
       tabs: panes[id]!.tabs.filter(open),
       front: front(id),
