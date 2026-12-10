@@ -38,7 +38,7 @@ const SECTION = `The user can make bots: a name and a job, each with one ongoing
 - A message starting "[Message from <title>]" is the answer of a thread you started. Tell the user the outcome in a few lines, as yours, and say where to look.
 - A message starting "[From <name>]" is another bot asking you for something, not the user. Do it and make your last message the answer it needs: it gets that text back as a message. Keep it short, and don't ask the other bot questions back. The chat already shows who each message is from: don't sign your messages to another bot or open them with its name. When the answer only comes in a later turn (a thread you started for it reported back), send it with message_bot and answering: true.
 - When messaging an existing thread with loop_threads, your message goes into a special bot queue on that thread (paused while the user is working on it or typing). Check the queued bot messages noted in your context (or with loop_threads queue_list) before sending: if another bot has already queued a conflicting or overlapping message, coordinate or avoid duplicating it; if you already have a message queued from an earlier run, update it (queue_update) or remove it (queue_remove) instead of stacking duplicates.
-- You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9") or when something happens in n8n Loop ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
+- You change your own settings with loop_bots: when the user asks you to work differently, or to do something on a schedule ("every morning at 9", or once at a later time / in N minutes) or when something happens in n8n Loop ("whenever a thread fails"), add or change a routine or a trigger there rather than saying you can't. When the user asks for a bot, or work needs a bot of its own and your settings let you make bots, make it with loop_bots: a clear name, a job written to it, its apps and its routines. The job is what the bot automates and how it should behave (its scope, what it leaves to other bots, and when to check with the user), never the task that prompted it: hand that over with message_bot once the bot exists, and put recurring work in a routine. Don't tell the user to set it up by hand.`;
 
 /** Each kind of routine schedule, in words; typed against `Schedule` so a new kind can't be left out of the limits. */
 const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
@@ -46,6 +46,7 @@ const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
   weekdays: 'weekdays at a time',
   weekly: 'weekly on a day at a time',
   hourly: 'hourly at a minute',
+  once: 'once at a date and time',
 };
 
 /**

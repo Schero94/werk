@@ -15,7 +15,12 @@ import {
   randomBotFace,
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
-import {Schedule, describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
+import {
+  Schedule,
+  describeSchedule,
+  nextRunAt,
+  onceScheduleAt,
+} from '@n8n-loop/protocol/host-api/schedule';
 import {
   type BotTriggerInput,
   TRIGGER_EVENTS,
@@ -46,7 +51,21 @@ export interface BotSettingsDeps {
   projects?(): readonly {id: string; name: string}[];
   /** Whether the Board feature flag is enabled (exposes board trigger events). */
   boardEnabled?: boolean;
+  /** Clock for resolving relative one-off schedules (`inMinutes`); defaults to `Date.now`. */
+  now?(): number;
 }
+
+const OnceInMinutes = z.object({
+  kind: z.literal('once'),
+  inMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(525_600)
+    .describe('Minutes from now to fire once, e.g. 15'),
+});
+
+const RoutineScheduleInput = z.union([Schedule, OnceInMinutes]);
 
 const Routine = z.object({
   id: z
@@ -63,8 +82,8 @@ const Routine = z.object({
     .describe(
       'What the bot is asked each time, e.g. "Send today\'s AI briefing"',
     ),
-  schedule: Schedule.describe(
-    'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, or {kind:"hourly", minute}',
+  schedule: RoutineScheduleInput.describe(
+    'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, {kind:"hourly", minute}, or one-off {kind:"once", date:"YYYY-MM-DD", time:"HH:MM"} or {kind:"once", inMinutes:15} (fires once and turns itself off)',
   ),
   enabled: z.boolean().optional().describe('Default true'),
 });
@@ -508,13 +527,46 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     }));
   };
 
-  const routinesOf = (rs: Input['routines']): BotRoutineInput[] | undefined =>
-    rs?.map(r => ({
-      ...(r.id && {id: r.id}),
-      prompt: r.prompt,
-      schedule: r.schedule,
-      enabled: r.enabled ?? true,
-    }));
+  const routinesOf = (
+    rs: Input['routines'],
+    existing?: StoredBot['routines'],
+  ): BotRoutineInput[] | undefined => {
+    if (!rs) return undefined;
+    const now = deps.now?.() ?? Date.now();
+
+    return rs.map(r => {
+      const schedule: Schedule =
+        r.schedule.kind === 'once' && 'inMinutes' in r.schedule
+          ? onceScheduleAt(
+              Math.ceil((now + r.schedule.inMinutes * 60_000) / 60_000) *
+                60_000,
+            )
+          : r.schedule;
+
+      const enabled = r.enabled ?? true;
+
+      if (enabled && schedule.kind === 'once') {
+        const had = r.id ? existing?.find(x => x.id === r.id) : undefined;
+        const alreadyPending =
+          had &&
+          had.enabled &&
+          had.nextRunAt !== null &&
+          JSON.stringify(had.schedule) === JSON.stringify(schedule);
+
+        if (!alreadyPending && nextRunAt(schedule, now) === null)
+          throw new Error(
+            `One-off routine time (${schedule.date} ${schedule.time}) is in the past. Pick a future date and time, or pass inMinutes.`,
+          );
+      }
+
+      return {
+        ...(r.id && {id: r.id}),
+        prompt: r.prompt,
+        schedule,
+        enabled,
+      };
+    });
+  };
 
   const propose = (input: Input): BotProposal | null => {
     const me = deps.self();
@@ -633,7 +685,9 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       ...(input.model && {model: input.model}),
       ...(input.face && {face: input.face}),
       ...(input.shape && {shape: input.shape}),
-      ...(input.routines && {routines: routinesOf(input.routines)}),
+      ...(input.routines && {
+        routines: routinesOf(input.routines, target.routines),
+      }),
       ...(input.triggers && {triggers: triggersOf(input.triggers)}),
       ...(input.canCreateBots !== undefined && {
         canCreateBots: input.canCreateBots,
@@ -690,8 +744,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       loop_bots: appTool({
         domain: 'bot',
         description: isBot
-          ? 'See and change your own settings as a bot (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9") or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
-          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
+          ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
+          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
         schema: deps.boardEnabled
           ? Input.extend({
               triggers: z
@@ -766,12 +820,33 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
               `Those settings aren't valid: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
             );
 
+          // Re-resolve routines at approval time so relative `inMinutes` schedules count from when the user approved
+          // and explicit one-off times that passed while waiting on approval fail clearly instead of saving disabled.
+          const resolveAtApproval = (
+            existing?: StoredBot['routines'],
+          ): {data: BotInput} | {error: string} => {
+            if (!input.routines) return {data: parsed.data};
+
+            try {
+              return {
+                data: {
+                  ...parsed.data,
+                  routines: routinesOf(input.routines, existing) ?? [],
+                },
+              };
+            } catch (err) {
+              return {error: err instanceof Error ? err.message : String(err)};
+            }
+          };
+
           if (proposal.action === 'update') {
             if (me && proposal.botId !== me.id)
               return fail('A bot can change only its own settings.');
             const target = me ?? deps.bots().find(b => b.id === proposal.botId);
             if (!target) return fail('That bot no longer exists.');
-            deps.save(target.id, parsed.data);
+            const resolved = resolveAtApproval(target.routines);
+            if ('error' in resolved) return fail(resolved.error);
+            deps.save(target.id, resolved.data);
             const labels = proposal.changes
               .map(c => c.label.toLowerCase())
               .join(', ');
@@ -779,12 +854,15 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             return ok(
               me
                 ? `Saved. They apply from your next turn: ${labels}.`
-                : `Saved ${parsed.data.name}'s settings: ${labels}.`,
+                : `Saved ${resolved.data.name}'s settings: ${labels}.`,
               `Changed ${labels}`,
             );
           }
 
-          const made = deps.save(null, parsed.data);
+          const resolved = resolveAtApproval();
+          if ('error' in resolved) return fail(resolved.error);
+
+          const made = deps.save(null, resolved.data);
           // Bots learn of this one from the note listing the bots, at their next step; their sessions are rebuilt after
           // their turn too, so anything else built from the bots catches up.
           for (const b of deps.bots())

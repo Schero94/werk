@@ -33,7 +33,7 @@ function bot(
   } as StoredBot;
 }
 
-function world(self?: StoredBot, intent?: object) {
+function world(self?: StoredBot, intent?: object, now?: () => number) {
   const saved: {id: string | null; input: BotInput}[] = [];
   const rebuilt: string[] = [];
   const bots = self ? [self, bot('b', 'Scout')] : [bot('b', 'Scout')];
@@ -63,6 +63,7 @@ function world(self?: StoredBot, intent?: object) {
     knownModel: id => id === 'fast',
     rebuild: id => rebuilt.push(id),
     projects: () => [{id: 'p1', name: 'rokura'}],
+    ...(now && {now}),
   };
 
   const tool = botSettingsTools(deps).tools.loop_bots!;
@@ -380,4 +381,124 @@ test('a bot can mute and unmute its own notifications', async () => {
   ]);
 
   assert.equal(unmuted.action.proposal.input.muted, undefined);
+});
+
+test('loop_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
+  const clock = new Date(2026, 2, 10, 14, 10, 30).getTime();
+  const w = world(
+    bot('a', 'Bro Bot', {policy: 'auto'}),
+    undefined,
+    () => clock,
+  );
+
+  // Relative inMinutes resolves to a concrete local date/time (rounded up past partial seconds).
+  const rel = await w.approval({
+    action: 'update',
+    routines: [
+      {prompt: 'Check the deploy', schedule: {kind: 'once', inMinutes: 15}},
+    ],
+  });
+
+  assert.ok(rel?.action.kind === 'app' && rel.action.proposal.domain === 'bot');
+  assert.deepEqual(rel.action.proposal.input.routines[0]?.schedule, {
+    kind: 'once',
+    date: '2026-03-10',
+    time: '14:26',
+  });
+
+  assert.match(
+    rel.action.proposal.changes[0]?.after ?? '',
+    /^Once on .+: Check the deploy$/,
+  );
+
+  // Explicit future date/time works too.
+  const abs = await w.approval({
+    action: 'update',
+    routines: [
+      {
+        prompt: 'Send follow-up',
+        schedule: {kind: 'once', date: '2026-03-11', time: '09:00'},
+      },
+    ],
+  });
+
+  assert.ok(abs?.action.kind === 'app' && abs.action.proposal.domain === 'bot');
+  assert.deepEqual(abs.action.proposal.input.routines[0]?.schedule, {
+    kind: 'once',
+    date: '2026-03-11',
+    time: '09:00',
+  });
+
+  // Explicit past date/time is rejected.
+  await assert.rejects(
+    w.approval({
+      action: 'update',
+      routines: [
+        {
+          prompt: 'Too late',
+          schedule: {kind: 'once', date: '2026-03-10', time: '14:00'},
+        },
+      ],
+    }),
+    /in the past/,
+  );
+});
+
+test('delayed approval recomputes inMinutes from approval time and fails expired explicit once times', async () => {
+  let clock = new Date(2026, 11, 10, 10, 0, 0).getTime();
+  const w = world(bot('a', 'Bro Bot', {policy: 'ask'}), undefined, () => clock);
+
+  // Relative inMinutes: proposed at 10:00 (10:01), approved at 10:02 -> recomputed to 10:03.
+  const relInput = {
+    action: 'update',
+    routines: [{prompt: 'Check build', schedule: {kind: 'once', inMinutes: 1}}],
+  };
+
+  const relApproval = await w.approval(relInput);
+  assert.ok(
+    relApproval?.action.kind === 'app' &&
+      relApproval.action.proposal.domain === 'bot',
+  );
+
+  assert.deepEqual(relApproval.action.proposal.input.routines[0]?.schedule, {
+    kind: 'once',
+    date: '2026-12-10',
+    time: '10:01',
+  });
+
+  clock = new Date(2026, 11, 10, 10, 2, 0).getTime();
+  const relResult = await w.run(relInput, relApproval.action.proposal);
+  assert.ok(relResult.ok, relResult.error);
+  assert.deepEqual(w.saved[0]?.input.routines[0]?.schedule, {
+    kind: 'once',
+    date: '2026-12-10',
+    time: '10:03',
+  });
+
+  assert.equal(w.saved[0]?.input.routines[0]?.enabled, true);
+
+  // Explicit date/time: proposed at 10:02 for 10:03, approved at 10:05 -> fails instead of saving disabled.
+  const absInput = {
+    action: 'create',
+    name: 'Reminder Bot',
+    job: 'Send a one-off reminder.',
+    routines: [
+      {
+        prompt: 'Ping me',
+        schedule: {kind: 'once', date: '2026-12-10', time: '10:03'},
+      },
+    ],
+  };
+
+  const absApproval = await w.approval(absInput);
+  assert.ok(
+    absApproval?.action.kind === 'app' &&
+      absApproval.action.proposal.domain === 'bot',
+  );
+
+  clock = new Date(2026, 11, 10, 10, 5, 0).getTime();
+  const absResult = await w.run(absInput, absApproval.action.proposal);
+  assert.equal(absResult.ok, false);
+  assert.match(absResult.output ?? '', /in the past/);
+  assert.equal(w.saved.length, 1);
 });

@@ -1,4 +1,5 @@
 import type {Bot, BotRoutine} from '@n8n-loop/protocol/host-api/bots';
+import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {host} from '@/lib/host';
@@ -31,4 +32,15 @@ export function runRoutineNow(bot: Bot, routine: Pick<BotRoutine, 'id'>): void {
 /** A routine's first line, for menus and lists with room for one. */
 export function routineLine(routine: Pick<BotRoutine, 'prompt'>): string {
   return routine.prompt.trim().split('\n')[0] ?? '';
+}
+
+/** Schedule text for a routine in lists and menus: its schedule while on, "Ran once" after a one-off fires, else "Paused". */
+export function routineScheduleLabel(
+  routine: Pick<BotRoutine, 'schedule' | 'enabled' | 'lastRunAt'>,
+): string {
+  if (routine.enabled) return describeSchedule(routine.schedule);
+  if (routine.schedule.kind === 'once' && routine.lastRunAt !== null)
+    return 'Ran once';
+
+  return 'Paused';
 }

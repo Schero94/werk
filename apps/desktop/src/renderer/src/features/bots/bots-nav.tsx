@@ -1,5 +1,4 @@
 import type {Bot, BotRoutine, BotsView} from '@n8n-loop/protocol/host-api/bots';
-import {describeSchedule} from '@n8n-loop/protocol/host-api/schedule';
 import {describeTrigger} from '@n8n-loop/protocol/host-api/triggers';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
@@ -31,7 +30,11 @@ import {cn} from '@/lib/utils';
 
 import {BotFace} from './bot-face';
 import {moodOf} from './bot-palette';
-import {routineBusyReason, routineLine} from './run-routine';
+import {
+  routineBusyReason,
+  routineLine,
+  routineScheduleLabel,
+} from './run-routine';
 
 function folderName(path: string): string {
   const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
@@ -214,9 +217,7 @@ export function BotsNav({
               <SidebarSection className="mt-1 px-1.5">Routines</SidebarSection>
               {routines.map(r => {
                 const label = routineLine(r);
-                const when = r.enabled
-                  ? describeSchedule(r.schedule)
-                  : 'Paused';
+                const when = routineScheduleLabel(r);
 
                 const disabled = Boolean(busyReason);
 

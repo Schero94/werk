@@ -491,16 +491,19 @@ export class Bots {
       const sameSchedule =
         had && JSON.stringify(had.schedule) === JSON.stringify(r.schedule);
 
+      const next = r.enabled
+        ? sameSchedule && had.enabled && had.nextRunAt !== null
+          ? had.nextRunAt
+          : nextRunAt(r.schedule, now)
+        : null;
+
       return {
         id: had?.id ?? randomUUID(),
         prompt: r.prompt,
         schedule: r.schedule,
-        enabled: r.enabled,
-        nextRunAt: r.enabled
-          ? sameSchedule && had.enabled && had.nextRunAt !== null
-            ? had.nextRunAt
-            : nextRunAt(r.schedule, now)
-          : null,
+        // A one-off routine whose time is already in the past has no future run, so it stays off.
+        enabled: r.enabled && next !== null,
+        nextRunAt: next,
         lastRunAt: had?.lastRunAt ?? null,
       };
     });
@@ -864,17 +867,25 @@ export class Bots {
 
             if (!r?.enabled || r.nextRunAt === null || r.nextRunAt > now)
               return false;
-            r.nextRunAt = nextRunAt(r.schedule, now);
+
+            if (r.schedule.kind === 'once') {
+              // One-off routines never fire a second time (even across a DST fall-back overlap).
+              r.nextRunAt = null;
+              r.enabled = false;
+            } else {
+              r.nextRunAt = nextRunAt(r.schedule, now);
+            }
+
             r.lastRunAt = now;
 
             return true;
           });
 
           if (!claimed) continue;
+          sent = true;
 
           try {
             this.deps.send(bot.threadId, routineMessage(routine));
-            sent = true;
           } catch (err) {
             console.error(`[bots] ${bot.name}'s routine failed to run:`, err);
           }
