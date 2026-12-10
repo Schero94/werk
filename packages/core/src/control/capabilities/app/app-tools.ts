@@ -108,7 +108,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
     ...(opts.project
       ? [
-          'managing workspaces, their settings, and moving this thread between them',
+          'managing workspaces, their settings, scripts, and hooks, and moving this thread between them',
         ]
       : []),
     ...(opts.threads ? ['starting, messaging, and updating threads'] : []),

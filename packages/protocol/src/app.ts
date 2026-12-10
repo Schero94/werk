@@ -2,10 +2,17 @@ import {z} from 'zod';
 
 import type {BotInput} from './host-api/bots.ts';
 import {
+  HOOK_TRIGGERS,
+  type HookTrigger,
+  HookTriggerSchema,
+} from './host-api/scripts.ts';
+import {
   MAX_PROJECT_IMAGE_CHARS,
   PROJECT_COLORS,
   PROJECT_IMAGE_DATA_URL_RE,
 } from './host-api/types.ts';
+
+export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
@@ -68,6 +75,27 @@ const ProjectUpdatePatch = z.object({
   defaultPlacement: z.enum(['local', 'cloud']).nullable().optional(),
   machineSize: z.enum(['small', 'medium', 'large']).nullable().optional(),
   cloudSecretFiles: z.array(z.string().max(500)).max(50).optional(),
+  scripts: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(120).optional(),
+        name: z.string().trim().min(1).max(120),
+        command: z.string().trim().min(1).max(4000),
+      }),
+    )
+    .max(50)
+    .optional(),
+  hooks: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(120).optional(),
+        trigger: HookTriggerSchema,
+        command: z.string().trim().min(1).max(4000),
+        enabled: z.boolean(),
+      }),
+    )
+    .max(50)
+    .optional(),
 });
 
 export type ProjectUpdatePatch = z.infer<typeof ProjectUpdatePatch>;

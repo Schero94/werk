@@ -1,9 +1,34 @@
 import {execFile} from 'node:child_process';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {delimiter, dirname} from 'node:path';
+
+import {rgPath} from '@vscode/ripgrep';
 
 const PATH_COMMAND = ['-ilc', 'printf "<PATH>%s</PATH>" "$PATH"'];
 const SHELL_TIMEOUT_MS = 5_000;
+
+/** Directory containing the bundled `rg` binary, unpacked outside `app.asar` when packaged. */
+export function bundledBinDir(): string | undefined {
+  if (!rgPath) return undefined;
+
+  return dirname(rgPath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'));
+}
+
+/**
+ * Appends `dir` (default: the bundled `rg` binary's directory) to `env.PATH` if not already present,
+ * so `rg` works even on machines without Homebrew or a system ripgrep install. Appending lets a
+ * user's own `rg` take precedence when present.
+ */
+export function appendBundledBinToPath(
+  env: NodeJS.ProcessEnv = process.env,
+  dir: string | undefined = bundledBinDir(),
+): void {
+  if (!dir) return;
+  const current = env.PATH ?? '';
+  const parts = current ? current.split(delimiter) : [];
+  if (parts.includes(dir)) return;
+  env.PATH = current ? `${current}${delimiter}${dir}` : dir;
+}
 
 function parsePath(out: string): string | undefined {
   return /<PATH>(.*)<\/PATH>/s.exec(out)?.[1]?.trim() || undefined;
@@ -42,7 +67,10 @@ export function adoptLoginShellPath(
   const shell = env.SHELL || '/bin/zsh';
   const cached = cacheFile ? readCache(cacheFile) : undefined;
 
-  if (cached) env.PATH = cached;
+  if (cached) {
+    env.PATH = cached;
+    appendBundledBinToPath(env);
+  }
 
   execFile(
     shell,
@@ -52,6 +80,7 @@ export function adoptLoginShellPath(
       const path = error ? undefined : parsePath(out);
       if (!path) return;
       env.PATH = path;
+      appendBundledBinToPath(env);
       if (cacheFile && path !== cached) writeCache(cacheFile, path);
     },
   );

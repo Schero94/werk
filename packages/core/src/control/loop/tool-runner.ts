@@ -62,6 +62,7 @@ interface ToolRunnerOptions {
   modelInputs?: ModelInputs;
   saveImage?: (image: ToolImage) => Promise<{id: string; mediaType: string}>;
   sandbox: SpawnContext['sandbox'];
+  approvalScope?: string;
 }
 
 export interface ToolRunnerHost {
@@ -286,6 +287,10 @@ export class ToolRunner {
       signal,
       callId: toolCallId,
       ...(jobs && {jobs}),
+      ...(this.host.approvals.parentPolicy && {subagent: true}),
+      askApproval: gate =>
+        this.host.approvals.request(gate, toolCallId, signal),
+      approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),
       spawn: child => this.host.spawn(child),

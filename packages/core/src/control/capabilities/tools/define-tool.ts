@@ -41,6 +41,12 @@ export interface RunContext {
   jobs?: Jobs;
   /** Whether the user steered the turn with a message the agent hasn't read yet. */
   steered?: () => boolean;
+  /** True when running inside a subagent rather than the main thread. */
+  subagent?: boolean;
+  /** Asks the user to approve a runtime gate (e.g. MCP sign-in after a 401); bubbles to the parent in subagents. */
+  askApproval?: (gate: Gate) => Promise<{approved: boolean; note?: string}>;
+  /** Stable id of the top-level thread that owns the approval UI, shared across its subagents. */
+  approvalScope?: string;
 }
 
 /**

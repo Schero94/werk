@@ -61,7 +61,11 @@ export {
   cloudRepos,
   CloudThreads,
 } from './cloud/cloud.ts';
-export {adoptLoginShellPath} from './platform.ts';
+export {
+  adoptLoginShellPath,
+  appendBundledBinToPath,
+  bundledBinDir,
+} from './platform.ts';
 export {findPersonalData} from './pii-scan.ts';
 export {findSecrets} from './secret-scan.ts';
 export {connectInMemory, type HostClient} from './memory/memory-transport.ts';

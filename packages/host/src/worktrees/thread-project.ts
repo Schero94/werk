@@ -12,7 +12,11 @@ import {
 } from 'node:path';
 
 import type {OtherPlace, ProjectHost} from '@n8n-loop/core';
-import type {ProjectUpdatePatch, ProposalChange} from '@n8n-loop/protocol';
+import type {
+  HookTrigger,
+  ProjectUpdatePatch,
+  ProposalChange,
+} from '@n8n-loop/protocol';
 import type {SourceInput} from '@n8n-loop/protocol/host-api/inputs';
 import {PROJECT_GLYPHS} from '@n8n-loop/protocol/host-api/project-icons';
 import {
@@ -55,6 +59,48 @@ interface Place {
   projectId: string;
   worktree: StoredWorktree | null;
   dirs: string[];
+}
+
+const HOOK_TRIGGER_LABELS: Record<HookTrigger, string> = {
+  'worktree:create': 'On worktree create',
+  'worktree:archive': 'On worktree archive',
+  'worktree:land': 'On worktree land',
+  'agent:start': 'Before agent starts',
+  'agent:finished': 'After agent finishes',
+  'thread:create': 'On thread create',
+  'thread:archive': 'On thread archive',
+  'git:commit': 'On git commit',
+};
+
+const MAX_CHANGE_TEXT = 2000;
+
+function capChangeText(text: string): string {
+  return text.length <= MAX_CHANGE_TEXT
+    ? text
+    : `${text.slice(0, MAX_CHANGE_TEXT - 1)}…`;
+}
+
+function formatScripts(
+  list: readonly {name: string; command: string}[],
+): string {
+  if (list.length === 0) return '(none)';
+
+  return capChangeText(list.map(s => `${s.name}: ${s.command}`).join('\n'));
+}
+
+function formatHooks(
+  list: readonly {trigger: HookTrigger; command: string; enabled: boolean}[],
+): string {
+  if (list.length === 0) return '(none)';
+
+  return capChangeText(
+    list
+      .map(
+        h =>
+          `${HOOK_TRIGGER_LABELS[h.trigger] ?? h.trigger}: ${h.command}${h.enabled ? '' : ' (disabled)'}`,
+      )
+      .join('\n'),
+  );
 }
 
 const REPO_URL_RE = /^(https?:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/;
@@ -423,6 +469,29 @@ export function threadProjectHost(
       lines.push(
         `- Cloud secret files: ${proj.cloud.secretFiles?.length ? proj.cloud.secretFiles.join(', ') : '(none)'}`,
       );
+    }
+
+    if (proj.scripts?.length) {
+      lines.push(
+        '- Scripts:',
+        ...proj.scripts.map(
+          s => `  - ${s.name}: \`${s.command}\` (id: ${s.id})`,
+        ),
+      );
+    } else {
+      lines.push('- Scripts: (none)');
+    }
+
+    if (proj.hooks?.length) {
+      lines.push(
+        '- Hooks:',
+        ...proj.hooks.map(
+          h =>
+            `  - ${h.trigger}: \`${h.command}\`${h.enabled ? '' : ' [disabled]'} (id: ${h.id})`,
+        ),
+      );
+    } else {
+      lines.push('- Hooks: (none)');
     }
 
     return lines.join('\n');
@@ -847,6 +916,100 @@ export function threadProjectHost(
           }
         }
 
+        if (input.scripts !== undefined) {
+          const cur = target.scripts ?? [];
+          const existingIds = new Set(cur.map(s => s.id));
+          const seenIds = new Set<string>();
+          const next = input.scripts.map(item => {
+            const name = item.name.trim();
+            const command = item.command.trim();
+            if (!name) throw new Error('Script name cannot be empty.');
+            if (!command)
+              throw new Error(`Command for script "${name}" cannot be empty.`);
+            const id = item.id?.trim() || undefined;
+
+            if (id) {
+              if (!existingIds.has(id))
+                throw new Error(
+                  `No script with id "${id}" exists in ${target.name}.`,
+                );
+              if (seenIds.has(id))
+                throw new Error(`Duplicate script id "${id}".`);
+              seenIds.add(id);
+            }
+
+            return {...(id && {id}), name, command};
+          });
+
+          const same =
+            cur.length === next.length &&
+            cur.every(
+              (c, i) =>
+                next[i]?.id === c.id &&
+                next[i]?.name === c.name &&
+                next[i]?.command === c.command,
+            );
+
+          if (!same) {
+            update.scripts = next;
+            changes.push({
+              label: 'Scripts',
+              ...(cur.length > 0 && {before: formatScripts(cur)}),
+              after: formatScripts(next),
+            });
+          }
+        }
+
+        if (input.hooks !== undefined) {
+          const cur = target.hooks ?? [];
+          const existingIds = new Set(cur.map(h => h.id));
+          const seenIds = new Set<string>();
+          const next = input.hooks.map(item => {
+            const command = item.command.trim();
+            if (!command)
+              throw new Error(
+                `Command for hook "${item.trigger}" cannot be empty.`,
+              );
+            const id = item.id?.trim() || undefined;
+
+            if (id) {
+              if (!existingIds.has(id))
+                throw new Error(
+                  `No hook with id "${id}" exists in ${target.name}.`,
+                );
+              if (seenIds.has(id))
+                throw new Error(`Duplicate hook id "${id}".`);
+              seenIds.add(id);
+            }
+
+            return {
+              ...(id && {id}),
+              trigger: item.trigger,
+              command,
+              enabled: item.enabled ?? true,
+            };
+          });
+
+          const same =
+            cur.length === next.length &&
+            cur.every(
+              (c, i) =>
+                next[i]?.id === c.id &&
+                next[i]?.trigger === c.trigger &&
+                next[i]?.command === c.command &&
+                next[i]?.enabled === c.enabled,
+            );
+
+          if (!same) {
+            update.hooks = next;
+            changes.push({
+              label: 'Hooks',
+              ...(cur.length > 0 && {before: formatHooks(cur)}),
+              after: formatHooks(next),
+            });
+          }
+        }
+
         if (changes.length === 0)
           throw new Error(`Nothing would change on "${target.name}".`);
 
@@ -1060,6 +1223,30 @@ export function threadProjectHost(
             throw new Error(`Cloud isn't set up for ${target.name} yet.`);
           store.updateCloud(target.id, {secretFiles: patch.cloudSecretFiles});
         }
+
+        let scriptsChanged = false;
+        let hooksChanged = false;
+
+        if (patch.scripts !== undefined) {
+          const {removedIds} = store.setProjectScripts(
+            target.id,
+            patch.scripts,
+          );
+
+          for (const id of removedIds) ctx.scripts?.removeItem(target.id, id);
+          scriptsChanged = true;
+        }
+
+        if (patch.hooks !== undefined) {
+          const {removedIds} = store.setProjectHooks(target.id, patch.hooks);
+          for (const id of removedIds) ctx.scripts?.removeItem(target.id, id);
+          scriptsChanged = true;
+          hooksChanged = true;
+        }
+
+        if (scriptsChanged)
+          ctx.events?.push('scriptsChanged', {projectId: target.id});
+        if (hooksChanged) void ctx.commitWatch?.refresh();
 
         ctx.broadcastWorkspace();
         if (store.activeProjectId === target.id) ctx.broadcastSession(false);

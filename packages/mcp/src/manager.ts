@@ -5,7 +5,10 @@ import {
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {SSEClientTransport} from '@modelcontextprotocol/sdk/client/sse.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
 import type {
   CallToolResult,
@@ -17,6 +20,7 @@ import {
   ok,
   spillLargeOutput,
   type Tool,
+  type ToolImage,
   type ToolResult,
   type Tools,
 } from '@n8n-loop/core';
@@ -30,6 +34,8 @@ import {type JSONSchema7, jsonSchema} from 'ai';
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL = 2_000;
+
+type AskApprovalFn = NonNullable<Parameters<Tool['run']>[1]['askApproval']>;
 
 /** What a server is started with once `${NAME}` values are filled in. */
 export interface Launch {
@@ -57,11 +63,28 @@ export interface Connection {
   client?: Client;
   /** Turns the connection to `needs-auth` when a call is turned away for lack of a sign-in. */
   lostSignIn?: () => void;
+  /** Re-initializes a Streamable HTTP session after the server reports the old one expired (HTTP 404). */
+  reconnect?: (staleClient: Client) => Promise<Client | undefined>;
+  /** In-flight session re-initialization, so callers arriving mid-reconnect can wait for it. */
+  reconnecting?: Promise<Client | undefined>;
+  /** Asks the user to sign in (coalesced per server + thread scope) and resolves with the fresh client once connected. */
+  signIn?: (
+    askApproval: AskApprovalFn,
+    signal: AbortSignal,
+    scope?: string,
+  ) => Promise<{client?: Client; note?: string}>;
+  /** Latest live connection for this server key, after a sign-in replaces `conn`. */
+  current?: () => Connection | undefined;
 }
 
 /** Live MCP connections by key. Hosts decide the keys, so global servers can be shared by every project. */
 export class McpManager {
   private readonly connections = new Map<string, Connection>();
+  /** In-flight sign-in prompts by key, so parallel calls or subagents wait on one card. */
+  private readonly signIns = new Map<
+    string,
+    Promise<{client?: Client; note?: string; aborted?: boolean}>
+  >();
 
   constructor(private readonly onChange: () => void = () => {}) {}
 
@@ -94,6 +117,7 @@ export class McpManager {
       ready: new Promise(resolve => {
         resolveReady = resolve;
       }),
+      current: () => this.connections.get(key),
     };
 
     const hasToken = Object.keys(launch.config.headers ?? {}).some(
@@ -108,6 +132,97 @@ export class McpManager {
         void conn.client?.close().catch(() => {});
         conn.client = undefined;
         this.onChange();
+      };
+
+      conn.signIn = async (askApproval, signal, scope) => {
+        const signInKey = `${scope ?? ''}\0${key}`;
+
+        while (!signal.aborted) {
+          const latest = this.connections.get(key);
+
+          // Another call or the user already signed in and replaced `conn`.
+          if (latest && latest.state === 'connected' && latest.client) {
+            return {client: latest.client};
+          }
+
+          let pending = this.signIns.get(signInKey);
+          const isLeader = !pending;
+
+          if (!pending) {
+            pending = (async () => {
+              let decision: {approved: boolean; note?: string};
+
+              try {
+                decision = await askApproval({
+                  decision: 'ask',
+                  action: {
+                    kind: 'app',
+                    proposal: {
+                      domain: 'mcp',
+                      request: {type: 'mcp.signIn', name: conn.server},
+                    },
+                  },
+                });
+              } catch {
+                return signal.aborted ? {aborted: true} : {note: 'Cancelled'};
+              }
+
+              if (!decision.approved) {
+                return signal.aborted ? {aborted: true} : {note: decision.note};
+              }
+
+              const next = this.connections.get(key);
+              if (!next) return {};
+              await next.ready;
+
+              return next.state === 'connected' && next.client
+                ? {client: next.client}
+                : {};
+            })().finally(() => {
+              if (this.signIns.get(signInKey) === pending)
+                this.signIns.delete(signInKey);
+            });
+
+            this.signIns.set(signInKey, pending);
+          }
+
+          const raced = await raceSignal(pending, signal);
+          if (!raced.done) return {note: 'Cancelled'};
+          if (raced.value.aborted && !isLeader) continue;
+
+          return {client: raced.value.client, note: raced.value.note};
+        }
+
+        return {note: 'Cancelled'};
+      };
+    }
+
+    if (launch.config.url) {
+      conn.reconnect = async staleClient => {
+        if (this.connections.get(key) !== conn) return undefined;
+
+        // Another parallel call already replaced the stale client.
+        if (
+          conn.state === 'connected' &&
+          conn.client &&
+          conn.client !== staleClient
+        ) {
+          return conn.client;
+        }
+
+        conn.reconnecting ??= (async () => {
+          staleClient.onclose = undefined;
+          if (conn.client === staleClient) conn.client = undefined;
+          await staleClient.close().catch(() => {});
+          if (this.connections.get(key) !== conn) return undefined;
+          await this.start(key, conn, launch, authProvider);
+
+          return conn.state === 'connected' ? conn.client : undefined;
+        })().finally(() => {
+          conn.reconnecting = undefined;
+        });
+
+        return conn.reconnecting;
       };
     }
 
@@ -320,6 +435,41 @@ const isUnauthorized = (err: unknown) =>
   err instanceof UnauthorizedError ||
   (err as {code?: unknown} | null)?.code === 401;
 
+const isSessionExpired = (err: unknown) =>
+  err instanceof StreamableHTTPError && err.code === 404;
+
+const IMAGE_MEDIA_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
+
+function normalizeImageMediaType(mimeType: string): string | undefined {
+  const base = mimeType.split(';', 1)[0]?.trim().toLowerCase();
+  const normalized = base === 'image/jpg' ? 'image/jpeg' : base;
+
+  return normalized && IMAGE_MEDIA_TYPES.has(normalized)
+    ? normalized
+    : undefined;
+}
+
+function needsSignInMessage(
+  server: string,
+  subagent?: boolean,
+  turnedAway = false,
+): string {
+  if (subagent) {
+    return turnedAway
+      ? `The ${server} MCP server turned the call away: its sign-in expired. Subagents can't trigger sign-in; stop and report this to the parent thread so it can ask the user to sign in.`
+      : `The ${server} MCP server needs a sign-in. Subagents can't trigger sign-in; stop and report this to the parent thread so it can ask the user to sign in.`;
+  }
+
+  return turnedAway
+    ? `The ${server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`
+    : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
+}
+
 function describeError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   if ((err as NodeJS.ErrnoException)?.code === 'ENOENT')
@@ -375,13 +525,16 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
       },
     },
-    run: (input, {signal, callId}) =>
+    run: (input, {signal, callId, subagent, askApproval, approvalScope}) =>
       callTool(
         conn,
         info.name,
         input as Record<string, unknown>,
         signal,
         callId,
+        subagent,
+        askApproval,
+        approvalScope,
       ),
   };
 }
@@ -396,44 +549,139 @@ export async function callTool(
   input: Record<string, unknown>,
   signal: AbortSignal,
   callId?: string,
+  subagent?: boolean,
+  askApproval?: AskApprovalFn,
+  approvalScope?: string,
 ): Promise<ToolResult> {
-  const client = conn.client;
-  if (conn.state !== 'connected' || !client)
-    return fail(
-      conn.state === 'needs-auth'
-        ? `The ${conn.server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${conn.server}" to give the user a Sign in card here, then retry once it connects.`
-        : `The ${conn.server} MCP server isn't connected.`,
-    );
-  const label = `${conn.server} › ${tool}`;
-  let result: CallToolResult;
+  const active = conn.current?.() ?? conn;
+  let client = active.client;
+  if (!client && active.reconnecting) client = await active.reconnecting;
 
-  try {
-    result = (await client.callTool({name: tool, arguments: input}, undefined, {
+  const signInFail = (turnedAway: boolean, note?: string): ToolResult => {
+    if (askApproval && active.signIn) {
+      const reason = note ? ` (${note})` : '';
+
+      return fail(
+        `The ${active.server} MCP server needs a sign-in, and sign-in wasn't completed${reason}.`,
+      );
+    }
+
+    return fail(needsSignInMessage(active.server, subagent, turnedAway));
+  };
+
+  if (active.state === 'needs-auth') {
+    if (!active.signIn || !askApproval) return signInFail(false);
+    const signedIn = await active.signIn(askApproval, signal, approvalScope);
+    if (!signedIn.client) return signInFail(false, signedIn.note);
+    client = signedIn.client;
+  } else if (active.state !== 'connected' || !client) {
+    return fail(`The ${active.server} MCP server isn't connected.`);
+  }
+
+  const label = `${active.server} › ${tool}`;
+  const invoke = (c: Client) =>
+    c.callTool({name: tool, arguments: input}, undefined, {
       signal,
       timeout: CALL_TIMEOUT_MS,
       resetTimeoutOnProgress: true,
-    })) as CallToolResult;
-  } catch (err) {
-    if (!isUnauthorized(err) || !conn.lostSignIn) throw err;
-    conn.lostSignIn();
+    }) as Promise<CallToolResult>;
 
-    return fail(
-      `The ${conn.server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${conn.server}" to give the user a Sign in card here, then retry once it connects.`,
-    );
+  type CallOutcome =
+    | {ok: true; result: CallToolResult}
+    | {ok: false; failed: ToolResult};
+
+  const signInAndRetry = async (turnedAway: boolean): Promise<CallOutcome> => {
+    if (!active.signIn || !askApproval)
+      return {ok: false, failed: signInFail(turnedAway)};
+
+    const signedIn = await active.signIn(askApproval, signal, approvalScope);
+    if (!signedIn.client)
+      return {ok: false, failed: signInFail(turnedAway, signedIn.note)};
+
+    try {
+      return {ok: true, result: await invoke(signedIn.client)};
+    } catch (retryErr) {
+      if (!isUnauthorized(retryErr)) throw retryErr;
+      (conn.current?.() ?? active).lostSignIn?.();
+
+      return {ok: false, failed: signInFail(true)};
+    }
+  };
+
+  const handleUnauthorized = async (err: unknown): Promise<CallOutcome> => {
+    if (!isUnauthorized(err) || !active.lostSignIn) throw err;
+    active.lostSignIn();
+
+    return signInAndRetry(true);
+  };
+
+  const recover = async (err: unknown): Promise<CallOutcome> => {
+    // Another parallel call may have moved `active.state` to `needs-auth` while this call was in flight.
+    if ((active.state as Connection['state']) === 'needs-auth')
+      return signInAndRetry(true);
+
+    if (
+      (isSessionExpired(err) ||
+        (active.client !== client && !signal.aborted)) &&
+      active.reconnect
+    ) {
+      const fresh = await active.reconnect(client);
+
+      if (!fresh) {
+        if ((active.state as Connection['state']) === 'needs-auth')
+          return signInAndRetry(true);
+        throw err;
+      }
+
+      try {
+        return {ok: true, result: await invoke(fresh)};
+      } catch (retryErr) {
+        return handleUnauthorized(retryErr);
+      }
+    }
+
+    return handleUnauthorized(err);
+  };
+
+  let result: CallToolResult;
+
+  try {
+    result = await invoke(client);
+  } catch (err) {
+    const outcome = await recover(err);
+    if (!outcome.ok) return outcome.failed;
+    result = outcome.result;
   }
 
-  const output = await spillLargeOutput(formatResult(result), callId);
-
-  return result.isError
+  const {text, images} = formatResult(result);
+  const output = await spillLargeOutput(text, callId);
+  const base = result.isError
     ? {ok: false, output, summary: `${label} failed`}
     : ok(output, label);
+
+  return images.length > 0 ? {...base, images} : base;
 }
 
-function formatResult(result: CallToolResult): string {
+function formatResult(result: CallToolResult): {
+  text: string;
+  images: ToolImage[];
+} {
+  const images: ToolImage[] = [];
   const parts = (result.content ?? []).map(c => {
     switch (c.type) {
       case 'text':
         return c.text;
+
+      case 'image': {
+        const mediaType = normalizeImageMediaType(c.mimeType);
+
+        if (mediaType && c.data) {
+          images.push({data: Buffer.from(c.data, 'base64'), mediaType});
+        }
+
+        return `[image ${mediaType ?? c.mimeType}]`;
+      }
+
       case 'resource':
         return 'text' in c.resource
           ? c.resource.text
@@ -448,5 +696,27 @@ function formatResult(result: CallToolResult): string {
   if (parts.length === 0 && result.structuredContent)
     parts.push(JSON.stringify(result.structuredContent, null, 2));
 
-  return parts.join('\n') || '(no output)';
+  return {text: parts.join('\n') || '(no output)', images};
+}
+
+function raceSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<{done: true; value: T} | {done: false}> {
+  if (signal.aborted) return Promise.resolve({done: false});
+
+  return new Promise(resolve => {
+    const onAbort = () => resolve({done: false});
+    signal.addEventListener('abort', onAbort, {once: true});
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort);
+        resolve({done: true, value});
+      },
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve({done: false});
+      },
+    );
+  });
 }

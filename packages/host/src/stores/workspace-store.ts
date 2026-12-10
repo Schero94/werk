@@ -8,6 +8,7 @@ import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   CreateHookInput,
   CreateScriptInput,
+  HookTrigger,
   ProjectHook,
   ProjectScript,
   UpdateHookInput,
@@ -354,6 +355,25 @@ export class WorkspaceStore {
 
   removeProjectHook(projectId: string, hookId: string): void {
     this.projectRepo.removeHook(projectId, hookId);
+  }
+
+  setProjectScripts(
+    projectId: string,
+    items: readonly {id?: string; name: string; command: string}[],
+  ): {scripts: ProjectScript[]; removedIds: string[]} {
+    return this.projectRepo.setScripts(projectId, items);
+  }
+
+  setProjectHooks(
+    projectId: string,
+    items: readonly {
+      id?: string;
+      trigger: HookTrigger;
+      command: string;
+      enabled: boolean;
+    }[],
+  ): {hooks: ProjectHook[]; removedIds: string[]} {
+    return this.projectRepo.setHooks(projectId, items);
   }
 
   setRepoIdentities(

@@ -5,6 +5,7 @@ import {randomProjectIcon} from '@n8n-loop/protocol/host-api/project-icons';
 import type {
   CreateHookInput,
   CreateScriptInput,
+  HookTrigger,
   ProjectHook,
   ProjectScript,
   UpdateHookInput,
@@ -370,5 +371,83 @@ export class ProjectRepo {
     if (next.length > 0) project.hooks = next;
     else delete project.hooks;
     this.file.save();
+  }
+
+  /** Replaces a project's saved scripts, preserving ids of kept scripts and returning removed ids. */
+  setScripts(
+    projectId: string,
+    items: readonly {id?: string; name: string; command: string}[],
+  ): {scripts: ProjectScript[]; removedIds: string[]} {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const existingIds = new Set((project.scripts ?? []).map(s => s.id));
+    const keptIds = new Set<string>();
+    const next: ProjectScript[] = items.map(item => {
+      const id =
+        item.id && existingIds.has(item.id) && !keptIds.has(item.id)
+          ? item.id
+          : randomUUID();
+
+      keptIds.add(id);
+
+      return {
+        id,
+        name: item.name.trim(),
+        command: item.command.trim(),
+      };
+    });
+
+    const removedIds = (project.scripts ?? [])
+      .filter(s => !keptIds.has(s.id))
+      .map(s => s.id);
+
+    if (next.length > 0) project.scripts = next;
+    else delete project.scripts;
+    this.file.save();
+
+    return {scripts: next, removedIds};
+  }
+
+  /** Replaces a project's lifecycle hooks, preserving ids of kept hooks and returning removed ids. */
+  setHooks(
+    projectId: string,
+    items: readonly {
+      id?: string;
+      trigger: HookTrigger;
+      command: string;
+      enabled: boolean;
+    }[],
+  ): {hooks: ProjectHook[]; removedIds: string[]} {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const existingIds = new Set((project.hooks ?? []).map(h => h.id));
+    const keptIds = new Set<string>();
+    const next: ProjectHook[] = items.map(item => {
+      const id =
+        item.id && existingIds.has(item.id) && !keptIds.has(item.id)
+          ? item.id
+          : randomUUID();
+
+      keptIds.add(id);
+
+      return {
+        id,
+        trigger: item.trigger,
+        command: item.command.trim(),
+        enabled: item.enabled,
+      };
+    });
+
+    const removedIds = (project.hooks ?? [])
+      .filter(h => !keptIds.has(h.id))
+      .map(h => h.id);
+
+    if (next.length > 0) project.hooks = next;
+    else delete project.hooks;
+    this.file.save();
+
+    return {hooks: next, removedIds};
   }
 }

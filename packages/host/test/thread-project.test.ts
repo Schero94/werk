@@ -545,3 +545,177 @@ test('update supports custom image icons from relative/absolute paths and data U
     /too large/,
   );
 });
+
+test('update adds, updates, removes, and validates workspace scripts and hooks', async () => {
+  const {store, ctx, data, thread} = await setup();
+  const removedItems: Array<{projectId: string; id: string}> = [];
+  const pushedEvents: Array<{type: string; payload: unknown}> = [];
+  let commitRefreshes = 0;
+
+  (ctx as unknown as Record<string, unknown>).scripts = {
+    removeItem: (projectId: string, id: string) =>
+      removedItems.push({projectId, id}),
+  };
+
+  (ctx as unknown as Record<string, unknown>).events = {
+    push: (type: string, payload: unknown) =>
+      pushedEvents.push({type, payload}),
+  };
+
+  (ctx as unknown as Record<string, unknown>).commitWatch = {
+    refresh: async () => {
+      commitRefreshes += 1;
+    },
+  };
+
+  const host = threadProjectHost(ctx, thread.id);
+  assert.match(host.show(), /- Scripts: \(none\)/);
+  assert.match(host.show(), /- Hooks: \(none\)/);
+
+  // 1. Add scripts and a hook.
+  const addPlan = await host.plan({
+    action: 'update',
+    scripts: [
+      {name: 'Dev', command: 'pnpm dev'},
+      {name: 'Test', command: 'pnpm test'},
+    ],
+    hooks: [{trigger: 'worktree:create', command: 'pnpm install'}],
+  });
+
+  assert.equal(addPlan.action, 'update');
+  assert.deepEqual(addPlan.changes, [
+    {label: 'Scripts', after: 'Dev: pnpm dev\nTest: pnpm test'},
+    {label: 'Hooks', after: 'On worktree create: pnpm install'},
+  ]);
+
+  await host.apply({domain: 'project', ...addPlan});
+  const savedScripts = store.project(data.id)?.scripts ?? [];
+  const savedHooks = store.project(data.id)?.hooks ?? [];
+  assert.equal(savedScripts.length, 2);
+  assert.equal(savedHooks.length, 1);
+  assert.equal(savedHooks[0]?.enabled, true);
+  assert.equal(commitRefreshes, 1);
+  assert.deepEqual(pushedEvents, [
+    {type: 'scriptsChanged', payload: {projectId: data.id}},
+  ]);
+
+  const shown = host.show();
+  assert.match(
+    shown,
+    new RegExp(`Dev: \`pnpm dev\` \\(id: ${savedScripts[0]!.id}\\)`),
+  );
+
+  assert.match(
+    shown,
+    new RegExp(
+      `worktree:create: \`pnpm install\` \\(id: ${savedHooks[0]!.id}\\)`,
+    ),
+  );
+
+  // 2. Re-applying identical scripts/hooks with their ids is a no-op.
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        scripts: savedScripts.map(s => ({
+          id: s.id,
+          name: s.name,
+          command: s.command,
+        })),
+        hooks: savedHooks.map(h => ({
+          id: h.id,
+          trigger: h.trigger,
+          command: h.command,
+          enabled: h.enabled,
+        })),
+      }),
+    /Nothing would change/,
+  );
+
+  // 3. Update one script in place, remove the second, and disable the hook.
+  const devId = savedScripts[0]!.id;
+  const testId = savedScripts[1]!.id;
+  const hookId = savedHooks[0]!.id;
+
+  const editPlan = await host.plan({
+    action: 'update',
+    scripts: [{id: devId, name: 'Dev', command: 'pnpm desktop'}],
+    hooks: [
+      {
+        id: hookId,
+        trigger: 'worktree:create',
+        command: 'pnpm install',
+        enabled: false,
+      },
+    ],
+  });
+
+  assert.equal(editPlan.changes?.[0]?.before, 'Dev: pnpm dev\nTest: pnpm test');
+  assert.equal(editPlan.changes?.[0]?.after, 'Dev: pnpm desktop');
+  assert.equal(
+    editPlan.changes?.[1]?.after,
+    'On worktree create: pnpm install (disabled)',
+  );
+
+  await host.apply({domain: 'project', ...editPlan});
+  const afterEditScripts = store.project(data.id)?.scripts ?? [];
+  const afterEditHooks = store.project(data.id)?.hooks ?? [];
+  assert.equal(afterEditScripts.length, 1);
+  assert.equal(afterEditScripts[0]?.id, devId);
+  assert.equal(afterEditScripts[0]?.command, 'pnpm desktop');
+  assert.equal(afterEditHooks[0]?.id, hookId);
+  assert.equal(afterEditHooks[0]?.enabled, false);
+  assert.deepEqual(removedItems, [{projectId: data.id, id: testId}]);
+  assert.equal(commitRefreshes, 2);
+
+  // 4. Validation errors.
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        scripts: [{id: 'nope', name: 'X', command: 'echo x'}],
+      }),
+    /No script with id "nope"/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        scripts: [
+          {id: devId, name: 'A', command: 'echo a'},
+          {id: devId, name: 'B', command: 'echo b'},
+        ],
+      }),
+    /Duplicate script id/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        hooks: [{id: 'bad-hook', trigger: 'git:commit', command: 'pnpm lint'}],
+      }),
+    /No hook with id "bad-hook"/,
+  );
+
+  await assert.rejects(
+    async () =>
+      host.plan({
+        action: 'update',
+        scripts: [{name: '   ', command: 'pnpm test'}],
+      }),
+    /Script name cannot be empty/,
+  );
+
+  // 5. Clearing both lists removes scripts and hooks cleanly.
+  const clearPlan = await host.plan({action: 'update', scripts: [], hooks: []});
+  await host.apply({domain: 'project', ...clearPlan});
+  assert.equal(store.project(data.id)?.scripts, undefined);
+  assert.equal(store.project(data.id)?.hooks, undefined);
+  assert.deepEqual(removedItems, [
+    {projectId: data.id, id: testId},
+    {projectId: data.id, id: devId},
+    {projectId: data.id, id: hookId},
+  ]);
+});

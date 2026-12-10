@@ -234,3 +234,55 @@ test('projectAppTool forwards icon.image in update action', async () => {
     icon: {image: 'public/logo.svg'},
   });
 });
+
+test('projectAppTool forwards scripts and hooks in update action', async () => {
+  const seen: unknown[] = [];
+  const host: ProjectHost = {
+    show: () => '',
+    async plan(input) {
+      seen.push(input);
+
+      return {
+        action: 'update',
+        projectId: 'p1',
+        from: 'rokura',
+        to: 'rokura',
+        folders: ['/p1'],
+        changes: [
+          {label: 'Scripts', after: 'Test: pnpm test'},
+          {label: 'Hooks', after: 'On worktree create: pnpm install'},
+        ],
+        update: {
+          scripts: [{name: 'Test', command: 'pnpm test'}],
+          hooks: [
+            {
+              trigger: 'worktree:create',
+              command: 'pnpm install',
+              enabled: true,
+            },
+          ],
+        },
+      };
+    },
+    async apply() {
+      return "Updated rokura's settings";
+    },
+    placeOf: () => undefined,
+  };
+
+  const tool = projectAppTool(host);
+  const input = {
+    action: 'update' as const,
+    scripts: [{name: 'Test', command: 'pnpm test'}],
+    hooks: [{trigger: 'worktree:create' as const, command: 'pnpm install'}],
+  };
+
+  const approval = await tool.policy.approval?.(input, {} as never);
+  assert.ok(approval && approval.action.kind === 'app');
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], {
+    action: 'update',
+    scripts: [{name: 'Test', command: 'pnpm test'}],
+    hooks: [{trigger: 'worktree:create', command: 'pnpm install'}],
+  });
+});

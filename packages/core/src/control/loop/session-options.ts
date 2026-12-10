@@ -140,6 +140,8 @@ export interface SessionOptions {
   onCheckpoint?: (checkpoint: Checkpoint) => void;
   /** For a subagent, the policy of the thread that started it; see PolicyContext.parentPolicy. */
   parentPolicy?: ApprovalPolicy;
+  /** Top-level thread id that owns the approval UI, inherited by spawned subagents. */
+  approvalScope?: string;
   /**
    * Asks about gated calls on this session's behalf instead of emitting its own approval events. A subagent's events
    * don't reach the client, so its questions go to the parent, whose card the user can see and answer.

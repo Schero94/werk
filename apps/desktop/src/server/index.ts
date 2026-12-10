@@ -8,6 +8,7 @@
  */
 import {
   adoptLoginShellPath,
+  appendBundledBinToPath,
   BindingBackend,
   type BrowserControl,
   createHost,
@@ -121,6 +122,7 @@ async function start(config: ServerStart): Promise<void> {
   if (host || starting) return;
   starting = true;
   focused = config.focused;
+  appendBundledBinToPath(process.env);
   // Packaged, the server starts from launchd's bare PATH like main does; the last launch's PATH is used meanwhile.
   if (config.shellPathCache)
     adoptLoginShellPath(process.env, config.shellPathCache);

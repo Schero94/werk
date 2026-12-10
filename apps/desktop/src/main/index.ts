@@ -4,6 +4,7 @@ import {join} from 'node:path';
 
 import {
   adoptLoginShellPath,
+  appendBundledBinToPath,
   lockDataDir,
   tryLockDataDir,
   type AppHandlers,
@@ -106,6 +107,8 @@ if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
   process.env.N8N_LOOP_HOME = devHome;
 }
 
+// Ensure bundled `rg` is always reachable even when the user has no system ripgrep.
+appendBundledBinToPath(process.env);
 // A dev build is started from a terminal and already has the shell's PATH.
 // Never blocks startup: the shell answers in the background, and the last launch's PATH is used meanwhile.
 if (app.isPackaged)

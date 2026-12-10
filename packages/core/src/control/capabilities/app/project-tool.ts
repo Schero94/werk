@@ -1,4 +1,9 @@
-import {APP_TOOLS, type AppProposal} from '@n8n-loop/protocol';
+import {
+  APP_TOOLS,
+  type AppProposal,
+  type HookTrigger,
+  HookTriggerSchema,
+} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import type {
@@ -51,6 +56,13 @@ export type ProjectPlanInput =
       default_placement?: 'local' | 'cloud' | null;
       machine_size?: 'small' | 'medium' | 'large' | null;
       cloud_secret_files?: string[];
+      scripts?: Array<{id?: string; name: string; command: string}>;
+      hooks?: Array<{
+        id?: string;
+        trigger: HookTrigger;
+        command: string;
+        enabled?: boolean;
+      }>;
     };
 
 /**
@@ -235,6 +247,64 @@ const Input = z.object({
     .describe(
       'update: secret file paths copied from this computer into Cloud sandboxes (only when Cloud is set up for this workspace).',
     ),
+  scripts: z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .max(120)
+          .optional()
+          .describe(
+            'An existing script id as `show` lists it; omit for a new script.',
+          ),
+        name: z
+          .string()
+          .min(1)
+          .max(120)
+          .describe('Short display name, e.g. "Desktop dev" or "Test".'),
+        command: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe(
+            'Shell command to run in the workspace checkout, e.g. "pnpm test".',
+          ),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe(
+      'update: the full list of saved scripts, replacing the current list (keep ids of scripts that stay; call `show` first if the workspace may already have scripts).',
+    ),
+  hooks: z
+    .array(
+      z.object({
+        id: z
+          .string()
+          .max(120)
+          .optional()
+          .describe(
+            'An existing hook id as `show` lists it; omit for a new hook.',
+          ),
+        trigger: HookTriggerSchema.describe(
+          'Lifecycle event: worktree:create, worktree:archive, worktree:land, agent:start, agent:finished, thread:create, thread:archive, or git:commit.',
+        ),
+        command: z
+          .string()
+          .min(1)
+          .max(4000)
+          .describe('Shell command to run when the trigger fires.'),
+        enabled: z
+          .boolean()
+          .optional()
+          .describe('Whether the hook is enabled (default true).'),
+      }),
+    )
+    .max(50)
+    .optional()
+    .describe(
+      'update: the full list of lifecycle hooks, replacing the current list (keep ids of hooks that stay; call `show` first if the workspace may already have hooks).',
+    ),
   reason: z
     .string()
     .max(500)
@@ -244,11 +314,11 @@ const Input = z.object({
     ),
 });
 
-const DESCRIPTION = `Shows the user's workspaces and their settings, moves this thread to another workspace, registers a new workspace, or updates a workspace's settings in n8n Loop.
-- show: the workspace this thread is in (with its settings), and the user's other workspaces with their folders or repositories. Runs right away.
+const DESCRIPTION = `Shows the user's workspaces and their settings, scripts, and hooks, moves this thread to another workspace, registers a new workspace, or updates a workspace's settings, scripts, and hooks in n8n Loop.
+- show: the workspace this thread is in (with its settings, scripts, and hooks), and the user's other workspaces with their folders or repositories. Runs right away.
 - move: moves this thread to another workspace's main checkout. Shown to the user as a card; you get the outcome once they answer.
 - create: registers a new workspace from one or more local folders (dirs) or git repositories (repos), optionally moving this thread into it. Shown to the user as a card where they can review the name and choose whether to add it or also move this thread there; you get the outcome once they answer.
-- update: changes settings of this thread's workspace (or another workspace named in \`workspace\`): name, icon, folders/repos (add_dirs, remove_dirs, add_repos, remove_repos), warn_shared_commits, memory, worktree_copy, default_placement, machine_size, or cloud_secret_files. Shown to the user as a card before saving.
+- update: changes settings, scripts, or hooks of this thread's workspace (or another workspace named in \`workspace\`): name, icon, folders/repos (add_dirs, remove_dirs, add_repos, remove_repos), warn_shared_commits, memory, worktree_copy, default_placement, machine_size, cloud_secret_files, scripts, or hooks. Shown to the user as a card before saving.
 After a move (or create with move), the new workspace's folders are the working directory right away; its rules, memory and skills apply from the user's next message. Your access stays as it is: paths into the old workspace work as any folder outside the workspace does.`;
 
 export function projectAppTool(host: ProjectHost) {
@@ -303,6 +373,8 @@ export function projectAppTool(host: ProjectHost) {
                 ...(input.cloud_secret_files !== undefined && {
                   cloud_secret_files: input.cloud_secret_files,
                 }),
+                ...(input.scripts !== undefined && {scripts: input.scripts}),
+                ...(input.hooks !== undefined && {hooks: input.hooks}),
               })
             : await host.plan({action: 'move', to: input.to!});
 

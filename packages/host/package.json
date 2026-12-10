@@ -22,6 +22,7 @@
     "@n8n-loop/mcp": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*",
+    "@vscode/ripgrep": "^1.18.0",
     "elkjs": "^0.12.1",
     "embedded-postgres": "17.12.0-beta.19",
     "fflate": "^0.8.3",

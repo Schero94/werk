@@ -569,3 +569,635 @@ test('sign-in errors are surfaced in view() even before a server has connected',
   assert.equal(slack?.state, 'needs-auth');
   assert.match(slack?.error ?? '', /Import the n8n sign-in file first/);
 });
+
+test('MCP image content blocks are passed through on ToolResult.images', async () => {
+  const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {id?: number; method?: string};
+      if (msg.id === undefined) return res.writeHead(202).end();
+      let result: unknown;
+
+      if (msg.method === 'initialize') {
+        result = {
+          protocolVersion: '2025-06-18',
+          capabilities: {tools: {}},
+          serverInfo: {name: 'img', version: '1'},
+        };
+      } else if (msg.method === 'tools/list') {
+        result = {tools: [{name: 'shot', inputSchema: {type: 'object'}}]};
+      } else {
+        result = {
+          content: [
+            {type: 'text', text: 'Screenshot'},
+            {
+              type: 'image',
+              data: pngBytes.toString('base64'),
+              mimeType: 'image/png',
+            },
+            {
+              type: 'image',
+              data: Buffer.from('<svg/>').toString('base64'),
+              mimeType: 'image/svg+xml',
+            },
+          ],
+        };
+      }
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {img: {url}}});
+    const [conn] = await service.connections();
+    const result = await callTool(
+      conn!,
+      'shot',
+      {},
+      new AbortController().signal,
+    );
+
+    assert.equal(result.ok, true);
+    assert.equal(
+      result.output,
+      'Screenshot\n[image image/png]\n[image image/svg+xml]',
+    );
+
+    assert.equal(result.images?.length, 1);
+    assert.equal(result.images?.[0]?.mediaType, 'image/png');
+    assert.deepEqual(Buffer.from(result.images![0]!.data), pngBytes);
+  } finally {
+    http.close();
+  }
+});
+
+test('an expired Streamable HTTP session (404) re-initializes once and retries parallel calls', async () => {
+  let sessionCounter = 0;
+  let activeSession = '';
+  let initCalls = 0;
+
+  const http = createServer((req, res) => {
+    if (req.method === 'DELETE') return res.writeHead(200).end();
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {
+        id?: number;
+        method?: string;
+        params?: {arguments?: {n?: number}};
+      };
+
+      if (msg.id === undefined) return res.writeHead(202).end();
+
+      if (msg.method === 'initialize') {
+        initCalls++;
+        activeSession = `sess-${++sessionCounter}`;
+
+        return res
+          .writeHead(200, {
+            'content-type': 'application/json',
+            'mcp-session-id': activeSession,
+          })
+          .end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: msg.id,
+              result: {
+                protocolVersion: '2025-06-18',
+                capabilities: {tools: {}},
+                serverInfo: {name: 's', version: '1'},
+              },
+            }),
+          );
+      }
+
+      if (req.headers['mcp-session-id'] !== activeSession) {
+        return res
+          .writeHead(404, {'content-type': 'text/plain'})
+          .end('Session not found');
+      }
+
+      const result =
+        msg.method === 'tools/list'
+          ? {tools: [{name: 'ping', inputSchema: {type: 'object'}}]}
+          : {content: [{type: 'text', text: `ok-${msg.params?.arguments?.n}`}]};
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {s: {url}}});
+    const [conn] = await service.connections();
+    assert.equal(initCalls, 1);
+
+    // Expire the server's session so both parallel calls hit 404.
+    activeSession = 'expired-on-server';
+
+    const [a, b] = await Promise.all([
+      callTool(conn!, 'ping', {n: 1}, new AbortController().signal),
+      callTool(conn!, 'ping', {n: 2}, new AbortController().signal),
+    ]);
+
+    assert.equal(a.ok, true);
+    assert.equal(a.output, 'ok-1');
+    assert.equal(b.ok, true);
+    assert.equal(b.output, 'ok-2');
+    // Only one re-initialization happened for both concurrent 404s.
+    assert.equal(initCalls, 2);
+  } finally {
+    http.close();
+  }
+});
+
+test('a call arriving mid-reconnect waits for the in-flight Streamable HTTP re-initialization', async () => {
+  let sessionCounter = 0;
+  let activeSession = '';
+  let initCalls = 0;
+  let releaseReconnectInit: (() => void) | undefined;
+  let reconnectInitStarted!: () => void;
+  const reconnectInitPromise = new Promise<void>(resolve => {
+    reconnectInitStarted = resolve;
+  });
+
+  const http = createServer((req, res) => {
+    if (req.method === 'DELETE') return res.writeHead(200).end();
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {
+        id?: number;
+        method?: string;
+        params?: {arguments?: {n?: number}};
+      };
+
+      if (msg.id === undefined) return res.writeHead(202).end();
+
+      if (msg.method === 'initialize') {
+        initCalls++;
+
+        const respond = () => {
+          activeSession = `sess-${++sessionCounter}`;
+
+          res
+            .writeHead(200, {
+              'content-type': 'application/json',
+              'mcp-session-id': activeSession,
+            })
+            .end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: {
+                  protocolVersion: '2025-06-18',
+                  capabilities: {tools: {}},
+                  serverInfo: {name: 's', version: '1'},
+                },
+              }),
+            );
+        };
+
+        if (initCalls === 2) {
+          reconnectInitStarted();
+          releaseReconnectInit = respond;
+
+          return;
+        }
+
+        return respond();
+      }
+
+      if (req.headers['mcp-session-id'] !== activeSession) {
+        return res
+          .writeHead(404, {'content-type': 'text/plain'})
+          .end('Session not found');
+      }
+
+      const result =
+        msg.method === 'tools/list'
+          ? {tools: [{name: 'ping', inputSchema: {type: 'object'}}]}
+          : {content: [{type: 'text', text: `ok-${msg.params?.arguments?.n}`}]};
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {s: {url}}});
+    const [conn] = await service.connections();
+    assert.ok(conn);
+    assert.equal(initCalls, 1);
+
+    // Expire the session and start Call A, then wait until reconnect's initialize is in flight.
+    activeSession = 'expired-on-server';
+    const callA = callTool(conn, 'ping', {n: 1}, new AbortController().signal);
+    await reconnectInitPromise;
+    assert.equal(conn.client, undefined);
+    assert.ok(conn.reconnecting);
+
+    // Call B arrives while conn.client is undefined and initialize is still pending.
+    const callB = callTool(conn, 'ping', {n: 2}, new AbortController().signal);
+    releaseReconnectInit?.();
+
+    const [a, b] = await Promise.all([callA, callB]);
+    assert.equal(a.ok, true);
+    assert.equal(a.output, 'ok-1');
+    assert.equal(b.ok, true);
+    assert.equal(b.output, 'ok-2');
+    assert.equal(initCalls, 2);
+  } finally {
+    http.close();
+  }
+});
+
+test('auth expiry in a subagent tells it to report to the parent instead of calling loop_mcp', async () => {
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {id?: number; method?: string};
+      if (msg.id === undefined) return res.writeHead(202).end();
+      if (msg.method === 'tools/call')
+        return res
+          .writeHead(401, {'content-type': 'application/json'})
+          .end(JSON.stringify({error: 'token expired'}));
+      const result =
+        msg.method === 'initialize'
+          ? {
+              protocolVersion: '2025-06-18',
+              capabilities: {tools: {}},
+              serverInfo: {name: 'g', version: '1'},
+            }
+          : {tools: [{name: 'list', inputSchema: {type: 'object'}}]};
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {crm: {url}}});
+    const [conn] = await service.connections();
+
+    const first = await callTool(
+      conn!,
+      'list',
+      {},
+      new AbortController().signal,
+      undefined,
+      true,
+    );
+
+    assert.equal(first.ok, false);
+    assert.match(first.output, /Subagents can't trigger sign-in/);
+    assert.doesNotMatch(first.output, /loop_mcp/);
+
+    // Subsequent call after conn moved to needs-auth also gives the subagent-safe message.
+    const second = await callTool(
+      conn!,
+      'list',
+      {},
+      new AbortController().signal,
+      undefined,
+      true,
+    );
+
+    assert.equal(second.ok, false);
+    assert.match(second.output, /Subagents can't trigger sign-in/);
+    assert.doesNotMatch(second.output, /loop_mcp/);
+  } finally {
+    http.close();
+  }
+});
+
+test('auth expiry bubbles a single sign-in approval card, retries parallel calls, and follows the replacement connection', async () => {
+  let authed = false;
+
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {
+        id?: number;
+        method?: string;
+        params?: {arguments?: {n?: number}};
+      };
+
+      if (msg.id === undefined) return res.writeHead(202).end();
+
+      if (msg.method === 'tools/call' && !authed) {
+        return res
+          .writeHead(401, {'content-type': 'application/json'})
+          .end(JSON.stringify({error: 'token expired'}));
+      }
+
+      let result: unknown;
+
+      if (msg.method === 'initialize') {
+        result = {
+          protocolVersion: '2025-06-18',
+          capabilities: {tools: {}},
+          serverInfo: {name: 'crm', version: '1'},
+        };
+      } else if (msg.method === 'tools/list') {
+        result = {tools: [{name: 'list', inputSchema: {type: 'object'}}]};
+      } else {
+        result = {
+          content: [{type: 'text', text: `ok-${msg.params?.arguments?.n}`}],
+        };
+      }
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {crm: {url}}});
+    const [staleConn] = await service.connections();
+    assert.ok(staleConn);
+
+    const asked: unknown[] = [];
+
+    const askApproval = async (gate: {action: unknown}) => {
+      asked.push(gate.action);
+      // Simulate the user completing OAuth on the card: server now accepts calls and reconnects with a fresh Connection.
+      authed = true;
+      await service.handle({type: 'mcp.save', name: 'crm', config: {url}});
+      await service.start();
+
+      return {approved: true};
+    };
+
+    const [a, b] = await Promise.all([
+      callTool(
+        staleConn,
+        'list',
+        {n: 1},
+        new AbortController().signal,
+        undefined,
+        true,
+        askApproval,
+      ),
+      callTool(
+        staleConn,
+        'list',
+        {n: 2},
+        new AbortController().signal,
+        undefined,
+        true,
+        askApproval,
+      ),
+    ]);
+
+    assert.equal(a.ok, true);
+    assert.equal(a.output, 'ok-1');
+    assert.equal(b.ok, true);
+    assert.equal(b.output, 'ok-2');
+    // Both parallel calls coalesced onto a single mcp.signIn approval card.
+    assert.equal(asked.length, 1);
+    assert.deepEqual(asked[0], {
+      kind: 'app',
+      proposal: {
+        domain: 'mcp',
+        request: {type: 'mcp.signIn', name: 'crm'},
+      },
+    });
+
+    // A later call through the original (pre-sign-in) connection reference follows the replacement connection.
+    const c = await callTool(
+      staleConn,
+      'list',
+      {n: 3},
+      new AbortController().signal,
+      undefined,
+      true,
+      askApproval,
+    );
+
+    assert.equal(c.ok, true);
+    assert.equal(c.output, 'ok-3');
+    assert.equal(asked.length, 1);
+  } finally {
+    http.close();
+  }
+});
+
+test('coalesced sign-in waiter exits immediately on abort, leader abort lets waiter re-prompt, and scopes isolate threads', async () => {
+  let authed = false;
+
+  const http = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => (body += c));
+    req.on('end', () => {
+      const msg = JSON.parse(body || '{}') as {
+        id?: number;
+        method?: string;
+        params?: {arguments?: {n?: number}};
+      };
+
+      if (msg.id === undefined) return res.writeHead(202).end();
+
+      if (msg.method === 'tools/call' && !authed) {
+        return res
+          .writeHead(401, {'content-type': 'application/json'})
+          .end(JSON.stringify({error: 'token expired'}));
+      }
+
+      let result: unknown;
+
+      if (msg.method === 'initialize') {
+        result = {
+          protocolVersion: '2025-06-18',
+          capabilities: {tools: {}},
+          serverInfo: {name: 'crm', version: '1'},
+        };
+      } else if (msg.method === 'tools/list') {
+        result = {tools: [{name: 'list', inputSchema: {type: 'object'}}]};
+      } else {
+        result = {
+          content: [{type: 'text', text: `ok-${msg.params?.arguments?.n}`}],
+        };
+      }
+
+      res
+        .writeHead(200, {'content-type': 'application/json'})
+        .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    });
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+
+  try {
+    const {globalFile, service} = setup();
+    writeJson(globalFile, {mcpServers: {crm: {url}}});
+    const [conn] = await service.connections();
+    assert.ok(conn);
+
+    // 1. Waiter abort: Call 1 opens the card, Call 2 coalesces on the same thread scope and aborts;
+    //    Call 2 exits immediately while Call 1 stays waiting.
+    // 2. Cross-thread isolation: Thread B (different approvalScope) gets its own card instead of
+    //    silently waiting on Thread A.
+    // 3. Leader abort: Aborting Call 1 lets still-alive Call 3 (same thread scope) re-prompt and succeed.
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const ac3 = new AbortController();
+    const acB = new AbortController();
+
+    let releaseA1!: (d: {approved: boolean; note?: string}) => void;
+    let a1Opened!: () => void;
+    const a1Ready = new Promise<void>(r => (a1Opened = r));
+    let threadAPrompts = 0;
+
+    const askThreadA = (ac: AbortController) => () => {
+      threadAPrompts++;
+
+      if (threadAPrompts === 1) {
+        a1Opened();
+
+        return new Promise<{approved: boolean; note?: string}>(resolve => {
+          releaseA1 = resolve;
+          ac.signal.addEventListener(
+            'abort',
+            () => resolve({approved: false, note: 'Cancelled'}),
+            {once: true},
+          );
+        });
+      }
+
+      // Second prompt (after leader Call 1 aborted): user completes sign-in.
+      return (async () => {
+        authed = true;
+        await service.handle({type: 'mcp.save', name: 'crm', config: {url}});
+        await service.start();
+
+        return {approved: true};
+      })();
+    };
+
+    let threadBPrompts = 0;
+    let bOpened!: () => void;
+    const bReady = new Promise<void>(r => (bOpened = r));
+    let releaseB!: (d: {approved: boolean; note?: string}) => void;
+
+    const askThreadB = () => {
+      threadBPrompts++;
+      bOpened();
+
+      return new Promise<{approved: boolean; note?: string}>(resolve => {
+        releaseB = resolve;
+      });
+    };
+
+    const call1 = callTool(
+      conn,
+      'list',
+      {n: 1},
+      ac1.signal,
+      undefined,
+      true,
+      askThreadA(ac1),
+      'thread-a',
+    );
+
+    await a1Ready;
+
+    // Call 2 and Call 3 join Thread A's in-flight sign-in; Call B runs on Thread B.
+    const call2 = callTool(
+      conn,
+      'list',
+      {n: 2},
+      ac2.signal,
+      undefined,
+      true,
+      askThreadA(ac2),
+      'thread-a',
+    );
+
+    const call3 = callTool(
+      conn,
+      'list',
+      {n: 3},
+      ac3.signal,
+      undefined,
+      true,
+      askThreadA(ac3),
+      'thread-a',
+    );
+
+    const callB = callTool(
+      conn,
+      'list',
+      {n: 4},
+      acB.signal,
+      undefined,
+      true,
+      askThreadB,
+      'thread-b',
+    );
+
+    // Thread B must show its own card without waiting on Thread A.
+    await bReady;
+    assert.equal(threadAPrompts, 1);
+    assert.equal(threadBPrompts, 1);
+
+    // Aborting waiter Call 2 resolves immediately without waiting for Call 1's card.
+    ac2.abort();
+    const res2 = await Promise.race([
+      call2,
+      new Promise<'HUNG'>(r => setTimeout(() => r('HUNG'), 200)),
+    ]);
+
+    assert.notEqual(res2, 'HUNG');
+    assert.equal((res2 as {ok: boolean}).ok, false);
+
+    // Aborting leader Call 1 lets still-alive waiter Call 3 re-prompt on Thread A and succeed.
+    ac1.abort();
+    const [res1, res3] = await Promise.all([call1, call3]);
+    assert.equal(res1.ok, false);
+    assert.equal(res3.ok, true);
+    assert.equal(res3.output, 'ok-3');
+    assert.equal(threadAPrompts, 2);
+
+    // Thread B finishes cleanly once its card settles.
+    releaseB({approved: true});
+    const resB = await callB;
+    assert.equal(resB.ok, true);
+    assert.equal(resB.output, 'ok-4');
+    void releaseA1;
+  } finally {
+    http.close();
+  }
+});
