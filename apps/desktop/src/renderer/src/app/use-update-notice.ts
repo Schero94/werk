@@ -9,7 +9,7 @@ let updateOffered: string | undefined;
 
 /**
  * A downloaded update offers a restart in a notice that stays until dismissed, once per version, so the 30-minute
- * checks don't bring a dismissed one back. Ignored, it installs on the next quit.
+ * checks don't bring a dismissed one back.
  */
 export function useUpdateNotice(
   local: LocalApi | undefined,
@@ -28,7 +28,7 @@ export function useUpdateNotice(
         sticky: true,
         tone: 'info',
         title: `n8n Loop ${s.next} is ready`,
-        lines: ['Restart to update, or it installs next time you quit.'],
+        lines: ['Restart to install the update.'],
         actions: [
           {
             label: 'Restart',

@@ -1,6 +1,6 @@
 import type {Handlers} from '@n8n-loop/host';
 import type {ReleaseInfo, UpdateState} from '@n8n-loop/protocol/host-api/ipc';
-import {app, BrowserWindow} from 'electron';
+import {app, autoUpdater as nativeAutoUpdater, BrowserWindow} from 'electron';
 import {autoUpdater} from 'electron-updater';
 
 type UpdateHandlers = Pick<
@@ -47,7 +47,8 @@ async function fetchReleases(): Promise<ReleaseInfo[]> {
 
 /**
  * Keeps the app on the latest release published to GitHub (see `publish` in electron-builder.yml): checks on launch
- * and every 30 minutes, downloads in the background, and installs on restart or the next quit. The dev build doesn't update.
+ * and every 30 minutes (including while an update is already staged), downloads in the background, and installs on
+ * restart. The dev build doesn't update.
  */
 export class Updater {
   private state: UpdateState;
@@ -74,8 +75,10 @@ export class Updater {
     if (!app.isPackaged) return;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
     // Check first, then download only when the release is newer than what's already staged.
+    // Keep autoInstallOnAppQuit false so MacUpdater doesn't hand the first downloaded zip to Squirrel.Mac
+    // right away: if a newer release downloads later in the same session, quitAndInstall() hands over the latest zip.
     autoUpdater.autoDownload = false;
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.on('checking-for-update', () => {
       if (!this.readyVersion) this.set({status: 'checking'});
     });
@@ -183,10 +186,19 @@ export class Updater {
           new Promise(resolve => setTimeout(resolve, INSTALL_SHUTDOWN_MS)),
         ]);
 
+        // With autoInstallOnAppQuit = false on macOS, Squirrel.Mac only fetches and unpacks the staged zip after
+        // quitAndInstall() is called. Wait until nativeAutoUpdater finishes staging ShipIt before arming the
+        // force-exit fallback so we don't kill the process mid-extract.
+        const armForceExit = () =>
+          setTimeout(() => app.exit(0), INSTALL_SHUTDOWN_MS).unref();
+
+        if (process.platform === 'darwin' && nativeAutoUpdater) {
+          nativeAutoUpdater.once('update-downloaded', armForceExit);
+        } else {
+          armForceExit();
+        }
+
         autoUpdater.quitAndInstall();
-        // Squirrel's ShipIt is already staged and waiting for this process to exit; if Electron's quit is blocked,
-        // exit anyway so the install completes instead of hanging on "Installing…".
-        setTimeout(() => app.exit(0), INSTALL_SHUTDOWN_MS).unref();
       },
     };
   }

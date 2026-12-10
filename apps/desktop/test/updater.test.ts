@@ -35,6 +35,8 @@ const originalFeed = process.env.LOOP_UPDATE_FEED;
 process.env.LOOP_UPDATE_FEED = 'http://127.0.0.1:0';
 process.env.LOOP_UPDATE_FIRST_CHECK_MS = '600000';
 
+const fakeNativeUpdater = new EventEmitter();
+
 mock.module('electron', {
   namedExports: {
     app: {
@@ -42,6 +44,7 @@ mock.module('electron', {
       isPackaged: true,
       exit: () => {},
     },
+    autoUpdater: fakeNativeUpdater,
     BrowserWindow: {
       getAllWindows: () => [],
     },
@@ -59,6 +62,7 @@ const load = () => import('../src/main/updater.ts');
 
 beforeEach(() => {
   fakeUpdater.removeAllListeners();
+  fakeNativeUpdater.removeAllListeners();
   fakeUpdater.checkCalls = 0;
   fakeUpdater.downloadCalls = 0;
   fakeUpdater.quitCalls = 0;
@@ -76,6 +80,7 @@ test('checks again while ready and replaces a staged update when a newer release
 
   updater.start();
   assert.equal(fakeUpdater.autoDownload, false);
+  assert.equal(fakeUpdater.autoInstallOnAppQuit, false);
 
   // First check: 0.1.36 is available and downloads.
   fakeUpdater.onCheck = () => {

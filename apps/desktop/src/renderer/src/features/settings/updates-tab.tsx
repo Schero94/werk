@@ -125,6 +125,33 @@ function ReleaseRow({
 export function UpdatesTab({blurb}: {blurb: string}) {
   const local = localApi();
   const state = useUpdateState();
+  const [checking, setChecking] = useState(() => Boolean(local));
+
+  const checkForUpdates = () => {
+    if (!local || checking) return;
+    setChecking(true);
+    void local.updateCheck().finally(() => setChecking(false));
+  };
+
+  // Opening Settings > Updates checks right away so a newly published release doesn't wait for the 30-minute timer.
+  useEffect(() => {
+    if (!local) return;
+    let cancelled = false;
+    void local.updateCheck().finally(() => {
+      if (!cancelled) setChecking(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [local]);
+
+  const checkDisabled =
+    !state ||
+    checking ||
+    ['disabled', 'checking', 'downloading', 'installing'].includes(
+      state.status,
+    );
 
   return (
     <>
@@ -140,25 +167,18 @@ export function UpdatesTab({blurb}: {blurb: string}) {
               state ? describe(state) : 'Only the desktop app updates itself.'
             }
           >
-            {state?.status === 'ready' ? (
+            <Button
+              variant="outline"
+              disabled={checkDisabled}
+              onClick={checkForUpdates}
+            >
+              {checking || state?.status === 'checking'
+                ? 'Checking…'
+                : 'Check for updates'}
+            </Button>
+            {state?.status === 'ready' && (
               <Button onClick={() => void local?.updateInstall()}>
                 Restart to update
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                disabled={
-                  !state ||
-                  [
-                    'disabled',
-                    'checking',
-                    'downloading',
-                    'installing',
-                  ].includes(state.status)
-                }
-                onClick={() => void local?.updateCheck()}
-              >
-                Check for updates
               </Button>
             )}
           </SettingsRow>
