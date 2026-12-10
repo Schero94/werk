@@ -108,7 +108,8 @@ export function usePaneLayout({
   // The pane whose + was pressed, while the page it opened is still there to pick from.
   const [asked, setAsked] = useState<{key: string; pane: string} | null>(null);
   // A tab picked there that isn't open yet (a terminal or a browser page arrives a moment later): it goes to that
-  // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have.
+  // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have. Kept with its
+  // thread, which may not be the one shown by then.
   const [bound, setBound] = useState<{
     key: string;
     tab: string;
@@ -194,12 +195,16 @@ export function usePaneLayout({
     if (pending) save(pending.key, pending.next);
   }, [pending, save]);
 
-  // Kept in its pane, the tab needs nothing held for it; nor does another thread's.
+  // Kept in a pane, the tab needs nothing held for it. Nor once its pane has gone: the next pane made may get the
+  // same name, and isn't the one that was asked for.
   useEffect(() => {
-    if (!bound) return;
-    const there = stored !== undefined && paneOf(stored, bound.tab);
-    if (bound.key !== key || there) setBound(null);
-  }, [bound, key, stored]);
+    if (!bound || bound.key !== key) return;
+    const settled = stored !== undefined && paneOf(stored, bound.tab);
+    const drawn = resolved.panes;
+
+    if (settled || drawn.length < 2 || !drawn.some(p => p.id === bound.pane))
+      setBound(null);
+  }, [bound, key, stored, resolved]);
 
   useEffect(() => {
     if (closing.size === 0) return;
@@ -351,15 +356,19 @@ export function usePaneLayout({
     [now],
   );
 
-  /** Puts a tab that was opened for a pane in it: at once when it has a place elsewhere, or else as it arrives. */
+  /**
+   * Puts a tab that was opened for a pane (as `openingIn` named it) in it: at once when it has a place elsewhere, or
+   * else as it arrives. In the pane's own thread, whichever is shown by now.
+   */
   const putIn = useCallback(
-    (tab: string, pane: string) => {
+    (tab: string, at: {key: string; pane: string}) => {
       const {resolved, key} = now.current;
+      if (at.key !== key) return setBound({...at, tab});
       // With a single pane there's nowhere else it could go.
-      if (!key || resolved.panes.length < 2) return;
+      if (resolved.panes.length < 2) return;
       const from = paneOf(resolved.layout, tab);
-      if (from === undefined) setBound({key, tab, pane});
-      else if (from !== pane) moveTo(tab, pane);
+      if (from === undefined) setBound({...at, tab});
+      else if (from !== at.pane) moveTo(tab, at.pane);
     },
     [now, moveTo],
   );
@@ -408,8 +417,8 @@ export function usePaneLayout({
     resizeTo,
     endResize,
     openNextIn,
-    /** The pane whose + opened the page now being picked from, if one did. */
-    openingIn: asked && asked.key === key ? asked.pane : null,
+    /** The pane whose + opened the page now being picked from, if one did, with the thread it's in. */
+    openingIn: asked && asked.key === key ? asked : null,
     putIn,
     adopt,
   };
