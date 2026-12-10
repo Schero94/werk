@@ -43,6 +43,8 @@ export type StripMenuTarget =
 
 /** A place a tab can move to from its menu: a side of its pane to split on, or another pane. */
 export interface PaneAction {
+  /** Tells apart two that could share a label: the pane it moves to. */
+  id?: string;
   label: string;
   icon?: ReactNode;
   run: () => void;
@@ -156,7 +158,7 @@ export function WithTabMenu({
                   {g > 0 && <ContextMenuSeparator />}
                   {group.map(move => (
                     <ContextMenuItem
-                      key={move.label}
+                      key={move.id ?? move.label}
                       onClick={() => {
                         leaves.current = true;
                         move.run();

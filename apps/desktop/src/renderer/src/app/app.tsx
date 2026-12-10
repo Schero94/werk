@@ -699,6 +699,9 @@ export function App() {
 
   const openArtifactTab = artifactTabs.open;
 
+  // The pins and colours the user gave tabs from their right-click menu.
+  const marks = useTabMarks(explorerKey);
+
   // The thread area's panes: the chat and the tabs can sit side by side or stacked, each pane with its own strip. The
   // view names one tab in front; its pane is the one with the focus, and the others show what they were left on.
   const panes = usePaneLayout({
@@ -709,13 +712,13 @@ export function App() {
     enabled: !isMobile,
     swaps: isFileTabId,
     gone: tabs.gone,
+    // As the strips list them: the chat, the pinned tabs, then the rest.
+    listed: ids =>
+      pinnedFirst(ids, id => id === CHAT || Boolean(marks.of(id)?.pinned)),
   });
 
   /** The tab in front of the pane with the focus, or null for the conversation. */
   const activeTabId = panes.focusTab;
-
-  // The pins and colours the user gave tabs from their right-click menu.
-  const marks = useTabMarks(explorerKey);
 
   // What was set on a tab goes with it however it closed: with the app, by the agent, replaced by the file tree.
   const {ids: markedIds, forget: forgetMarks} = marks;
@@ -2581,6 +2584,12 @@ export function App() {
       run: () => panes.splitOff(id, pane.id, edge),
     });
 
+    const others = panes.panes.filter(p => p.id !== pane.id);
+
+    const titles = others.map(p =>
+      p.front === CHAT ? 'Chat' : (stripItems.get(p.front)?.title ?? 'its tab'),
+    );
+
     return [
       panes.canSplit(id, pane.id)
         ? [
@@ -2590,16 +2599,18 @@ export function App() {
             side('Up', 'top', <PanelTopIcon />),
           ]
         : [],
-      panes.panes
-        .filter(p => p.id !== pane.id)
-        .map(p => ({
-          label: `To pane with ${
-            p.front === CHAT
-              ? 'Chat'
-              : (stripItems.get(p.front)?.title ?? 'its tab')
-          }`,
+      others.map((p, i) => {
+        const title = titles[i]!;
+        // Panes that show tabs of one title are told apart by where they come, left to right and top to bottom.
+        const alike = titles.filter(t => t === title).length > 1;
+        const nth = titles.slice(0, i + 1).filter(t => t === title).length;
+
+        return {
+          id: p.id,
+          label: `To pane with ${title}${alike ? ` (${nth})` : ''}`,
           run: () => panes.moveTo(id, p.id),
-        })),
+        };
+      }),
     ];
   };
 
@@ -2610,8 +2621,10 @@ export function App() {
       const mark = marks.of(id);
       const file = fileTabs.tabs.find(t => t.id === id);
 
+      // What Close others would close: not the pinned ones, nor the page the agent still works in.
       const closable = tabsOf(pane).some(
-        other => other !== id && !isPinned(other),
+        other =>
+          other !== id && !isPinned(other) && other !== tabs.peekBrowser?.id,
       );
 
       return {
@@ -2695,6 +2708,25 @@ export function App() {
 
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Over every pane, whichever tab is in front: it's about the thread, not the conversation's box. */}
+      {isArchived &&
+        thread &&
+        archivedAt !== null &&
+        showingThreadArea &&
+        !showingProjectPage &&
+        !showSettings &&
+        editingProject === undefined &&
+        restoreArchivedThread &&
+        deleteArchivedThread && (
+          <ArchivedThreadBar
+            key={thread.id}
+            archivedAt={archivedAt}
+            retentionDays={settings.archiveRetentionDays}
+            onRestore={restoreArchivedThread}
+            onFork={forkArchivedThread}
+            onDelete={deleteArchivedThread}
+          />
+        )}
       <div
         className="relative min-h-0 min-w-0 flex-1"
         // The strip's height (h-9), which every pane's contents sit below.
@@ -2720,24 +2752,6 @@ export function App() {
           onPointerDownCapture={focusChat}
           onFocusCapture={focusChat}
         >
-          {isArchived &&
-            thread &&
-            archivedAt !== null &&
-            showingThreadArea &&
-            !showingProjectPage &&
-            !showSettings &&
-            editingProject === undefined &&
-            restoreArchivedThread &&
-            deleteArchivedThread && (
-              <ArchivedThreadBar
-                key={thread.id}
-                archivedAt={archivedAt}
-                retentionDays={settings.archiveRetentionDays}
-                onRestore={restoreArchivedThread}
-                onFork={forkArchivedThread}
-                onDelete={deleteArchivedThread}
-              />
-            )}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div
               ref={setBackdropHost}
