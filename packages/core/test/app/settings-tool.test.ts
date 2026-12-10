@@ -180,6 +180,7 @@ function memoryHost() {
     maxSteps: 200,
     maxImages: 50,
     theme: 'n8n',
+    telemetryEnabled: true,
     daytona: {
       hasApiKey: false,
       apiUrl: null,

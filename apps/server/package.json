@@ -13,7 +13,8 @@
   "dependencies": {
     "@n8n-loop/host": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
-    "@n8n-loop/sandbox": "workspace:*"
+    "@n8n-loop/sandbox": "workspace:*",
+    "@n8n-loop/telemetry": "workspace:*"
   },
   "devDependencies": {
     "@n8n-loop/config": "workspace:*"

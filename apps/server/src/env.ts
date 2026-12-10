@@ -16,6 +16,7 @@ import {
   localSandboxes,
   type SandboxFactory,
 } from '@n8n-loop/sandbox';
+import type {TelemetryClient} from '@n8n-loop/telemetry';
 
 /** How the server is started, read from the environment by `readConfig`. */
 export interface ServerConfig {
@@ -195,6 +196,7 @@ export function serverEnv(
   cloudProvider?: CloudProvider,
   mcpOAuthCallback?: OAuthCallback,
   accountId?: string,
+  telemetry?: TelemetryClient,
 ): HostEnv {
   return {
     dataDir: config.dataDir,
@@ -206,6 +208,7 @@ export function serverEnv(
     cloudOnly: true,
     accountId,
     mcpOAuthCallback,
+    ...(telemetry ? {telemetry} : {}),
     // Everything here runs in the cloud, so Cloud settings are always shown.
     featureFlags: {cloud: true},
     // The server runs from the repo, so the app's skills are read where they're kept.

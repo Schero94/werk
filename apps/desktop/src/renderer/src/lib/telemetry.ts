@@ -1,0 +1,156 @@
+import {
+  createTelemetryClient,
+  NoopTelemetryAdapter,
+  resolveBrowserTelemetryConfig,
+  type TelemetryClient,
+} from '@n8n-loop/telemetry';
+import {createPostHogBrowserAdapter} from '@n8n-loop/telemetry/posthog-browser';
+import {useEffect, useRef, useState} from 'react';
+
+import {useAccountStatus} from '@/lib/account';
+import {host, local} from '@/lib/host';
+
+const isWeb = !local();
+
+const viteEnv = import.meta.env as unknown as Record<
+  string,
+  string | undefined
+>;
+
+const config = resolveBrowserTelemetryConfig({
+  isProduction: !import.meta.env.DEV,
+  env: {
+    VITE_TELEMETRY_DISABLED: viteEnv.VITE_TELEMETRY_DISABLED,
+    VITE_POSTHOG_ENABLE_IN_DEV: viteEnv.VITE_POSTHOG_ENABLE_IN_DEV,
+    VITE_POSTHOG_KEY: viteEnv.VITE_POSTHOG_KEY,
+    VITE_POSTHOG_HOST: viteEnv.VITE_POSTHOG_HOST,
+  },
+});
+
+const adapter =
+  config.enabled && config.posthogKey
+    ? createPostHogBrowserAdapter({
+        apiKey: config.posthogKey,
+        host: config.posthogHost,
+        optOutByDefault: true,
+      })
+    : new NoopTelemetryAdapter();
+
+/**
+ * Singleton provider-agnostic telemetry client for desktop renderer & web client.
+ * Starts disabled until `host.getSettings()` confirms `telemetryEnabled` so opted-out
+ * users never initialize the SDK or send startup events.
+ */
+export const telemetry: TelemetryClient = createTelemetryClient({
+  adapter,
+  superProperties: {
+    runtime: isWeb ? 'web' : 'desktop-renderer',
+    env: config.env,
+    platform: host.platform,
+  },
+  enabled: false,
+});
+
+/**
+ * Keeps the renderer telemetry client in sync with:
+ * - `settings.telemetryEnabled` (Settings -> Editor -> Privacy)
+ * - `settings.hostId` (persistent anonymous `host_<uuid>` across releases)
+ * - signed-in cloud account identity (desktop `useAccountStatus()` or web `/api/me`)
+ */
+export function TelemetrySync() {
+  const accountStatus = useAccountStatus();
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [telemetryAllowed, setTelemetryAllowed] = useState(false);
+  const lastIdentified = useRef<string | null>(null);
+  const webOpenedTracked = useRef(false);
+
+  // Sync opt-out toggle and persistent install hostId from host settings before enabling.
+  useEffect(() => {
+    let live = true;
+
+    const applySettings = (s: {telemetryEnabled: boolean; hostId?: string}) => {
+      if (!live) return;
+      // Set hostId before enabling so posthog-browser bootstraps with the persistent install ID.
+      if (s.hostId) telemetry.setDefaultDistinctId(s.hostId);
+      const allowed = config.enabled && s.telemetryEnabled;
+      telemetry.setEnabled(allowed);
+      setTelemetryAllowed(allowed);
+      setSettingsReady(true);
+    };
+
+    void host
+      .getSettings()
+      .then(applySettings)
+      .catch(() => {
+        if (live) setSettingsReady(true);
+      });
+
+    const off = host.onSettingsChanged(applySettings);
+
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+
+  // Desktop account identity sync (runs only after settings confirm opt-in state).
+  useEffect(() => {
+    if (isWeb || !settingsReady || !accountStatus) return;
+
+    if (accountStatus.signedIn && accountStatus.account?.id) {
+      if (
+        telemetryAllowed &&
+        lastIdentified.current !== accountStatus.account.id
+      ) {
+        lastIdentified.current = accountStatus.account.id;
+        telemetry.identify(accountStatus.account.id, {
+          email: accountStatus.account.email,
+          name: accountStatus.account.name,
+        });
+      }
+    } else if (lastIdentified.current) {
+      lastIdentified.current = null;
+      telemetry.reset();
+    }
+  }, [accountStatus, settingsReady, telemetryAllowed]);
+
+  // Web account identity sync + app_opened event (gated on settings resolving first).
+  useEffect(() => {
+    if (!isWeb || !settingsReady || !telemetryAllowed) return;
+    let live = true;
+
+    void fetch('/api/me', {credentials: 'same-origin'})
+      .then(res => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {account?: {id?: string; email?: string; name?: string}} | null,
+        ) => {
+          if (!live) return;
+          const acct = data?.account;
+
+          if (acct?.id && lastIdentified.current !== acct.id) {
+            lastIdentified.current = acct.id;
+            telemetry.identify(acct.id, {
+              ...(acct.email ? {email: acct.email} : {}),
+              ...(acct.name ? {name: acct.name} : {}),
+            });
+          }
+
+          if (!webOpenedTracked.current) {
+            webOpenedTracked.current = true;
+            telemetry.track('app_opened', {
+              is_signed_in: Boolean(acct?.id),
+              host_mode: 'web',
+            });
+          }
+        },
+      )
+      .catch(() => {});
+
+    return () => {
+      live = false;
+    };
+  }, [settingsReady, telemetryAllowed]);
+
+  return null;
+}

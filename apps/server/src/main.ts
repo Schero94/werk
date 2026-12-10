@@ -1,8 +1,37 @@
+import {
+  createTelemetryClient,
+  NoopTelemetryAdapter,
+  resolveNodeTelemetryConfig,
+} from '@n8n-loop/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+
 import {readConfig} from './env';
 import {createCloudServer} from './server';
 
+const telemetryConfig = resolveNodeTelemetryConfig({
+  isProduction:
+    process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE),
+});
+
+const telemetry = createTelemetryClient({
+  adapter:
+    telemetryConfig.enabled && telemetryConfig.posthogKey
+      ? createPostHogNodeAdapter({
+          apiKey: telemetryConfig.posthogKey,
+          host: telemetryConfig.posthogHost,
+        })
+      : new NoopTelemetryAdapter(),
+  superProperties: {
+    runtime: 'cloud-server',
+    env: telemetryConfig.env,
+    platform: process.platform,
+    arch: process.arch,
+  },
+  enabled: telemetryConfig.enabled,
+});
+
 const config = readConfig();
-const server = await createCloudServer(config);
+const server = await createCloudServer(config, {telemetry});
 
 server.http.listen(config.port, config.host, () => {
   console.log(`n8n Loop cloud host on http://${config.host}:${config.port}`);
@@ -32,7 +61,10 @@ let closing = false;
 const shutdown = () => {
   if (closing) return;
   closing = true;
-  void server.close().finally(() => process.exit(0));
+  void server
+    .close()
+    .finally(() => telemetry.shutdown().catch(() => {}))
+    .finally(() => process.exit(0));
 };
 
 process.on('SIGINT', shutdown);
@@ -40,4 +72,10 @@ process.on('SIGTERM', shutdown);
 // Keep one account's background error (e.g. a bot routine) from crashing the whole cloud server.
 process.on('unhandledRejection', err => {
   console.error('Unhandled rejection:', err);
+  telemetry.captureError(err, {error_source: 'unhandled', handled: false});
+});
+
+process.on('uncaughtException', err => {
+  console.error('Uncaught exception:', err);
+  telemetry.captureError(err, {error_source: 'unhandled', handled: false});
 });

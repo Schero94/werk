@@ -54,6 +54,10 @@ import {
   RemotePtyRegistry,
   SandboxError,
 } from '@n8n-loop/sandbox';
+import {
+  createScopedTelemetryClient,
+  type TelemetryClient,
+} from '@n8n-loop/telemetry';
 
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {noAppHandlers} from './no-app';
@@ -166,6 +170,7 @@ export class AccountHosts {
       blobs?: BlobStore;
       pool?: SharedPgPool;
       now?: () => number;
+      telemetry?: TelemetryClient;
     } = {},
   ) {
     this.idleMs = config.hostIdleMs ?? DEFAULT_IDLE_MS;
@@ -289,12 +294,18 @@ export class AccountHosts {
       sharedWriter: true,
     });
 
+    const baseTelemetry = this.options.telemetry;
+    const accountTelemetry: TelemetryClient | undefined = baseTelemetry
+      ? createScopedTelemetryClient(baseTelemetry, {distinctId: accountId})
+      : undefined;
+
     const host = await createHost({
       env: serverEnv(
         {dataDir, secretKey: this.config.secretKey},
         this.getCloudProviderOptional(accountId),
         this.options.mcpOAuthCallback,
         accountId,
+        accountTelemetry,
       ),
       loadCatalog: this.options.loadCatalog,
       storage: blobs ? {...storage, blobs} : storage,

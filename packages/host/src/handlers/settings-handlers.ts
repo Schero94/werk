@@ -94,6 +94,10 @@ export function settingsHandlers(
       if (Object.values(rest).some(v => v !== undefined)) {
         settings.update(rest);
 
+        if (rest.telemetryEnabled !== undefined) {
+          ctx.telemetry?.setEnabled(settings.telemetryEnabled);
+        }
+
         // Sessions build their subagent tool and memory, and their models, when they're created.
         ctx.threads.invalidateAll();
         // Where threads can run follows the cloud flag and its connection: the sidebar and composer read it.

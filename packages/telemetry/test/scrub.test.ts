@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import {scrubError, scrubProperties, scrubString} from '../src/scrub.ts';
+
+describe('telemetry scrubbing', () => {
+  it('strips local home directory paths across platforms', () => {
+    assert.equal(
+      scrubString('ENOENT: open /Users/alice/dev/secret-repo/file.ts'),
+      'ENOENT: open <home>/dev/secret-repo/file.ts',
+    );
+
+    assert.equal(
+      scrubString('Failed at /home/bob/work/app.ts:42'),
+      'Failed at <home>/work/app.ts:42',
+    );
+
+    assert.equal(
+      scrubString('Read C:\\Users\\carol\\proj\\index.ts'),
+      'Read <home>\\proj\\index.ts',
+    );
+  });
+
+  it('redacts secret tokens and bearer headers', () => {
+    assert.equal(
+      scrubString('Auth failed with Bearer eyJhbGciOiJIUzI1NiJ9.abcdef'),
+      'Auth failed with Bearer <redacted>',
+    );
+
+    assert.equal(
+      scrubString('Key sk-ant-api03-1234567890abcdef rejected'),
+      'Key <redacted> rejected',
+    );
+
+    assert.equal(
+      scrubString('Token ghp_1234567890abcdef1234567890 failed'),
+      'Token <redacted> failed',
+    );
+  });
+
+  it('drops forbidden property keys and scrubs remaining strings', () => {
+    const result = scrubProperties({
+      provider: 'anthropic',
+      prompt: 'write a secret exploit',
+      apiKey: 'sk-1234567890abcdef123456',
+      cwd: '/Users/alice/private',
+      note: 'at /Users/alice/app.ts',
+      duration_ms: 120,
+    });
+
+    assert.deepEqual(result, {
+      provider: 'anthropic',
+      note: 'at <home>/app.ts',
+      duration_ms: 120,
+    });
+  });
+
+  it('scrubs Error message and stack without mutating the original error', () => {
+    const original = new Error(
+      'Failed reading /Users/alice/.env with sk-1234567890abcdefghij',
+    );
+
+    original.stack =
+      'Error: Failed reading /Users/alice/.env\n    at /Users/alice/repo/src/index.ts:10:5';
+
+    const safe = scrubError(original);
+    assert.equal(safe.message, 'Failed reading <home>/.env with <redacted>');
+    assert.ok(safe.stack?.includes('<home>/repo/src/index.ts:10:5'));
+    assert.ok(original.message.includes('/Users/alice/.env'));
+  });
+
+  it('recursively scrubs nested objects and arrays such as PostHog $exception_list', () => {
+    const result = scrubProperties({
+      $exception_list: [
+        {
+          type: 'Error',
+          value:
+            'Request failed at /Users/riqwan/dev/app.ts with Bearer supersecrettoken123456',
+          prompt: 'should be stripped',
+          stacktrace: {
+            frames: [
+              {
+                filename:
+                  'file:///Users/riqwan/dev/rokura/apps/desktop/index.ts',
+                abs_path: '/home/ubuntu/secret/key.ts',
+                apiKey: 'sk-ant-api03-1234567890abcdef',
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const list = result.$exception_list as Array<Record<string, unknown>>;
+    assert.equal(list.length, 1);
+    assert.equal(
+      list[0]?.value,
+      'Request failed at <home>/dev/app.ts with Bearer <redacted>',
+    );
+
+    assert.equal('prompt' in (list[0] ?? {}), false);
+
+    const stacktrace = list[0]?.stacktrace as {
+      frames: Array<Record<string, unknown>>;
+    };
+
+    assert.equal(
+      stacktrace.frames[0]?.filename,
+      'file://<home>/dev/rokura/apps/desktop/index.ts',
+    );
+
+    assert.equal(stacktrace.frames[0]?.abs_path, '<home>/secret/key.ts');
+    assert.equal('apiKey' in (stacktrace.frames[0] ?? {}), false);
+  });
+
+  it('handles circular references safely without throwing', () => {
+    const circular: Record<string, unknown> = {
+      note: 'at /Users/alice/app.ts',
+    };
+
+    circular.self = circular;
+
+    const result = scrubProperties(circular);
+    assert.equal(result.note, 'at <home>/app.ts');
+    assert.equal(result.self, undefined);
+  });
+});

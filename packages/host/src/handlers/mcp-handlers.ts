@@ -2,7 +2,7 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
 export function mcpHandlers(
-  ctx: Pick<AppContext, 'mcp' | 'threads'>,
+  ctx: Pick<AppContext, 'mcp' | 'threads' | 'telemetry'>,
 ): Pick<Handlers, 'mcp' | 'mcpCatalog'> {
   return {
     async mcpCatalog(query) {
@@ -14,9 +14,33 @@ export function mcpHandlers(
 
       if (req.type === 'mcp.signIn') {
         // The user finishes in the browser; the view shows progress meanwhile.
-        ctx.mcp.signIn(req.name).then(invalidate, () => {});
+        ctx.mcp.signIn(req.name).then(
+          () => {
+            invalidate();
+            ctx.telemetry.track('mcp_server_connected', {
+              server_id: req.name,
+              auth_type: 'oauth',
+              source: 'user',
+            });
+          },
+          () => {},
+        );
       } else {
         await ctx.mcp.handle(req);
+
+        if (req.type === 'mcp.save') {
+          ctx.telemetry.track('mcp_server_connected', {
+            server_id: req.name,
+            auth_type: 'url' in req.config ? 'http' : 'stdio',
+            source: 'user',
+          });
+        } else if (req.type === 'mcp.remove') {
+          ctx.telemetry.track('mcp_server_removed', {
+            server_id: req.name,
+            source: 'user',
+          });
+        }
+
         if (req.type !== 'mcp.list') invalidate();
       }
 

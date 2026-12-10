@@ -1,0 +1,111 @@
+import {existsSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+
+import {hostId} from '@n8n-loop/host';
+import {
+  createTelemetryClient,
+  NoopTelemetryAdapter,
+  resolveNodeTelemetryConfig,
+  type TelemetryClient,
+} from '@n8n-loop/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+import {app} from 'electron';
+
+let client: TelemetryClient | undefined;
+let handlersAttached = false;
+
+/**
+ * Checks local opt-out state synchronously so opted-out desktop installs never
+ * emit startup events (`app_opened`, `cloud_signed_in`, errors) before the host
+ * or PGlite finishes booting.
+ */
+function isLocallyOptedOut(userDataDir: string): boolean {
+  try {
+    if (existsSync(join(userDataDir, 'telemetry-disabled'))) return true;
+    const settingsPath = join(userDataDir, 'settings.json');
+
+    if (existsSync(settingsPath)) {
+      const parsed = JSON.parse(readFileSync(settingsPath, 'utf8')) as {
+        telemetryEnabled?: unknown;
+      };
+
+      if (parsed.telemetryEnabled === false) return true;
+    }
+  } catch {
+    // Unreadable settings file; fall back to env config.
+  }
+
+  return false;
+}
+
+/**
+ * Initializes the desktop main-process telemetry client once.
+ * Respects `N8N_LOOP_TELEMETRY` / `DO_NOT_TRACK`, local opt-out settings, and
+ * defaults off in dev builds unless `N8N_LOOP_TELEMETRY_DEBUG=1` is set.
+ */
+export function getMainTelemetry(): TelemetryClient {
+  if (client) return client;
+
+  const config = resolveNodeTelemetryConfig({
+    isProduction: app.isPackaged,
+  });
+
+  let userDataDir: string | undefined;
+
+  try {
+    userDataDir = app.getPath('userData');
+  } catch {
+    // userData may not be accessible in restricted environments.
+  }
+
+  const optedOut = userDataDir ? isLocallyOptedOut(userDataDir) : false;
+
+  const adapter =
+    config.enabled && config.posthogKey
+      ? createPostHogNodeAdapter({
+          apiKey: config.posthogKey,
+          host: config.posthogHost,
+        })
+      : new NoopTelemetryAdapter();
+
+  client = createTelemetryClient({
+    adapter,
+    superProperties: {
+      runtime: 'desktop-main',
+      env: config.env,
+      app_version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+    },
+    enabled: config.enabled && !optedOut,
+  });
+
+  if (userDataDir) {
+    try {
+      client.setDefaultDistinctId(hostId(userDataDir));
+    } catch {
+      // userData may not be writable in restricted environments; adapter falls back cleanly.
+    }
+  }
+
+  if (!handlersAttached) {
+    handlersAttached = true;
+    // Use uncaughtExceptionMonitor so Node/Electron preserves default fatal crash termination.
+    process.on('uncaughtExceptionMonitor', err => {
+      client?.captureError(err, {error_source: 'unhandled', handled: false});
+    });
+
+    process.on('unhandledRejection', err => {
+      client?.captureError(err, {error_source: 'unhandled', handled: false});
+    });
+  }
+
+  return client;
+}
+
+export async function shutdownMainTelemetry(): Promise<void> {
+  const active = client;
+  client = undefined;
+  if (!active) return;
+  await active.shutdown().catch(() => {});
+}

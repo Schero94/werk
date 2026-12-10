@@ -33,6 +33,13 @@ import {
   type RpcPort,
 } from '@n8n-loop/protocol/host-api/port-rpc';
 import {localSandboxes, remoteCloudProvider} from '@n8n-loop/sandbox';
+import {
+  createTelemetryClient,
+  NoopTelemetryAdapter,
+  resolveNodeTelemetryConfig,
+  type TelemetryClient,
+} from '@n8n-loop/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
 
 import {
   CLIENT_MESSAGE,
@@ -45,6 +52,7 @@ import {
 const parent = process.parentPort;
 let host: Host | undefined;
 let remoteWatcher: RemoteSyncWatcher | undefined;
+let telemetry: TelemetryClient | undefined;
 let focused = false;
 const clients = new Set<PortClient>();
 
@@ -159,6 +167,32 @@ async function start(config: ServerStart): Promise<void> {
     storage = opened.storage;
   }
 
+  const telemetryConfig = resolveNodeTelemetryConfig({
+    isProduction: !process.env.ELECTRON_RENDERER_URL,
+  });
+
+  const telemetryAdapter =
+    telemetryConfig.enabled && telemetryConfig.posthogKey
+      ? createPostHogNodeAdapter({
+          apiKey: telemetryConfig.posthogKey,
+          host: telemetryConfig.posthogHost,
+        })
+      : new NoopTelemetryAdapter();
+
+  telemetry = createTelemetryClient({
+    adapter: telemetryAdapter,
+    superProperties: {
+      runtime: 'desktop-server',
+      env: telemetryConfig.env,
+      ...(config.app?.version ? {app_version: config.app.version} : {}),
+      platform: process.platform,
+      arch: process.arch,
+    },
+    enabled: telemetryConfig.enabled,
+  });
+
+  telemetry.setDefaultDistinctId(hostId(config.dataDir));
+
   const built = await createHost({
     storage,
     env: {
@@ -168,6 +202,7 @@ async function start(config: ServerStart): Promise<void> {
       cipher: plainCipher,
       images,
       sandboxes: localSandboxes('auto'),
+      telemetry,
       ...(config.remoteStorage && {
         cloudProvider: remoteCloudProvider({
           serverUrl: config.remoteStorage.serverUrl,
@@ -199,6 +234,14 @@ async function start(config: ServerStart): Promise<void> {
 
   built.context.windowFocus(focused);
   host = built;
+
+  // Keep Electron main's telemetry client aligned with the user's Privacy setting.
+  tell('telemetryEnabled', built.context.settings.telemetryEnabled);
+  built.events.subscribe(name => {
+    if (name === 'settingsChanged') {
+      tell('telemetryEnabled', built.context.settings.telemetryEnabled);
+    }
+  });
 
   if (config.remoteStorage && remoteRaw) {
     const rawForWatch = remoteRaw;
@@ -245,6 +288,8 @@ function onPush(name: string, payload: unknown): void {
     start(payload as ServerStart).catch((err: unknown) => {
       // Main restarts the server after a while; report the error first so the window can show it if retries keep failing.
       console.error('[server] could not start:', err);
+      telemetry?.captureError(err, {error_source: 'startup', handled: false});
+      void telemetry?.shutdown().catch(() => {});
       let message = 'The local server failed to start.';
 
       if (err instanceof Error && err.message) {
@@ -277,6 +322,7 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
       for (const client of clients) client.close();
       clients.clear();
       await host.dispose(args[0] as number | undefined);
+      await telemetry?.shutdown().catch(() => {});
 
       return null;
     default:

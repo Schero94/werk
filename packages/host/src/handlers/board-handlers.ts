@@ -16,8 +16,24 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
   const s = boardService(ctx);
 
   return {
-    sendToBoard: input => s.sendToBoard(input),
-    moveBoardCard: input => s.moveBoardCard(input),
+    sendToBoard: async input => {
+      const res = await s.sendToBoard(input);
+      ctx.telemetry.track('board_thread_moved', {
+        to_stage: input.stageId ?? 'default',
+        source: 'user',
+      });
+
+      return res;
+    },
+    moveBoardCard: async input => {
+      const res = await s.moveBoardCard(input);
+      ctx.telemetry.track('board_thread_moved', {
+        to_stage: input.toStageId,
+        source: 'user',
+      });
+
+      return res;
+    },
     approveBoardCard: input => s.approveBoardCard(input),
     removeFromBoard: input => s.removeFromBoard(input),
     updateBoardConfig: input => s.updateBoardConfig(input),

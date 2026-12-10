@@ -250,6 +250,10 @@ export const SettingsView = z.object({
   featureFlags: FeatureFlags,
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
   theme: z.string(),
+  /** Share anonymous product analytics and crash reports. On by default. */
+  telemetryEnabled: z.boolean(),
+  /** Anonymous persistent install identifier (`host_<uuid>`) used for analytics deduplication across releases. */
+  hostId: z.string().optional(),
   /** Cloud sandbox settings. Keys are never sent back, only whether one is set. */
   daytona: z.object({
     hasApiKey: z.boolean(),

@@ -93,6 +93,8 @@ export const SettingsUpdate = z.strictObject({
   defaultPlacement: ThreadPlacementDefault.optional(),
   /** Account-wide default cloud sandbox machine size. */
   machineSize: CloudMachineSize.optional(),
+  /** Share anonymous product analytics and crash reports. */
+  telemetryEnabled: z.boolean().optional(),
 });
 export type SettingsUpdate = z.infer<typeof SettingsUpdate>;
 

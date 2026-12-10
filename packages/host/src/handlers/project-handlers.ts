@@ -104,6 +104,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
 
       const project = store.createProject(checked);
+      ctx.telemetry.track('project_created', {
+        source: 'user',
+        has_git_repo: checked.sources.some(s => s.kind === 'repo'),
+        placement: ctx.env.cloudOnly ? 'cloud' : 'local',
+      });
+
       ctx.activate(project.id, null);
       void refreshRepoIdentities(store, project.id).catch(err =>
         console.error('Repo identity refresh failed:', err),
@@ -131,7 +137,15 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         });
 
       // A new one goes first, above the projects an import just brought in; one already there stays where it was put.
-      if (!existing) store.moveProject(project.id, 0);
+      if (!existing) {
+        store.moveProject(project.id, 0);
+        ctx.telemetry.track('project_created', {
+          source: 'onboarding',
+          has_git_repo: false,
+          placement: 'local',
+        });
+      }
+
       ctx.activate(project.id, null);
     },
 

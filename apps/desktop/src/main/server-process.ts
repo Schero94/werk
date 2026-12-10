@@ -18,6 +18,7 @@ import {
   type ServerStart,
 } from '../shared/bridge';
 import {HOST_PORT_CHANNEL} from '../shared/main-calls';
+import {getMainTelemetry} from './telemetry';
 
 /** Built next to main's own bundle by electron-vite (see electron.vite.config.ts). */
 const SERVER_ENTRY = join(__dirname, 'server.js');
@@ -262,6 +263,10 @@ export class ServerProcess {
         return;
       case 'accountUnauthorized':
         this.bridge.onAccountUnauthorized?.();
+
+        return;
+      case 'telemetryEnabled':
+        getMainTelemetry().setEnabled(Boolean(payload));
     }
   }
 

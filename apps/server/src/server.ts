@@ -12,6 +12,7 @@ import {
   threadAttachmentsDir,
 } from '@n8n-loop/host';
 import type {CloudProvider} from '@n8n-loop/sandbox';
+import type {TelemetryClient} from '@n8n-loop/telemetry';
 
 import {accountGate} from './account-gate';
 import {AccountHosts} from './account-hosts';
@@ -60,6 +61,7 @@ export async function createCloudServer(
     cloudProvider?: CloudProvider;
     loadCatalog?: boolean;
     blobs?: BlobStore;
+    telemetry?: TelemetryClient;
   } = {},
 ): Promise<CloudServer> {
   if (config.databaseUrl) return accountsServer(config, options);
@@ -78,6 +80,8 @@ export async function createCloudServer(
       config,
       options.cloudProvider ?? serverCloudProvider(config, config.dataDir),
       mcpOAuth,
+      undefined,
+      options.telemetry,
     ),
     loadCatalog: options.loadCatalog,
   });
@@ -119,6 +123,7 @@ async function accountsServer(
     cloudProvider?: CloudProvider;
     loadCatalog?: boolean;
     blobs?: BlobStore;
+    telemetry?: TelemetryClient;
   },
 ): Promise<CloudServer> {
   const publicUrl = (config.publicUrl ?? 'http://localhost:4317').replace(

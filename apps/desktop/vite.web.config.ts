@@ -22,6 +22,7 @@ export default defineConfig({
     outDir: path.resolve(root, 'out/web'),
     emptyOutDir: true,
     minify: true,
+    sourcemap: true,
     rollupOptions: {
       input: path.resolve(root, 'src/renderer/web.html'),
     },

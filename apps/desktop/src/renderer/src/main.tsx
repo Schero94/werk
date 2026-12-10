@@ -1,3 +1,4 @@
+import {TelemetryProvider} from '@n8n-loop/telemetry/react';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -5,6 +6,7 @@ import {Toaster} from '@/components/ui/sonner';
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {showScrollbarsWhileScrolling} from '@/lib/scrollbars';
+import {telemetry, TelemetrySync} from '@/lib/telemetry';
 import {applyTheme} from '@/lib/theme';
 import {loadViewState} from '@/lib/view-state';
 
@@ -50,6 +52,7 @@ try {
   await loadViewState();
 } catch (err) {
   console.error("Couldn't connect to host on startup:", err);
+  telemetry.captureError(err, {error_source: 'startup', handled: true});
   startupError = err instanceof Error ? err : new Error(String(err));
 }
 
@@ -57,15 +60,18 @@ root.replaceChildren();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {startupError ? (
-      <StartupError error={startupError} />
-    ) : (
-      <AppErrorBoundary>
-        <TooltipProvider>
-          <App />
-          <Toaster />
-        </TooltipProvider>
-      </AppErrorBoundary>
-    )}
+    <TelemetryProvider client={telemetry}>
+      {startupError ? (
+        <StartupError error={startupError} />
+      ) : (
+        <AppErrorBoundary>
+          <TelemetrySync />
+          <TooltipProvider>
+            <App />
+            <Toaster />
+          </TooltipProvider>
+        </AppErrorBoundary>
+      )}
+    </TelemetryProvider>
   </StrictMode>,
 );

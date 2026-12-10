@@ -3,6 +3,7 @@ import {extname} from 'node:path';
 
 import type {FeatureFlagId} from '@n8n-loop/protocol';
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
+import type {TelemetryClient} from '@n8n-loop/telemetry';
 
 import type {PageInspector} from './canvas/canvas-check';
 
@@ -195,6 +196,8 @@ export interface HostEnv {
   appSkillsDir?: string;
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
+  /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */
+  telemetry?: TelemetryClient;
 }
 
 /** The desktop shell, or an error saying the call needs the machine the user sits at. */

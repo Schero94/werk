@@ -16,6 +16,8 @@ const bundled = [
   '@n8n-loop/mcp',
   '@n8n-loop/protocol',
   '@n8n-loop/sandbox',
+  '@n8n-loop/telemetry',
+  'posthog-node',
 ];
 
 export default defineConfig({
@@ -25,6 +27,7 @@ export default defineConfig({
     build: {
       externalizeDeps: {exclude: bundled},
       minify: true,
+      sourcemap: true,
       rollupOptions: {
         // `pg` is pulled in transitively via `@n8n-loop/host` (used only by the cloud server) and has an
         // optional `pg-native` require that breaks CJS bundling when left unresolved.
@@ -45,6 +48,7 @@ export default defineConfig({
     // electron-vite doesn't minify by default; the renderer parses all of its code at startup, so smaller is cheaper.
     build: {
       minify: true,
+      sourcemap: true,
       rollupOptions: {
         input: {
           index: path.resolve(root, 'src/renderer/index.html'),
