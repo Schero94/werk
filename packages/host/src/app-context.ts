@@ -1,4 +1,4 @@
-import {existsSync, mkdirSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 import {
@@ -9,13 +9,13 @@ import {
 } from '@n8n-loop/core';
 import {
   DocumentMcpConfig,
-  FileMcpConfig,
   globalMcpFile,
   type McpConfigStore,
+  type McpDocument,
   type McpProject,
   McpRegistry,
   McpService,
-  SplitMcpConfig,
+  parseMcpFile,
 } from '@n8n-loop/mcp';
 import type {MemoryStore} from '@n8n-loop/protocol';
 import type {
@@ -1185,10 +1185,9 @@ export class AppContext {
 }
 
 /**
- * Where MCP server configs live:
- * - Cloud-only host: account documents only (never touches a shared `mcp.json` on the server; rejects stdio commands).
- * - Local host with account storage: remote servers in account documents, stdio commands in this computer's `mcp.json`.
- * - Local host with file storage only: this computer's `mcp.json`.
+ * Single source of truth for MCP server configs: `mcp/servers.json` in `storage.documents` (Postgres when signed in,
+ * local PGlite when offline). On a local host, if the database has no document yet and a legacy `~/.n8n-loop/mcp.json`
+ * exists on disk, its servers are imported once into the database and the file is never read or written again.
  */
 async function openMcpConfig(
   storage: Storage,
@@ -1196,20 +1195,52 @@ async function openMcpConfig(
 ): Promise<McpConfigStore> {
   const name = 'mcp/servers.json';
   let cached = await storage.documents.read(name);
-  let pendingWrite = Promise.resolve();
-  const account = {
+
+  if (cached === undefined && !cloudOnly) {
+    const legacyFile = globalMcpFile();
+
+    if (existsSync(legacyFile)) {
+      try {
+        const parsed = parseMcpFile(
+          legacyFile,
+          readFileSync(legacyFile, 'utf8'),
+        );
+
+        if (parsed.error) {
+          console.warn(
+            `Skipped migrating legacy ${legacyFile}: ${parsed.error}`,
+          );
+        } else if (Object.keys(parsed.servers).length > 0) {
+          const migrated = `${JSON.stringify({mcpServers: parsed.servers}, null, 2)}\n`;
+          await storage.documents.write(name, migrated);
+          cached = migrated;
+        }
+      } catch (err) {
+        console.warn(`Couldn't migrate legacy ${legacyFile}:`, err);
+      }
+    }
+  }
+
+  let writeChain = Promise.resolve();
+  const doc: McpDocument = {
     read: () => cached,
     write: (text: string) => {
+      const prev = cached;
       cached = text;
-      pendingWrite = pendingWrite
-        .then(() => storage.documents.write(name, text))
-        .catch(err => console.error(`Couldn't save ${name}:`, err));
+      const next = writeChain.then(async () => {
+        try {
+          await storage.documents.write(name, text);
+        } catch (err) {
+          if (cached === text) cached = prev;
+          throw err;
+        }
+      });
+
+      writeChain = next.catch(() => {});
+
+      return next;
     },
   };
 
-  if (cloudOnly) return new DocumentMcpConfig(account, 'account');
-  if (storage.accountMcp)
-    return new SplitMcpConfig(account, new FileMcpConfig(globalMcpFile()));
-
-  return new FileMcpConfig(globalMcpFile());
+  return new DocumentMcpConfig(doc, name, {allowLocal: !cloudOnly});
 }

@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import path from 'node:path';
 import {test} from 'node:test';
 
 import {
   DocumentMcpConfig,
   ExternalOAuthCallback,
-  FileMcpConfig,
   McpService,
   type McpDocument,
-  SplitMcpConfig,
 } from '../src/index.ts';
 
 function doc(): McpDocument & {text?: string} {
@@ -29,107 +24,78 @@ const saved = (text: string | undefined) =>
     (JSON.parse(text ?? '{}') as {mcpServers?: object}).mcpServers ?? {},
   ).sort();
 
-// Servers reached by URL follow the account; servers that run a command stay with the computer that runs them.
-test('remote servers are kept with the account and command servers in this computer’s file', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-split-'));
-  const file = path.join(dir, 'mcp.json');
-  writeFileSync(
-    file,
-    JSON.stringify({
-      other: 'kept',
-      mcpServers: {
-        local: {command: 'node', args: ['server.mjs']},
-        linear: {url: 'https://mcp.linear.app/mcp'},
-      },
-    }),
-  );
-
+test('single document stores both remote URL and local command servers', async () => {
   const account = doc();
   const service = new McpService({
-    config: new SplitMcpConfig(account, new FileMcpConfig(file)),
+    config: new DocumentMcpConfig(account, 'mcp/servers.json'),
   });
 
-  // Saving anything puts each server where it belongs.
   await service.handle({
     type: 'mcp.save',
     name: 'notion',
     config: {url: 'https://mcp.notion.com/mcp'},
   });
 
-  assert.deepEqual(saved(account.text), ['linear', 'notion']);
-  assert.deepEqual(saved(readFileSync(file, 'utf8')), ['local']);
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).other, 'kept');
+  await service.handle({
+    type: 'mcp.save',
+    name: 'local',
+    config: {command: 'node', args: ['server.mjs']},
+  });
+
+  assert.deepEqual(saved(account.text), ['local', 'notion']);
   assert.deepEqual(
     service
       .view()
       .servers.map(s => s.name)
       .sort(),
-    ['linear', 'local', 'notion'],
+    ['local', 'notion'],
   );
-
-  // A server that turns into a command moves to the computer, and back.
-  await service.handle({
-    type: 'mcp.save',
-    name: 'notion',
-    config: {command: 'npx', args: ['notion-mcp']},
-  });
-
-  assert.deepEqual(saved(account.text), ['linear']);
-  assert.deepEqual(saved(readFileSync(file, 'utf8')), ['local', 'notion']);
 
   await service.handle({
     type: 'mcp.setDisabled',
-    name: 'linear',
+    name: 'notion',
     disabled: true,
   });
 
   await service.handle({type: 'mcp.remove', name: 'local'});
+  assert.deepEqual(saved(account.text), ['notion']);
   assert.equal(
-    (JSON.parse(account.text!) as {mcpServers: {linear: {disabled?: boolean}}})
-      .mcpServers.linear.disabled,
+    (JSON.parse(account.text!) as {mcpServers: {notion: {disabled?: boolean}}})
+      .mcpServers.notion.disabled,
     true,
   );
-
-  assert.deepEqual(saved(readFileSync(file, 'utf8')), ['notion']);
 });
 
-test('the account’s half is left as it was when this computer’s file can’t be read', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-split-'));
-  const file = path.join(dir, 'mcp.json');
-  writeFileSync(file, '{not json');
+test('cloud-only MCP hides existing local command servers on read, preserves them on write, and blocks adding new ones', async () => {
   const account = doc();
   account.text = JSON.stringify({
-    mcpServers: {linear: {url: 'https://mcp.linear.app/mcp'}},
+    mcpServers: {
+      desktopLocal: {command: 'node', args: ['server.mjs']},
+      linear: {url: 'https://mcp.linear.app/mcp'},
+    },
   });
 
-  const before = account.text;
-  const split = new SplitMcpConfig(account, new FileMcpConfig(file));
-
-  assert.throws(() =>
-    split.update(servers => {
-      servers.notion = {url: 'https://mcp.notion.com/mcp'};
-    }),
-  );
-
-  assert.equal(account.text, before);
-  assert.deepEqual(Object.keys(split.read().servers), ['linear']);
-  assert.match(split.read().error ?? '', /JSON/);
-});
-
-test('cloud-only MCP stores only remote URL servers, hides process.env secrets, and filters local catalog entries', async () => {
-  const account = doc();
   const prevEnv = process.env.TEST_CLOUD_MCP_SECRET;
   process.env.TEST_CLOUD_MCP_SECRET = 'leaked-from-server';
 
   try {
     const service = new McpService({
-      config: new DocumentMcpConfig(account, 'account'),
+      config: new DocumentMcpConfig(account, 'mcp/servers.json', {
+        allowLocal: false,
+      }),
       allowLocal: false,
       oauthCallback: new ExternalOAuthCallback(
         'https://loop.example.com/oauth/mcp/callback',
       ),
     });
 
+    // Only remote servers are exposed to the cloud host.
+    assert.deepEqual(
+      service.view().servers.map(s => s.name),
+      ['linear'],
+    );
+
+    // Adding a local command server is rejected.
     await assert.rejects(
       service.handle({
         type: 'mcp.save',
@@ -139,6 +105,7 @@ test('cloud-only MCP stores only remote URL servers, hides process.env secrets, 
       /remote URL server/,
     );
 
+    // Saving a remote server preserves the hidden desktop stdio server in the single document.
     await service.handle({
       type: 'mcp.save',
       name: 'remote',
@@ -148,7 +115,7 @@ test('cloud-only MCP stores only remote URL servers, hides process.env secrets, 
       },
     });
 
-    assert.deepEqual(saved(account.text), ['remote']);
+    assert.deepEqual(saved(account.text), ['desktopLocal', 'linear', 'remote']);
     assert.deepEqual(
       service.missingSecrets({
         url: 'https://mcp.example.com/mcp',
@@ -169,6 +136,44 @@ test('cloud-only MCP stores only remote URL servers, hides process.env secrets, 
     if (prevEnv === undefined) delete process.env.TEST_CLOUD_MCP_SECRET;
     else process.env.TEST_CLOUD_MCP_SECRET = prevEnv;
   }
+});
+
+test('async document writes are awaited and propagate errors', async () => {
+  let stored: string | undefined;
+  let shouldFail = false;
+
+  const asyncDoc: McpDocument = {
+    read: () => stored,
+    write: async text => {
+      await Promise.resolve();
+      if (shouldFail) throw new Error('db write failed');
+      stored = text;
+    },
+  };
+
+  const service = new McpService({
+    config: new DocumentMcpConfig(asyncDoc, 'mcp/servers.json'),
+  });
+
+  await service.handle({
+    type: 'mcp.save',
+    name: 'linear',
+    config: {url: 'https://mcp.linear.app/mcp'},
+  });
+
+  assert.deepEqual(saved(stored), ['linear']);
+
+  shouldFail = true;
+  await assert.rejects(
+    service.handle({
+      type: 'mcp.save',
+      name: 'notion',
+      config: {url: 'https://mcp.notion.com/mcp'},
+    }),
+    /db write failed/,
+  );
+
+  assert.deepEqual(saved(stored), ['linear']);
 });
 
 test('ExternalOAuthCallback resolves matching state and rejects unknown or error callbacks', async () => {
@@ -196,4 +201,18 @@ test('ExternalOAuthCallback resolves matching state and rejects unknown or error
   await denied;
 
   cb.close();
+});
+
+test('document-backed MCP config rejects non-object JSON instead of crashing on null', () => {
+  const account = doc();
+  account.text = 'null';
+  const store = new DocumentMcpConfig(account, 'mcp/servers.json');
+
+  assert.throws(
+    () =>
+      store.update(servers => {
+        servers.warp = {url: 'https://app.warp.dev/api/v1/mcp/factory'};
+      }),
+    /isn't a JSON object/,
+  );
 });

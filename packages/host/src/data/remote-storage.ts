@@ -754,7 +754,6 @@ export function createRemoteStorage(
   };
 
   return {
-    accountMcp: true,
     origin,
     invalidateCache,
     ...(blobs && {blobs}),
@@ -925,7 +924,12 @@ export function createRemoteStorage(
         call<number>('threadLog.backfillSearchText', batchSize),
     },
     documents: {
-      read: name => readCall<string | undefined>('documents.read', true, name),
+      read: async name =>
+        (await readCall<string | null | undefined>(
+          'documents.read',
+          true,
+          name,
+        )) ?? undefined,
       write: async (name, text) => {
         invalidateCache('documents');
         await call('documents.write', name, text);

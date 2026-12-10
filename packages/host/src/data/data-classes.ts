@@ -81,17 +81,11 @@ export const DATA_KINDS: readonly DataKind[] = [
     note: 'Model logins and MCP OAuth tokens, encrypted.',
   },
   {
-    file: '~/.n8n-loop/mcp.json (servers reached by URL)',
+    file: 'mcp/servers.json',
     class: 'account',
     target: 'document',
     storage: 'documents',
-    note: 'mcp/servers.json once storage.accountMcp is on.',
-  },
-  {
-    file: '~/.n8n-loop/mcp.json (servers that run a command)',
-    class: 'host',
-    target: 'blob',
-    note: 'Stays a file on this computer.',
+    note: 'Single source of truth for all MCP server configs in storage.documents.',
   },
 
   // Memory

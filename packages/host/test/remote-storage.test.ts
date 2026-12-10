@@ -100,8 +100,6 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
       fetch: mockFetchFor(backing),
     });
 
-    assert.equal(remote.accountMcp, true);
-
     // Workspace write & load
     await remote.workspace.write({
       projects: {
@@ -119,6 +117,7 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
     assert.equal(projects[0]?.name, 'Demo');
 
     // Documents
+    assert.equal(await remote.documents.read('missing.json'), undefined);
     await remote.documents.write('settings.json', '{"theme":"dark"}');
     assert.equal(
       await remote.documents.read('settings.json'),
@@ -234,6 +233,7 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
       writeCall.wireBytes < 1024,
       `expected <1 KiB, got ${writeCall.wireBytes}`,
     );
+
     assert.equal(await remote.documents.read('big.txt'), bigText);
   });
 
@@ -439,6 +439,7 @@ describe('remote-storage (Cloud SQL single source of truth RPC)', () => {
         e => e.type === 'turn.finished' && e.status === 'interrupted',
       ),
     );
+
     assert.equal((await backing.threadLog.journal('t-rec')).length, 0);
   });
 

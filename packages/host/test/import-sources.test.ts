@@ -3,7 +3,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -364,7 +363,16 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
       problems: [],
     });
 
-    const saved = JSON.parse(readFileSync(join(loopHome, 'mcp.json'), 'utf8'));
+    const savedText =
+      await host.context.storage.documents.read('mcp/servers.json');
+
+    assert.ok(
+      savedText,
+      'imported MCP servers should be saved in storage.documents',
+    );
+
+    const saved = JSON.parse(savedText);
+    assert.equal(existsSync(join(loopHome, 'mcp.json')), false);
     assert.deepEqual(saved.mcpServers['My-Tracer'], {
       url: 'http://127.0.0.1:9/tracer',
       headers: {Authorization: 'Bearer ${MY_TRACER_TOKEN}', 'X-Team': 'a'},

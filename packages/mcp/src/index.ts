@@ -1,12 +1,12 @@
 export {McpRegistry, type McpRegistryOptions} from './catalog.ts';
-export {globalMcpFile, loopHome} from './config.ts';
+export {globalMcpFile, loopHome, parseMcpFile} from './config.ts';
 export {
   DocumentMcpConfig,
+  type DocumentMcpConfigOptions,
   FileMcpConfig,
   isHostServer,
   type McpConfigStore,
   type McpDocument,
-  SplitMcpConfig,
 } from './config-store.ts';
 export {type McpAppToolOptions, mcpAppTool} from './mcp-app-tool.ts';
 export {

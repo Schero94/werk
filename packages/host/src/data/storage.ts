@@ -43,11 +43,6 @@ export interface Storage {
   threadLog: ThreadLog;
   documents: DocumentStore;
   logs: EntryLog;
-  /**
-   * Whether remote MCP servers follow the account, kept as the `mcp/servers.json` document, while servers that run a
-   * command stay in this computer's `mcp.json`. Off for files, where `mcp.json` holds every server as it always has.
-   */
-  accountMcp?: boolean;
   /** Optional remote blob store (e.g. GCS) mirroring thread attachments, previews, and subagent files. */
   blobs?: BlobStore;
   /** Lists sync tombstones (`kind`, `id`, `deletedAt`) recorded for deleted workspace records. */

@@ -169,7 +169,6 @@ export function memoryStorage(): Storage & {
     threadLog: new MemoryThreadLog(),
     documents: new MemoryDocuments(),
     logs: new MemoryEntryLog(),
-    accountMcp: true,
     close: () => Promise.resolve(),
   };
 }

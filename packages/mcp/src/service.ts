@@ -269,7 +269,7 @@ export class McpService {
           throw new Error(
             'Local command MCP servers only run on the desktop app. Use a remote URL server instead.',
           );
-        this.config.update(servers => {
+        await this.config.update(servers => {
           servers[req.name] = req.config;
         });
 
@@ -278,7 +278,7 @@ export class McpService {
       }
 
       case 'mcp.remove': {
-        this.config.update(servers => {
+        await this.config.update(servers => {
           delete servers[req.name];
         });
 
@@ -286,7 +286,7 @@ export class McpService {
       }
 
       case 'mcp.setDisabled': {
-        this.config.update(servers => {
+        await this.config.update(servers => {
           const entry = servers[req.name];
           if (!entry || typeof entry !== 'object')
             throw new Error(`No server named "${req.name}".`);
