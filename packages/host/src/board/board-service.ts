@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
+import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   type ApproveBoardCardInput,
   type BoardStage,
@@ -189,11 +190,12 @@ function queueStagePrompt(
   ctx: AppContext,
   threadId: string,
   text: string | null,
+  intent?: MessageIntent,
 ): void {
   if (!text) return;
   ctx.queue.add(
     threadId,
-    {text, attachments: []},
+    {text, attachments: [], ...(intent && {intent})},
     {hold: ctx.threads.lastTurnStatus(threadId) === 'context-full'},
   );
 }
@@ -336,7 +338,11 @@ export function boardService(ctx: AppContext) {
       });
 
       const prompt = stageTurnMessage(stage);
-      queueStagePrompt(ctx, thread.id, prompt);
+      queueStagePrompt(ctx, thread.id, prompt, {
+        kind: 'board',
+        stageId: stage.id,
+        stageName: stage.name,
+      });
 
       return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
     }
@@ -528,7 +534,14 @@ export function boardService(ctx: AppContext) {
       }),
     });
 
-    queueStagePrompt(ctx, thread.id, prompt);
+    queueStagePrompt(ctx, thread.id, prompt, {
+      kind: 'board',
+      stageId: target.id,
+      stageName: target.name,
+      fromStageName: currentStage.name,
+      ...(isSendBack && {sentBack: true}),
+      ...(isSendBack && input.reason ? {reason: input.reason} : {}),
+    });
 
     return {
       threadId: thread.id,

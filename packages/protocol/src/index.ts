@@ -318,6 +318,19 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     /** It couldn't finish: what the bot reads is why, not an answer. */
     failed: z.boolean().optional(),
   }),
+  /**
+   * The workspace board moved this thread to a stage (or sent it back from a later stage); nobody typed it. The text
+   * starts "[Board: …]" followed by the stage's instructions so the model knows what to do; clients show a stage
+   * transition milestone instead of a user bubble.
+   */
+  z.object({
+    kind: z.literal('board'),
+    stageId: z.string().max(60),
+    stageName: z.string().max(60),
+    fromStageName: z.string().max(60).optional(),
+    sentBack: z.boolean().optional(),
+    reason: z.string().max(2000).optional(),
+  }),
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 

@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import type {MessageIntent} from '@n8n-loop/protocol';
+
+import {parseBoardStageMessage} from '../src/renderer/src/features/transcript/parse-board-stage-message';
+
+describe('parseBoardStageMessage', () => {
+  it('parses a board move with structured intent', () => {
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'build',
+      stageName: 'Build',
+      fromStageName: 'Plan',
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: moved to Build]\n\nImplement the plan in this worktree.',
+        intent,
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Plan',
+        sentBack: false,
+        reason: undefined,
+        prompt: 'Implement the plan in this worktree.',
+      },
+    );
+  });
+
+  it('strips multi-line send-back reasons cleanly with intent and stage prompt', () => {
+    const reason = 'Two issues:\n- bug 1\n- bug 2';
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'build',
+      stageName: 'Build',
+      fromStageName: 'Review',
+      sentBack: true,
+      reason,
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        `[Board: sent back from Review to Build]\nReason: ${reason}\n\nImplement the plan.`,
+        intent,
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Review',
+        sentBack: true,
+        reason,
+        prompt: 'Implement the plan.',
+      },
+    );
+  });
+
+  it('does not leave a phantom prompt when multi-line send-back has no stage prompt', () => {
+    const reason = 'Two issues:\n- bug 1\n- bug 2';
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'build',
+      stageName: 'Build',
+      fromStageName: 'Review',
+      sentBack: true,
+      reason,
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        `[Board: sent back from Review to Build]\nReason: ${reason}`,
+        intent,
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Review',
+        sentBack: true,
+        reason,
+        prompt: '',
+      },
+    );
+  });
+
+  it('strips multi-line send-back reasons containing blank lines when intent provides reason', () => {
+    const reason = 'First paragraph.\n\nSecond paragraph.';
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'build',
+      stageName: 'Build',
+      fromStageName: 'Review',
+      sentBack: true,
+      reason,
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        `[Board: sent back from Review to Build]\nReason: ${reason}\n\nImplement the plan.`,
+        intent,
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Review',
+        sentBack: true,
+        reason,
+        prompt: 'Implement the plan.',
+      },
+    );
+  });
+
+  it('preserves multi-line legacy send-back reasons without intent', () => {
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: sent back from Review to Build]\nReason: Two issues:\n- bug 1\n- bug 2\n\nImplement the plan.',
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Review',
+        sentBack: true,
+        reason: 'Two issues:\n- bug 1\n- bug 2',
+        prompt: 'Implement the plan.',
+      },
+    );
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: sent back from Review to Build]\nReason: Two issues:\n- bug 1\n- bug 2',
+      ),
+      {
+        stageName: 'Build',
+        fromStageName: 'Review',
+        sentBack: true,
+        reason: 'Two issues:\n- bug 1\n- bug 2',
+        prompt: '',
+      },
+    );
+  });
+
+  it('ignores non-board intents even when text starts with a board header', () => {
+    const threadIntent: MessageIntent = {
+      kind: 'thread',
+      threadId: 't1',
+      title: 'Chaos Tester',
+    };
+
+    const taskIntent: MessageIntent = {
+      kind: 'task',
+      fromId: 'b1',
+      fromName: 'Reviewer Bot',
+    };
+
+    assert.equal(
+      parseBoardStageMessage(
+        '[Board: moved to Build]\n\nCheck why this fired',
+        threadIntent,
+      ),
+      null,
+    );
+
+    assert.equal(
+      parseBoardStageMessage(
+        '[Board: sent back from Review to Build]\nReason: test',
+        taskIntent,
+      ),
+      null,
+    );
+  });
+
+  it('handles stage names containing brackets with and without intent', () => {
+    const moveIntent: MessageIntent = {
+      kind: 'board',
+      stageId: 'review-qa',
+      stageName: 'Review [QA]',
+      fromStageName: 'Build [v2]',
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: moved to Review [QA]]\n\nRun QA checks.',
+        moveIntent,
+      ),
+      {
+        stageName: 'Review [QA]',
+        fromStageName: 'Build [v2]',
+        sentBack: false,
+        reason: undefined,
+        prompt: 'Run QA checks.',
+      },
+    );
+
+    const sendBackIntent: MessageIntent = {
+      kind: 'board',
+      stageId: 'build-v2',
+      stageName: 'Build [v2]',
+      fromStageName: 'Review [QA]',
+      sentBack: true,
+      reason: 'Missing edge case.',
+    };
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: sent back from Review [QA] to Build [v2]]\nReason: Missing edge case.\n\nFix and re-run.',
+        sendBackIntent,
+      ),
+      {
+        stageName: 'Build [v2]',
+        fromStageName: 'Review [QA]',
+        sentBack: true,
+        reason: 'Missing edge case.',
+        prompt: 'Fix and re-run.',
+      },
+    );
+
+    assert.deepEqual(
+      parseBoardStageMessage('[Board: moved to Review [QA]]\n\nRun QA checks.'),
+      {
+        stageName: 'Review [QA]',
+        sentBack: false,
+        prompt: 'Run QA checks.',
+      },
+    );
+
+    assert.deepEqual(
+      parseBoardStageMessage(
+        '[Board: sent back from Review [QA] to Build [v2]]\nReason: Missing edge case.\n\nFix and re-run.',
+      ),
+      {
+        stageName: 'Build [v2]',
+        fromStageName: 'Review [QA]',
+        sentBack: true,
+        reason: 'Missing edge case.',
+        prompt: 'Fix and re-run.',
+      },
+    );
+  });
+
+  it('returns null for normal user messages', () => {
+    assert.equal(parseBoardStageMessage('Can we move this to Build?'), null);
+  });
+});

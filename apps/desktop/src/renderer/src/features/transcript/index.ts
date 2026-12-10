@@ -1,5 +1,10 @@
 export {multiEditStrings} from './edit-input';
 export {answerIn, useOtherThread} from './other-thread';
+export {BoardStageMessage} from './board-stage-message';
+export {
+  type BoardStageMessageInfo,
+  parseBoardStageMessage,
+} from './parse-board-stage-message';
 export {BotAskCard} from './bot-ask-card';
 export {type BotPeer, BotPeersContext} from './bot-peers-context';
 export {JobBar} from './job-bar';

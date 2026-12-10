@@ -49,6 +49,7 @@ import {
 import {ActivityGroup, Dot} from './activity-group';
 import {AgentsCard} from './agent-row';
 import {ApprovalCard} from './approval-card';
+import {BoardStageMessage} from './board-stage-message';
 import {AskedBotRow, AskedBotsWaiting, BotName, PeerMessage} from './bot-peers';
 import {type BotPeer, BotPeersContext} from './bot-peers-context';
 import {BotThreadMessage} from './bot-thread-message';
@@ -79,6 +80,7 @@ import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
 import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
+import {parseBoardStageMessage} from './parse-board-stage-message';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {ReviewMessageCard} from './review-message';
@@ -1990,6 +1992,16 @@ function GroupedItemBody({
             <span className="h-px flex-1 border-t border-hairline" />
           </div>
         );
+
+      // The workspace board moved this thread to a new stage (or sent it back): show a stage milestone
+      // instead of a right-aligned user bubble with raw "[Board: …]" plumbing.
+      const boardStage =
+        item.intent?.kind === 'board' ||
+        (item.intent === undefined && item.attachments.length === 0)
+          ? parseBoardStageMessage(item.text, item.intent)
+          : null;
+
+      if (boardStage) return <BoardStageMessage info={boardStage} />;
 
       // Another bot handed this over: whose request it is, then what they asked, rather than a bubble from the user.
       // Or another bot answered what this one asked it: the same line, saying whose answer it is. A thread a bot

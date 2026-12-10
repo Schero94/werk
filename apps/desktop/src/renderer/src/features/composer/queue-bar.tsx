@@ -10,7 +10,9 @@ import {
   BotIcon,
   ChevronDownIcon,
   ClockIcon,
+  Columns3Icon,
   CornerDownRightIcon,
+  CornerUpLeftIcon,
   LoaderIcon,
   MessageSquareIcon,
   PaperclipIcon,
@@ -29,6 +31,7 @@ import {Markdown} from '@/components/markdown';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ProjectGlyph} from '@/features/projects/project-icon';
 import {BotPeersContext} from '@/features/transcript/bot-peers-context';
+import {parseBoardStageMessage} from '@/features/transcript/parse-board-stage-message';
 import {revealIn} from '@/features/transcript/reveal';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -256,6 +259,12 @@ function QueueRow({
   // Another of the user's threads sent it: which one, with a way back to where it sent it, rather than the agent's prefix.
   const from = m.intent?.kind === 'thread' ? m.intent : undefined;
   const botFrom = m.intent?.kind === 'task' ? m.intent : undefined;
+  const boardStage =
+    m.intent?.kind === 'board' ||
+    (m.intent === undefined && m.attachments.length === 0)
+      ? parseBoardStageMessage(m.text, m.intent)
+      : null;
+
   const botPeer = botFrom
     ? botFrom.fromId
       ? peers.find(p => p.id === botFrom.fromId)
@@ -266,7 +275,12 @@ function QueueRow({
         )
     : undefined;
 
-  const text = from ? stripHandoff(m.text) : m.text;
+  const text = from
+    ? stripHandoff(m.text)
+    : boardStage
+      ? boardStage.reason || boardStage.prompt
+      : m.text;
+
   const [open, setOpen] = useState(false);
   const {ref, clipped} = useClipped(text);
 
@@ -311,6 +325,12 @@ function QueueRow({
             </TooltipTrigger>
             <TooltipContent>{project.name}</TooltipContent>
           </Tooltip>
+        ) : boardStage ? (
+          boardStage.sentBack ? (
+            <CornerUpLeftIcon size={12} className="text-danger" />
+          ) : (
+            <Columns3Icon size={12} className="text-muted-ink" />
+          )
         ) : from ? (
           <MessageSquareIcon size={12} className="text-muted-ink" />
         ) : (
@@ -343,6 +363,23 @@ function QueueRow({
               <span className="font-medium text-ink">{botFrom.fromName}</span>
             )}
             {open ? '' : ' · '}
+          </span>
+        )}
+        {boardStage && (
+          <span className="text-muted-ink">
+            <span
+              className={cn(
+                'font-medium',
+                boardStage.sentBack ? 'text-danger' : 'text-ink',
+              )}
+            >
+              {boardStage.sentBack
+                ? `Sent back to ${boardStage.stageName}`
+                : boardStage.fromStageName
+                  ? `${boardStage.fromStageName} → ${boardStage.stageName}`
+                  : `Moved to ${boardStage.stageName}`}
+            </span>
+            {text ? ' · ' : ''}
           </span>
         )}
         {from && (
