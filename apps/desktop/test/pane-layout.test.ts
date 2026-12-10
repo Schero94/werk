@@ -149,6 +149,40 @@ test("closing a pane's last tab closes the pane and returns to the one in focus 
   assert.equal(focus, 'a');
 });
 
+test('closing a tab brings forward the one beside it in the strip, which lists pinned tabs first', () => {
+  // Opened as a, b, c with c pinned: the strip reads chat, c, a, b.
+  const listed = (tabs: readonly string[]) => [
+    ...tabs.filter(t => t === CHAT || t === 'c'),
+    ...tabs.filter(t => t !== CHAT && t !== 'c'),
+  ];
+
+  const layout = resolve(undefined, ['a', 'b', 'c'], 'a').layout;
+
+  assert.equal(closeTab(layout, 'a', all, listed).focus, 'c');
+  // In the order they're kept, the chat is the one to its left.
+  assert.equal(closeTab(layout, 'a', all).focus, CHAT);
+});
+
+test('a pane that loses its only open tab stays for a tab still on its way, and is not drawn', () => {
+  let layout = splitTab(start('a', 'b', 't'), 'b', 'p1', 'right', all);
+  layout = moveTab(layout, 't', 'p2', all);
+  // After a reload the terminal `t` has yet to arrive. The chat's pane had the focus, then the one with `b`.
+  const open = (id: string) => id !== 't';
+  const ids = ['a', 'b'];
+  const before = resolve(resolve(layout, ids, 'a').layout, ids, 'b').layout;
+
+  const {layout: after, focus} = closeTab(before, 'b', open);
+
+  assert.deepEqual(leaves(after.root), ['p1', 'p2']);
+  assert.deepEqual(drawn(after, ['a'], 'a'), ['chat [a]']);
+  // The focus goes back to a pane that's drawn.
+  assert.equal(focus, 'a');
+  // The terminal arrives where it was left.
+  assert.deepEqual(drawn(after, ['a', 't'], 'a'), ['chat [a]', '[t]']);
+  // Moved away rather than closed, the same holds.
+  assert.deepEqual(leaves(moveTab(before, 'b', 'p1', open).root), ['p1', 'p2']);
+});
+
 test('closing the first tab of a pane without the chat brings the next one forward', () => {
   let layout = splitTab(start('a', 'b', 'c'), 'b', 'p1', 'right', all);
   layout = moveTab(layout, 'c', 'p2', all);

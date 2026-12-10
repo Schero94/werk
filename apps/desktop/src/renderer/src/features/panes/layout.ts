@@ -107,6 +107,9 @@ interface Resolved {
 
 type Open = (id: string) => boolean;
 
+/** A pane's tabs in the order its strip lists them, where that's not the order they're kept in: pinned ones first. */
+export type Listed = (tabs: readonly string[]) => readonly string[];
+
 const FIRST = 'p1';
 
 /** Everything in one pane: how a thread starts, and what it goes back to when its other panes close. */
@@ -120,7 +123,7 @@ const singlePane = (): PaneLayout => ({
 export const leaves = (node: PaneNode): string[] =>
   node.kind === 'pane' ? [node.id] : node.children.flatMap(leaves);
 
-const splits = (node: PaneNode): string[] =>
+export const splits = (node: PaneNode): string[] =>
   node.kind === 'pane' ? [] : [node.id, ...node.children.flatMap(splits)];
 
 /** The pane a tab is in. */
@@ -245,23 +248,36 @@ function frontOf(pane: PaneTabs, open: Open): string | undefined {
 }
 
 /**
- * The layout without a tab in its pane. The tab to its left comes to the front in its place, as in a browser, or the
- * one to its right when it was the first. A pane left with nothing open goes, and its neighbours take its space.
+ * The layout without a tab in its pane. The tab to its left in the strip comes to the front in its place, as in a
+ * browser, or the one to its right when it was the first. A pane left with no tabs goes, and its neighbours take its
+ * space; one whose other tabs are still on their way stays for them, and isn't drawn until one arrives.
  */
-function detach(layout: PaneLayout, tab: string, open: Open): PaneLayout {
+function detach(
+  layout: PaneLayout,
+  tab: string,
+  open: Open,
+  listed?: Listed,
+): PaneLayout {
   const from = paneOf(layout, tab);
   const pane = from ? layout.panes[from] : undefined;
   if (!from || !pane) return layout;
 
-  const at = pane.tabs.indexOf(tab);
   const tabs = pane.tabs.filter(t => t !== tab);
+  const strip = listed?.(pane.tabs) ?? pane.tabs;
+  const at = strip.indexOf(tab);
+  const beside = strip.filter(t => t !== tab);
 
   if (!tabs.some(open)) {
-    const root = withoutPane(layout.root, from);
+    // The last pane stays too, however little it holds.
+    const root = tabs.length > 0 ? null : withoutPane(layout.root, from);
 
-    // The last pane stays, however little it holds.
-    if (!root)
-      return {...layout, panes: {...layout.panes, [from]: {...pane, tabs}}};
+    if (!root) {
+      const front = tabs.includes(pane.front)
+        ? pane.front
+        : (beside[Math.max(at - 1, 0)] ?? pane.front);
+
+      return {...layout, panes: {...layout.panes, [from]: {tabs, front}}};
+    }
 
     return {
       root,
@@ -273,7 +289,8 @@ function detach(layout: PaneLayout, tab: string, open: Open): PaneLayout {
   const front =
     pane.front !== tab
       ? pane.front
-      : (tabs.slice(0, at).reverse().find(open) ?? tabs.slice(at).find(open)!);
+      : (beside.slice(0, at).reverse().find(open) ??
+        beside.slice(at).find(open)!);
 
   return {...layout, panes: {...layout.panes, [from]: {tabs, front}}};
 }
@@ -293,11 +310,12 @@ export function moveTab(
   tab: string,
   to: string,
   open: Open,
+  listed?: Listed,
 ): PaneLayout {
   const from = paneOf(layout, tab);
   if (!from || from === to || !layout.panes[to]) return layout;
 
-  return attach(detach(layout, tab, open), tab, to);
+  return attach(detach(layout, tab, open, listed), tab, to);
 }
 
 /** Whether a tab can split away on an edge of a pane: not from its own pane when it's the only tab open there. */
@@ -320,11 +338,12 @@ export function splitTab(
   beside: string,
   edge: Edge,
   open: Open,
+  listed?: Listed,
 ): PaneLayout {
   if (!canSplit(layout, tab, beside, open)) return layout;
 
   const id = freshId(layout, 'p');
-  const left = detach(layout, tab, open);
+  const left = detach(layout, tab, open, listed);
 
   return {
     root: withPaneBeside(left.root, beside, id, edge, freshId(layout, 's')),
@@ -341,17 +360,20 @@ export function closeTab(
   layout: PaneLayout,
   tab: string,
   open: Open,
+  listed?: Listed,
 ): {layout: PaneLayout; focus: string} {
   const from = paneOf(layout, tab);
-  const next = detach(layout, tab, open);
-  const panes = leaves(next.root);
+  const next = detach(layout, tab, open, listed);
+
+  // Only a pane that's drawn can take the focus: not one kept for tabs still on their way.
+  const shown = leaves(next.root).filter(id => next.panes[id]?.tabs.some(open));
 
   const to =
-    from && next.panes[from]
+    from && shown.includes(from)
       ? from
-      : (next.recent.find(id => panes.includes(id)) ?? panes[0]!);
+      : (next.recent.find(id => shown.includes(id)) ?? shown[0]);
 
-  const pane = next.panes[to];
+  const pane = to === undefined ? undefined : next.panes[to];
 
   return {layout: next, focus: (pane && frontOf(pane, open)) ?? CHAT};
 }

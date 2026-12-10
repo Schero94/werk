@@ -10,12 +10,14 @@ import {
   focusFront,
   isPaneLayout,
   kept,
+  type Listed,
   moveTab,
   type PaneLayout,
   type PaneResize,
   resizeSplit,
   resolve,
   type ShownPane,
+  splits,
   splitTab,
 } from './layout';
 
@@ -80,6 +82,8 @@ interface Options {
    * closed it. Its place in the layout is dropped, where a tab still to arrive keeps its own.
    */
   gone?: (id: string) => boolean;
+  /** A pane's tabs as its strip lists them (pinned ones first), for which tab is beside one that closes. */
+  listed?: Listed;
 }
 
 /**
@@ -95,6 +99,7 @@ export function usePaneLayout({
   enabled,
   swaps,
   gone,
+  listed,
 }: Options) {
   const [byKey, setByKey] = useState(read);
   // Tabs on their way out: a terminal or a browser page closes a moment after it was asked to, and must not be
@@ -105,7 +110,12 @@ export function usePaneLayout({
     null,
   );
 
-  const [resize, setResize] = useState<PaneResize | null>(null);
+  // A divider being dragged, with the thread it's in.
+  const [dragged, setDragged] = useState<{
+    key: string | null;
+    at: PaneResize;
+  } | null>(null);
+
   // The tab that just moved to another pane. The press that moved it left the keyboard on the strip it was in, so
   // for one render it counts as out of focus, and takes the keyboard as it comes back in.
   const [refocusing, setRefocusing] = useState<string | null>(null);
@@ -130,6 +140,20 @@ export function usePaneLayout({
   );
 
   const stored = key && enabled ? byKey.get(key) : undefined;
+
+  // A drag whose split went from under it (its pane's terminal ended, the thread changed) never hears the pointer let
+  // go: it's over, and nothing of it is left for the next split of that name.
+  const resize =
+    dragged &&
+    dragged.key === key &&
+    stored &&
+    splits(stored.root).includes(dragged.at.split)
+      ? dragged.at
+      : null;
+
+  useEffect(() => {
+    if (dragged && !resize) setDragged(null);
+  }, [dragged, resize]);
 
   const open = useMemo(
     () => (closing.size === 0 ? ids : ids.filter(id => !closing.has(id))),
@@ -172,7 +196,15 @@ export function usePaneLayout({
     if (still.length < closing.size) setClosing(new Set(still));
   }, [closing, ids]);
 
-  const now = useLatest({resolved, key, enabled, open, viewTab, select});
+  const now = useLatest({
+    resolved,
+    key,
+    enabled,
+    open,
+    viewTab,
+    select,
+    listed,
+  });
 
   const isOpen = useCallback(
     (id: string) => id === CHAT || now.current.open.includes(id),
@@ -210,7 +242,16 @@ export function usePaneLayout({
   /** Moves a tab to another pane. */
   const moveTo = useCallback(
     (tab: string, pane: string) =>
-      place(tab, moveTab(now.current.resolved.layout, tab, pane, isOpen)),
+      place(
+        tab,
+        moveTab(
+          now.current.resolved.layout,
+          tab,
+          pane,
+          isOpen,
+          now.current.listed,
+        ),
+      ),
     [now, isOpen, place],
   );
 
@@ -219,7 +260,14 @@ export function usePaneLayout({
     (tab: string, beside: string, edge: Edge) =>
       place(
         tab,
-        splitTab(now.current.resolved.layout, tab, beside, edge, isOpen),
+        splitTab(
+          now.current.resolved.layout,
+          tab,
+          beside,
+          edge,
+          isOpen,
+          now.current.listed,
+        ),
       ),
     [now, isOpen, place],
   );
@@ -230,7 +278,7 @@ export function usePaneLayout({
    */
   const close = useCallback(
     (tabs: readonly string[], then?: string) => {
-      const {resolved} = now.current;
+      const {resolved, listed} = now.current;
       // The one with the focus goes last, so what takes its place is still there once the rest have gone.
       const focused = tabs.find(tab => tab === resolved.focusTab);
       const gone = new Set<string>();
@@ -243,6 +291,7 @@ export function usePaneLayout({
           layout,
           tab,
           id => !gone.has(id) && isOpen(id),
+          listed,
         ));
 
         gone.add(tab);
@@ -267,11 +316,17 @@ export function usePaneLayout({
     [now, isOpen, commit, focusOn],
   );
 
+  /** Moves a divider with the pointer that holds it; kept once it's let go. */
+  const resizeTo = useCallback(
+    (at: PaneResize) => setDragged({key: now.current.key, at}),
+    [now],
+  );
+
   /** Ends a divider's drag, keeping where it was let go. */
   const endResize = useCallback(
     (at: PaneResize | null) => {
       if (at) commit(resizeSplit(now.current.resolved.layout, at));
-      setResize(null);
+      setDragged(null);
     },
     [now, commit],
   );
@@ -324,7 +379,7 @@ export function usePaneLayout({
     moveTo,
     splitOff,
     close,
-    resizeTo: setResize,
+    resizeTo,
     endResize,
     openNextIn,
     adopt,
