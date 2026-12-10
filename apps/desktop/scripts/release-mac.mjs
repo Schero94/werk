@@ -10,9 +10,31 @@ import {execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseEnv} from 'node:util';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = join(root, '..', '..');
 const releasesRepo = 'riqwan/loop-releases';
+
+// Load local gitignored .env files (most specific first, without overriding explicit shell env vars)
+// so release credentials like POSTHOG_CLI_API_KEY and APPLE_KEYCHAIN_PROFILE work automatically.
+for (const envPath of [
+  join(root, '.env.local'),
+  join(root, '.env'),
+  join(repoRoot, '.env.local'),
+  join(repoRoot, '.env'),
+]) {
+  if (!existsSync(envPath)) continue;
+
+  for (const [key, val] of Object.entries(
+    parseEnv(readFileSync(envPath, 'utf8')),
+  )) {
+    if (process.env[key] === undefined && val !== undefined) {
+      process.env[key] = val;
+    }
+  }
+}
+
 const profile = process.env.APPLE_KEYCHAIN_PROFILE || 'rokura-notary';
 
 const run = (cmd, args, env = {}) => {
@@ -129,6 +151,7 @@ if (posthogCliKey) {
   };
 
   const posthogHost = process.env.POSTHOG_CLI_HOST || 'https://eu.posthog.com';
+  const posthogCliPkg = '@posthog/cli@0.20.2';
 
   for (const dir of [
     join(root, 'out', 'main'),
@@ -138,7 +161,7 @@ if (posthogCliKey) {
       'pnpm',
       [
         'dlx',
-        '@posthog/cli@latest',
+        posthogCliPkg,
         '--host',
         posthogHost,
         'sourcemap',
@@ -157,7 +180,7 @@ if (posthogCliKey) {
       'pnpm',
       [
         'dlx',
-        '@posthog/cli@latest',
+        posthogCliPkg,
         '--host',
         posthogHost,
         'sourcemap',

@@ -9,6 +9,7 @@ files:
   - out/main/**
   - out/preload/**
   - out/renderer/**
+  - '!out/**/*.map'
   - resources/**
   - package.json
 # The skills shipped with the app (canvas, prototype…), as plain files the agent's shell can read: Resources/skills.
