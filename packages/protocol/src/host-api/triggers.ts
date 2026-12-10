@@ -92,10 +92,9 @@ const STAGE_FIELD: TriggerFieldSpec = {
   label: 'Stage',
   any: 'Any stage',
   options: [
-    {value: 'plan', label: 'Plan'},
+    {value: 'prepare', label: 'Prepare'},
     {value: 'build', label: 'Build'},
-    {value: 'review', label: 'Review'},
-    {value: 'ship', label: 'Ship'},
+    {value: 'proof', label: 'Proof'},
   ],
 };
 
@@ -257,10 +256,10 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
     subject: 'board',
     action: 'enters a stage',
     description:
-      'A thread on a project board moves into a stage (for example Plan, Build, Review, or Ship).',
+      'A thread on a project board moves into a stage (Prepare, Build, or Proof).',
     fields: [STAGE_FIELD, PROJECT_FIELD],
     example:
-      'Review the diff in this worktree and either advance to Ship or send it back to Build with a reason.',
+      'Challenge the work in this stage and message the thread with concrete gaps or fixes.',
   }),
   event({
     type: 'board.stage.left',

@@ -4,9 +4,16 @@ import type {MessageIntent} from '@n8n-loop/protocol';
 import {
   type ApproveBoardCardInput,
   type BoardStage,
+  DEFAULT_BOARD_BOTS,
+  DEFAULT_BOARD_STAGES,
+  type EnableBoardInput,
+  type EnableBoardResult,
+  isRecommendedBoardModel,
   type MoveBoardCardInput,
   type MoveBoardCardResult,
+  type ProjectBoard,
   projectBoardStages,
+  RECOMMENDED_BOARD_EFFORT,
   type RemoveFromBoardInput,
   type SendToBoardInput,
   type SendToBoardResult,
@@ -200,6 +207,61 @@ function queueStagePrompt(
   );
 }
 
+const MAX_BOT_NAME_LENGTH = 60;
+
+/**
+ * Picks a unique bot name <= 60 chars, keeping the preset name intact by
+ * truncating the project suffix and appending `#2`, `#3`, ... on collisions.
+ */
+function uniqueBoardBotName(
+  baseName: string,
+  projectName: string,
+  takenNames: Set<string>,
+): string {
+  const base = baseName.trim().slice(0, MAX_BOT_NAME_LENGTH);
+
+  if (!takenNames.has(base.toLowerCase())) {
+    takenNames.add(base.toLowerCase());
+
+    return base;
+  }
+
+  const trimmedProject = projectName.trim();
+
+  const buildCandidate = (num?: number): string => {
+    const numSuffix = num === undefined ? '' : ` #${num}`;
+    const availableForProject =
+      MAX_BOT_NAME_LENGTH - base.length - numSuffix.length - 3; // " (" + ")"
+
+    if (trimmedProject && availableForProject >= 1) {
+      let proj = trimmedProject;
+
+      if (trimmedProject.length > availableForProject) {
+        proj =
+          availableForProject === 1
+            ? trimmedProject.slice(0, 1)
+            : `${trimmedProject.slice(0, availableForProject - 1)}…`;
+      }
+
+      return `${base} (${proj})${numSuffix}`;
+    }
+
+    const headLen = Math.max(1, MAX_BOT_NAME_LENGTH - numSuffix.length);
+
+    return `${base.slice(0, headLen)}${numSuffix}`;
+  };
+
+  let candidate = buildCandidate();
+
+  for (let n = 2; takenNames.has(candidate.toLowerCase()); n++) {
+    candidate = buildCandidate(n);
+  }
+
+  takenNames.add(candidate.toLowerCase());
+
+  return candidate;
+}
+
 export function boardService(ctx: AppContext) {
   const {store} = ctx;
 
@@ -374,7 +436,19 @@ export function boardService(ctx: AppContext) {
       placement,
     );
 
-    const model = ctx.settings.modelFor(null);
+    const boardModel = project.board?.model
+      ? ctx.settings.model(project.board.model)
+      : undefined;
+
+    const model = boardModel ?? ctx.settings.modelFor(null);
+    const own = threadOwnSettings(ctx.settings, model?.id);
+    const boardEffort =
+      boardModel &&
+      project.board?.effort &&
+      boardModel.reasoning?.levels?.includes(project.board.effort)
+        ? project.board.effort
+        : undefined;
+
     const boardState: ThreadBoardState = {
       stageId: stage.id,
       status: 'working',
@@ -388,7 +462,8 @@ export function boardService(ctx: AppContext) {
       worktree?.id,
       placement,
       {
-        ...threadOwnSettings(ctx.settings, model?.id),
+        ...own,
+        ...(boardEffort && {effort: boardEffort}),
         board: boardState,
       },
     );
@@ -450,6 +525,30 @@ export function boardService(ctx: AppContext) {
     const currentStage = currentIdx >= 0 ? stages[currentIdx]! : stages[0]!;
 
     if (currentIdx >= 0 && targetIdx === currentIdx) {
+      if (
+        currentIdx === stages.length - 1 &&
+        currentStage.gate === 'you' &&
+        !input.force
+      ) {
+        const waiting: ThreadBoardState = {
+          ...thread.board,
+          status: 'waiting',
+          pendingStageId: currentStage.id,
+          updatedAt: Date.now(),
+        };
+
+        store.setThreadBoard(thread.id, waiting);
+        ctx.broadcastWorkspace();
+
+        return {
+          threadId: thread.id,
+          stageId: currentStage.id,
+          status: 'waiting',
+          pausedForGate: true,
+          pendingStageId: currentStage.id,
+        };
+      }
+
       throw new Error(`Thread is already in stage "${currentStage.name}".`);
     }
 
@@ -608,7 +707,7 @@ export function boardService(ctx: AppContext) {
 
   function updateBoardConfig(input: UpdateBoardConfigInput): void {
     requireBoardEnabled();
-    requireProject(input.projectId);
+    const project = requireProject(input.projectId);
     const seen = new Set<string>();
 
     for (const s of input.board.stages) {
@@ -621,7 +720,15 @@ export function boardService(ctx: AppContext) {
       seen.add(key);
     }
 
-    store.updateBoard(input.projectId, input.board);
+    const nextBoard: ProjectBoard = {
+      ...input.board,
+      ...(input.board.model === undefined &&
+        project.board?.model && {model: project.board.model}),
+      ...(input.board.effort === undefined &&
+        project.board?.effort && {effort: project.board.effort}),
+    };
+
+    store.updateBoard(input.projectId, nextBoard);
 
     // Reconcile any cards pointing at stages that were removed.
     const validIds = new Set(input.board.stages.map(s => s.id));
@@ -654,11 +761,122 @@ export function boardService(ctx: AppContext) {
     ctx.broadcastWorkspace();
   }
 
+  function enableBoard(input: EnableBoardInput): EnableBoardResult {
+    requireBoardEnabled();
+    const project = requireProject(input.projectId);
+
+    if (ctx.bots?.ofProject(project.id)) {
+      throw new Error('Bot projects cannot use the board.');
+    }
+
+    const defaultModel = ctx.settings.modelFor(null);
+    const recommendedModel =
+      defaultModel && isRecommendedBoardModel(defaultModel)
+        ? defaultModel
+        : ctx.settings.models.find(isRecommendedBoardModel);
+
+    const usedRecommendedModel = Boolean(recommendedModel);
+    const chosenModel = recommendedModel ?? defaultModel;
+    const chosenEffort = usedRecommendedModel
+      ? recommendedModel?.reasoning?.levels?.includes(RECOMMENDED_BOARD_EFFORT)
+        ? RECOMMENDED_BOARD_EFFORT
+        : (recommendedModel?.effort ?? undefined)
+      : threadOwnSettings(ctx.settings, chosenModel?.id).effort;
+
+    const existingPrompts = new Map(
+      (project.board?.stages ?? []).map(s => [s.id, s.prompt]),
+    );
+
+    const board: ProjectBoard = {
+      stages: DEFAULT_BOARD_STAGES.map(stage => ({
+        ...stage,
+        prompt: existingPrompts.get(stage.id) ?? stage.prompt,
+      })),
+      ...(usedRecommendedModel && chosenModel && {model: chosenModel.id}),
+      ...(usedRecommendedModel && chosenEffort && {effort: chosenEffort}),
+    };
+
+    store.updateBoard(project.id, board);
+
+    const createdBotIds: string[] = [];
+
+    if (ctx.bots) {
+      const existingBots = ctx.bots.all();
+      const takenNames = new Set(existingBots.map(b => b.name.toLowerCase()));
+      const folders = project.sources
+        .filter(s => s.kind === 'folder')
+        .map(s => s.path);
+
+      for (const preset of DEFAULT_BOARD_BOTS) {
+        const alreadyListening = existingBots.some(bot =>
+          (bot.triggers ?? []).some(
+            t =>
+              t.enabled &&
+              t.when.event === 'board.stage.entered' &&
+              Boolean(t.when.match?.project?.includes(project.id)) &&
+              Boolean(t.when.match?.stage?.includes(preset.stageId)),
+          ),
+        );
+
+        if (alreadyListening) continue;
+
+        const botName = uniqueBoardBotName(
+          preset.name,
+          project.name,
+          takenNames,
+        );
+
+        const created = ctx.bots.save(null, {
+          name: botName,
+          job: preset.job,
+          face: preset.face,
+          shape: preset.shape,
+          mcpServers: [],
+          ...(folders.length > 0 && {folders}),
+          policy: ctx.settings.policy,
+          ...(chosenModel && {model: chosenModel.id}),
+          routines: [],
+          triggers: [
+            {
+              when: {
+                source: 'loop',
+                event: 'board.stage.entered',
+                match: {
+                  project: [project.id],
+                  stage: [preset.stageId],
+                },
+              },
+              prompt: preset.triggerPrompt,
+              enabled: true,
+            },
+          ],
+        });
+
+        if (chosenEffort) {
+          store.updateThread(created.threadId, {effort: chosenEffort});
+        }
+
+        createdBotIds.push(created.id);
+      }
+    }
+
+    ctx.broadcastWorkspace();
+
+    return {
+      board,
+      createdBotIds,
+      usedRecommendedModel,
+      modelId: chosenModel?.id ?? null,
+      effort: chosenEffort ?? null,
+    };
+  }
+
   return {
     sendToBoard,
     moveBoardCard,
     approveBoardCard,
     removeFromBoard,
     updateBoardConfig,
+    enableBoard,
   };
 }

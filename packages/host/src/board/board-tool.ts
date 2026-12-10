@@ -41,7 +41,7 @@ const Input = z.object({
     .max(60)
     .optional()
     .describe(
-      'Stage id or name (e.g. Plan, Build, Review, Ship). Defaults to the first stage for send, or the next stage for move.',
+      'Stage id or name (e.g. Prepare, Build, Proof). Defaults to the first stage for send, or the next stage for move.',
     ),
   reason: z
     .string()
@@ -140,7 +140,7 @@ export function boardToolProvider(
       loop_board: appTool({
         domain: 'board',
         description:
-          'Inspect and manage threads on a workspace board (Plan -> Build -> Review -> Ship). Use action "status" to see stages and active board threads; "send" to place this thread (or a new worktree thread with title) onto the board; "move" to advance a thread to another stage (gated stages pause for user approval); "send_back" to return a thread to an earlier stage with a reason; "remove" to take a thread off the board.',
+          'Inspect and manage threads on a workspace board (Prepare -> Build -> Proof). Use action "status" to see stages and active board threads; "send" to place this thread (or a new worktree thread with title) onto the board; "move" to advance a thread to another stage (gated stages pause for user approval); "send_back" to return a thread to an earlier stage with a reason; "remove" to take a thread off the board.',
         schema: Input,
         propose,
         // Board stage gates themselves pause for user approval; transitions run directly.
@@ -276,12 +276,18 @@ export function boardToolProvider(
               }
             } else if (!targetStageId) {
               if (curIdx >= stages.length - 1) {
-                return fail(
-                  `Thread is already on the final stage ("${stages[curIdx]!.name}").`,
-                );
-              }
+                const current = stages[curIdx];
 
-              targetStageId = stages[curIdx + 1]!.id;
+                if (current?.gate === 'you') {
+                  targetStageId = current.id;
+                } else {
+                  return fail(
+                    `Thread is already on the final stage ("${current?.name ?? ''}").`,
+                  );
+                }
+              } else {
+                targetStageId = stages[curIdx + 1]!.id;
+              }
             } else {
               targetStageId = resolveStage(stages, targetStageId).id;
             }
@@ -293,8 +299,12 @@ export function boardToolProvider(
             });
 
             if (res.pausedForGate) {
+              const finalGate = res.pendingStageId === res.stageId;
+
               return ok(
-                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.`,
+                finalGate
+                  ? `Stage "${res.stageId}" is a human gate. The card is now marked as waiting for user approval.`
+                  : `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.`,
                 `Waiting for approval at ${res.stageId}`,
               );
             }

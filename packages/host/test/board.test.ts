@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  DEFAULT_BOARD_BOTS,
   DEFAULT_BOARD_STAGES,
   ProjectBoard,
   projectBoardStages,
 } from '@n8n-loop/protocol/host-api/board';
+import {BotInput} from '@n8n-loop/protocol/host-api/bots';
 import {
   type TriggerEvent,
   triggerMatches,
@@ -17,8 +19,32 @@ import {boardToolProvider} from '../src/board/board-tool.ts';
 import {botSettingsTools} from '../src/bots/bot-settings-tool.ts';
 import {LoopTriggerSource} from '../src/triggers/loop-source.ts';
 
-function makeFakeContext(opts?: {boardEnabled?: boolean}) {
+function makeFakeContext(opts?: {
+  boardEnabled?: boolean;
+  models?: {
+    id: string;
+    modelId?: string;
+    name?: string;
+    contextWindow: number;
+    effort?: string;
+    reasoning?: {levels: string[]};
+  }[];
+  defaultModelId?: string;
+}) {
   const boardEnabled = opts?.boardEnabled ?? true;
+  const models = opts?.models ?? [
+    {
+      id: 'model-1',
+      name: 'Default Model',
+      contextWindow: 128_000,
+      effort: 'high',
+    },
+  ];
+
+  const defaultModel =
+    models.find(m => m.id === opts?.defaultModelId) ?? models[0]!;
+
+  const savedBots: any[] = [];
   const projects = new Map<string, any>([
     [
       'p1',
@@ -36,6 +62,7 @@ function makeFakeContext(opts?: {boardEnabled?: boolean}) {
   const queued: {threadId: string; text: string}[] = [];
   const emitted: TriggerEvent[] = [];
   let nextId = 1;
+  let nextBotId = 1;
 
   const loopEvents = new LoopTriggerSource({
     thread: id => {
@@ -78,6 +105,7 @@ function makeFakeContext(opts?: {boardEnabled?: boolean}) {
           projectId,
           title,
           modelId,
+          effort: extra?.effort,
           worktreeId: worktreeId ?? null,
           placement,
           board: extra?.board,
@@ -87,6 +115,10 @@ function makeFakeContext(opts?: {boardEnabled?: boolean}) {
         threads.set(id, t);
 
         return t;
+      },
+      updateThread: (threadId: string, patch: Record<string, unknown>) => {
+        const t = threads.get(threadId);
+        if (t) Object.assign(t, patch);
       },
       setThreadBoard: (threadId: string, board: any) => {
         const t = threads.get(threadId);
@@ -101,9 +133,14 @@ function makeFakeContext(opts?: {boardEnabled?: boolean}) {
       addWorktree: () => {},
     },
     settings: {
-      defaultModel: () => ({id: 'model-1', contextWindow: 128_000}),
-      modelFor: () => ({id: 'model-1', contextWindow: 128_000}),
-      model: () => ({id: 'model-1', contextWindow: 128_000}),
+      models,
+      defaultModel: () => defaultModel,
+      modelFor: (id?: string | null) =>
+        (id ? models.find(m => m.id === id) : undefined) ?? defaultModel,
+      model: (id?: string | null) =>
+        id ? models.find(m => m.id === id) : undefined,
+      policy: 'default',
+      network: true,
       defaultApprovalPolicy: 'suggest',
       defaultInternetAccess: true,
       worktreeCopy: [],
@@ -134,10 +171,44 @@ function makeFakeContext(opts?: {boardEnabled?: boolean}) {
     bots: {
       ofProject: (id: string) => (id === 'bot-proj' ? {id: 'b1'} : undefined),
       ofThread: (id: string) => (botThreadIds.has(id) ? {id: 'b1'} : undefined),
+      all: () => savedBots,
+      save: (_id: string | null, input: any) => {
+        const id = `bot-${nextBotId++}`;
+        const threadId = `bt-${id}`;
+        threads.set(threadId, {
+          id: threadId,
+          projectId: `bp-${id}`,
+          title: input.name,
+          modelId: input.model,
+          effort: undefined,
+        });
+
+        const created = {
+          ...input,
+          id,
+          projectId: `bp-${id}`,
+          threadId,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+
+        savedBots.push(created);
+
+        return created;
+      },
     },
   } as unknown as AppContext;
 
-  return {ctx, projects, threads, queued, emitted, runningIds, botThreadIds};
+  return {
+    ctx,
+    projects,
+    threads,
+    queued,
+    emitted,
+    runningIds,
+    botThreadIds,
+    savedBots,
+  };
 }
 
 test('board trigger matching filters by stage and project', () => {
@@ -188,21 +259,21 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
   const {ctx, threads, queued, emitted} = makeFakeContext();
   const svc = boardService(ctx);
 
-  // 1. Send a new task to the board (starts in Plan)
+  // 1. Send a new task to the board (starts in Prepare)
   const sent = await svc.sendToBoard({
     projectId: 'p1',
     title: 'Add webhook signatures',
   });
 
-  assert.equal(sent.stageId, 'plan');
-  assert.equal(threads.get(sent.threadId)?.board?.stageId, 'plan');
+  assert.equal(sent.stageId, 'prepare');
+  assert.equal(threads.get(sent.threadId)?.board?.stageId, 'prepare');
   assert.equal(threads.get(sent.threadId)?.board?.status, 'working');
   assert.equal(emitted.length, 1);
   assert.equal(emitted[0]!.type, 'board.stage.entered');
-  assert.equal(emitted[0]!.fields.stage, 'plan');
+  assert.equal(emitted[0]!.fields.stage, 'prepare');
   assert.equal(queued.length, 1);
 
-  // 2. Move Plan -> Build (Plan has gate: 'auto', so moves immediately)
+  // 2. Move Prepare -> Build (Prepare has gate: 'auto', so moves immediately)
   const movedBuild = await svc.moveBoardCard({
     threadId: sent.threadId,
     toStageId: 'build',
@@ -213,7 +284,7 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
   assert.equal(movedBuild.status, 'working');
   assert.equal(
     emitted.some(
-      e => e.type === 'board.stage.left' && e.fields.stage === 'plan',
+      e => e.type === 'board.stage.left' && e.fields.stage === 'prepare',
     ),
     true,
   );
@@ -225,31 +296,31 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
     true,
   );
 
-  // 3. Move Build -> Review (Build is auto, so moves to Review)
-  const movedReview = await svc.moveBoardCard({
+  // 3. Move Build -> Proof (Build is auto, so moves to Proof)
+  const movedProof = await svc.moveBoardCard({
     threadId: sent.threadId,
-    toStageId: 'review',
+    toStageId: 'proof',
   });
 
-  assert.equal(movedReview.pausedForGate, undefined);
-  assert.equal(movedReview.stageId, 'review');
+  assert.equal(movedProof.pausedForGate, undefined);
+  assert.equal(movedProof.stageId, 'proof');
 
-  // 4. Try to move Review -> Ship without force (Review has gate: 'you' -> pauses!)
+  // 4. Pause on Proof human gate without force -> waiting for approval
   const gated = await svc.moveBoardCard({
     threadId: sent.threadId,
-    toStageId: 'ship',
+    toStageId: 'proof',
   });
 
   assert.equal(gated.pausedForGate, true);
-  assert.equal(gated.stageId, 'review');
+  assert.equal(gated.stageId, 'proof');
   assert.equal(gated.status, 'waiting');
   assert.equal(threads.get(sent.threadId)?.board?.status, 'waiting');
 
-  // 5. User approves the gated card -> advances to Ship!
+  // 5. User approves the final gated card -> marks done!
   const approved = await svc.approveBoardCard({threadId: sent.threadId});
   assert.equal(approved.pausedForGate, undefined);
-  assert.equal(approved.stageId, 'ship');
-  assert.equal(approved.status, 'working');
+  assert.equal(approved.stageId, 'proof');
+  assert.equal(approved.status, 'done');
 
   // 6. Send card back to Build with a reason
   const sentBack = await svc.moveBoardCard({
@@ -374,14 +445,14 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
   // Normal thread: self-move rejected, sendToBoard on existing board card emits left+entered
   const sent = await svc.sendToBoard({projectId: 'p1', title: 'Normal task'});
   await assert.rejects(
-    () => svc.moveBoardCard({threadId: sent.threadId, toStageId: 'plan'}),
+    () => svc.moveBoardCard({threadId: sent.threadId, toStageId: 'prepare'}),
     /already in stage/,
   );
 
   await svc.sendToBoard({threadId: sent.threadId, stageId: 'build'});
   assert.equal(
     emitted.some(
-      e => e.type === 'board.stage.left' && e.fields.stage === 'plan',
+      e => e.type === 'board.stage.left' && e.fields.stage === 'prepare',
     ),
     true,
   );
@@ -389,12 +460,12 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
   // Archived thread rejected
   threads.get(sent.threadId).archivedAt = Date.now();
   await assert.rejects(
-    () => svc.sendToBoard({threadId: sent.threadId, stageId: 'review'}),
+    () => svc.sendToBoard({threadId: sent.threadId, stageId: 'proof'}),
     /Archived threads cannot be sent to the board/,
   );
 
   await assert.rejects(
-    () => svc.moveBoardCard({threadId: sent.threadId, toStageId: 'review'}),
+    () => svc.moveBoardCard({threadId: sent.threadId, toStageId: 'proof'}),
     /Archived threads cannot be moved on the board/,
   );
 });
@@ -411,15 +482,15 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
     /not waiting for approval/,
   );
 
-  // Move to Review and hit the gate
-  await svc.moveBoardCard({threadId: sent.threadId, toStageId: 'review'});
+  // Move to Proof and hit the final human gate
+  await svc.moveBoardCard({threadId: sent.threadId, toStageId: 'proof'});
   const gated = await svc.moveBoardCard({
     threadId: sent.threadId,
-    toStageId: 'ship',
+    toStageId: 'proof',
   });
 
   assert.equal(gated.pausedForGate, true);
-  assert.equal(threads.get(sent.threadId).board.pendingStageId, 'ship');
+  assert.equal(threads.get(sent.threadId).board.pendingStageId, 'proof');
 
   // Duplicate stage IDs rejected in updateBoardConfig
   assert.throws(
@@ -428,30 +499,23 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
         projectId: 'p1',
         board: {
           stages: [
-            {id: 'plan', name: 'Plan', prompt: '', gate: 'auto'},
-            {id: 'PLAN', name: 'Plan 2', prompt: '', gate: 'auto'},
+            {id: 'prepare', name: 'Prepare', prompt: '', gate: 'auto'},
+            {id: 'PREPARE', name: 'Prepare 2', prompt: '', gate: 'auto'},
           ],
         },
       }),
     /Duplicate board stage ID/,
   );
 
-  // Remove 'ship' while card has pendingStageId: 'ship' -> reconciles cleanly
-  svc.updateBoardConfig({
-    projectId: 'p1',
-    board: {stages: DEFAULT_BOARD_STAGES.slice(0, 3)},
-  });
-
-  assert.equal(threads.get(sent.threadId).board.pendingStageId, undefined);
-  assert.equal(threads.get(sent.threadId).board.status, 'working');
-
-  // Remove 'review' while card is on 'review' -> falls back to first stage
+  // Remove 'proof' while card is on 'proof' -> reconciles cleanly and falls back to first stage
   svc.updateBoardConfig({
     projectId: 'p1',
     board: {stages: DEFAULT_BOARD_STAGES.slice(0, 2)},
   });
 
-  assert.equal(threads.get(sent.threadId).board.stageId, 'plan');
+  assert.equal(threads.get(sent.threadId).board.pendingStageId, undefined);
+  assert.equal(threads.get(sent.threadId).board.status, 'working');
+  assert.equal(threads.get(sent.threadId).board.stageId, 'prepare');
 });
 
 test('boardToolProvider enforces project/thread boundaries and stage direction', async () => {
@@ -503,18 +567,210 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   assert.match(String(firstBack), /already on the first stage/);
 
   await svc.moveBoardCard({threadId: card.threadId, toStageId: 'build'});
-  const fwdBack = await runTool({action: 'send_back', stage: 'ship'});
+  const fwdBack = await runTool({action: 'send_back', stage: 'proof'});
   assert.match(String(fwdBack), /must target an earlier stage/);
 
-  // move on final stage fails
+  // move on final gated stage (Proof) pauses for human approval
   await svc.moveBoardCard({
     threadId: card.threadId,
-    toStageId: 'ship',
+    toStageId: 'proof',
     force: true,
   });
 
   const lastMove = await runTool({action: 'move'});
-  assert.match(String(lastMove), /already on the final stage/);
+  assert.match(String(lastMove), /waiting for user approval/);
+  assert.equal(threads.get(card.threadId).board.status, 'waiting');
+});
+
+test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium effort when enabled', async () => {
+  const {ctx, projects, threads, savedBots} = makeFakeContext({
+    models: [
+      {
+        id: 'anthropic/claude-sonnet',
+        modelId: 'claude-sonnet',
+        name: 'Claude Sonnet',
+        contextWindow: 200_000,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high']},
+      },
+      {
+        id: 'google/gemini-4-neon',
+        modelId: 'gemini-4-neon',
+        name: 'Gemini 4 Neon',
+        contextWindow: 1_048_576,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high', 'xhigh']},
+      },
+    ],
+    defaultModelId: 'anthropic/claude-sonnet',
+  });
+
+  const svc = boardService(ctx);
+  const res = svc.enableBoard({projectId: 'p1'});
+
+  assert.equal(res.usedRecommendedModel, true);
+  assert.equal(res.modelId, 'google/gemini-4-neon');
+  assert.equal(res.effort, 'medium');
+  assert.deepEqual(
+    res.board.stages.map(s => s.id),
+    ['prepare', 'build', 'proof'],
+  );
+
+  assert.equal(projects.get('p1').board.model, 'google/gemini-4-neon');
+  assert.equal(projects.get('p1').board.effort, 'medium');
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
+
+  for (const bot of savedBots) {
+    assert.equal(bot.model, 'google/gemini-4-neon');
+    assert.equal(threads.get(bot.threadId).effort, 'medium');
+    assert.equal(bot.triggers[0].when.event, 'board.stage.entered');
+    assert.deepEqual(bot.triggers[0].when.match.project, ['p1']);
+  }
+
+  // New board threads inherit Gemini 4 Neon at medium effort
+  const sent = await svc.sendToBoard({projectId: 'p1', title: 'Fix crash'});
+  assert.equal(threads.get(sent.threadId).modelId, 'google/gemini-4-neon');
+  assert.equal(threads.get(sent.threadId).effort, 'medium');
+
+  // Re-enabling is idempotent and does not duplicate bots
+  const again = svc.enableBoard({projectId: 'p1'});
+  assert.equal(again.createdBotIds.length, 0);
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
+});
+
+test('enableBoard falls back to thread defaults when Gemini 4 Neon is not enabled', async () => {
+  const {ctx, projects, threads, savedBots} = makeFakeContext({
+    models: [
+      {
+        id: 'anthropic/claude-sonnet',
+        modelId: 'claude-sonnet',
+        name: 'Claude Sonnet',
+        contextWindow: 200_000,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high']},
+      },
+    ],
+    defaultModelId: 'anthropic/claude-sonnet',
+  });
+
+  const svc = boardService(ctx);
+  const res = svc.enableBoard({projectId: 'p1'});
+
+  assert.equal(res.usedRecommendedModel, false);
+  assert.equal(res.modelId, 'anthropic/claude-sonnet');
+  assert.equal(res.effort, 'high');
+  assert.equal(projects.get('p1').board.model, undefined);
+  assert.equal(projects.get('p1').board.effort, undefined);
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length);
+
+  for (const bot of savedBots) {
+    assert.equal(bot.model, 'anthropic/claude-sonnet');
+    assert.equal(threads.get(bot.threadId).effort, 'high');
+  }
+
+  const sent = await svc.sendToBoard({projectId: 'p1', title: 'New feature'});
+  assert.equal(threads.get(sent.threadId).modelId, 'anthropic/claude-sonnet');
+  assert.equal(threads.get(sent.threadId).effort, 'high');
+});
+
+test('enableBoard keeps bot names <= 60 chars and unique across long and duplicate project names', () => {
+  const {ctx, projects, savedBots} = makeFakeContext();
+
+  projects.set('p-long', {
+    id: 'p-long',
+    name: 'a'.repeat(70),
+    sources: [],
+    worktrees: [],
+    createdAt: 1001,
+  });
+
+  projects.set('p-short-1', {
+    id: 'p-short-1',
+    name: 'Short',
+    sources: [],
+    worktrees: [],
+    createdAt: 1002,
+  });
+
+  projects.set('p-short-2', {
+    id: 'p-short-2',
+    name: 'Short',
+    sources: [],
+    worktrees: [],
+    createdAt: 1003,
+  });
+
+  const svc = boardService(ctx);
+  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({projectId: 'p-long'});
+  svc.enableBoard({projectId: 'p-short-1'});
+  svc.enableBoard({projectId: 'p-short-2'});
+
+  assert.equal(savedBots.length, DEFAULT_BOARD_BOTS.length * 4);
+
+  const seenLower = new Set<string>();
+
+  for (const bot of savedBots) {
+    assert.ok(
+      bot.name.length <= 60,
+      `Bot name "${bot.name}" exceeded 60 chars (${bot.name.length})`,
+    );
+
+    assert.equal(
+      BotInput.shape.name.safeParse(bot.name).success,
+      true,
+      `BotInput.name rejected "${bot.name}"`,
+    );
+
+    assert.equal(
+      seenLower.has(bot.name.toLowerCase()),
+      false,
+      `Duplicate bot name "${bot.name}"`,
+    );
+
+    seenLower.add(bot.name.toLowerCase());
+  }
+
+  // Long project bots keep their distinct preset prefixes intact
+  const longBots = savedBots.slice(
+    DEFAULT_BOARD_BOTS.length,
+    DEFAULT_BOARD_BOTS.length * 2,
+  );
+
+  assert.ok(longBots[0].name.startsWith('Prepare Challenger ('));
+  assert.ok(longBots[1].name.startsWith('Build Reviewer ('));
+  assert.ok(longBots[2].name.startsWith('Proof Auditor ('));
+});
+
+test('sendToBoard does not force saved board.effort when saved board.model is unavailable', async () => {
+  const {ctx, projects, threads} = makeFakeContext({
+    models: [
+      {
+        id: 'anthropic/claude-sonnet',
+        modelId: 'claude-sonnet',
+        name: 'Claude Sonnet',
+        contextWindow: 200_000,
+        effort: 'high',
+        reasoning: {levels: ['low', 'medium', 'high']},
+      },
+    ],
+    defaultModelId: 'anthropic/claude-sonnet',
+  });
+
+  projects.get('p1').board = {
+    stages: [...DEFAULT_BOARD_STAGES],
+    model: 'google/gemini-4-neon',
+    effort: 'medium',
+  };
+
+  const svc = boardService(ctx);
+  const sent = await svc.sendToBoard({
+    projectId: 'p1',
+    title: 'Fallback effort test',
+  });
+
+  assert.equal(threads.get(sent.threadId).modelId, 'anthropic/claude-sonnet');
+  assert.equal(threads.get(sent.threadId).effort, 'high');
 });
 
 test('board feature flag disables board service, tool, and board bot triggers', async () => {

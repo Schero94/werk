@@ -68,6 +68,7 @@ export const invokeChannels = {
   approveBoardCard: 'board:approve',
   removeFromBoard: 'board:remove',
   updateBoardConfig: 'board:update-config',
+  enableBoard: 'board:enable',
   attachmentPreview: 'attachment:preview',
   attachmentImage: 'attachment:image',
   openAttachment: 'attachment:open',

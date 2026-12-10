@@ -1,6 +1,5 @@
 import {
   type BoardStage,
-  type BoardStageGate,
   projectBoardStages,
 } from '@n8n-loop/protocol/host-api/board';
 import type {Bot} from '@n8n-loop/protocol/host-api/bots';
@@ -20,20 +19,19 @@ import {
   SlidersHorizontalIcon,
   XIcon,
 } from 'lucide-react';
-import {type FormEvent, useMemo, useState} from 'react';
+import {useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import {BotFace} from '@/features/bots/bot-face';
 import {useBots} from '@/features/bots/use-bots';
+import {useSettings} from '@/features/settings/use-settings';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
+
+import {BoardOnboarding} from './board-onboarding';
+import {ExistingThreadPicker} from './existing-thread-picker';
+import {NewTaskPopover} from './new-task-popover';
 
 const BOARD_EVENTS = new Set([
   'board.stage.entered',
@@ -58,6 +56,27 @@ function botsForStage(
       return true;
     }),
   );
+}
+
+const MAX_TASK_TITLE_LENGTH = 100;
+
+function splitTaskInput(raw: string): {title: string; prompt?: string} {
+  const trimmed = raw.trim();
+  const lines = trimmed.split(/\r?\n/);
+  const firstLine = (lines.find(line => line.trim().length > 0) ?? trimmed)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const truncated = firstLine.length > MAX_TASK_TITLE_LENGTH;
+  const title = truncated
+    ? `${firstLine.slice(0, MAX_TASK_TITLE_LENGTH - 1).trimEnd()}…`
+    : firstLine;
+
+  if (lines.length > 1 || truncated) {
+    return {title, prompt: trimmed};
+  }
+
+  return {title};
 }
 
 function worktreeBranch(
@@ -86,9 +105,8 @@ export function BoardPage({
 
   const botsView = useBots();
   const bots = botsView?.bots ?? [];
+  const settings = useSettings();
 
-  const [draftTitle, setDraftTitle] = useState('');
-  const [sending, setSending] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [editingStageId, setEditingStageId] = useState<string | null>(null);
@@ -120,7 +138,7 @@ export function BoardPage({
   );
 
   const offBoardThreads = useMemo(
-    () => activeThreads.filter(t => !t.board).slice(0, 12),
+    () => activeThreads.filter(t => !t.board),
     [activeThreads],
   );
 
@@ -149,25 +167,23 @@ export function BoardPage({
     ? (stages.find(s => s.id === editingStageId) ?? null)
     : null;
 
-  async function handleSendNew(e: FormEvent) {
-    e.preventDefault();
-    const title = draftTitle.trim();
-    if (!title || sending) return;
-    setSending(true);
+  async function handleSendNew(input: string): Promise<boolean> {
     setError(null);
+    const {title, prompt} = splitTaskInput(input);
 
     try {
       await host.sendToBoard({
         projectId: project.id,
         title,
+        ...(prompt && {prompt}),
         stageId: stages[0]!.id,
       });
 
-      setDraftTitle('');
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSending(false);
+
+      return false;
     }
   }
 
@@ -239,15 +255,66 @@ export function BoardPage({
     }
   }
 
+  async function handleEnableBoard() {
+    setError(null);
+    await host.enableBoard({projectId: project.id});
+  }
+
   async function handleSaveStage(updated: BoardStage) {
     const next = stages.map(s => (s.id === updated.id ? updated : s));
     setError(null);
     await host.updateBoardConfig({
       projectId: project.id,
-      board: {stages: next},
+      board: {
+        ...project.board,
+        stages: next,
+      },
     });
 
     setEditingStageId(null);
+  }
+
+  async function handleAddStageBot(
+    stage: BoardStage,
+    name: string,
+    job: string,
+  ) {
+    const folders = project.sources
+      .filter(s => s.kind === 'folder')
+      .map(s => s.path);
+
+    const model =
+      project.board?.model ??
+      settings?.defaultModelId ??
+      settings?.models[0]?.id;
+
+    await host.saveBot(null, {
+      name,
+      job,
+      mcpServers: [],
+      ...(folders.length > 0 && {folders}),
+      policy: settings?.policy ?? 'ask',
+      ...(model && {model}),
+      routines: [],
+      triggers: [
+        {
+          when: {
+            source: 'loop',
+            event: 'board.stage.entered',
+            match: {
+              project: [project.id],
+              stage: [stage.id],
+            },
+          },
+          prompt: `Review this thread in ${stage.name} according to your role and message the thread with concrete feedback.`,
+          enabled: true,
+        },
+      ],
+    });
+  }
+
+  if (!project.board && boardThreads.length === 0) {
+    return <BoardOnboarding project={project} onEnable={handleEnableBoard} />;
   }
 
   return (
@@ -271,8 +338,8 @@ export function BoardPage({
         }
       }}
     >
-      {/* Header + Send to board bar */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-hairline-soft px-6 py-4">
+      {/* Header + actions */}
+      <div className="flex flex-wrap items-center gap-3 border-b border-hairline-soft px-6 py-3.5">
         <div className="flex items-center gap-2.5">
           <Columns3Icon size={16} className="text-muted-ink" />
           <h1 className="text-[15px] font-medium tracking-[-0.01em]">
@@ -289,60 +356,21 @@ export function BoardPage({
           )}
         </div>
 
-        <form
-          onSubmit={e => void handleSendNew(e)}
-          className="ml-auto flex min-w-[280px] flex-1 max-w-[520px] items-center gap-1.5"
-        >
-          <div className="flex flex-1 items-center gap-2 rounded-[10px] border border-hairline bg-surface px-3 py-1.5 focus-within:border-cta">
-            <PlusIcon size={14} className="shrink-0 text-muted-ink" />
-            <input
-              type="text"
-              value={draftTitle}
-              onChange={e => setDraftTitle(e.target.value)}
-              placeholder="Send to board… (creates a worktree + thread)"
-              disabled={sending}
-              className="w-full bg-transparent text-[13px] text-ink placeholder:text-muted-soft focus:outline-none"
-            />
-          </div>
-          <Button
-            type="submit"
-            size="sm"
-            disabled={!draftTitle.trim() || sending}
-          >
-            {sending ? 'Sending…' : 'Send'}
-          </Button>
-
+        <div className="ml-auto flex items-center gap-2">
           {offBoardThreads.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    title="Send an existing thread to the board"
-                  />
-                }
-              >
-                Existing thread
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                sideOffset={6}
-                className="max-h-72 w-72 overflow-y-auto"
-              >
-                {offBoardThreads.map(t => (
-                  <DropdownMenuItem
-                    key={t.id}
-                    onClick={() => void handleSendExisting(t.id, stages[0]!.id)}
-                  >
-                    <span className="truncate">{t.title}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <ExistingThreadPicker
+              project={project}
+              threads={offBoardThreads}
+              onSelect={threadId =>
+                void handleSendExisting(threadId, stages[0]!.id)
+              }
+            />
           )}
-        </form>
+          <NewTaskPopover
+            stageName={stages[0]?.name ?? 'Prepare'}
+            onSend={handleSendNew}
+          />
+        </div>
       </div>
 
       {error && (
@@ -622,6 +650,8 @@ export function BoardPage({
           bots={botsForStage(bots, project.id, editingStage.id)}
           onClose={() => setEditingStageId(null)}
           onSave={handleSaveStage}
+          onAddBot={(name, job) => handleAddStageBot(editingStage, name, job)}
+          onOpenBotThread={onOpenThread}
         />
       )}
     </div>
@@ -680,29 +710,33 @@ function StageDrawer({
   bots,
   onClose,
   onSave,
+  onAddBot,
+  onOpenBotThread,
 }: {
   stage: BoardStage;
   bots: Bot[];
   onClose: () => void;
   onSave: (stage: BoardStage) => Promise<void>;
+  onAddBot: (name: string, job: string) => Promise<void>;
+  onOpenBotThread: (threadId: string) => void;
 }) {
-  const [name, setName] = useState(stage.name);
   const [prompt, setPrompt] = useState(stage.prompt);
-  const [gate, setGate] = useState<BoardStageGate>(stage.gate);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [addingBot, setAddingBot] = useState(false);
+  const [botName, setBotName] = useState('');
+  const [botJob, setBotJob] = useState('');
+  const [creatingBot, setCreatingBot] = useState(false);
 
   async function submit() {
-    if (saving || !name.trim()) return;
+    if (saving) return;
     setSaving(true);
     setSaveError(null);
 
     try {
       await onSave({
         ...stage,
-        name: name.trim(),
         prompt,
-        gate,
       });
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : String(err));
@@ -711,9 +745,28 @@ function StageDrawer({
     }
   }
 
+  async function submitBot() {
+    const trimmedName = botName.trim();
+    const trimmedJob = botJob.trim();
+    if (creatingBot || !trimmedName || !trimmedJob) return;
+    setCreatingBot(true);
+    setSaveError(null);
+
+    try {
+      await onAddBot(trimmedName, trimmedJob);
+      setBotName('');
+      setBotJob('');
+      setAddingBot(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingBot(false);
+    }
+  }
+
   return (
     <div
-      className="absolute inset-y-0 right-0 z-20 flex w-[360px] max-w-full flex-col border-l border-hairline bg-surface shadow-xl"
+      className="absolute inset-y-0 right-0 z-20 flex w-[380px] max-w-full flex-col border-l border-hairline bg-surface shadow-xl"
       onKeyDown={e => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -726,6 +779,11 @@ function StageDrawer({
           <span>Stage</span>
           <ChevronRightIcon size={13} className="text-muted-soft" />
           <span>{stage.name}</span>
+          {stage.gate === 'you' && (
+            <span className="ml-1 rounded bg-warning-ink/12 px-1.5 py-0.5 text-[10px] font-medium text-warning-ink">
+              Human gate
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -736,30 +794,21 @@ function StageDrawer({
         </button>
       </div>
 
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4">
         <div className="flex flex-col gap-1.5">
-          <label className="text-[11.5px] font-medium text-muted-ink">
-            Name
-          </label>
-          <input
-            type="text"
-            maxLength={60}
-            value={name}
-            onChange={e => setName(e.target.value)}
-            className="rounded-[8px] border border-hairline bg-surface-card px-2.5 py-1.5 text-[13px] text-ink focus:border-cta focus:outline-none"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label className="text-[11.5px] font-medium text-muted-ink">
-            Stage prompt
+          <label
+            htmlFor="board-stage-prompt"
+            className="text-[11.5px] font-medium text-muted-ink"
+          >
+            Stage instructions
           </label>
           <p className="text-[11px] text-muted-soft">
-            Sent to the thread when it enters this stage. The agent decides when
-            it is done and calls loop_board.
+            Sent to the thread when it enters {stage.name}. The agent decides
+            when it is done and calls loop_board.
           </p>
           <textarea
-            rows={5}
+            id="board-stage-prompt"
+            rows={7}
             maxLength={4000}
             value={prompt}
             onChange={e => setPrompt(e.target.value)}
@@ -767,63 +816,85 @@ function StageDrawer({
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label className="text-[11.5px] font-medium text-muted-ink">
-            Gate
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            {(
-              [
-                {
-                  id: 'auto',
-                  label: 'Auto',
-                  desc: 'Agent moves to next stage',
-                },
-                {
-                  id: 'you',
-                  label: 'Wait for you',
-                  desc: 'Pause for your approval',
-                },
-              ] as const
-            ).map(opt => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setGate(opt.id)}
-                className={cn(
-                  'flex flex-col items-start gap-0.5 rounded-[9px] border px-3 py-2 text-left transition-colors',
-                  gate === opt.id
-                    ? 'border-cta bg-cta/10 text-ink'
-                    : 'border-hairline-soft bg-surface-card text-muted-ink hover:border-hairline',
-                )}
-              >
-                <span className="text-[12px] font-medium text-ink">
-                  {opt.label}
-                </span>
-                <span className="text-[11px] text-muted-soft">{opt.desc}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
         <div className="flex flex-col gap-2">
-          <label className="text-[11.5px] font-medium text-muted-ink">
-            Bots listening on this stage
-          </label>
+          <div className="flex items-center justify-between">
+            <span className="text-[11.5px] font-medium text-muted-ink">
+              Bots on this stage
+            </span>
+            {!addingBot && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-6 gap-1 px-2 text-[11.5px] text-muted-ink hover:text-ink"
+                onClick={() => setAddingBot(true)}
+              >
+                <PlusIcon size={12} />
+                Add bot
+              </Button>
+            )}
+          </div>
+
+          {addingBot && (
+            <div className="flex flex-col gap-2 rounded-[10px] border border-hairline bg-surface-card p-3">
+              <input
+                type="text"
+                autoFocus
+                maxLength={60}
+                value={botName}
+                onChange={e => setBotName(e.target.value)}
+                placeholder="Bot name (e.g. Security Challenger)"
+                className="rounded-[7px] border border-hairline bg-surface px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+              />
+              <textarea
+                rows={3}
+                maxLength={4000}
+                value={botJob}
+                onChange={e => setBotJob(e.target.value)}
+                placeholder={`What should this bot check or challenge during ${stage.name}?`}
+                className="rounded-[7px] border border-hairline bg-surface p-2 text-[12px] leading-relaxed text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-[11.5px]"
+                  disabled={creatingBot}
+                  onClick={() => {
+                    setAddingBot(false);
+                    setBotName('');
+                    setBotJob('');
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-7 px-2.5 text-[11.5px]"
+                  disabled={creatingBot || !botName.trim() || !botJob.trim()}
+                  onClick={() => void submitBot()}
+                >
+                  {creatingBot ? 'Adding…' : 'Add bot'}
+                </Button>
+              </div>
+            </div>
+          )}
+
           {bots.length === 0 ? (
             <p className="rounded-[9px] border border-dashed border-hairline-soft p-3 text-[12px] text-muted-soft">
-              No bots attached yet. Add a trigger on any bot for{' '}
-              <span className="font-medium text-muted-ink">
-                A board thread enters a stage ({stage.name})
-              </span>
-              .
+              No bots attached yet. Add a bot above to challenge or harden work
+              in {stage.name}.
             </p>
           ) : (
             <div className="flex flex-col gap-1.5">
               {bots.map(bot => (
-                <div
+                <button
                   key={bot.id}
-                  className="flex items-center gap-2 rounded-[9px] border border-hairline-soft bg-surface-card px-2.5 py-2"
+                  type="button"
+                  onClick={() => onOpenBotThread(bot.threadId)}
+                  className="flex items-center gap-2 rounded-[9px] border border-hairline-soft bg-surface-card px-2.5 py-2 text-left transition-colors hover:border-hairline"
                 >
                   <BotFace
                     face={bot.face}
@@ -839,7 +910,7 @@ function StageDrawer({
                       {bot.job.split('\n')[0]}
                     </div>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -865,10 +936,10 @@ function StageDrawer({
         <Button
           type="button"
           size="sm"
-          disabled={saving || !name.trim()}
+          disabled={saving}
           onClick={() => void submit()}
         >
-          {saving ? 'Saving…' : 'Save stage'}
+          {saving ? 'Saving…' : 'Save instructions'}
         </Button>
       </div>
     </div>
