@@ -22,6 +22,7 @@ export type {
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
+import type {ProjectBoard, ThreadBoardState} from './board.ts';
 import type {ProjectHook, ProjectScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
 
@@ -199,6 +200,8 @@ export interface Worktree {
   problem: string | null;
   /** Where its checkout is: on this computer, or on the project's cloud machine (paths are inside the machine). */
   placement: Placement;
+  /** Created for or attached to the project's board; shown with a Board badge in the sidebar. */
+  boardManaged?: boolean;
 }
 
 /**
@@ -275,6 +278,8 @@ export interface Project {
   scripts?: ProjectScript[];
   /** Lifecycle hooks that run automatically on worktree or agent events. */
   hooks?: ProjectHook[];
+  /** Custom board stages; defaults to Plan -> Build -> Review -> Ship when absent. */
+  board?: ProjectBoard;
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'waiting';
@@ -321,6 +326,8 @@ export interface ThreadSummary {
    * from the bot's conversation, until the user sends one a message and it becomes theirs.
    */
   privateTo?: string;
+  /** Board stage and gate state when this thread is on its project's board. */
+  board?: ThreadBoardState;
 }
 
 export interface Workspace {

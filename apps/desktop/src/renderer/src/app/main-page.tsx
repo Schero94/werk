@@ -344,6 +344,17 @@ export function MainPage(props: Props): ReactNode {
         <ProjectPage
           key={editingProject?.id ?? 'new'}
           project={editingProject ?? undefined}
+          threads={
+            editingProject
+              ? workspace.threads.filter(
+                  t =>
+                    t.projectId === editingProject.id &&
+                    !t.automationId &&
+                    !t.reviewOf &&
+                    !t.privateTo,
+                )
+              : []
+          }
           tab={props.projectTab}
           onClose={nav.closeProject}
         />

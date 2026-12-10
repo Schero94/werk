@@ -6,6 +6,7 @@ import type {HostEnv} from './env';
 import {HostEvents} from './events';
 import {refreshRepoIdentities} from './git/repo-identity';
 import {agentSessionsHandlers} from './handlers/agent-sessions-handlers';
+import {boardHandlers} from './handlers/board-handlers';
 import {botHandlers} from './handlers/bot-handlers';
 import {bundleHandlers} from './handlers/bundle-handlers';
 import {checksHandlers} from './handlers/checks-handlers';
@@ -55,6 +56,7 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx, worktrees),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
+    ...boardHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
     ...scriptsHandlers(ctx),

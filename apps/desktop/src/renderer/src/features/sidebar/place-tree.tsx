@@ -1,3 +1,4 @@
+import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
   BranchPr,
@@ -9,7 +10,7 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon} from 'lucide-react';
+import {CloudIcon, Columns3Icon, GitBranchIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {
@@ -498,7 +499,35 @@ export function PlaceTree({
                 new Set(w.repos.map(r => r.branch)).size > 1 ||
                 Boolean(branch && w.name !== branch)
               }
-              branch={worktreeBranch(w)}
+              branch={(() => {
+                const boardThread = own.find(t => Boolean(t.board));
+                const isBoardWorktree = Boolean(w.boardManaged || boardThread);
+                if (!isBoardWorktree) return worktreeBranch(w);
+                const stageName = boardThread?.board
+                  ? (projectBoardStages(project.board).find(
+                      s => s.id === boardThread.board!.stageId,
+                    )?.name ?? boardThread.board.stageId)
+                  : null;
+
+                return (
+                  <span className="inline-flex max-w-full items-center gap-1.5">
+                    {worktreeBranch(w)}
+                    <span
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-cta/12 px-1.5 py-px text-[10px] font-medium text-cta"
+                      title={
+                        stageName
+                          ? `Board worktree · ${stageName}`
+                          : 'Created by Board'
+                      }
+                    >
+                      <Columns3Icon size={9} className="shrink-0" />
+                      <span>
+                        {stageName ? `Board · ${stageName}` : 'Board'}
+                      </span>
+                    </span>
+                  </span>
+                );
+              })()}
               pending={
                 going && (
                   <RemovingLine

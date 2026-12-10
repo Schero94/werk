@@ -268,6 +268,13 @@ export const AppProposal = z.discriminatedUnion('domain', [
     /** Why, in the bot's words. */
     reason: z.string().max(500).optional(),
   }),
+  z.object({
+    domain: z.literal('board'),
+    action: z.enum(['send', 'move', 'send_back', 'remove']),
+    title: z.string().max(400),
+    stage: z.string().max(60).optional(),
+    reason: z.string().max(500).optional(),
+  }),
 ]);
 export type AppProposal = z.infer<typeof AppProposal>;
 export type ThreadPlace = z.infer<typeof ThreadPlace>;
@@ -282,6 +289,7 @@ export const APP_TOOLS = {
   project: 'loop_workspace',
   thread: 'loop_threads',
   bot: 'loop_bots',
+  board: 'loop_board',
 } as const satisfies Record<AppDomain, string>;
 
 /** A proposal in one line, for clients that show it as text. */
@@ -312,6 +320,16 @@ export function describeProposal(p: AppProposal): string {
     return p.action === 'create'
       ? `Make a new bot: ${p.name}`
       : `Change ${p.name}'s settings: ${p.changes.map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`;
+
+  if (p.domain === 'board') {
+    if (p.action === 'send')
+      return `Send "${p.title}" to the board${p.stage ? ` (${p.stage})` : ''}`;
+    if (p.action === 'send_back')
+      return `Send "${p.title}" back to ${p.stage ?? 'earlier stage'}${p.reason ? `: ${p.reason}` : ''}`;
+    if (p.action === 'remove') return `Remove "${p.title}" from the board`;
+
+    return `Move "${p.title}" to ${p.stage ?? 'next stage'}`;
+  }
 
   return describeSettings(p.request, p.subject);
 }

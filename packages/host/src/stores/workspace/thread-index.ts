@@ -97,6 +97,7 @@ export class ThreadIndex {
       ...(run?.effort && {effort: run.effort}),
       ...(run?.network && {network: run.network}),
       ...(run?.contextLimit && {contextLimit: run.contextLimit}),
+      ...(run?.board && {board: run.board}),
     };
 
     this.file.data.threads.push(thread);
@@ -207,6 +208,17 @@ export class ThreadIndex {
     this.file.save();
   }
 
+  /** Sets or clears a thread's board state. */
+  setBoard(threadId: string, board: ThreadMeta['board']): void {
+    this.file.refresh();
+    const t = this.get(threadId);
+    if (!t) return;
+    if (board) t.board = board;
+    else delete t.board;
+    t.updatedAt = Date.now();
+    this.file.save();
+  }
+
   /** Moves a thread to another project's main checkout. */
   setProject(threadId: string, projectId: string): void {
     this.file.refresh();
@@ -214,6 +226,7 @@ export class ThreadIndex {
     if (!t) return;
     t.projectId = projectId;
     t.worktreeId = null;
+    delete t.board;
     this.file.save();
   }
 

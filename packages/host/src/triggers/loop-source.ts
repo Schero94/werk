@@ -218,4 +218,89 @@ export class LoopTriggerSource implements TriggerSource {
       ...(thread && info.threadId ? {threadId: info.threadId} : {}),
     });
   }
+
+  boardStageEntered(info: {
+    threadId: string;
+    stageId: string;
+    stageName: string;
+    fromStageName?: string;
+    branch?: string | null;
+  }): void {
+    if (!this.emit) return;
+    const p = this.place(info.threadId);
+    if (!p) return;
+
+    this.emit({
+      source: 'loop',
+      type: 'board.stage.entered',
+      at: this.now(),
+      fields: {stage: info.stageId, project: p.projectId},
+      summary: `"${p.title}" entered ${info.stageName}`,
+      details: [
+        ...p.lines,
+        {label: 'Stage', value: info.stageName},
+        ...(info.fromStageName
+          ? [{label: 'From', value: info.fromStageName}]
+          : []),
+        ...(info.branch ? [{label: 'Branch', value: info.branch}] : []),
+      ],
+      threadId: info.threadId,
+    });
+  }
+
+  boardStageLeft(info: {
+    threadId: string;
+    stageId: string;
+    stageName: string;
+    toStageName: string;
+    branch?: string | null;
+  }): void {
+    if (!this.emit) return;
+    const p = this.place(info.threadId);
+    if (!p) return;
+
+    this.emit({
+      source: 'loop',
+      type: 'board.stage.left',
+      at: this.now(),
+      fields: {stage: info.stageId, project: p.projectId},
+      summary: `"${p.title}" left ${info.stageName} for ${info.toStageName}`,
+      details: [
+        ...p.lines,
+        {label: 'Left stage', value: info.stageName},
+        {label: 'Next stage', value: info.toStageName},
+        ...(info.branch ? [{label: 'Branch', value: info.branch}] : []),
+      ],
+      threadId: info.threadId,
+    });
+  }
+
+  boardSentBack(info: {
+    threadId: string;
+    stageId: string;
+    stageName: string;
+    fromStageName: string;
+    reason?: string;
+    branch?: string | null;
+  }): void {
+    if (!this.emit) return;
+    const p = this.place(info.threadId);
+    if (!p) return;
+
+    this.emit({
+      source: 'loop',
+      type: 'board.sent_back',
+      at: this.now(),
+      fields: {stage: info.stageId, project: p.projectId},
+      summary: `"${p.title}" was sent back from ${info.fromStageName} to ${info.stageName}`,
+      details: [
+        ...p.lines,
+        {label: 'Stage', value: info.stageName},
+        {label: 'Sent back from', value: info.fromStageName},
+        ...(info.reason ? [{label: 'Reason', value: info.reason}] : []),
+        ...(info.branch ? [{label: 'Branch', value: info.branch}] : []),
+      ],
+      threadId: info.threadId,
+    });
+  }
 }

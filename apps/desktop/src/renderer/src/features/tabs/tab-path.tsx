@@ -1,7 +1,9 @@
+import type {BoardStage} from '@n8n-loop/protocol/host-api/board';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ChevronDownIcon,
+  Columns3Icon,
   CopyIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -16,6 +18,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
@@ -23,6 +28,7 @@ import {canExport, openExport} from '@/features/thread-bundle';
 import {archiveThreads} from '@/lib/archive';
 import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 /** Matches the title bar's breadcrumb items, so the path reads as one line. */
@@ -44,6 +50,7 @@ export function TabPath({
   covered,
   onConversation,
   onNewThread,
+  boardStages,
   archivable = true,
   archivedAt = null,
   onViewArchived,
@@ -61,6 +68,8 @@ export function TabPath({
   onConversation: () => void;
   /** Starts a new thread in the same place, from the thread's menu. */
   onNewThread?: () => void;
+  /** Project board stages; omitted for bot threads so "Send to board" is hidden. */
+  boardStages?: readonly BoardStage[];
   /** Whether the thread's menu offers to archive it; a bot's conversation can't be. */
   archivable?: boolean;
   /** When the thread was archived, or null for an active thread. */
@@ -84,6 +93,7 @@ export function TabPath({
         covered={covered}
         onConversation={onConversation}
         onNewThread={onNewThread}
+        boardStages={boardStages}
         archivable={archivable}
         archivedAt={archivedAt}
         onViewArchived={onViewArchived}
@@ -129,6 +139,7 @@ function ThreadStep({
   covered,
   onConversation,
   onNewThread,
+  boardStages,
   archivable,
   archivedAt,
   onViewArchived,
@@ -141,6 +152,7 @@ function ThreadStep({
   covered: boolean;
   onConversation: () => void;
   onNewThread?: () => void;
+  boardStages?: readonly BoardStage[];
   archivable: boolean;
   archivedAt: number | null;
   onViewArchived?: () => void;
@@ -289,6 +301,38 @@ function ThreadStep({
                     <ComposeIcon size={13} />
                     New thread
                   </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {archivable && boardStages && boardStages.length > 0 && (
+                <>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger>
+                      <Columns3Icon size={13} />
+                      Send to board
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent sideOffset={4} className="min-w-36">
+                      {boardStages.map(stage => (
+                        <DropdownMenuItem
+                          key={stage.id}
+                          onClick={() =>
+                            void host
+                              .sendToBoard({threadId, stageId: stage.id})
+                              .catch(err =>
+                                notify(
+                                  err instanceof Error
+                                    ? err.message
+                                    : String(err),
+                                  'error',
+                                ),
+                              )
+                          }
+                        >
+                          {stage.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
                   <DropdownMenuSeparator />
                 </>
               )}

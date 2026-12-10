@@ -19,6 +19,9 @@ export const TRIGGER_EVENT_TYPES = [
   'git.finished',
   'git.committed',
   'thread.archived',
+  'board.stage.entered',
+  'board.stage.left',
+  'board.sent_back',
 ] as const;
 export const TriggerEventType = z.enum(TRIGGER_EVENT_TYPES);
 export type TriggerEventType = z.infer<typeof TriggerEventType>;
@@ -52,6 +55,7 @@ export interface TriggerFieldSpec {
  */
 export const TRIGGER_SUBJECTS = [
   {id: 'thread', label: 'A thread'},
+  {id: 'board', label: 'A board thread'},
   {id: 'branch', label: 'A branch update'},
   {id: 'commit', label: 'A commit'},
 ] as const;
@@ -81,6 +85,18 @@ const PROJECT_FIELD: TriggerFieldSpec = {
   label: 'Project',
   any: 'Any project',
   projects: true,
+};
+
+const STAGE_FIELD: TriggerFieldSpec = {
+  key: 'stage',
+  label: 'Stage',
+  any: 'Any stage',
+  options: [
+    {value: 'plan', label: 'Plan'},
+    {value: 'build', label: 'Build'},
+    {value: 'review', label: 'Review'},
+    {value: 'ship', label: 'Ship'},
+  ],
 };
 
 /** A catalog entry, its label made from its subject and action so the two never disagree. */
@@ -234,6 +250,37 @@ export const TRIGGER_EVENTS: readonly TriggerEventSpec[] = [
       'A thread in one of your projects is archived, by hand or with its worktree.',
     fields: [PROJECT_FIELD],
     example: 'Move its Linear issue to Done if the work landed.',
+  }),
+  event({
+    type: 'board.stage.entered',
+    source: 'loop',
+    subject: 'board',
+    action: 'enters a stage',
+    description:
+      'A thread on a project board moves into a stage (for example Plan, Build, Review, or Ship).',
+    fields: [STAGE_FIELD, PROJECT_FIELD],
+    example:
+      'Review the diff in this worktree and either advance to Ship or send it back to Build with a reason.',
+  }),
+  event({
+    type: 'board.stage.left',
+    source: 'loop',
+    subject: 'board',
+    action: 'leaves a stage',
+    description:
+      'A thread on a project board moves out of a stage into another stage.',
+    fields: [STAGE_FIELD, PROJECT_FIELD],
+    example: 'Post a quick update to Slack when work leaves Review.',
+  }),
+  event({
+    type: 'board.sent_back',
+    source: 'loop',
+    subject: 'board',
+    action: 'is sent back',
+    description:
+      'A thread on a project board is sent back to an earlier stage with a reason.',
+    fields: [STAGE_FIELD, PROJECT_FIELD],
+    example: 'Summarize why it was sent back and help fix the issue.',
   }),
 ];
 

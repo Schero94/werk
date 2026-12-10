@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKTREE_COPY,
   type Project,
   type ProjectIcon,
+  type ThreadSummary,
   type WorktreeCopy,
   worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
@@ -47,6 +48,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {BoardPage} from '@/features/board/board-page';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
@@ -102,10 +104,12 @@ const splitPatterns = (s: string) =>
 /** Creates a project, or edits one when `project` is given. Editing uses the settings layout and `tab`. */
 export function ProjectPage({
   project,
+  threads = [],
   tab = 'general',
   onClose,
 }: {
   project?: Project;
+  threads?: ThreadSummary[];
   tab?: ProjectTabId;
   onClose: () => void;
 }) {
@@ -351,6 +355,24 @@ export function ProjectPage({
   }
 
   const current = PROJECT_TABS.find(t => t.id === tab)!;
+
+  if (tab === 'board') {
+    return (
+      <div
+        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
+        onKeyDown={e => e.key === 'Escape' && onClose()}
+      >
+        <BoardPage
+          project={project}
+          threads={threads}
+          onOpenThread={id => {
+            void host.openThread(id);
+            onClose();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <Page wide onKeyDown={e => e.key === 'Escape' && onClose()}>

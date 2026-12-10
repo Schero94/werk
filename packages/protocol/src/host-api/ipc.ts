@@ -34,6 +34,15 @@ import type {
   ThreadArtifact,
 } from './artifacts.ts';
 import {
+  ApproveBoardCardInput,
+  MoveBoardCardInput,
+  type MoveBoardCardResult,
+  RemoveFromBoardInput,
+  SendToBoardInput,
+  type SendToBoardResult,
+  UpdateBoardConfigInput,
+} from './board.ts';
+import {
   type Bot,
   type BotActivity,
   BotInput,
@@ -1046,6 +1055,18 @@ export const invokes = {
   accountOptimizeStorage: returns<StorageOptimizeResult>()(none),
   /** Reads `gh auth token` on this computer and saves it into settings if it changed. */
   syncGhToken: returns<GhTokenSyncResult>()(none),
+  /** Sends a new item (creating a worktree + thread) or an existing thread onto a project's board. */
+  sendToBoard: returns<SendToBoardResult>()(z.tuple([SendToBoardInput])),
+  /** Moves a thread on the board to another stage (or pauses if the current stage is gated). */
+  moveBoardCard: returns<MoveBoardCardResult>()(z.tuple([MoveBoardCardInput])),
+  /** Approves a gated board thread and advances it to its next stage. */
+  approveBoardCard: returns<MoveBoardCardResult>()(
+    z.tuple([ApproveBoardCardInput]),
+  ),
+  /** Removes a thread from the board without archiving or deleting the thread. */
+  removeFromBoard: returns()(z.tuple([RemoveFromBoardInput])),
+  /** Updates a project's board stages (names, prompts, gates). */
+  updateBoardConfig: returns()(z.tuple([UpdateBoardConfigInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {

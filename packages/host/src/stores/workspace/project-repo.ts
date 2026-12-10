@@ -282,6 +282,27 @@ export class ProjectRepo {
     this.file.save();
   }
 
+  /** Marks a worktree as created for or attached to the project's board. */
+  markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
+    this.file.refresh();
+    const worktree = this.worktree(projectId, worktreeId);
+    if (!worktree || worktree.boardManaged) return;
+    worktree.boardManaged = true;
+    this.file.save();
+  }
+
+  /** Saves the project's custom board stages. */
+  updateBoard(
+    projectId: string,
+    board: NonNullable<StoredProject['board']>,
+  ): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    project.board = board;
+    this.file.save();
+  }
+
   /** Drops the worktree from the project, unsaved; the caller moves its threads and saves. Returns whether it found the project. */
   forgetWorktree(projectId: string, worktreeId: string): boolean {
     const project = this.get(projectId);

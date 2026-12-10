@@ -11,6 +11,7 @@ import {
 import {mcpAppTool} from '@n8n-loop/mcp';
 
 import type {AppContext} from '../app-context';
+import {boardToolProvider} from '../board/board-tool';
 import {botGuidance} from '../bots/bot-guidance';
 import {botHandoffTools} from '../bots/bot-handoff';
 import {botSettingsTools} from '../bots/bot-settings-tool';
@@ -118,6 +119,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     if (review) return mergeProviders(subagents, skills, review);
 
     const isBot = Boolean(ctx.bots.ofThread(threadId));
+    const boardTool = boardToolProvider(ctx, threadId);
     const botSettings = botSettingsTools({
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
@@ -188,8 +190,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
-      // A bot gets loop_bots directly; regular threads get it deferred in the loop namespace via appTools below.
-      ...(isBot ? [botSettings] : []),
+      // A bot gets loop_bots and loop_board directly; regular threads get them deferred in the loop namespace via appTools below.
+      ...(isBot ? [botSettings, boardTool] : []),
       ctx.userEdits.guidance(threadId),
       displayTools({
         guide: codeGuideTools({
@@ -235,7 +237,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           project: threadProjectHost(ctx, threadId),
         }),
         threads: threadStarterHost(ctx, threadId),
-        ...(!isBot && {bots: botSettings.tools.loop_bots}),
+        ...(!isBot && {
+          bots: botSettings.tools.loop_bots,
+          board: boardTool.tools.loop_board,
+        }),
         // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
         // run while nobody watches, and the thread asks the user itself before anything risky.
         ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),

@@ -33,6 +33,8 @@ export interface AppToolsOptions {
   threads?: ThreadStarterHost;
   /** Creating and managing bots; provided by the host since core doesn't know bots. */
   bots?: Tool;
+  /** Sending threads to and moving threads along a workspace's board; provided by the host. */
+  board?: Tool;
   /** A bot's conversation: the threads it starts are its tasks, which report back to it. */
   threadsReportBack?: boolean;
   /** Which of these changes the user lets run without a card; each asks when absent or false. */
@@ -66,6 +68,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       }),
     });
   if (opts.bots) deferred[APP_TOOLS.bot] = opts.bots;
+  if (opts.board) deferred[APP_TOOLS.board] = opts.board;
   if (Object.keys(deferred).length === 0) return {tools: {}};
   const setupTools = [
     ...(opts.mcp ? [APP_TOOLS.mcp] : []),
@@ -95,8 +98,12 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${ROKURA_NAMESPACE} namespace): changes are shown to the user on a card they approve.`
     : '';
 
+  const board = opts.board
+    ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${ROKURA_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
+    : '';
+
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}`;
+  const body = `You run inside n8n Loop. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
@@ -113,6 +120,9 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       : []),
     ...(opts.threads ? ['starting, messaging, and updating threads'] : []),
     ...(opts.bots ? ['creating and managing bots'] : []),
+    ...(opts.board
+      ? ['sending and moving threads on the workspace board']
+      : []),
   ];
 
   const namespace: ToolNamespace = {

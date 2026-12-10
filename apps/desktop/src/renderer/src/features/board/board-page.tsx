@@ -1,0 +1,876 @@
+import {
+  type BoardStage,
+  type BoardStageGate,
+  projectBoardStages,
+} from '@n8n-loop/protocol/host-api/board';
+import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  Project,
+  ThreadSummary,
+  Worktree,
+} from '@n8n-loop/protocol/host-api/types';
+import {
+  ArrowRightIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  Columns3Icon,
+  CornerUpLeftIcon,
+  GitBranchIcon,
+  PlusIcon,
+  SlidersHorizontalIcon,
+  XIcon,
+} from 'lucide-react';
+import {type FormEvent, useMemo, useState} from 'react';
+
+import {Button} from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {BotFace} from '@/features/bots/bot-face';
+import {useBots} from '@/features/bots/use-bots';
+import {host} from '@/lib/host';
+import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
+
+const BOARD_EVENTS = new Set([
+  'board.stage.entered',
+  'board.stage.left',
+  'board.sent_back',
+]);
+
+/** Bots that have at least one enabled trigger listening to this project + stage. */
+function botsForStage(
+  bots: readonly Bot[],
+  projectId: string,
+  stageId: string,
+): Bot[] {
+  return bots.filter(bot =>
+    (bot.triggers ?? []).some(t => {
+      if (!t.enabled || !BOARD_EVENTS.has(t.when.event)) return false;
+      const projects = t.when.match?.project;
+      if (projects?.length && !projects.includes(projectId)) return false;
+      const stages = t.when.match?.stage;
+      if (stages?.length && !stages.includes(stageId)) return false;
+
+      return true;
+    }),
+  );
+}
+
+function worktreeBranch(
+  worktrees: readonly Worktree[],
+  worktreeId: string | null,
+): string | null {
+  if (!worktreeId) return null;
+  const w = worktrees.find(x => x.id === worktreeId);
+
+  return w?.repos[0]?.branch ?? w?.name ?? null;
+}
+
+export function BoardPage({
+  project,
+  threads,
+  onOpenThread,
+}: {
+  project: Project;
+  threads: ThreadSummary[];
+  onOpenThread: (threadId: string) => void;
+}) {
+  const stages = useMemo(
+    () => projectBoardStages(project.board),
+    [project.board],
+  );
+
+  const botsView = useBots();
+  const bots = botsView?.bots ?? [];
+
+  const [draftTitle, setDraftTitle] = useState('');
+  const [sending, setSending] = useState(false);
+  const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());
+  const [error, setError] = useState<string | null>(null);
+  const [editingStageId, setEditingStageId] = useState<string | null>(null);
+  const [sendBackCard, setSendBackCard] = useState<{
+    threadId: string;
+    toStageId: string;
+  } | null>(null);
+
+  const [sendBackReason, setSendBackReason] = useState('');
+
+  function markBusy(id: string, busy: boolean) {
+    setBusyIds(prev => {
+      const next = new Set(prev);
+      if (busy) next.add(id);
+      else next.delete(id);
+
+      return next;
+    });
+  }
+
+  const activeThreads = useMemo(
+    () => threads.filter(t => !t.archivedAt && !t.reviewOf && !t.privateTo),
+    [threads],
+  );
+
+  const boardThreads = useMemo(
+    () => activeThreads.filter(t => Boolean(t.board)),
+    [activeThreads],
+  );
+
+  const offBoardThreads = useMemo(
+    () => activeThreads.filter(t => !t.board).slice(0, 12),
+    [activeThreads],
+  );
+
+  const byStage = useMemo(() => {
+    const map = new Map<string, ThreadSummary[]>();
+    for (const s of stages) map.set(s.id, []);
+    const fallbackId = stages[0]!.id;
+
+    for (const t of boardThreads) {
+      const id = map.has(t.board!.stageId) ? t.board!.stageId : fallbackId;
+      map.get(id)!.push(t);
+    }
+
+    return map;
+  }, [stages, boardThreads]);
+
+  const attentionCount = useMemo(
+    () =>
+      boardThreads.filter(
+        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
+      ).length,
+    [boardThreads],
+  );
+
+  const editingStage = editingStageId
+    ? (stages.find(s => s.id === editingStageId) ?? null)
+    : null;
+
+  async function handleSendNew(e: FormEvent) {
+    e.preventDefault();
+    const title = draftTitle.trim();
+    if (!title || sending) return;
+    setSending(true);
+    setError(null);
+
+    try {
+      await host.sendToBoard({
+        projectId: project.id,
+        title,
+        stageId: stages[0]!.id,
+      });
+
+      setDraftTitle('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function handleSendExisting(threadId: string, stageId: string) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await host.sendToBoard({threadId, stageId});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleApprove(threadId: string) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await host.approveBoardCard({threadId});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleMove(
+    threadId: string,
+    toStageId: string,
+    opts?: {reason?: string; force?: boolean},
+  ) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await host.moveBoardCard({
+        threadId,
+        toStageId,
+        ...(opts?.reason && {reason: opts.reason}),
+        force: opts?.force ?? true,
+      });
+
+      setSendBackCard(null);
+      setSendBackReason('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleRemove(threadId: string) {
+    if (busyIds.has(threadId)) return;
+    markBusy(threadId, true);
+    setError(null);
+
+    try {
+      await host.removeFromBoard({threadId});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      markBusy(threadId, false);
+    }
+  }
+
+  async function handleSaveStage(updated: BoardStage) {
+    const next = stages.map(s => (s.id === updated.id ? updated : s));
+    setError(null);
+    await host.updateBoardConfig({
+      projectId: project.id,
+      board: {stages: next},
+    });
+
+    setEditingStageId(null);
+  }
+
+  return (
+    <div
+      className="relative flex h-full min-h-0 flex-col bg-canvas text-ink"
+      onKeyDown={e => {
+        if (e.key !== 'Escape') return;
+
+        if (editingStageId) {
+          e.stopPropagation();
+          setEditingStageId(null);
+        } else if (sendBackCard) {
+          e.stopPropagation();
+          setSendBackCard(null);
+        } else if (
+          e.target instanceof HTMLElement &&
+          (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')
+        ) {
+          e.stopPropagation();
+          e.target.blur();
+        }
+      }}
+    >
+      {/* Header + Send to board bar */}
+      <div className="flex flex-wrap items-center gap-3 border-b border-hairline-soft px-6 py-4">
+        <div className="flex items-center gap-2.5">
+          <Columns3Icon size={16} className="text-muted-ink" />
+          <h1 className="text-[15px] font-medium tracking-[-0.01em]">
+            {project.name} Board
+          </h1>
+          <span className="rounded-full bg-surface-card px-2 py-0.5 text-[11px] text-muted-ink">
+            {boardThreads.length}{' '}
+            {boardThreads.length === 1 ? 'thread' : 'threads'}
+          </span>
+          {attentionCount > 0 && (
+            <span className="rounded-full bg-warning-ink/15 px-2 py-0.5 text-[11px] font-medium text-warning-ink">
+              {attentionCount} needs you
+            </span>
+          )}
+        </div>
+
+        <form
+          onSubmit={e => void handleSendNew(e)}
+          className="ml-auto flex min-w-[280px] flex-1 max-w-[520px] items-center gap-1.5"
+        >
+          <div className="flex flex-1 items-center gap-2 rounded-[10px] border border-hairline bg-surface px-3 py-1.5 focus-within:border-cta">
+            <PlusIcon size={14} className="shrink-0 text-muted-ink" />
+            <input
+              type="text"
+              value={draftTitle}
+              onChange={e => setDraftTitle(e.target.value)}
+              placeholder="Send to board… (creates a worktree + thread)"
+              disabled={sending}
+              className="w-full bg-transparent text-[13px] text-ink placeholder:text-muted-soft focus:outline-none"
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!draftTitle.trim() || sending}
+          >
+            {sending ? 'Sending…' : 'Send'}
+          </Button>
+
+          {offBoardThreads.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    title="Send an existing thread to the board"
+                  />
+                }
+              >
+                Existing thread
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="max-h-72 w-72 overflow-y-auto"
+              >
+                {offBoardThreads.map(t => (
+                  <DropdownMenuItem
+                    key={t.id}
+                    onClick={() => void handleSendExisting(t.id, stages[0]!.id)}
+                  >
+                    <span className="truncate">{t.title}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </form>
+      </div>
+
+      {error && (
+        <div className="flex items-center justify-between border-b border-danger/25 bg-danger/10 px-6 py-2 text-[12px] text-danger">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="text-danger/80 hover:text-danger"
+          >
+            <XIcon size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Conveyor belt */}
+      <div className="flex min-h-0 flex-1 overflow-x-auto px-6 py-5">
+        <div className="flex min-w-full items-stretch gap-3">
+          {stages.map((stage, idx) => {
+            const cards = byStage.get(stage.id) ?? [];
+            const stageBots = botsForStage(bots, project.id, stage.id);
+            const nextStage = stages[idx + 1];
+            const prevStage = stages[idx - 1];
+
+            return (
+              <div
+                key={stage.id}
+                className="flex min-w-[260px] flex-1 flex-col rounded-[14px] border border-hairline-soft bg-surface/60"
+              >
+                {/* Stage header */}
+                <div className="flex items-center justify-between gap-2 border-b border-hairline-soft px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingStageId(stage.id)}
+                    className="group flex min-w-0 flex-1 items-center gap-2 text-left"
+                    title="Configure stage prompt, gate, and bots"
+                  >
+                    <span className="text-[12.5px] font-medium text-ink">
+                      {stage.name}
+                    </span>
+                    <span className="text-[11px] text-muted-soft tabular-nums">
+                      {cards.length}
+                    </span>
+                    {stage.gate === 'you' && (
+                      <span className="rounded bg-warning-ink/12 px-1.5 py-0.5 text-[10px] font-medium text-warning-ink">
+                        Gate
+                      </span>
+                    )}
+                    <SlidersHorizontalIcon
+                      size={12}
+                      className="ml-auto shrink-0 text-muted-soft opacity-0 transition-opacity group-hover:opacity-100"
+                    />
+                  </button>
+
+                  {stageBots.length > 0 && (
+                    <div className="flex shrink-0 items-center -space-x-1">
+                      {stageBots.slice(0, 3).map(bot => (
+                        <span
+                          key={bot.id}
+                          title={`Bot: ${bot.name}`}
+                          className="rounded-full ring-1 ring-surface"
+                        >
+                          <BotFace
+                            face={bot.face}
+                            shape={bot.shape}
+                            size={16}
+                            seed={bot.name}
+                          />
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Cards */}
+                <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-2.5">
+                  {cards.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center rounded-[10px] border border-dashed border-hairline-soft/70 px-3 py-8 text-center text-[12px] text-muted-soft">
+                      {idx === 0
+                        ? 'Send a task above to start'
+                        : 'Nothing here'}
+                    </div>
+                  ) : (
+                    cards.map(card => {
+                      const b = card.board!;
+                      const branch = worktreeBranch(
+                        project.worktrees,
+                        card.worktreeId,
+                      );
+
+                      const isBusy = busyIds.has(card.id);
+                      const isSendingBack = sendBackCard?.threadId === card.id;
+
+                      return (
+                        <div
+                          key={card.id}
+                          className={cn(
+                            'group flex flex-col gap-2 rounded-[11px] border bg-surface-card p-3 transition-colors',
+                            b.status === 'waiting'
+                              ? 'border-warning-ink/40'
+                              : b.status === 'sent-back'
+                                ? 'border-danger/40'
+                                : 'border-hairline-soft hover:border-hairline',
+                          )}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenThread(card.id)}
+                              className="min-w-0 flex-1 text-left text-[13px] font-medium leading-snug text-ink hover:underline"
+                            >
+                              {card.title}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemove(card.id)}
+                              disabled={isBusy}
+                              title="Remove from board"
+                              className="shrink-0 rounded p-0.5 text-muted-soft opacity-0 transition-opacity hover:bg-hairline-soft hover:text-ink group-hover:opacity-100"
+                            >
+                              <XIcon size={12} />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-ink">
+                            <StatusPill
+                              status={b.status}
+                              running={card.status === 'running'}
+                            />
+                            {branch && (
+                              <span className="inline-flex max-w-[165px] items-center gap-1 truncate rounded bg-surface px-1.5 py-0.5 font-mono text-[10.5px] text-muted-ink">
+                                <GitBranchIcon size={10} className="shrink-0" />
+                                <span className="truncate">{branch}</span>
+                              </span>
+                            )}
+                            <span className="ml-auto text-[10.5px] text-muted-soft">
+                              {relativeTime(b.updatedAt)}
+                            </span>
+                          </div>
+
+                          {b.status === 'sent-back' && b.sentBackReason && (
+                            <p className="rounded-[8px] bg-danger/8 px-2 py-1.5 text-[11.5px] leading-snug text-danger">
+                              {b.sentBackReason}
+                            </p>
+                          )}
+
+                          {isSendingBack ? (
+                            <div className="flex flex-col gap-1.5 pt-1">
+                              <input
+                                type="text"
+                                autoFocus
+                                value={sendBackReason}
+                                onChange={e =>
+                                  setSendBackReason(e.target.value)
+                                }
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter' && !isBusy) {
+                                    void handleMove(
+                                      card.id,
+                                      sendBackCard.toStageId,
+                                      {
+                                        reason:
+                                          sendBackReason.trim() || undefined,
+                                        force: true,
+                                      },
+                                    );
+                                  } else if (e.key === 'Escape') {
+                                    e.stopPropagation();
+                                    setSendBackCard(null);
+                                  }
+                                }}
+                                placeholder="Why send it back?"
+                                className="w-full rounded-[7px] border border-hairline bg-surface px-2 py-1 text-[12px] text-ink placeholder:text-muted-soft focus:border-cta focus:outline-none"
+                              />
+                              <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => setSendBackCard(null)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 px-2 text-[11px]"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    void handleMove(
+                                      card.id,
+                                      sendBackCard.toStageId,
+                                      {
+                                        reason:
+                                          sendBackReason.trim() || undefined,
+                                        force: true,
+                                      },
+                                    )
+                                  }
+                                >
+                                  Send back
+                                </Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              {b.status === 'waiting' ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-6 gap-1 px-2 text-[11px]"
+                                  disabled={isBusy}
+                                  onClick={() => void handleApprove(card.id)}
+                                >
+                                  <CheckIcon size={11} />
+                                  Approve
+                                </Button>
+                              ) : (
+                                nextStage && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    className="h-6 gap-1 px-2 text-[11px]"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleMove(card.id, nextStage.id, {
+                                        force: true,
+                                      })
+                                    }
+                                  >
+                                    {nextStage.name}
+                                    <ArrowRightIcon size={11} />
+                                  </Button>
+                                )
+                              )}
+
+                              {prevStage && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 gap-1 px-2 text-[11px] text-muted-ink hover:text-ink"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setSendBackCard({
+                                      threadId: card.id,
+                                      toStageId: prevStage.id,
+                                    });
+
+                                    setSendBackReason('');
+                                  }}
+                                >
+                                  <CornerUpLeftIcon size={11} />
+                                  Back
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Stage settings slide-over drawer */}
+      {editingStage && (
+        <StageDrawer
+          key={editingStage.id}
+          stage={editingStage}
+          bots={botsForStage(bots, project.id, editingStage.id)}
+          onClose={() => setEditingStageId(null)}
+          onSave={handleSaveStage}
+        />
+      )}
+    </div>
+  );
+}
+
+function StatusPill({
+  status,
+  running,
+}: {
+  status: 'working' | 'waiting' | 'sent-back' | 'done';
+  running: boolean;
+}) {
+  if (status === 'waiting') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink">
+        <span className="size-1.5 rounded-full bg-warning-ink" />
+        Waiting for you
+      </span>
+    );
+  }
+
+  if (status === 'sent-back') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-danger/15 px-1.5 py-0.5 text-[10.5px] font-medium text-danger">
+        <span className="size-1.5 rounded-full bg-danger" />
+        Sent back
+      </span>
+    );
+  }
+
+  if (status === 'done') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
+        <span className="size-1.5 rounded-full bg-success-ink" />
+        Done
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-success-ink/12 px-1.5 py-0.5 text-[10.5px] font-medium text-success-ink">
+      <span
+        className={cn(
+          'size-1.5 rounded-full bg-success-ink',
+          running && 'animate-pulse',
+        )}
+      />
+      {running ? 'Working' : 'In stage'}
+    </span>
+  );
+}
+
+function StageDrawer({
+  stage,
+  bots,
+  onClose,
+  onSave,
+}: {
+  stage: BoardStage;
+  bots: Bot[];
+  onClose: () => void;
+  onSave: (stage: BoardStage) => Promise<void>;
+}) {
+  const [name, setName] = useState(stage.name);
+  const [prompt, setPrompt] = useState(stage.prompt);
+  const [gate, setGate] = useState<BoardStageGate>(stage.gate);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  async function submit() {
+    if (saving || !name.trim()) return;
+    setSaving(true);
+    setSaveError(null);
+
+    try {
+      await onSave({
+        ...stage,
+        name: name.trim(),
+        prompt,
+        gate,
+      });
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div
+      className="absolute inset-y-0 right-0 z-20 flex w-[360px] max-w-full flex-col border-l border-hairline bg-surface shadow-xl"
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className="flex items-center justify-between border-b border-hairline-soft px-4 py-3">
+        <div className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
+          <span>Stage</span>
+          <ChevronRightIcon size={13} className="text-muted-soft" />
+          <span>{stage.name}</span>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded p-1 text-muted-ink hover:bg-hairline-soft hover:text-ink"
+        >
+          <XIcon size={14} />
+        </button>
+      </div>
+
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[11.5px] font-medium text-muted-ink">
+            Name
+          </label>
+          <input
+            type="text"
+            maxLength={60}
+            value={name}
+            onChange={e => setName(e.target.value)}
+            className="rounded-[8px] border border-hairline bg-surface-card px-2.5 py-1.5 text-[13px] text-ink focus:border-cta focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[11.5px] font-medium text-muted-ink">
+            Stage prompt
+          </label>
+          <p className="text-[11px] text-muted-soft">
+            Sent to the thread when it enters this stage. The agent decides when
+            it is done and calls loop_board.
+          </p>
+          <textarea
+            rows={5}
+            maxLength={4000}
+            value={prompt}
+            onChange={e => setPrompt(e.target.value)}
+            className="rounded-[8px] border border-hairline bg-surface-card p-2.5 text-[12.5px] leading-relaxed text-ink focus:border-cta focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <label className="text-[11.5px] font-medium text-muted-ink">
+            Gate
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                {
+                  id: 'auto',
+                  label: 'Auto',
+                  desc: 'Agent moves to next stage',
+                },
+                {
+                  id: 'you',
+                  label: 'Wait for you',
+                  desc: 'Pause for your approval',
+                },
+              ] as const
+            ).map(opt => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setGate(opt.id)}
+                className={cn(
+                  'flex flex-col items-start gap-0.5 rounded-[9px] border px-3 py-2 text-left transition-colors',
+                  gate === opt.id
+                    ? 'border-cta bg-cta/10 text-ink'
+                    : 'border-hairline-soft bg-surface-card text-muted-ink hover:border-hairline',
+                )}
+              >
+                <span className="text-[12px] font-medium text-ink">
+                  {opt.label}
+                </span>
+                <span className="text-[11px] text-muted-soft">{opt.desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <label className="text-[11.5px] font-medium text-muted-ink">
+            Bots listening on this stage
+          </label>
+          {bots.length === 0 ? (
+            <p className="rounded-[9px] border border-dashed border-hairline-soft p-3 text-[12px] text-muted-soft">
+              No bots attached yet. Add a trigger on any bot for{' '}
+              <span className="font-medium text-muted-ink">
+                A board thread enters a stage ({stage.name})
+              </span>
+              .
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              {bots.map(bot => (
+                <div
+                  key={bot.id}
+                  className="flex items-center gap-2 rounded-[9px] border border-hairline-soft bg-surface-card px-2.5 py-2"
+                >
+                  <BotFace
+                    face={bot.face}
+                    shape={bot.shape}
+                    size={18}
+                    seed={bot.name}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12.5px] font-medium text-ink">
+                      {bot.name}
+                    </div>
+                    <div className="truncate text-[11px] text-muted-soft">
+                      {bot.job.split('\n')[0]}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {saveError && (
+        <div className="border-t border-danger/25 bg-danger/10 px-4 py-2 text-[12px] text-danger">
+          {saveError}
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-2 border-t border-hairline-soft px-4 py-3">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={saving}
+          onClick={onClose}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={saving || !name.trim()}
+          onClick={() => void submit()}
+        >
+          {saving ? 'Saving…' : 'Save stage'}
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -2,6 +2,7 @@ import type {AppDomain, AppProposal} from '@n8n-loop/protocol';
 import {type ComponentType, useContext} from 'react';
 
 import type {ProposalCardProps} from '@/components/proposal-card';
+import {BoardProposalCard} from '@/features/board/board-proposal-card';
 import {BotProposalCard} from '@/features/bots/bot-proposal-card';
 import {McpProposalCard} from '@/features/mcp';
 import {MemoryProposalCard} from '@/features/memory/memory-proposal-card';
@@ -27,6 +28,7 @@ const CARDS: {
   project: ProjectProposalCard,
   thread: ThreadProposalCard,
   bot: BotProposalCard,
+  board: BoardProposalCard,
 };
 
 /** A change to Rokura the agent proposed, drawn by its domain's card; it stays in place, live, once answered. */

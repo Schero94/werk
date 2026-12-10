@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {LayoutGridIcon} from 'lucide-react';
+import {Columns3Icon, LayoutGridIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {
@@ -239,6 +239,13 @@ export function ProjectColumn({
   const hasLocalDraft = useHasDraft(newThreadKey(project.id, null, 'local'));
 
   const allIds = sidebarThreads(workspace, project.id).map(t => t.id);
+  const boardAttention = useMemo(
+    () =>
+      own.filter(
+        t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
+      ).length,
+    [own],
+  );
 
   return (
     <>
@@ -285,7 +292,7 @@ export function ProjectColumn({
       />
       <SidebarScroll className="pt-0.5">
         {/* The workspace's own page: every thread in it, with none open. */}
-        <div className="pb-1">
+        <div className="flex flex-col gap-0.5 pb-1">
           <SidebarNav
             active={overviewOpen}
             aria-current={overviewOpen ? 'page' : undefined}
@@ -296,6 +303,15 @@ export function ProjectColumn({
           >
             <LayoutGridIcon size={14} />
             Overview
+          </SidebarNav>
+          <SidebarNav onClick={() => onEditProject(project, 'board')}>
+            <Columns3Icon size={14} />
+            <span className="flex-1 truncate">Board</span>
+            {boardAttention > 0 && (
+              <span className="rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink tabular-nums">
+                {boardAttention}
+              </span>
+            )}
           </SidebarNav>
         </div>
         <SidebarSection

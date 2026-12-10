@@ -1,4 +1,5 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
+import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {Bot} from '@n8n-loop/protocol/host-api/bots';
 import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
 import type {
@@ -2777,6 +2778,11 @@ export function App() {
                           onConversation={toChat}
                           // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
                           onNewThread={openBotOf ? undefined : newThread}
+                          boardStages={
+                            openBotOf || !project
+                              ? undefined
+                              : projectBoardStages(project.board)
+                          }
                           archivable={!openBotOf}
                           archivedAt={archivedAt}
                           onViewArchived={

@@ -4,6 +4,7 @@ import type {
   CoreEvent,
   NetworkAccess,
 } from '@n8n-loop/protocol';
+import type {ThreadBoardState} from '@n8n-loop/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {Project} from '@n8n-loop/protocol/host-api/types';
 
@@ -95,6 +96,8 @@ export interface ThreadMeta {
   effort?: string;
   /** Internet access for its commands, kept like `policy`. */
   network?: NetworkAccess;
+  /** Board stage and gate state when this thread is on its project's board. */
+  board?: ThreadBoardState;
 }
 
 /**
@@ -118,6 +121,7 @@ export type ThreadRunOptions = Pick<
   | 'effort'
   | 'network'
   | 'contextLimit'
+  | 'board'
 > & {
   /** The id to give it, when the caller picked one already; a new one when absent. */
   id?: string;
