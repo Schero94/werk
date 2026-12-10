@@ -120,8 +120,8 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     id: 'proof',
     name: 'Proof',
     prompt:
-      'Collect thorough before/after proof and hand off to a human for final review. Gather as much concrete evidence as possible: benchmarks, screenshots, videos, and check or test outputs. Address any gaps raised by stage bots, then present a clear, concise summary of all evidence and call loop_board with action "move" to pause for human approval.',
-    gate: 'you',
+      'Collect thorough before/after proof and hand off to a human for final review. Gather as much concrete evidence as possible: benchmarks, screenshots, videos, and check or test outputs. Address any gaps raised by stage bots, then present a clear, concise summary of all evidence and call loop_board with action "move" to mark the task done.',
+    gate: 'auto',
   },
 ];
 
@@ -170,11 +170,15 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
   },
 ];
 
-/** Returns a project's configured board stages, falling back to the defaults. */
+/** Returns a project's configured board stages, falling back to the defaults. The final stage is never gated. */
 export function projectBoardStages(
   board?: ProjectBoard | null,
 ): readonly BoardStage[] {
-  return board?.stages?.length ? board.stages : DEFAULT_BOARD_STAGES;
+  const stages = board?.stages?.length ? board.stages : DEFAULT_BOARD_STAGES;
+  const last = stages.at(-1);
+  if (!last || last.gate !== 'you') return stages;
+
+  return [...stages.slice(0, -1), {...last, gate: 'auto'}];
 }
 
 /** Input to send either a brand-new item (creating a worktree + thread) or an existing thread onto the board. */

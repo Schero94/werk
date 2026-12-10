@@ -351,22 +351,16 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
   assert.equal(movedProof.pausedForGate, undefined);
   assert.equal(movedProof.stageId, 'proof');
 
-  // 4. Pause on Proof human gate without force -> waiting for approval
-  const gated = await svc.moveBoardCard({
+  // 4. Move on Proof (final stage, no gate) -> marks done immediately
+  const completed = await svc.moveBoardCard({
     threadId: sent.threadId,
     toStageId: 'proof',
   });
 
-  assert.equal(gated.pausedForGate, true);
-  assert.equal(gated.stageId, 'proof');
-  assert.equal(gated.status, 'waiting');
-  assert.equal(threads.get(sent.threadId)?.board?.status, 'waiting');
-
-  // 5. User approves the final gated card -> marks done!
-  const approved = await svc.approveBoardCard({threadId: sent.threadId});
-  assert.equal(approved.pausedForGate, undefined);
-  assert.equal(approved.stageId, 'proof');
-  assert.equal(approved.status, 'done');
+  assert.equal(completed.pausedForGate, undefined);
+  assert.equal(completed.stageId, 'proof');
+  assert.equal(completed.status, 'done');
+  assert.equal(threads.get(sent.threadId)?.board?.status, 'done');
 
   // 6. Send card back to Build with a reason
   const sentBack = await svc.moveBoardCard({
@@ -517,8 +511,28 @@ test('board guards: duplicate stage IDs, self-moves, bot/review/private/archived
 });
 
 test('approveBoardCard guards and updateBoardConfig stage reconciliation', async () => {
-  const {ctx, threads} = makeFakeContext();
+  const {ctx, projects, threads} = makeFakeContext();
   const svc = boardService(ctx);
+
+  // Saved final stage with gate: 'you' is normalized to 'auto' by projectBoardStages
+  assert.equal(
+    projectBoardStages({
+      stages: [
+        {id: 'prepare', name: 'Prepare', prompt: '', gate: 'auto'},
+        {id: 'proof', name: 'Proof', prompt: '', gate: 'you'},
+      ],
+    }).at(-1)?.gate,
+    'auto',
+  );
+
+  // Configure an intermediate gated stage to test gate pause + approve + reconciliation
+  projects.get('p1').board = {
+    stages: [
+      {id: 'prepare', name: 'Prepare', prompt: '', gate: 'auto'},
+      {id: 'build', name: 'Build', prompt: '', gate: 'you'},
+      {id: 'proof', name: 'Proof', prompt: '', gate: 'auto'},
+    ],
+  };
 
   const sent = await svc.sendToBoard({projectId: 'p1', title: 'Gate test'});
 
@@ -528,14 +542,16 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
     /not waiting for approval/,
   );
 
-  // Move to Proof and hit the final human gate
-  await svc.moveBoardCard({threadId: sent.threadId, toStageId: 'proof'});
+  // Move to Build, then try to advance to Proof -> pauses at Build's gate
+  await svc.moveBoardCard({threadId: sent.threadId, toStageId: 'build'});
   const gated = await svc.moveBoardCard({
     threadId: sent.threadId,
     toStageId: 'proof',
   });
 
   assert.equal(gated.pausedForGate, true);
+  assert.equal(gated.stageId, 'build');
+  assert.equal(gated.status, 'waiting');
   assert.equal(threads.get(sent.threadId).board.pendingStageId, 'proof');
 
   // Duplicate stage IDs rejected in updateBoardConfig
@@ -553,7 +569,7 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
     /Duplicate board stage ID/,
   );
 
-  // Remove 'proof' while card is on 'proof' -> reconciles cleanly and falls back to first stage
+  // Remove 'proof' while card is waiting to enter 'proof' -> reconciles cleanly
   svc.updateBoardConfig({
     projectId: 'p1',
     board: {stages: DEFAULT_BOARD_STAGES.slice(0, 2)},
@@ -561,7 +577,7 @@ test('approveBoardCard guards and updateBoardConfig stage reconciliation', async
 
   assert.equal(threads.get(sent.threadId).board.pendingStageId, undefined);
   assert.equal(threads.get(sent.threadId).board.status, 'working');
-  assert.equal(threads.get(sent.threadId).board.stageId, 'prepare');
+  assert.equal(threads.get(sent.threadId).board.stageId, 'build');
 });
 
 test('boardToolProvider enforces project/thread boundaries and stage direction', async () => {
@@ -616,7 +632,7 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   const fwdBack = await runTool({action: 'send_back', stage: 'proof'});
   assert.match(String(fwdBack), /must target an earlier stage/);
 
-  // move on final gated stage (Proof) pauses for human approval
+  // move on final stage (Proof) marks the card done immediately
   await svc.moveBoardCard({
     threadId: card.threadId,
     toStageId: 'proof',
@@ -624,8 +640,8 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   });
 
   const lastMove = await runTool({action: 'move'});
-  assert.match(String(lastMove), /waiting for user approval/);
-  assert.equal(threads.get(card.threadId).board.status, 'waiting');
+  assert.match(String(lastMove), /"status": "done"/);
+  assert.equal(threads.get(card.threadId).board.status, 'done');
 });
 
 test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium effort when enabled', async () => {
@@ -1041,6 +1057,23 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and clean auto-advan
 
   await svc.onTurnFinished(buildBot.threadId);
   assert.equal(card.board.stageId, 'proof');
+
+  // 7. Card finishes Proof turn -> Proof bot reviews with NO feedback -> marks done automatically.
+  const proofBot = savedBots.find(b => b.name === 'Proof Auditor');
+  assert.ok(proofBot);
+  await svc.onTurnFinished(sent.threadId);
+  assert.equal(card.board.botReview.phase, 'waiting');
+  cachedEventsByThread.set(proofBot.threadId, [
+    {
+      type: 'turn.started',
+      text: `Review [Fix auth refresh race](loop://thread/${sent.threadId})`,
+    },
+    {type: 'turn.finished', status: 'completed'},
+  ]);
+
+  await svc.onTurnFinished(proofBot.threadId);
+  assert.equal(card.board.stageId, 'proof');
+  assert.equal(card.board.status, 'done');
 });
 
 test('unrelated bot turns do not check off other waiting cards, and deleted bots do not deadlock', async () => {

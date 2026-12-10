@@ -281,13 +281,11 @@ export function boardToolProvider(
               if (curIdx >= stages.length - 1) {
                 const current = stages[curIdx];
 
-                if (current?.gate === 'you') {
-                  targetStageId = current.id;
-                } else {
-                  return fail(
-                    `Thread is already on the final stage ("${current?.name ?? ''}").`,
-                  );
+                if (!current) {
+                  return fail('Thread is not on a valid stage.');
                 }
+
+                targetStageId = current.id;
               } else {
                 targetStageId = stages[curIdx + 1]!.id;
               }
@@ -305,12 +303,8 @@ export function boardToolProvider(
             );
 
             if (res.pausedForGate) {
-              const finalGate = res.pendingStageId === res.stageId;
-
               return ok(
-                finalGate
-                  ? `Stage "${res.stageId}" is a human gate. The card is now marked as waiting for user approval.`
-                  : `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.`,
+                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.`,
                 `Waiting for approval at ${res.stageId}`,
               );
             }
@@ -319,7 +313,9 @@ export function boardToolProvider(
               JSON.stringify(res, null, 2),
               input.action === 'send_back'
                 ? `Sent back to ${res.stageId}`
-                : `Moved to ${res.stageId}`,
+                : res.status === 'done'
+                  ? `Completed ${res.stageId}`
+                  : `Moved to ${res.stageId}`,
             );
           } catch (err) {
             return fail(err instanceof Error ? err.message : String(err));

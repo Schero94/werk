@@ -616,13 +616,11 @@ export function boardService(ctx: AppContext) {
     const targetIdx = stages.findIndex(s => s.id === target.id);
     const currentStage = currentIdx >= 0 ? stages[currentIdx]! : stages[0]!;
 
-    const isForwardOrFinalGate =
+    const isForwardOrFinalStage =
       targetIdx > currentIdx ||
-      (targetIdx === currentIdx &&
-        currentIdx === stages.length - 1 &&
-        currentStage.gate === 'you');
+      (targetIdx === currentIdx && currentIdx === stages.length - 1);
 
-    if (opts?.enforceBotReview && isForwardOrFinalGate && !input.force) {
+    if (opts?.enforceBotReview && isForwardOrFinalStage && !input.force) {
       const stageBots = stageBotsFor(ctx, project.id, currentStage.id);
 
       if (stageBots.length > 0 && thread.board.botReview?.phase !== 'checked') {
@@ -646,27 +644,20 @@ export function boardService(ctx: AppContext) {
     }
 
     if (currentIdx >= 0 && targetIdx === currentIdx) {
-      if (
-        currentIdx === stages.length - 1 &&
-        currentStage.gate === 'you' &&
-        !input.force
-      ) {
-        const waiting: ThreadBoardState = {
-          ...thread.board,
-          status: 'waiting',
-          pendingStageId: currentStage.id,
+      if (currentIdx === stages.length - 1 && !input.force) {
+        const done: ThreadBoardState = {
+          stageId: currentStage.id,
+          status: 'done',
           updatedAt: Date.now(),
         };
 
-        store.setThreadBoard(thread.id, waiting);
+        store.setThreadBoard(thread.id, done);
         ctx.broadcastWorkspace();
 
         return {
           threadId: thread.id,
           stageId: currentStage.id,
-          status: 'waiting',
-          pausedForGate: true,
-          pendingStageId: currentStage.id,
+          status: 'done',
         };
       }
 
@@ -1177,23 +1168,14 @@ export function boardService(ctx: AppContext) {
         const nextStage = stages[curIdx + 1];
 
         if (feedbackBotIds.length === 0) {
-          // No bot raised any gaps: advance automatically (or pause at a final human gate).
-          const targetId = nextStage
-            ? nextStage.id
-            : currentStage.gate === 'you'
-              ? currentStage.id
-              : null;
-
-          if (targetId) {
-            await moveBoardCard({threadId: card.id, toStageId: targetId});
-          }
+          // No bot raised any gaps: advance automatically (or mark done on the final stage).
+          const targetId = nextStage ? nextStage.id : currentStage.id;
+          await moveBoardCard({threadId: card.id, toStageId: targetId});
         } else {
           // Bots left feedback: hand control back to the card's agent to address or skip, then move on.
           const nextStep = nextStage
             ? `call loop_board (action: "move") to advance to ${nextStage.name}`
-            : currentStage.gate === 'you'
-              ? `call loop_board (action: "move") to request human review for ${currentStage.name}`
-              : 'wrap up this stage';
+            : `call loop_board (action: "move") to mark ${currentStage.name} done`;
 
           queueStagePrompt(
             ctx,

@@ -27,7 +27,7 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
   build:
     'Builds the change end to end with clean, architecturally sound code scoped strictly to what is necessary.',
   proof:
-    'Collects before/after proof (benchmarks, screenshots, videos, and check outputs) and pauses for your final review.',
+    'Collects before/after proof (benchmarks, screenshots, videos, and check outputs) and wraps up ready for your review.',
 };
 
 export function BoardOnboarding({
