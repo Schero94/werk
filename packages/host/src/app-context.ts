@@ -1221,24 +1221,11 @@ async function openMcpConfig(
     }
   }
 
-  let writeChain = Promise.resolve();
   const doc: McpDocument = {
     read: () => cached,
-    write: (text: string) => {
-      const prev = cached;
+    write: async (text: string) => {
+      await storage.documents.write(name, text);
       cached = text;
-      const next = writeChain.then(async () => {
-        try {
-          await storage.documents.write(name, text);
-        } catch (err) {
-          if (cached === text) cached = prev;
-          throw err;
-        }
-      });
-
-      writeChain = next.catch(() => {});
-
-      return next;
     },
   };
 

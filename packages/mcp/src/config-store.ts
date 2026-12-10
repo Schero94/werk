@@ -61,6 +61,7 @@ export interface DocumentMcpConfigOptions {
  */
 export class DocumentMcpConfig implements McpConfigStore {
   private readonly allowLocal: boolean;
+  private updateChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly document: McpDocument,
@@ -85,17 +86,26 @@ export class DocumentMcpConfig implements McpConfigStore {
     };
   }
 
-  update(
+  update(change: (servers: Record<string, unknown>) => void): Promise<void> {
+    const run = this.updateChain.then(() => this.applyUpdate(change));
+    this.updateChain = run.catch(() => {});
+
+    return run;
+  }
+
+  private async applyUpdate(
     change: (servers: Record<string, unknown>) => void,
-  ): void | Promise<void> {
+  ): Promise<void> {
     const existing = this.readServers();
 
     if (this.allowLocal) {
       change(existing);
 
-      return this.document.write(
+      await this.document.write(
         `${JSON.stringify({mcpServers: existing}, null, 2)}\n`,
       );
+
+      return;
     }
 
     const hostOnly: Record<string, unknown> = {};
@@ -113,11 +123,16 @@ export class DocumentMcpConfig implements McpConfigStore {
         throw new Error(
           `MCP server "${name}" runs a local command, which isn't supported on a cloud host. Use a remote URL server instead.`,
         );
+
+      if (Object.hasOwn(hostOnly, name))
+        throw new Error(
+          `A local command MCP server named "${name}" already exists. Choose a different name or remove it on desktop first.`,
+        );
     }
 
     const merged = {...hostOnly, ...visible};
 
-    return this.document.write(
+    await this.document.write(
       `${JSON.stringify({mcpServers: merged}, null, 2)}\n`,
     );
   }

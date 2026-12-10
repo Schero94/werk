@@ -203,16 +203,147 @@ test('ExternalOAuthCallback resolves matching state and rejects unknown or error
   cb.close();
 });
 
-test('document-backed MCP config rejects non-object JSON instead of crashing on null', () => {
+test('document-backed MCP config rejects non-object JSON instead of crashing on null', async () => {
   const account = doc();
   account.text = 'null';
   const store = new DocumentMcpConfig(account, 'mcp/servers.json');
 
-  assert.throws(
-    () =>
-      store.update(servers => {
-        servers.warp = {url: 'https://app.warp.dev/api/v1/mcp/factory'};
-      }),
+  await assert.rejects(
+    store.update(servers => {
+      servers.warp = {url: 'https://app.warp.dev/api/v1/mcp/factory'};
+    }),
     /isn't a JSON object/,
   );
+});
+
+test('concurrent failing writes do not leave phantom servers in memory', async () => {
+  let cached: string | undefined;
+  let persistCalls = 0;
+
+  const asyncDoc: McpDocument = {
+    read: () => cached,
+    write: async text => {
+      persistCalls += 1;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (persistCalls > 0) throw new Error('db outage');
+      cached = text;
+    },
+  };
+
+  const store = new DocumentMcpConfig(asyncDoc, 'mcp/servers.json');
+
+  const p1 = store.update(servers => {
+    servers.alpha = {url: 'https://alpha.example.com/mcp'};
+  });
+
+  const p2 = store.update(servers => {
+    servers.beta = {url: 'https://beta.example.com/mcp'};
+  });
+
+  await assert.rejects(p1, /db outage/);
+  await assert.rejects(p2, /db outage/);
+
+  assert.equal(persistCalls, 2);
+  assert.equal(cached, undefined);
+  assert.deepEqual(Object.keys(store.read().servers), []);
+});
+
+test('concurrent partial failure does not leak failed write into succeeding write', async () => {
+  let stored: string | undefined;
+  let calls = 0;
+
+  const asyncDoc: McpDocument = {
+    read: () => stored,
+    write: async text => {
+      const attempt = ++calls;
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (attempt === 1) throw new Error('first write failed');
+      stored = text;
+    },
+  };
+
+  const store = new DocumentMcpConfig(asyncDoc, 'mcp/servers.json');
+
+  const p1 = store.update(servers => {
+    servers.alpha = {url: 'https://alpha.example.com/mcp'};
+  });
+
+  const p2 = store.update(servers => {
+    servers.beta = {url: 'https://beta.example.com/mcp'};
+  });
+
+  await assert.rejects(p1, /first write failed/);
+  await p2;
+
+  assert.deepEqual(saved(stored), ['beta']);
+  assert.deepEqual(Object.keys(store.read().servers), ['beta']);
+});
+
+test('concurrent successful writes serialize without losing updates', async () => {
+  let stored: string | undefined;
+
+  const asyncDoc: McpDocument = {
+    read: () => stored,
+    write: async text => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      stored = text;
+    },
+  };
+
+  const store = new DocumentMcpConfig(asyncDoc, 'mcp/servers.json');
+
+  await Promise.all([
+    store.update(servers => {
+      servers.alpha = {url: 'https://alpha.example.com/mcp'};
+    }),
+    store.update(servers => {
+      servers.beta = {url: 'https://beta.example.com/mcp'};
+    }),
+  ]);
+
+  assert.deepEqual(saved(stored), ['alpha', 'beta']);
+  assert.deepEqual(Object.keys(store.read().servers).sort(), ['alpha', 'beta']);
+});
+
+test('cloud-only MCP rejects name collision with hidden local stdio server instead of clobbering it', async () => {
+  const account = doc();
+  account.text = JSON.stringify({
+    mcpServers: {
+      github: {
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-github'],
+      },
+      linear: {url: 'https://mcp.linear.app/mcp'},
+    },
+  });
+
+  const service = new McpService({
+    config: new DocumentMcpConfig(account, 'mcp/servers.json', {
+      allowLocal: false,
+    }),
+    allowLocal: false,
+  });
+
+  await assert.rejects(
+    service.handle({
+      type: 'mcp.save',
+      name: 'github',
+      config: {url: 'https://api.githubcopilot.com/mcp/'},
+    }),
+    /local command MCP server named "github" already exists/,
+  );
+
+  // The hidden desktop stdio server remains intact in storage.
+  const persisted = JSON.parse(account.text ?? '{}') as {
+    mcpServers: Record<string, {command?: string; url?: string}>;
+  };
+
+  assert.equal(persisted.mcpServers.github?.command, 'npx');
+  assert.equal(persisted.mcpServers.github?.url, undefined);
+  assert.deepEqual(Object.keys(persisted.mcpServers).sort(), [
+    'github',
+    'linear',
+  ]);
+
+  await service.close();
 });
