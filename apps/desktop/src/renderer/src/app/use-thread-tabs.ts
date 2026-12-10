@@ -270,21 +270,31 @@ export function useThreadTabs({
     setActiveTabId(id);
   };
 
-  const openTerminalTab = async (folderIndex?: number) => {
-    if (!place || !shells) return;
+  /** Opens a terminal in a tab, in front; resolves to the tab's id, or nothing when none could open. */
+  const openTerminalTab = async (
+    folderIndex?: number,
+  ): Promise<string | undefined> => {
+    if (!place || !shells || !explorerKey) return undefined;
 
     try {
-      if (!explorerKey) return;
-      selectTab(
-        (await shells.openTerminalTab(place, explorerKey, folderIndex)).id,
+      const {id} = await shells.openTerminalTab(
+        place,
+        explorerKey,
+        folderIndex,
       );
+
+      selectTab(id);
 
       telemetry.track('terminal_opened', {
         kind: place.placement === 'cloud' ? 'cloud' : 'local',
         source: 'user',
       });
+
+      return id;
     } catch (err) {
       console.error(err);
+
+      return undefined;
     }
   };
 

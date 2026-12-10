@@ -787,15 +787,12 @@ export function App() {
         : 'chat'),
   );
 
-  // What the new-artefact page opens goes to the pane whose + opened it; a terminal or a browser page arrives a
-  // moment after the page has closed.
+  // What's picked on the new-artefact page goes to the pane whose + opened it. The page left, however that was,
+  // that pane is asked for nothing more: what opens next goes where it would have anyway.
   const pickingNew = Boolean(pageOf('new-artifact'));
   const openNextIn = panes.openNextIn;
   useEffect(() => {
-    if (pickingNew) return;
-    const timer = setTimeout(() => openNextIn(null), 1500);
-
-    return () => clearTimeout(timer);
+    if (!pickingNew) openNextIn(null);
   }, [pickingNew, openNextIn]);
 
   // The thread a new thread's page started takes what was open there; any other thread shown leaves it be.
@@ -2384,12 +2381,7 @@ export function App() {
     icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
     shown: shown && !chatCovered,
     show: () => dispatch({type: 'show-page', kind}),
-    close: () =>
-      closeStop(`page:${kind}`, () => {
-        // Closed without opening anything: the next tab opens where it would have anyway.
-        if (kind === 'new-artifact') panes.openNextIn(null);
-        closePage(kind);
-      }),
+    close: () => closeStop(`page:${kind}`, () => closePage(kind)),
   });
 
   // Code review first: it stays open while another page opens and closes beside it.
@@ -2827,6 +2819,11 @@ export function App() {
                     newThread: project ? newThread : undefined,
                     showFiles: () => showFiles(),
                     showTab: setActiveTabId,
+                    // The pane as this render has it: by the time a terminal or a browser page is there, the page
+                    // that opened it has closed, and the pane is asked for nothing more.
+                    placeNew: id => {
+                      if (panes.openingIn) panes.putIn(id, panes.openingIn);
+                    },
                     onAgentCommitAsked: setAgentCommitAsked,
                   }}
                 />

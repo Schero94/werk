@@ -13,6 +13,7 @@ import {
   type Listed,
   moveTab,
   type PaneLayout,
+  paneOf,
   type PaneResize,
   resizeSplit,
   resolve,
@@ -104,10 +105,15 @@ export function usePaneLayout({
   // Tabs on their way out: a terminal or a browser page closes a moment after it was asked to, and must not be
   // taken for one that just opened in the meantime.
   const [closing, setClosing] = useState(NONE);
-  // The pane whose + was pressed, for what it opens.
-  const [openIn, setOpenIn] = useState<{key: string; pane: string} | null>(
-    null,
-  );
+  // The pane whose + was pressed, while the page it opened is still there to pick from.
+  const [asked, setAsked] = useState<{key: string; pane: string} | null>(null);
+  // A tab picked there that isn't open yet (a terminal or a browser page arrives a moment later): it goes to that
+  // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have.
+  const [bound, setBound] = useState<{
+    key: string;
+    tab: string;
+    pane: string;
+  } | null>(null);
 
   // A divider being dragged, with the thread it's in.
   const [dragged, setDragged] = useState<{
@@ -152,11 +158,11 @@ export function usePaneLayout({
     const live = stored && resize ? resizeSplit(stored, resize) : stored;
 
     return resolve(live, open, viewTab, {
-      openIn: openIn && openIn.key === key ? openIn.pane : null,
+      openIn: bound && bound.key === key ? bound : null,
       swaps,
       gone,
     });
-  }, [stored, resize, open, viewTab, openIn, key, swaps, gone]);
+  }, [stored, resize, open, viewTab, bound, key, swaps, gone]);
 
   // A drag whose divider is no longer drawn (its pane's terminal ended, the thread changed) never hears the pointer
   // let go: it's over, and what's kept is no longer held back for it.
@@ -188,10 +194,12 @@ export function usePaneLayout({
     if (pending) save(pending.key, pending.next);
   }, [pending, save]);
 
+  // Kept in its pane, the tab needs nothing held for it; nor does another thread's.
   useEffect(() => {
-    if (openIn && (resolved.placed || resolved.panes.length < 2))
-      setOpenIn(null);
-  }, [openIn, resolved]);
+    if (!bound) return;
+    const there = stored !== undefined && paneOf(stored, bound.tab);
+    if (bound.key !== key || there) setBound(null);
+  }, [bound, key, stored]);
 
   useEffect(() => {
     if (closing.size === 0) return;
@@ -334,13 +342,26 @@ export function usePaneLayout({
     [now, commit],
   );
 
-  /** What opens next opens in this pane, e.g. the one whose + was pressed. */
+  /** Says whose + was pressed: what's picked from the page it opened is for that pane, until the page is left (null). */
   const openNextIn = useCallback(
     (pane: string | null) => {
       const {key} = now.current;
-      setOpenIn(pane && key ? {key, pane} : null);
+      setAsked(pane && key ? {key, pane} : null);
     },
     [now],
+  );
+
+  /** Puts a tab that was opened for a pane in it: at once when it has a place elsewhere, or else as it arrives. */
+  const putIn = useCallback(
+    (tab: string, pane: string) => {
+      const {resolved, key} = now.current;
+      // With a single pane there's nowhere else it could go.
+      if (!key || resolved.panes.length < 2) return;
+      const from = paneOf(resolved.layout, tab);
+      if (from === undefined) setBound({key, tab, pane});
+      else if (from !== pane) moveTo(tab, pane);
+    },
+    [now, moveTo],
   );
 
   /** Hands the layout kept under one key (a new thread's page) to another (the thread it started). */
@@ -387,6 +408,9 @@ export function usePaneLayout({
     resizeTo,
     endResize,
     openNextIn,
+    /** The pane whose + opened the page now being picked from, if one did. */
+    openingIn: asked && asked.key === key ? asked.pane : null,
+    putIn,
     adopt,
   };
 }

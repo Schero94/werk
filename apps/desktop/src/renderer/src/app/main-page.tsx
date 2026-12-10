@@ -173,6 +173,8 @@ interface Props {
     showFiles(): void;
     /** Brings a tab to the front without making it the one Ctrl+` returns to. */
     showTab(id: string): void;
+    /** Puts a tab the new-artefact page just opened in the pane whose + opened the page. */
+    placeNew(id: string): void;
     /** An agent commit was asked for from the review page, in this thread. */
     onAgentCommitAsked(threadId: string): void;
   };
@@ -532,6 +534,12 @@ function NewArtifact({
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
   const showTab = nav.showTab;
 
+  /** Brings a tab this page just opened to the front, in the pane whose + opened the page. */
+  const showNew = (id: string) => {
+    nav.placeNew(id);
+    showTab(id);
+  };
+
   // Every tab open in the thread, as the tab strip lists them; artifacts are listed below, open or not.
   const open = new Map<string, OpenTabChoice>();
   for (const t of browserTabs.tabs)
@@ -586,7 +594,10 @@ function NewArtifact({
       })}
       onNewTerminal={
         hasShell
-          ? leaving((i?: number) => void tabs.openTerminalTab(i))
+          ? leaving(
+              (i?: number) =>
+                void tabs.openTerminalTab(i).then(id => id && nav.placeNew(id)),
+            )
           : undefined
       }
       onNewBrowser={
@@ -595,7 +606,7 @@ function NewArtifact({
               () =>
                 void browserTabs
                   .open()
-                  .then(id => id && showTab(id))
+                  .then(id => id && showNew(id))
                   .catch((err: unknown) => console.error(err)),
             )
           : undefined
@@ -603,13 +614,14 @@ function NewArtifact({
       // Files open on a new thread's page too, and go with the thread when it starts.
       onOpenExplorer={leaving(() => {
         // A tab that says to pick a file opens in front; the file picked takes its place.
-        showTab(fileTabs.openPicker());
+        showNew(fileTabs.openPicker());
         nav.showFiles();
       })}
       onOpenArtifact={leaving((group: string) => {
         // An open tab comes to the front as it was; otherwise it opens on the newest version.
         const open = artifactTabs.tabs.find(t => t.group === group);
-        showTab(open?.id ?? artifactTabs.open({group, n: null, page: 0}));
+        if (open) showTab(open.id);
+        else showNew(artifactTabs.open({group, n: null, page: 0}));
       })}
     />
   );

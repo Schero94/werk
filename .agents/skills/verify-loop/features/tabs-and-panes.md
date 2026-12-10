@@ -11,6 +11,8 @@
 - Each pane has its own strip and its own tab in front; the pane with the focus marks its front tab with a line on
   top. The lines between panes drag to resize (`separator "Resize panes"`); double-click shares the space evenly.
 - The chat moves like any tab, and its pages go where it goes. Closing a pane's last tab closes the pane.
+- What's picked after a pane's `+` (a terminal, a browser page, the file explorer, an artefact) opens in that pane;
+  a tab that opens meanwhile, like a page the agent opens, goes where it would have.
 - A pinned tab sits first in its strip (after the chat) with a pin where its close button was (`button "Unpin
   <title>"`); Close others skips it.
 - Panes, pins and colours are kept per thread in `localStorage` (`rokura.panes`, `rokura.tabMarks`) and come back

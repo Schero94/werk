@@ -101,8 +101,6 @@ interface Resolved {
   awaiting: boolean;
   /** The pane the conversation is in. */
   chatPane: string;
-  /** Whether a tab that just opened was given its pane. */
-  placed: boolean;
 }
 
 type Open = (id: string) => boolean;
@@ -126,8 +124,8 @@ export const leaves = (node: PaneNode): string[] =>
 const splits = (node: PaneNode): string[] =>
   node.kind === 'pane' ? [] : [node.id, ...node.children.flatMap(splits)];
 
-/** The pane a tab is in. */
-const paneOf = (layout: PaneLayout, tab: string): string | undefined =>
+/** The pane a tab has its place in, open or not. */
+export const paneOf = (layout: PaneLayout, tab: string): string | undefined =>
   leaves(layout.root).find(id => layout.panes[id]?.tabs.includes(tab));
 
 /** The layout worth keeping: nothing for a single pane, which is how every thread starts anyway. */
@@ -544,17 +542,23 @@ function current(
  *
  * A tab that isn't in a pane yet just opened: it goes to the pane with the focus, or, when that pane shows the
  * conversation and there's another, to the other one, so what's opened from the chat opens beside it. `openIn`
- * names a pane to use instead. Tabs that aren't open keep their place in the layout, since a thread's terminals and
- * pages arrive a moment after it does, and a pane with none open isn't drawn. Not the tabs `swaps` accepts (files),
- * which are there from the start: one that's gone gives its place to one that just opened (a file picked in the
- * tree replaces the file tab before it), or is dropped. Nor the ones `gone` accepts, which won't arrive: they ended
- * with the app, or something other than the user closed them. They lose their place, so nothing is kept for them.
+ * names a tab that was opened for a pane (picked after its + was pressed) and goes there instead; any other tab that
+ * opens meanwhile goes where it would have. Tabs that aren't open keep their place in the layout, since a thread's
+ * terminals and pages arrive a moment after it does, and a pane with none open isn't drawn. Not the tabs `swaps`
+ * accepts (files), which are there from the start: one that's gone gives its place to one that just opened (a file
+ * picked in the tree replaces the file tab before it), or is dropped. Nor the ones `gone` accepts, which won't
+ * arrive: they ended with the app, or something other than the user closed them. They lose their place, so nothing
+ * is kept for them.
  */
 export function resolve(
   stored: PaneLayout | undefined,
   ids: readonly string[],
   viewTab: string | null,
-  options: {openIn?: string | null; swaps?: Open; gone?: Open} = {},
+  options: {
+    openIn?: {tab: string; pane: string} | null;
+    swaps?: Open;
+    gone?: Open;
+  } = {},
 ): Resolved {
   const base = stored ?? singlePane();
   const present = new Set<string>([CHAT, ...ids]);
@@ -578,8 +582,12 @@ export function resolve(
       seen.find(id => id !== was);
 
     const beside = other && frontOf(panes[was]!, open) === CHAT ? other : was;
-    const asked = options.openIn && seen.includes(options.openIn);
-    panes[asked ? options.openIn! : beside]!.tabs.push(...fresh);
+    const {openIn} = options;
+
+    for (const tab of fresh) {
+      const asked = openIn?.tab === tab && seen.includes(openIn.pane);
+      panes[asked ? openIn.pane : beside]!.tabs.push(tab);
+    }
   }
 
   // The view says which tab is in front, and so which pane has the focus. A tab it names that isn't open (it's on
@@ -626,7 +634,6 @@ export function resolve(
     focusTab: front(focus) === CHAT ? null : front(focus),
     awaiting,
     chatPane,
-    placed: fresh.length > 0,
   };
 }
 

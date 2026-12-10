@@ -208,17 +208,73 @@ test('a tab opened from another tab opens in the pane with the focus', () => {
   ]);
 });
 
-test('a tab opens in the pane it was asked for in', () => {
+test('a tab opens in the pane it was opened for', () => {
   const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
   const atB = resolve(split, ['a', 'b'], 'b').layout;
-  const r = resolve(atB, ['a', 'b', 'new'], 'b', {openIn: 'p1'});
+  const r = resolve(atB, ['a', 'b', 'new'], 'b', {
+    openIn: {tab: 'new', pane: 'p1'},
+  });
 
   assert.deepEqual(
     r.panes.map(p => p.tabs),
     [[CHAT, 'a', 'new'], ['b']],
   );
+});
 
-  assert.ok(r.placed);
+test('a tab that opens while another is on its way to a pane goes where it would have', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const atB = resolve(split, ['a', 'b'], 'b').layout;
+  const openIn = {tab: 'picked', pane: 'p1'};
+
+  // The agent's page is there first: the pane isn't its to take.
+  const first = resolve(atB, ['a', 'b', 'agent'], 'b', {openIn});
+
+  assert.deepEqual(
+    first.panes.map(p => p.tabs),
+    [
+      [CHAT, 'a'],
+      ['b', 'agent'],
+    ],
+  );
+
+  const then = resolve(first.layout, ['a', 'b', 'agent', 'picked'], 'b', {
+    openIn,
+  });
+
+  assert.deepEqual(
+    then.panes.map(p => p.tabs),
+    [
+      [CHAT, 'a', 'picked'],
+      ['b', 'agent'],
+    ],
+  );
+
+  // Both at once, too.
+  assert.deepEqual(
+    resolve(atB, ['a', 'b', 'agent', 'picked'], 'b', {openIn}).panes.map(
+      p => p.tabs,
+    ),
+    [
+      [CHAT, 'a', 'picked'],
+      ['b', 'agent'],
+    ],
+  );
+});
+
+test('a tab opened for a pane that has gone opens where it would have', () => {
+  const split = splitTab(start('a', 'b'), 'b', 'p1', 'right', all);
+  const atB = resolve(split, ['a', 'b'], 'b').layout;
+  const r = resolve(atB, ['a', 'b', 'new'], 'b', {
+    openIn: {tab: 'new', pane: 'p9'},
+  });
+
+  assert.deepEqual(
+    r.panes.map(p => p.tabs),
+    [
+      [CHAT, 'a'],
+      ['b', 'new'],
+    ],
+  );
 });
 
 test("a tab that opens without coming to the front leaves its pane's front as it was", () => {
