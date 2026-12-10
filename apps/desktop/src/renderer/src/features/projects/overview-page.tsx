@@ -13,6 +13,7 @@ import {useMemo, useState} from 'react';
 import {PlusIcon, TrashIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {PixelDither} from '@/features/home/home';
 import {ProjectGlyph} from '@/features/projects/project-icon';
 import {isPlainProject} from '@/features/sidebar/project-places';
 import {hasMark} from '@/features/sidebar/thread-needs';
@@ -280,208 +281,211 @@ export function OverviewPage({
   const hasThreads = all.length > 0;
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-col px-6 pt-8 pb-10">
-      <header
-        className={cn(
-          'flex items-center gap-2.5',
-          hasThreads ? 'pb-5' : 'border-b border-hairline-soft pb-5',
-        )}
-      >
-        <ProjectGlyph icon={project.icon} size={22} />
-        <h1 className="min-w-0 flex-1 truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
-          {project.name}
-        </h1>
-        <div className="flex shrink-0 items-center gap-1">
-          {onEditProject && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    className="size-7 text-muted-ink hover:text-ink"
-                    aria-label="Workspace settings"
-                    onClick={onEditProject}
-                  />
-                }
-              >
-                <SettingsIcon size={14} />
-              </TooltipTrigger>
-              <TooltipContent>Workspace settings</TooltipContent>
-            </Tooltip>
+    <div className="relative isolate flex min-h-full w-full flex-col">
+      <PixelDither />
+      <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-1 flex-col px-6 pt-8 pb-10">
+        <header
+          className={cn(
+            'flex items-center gap-2.5',
+            hasThreads ? 'pb-8' : 'border-b border-hairline-soft pb-5',
           )}
-          {hasThreads && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-7 border-hairline bg-surface-soft/60 px-2.5 type-caption text-ink hover:bg-floor-hover"
-              onClick={() => void host.newThread(project.id)}
-            >
-              <PlusIcon size={12} /> New thread
-            </Button>
-          )}
-        </div>
-      </header>
-
-      {hasThreads && (
-        <div className="flex items-center gap-4 border-b border-hairline-soft">
-          <div className="flex items-center gap-4">
-            {tabs.map(tab => {
-              const on = filter === tab.id;
-
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilter(tab.id)}
-                  className={cn(
-                    'relative inline-flex cursor-pointer items-center gap-1.5 pb-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
-                    on ? 'text-ink' : 'text-muted-ink hover:text-ink',
-                  )}
+        >
+          <ProjectGlyph icon={project.icon} size={22} />
+          <h1 className="min-w-0 flex-1 truncate text-[18px] leading-tight font-semibold tracking-[-0.02em] text-ink">
+            {project.name}
+          </h1>
+          <div className="flex shrink-0 items-center gap-1">
+            {onEditProject && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-7 text-muted-ink hover:text-ink"
+                      aria-label="Workspace settings"
+                      onClick={onEditProject}
+                    />
+                  }
                 >
-                  {tab.label}
-                  <span
-                    className={cn(
-                      'text-[11px] tabular-nums',
-                      on ? 'text-muted-ink' : 'text-muted-soft',
-                    )}
-                  >
-                    {tab.count}
-                  </span>
-                  {on && (
-                    <span className="absolute right-0 -bottom-px left-0 h-[1.5px] rounded-full bg-ink" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <span className="flex-1" />
-
-          <div className="relative mb-1.5 w-44">
-            <SearchIcon
-              size={12}
-              className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
-            />
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Filter…"
-              aria-label="Filter threads"
-              spellCheck={false}
-              className="h-6.5 w-full rounded-(--radius-sm) border border-transparent bg-transparent pr-6 pl-6.5 type-caption text-ink outline-none placeholder:text-muted-soft hover:bg-floor-hover/60 focus:border-hairline focus:bg-floor-hover"
-            />
-            {query && (
-              <button
+                  <SettingsIcon size={14} />
+                </TooltipTrigger>
+                <TooltipContent>Workspace settings</TooltipContent>
+              </Tooltip>
+            )}
+            {hasThreads && (
+              <Button
                 type="button"
-                aria-label="Clear filter"
-                onClick={() => setQuery('')}
-                className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
+                variant="outline"
+                size="sm"
+                className="h-7 border-hairline bg-surface-soft/60 px-2.5 type-caption text-ink hover:bg-floor-hover"
+                onClick={() => void host.newThread(project.id)}
               >
-                <XIcon size={11} />
-              </button>
+                <PlusIcon size={12} /> New thread
+              </Button>
             )}
           </div>
-        </div>
-      )}
+        </header>
 
-      {!hasThreads ? (
-        <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
-          <div className="flex max-w-[340px] flex-col items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
-              <MessageSquareIcon size={17} strokeWidth={1.6} />
+        {hasThreads && (
+          <div className="flex items-center gap-4 border-b border-hairline-soft">
+            <div className="flex items-center gap-4">
+              {tabs.map(tab => {
+                const on = filter === tab.id;
+
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilter(tab.id)}
+                    className={cn(
+                      'relative inline-flex cursor-pointer items-center gap-1.5 pb-2.5 type-caption font-medium transition-colors duration-(--duration-fast)',
+                      on ? 'text-ink' : 'text-muted-ink hover:text-ink',
+                    )}
+                  >
+                    {tab.label}
+                    <span
+                      className={cn(
+                        'text-[11px] tabular-nums',
+                        on ? 'text-muted-ink' : 'text-muted-soft',
+                      )}
+                    >
+                      {tab.count}
+                    </span>
+                    {on && (
+                      <span className="absolute right-0 -bottom-px left-0 h-[1.5px] rounded-full bg-ink" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
-            <div className="flex flex-col gap-1">
-              <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
-                No threads yet
-              </h2>
-              <p className="type-caption leading-relaxed text-muted-ink">
-                Threads you start in {project.name} appear here, sorted by what
-                needs your attention.
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              className="mt-1 h-8 px-3.5 type-caption"
-              onClick={() => void host.newThread(project.id)}
-            >
-              <PlusIcon size={12.5} /> New thread
-            </Button>
-          </div>
-        </div>
-      ) : sorted.length > 0 ? (
-        <ul className="-mx-2.5 mt-2 flex flex-1 flex-col gap-px">
-          {sorted.map(t => (
-            <ThreadListRow
-              key={t.id}
-              thread={t}
-              project={project}
-              localBranch={localBranch}
-              cloudBranch={cloudBranch}
-            />
-          ))}
-        </ul>
-      ) : (
-        <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
-          <div className="flex max-w-[340px] flex-col items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
-              {needle ? (
-                <SearchIcon size={17} strokeWidth={1.6} />
-              ) : filter === 'archived' ? (
-                <ArchiveIcon size={17} strokeWidth={1.6} />
-              ) : (
-                <MessageSquareIcon size={17} strokeWidth={1.6} />
+
+            <span className="flex-1" />
+
+            <div className="relative mb-1.5 w-44">
+              <SearchIcon
+                size={12}
+                className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-soft"
+              />
+              <input
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Filter…"
+                aria-label="Filter threads"
+                spellCheck={false}
+                className="h-6.5 w-full rounded-(--radius-sm) border border-transparent bg-transparent pr-6 pl-6.5 type-caption text-ink outline-none placeholder:text-muted-soft hover:bg-floor-hover/60 focus:border-hairline focus:bg-floor-hover"
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear filter"
+                  onClick={() => setQuery('')}
+                  className="absolute top-1/2 right-1.5 flex size-4 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:text-ink"
+                >
+                  <XIcon size={11} />
+                </button>
               )}
             </div>
-            {needle ? (
-              <>
-                <div className="flex flex-col gap-1">
-                  <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
-                    No matching threads
-                  </h2>
-                  <p className="type-caption leading-relaxed text-muted-ink">
-                    Nothing here matches &ldquo;{query.trim()}&rdquo;.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setQuery('')}
-                >
-                  Clear search
-                </Button>
-              </>
-            ) : (
-              <>
-                <div className="flex flex-col gap-1">
-                  <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
-                    {filter === 'archived'
-                      ? 'No archived threads'
-                      : 'No active threads'}
-                  </h2>
-                  <p className="type-caption leading-relaxed text-muted-ink">
-                    Switch filters to see other threads in this workspace.
-                  </p>
-                </div>
-                {filter !== 'all' && (
+          </div>
+        )}
+
+        {!hasThreads ? (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <div className="flex max-w-[340px] flex-col items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
+                <MessageSquareIcon size={17} strokeWidth={1.6} />
+              </div>
+              <div className="flex flex-col gap-1">
+                <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
+                  No threads yet
+                </h2>
+                <p className="type-caption leading-relaxed text-muted-ink">
+                  Threads you start in {project.name} appear here, sorted by
+                  what needs your attention.
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                className="mt-1 h-8 px-3.5 type-caption"
+                onClick={() => void host.newThread(project.id)}
+              >
+                <PlusIcon size={12.5} /> New thread
+              </Button>
+            </div>
+          </div>
+        ) : sorted.length > 0 ? (
+          <ul className="-mx-2.5 mt-2 flex flex-1 flex-col gap-px">
+            {sorted.map(t => (
+              <ThreadListRow
+                key={t.id}
+                thread={t}
+                project={project}
+                localBranch={localBranch}
+                cloudBranch={cloudBranch}
+              />
+            ))}
+          </ul>
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center pb-16 text-center">
+            <div className="flex max-w-[340px] flex-col items-center gap-3">
+              <div className="flex size-10 items-center justify-center rounded-(--radius-lg) border border-hairline-soft bg-surface-soft text-muted-soft">
+                {needle ? (
+                  <SearchIcon size={17} strokeWidth={1.6} />
+                ) : filter === 'archived' ? (
+                  <ArchiveIcon size={17} strokeWidth={1.6} />
+                ) : (
+                  <MessageSquareIcon size={17} strokeWidth={1.6} />
+                )}
+              </div>
+              {needle ? (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
+                      No matching threads
+                    </h2>
+                    <p className="type-caption leading-relaxed text-muted-ink">
+                      Nothing here matches &ldquo;{query.trim()}&rdquo;.
+                    </p>
+                  </div>
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => setFilter('all')}
+                    onClick={() => setQuery('')}
                   >
-                    Show all threads
+                    Clear search
                   </Button>
-                )}
-              </>
-            )}
+                </>
+              ) : (
+                <>
+                  <div className="flex flex-col gap-1">
+                    <h2 className="text-[14px] font-medium tracking-[-0.01em] text-ink">
+                      {filter === 'archived'
+                        ? 'No archived threads'
+                        : 'No active threads'}
+                    </h2>
+                    <p className="type-caption leading-relaxed text-muted-ink">
+                      Switch filters to see other threads in this workspace.
+                    </p>
+                  </div>
+                  {filter !== 'all' && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setFilter('all')}
+                    >
+                      Show all threads
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
