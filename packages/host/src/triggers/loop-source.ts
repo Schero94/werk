@@ -25,6 +25,8 @@ export interface LoopSourceDeps {
   /** Whether the thread is a bot's conversation, or in a bot's place: bots talk to each other by handoffs, not triggers. */
   ofBot(threadId: string): boolean;
   events(threadId: string): readonly CoreEvent[];
+  /** Whether the Board feature flag is enabled; board trigger events are dropped when false. */
+  boardEnabled?(): boolean;
   now?(): number;
 }
 
@@ -226,7 +228,7 @@ export class LoopTriggerSource implements TriggerSource {
     fromStageName?: string;
     branch?: string | null;
   }): void {
-    if (!this.emit) return;
+    if (!this.emit || this.deps.boardEnabled?.() === false) return;
     const p = this.place(info.threadId);
     if (!p) return;
 
@@ -255,7 +257,7 @@ export class LoopTriggerSource implements TriggerSource {
     toStageName: string;
     branch?: string | null;
   }): void {
-    if (!this.emit) return;
+    if (!this.emit || this.deps.boardEnabled?.() === false) return;
     const p = this.place(info.threadId);
     if (!p) return;
 
@@ -283,7 +285,7 @@ export class LoopTriggerSource implements TriggerSource {
     reason?: string;
     branch?: string | null;
   }): void {
-    if (!this.emit) return;
+    if (!this.emit || this.deps.boardEnabled?.() === false) return;
     const p = this.place(info.threadId);
     if (!p) return;
 

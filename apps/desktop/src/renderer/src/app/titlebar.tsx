@@ -10,6 +10,7 @@ import {
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {
   PROJECT_TABS,
   ProjectGlyph,
@@ -81,6 +82,10 @@ export function Titlebar({
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
+  const boardOn = useFeatureFlag('board');
+  const effectiveProjectTab =
+    projectTab === 'board' && !boardOn ? 'general' : projectTab;
+
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
       {memory ? (
@@ -170,7 +175,7 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>
-            {PROJECT_TABS.find(t => t.id === projectTab)?.label}
+            {PROJECT_TABS.find(t => t.id === effectiveProjectTab)?.label}
           </BreadcrumbCurrent>
         </Breadcrumb>
       ) : creatingProject ? (

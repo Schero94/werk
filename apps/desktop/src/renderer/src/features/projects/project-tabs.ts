@@ -1,6 +1,7 @@
 import {Columns3Icon} from 'lucide-react';
 
 import {SettingsIcon} from '@/components/icons';
+import {type FeatureFlagId, useFeatureFlags} from '@/features/feature-flags';
 
 export const PROJECT_TABS = [
   {
@@ -8,6 +9,7 @@ export const PROJECT_TABS = [
     label: 'Board',
     icon: Columns3Icon,
     blurb: 'Threads moving through stages in their own worktrees.',
+    flag: 'board' satisfies FeatureFlagId,
   },
   {
     id: 'general',
@@ -19,3 +21,10 @@ export const PROJECT_TABS = [
 ] as const;
 
 export type ProjectTabId = (typeof PROJECT_TABS)[number]['id'];
+
+/** The workspace tabs to offer now: those behind a feature flag that's off are left out. */
+export function useProjectTabs(): (typeof PROJECT_TABS)[number][] {
+  const flags = useFeatureFlags();
+
+  return PROJECT_TABS.filter(t => !('flag' in t) || flags.enabled(t.flag));
+}

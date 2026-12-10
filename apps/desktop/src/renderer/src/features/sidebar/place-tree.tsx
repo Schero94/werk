@@ -25,6 +25,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
@@ -151,6 +152,7 @@ export function PlaceTree({
   onRenaming: (worktreeId: string | null) => void;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
+  const boardOn = useFeatureFlag('board');
   const [folds, setFolded] = usePlaceFolds(project.id);
   const finishedKey = `${pl}:closed`;
   const finishedOpen = !folds.has(finishedKey);
@@ -500,6 +502,7 @@ export function PlaceTree({
                 Boolean(branch && w.name !== branch)
               }
               branch={(() => {
+                if (!boardOn) return worktreeBranch(w);
                 const boardThread = own.find(t => Boolean(t.board));
                 const isBoardWorktree = Boolean(w.boardManaged || boardThread);
                 if (!isBoardWorktree) return worktreeBranch(w);

@@ -146,6 +146,12 @@ export function boardToolProvider(
         // Board stage gates themselves pause for user approval; transitions run directly.
         autoApprove: () => true,
         async run(input) {
+          if (!ctx.settings.featureFlag('board')) {
+            return fail(
+              'Board is disabled. Turn on the Board feature flag in Settings → Feature flags.',
+            );
+          }
+
           try {
             if (input.action === 'status') {
               const p = resolveProject(input.project);

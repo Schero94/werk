@@ -18,9 +18,10 @@ function save(dir: string, flags: unknown): void {
   );
 }
 
-test('the desktop starts with cloud mode off', () => {
+test('the desktop starts with cloud mode and board off', () => {
   assert.deepEqual(DESKTOP_FLAG_DEFAULTS, {
     cloud: false,
+    board: false,
   });
 });
 

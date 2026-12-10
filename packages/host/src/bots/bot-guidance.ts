@@ -52,15 +52,21 @@ const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
  * What a bot can't do, so it doesn't promise it. One line per missing capability: when one ships (routines that run
  * with the app closed, a way to reach the user outside the app, event triggers), delete its line.
  */
-const LIMITS = [
-  // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
-  'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
-  // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
-  "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
-  `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
-  // Triggers come from sources the host runs (`TriggerHub`); only n8n Loop's own events have one so far.
-  `Triggers fire only on n8n Loop's own events (${TRIGGER_EVENTS.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
-];
+function limitsFor(boardEnabled: boolean): string[] {
+  const triggerEvents = boardEnabled
+    ? TRIGGER_EVENTS
+    : TRIGGER_EVENTS.filter(e => e.subject !== 'board');
+
+  return [
+    // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
+    'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
+    // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
+    "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+    `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
+    // Triggers come from sources the host runs (`TriggerHub`); only n8n Loop's own events have one so far.
+    `Triggers fire only on n8n Loop's own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
+  ];
+}
 
 /** Formats a single queued bot message line for bot guidance, trigger notices, and queue_list output. */
 export function formatQueuedBotItem(
@@ -125,6 +131,7 @@ export function botContext(
   project?: (id: string) => string | undefined,
   /** Currently queued bot messages on threads visible to this bot. */
   botQueues?: () => readonly QueuedBotThreadSummary[],
+  boardEnabled = false,
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
@@ -148,7 +155,11 @@ export function botContext(
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
-    `What it can't do:\n${LIMITS.map(l => `- ${l}`).join('\n')}\nWhen one of these matters to a request, say so plainly before offering anything, then offer the closest thing you can do.`,
+    `What it can't do:\n${limitsFor(boardEnabled)
+      .map(l => `- ${l}`)
+      .join(
+        '\n',
+      )}\nWhen one of these matters to a request, say so plainly before offering anything, then offer the closest thing you can do.`,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -160,6 +171,7 @@ export function botGuidance(
   now: () => number = Date.now,
   project?: (id: string) => string | undefined,
   botQueues?: () => readonly QueuedBotThreadSummary[],
+  boardEnabled = false,
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -195,7 +207,8 @@ export function botGuidance(
         slot: 'bot',
         title: 'Bots',
         body: SECTION,
-        refreshContext: async () => botContext(botOf(), project, botQueues),
+        refreshContext: async () =>
+          botContext(botOf(), project, botQueues, boardEnabled),
       },
     ],
   };

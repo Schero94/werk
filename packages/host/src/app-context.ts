@@ -273,6 +273,7 @@ export class AppContext {
         return !!t && !!this.bots.ofProject(t.projectId);
       },
       events: id => this.threads.cachedEvents(id),
+      boardEnabled: () => settings.featureFlag('board'),
     });
 
     this.workspaceFeed = new WorkspaceFeed(

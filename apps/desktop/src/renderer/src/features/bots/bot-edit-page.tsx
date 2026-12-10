@@ -57,6 +57,7 @@ import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {
   ServerRow,
   serverRowActions,
@@ -449,7 +450,12 @@ function TriggerRow({
   onChange: (next: BotTriggerInput) => void;
   onRemove: () => void;
 }) {
+  const boardOn = useFeatureFlag('board');
   const spec = triggerEventSpec(trigger.when.event);
+  const subjectChoices = SUBJECT_CHOICES.filter(
+    s => s.value !== 'board' || boardOn || spec.subject === 'board',
+  );
+
   const lead = leadField(spec);
   const match = trigger.when.match ?? {};
   const leadValues = lead ? (match[lead.key] ?? []) : [];
@@ -521,7 +527,7 @@ function TriggerRow({
             if (v === spec.subject) return;
             choose(subjectActions(v as TriggerSubject)[0]!.event);
           }}
-          options={SUBJECT_CHOICES}
+          options={subjectChoices}
         />
         {actions.length > 1 ? (
           <SettingsSelect

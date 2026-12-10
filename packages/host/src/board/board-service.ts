@@ -215,9 +215,19 @@ export function boardService(ctx: AppContext) {
     return t;
   }
 
+  function requireBoardEnabled() {
+    if (!ctx.settings.featureFlag('board')) {
+      throw new Error(
+        'Board is disabled. Turn on the Board feature flag in Settings → Feature flags.',
+      );
+    }
+  }
+
   async function sendToBoard(
     input: SendToBoardInput,
   ): Promise<SendToBoardResult> {
+    requireBoardEnabled();
+
     if ('threadId' in input) {
       const thread = requireThread(input.threadId);
 
@@ -405,6 +415,7 @@ export function boardService(ctx: AppContext) {
   async function moveBoardCard(
     input: MoveBoardCardInput,
   ): Promise<MoveBoardCardResult> {
+    requireBoardEnabled();
     const thread = requireThread(input.threadId);
 
     if (thread.archivedAt) {
@@ -529,6 +540,7 @@ export function boardService(ctx: AppContext) {
   async function approveBoardCard(
     input: ApproveBoardCardInput,
   ): Promise<MoveBoardCardResult> {
+    requireBoardEnabled();
     const thread = requireThread(input.threadId);
     if (!thread.board) throw new Error('Thread is not on the board.');
 
@@ -574,6 +586,7 @@ export function boardService(ctx: AppContext) {
   }
 
   function removeFromBoard(input: RemoveFromBoardInput): void {
+    requireBoardEnabled();
     const thread = requireThread(input.threadId);
     if (!thread.board) return;
     store.setThreadBoard(thread.id, undefined);
@@ -581,6 +594,7 @@ export function boardService(ctx: AppContext) {
   }
 
   function updateBoardConfig(input: UpdateBoardConfigInput): void {
+    requireBoardEnabled();
     requireProject(input.projectId);
     const seen = new Set<string>();
 

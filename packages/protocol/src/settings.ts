@@ -155,7 +155,7 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
  * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on; the user's
  * choice always wins. Adding an id here is all it takes to ship something unfinished without showing it.
  */
-export const FeatureFlagId = z.enum(['cloud']);
+export const FeatureFlagId = z.enum(['cloud', 'board']);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
 export const FEATURE_FLAGS: Record<
@@ -166,6 +166,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Cloud mode',
     description:
       'Sign in to a cloud account to sync threads and settings across devices and run threads in cloud sandboxes. Turning it off signs out and returns to local mode.',
+  },
+  board: {
+    label: 'Board',
+    description:
+      'Track threads moving through stages (Plan, Build, Review, Ship) in their own worktrees, with optional approval gates and bot triggers.',
   },
 };
 

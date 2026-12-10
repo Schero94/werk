@@ -5,10 +5,11 @@ import type {FeatureFlagId} from '@n8n-loop/protocol';
 
 /**
  * What the desktop app starts with, released and dev builds alike, until the user changes a flag in Settings:
- * Cloud mode off (everything runs locally).
+ * Cloud mode and Board off.
  */
 export const DESKTOP_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   cloud: false,
+  board: false,
 };
 
 /**

@@ -14,9 +14,11 @@ import {
 import type {AppContext} from '../src/app-context.ts';
 import {boardService} from '../src/board/board-service.ts';
 import {boardToolProvider} from '../src/board/board-tool.ts';
+import {botSettingsTools} from '../src/bots/bot-settings-tool.ts';
 import {LoopTriggerSource} from '../src/triggers/loop-source.ts';
 
-function makeFakeContext() {
+function makeFakeContext(opts?: {boardEnabled?: boolean}) {
+  const boardEnabled = opts?.boardEnabled ?? true;
   const projects = new Map<string, any>([
     [
       'p1',
@@ -105,6 +107,7 @@ function makeFakeContext() {
       defaultApprovalPolicy: 'suggest',
       defaultInternetAccess: true,
       worktreeCopy: [],
+      featureFlag: (id: string) => (id === 'board' ? boardEnabled : false),
     },
     effectivePlacement: () => 'local',
     placements: () => ['local'],
@@ -512,4 +515,97 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
 
   const lastMove = await runTool({action: 'move'});
   assert.match(String(lastMove), /already on the final stage/);
+});
+
+test('board feature flag disables board service, tool, and board bot triggers', async () => {
+  const {ctx, threads} = makeFakeContext({boardEnabled: false});
+  const svc = boardService(ctx);
+
+  threads.set('t-off', {
+    id: 't-off',
+    projectId: 'p1',
+    title: 'Disabled card',
+    worktreeId: null,
+    placement: 'local',
+    board: {stageId: 'plan', status: 'waiting', updatedAt: Date.now()},
+  });
+
+  await assert.rejects(
+    () => svc.sendToBoard({projectId: 'p1', title: 'New task'}),
+    /Board is disabled/,
+  );
+
+  await assert.rejects(
+    () => svc.moveBoardCard({threadId: 't-off', toStageId: 'build'}),
+    /Board is disabled/,
+  );
+
+  await assert.rejects(
+    () => svc.approveBoardCard({threadId: 't-off'}),
+    /Board is disabled/,
+  );
+
+  assert.throws(
+    () => svc.removeFromBoard({threadId: 't-off'}),
+    /Board is disabled/,
+  );
+
+  assert.throws(
+    () =>
+      svc.updateBoardConfig({
+        projectId: 'p1',
+        board: {
+          stages: [{id: 'plan', name: 'Plan', prompt: 'p', gate: 'auto'}],
+        },
+      }),
+    /Board is disabled/,
+  );
+
+  const provider = boardToolProvider(ctx, 't-off');
+  const toolRes = await (provider.tools!.loop_board as any).run(
+    {action: 'status'},
+    {
+      threadId: 't-off',
+      signal: new AbortController().signal,
+      ask: async () => true,
+    },
+  );
+
+  assert.match(JSON.stringify(toolRes), /Board is disabled/);
+
+  const botTools = botSettingsTools({
+    self: () => undefined,
+    bots: () => [],
+    events: () => [],
+    save: () => {
+      throw new Error('should not save');
+    },
+    apps: () => [],
+    knownModel: () => true,
+    rebuild: () => {},
+    boardEnabled: false,
+  });
+
+  await assert.rejects(
+    () =>
+      (botTools.tools!.loop_bots as any).run(
+        {
+          action: 'create',
+          name: 'Board Watcher',
+          job: 'Watch board stages.',
+          triggers: [
+            {
+              when: {source: 'loop', event: 'board.stage.entered'},
+              prompt: 'Handle stage entry',
+            },
+          ],
+        },
+        {
+          threadId: 't-off',
+          signal: new AbortController().signal,
+          ask: async () => true,
+        },
+      ),
+    /Board triggers require the Board feature flag/,
+  );
 });

@@ -38,7 +38,7 @@ import {
 } from '@/features/artifacts';
 import {BotFace} from '@/features/bots/bot-face';
 import {moodOf} from '@/features/bots/bot-palette';
-import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import {NEED_DOT, sideNeed} from '@/features/sidebar/thread-needs';
 import {archiveThreads} from '@/lib/archive';
@@ -430,6 +430,7 @@ export function MobileShell({
   }, []);
 
   const settingsTabs = useSettingsTabs();
+  const projectTabs = useProjectTabs();
 
   const projectById = useMemo(
     () => new Map(listedWorkspace.projects.map(p => [p.id, p])),
@@ -1106,7 +1107,7 @@ export function MobileShell({
           {/* Horizontal tab strip for Project settings */}
           {editingProject && (
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-hairline-soft bg-surface px-3 py-2 [scrollbar-width:none]">
-              {PROJECT_TABS.map(t => (
+              {projectTabs.map(t => (
                 <button
                   key={t.id}
                   type="button"

@@ -4,7 +4,7 @@ import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
-import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import type {Place} from '@/lib/places';
 import {cn} from '@/lib/utils';
@@ -121,6 +121,7 @@ export function Sidebar({
   );
 
   const settingsTabs = useSettingsTabs();
+  const projectTabs = useProjectTabs();
 
   if (changesView) {
     return (
@@ -252,7 +253,7 @@ export function Sidebar({
         </div>
         <SidebarScroll>
           <div className="flex flex-col gap-0.5">
-            {PROJECT_TABS.map(t => (
+            {projectTabs.map(t => (
               <SidebarNav
                 key={t.id}
                 active={projectTab === t.id}

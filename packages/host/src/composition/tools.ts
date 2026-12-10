@@ -119,7 +119,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     if (review) return mergeProviders(subagents, skills, review);
 
     const isBot = Boolean(ctx.bots.ofThread(threadId));
-    const boardTool = boardToolProvider(ctx, threadId);
+    const boardOn = settings.featureFlag('board');
+    const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
@@ -128,6 +129,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       apps: () => usableApps(ctx),
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
+      boardEnabled: boardOn,
       // Bots' own places aren't projects a trigger can watch.
       projects: () =>
         store.projects
@@ -181,6 +183,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               messages: q.messages,
             }));
         },
+        boardOn,
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -190,8 +193,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
       }),
-      // A bot gets loop_bots and loop_board directly; regular threads get them deferred in the loop namespace via appTools below.
-      ...(isBot ? [botSettings, boardTool] : []),
+      // A bot gets loop_bots (and loop_board when the board flag is on) directly; regular threads get them deferred in the loop namespace via appTools below.
+      ...(isBot ? [botSettings, ...(boardTool ? [boardTool] : [])] : []),
       ctx.userEdits.guidance(threadId),
       displayTools({
         guide: codeGuideTools({
@@ -239,7 +242,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         threads: threadStarterHost(ctx, threadId),
         ...(!isBot && {
           bots: botSettings.tools.loop_bots,
-          board: boardTool.tools.loop_board,
+          ...(boardTool && {board: boardTool.tools.loop_board}),
         }),
         // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
         // run while nobody watches, and the thread asks the user itself before anything risky.

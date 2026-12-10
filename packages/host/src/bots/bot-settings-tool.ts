@@ -44,6 +44,8 @@ export interface BotSettingsDeps {
   rebuild(threadId: string): void;
   /** The user's projects, so a trigger can be narrowed to one and its card names it. */
   projects?(): readonly {id: string; name: string}[];
+  /** Whether the Board feature flag is enabled (exposes board trigger events). */
+  boardEnabled?: boolean;
 }
 
 const Routine = z.object({
@@ -68,46 +70,58 @@ const Routine = z.object({
 });
 
 /** The events a trigger can wait for, and the values each can be narrowed by, for the tool's description. */
-const EVENT_GUIDE = TRIGGER_EVENTS.map(
-  e =>
-    `${e.type} (${e.label.toLowerCase()}; match ${e.fields
-      .map(f =>
-        f.projects
-          ? `${f.key}: project ids`
-          : `${f.key}: ${f.options?.map(o => o.value).join('|')}`,
-      )
-      .join(', ')})`,
-).join('; ');
+function eventGuide(boardEnabled: boolean): string {
+  const events = boardEnabled
+    ? TRIGGER_EVENTS
+    : TRIGGER_EVENTS.filter(e => e.subject !== 'board');
 
-const Trigger = z.object({
-  id: z
-    .string()
-    .max(200)
-    .optional()
-    .describe(
-      'A trigger you already have, as `show` lists it; leave out for a new one',
+  return events
+    .map(
+      e =>
+        `${e.type} (${e.label.toLowerCase()}; match ${e.fields
+          .map(f =>
+            f.projects
+              ? `${f.key}: project ids`
+              : `${f.key}: ${f.options?.map(o => o.value).join('|')}`,
+          )
+          .join(', ')})`,
+    )
+    .join('; ');
+}
+
+function makeTriggerSchema(boardEnabled: boolean) {
+  return z.object({
+    id: z
+      .string()
+      .max(200)
+      .optional()
+      .describe(
+        'A trigger you already have, as `show` lists it; leave out for a new one',
+      ),
+    when: TriggerWhen.describe(
+      `What it waits for: {source:"loop", event, match?}. Events: ${eventGuide(boardEnabled)}. A match key left out matches anything`,
     ),
-  when: TriggerWhen.describe(
-    `What it waits for: {source:"loop", event, match?}. Events: ${EVENT_GUIDE}. A match key left out matches anything`,
-  ),
-  prompt: z
-    .string()
-    .min(1)
-    .max(20_000)
-    .describe(
-      'What the bot is asked each time it fires, e.g. "Tell me in two lines whether this failure needs me". What happened is added below it',
-    ),
-  gather: z
-    .number()
-    .int()
-    .min(0)
-    .max(1440)
-    .optional()
-    .describe(
-      'Minutes to gather events for before asking once about all of them, e.g. 15 when a burst of them is likely; leave out to ask on each event',
-    ),
-  enabled: z.boolean().optional().describe('Default true'),
-});
+    prompt: z
+      .string()
+      .min(1)
+      .max(20_000)
+      .describe(
+        'What the bot is asked each time it fires, e.g. "Tell me in two lines whether this failure needs me". What happened is added below it',
+      ),
+    gather: z
+      .number()
+      .int()
+      .min(0)
+      .max(1440)
+      .optional()
+      .describe(
+        'Minutes to gather events for before asking once about all of them, e.g. 15 when a burst of them is likely; leave out to ask on each event',
+      ),
+    enabled: z.boolean().optional().describe('Default true'),
+  });
+}
+
+const Trigger = makeTriggerSchema(false);
 
 const Input = z.object({
   action: z
@@ -475,14 +489,24 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
   const projectName = (id: string) =>
     deps.projects?.().find(p => p.id === id)?.name;
 
-  const triggersOf = (ts: Input['triggers']): BotTriggerInput[] | undefined =>
-    ts?.map(t => ({
+  const triggersOf = (ts: Input['triggers']): BotTriggerInput[] | undefined => {
+    if (
+      !deps.boardEnabled &&
+      ts?.some(t => t.when.event.startsWith('board.'))
+    ) {
+      throw new Error(
+        'Board triggers require the Board feature flag to be turned on in Settings → Feature flags.',
+      );
+    }
+
+    return ts?.map(t => ({
       ...(t.id && {id: t.id}),
       when: t.when,
       prompt: t.prompt,
       ...(t.gather && {gather: t.gather}),
       enabled: t.enabled ?? true,
     }));
+  };
 
   const routinesOf = (rs: Input['routines']): BotRoutineInput[] | undefined =>
     rs?.map(r => ({
@@ -668,7 +692,17 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
         description: isBot
           ? 'See and change your own settings as a bot (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9") or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
           : 'Inspect, create, or update n8n Loop bots (name, job, routines on a schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
-        schema: Input,
+        schema: deps.boardEnabled
+          ? Input.extend({
+              triggers: z
+                .array(makeTriggerSchema(true))
+                .max(20)
+                .optional()
+                .describe(
+                  'update: the full list, replacing the current one (keep the ids of triggers that stay). create: what it does when something happens in n8n Loop, e.g. a thread failing',
+                ),
+            })
+          : Input,
         propose,
         // In a bot conversation, a change follows the bot's own policy unless it widens reach; a regular thread always asks.
         autoApprove: proposal => {

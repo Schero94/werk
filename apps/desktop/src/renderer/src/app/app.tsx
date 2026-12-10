@@ -97,6 +97,7 @@ import {
   observationsAt,
   windowAt,
 } from '@/features/context-meter';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
@@ -268,6 +269,7 @@ export function App() {
     oneOf(SETTINGS_TABS.map(t => t.id)),
   );
 
+  const boardOn = useFeatureFlag('board');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
@@ -2779,7 +2781,7 @@ export function App() {
                           // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
                           onNewThread={openBotOf ? undefined : newThread}
                           boardStages={
-                            openBotOf || !project
+                            !boardOn || openBotOf || !project
                               ? undefined
                               : projectBoardStages(project.board)
                           }

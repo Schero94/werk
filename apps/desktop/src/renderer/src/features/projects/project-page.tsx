@@ -49,6 +49,7 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {BoardPage} from '@/features/board/board-page';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
@@ -113,6 +114,7 @@ export function ProjectPage({
   tab?: ProjectTabId;
   onClose: () => void;
 }) {
+  const boardOn = useFeatureFlag('board');
   const [name, setName] = useState(project?.name ?? '');
   // A new project starts with a random icon, shown here so it can be changed or reset before creating.
   const [icon, setIcon] = useState<ProjectIcon | null>(() =>
@@ -354,9 +356,12 @@ export function ProjectPage({
     );
   }
 
-  const current = PROJECT_TABS.find(t => t.id === tab)!;
+  const effectiveTab: ProjectTabId =
+    tab === 'board' && !boardOn ? 'general' : tab;
 
-  if (tab === 'board') {
+  const current = PROJECT_TABS.find(t => t.id === effectiveTab)!;
+
+  if (effectiveTab === 'board') {
     return (
       <div
         className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"

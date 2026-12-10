@@ -171,6 +171,7 @@ export function ProjectColumn({
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
   const [side, setSide] = useMachineSide(project.id);
   const cloudOn = useFeatureFlag('cloud');
+  const boardOn = useFeatureFlag('board');
   // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
   const switchable = useSwitchable(project.id);
   // Only checkouts backed by git can create worktrees. When viewing Cloud on a local host, Cloud has its own git clone
@@ -304,15 +305,17 @@ export function ProjectColumn({
             <LayoutGridIcon size={14} />
             Overview
           </SidebarNav>
-          <SidebarNav onClick={() => onEditProject(project, 'board')}>
-            <Columns3Icon size={14} />
-            <span className="flex-1 truncate">Board</span>
-            {boardAttention > 0 && (
-              <span className="rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink tabular-nums">
-                {boardAttention}
-              </span>
-            )}
-          </SidebarNav>
+          {boardOn && (
+            <SidebarNav onClick={() => onEditProject(project, 'board')}>
+              <Columns3Icon size={14} />
+              <span className="flex-1 truncate">Board</span>
+              {boardAttention > 0 && (
+                <span className="rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink tabular-nums">
+                  {boardAttention}
+                </span>
+              )}
+            </SidebarNav>
+          )}
         </div>
         <SidebarSection
           // 6px down puts the caption level with the rail's Projects button, as the header is with the logo.
