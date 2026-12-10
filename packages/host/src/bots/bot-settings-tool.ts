@@ -83,7 +83,7 @@ const Routine = z.object({
       'What the bot is asked each time, e.g. "Send today\'s AI briefing"',
     ),
   schedule: RoutineScheduleInput.describe(
-    'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, {kind:"hourly", minute}, or one-off {kind:"once", date:"YYYY-MM-DD", time:"HH:MM"} or {kind:"once", inMinutes:15} (fires once and turns itself off)',
+    'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, {kind:"hourly", minute}, or one-off {kind:"once", date:"YYYY-MM-DD", time:"HH:MM"} or {kind:"once", inMinutes:15} (fires once and is removed automatically)',
   ),
   enabled: z.boolean().optional().describe('Default true'),
 });

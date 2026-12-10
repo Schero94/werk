@@ -861,22 +861,19 @@ export class Bots {
 
           // Claimed before it's sent, so another copy of the app reading the file next sees it isn't due any more.
           const claimed = this.update(data => {
-            const r = data.bots
-              .find(b => b.id === bot.id)
-              ?.routines.find(x => x.id === routine.id);
+            const b = data.bots.find(x => x.id === bot.id);
+            const r = b?.routines.find(x => x.id === routine.id);
 
-            if (!r?.enabled || r.nextRunAt === null || r.nextRunAt > now)
+            if (!b || !r?.enabled || r.nextRunAt === null || r.nextRunAt > now)
               return false;
 
             if (r.schedule.kind === 'once') {
-              // One-off routines never fire a second time (even across a DST fall-back overlap).
-              r.nextRunAt = null;
-              r.enabled = false;
+              // One-off routines are removed once claimed so they don't linger or re-fire.
+              b.routines = b.routines.filter(x => x.id !== routine.id);
             } else {
               r.nextRunAt = nextRunAt(r.schedule, now);
+              r.lastRunAt = now;
             }
-
-            r.lastRunAt = now;
 
             return true;
           });

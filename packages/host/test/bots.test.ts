@@ -139,7 +139,7 @@ test('a busy bot keeps its due routine for a later tick; a switched-off routine 
   assert.equal(bot.routines[1]!.enabled, false);
 });
 
-test('a one-off routine fires once, turns itself off, and never re-fires across restarts', async () => {
+test('a one-off routine fires once, deletes itself, and never re-fires across restarts', async () => {
   const now = {t: NINE};
   const docs = new MemoryDocuments();
   const sent: {threadId: string; message: OutgoingMessage}[] = [];
@@ -171,6 +171,11 @@ test('a one-off routine fires once, turns itself off, and never re-fires across 
         schedule: {kind: 'once', date: '2026-03-10', time: '09:30'},
         enabled: true,
       },
+      {
+        prompt: 'Keep me around',
+        schedule: {kind: 'daily', time: '18:00'},
+        enabled: true,
+      },
     ],
   });
 
@@ -182,16 +187,15 @@ test('a one-off routine fires once, turns itself off, and never re-fires across 
   bots.tick();
   assert.equal(sent.length, 0);
 
-  // At due time: fires once and turns itself off.
+  // At due time: fires once and deletes itself, leaving other routines intact.
   now.t = expected;
   bots.tick();
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.message.intent?.kind, 'routine');
 
-  const after = (await bots.view()).bots[0]!.routines[0]!;
-  assert.equal(after.enabled, false);
-  assert.equal(after.nextRunAt, null);
-  assert.equal(after.lastRunAt, expected);
+  const after = (await bots.view()).bots[0]!.routines;
+  assert.equal(after.length, 1);
+  assert.equal(after[0]!.prompt, 'Keep me around');
 
   // Subsequent ticks and a fresh Bots.open (restart) do not re-fire it.
   now.t = expected + 60_000;
@@ -200,33 +204,10 @@ test('a one-off routine fires once, turns itself off, and never re-fires across 
   const reopened = await open();
   reopened.tick();
   assert.equal(sent.length, 1);
-
-  // Re-scheduling to a future time arms it again.
-  const rescheduled = reopened.save(bot.id, {
-    ...input,
-    routines: [
-      {
-        id: bot.routines[0]!.id,
-        prompt: 'Check the deploy',
-        schedule: {kind: 'once', date: '2026-03-10', time: '10:00'},
-        enabled: true,
-      },
-    ],
-  });
-
-  assert.equal(rescheduled.routines[0]!.enabled, true);
-  assert.equal(
-    rescheduled.routines[0]!.nextRunAt,
-    new Date(2026, 2, 10, 10, 0).getTime(),
-  );
-
-  now.t = new Date(2026, 2, 10, 10, 5).getTime();
-  reopened.tick();
-  assert.equal(sent.length, 2);
-  assert.equal((await reopened.view()).bots[0]!.routines[0]!.enabled, false);
+  assert.equal((await reopened.view()).bots[0]!.routines.length, 1);
 });
 
-test('a missed one-off routine fires once when the app reopens, and a past one-off stays off on save', async () => {
+test('a missed one-off routine fires once and deletes itself when the app reopens, and a past one-off stays off on save', async () => {
   const now = {t: NINE};
   const docs = new MemoryDocuments();
   const sent: string[] = [];
@@ -279,7 +260,10 @@ test('a missed one-off routine fires once when the app reopens, and a past one-o
 
   reopened.tick();
   assert.equal(sent.length, 1, 'does not fire again');
-  assert.equal((await reopened.view()).bots[0]!.routines[0]!.enabled, false);
+  const remaining = (await reopened.view()).bots[0]!.routines;
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0]!.prompt, 'Already in the past when saved');
+  assert.equal(remaining[0]!.enabled, false);
 });
 
 const automation = {
