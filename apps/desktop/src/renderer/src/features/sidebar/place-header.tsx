@@ -7,6 +7,7 @@ import type {
 import {
   CloudIcon,
   CloudUploadIcon,
+  Columns3Icon,
   FileDiffIcon,
   FolderXIcon,
   GitBranchIcon,
@@ -61,6 +62,7 @@ export interface PlaceFold {
 export function PlaceHeader({
   kind,
   placement,
+  board = false,
   name,
   title,
   tooltip,
@@ -90,6 +92,8 @@ export function PlaceHeader({
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   /** Where this place runs ('local' or 'cloud'). Defaults from `kind`. */
   placement?: Placement;
+  /** Managed by the project's board: shows the board icon instead of a fork icon, with a hover tooltip. */
+  board?: boolean;
   name: string;
   /** Shown in place of the name, with a branch icon: Local's branch when all its repositories share one. */
   title?: ReactNode;
@@ -179,13 +183,15 @@ export function PlaceHeader({
 
   const Icon = title
     ? GitBranchIcon
-    : kind === 'local'
-      ? LaptopIcon
-      : kind === 'cloud'
-        ? CloudIcon
-        : kind === 'folder'
-          ? MessageSquareIcon
-          : GitForkIcon;
+    : board && kind === 'worktree'
+      ? Columns3Icon
+      : kind === 'local'
+        ? LaptopIcon
+        : kind === 'cloud'
+          ? CloudIcon
+          : kind === 'folder'
+            ? MessageSquareIcon
+            : GitForkIcon;
 
   const trouble =
     finished === 'deleted'
@@ -201,21 +207,55 @@ export function PlaceHeader({
   const twoLines =
     !!removing || (!renaming && (!!branch || !!activity || jobs.length > 0));
 
-  const placeIcon = (
-    <span
-      className={cn(
-        'flex h-5 w-4 shrink-0 items-center justify-center',
-        active ? 'text-ink' : fold ? 'text-muted-soft' : 'text-muted-ink',
-      )}
-      title={tooltip}
-    >
-      {iconPicker && !renaming && !removing ? (
-        iconPicker(<Icon size={fold ? 12 : 14} />)
-      ) : (
-        <Icon size={fold ? 12 : 14} />
-      )}
-    </span>
-  );
+  const iconEl =
+    iconPicker && !renaming && !removing ? (
+      iconPicker(<Icon size={fold ? 12 : 14} />)
+    ) : (
+      <Icon size={fold ? 12 : 14} />
+    );
+
+  const placeIcon =
+    board && kind === 'worktree' ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              className={cn(
+                'flex h-5 w-4 shrink-0 items-center justify-center transition-colors duration-(--duration-fast)',
+                active
+                  ? 'text-ink'
+                  : fold
+                    ? 'text-muted-soft hover:text-ink'
+                    : 'text-muted-ink hover:text-ink',
+              )}
+            />
+          }
+        >
+          {iconEl}
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          className="flex-col items-start gap-0.5 py-1.5"
+        >
+          <span className="font-medium text-ink">Board worktree</span>
+          {iconPicker && !renaming && !removing && (
+            <span className="text-[11px] leading-3.5 text-muted-soft">
+              Click for git actions
+            </span>
+          )}
+        </TooltipContent>
+      </Tooltip>
+    ) : (
+      <span
+        className={cn(
+          'flex h-5 w-4 shrink-0 items-center justify-center',
+          active ? 'text-ink' : fold ? 'text-muted-soft' : 'text-muted-ink',
+        )}
+        title={tooltip}
+      >
+        {iconEl}
+      </span>
+    );
 
   return (
     <SidebarRow
