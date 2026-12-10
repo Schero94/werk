@@ -220,9 +220,15 @@ export class LookupError extends Error {
   }
 }
 
-/** Scrolls the element into view and returns its centre and box in CSS pixels. */
-export async function boxOf(cdp, backendNodeId) {
-  await cdp.send('DOM.scrollIntoViewIfNeeded', {backendNodeId}).catch(() => {});
+/**
+ * Scrolls the element into view and returns its centre and box in CSS pixels. With `scroll: false` it's read where
+ * it is, for an element measured after another whose own scroll may have moved it.
+ */
+export async function boxOf(cdp, backendNodeId, {scroll = true} = {}) {
+  if (scroll)
+    await cdp
+      .send('DOM.scrollIntoViewIfNeeded', {backendNodeId})
+      .catch(() => {});
   const {model} = await cdp.send('DOM.getBoxModel', {backendNodeId});
   const q = model.border;
   const xs = [q[0], q[2], q[4], q[6]];

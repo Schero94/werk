@@ -49,7 +49,7 @@ End state: one `[data-pane]` per pane, each with its `role=tab` elements; `data-
 - Tabs keep their names when they move, so `tab "Chat"` finds the chat in whichever pane has it. `button "New
   artefact"` is there once per pane: pick with `--nth` (0-based, in the panes' order).
 - Move tab to split opens when the pointer rests on it, and a click on it then closes it again: `hover` it.
-- Close is named with its key: `click menuitem "/^Close .W$/"`.
+- Close is named with its key (⌘W, Ctrl+W, …): `click menuitem "/^Close \S+W$/"`.
 - Change title puts a `textbox "Tab name"` in the tab's place with the keyboard in it: `press Meta+A`, `insert`,
   `press Enter`.
 - Escape in a file, artefact or browser tab brings the chat to the front, so don't press it to dismiss a menu

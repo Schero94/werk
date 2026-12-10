@@ -153,7 +153,11 @@ async function screenshot(cdp, task, label) {
   const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'});
   const file = task
     ? nextFile(task, label, 'png')
-    : join(paths.logs, `${Date.now()}-${label ?? 'shot'}.png`);
+    : // Nothing of the label names a folder: it stays in the logs.
+      join(
+        paths.logs,
+        `${Date.now()}-${String(label ?? 'shot').replace(/[^\w.-]+/g, '-')}.png`,
+      );
 
   writeFileSync(file, Buffer.from(data, 'base64'));
 
@@ -365,6 +369,7 @@ const commands = {
     withPage(async cdp => {
       const {node} = await target(cdp, positionals, flags);
       const where = String(need(flags.to, '--to <ref|x,y>'));
+      const ref = /^e\d+$/.test(where) ? Number(where.slice(1)) : null;
       let to;
       let label;
 
@@ -374,28 +379,34 @@ const commands = {
         throw new LoopctlError(err.message);
       }
 
-      // The target first: measuring an element scrolls it into view, which can move what's dragged (a tab in a strip
-      // that scrolls), and the press has to land on it.
-      if (/^e\d+$/.test(where)) {
-        const box = await boxOf(cdp, Number(where.slice(1))).catch(() => {
+      const targetBox = scroll =>
+        boxOf(cdp, ref, {scroll}).catch(() => {
           throw new LoopctlError(
             `no element ${where} on the page now: take a new snapshot`,
           );
         });
+
+      // Measuring an element scrolls it into view, which can move the other one (two tabs of a strip that scrolls).
+      // The target comes into view first, then what's dragged, where the press has to land; the target is then read
+      // where that left it.
+      if (ref !== null) await targetBox(true);
+      const from = await boxOf(cdp, node.backendDOMNodeId);
+
+      if (ref === null) {
+        to = parsePoint(where);
+
+        if (!to)
+          throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
+      } else {
+        const box = await targetBox(false);
 
         try {
           to = pointIn(box, flags.edge);
         } catch (err) {
           throw new LoopctlError(err.message);
         }
-      } else {
-        to = parsePoint(where);
-
-        if (!to)
-          throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
       }
 
-      const from = await boxOf(cdp, node.backendDOMNodeId);
       let held;
 
       const how = await drag(
