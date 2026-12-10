@@ -304,10 +304,7 @@ export class WorkspaceStore {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
   }
 
-  updateBoard(
-    projectId: string,
-    board: NonNullable<StoredProject['board']>,
-  ): void {
+  updateBoard(projectId: string, board: StoredProject['board']): void {
     this.projectRepo.updateBoard(projectId, board);
   }
 

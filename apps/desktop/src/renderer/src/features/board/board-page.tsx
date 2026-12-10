@@ -14,15 +14,31 @@ import {
   ChevronRightIcon,
   Columns3Icon,
   CornerUpLeftIcon,
+  EllipsisIcon,
   GitBranchIcon,
   MessageSquareIcon,
   PlusIcon,
   SlidersHorizontalIcon,
+  Trash2Icon,
   XIcon,
 } from 'lucide-react';
 import {useMemo, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {BotFace} from '@/features/bots/bot-face';
 import {useBots} from '@/features/bots/use-bots';
 import {useSettings} from '@/features/settings/use-settings';
@@ -122,6 +138,8 @@ export function BoardPage({
   } | null>(null);
 
   const [sendBackReason, setSendBackReason] = useState('');
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingBoard, setDeletingBoard] = useState(false);
 
   function markBusy(id: string, busy: boolean) {
     setBusyIds(prev => {
@@ -174,6 +192,25 @@ export function BoardPage({
     : null;
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.id, b])), [bots]);
+
+  const boardOnlyBotCount = useMemo(
+    () =>
+      bots.filter(bot => {
+        const triggers = bot.triggers ?? [];
+
+        return (
+          bot.routines.length === 0 &&
+          triggers.length > 0 &&
+          triggers.every(
+            t =>
+              t.when.event.startsWith('board.') &&
+              t.when.match?.project?.length === 1 &&
+              t.when.match.project[0] === project.id,
+          )
+        );
+      }).length,
+    [bots, project.id],
+  );
 
   async function handleSendNew(input: string): Promise<boolean> {
     setError(null);
@@ -266,6 +303,23 @@ export function BoardPage({
   async function handleEnableBoard() {
     setError(null);
     await host.enableBoard({projectId: project.id});
+  }
+
+  async function handleDeleteBoard() {
+    if (deletingBoard) return;
+    setDeletingBoard(true);
+    setError(null);
+
+    try {
+      await host.deleteBoard({projectId: project.id});
+      setConfirmDeleteOpen(false);
+      setEditingStageId(null);
+      setSendBackCard(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingBoard(false);
+    }
   }
 
   async function handleSaveStage(updated: BoardStage) {
@@ -384,6 +438,31 @@ export function BoardPage({
             stageName={stages[0]?.name ?? 'Prepare'}
             onSend={handleSendNew}
           />
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="ghost"
+                  title="Board options"
+                  aria-label="Board options"
+                  className="text-muted-ink hover:text-ink"
+                />
+              }
+            >
+              <EllipsisIcon size={15} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-40">
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2Icon size={13} />
+                Delete board
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -699,6 +778,47 @@ export function BoardPage({
           onOpenBotThread={onOpenThread}
         />
       )}
+
+      <Dialog
+        open={confirmDeleteOpen}
+        onOpenChange={open => {
+          if (!deletingBoard) setConfirmDeleteOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete board?</DialogTitle>
+            <DialogDescription>
+              Deletes the board configuration for &ldquo;{project.name}&rdquo;
+              and takes you back to board setup. Your threads and worktrees stay
+              intact
+              {boardThreads.length > 0 &&
+                ` (${boardThreads.length} ${boardThreads.length === 1 ? 'thread' : 'threads'} will be removed from the board)`}
+              {boardOnlyBotCount > 0 &&
+                `, and ${boardOnlyBotCount} board ${boardOnlyBotCount === 1 ? 'bot' : 'bots'} will be deleted`}
+              .
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletingBoard}
+              onClick={() => setConfirmDeleteOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingBoard}
+              onClick={() => void handleDeleteBoard()}
+            >
+              {deletingBoard ? 'Deleting…' : 'Delete board'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

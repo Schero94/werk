@@ -235,6 +235,16 @@ export interface EnableBoardResult {
   effort: string | null;
 }
 
+export const DeleteBoardInput = z.object({
+  projectId: Id,
+});
+export type DeleteBoardInput = z.infer<typeof DeleteBoardInput>;
+
+export interface DeleteBoardResult {
+  removedThreadIds: string[];
+  deletedBotIds: string[];
+}
+
 export interface SendToBoardResult {
   threadId: string;
   worktreeId: string | null;

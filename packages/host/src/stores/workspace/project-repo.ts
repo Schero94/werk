@@ -291,15 +291,13 @@ export class ProjectRepo {
     this.file.save();
   }
 
-  /** Saves the project's custom board stages. */
-  updateBoard(
-    projectId: string,
-    board: NonNullable<StoredProject['board']>,
-  ): void {
+  /** Saves or clears the project's custom board configuration. */
+  updateBoard(projectId: string, board: StoredProject['board']): void {
     this.file.refresh();
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
-    project.board = board;
+    if (board) project.board = board;
+    else delete project.board;
     this.file.save();
   }
 

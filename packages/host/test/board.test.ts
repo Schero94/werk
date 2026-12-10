@@ -130,7 +130,9 @@ function makeFakeContext(opts?: {
       },
       updateBoard: (projectId: string, board: any) => {
         const p = projects.get(projectId);
-        if (p) p.board = board;
+        if (!p) return;
+        if (board) p.board = board;
+        else delete p.board;
       },
       markWorktreeBoardManaged: () => {},
       setThreadsWorktree: () => {},
@@ -184,6 +186,10 @@ function makeFakeContext(opts?: {
           ? {id: 'b1'}
           : savedBots.find(b => b.threadId === id),
       all: () => savedBots,
+      delete: (id: string) => {
+        const idx = savedBots.findIndex(b => b.id === id);
+        if (idx >= 0) savedBots.splice(idx, 1);
+      },
       save: (id: string | null, input: any) => {
         if (id) {
           const idx = savedBots.findIndex(b => b.id === id);
@@ -1218,6 +1224,8 @@ test('board feature flag disables board service, tool, and board bot triggers', 
     /Board is disabled/,
   );
 
+  assert.throws(() => svc.deleteBoard({projectId: 'p1'}), /Board is disabled/);
+
   const provider = boardToolProvider(ctx, 't-off');
   const toolRes = await (provider.tools!.loop_board as any).run(
     {action: 'status'},
@@ -1265,4 +1273,91 @@ test('board feature flag disables board service, tool, and board bot triggers', 
       ),
     /Board triggers require the Board feature flag/,
   );
+});
+
+test('deleteBoard clears config, removes project cards, and deletes only project-scoped board bots', async () => {
+  const {ctx, projects, threads, savedBots} = makeFakeContext();
+  projects.set('p2', {
+    id: 'p2',
+    name: 'Other',
+    sources: [],
+    worktrees: [],
+    createdAt: 2000,
+  });
+
+  const svc = boardService(ctx);
+  svc.enableBoard({projectId: 'p1'});
+  svc.enableBoard({projectId: 'p2'});
+
+  const card1 = await svc.sendToBoard({projectId: 'p1', title: 'Task on p1'});
+  const card2 = await svc.sendToBoard({projectId: 'p2', title: 'Task on p2'});
+
+  // Bot that listens to p1 board AND has a routine: must NOT be deleted.
+  const multiPurposeBot = (ctx.bots as any).save(null, {
+    name: 'Routine Bot',
+    job: 'Does other work too.',
+    mcpServers: [],
+    policy: 'default',
+    routines: [
+      {
+        id: 'r1',
+        prompt: 'Daily check',
+        schedule: {kind: 'daily', hour: 9, minute: 0},
+        enabled: true,
+      },
+    ],
+    triggers: [
+      {
+        when: {
+          source: 'loop',
+          event: 'board.stage.finished',
+          match: {project: ['p1'], stage: ['build']},
+        },
+        prompt: 'Review build',
+        enabled: true,
+      },
+    ],
+  });
+
+  // Bot that listens to both p1 and p2: must NOT be deleted.
+  const sharedBot = (ctx.bots as any).save(null, {
+    name: 'Shared Board Bot',
+    job: 'Watches both boards.',
+    mcpServers: [],
+    policy: 'default',
+    routines: [],
+    triggers: [
+      {
+        when: {
+          source: 'loop',
+          event: 'board.stage.finished',
+          match: {project: ['p1', 'p2'], stage: ['build']},
+        },
+        prompt: 'Review build',
+        enabled: true,
+      },
+    ],
+  });
+
+  const res = svc.deleteBoard({projectId: 'p1'});
+
+  assert.equal(projects.get('p1').board, undefined);
+  assert.ok(projects.get('p2').board);
+
+  assert.deepEqual(res.removedThreadIds, [card1.threadId]);
+  assert.equal(threads.get(card1.threadId).board, undefined);
+  assert.ok(threads.get(card2.threadId).board);
+
+  assert.equal(res.deletedBotIds.length, DEFAULT_BOARD_BOTS.length);
+  assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
+  assert.ok(savedBots.some(b => b.id === sharedBot.id));
+  // p2's board bots are still intact.
+  const p2Bots = savedBots.filter(b =>
+    (b.triggers ?? []).some(
+      (t: any) =>
+        t.when.match?.project?.length === 1 && t.when.match.project[0] === 'p2',
+    ),
+  );
+
+  assert.equal(p2Bots.length, DEFAULT_BOARD_BOTS.length);
 });

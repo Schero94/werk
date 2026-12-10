@@ -70,6 +70,7 @@ export const invokeChannels = {
   removeFromBoard: 'board:remove',
   updateBoardConfig: 'board:update-config',
   enableBoard: 'board:enable',
+  deleteBoard: 'board:delete',
   attachmentPreview: 'attachment:preview',
   attachmentImage: 'attachment:image',
   openAttachment: 'attachment:open',

@@ -6,6 +6,8 @@ import {
   type BoardStage,
   DEFAULT_BOARD_BOTS,
   DEFAULT_BOARD_STAGES,
+  type DeleteBoardInput,
+  type DeleteBoardResult,
   type EnableBoardInput,
   type EnableBoardResult,
   isRecommendedBoardModel,
@@ -1047,6 +1049,49 @@ export function boardService(ctx: AppContext) {
     };
   }
 
+  function deleteBoard(input: DeleteBoardInput): DeleteBoardResult {
+    requireBoardEnabled();
+    const project = requireProject(input.projectId);
+
+    store.updateBoard(project.id, undefined);
+
+    const removedThreadIds: string[] = [];
+
+    for (const t of store.threads ?? []) {
+      if (t.projectId !== project.id || !t.board) continue;
+      store.setThreadBoard(t.id, undefined);
+      removedThreadIds.push(t.id);
+    }
+
+    const deletedBotIds: string[] = [];
+
+    if (ctx.bots) {
+      for (const bot of ctx.bots.all()) {
+        const triggers = bot.triggers ?? [];
+        const isBoardOnlyForProject =
+          bot.routines.length === 0 &&
+          triggers.length > 0 &&
+          triggers.every(
+            t =>
+              t.when.event.startsWith('board.') &&
+              t.when.match?.project?.length === 1 &&
+              t.when.match.project[0] === project.id,
+          );
+
+        if (!isBoardOnlyForProject) continue;
+        deletedBotIds.push(bot.id);
+      }
+
+      for (const botId of deletedBotIds) {
+        ctx.bots.delete(botId);
+      }
+    }
+
+    ctx.broadcastWorkspace();
+
+    return {removedThreadIds, deletedBotIds};
+  }
+
   /**
    * Coordinates stage bot check-ins when turns finish:
    * - When a board card completes its first turn in a stage with bots, marks the card as waiting
@@ -1197,6 +1242,7 @@ export function boardService(ctx: AppContext) {
     removeFromBoard,
     updateBoardConfig,
     enableBoard,
+    deleteBoard,
     onTurnFinished,
   };
 }

@@ -35,6 +35,8 @@ import type {
 } from './artifacts.ts';
 import {
   ApproveBoardCardInput,
+  DeleteBoardInput,
+  type DeleteBoardResult,
   EnableBoardInput,
   type EnableBoardResult,
   MoveBoardCardInput,
@@ -1073,6 +1075,8 @@ export const invokes = {
   updateBoardConfig: returns()(z.tuple([UpdateBoardConfigInput])),
   /** Enables a project's board with the preset stages, precreated stage bots, and recommended model/effort. */
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
+  /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
+  deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {

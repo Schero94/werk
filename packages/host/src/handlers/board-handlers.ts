@@ -10,6 +10,7 @@ type BoardHandlers = Pick<
   | 'removeFromBoard'
   | 'updateBoardConfig'
   | 'enableBoard'
+  | 'deleteBoard'
 >;
 
 export function boardHandlers(ctx: AppContext): BoardHandlers {
@@ -38,5 +39,6 @@ export function boardHandlers(ctx: AppContext): BoardHandlers {
     removeFromBoard: input => s.removeFromBoard(input),
     updateBoardConfig: input => s.updateBoardConfig(input),
     enableBoard: input => s.enableBoard(input),
+    deleteBoard: input => s.deleteBoard(input),
   };
 }
