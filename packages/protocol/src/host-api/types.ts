@@ -894,6 +894,12 @@ export interface TerminalShellEnvVar {
   value: string;
 }
 
+/** A font family installed on this machine. */
+export interface InstalledFont {
+  family: string;
+  monospace: boolean;
+}
+
 /** Local shell configuration for desktop terminal tabs, persisted on this machine. */
 export interface TerminalShellConfig {
   /** Shell executable path; empty string uses the system default ($SHELL / COMSPEC). */

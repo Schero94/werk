@@ -128,6 +128,7 @@ import type {
   StorageUsage,
   GitJobOutcome,
   GitState,
+  InstalledFont,
   LocalBranch,
   PlaceTabs,
   ProviderSummary,
@@ -861,6 +862,8 @@ export const invokes = {
       }),
     ]),
   ),
+  /** Font families installed on this machine, with monospace ones flagged. */
+  listInstalledFonts: returns<InstalledFont[]>()(none),
   /** Every built-in browser tab open, in every thread, with its page. */
   browserTabs: returns<BrowserTab[]>()(none),
   /** Opens an empty browser tab in a thread and returns it. */

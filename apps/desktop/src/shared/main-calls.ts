@@ -17,6 +17,7 @@ export const MAIN_CALLS = [
   'terminalClear',
   'terminalShellConfig',
   'setTerminalShellConfig',
+  'listInstalledFonts',
   'browserTabs',
   'browserOpen',
   'browserClose',

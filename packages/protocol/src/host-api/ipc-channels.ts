@@ -180,6 +180,7 @@ export const invokeChannels = {
   terminalClear: 'terminal:clear',
   terminalShellConfig: 'terminal:shell-config',
   setTerminalShellConfig: 'terminal:set-shell-config',
+  listInstalledFonts: 'terminal:installed-fonts',
   browserTabs: 'browser:tabs',
   browserOpen: 'browser:open',
   browserClose: 'browser:close',

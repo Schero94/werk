@@ -36,6 +36,7 @@ import {
   hostBasics,
 } from './electron-env';
 import {AppFind} from './find';
+import {listInstalledFonts} from './fonts';
 import {HostRuntime} from './host-runtime';
 import {accountHandlers} from './ipc/account-handlers';
 import {browserHandlers} from './ipc/browser-handlers';
@@ -271,6 +272,7 @@ function bootApp(): void {
     ),
     terminalShellConfig: () => terminalConfig.get(),
     setTerminalShellConfig: config => terminalConfig.set(config),
+    listInstalledFonts: () => listInstalledFonts(),
     ...browserHandlers(browser),
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),

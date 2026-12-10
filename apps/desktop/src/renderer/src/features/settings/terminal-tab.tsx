@@ -1,4 +1,5 @@
 import type {
+  InstalledFont,
   TerminalShellConfig,
   TerminalShellEnvVar,
 } from '@n8n-loop/protocol/host-api/types';
@@ -12,6 +13,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
 import {
   SettingsCard,
   SettingsHeader,
@@ -28,6 +30,7 @@ import {
   isDefaultTerminalSettings,
   isTerminalCursorStyle,
   resetTerminalSettings,
+  resolveTerminalFontFamily,
   setTerminalSettings,
   type TerminalCursorStyle,
   useTerminalSettings,
@@ -74,6 +77,49 @@ const SCROLLBACK_OPTIONS = [
   {value: '25000', label: '25,000 lines'},
   {value: '50000', label: '50,000 lines'},
 ];
+
+const FALLBACK_MONO_FONTS: InstalledFont[] = [
+  'Cascadia Code',
+  'Consolas',
+  'Courier New',
+  'Fira Code',
+  'JetBrains Mono',
+  'Menlo',
+  'Monaco',
+  'SF Mono',
+  'Ubuntu Mono',
+].map(family => ({family, monospace: true}));
+
+const WEB_MONO_HINT =
+  /\b(mono|code|console|terminal|courier|menlo|monaco|consolas|iosevka|hack|inconsolata|meslo|fantasque|hasklig|victor|hermit|profont|terminus|0xproto|pragmata)\b/i;
+
+interface LocalFontData {
+  family: string;
+}
+
+async function queryBrowserFonts(): Promise<InstalledFont[]> {
+  const query = (
+    window as Window & {queryLocalFonts?: () => Promise<LocalFontData[]>}
+  ).queryLocalFonts;
+
+  if (typeof query !== 'function') return [];
+
+  try {
+    const entries = await query();
+    const families = new Set<string>();
+
+    for (const item of entries) {
+      const name = item.family?.trim();
+      if (name && !name.startsWith('.')) families.add(name);
+    }
+
+    return Array.from(families)
+      .sort((a, b) => a.localeCompare(b, undefined, {sensitivity: 'base'}))
+      .map(family => ({family, monospace: WEB_MONO_HINT.test(family)}));
+  } catch {
+    return [];
+  }
+}
 
 const PRESET_SHELLS = [
   {value: '', label: 'System default ($SHELL)'},
@@ -185,6 +231,11 @@ export function TerminalTab({blurb}: {blurb: string}) {
   const [startupCommand, setStartupCommand] = useState('');
   const [envRows, setEnvRows] = useState<EnvRow[]>([]);
   const [shellLoaded, setShellLoaded] = useState(!localApi);
+  const [installedFonts, setInstalledFonts] = useState<InstalledFont[] | null>(
+    null,
+  );
+
+  const [fontsLoading, setFontsLoading] = useState(Boolean(localApi));
 
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingConfig = useRef<TerminalShellConfig | null>(null);
@@ -250,6 +301,73 @@ export function TerminalTab({blurb}: {blurb: string}) {
     };
   }, [flushShellSave, localApi]);
 
+  useEffect(() => {
+    if (!localApi) return;
+    let active = true;
+
+    void localApi
+      .listInstalledFonts()
+      .then(fonts => {
+        if (!active) return;
+        setInstalledFonts(fonts.length > 0 ? fonts : FALLBACK_MONO_FONTS);
+        setFontsLoading(false);
+      })
+      .catch(() => {
+        if (!active) return;
+        setInstalledFonts(FALLBACK_MONO_FONTS);
+        setFontsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [localApi]);
+
+  const handleFontPickerOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open || localApi || installedFonts !== null || fontsLoading) return;
+      setFontsLoading(true);
+
+      void queryBrowserFonts().then(fonts => {
+        setInstalledFonts(fonts.length > 0 ? fonts : FALLBACK_MONO_FONTS);
+        setFontsLoading(false);
+      });
+    },
+    [fontsLoading, installedFonts, localApi],
+  );
+
+  const fontGroups = useMemo<SearchSelectGroup[]>(() => {
+    const fonts = installedFonts ?? [];
+    const current = settings.fontFamily.trim();
+    const hasCurrent = !current || fonts.some(font => font.family === current);
+
+    const topOptions = [{value: '', label: 'Theme default'}];
+
+    if (!hasCurrent) {
+      topOptions.push({value: current, label: current});
+    }
+
+    const groups: SearchSelectGroup[] = [{options: topOptions}];
+    const mono = fonts.filter(font => font.monospace);
+    const other = fonts.filter(font => !font.monospace);
+
+    if (mono.length > 0) {
+      groups.push({
+        label: 'Monospace',
+        options: mono.map(font => ({value: font.family, label: font.family})),
+      });
+    }
+
+    if (other.length > 0) {
+      groups.push({
+        label: mono.length > 0 ? 'Other fonts' : 'Installed fonts',
+        options: other.map(font => ({value: font.family, label: font.family})),
+      });
+    }
+
+    return groups;
+  }, [installedFonts, settings.fontFamily]);
+
   const currentShellConfig = useMemo<TerminalShellConfig>(
     () => ({
       shell,
@@ -275,9 +393,10 @@ export function TerminalTab({blurb}: {blurb: string}) {
     return terminalFont();
   }, [themeId, themePref]);
 
-  const resolvedFontFamily = settings.fontFamily.trim()
-    ? `${settings.fontFamily.trim()}, ${themeResolved.family}`
-    : themeResolved.family;
+  const resolvedFontFamily = resolveTerminalFontFamily(
+    settings.fontFamily,
+    themeResolved.family,
+  );
 
   const resolvedFontSize = settings.fontSize ?? themeResolved.size;
   const resolvedLineHeight =
@@ -328,19 +447,25 @@ export function TerminalTab({blurb}: {blurb: string}) {
 
       <SettingsSection
         title="Appearance"
-        hint="Updates open terminal tabs live. Leave font blank to follow the active theme."
+        hint="Updates open terminal tabs live."
       >
         <SettingsCard>
           <SettingsRow
             title="Font family"
-            description="Any font installed on this computer, including Nerd Fonts."
+            description="Any font installed on this computer."
           >
-            <Input
+            <SearchSelect
               aria-label="Font family"
-              value={settings.fontFamily}
-              onChange={e => setTerminalSettings({fontFamily: e.target.value})}
+              variant="filled"
+              align="end"
+              look="command"
+              value={settings.fontFamily.trim()}
+              onValueChange={fontFamily => setTerminalSettings({fontFamily})}
+              onOpenChange={handleFontPickerOpenChange}
+              groups={fontGroups}
               placeholder="Theme default"
-              className="w-60 font-mono text-xs"
+              searchPlaceholder="Search fonts…"
+              emptyText={fontsLoading ? 'Loading fonts…' : 'No matching fonts.'}
             />
           </SettingsRow>
 

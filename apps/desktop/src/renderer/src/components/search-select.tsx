@@ -41,16 +41,21 @@ export function SearchSelect({
   id,
   value,
   onValueChange,
+  onOpenChange,
   groups,
   placeholder = 'Select…',
   searchPlaceholder = 'Search…',
   emptyText = 'No matches.',
   className,
   look = 'select',
+  variant = 'outline',
+  align = 'start',
+  'aria-label': ariaLabel,
 }: {
   id?: string;
   value: string;
   onValueChange: (value: string) => void;
+  onOpenChange?: (open: boolean) => void;
   groups: SearchSelectGroup[];
   placeholder?: string;
   searchPlaceholder?: string;
@@ -58,8 +63,13 @@ export function SearchSelect({
   className?: string;
   /** 'command' gives the popup the branch picker's fixed width instead of the trigger's. */
   look?: 'select' | 'command';
+  /** 'filled' matches SettingsSelect's pill trigger for settings rows. */
+  variant?: 'outline' | 'filled';
+  align?: 'start' | 'end';
+  'aria-label'?: string;
 }) {
   const command = look === 'command';
+  const filled = variant === 'filled';
   const items = useMemo(
     () =>
       groups.map((g, i) => ({
@@ -79,6 +89,7 @@ export function SearchSelect({
     <Combobox.Root
       items={items}
       value={selected}
+      onOpenChange={onOpenChange}
       onValueChange={(option: SearchSelectOption | null) =>
         option && onValueChange(option.value)
       }
@@ -94,21 +105,31 @@ export function SearchSelect({
     >
       <Combobox.Trigger
         id={id}
+        aria-label={ariaLabel}
         className={cn(
           'group/select-trigger h-8',
-          selectTriggerClass,
+          filled
+            ? 'inline-flex max-w-60 items-center gap-2 rounded-(--radius-control) bg-surface-card pr-2.5 pl-2 type-small font-medium text-ink transition-colors duration-(--duration-fast) outline-none hover:bg-surface-strong focus-visible:outline-2 focus-visible:outline-ring data-popup-open:bg-surface-strong disabled:opacity-50'
+            : selectTriggerClass,
           className,
         )}
       >
-        <span className="flex-1 truncate text-left">
+        <span className="min-w-0 flex-1 truncate text-left">
           <Combobox.Value placeholder={placeholder} />
         </span>
-        <ChevronDownIcon className={selectIconClass} />
+        <ChevronDownIcon
+          size={filled ? 14 : undefined}
+          className={cn(
+            filled
+              ? 'shrink-0 text-muted-ink transition-transform duration-(--duration-fast) group-data-popup-open/select-trigger:rotate-180'
+              : selectIconClass,
+          )}
+        />
       </Combobox.Trigger>
       <Combobox.Portal>
         <Combobox.Positioner
-          align="start"
-          sideOffset={4}
+          align={align}
+          sideOffset={filled ? 6 : 4}
           className="isolate z-50"
         >
           <Combobox.Popup

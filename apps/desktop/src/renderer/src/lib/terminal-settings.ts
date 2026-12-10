@@ -35,6 +35,28 @@ export function isTerminalCursorStyle(
   return value === 'bar' || value === 'block' || value === 'underline';
 }
 
+/** Formats a user-selected font family with the theme's fallback stack, quoting single family names safely. */
+export function resolveTerminalFontFamily(
+  customFont: string,
+  fallback: string,
+): string {
+  const trimmed = customFont.trim();
+  if (!trimmed) return fallback;
+
+  const alreadyQuoted =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")));
+
+  if (trimmed.includes(',') || alreadyQuoted) {
+    return `${trimmed}, ${fallback}`;
+  }
+
+  const escaped = trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+  return `"${escaped}", ${fallback}`;
+}
+
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
@@ -44,7 +66,7 @@ export function normalizeTerminalSettings(
 ): TerminalSettings {
   const fontFamily =
     typeof raw.fontFamily === 'string'
-      ? raw.fontFamily.slice(0, 300)
+      ? raw.fontFamily.trim().slice(0, 300)
       : DEFAULT_TERMINAL_SETTINGS.fontFamily;
 
   const fontSize =

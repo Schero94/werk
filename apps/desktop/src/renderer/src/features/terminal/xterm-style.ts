@@ -1,7 +1,10 @@
 import type {ITerminalOptions, ITheme} from '@xterm/xterm';
 
 import {cssColor, terminalFont} from '@/lib/code-style';
-import {getTerminalSettings} from '@/lib/terminal-settings';
+import {
+  getTerminalSettings,
+  resolveTerminalFontFamily,
+} from '@/lib/terminal-settings';
 
 /**
  * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
@@ -47,10 +50,9 @@ export function terminalLook(): Pick<
 > {
   const theme = terminalFont();
   const user = getTerminalSettings();
-  const customFont = user.fontFamily.trim();
 
   return {
-    fontFamily: customFont ? `${customFont}, ${theme.family}` : theme.family,
+    fontFamily: resolveTerminalFontFamily(user.fontFamily, theme.family),
     fontSize: user.fontSize ?? theme.size,
     lineHeight: user.lineHeight ?? theme.lineHeight / theme.size,
     theme: codeTerminalTheme(),
