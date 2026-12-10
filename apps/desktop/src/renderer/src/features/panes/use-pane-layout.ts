@@ -108,8 +108,9 @@ export function usePaneLayout({
   // The pane whose + was pressed, while the page it opened is still there to pick from.
   const [asked, setAsked] = useState<{key: string; pane: string} | null>(null);
   // A tab picked there that isn't open yet (a terminal or a browser page arrives a moment later): it goes to that
-  // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have. Kept with its
-  // thread, which may not be the one shown by then.
+  // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have. No other thread
+  // has a tab of its id, so it's found in whichever is shown when it arrives: the one it was picked in, come back
+  // to, or the one a new thread's page has become. `key` is where its pane was when it was picked.
   const [bound, setBound] = useState<{
     key: string;
     tab: string;
@@ -158,12 +159,8 @@ export function usePaneLayout({
   const resolved = useMemo(() => {
     const live = stored && resize ? resizeSplit(stored, resize) : stored;
 
-    return resolve(live, open, viewTab, {
-      openIn: bound && bound.key === key ? bound : null,
-      swaps,
-      gone,
-    });
-  }, [stored, resize, open, viewTab, bound, key, swaps, gone]);
+    return resolve(live, open, viewTab, {openIn: bound, swaps, gone});
+  }, [stored, resize, open, viewTab, bound, swaps, gone]);
 
   // A drag whose divider is no longer drawn (its pane's terminal ended, the thread changed) never hears the pointer
   // let go: it's over, and what's kept is no longer held back for it.
@@ -195,16 +192,18 @@ export function usePaneLayout({
     if (pending) save(pending.key, pending.next);
   }, [pending, save]);
 
-  // Kept in a pane, the tab needs nothing held for it. Nor once its pane has gone: the next pane made may get the
-  // same name, and isn't the one that was asked for.
+  // Open and kept in a pane (or with only one to be in), the tab needs nothing held for it. Nor once its pane has
+  // gone: the next pane made may get the same name, and isn't the one that was asked for.
   useEffect(() => {
-    if (!bound || bound.key !== key) return;
-    const settled = stored !== undefined && paneOf(stored, bound.tab);
+    if (!bound) return;
     const drawn = resolved.panes;
+    const saved =
+      stored !== undefined && paneOf(stored, bound.tab) !== undefined;
 
-    if (settled || drawn.length < 2 || !drawn.some(p => p.id === bound.pane))
-      setBound(null);
-  }, [bound, key, stored, resolved]);
+    const settled = open.includes(bound.tab) && (saved || drawn.length < 2);
+    const paneGone = bound.key === key && !drawn.some(p => p.id === bound.pane);
+    if (settled || paneGone) setBound(null);
+  }, [bound, key, open, stored, resolved]);
 
   useEffect(() => {
     if (closing.size === 0) return;
@@ -357,37 +356,37 @@ export function usePaneLayout({
   );
 
   /**
-   * Puts a tab that was opened for a pane (as `openingIn` named it) in it: at once when it has a place elsewhere, or
-   * else as it arrives. In the pane's own thread, whichever is shown by now.
+   * Puts a tab that was opened for a pane (as `openingIn` named it) in it: at once when it has a place in another of
+   * the panes shown, or else as it arrives, which may be after the thread shown has changed.
    */
   const putIn = useCallback(
     (tab: string, at: {key: string; pane: string}) => {
-      const {resolved, key} = now.current;
-      if (at.key !== key) return setBound({...at, tab});
-      // With a single pane there's nowhere else it could go.
-      if (resolved.panes.length < 2) return;
-      const from = paneOf(resolved.layout, tab);
+      const from = paneOf(now.current.resolved.layout, tab);
       if (from === undefined) setBound({...at, tab});
       else if (from !== at.pane) moveTo(tab, at.pane);
     },
     [now, moveTo],
   );
 
-  /** Hands the layout kept under one key (a new thread's page) to another (the thread it started). */
-  const adopt = useCallback(
-    (from: string, to: string) =>
-      setByKey(prev => {
-        const moving = prev.get(from);
-        if (!moving) return prev;
-        const next = new Map(prev);
-        next.delete(from);
-        if (!prev.has(to)) next.set(to, moving);
-        write(next);
+  /**
+   * Hands the layout kept under one key (a new thread's page) to another (the thread it started), with the pane
+   * asked for there and the tab on its way to one.
+   */
+  const adopt = useCallback((from: string, to: string) => {
+    setAsked(prev => (prev?.key === from ? {...prev, key: to} : prev));
+    setBound(prev => (prev?.key === from ? {...prev, key: to} : prev));
 
-        return next;
-      }),
-    [],
-  );
+    setByKey(prev => {
+      const moving = prev.get(from);
+      if (!moving) return prev;
+      const next = new Map(prev);
+      next.delete(from);
+      if (!prev.has(to)) next.set(to, moving);
+      write(next);
+
+      return next;
+    });
+  }, []);
 
   const {panes} = resolved;
 
