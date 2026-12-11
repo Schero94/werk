@@ -274,8 +274,17 @@ export function App() {
   const showChanges = Boolean(pageOf('changes'));
   const showContext = Boolean(pageOf('context'));
 
+  const hideNewArtifactFor = useRef<(tab: string | null) => boolean>(
+    () => false,
+  );
+
   const setActiveTabId = useCallback(
-    (tab: string | null) => dispatch({type: 'tab', tab}),
+    (tab: string | null) =>
+      dispatch({
+        type: 'tab',
+        tab,
+        behind: hideNewArtifactFor.current(tab) || undefined,
+      }),
     [dispatch],
   );
 
@@ -1601,6 +1610,11 @@ export function App() {
   const showingNewArtifactInOtherPane =
     showingNewArtifact && newArtifactInOtherPane;
 
+  hideNewArtifactFor.current = tab =>
+    tab !== null &&
+    showingNewArtifactInOtherPane &&
+    panes.paneOf(tab)?.id === newArtifactPane?.id;
+
   // A tab is in front of the conversation in its own pane, covering it. With the area split that's not the same as a
   // tab having the focus: the conversation can be in view beside it.
   const chatCovered = showingThreadArea && panes.paneOf(CHAT)?.front !== CHAT;
@@ -2018,7 +2032,13 @@ export function App() {
     },
     // Cmd+T opens the new-artefact tab, from the chat or any other tab.
     newTab: () => {
-      if (showingStrip) newArtifactIn(panes.focus);
+      if (!showingStrip) return;
+      const pane =
+        showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+          ? newArtifactPane.id
+          : panes.focus;
+
+      newArtifactIn(pane);
     },
     // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
     settings: () => openSettings(),
@@ -2728,7 +2748,7 @@ export function App() {
           chat={hasChat}
           focused={
             split
-              ? showingNewArtifactInOtherPane
+              ? showingNewArtifactInOtherPane && !showingTab
                 ? pane.id === newArtifactPane?.id
                 : pane.id === panes.focus
               : undefined

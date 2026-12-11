@@ -146,6 +146,34 @@ export function ThreadTabDeck({
     [nextRecentFileTabIds],
   );
 
+  // Keep the agent's browser prompt anchored to one visible browser pane while it stays shown, so moving focus to
+  // another browser pane doesn't remount the panel and drop an answer being typed.
+  const [keptAskBrowserId, setKeptAskBrowserId] = useState<string | null>(null);
+
+  const shownBrowsers = browserTabs.tabs
+    .map(t => ({tab: t, at: slotOf(t.id)}))
+    .filter(({at}) => at.shown);
+
+  const showingAsk = Boolean(
+    tabs.browserAsk &&
+    !(tabs.browserAsk.kind === 'done' && tabs.browserAsk.id === hiddenAsk),
+  );
+
+  const askBrowserId = !showingAsk
+    ? null
+    : ((tabs.peekBrowser &&
+        shownBrowsers.find(({tab}) => tab.id === tabs.peekBrowser?.id)?.tab
+          .id) ??
+      (keptAskBrowserId &&
+        shownBrowsers.find(({tab}) => tab.id === keptAskBrowserId)?.tab.id) ??
+      shownBrowsers.find(({at}) => at.focused)?.tab.id ??
+      shownBrowsers[0]?.tab.id ??
+      null);
+
+  if (askBrowserId !== keptAskBrowserId) {
+    setKeptAskBrowserId(askBrowserId);
+  }
+
   /** A tab's box. Clipped, so its content can never push the window into scrolling. */
   const slot = (id: string, at: TabSlot, children: ReactNode) => (
     <div
@@ -264,53 +292,35 @@ export function ThreadTabDeck({
           />,
         );
       })}
-      {(() => {
-        // Show the agent's browser prompt in at most one visible browser pane: the agent's own page if it's shown,
-        // else the focused browser tab, else the first shown browser tab.
-        const shownBrowsers = browserTabs.tabs
-          .map(t => ({tab: t, at: slotOf(t.id)}))
-          .filter(({at}) => at.shown);
+      {browserTabs.tabs.map(t => {
+        const at = slotOf(t.id);
 
-        const askBrowserId =
-          (tabs.peekBrowser &&
-            shownBrowsers.find(({tab}) => tab.id === tabs.peekBrowser?.id)?.tab
-              .id) ??
-          shownBrowsers.find(({at}) => at.focused)?.tab.id ??
-          shownBrowsers[0]?.tab.id;
-
-        return browserTabs.tabs.map(t => {
-          const at = slotOf(t.id);
-
-          return slot(
-            t.id,
-            at,
-            <BrowserView
-              tab={t}
-              active={at.shown}
-              focused={at.focused}
-              aside={
-                t.id === askBrowserId &&
-                tabs.browserAsk &&
-                !(
-                  tabs.browserAsk.kind === 'done' &&
-                  tabs.browserAsk.id === hiddenAsk
-                ) && (
-                  <AgentPanel
-                    ask={tabs.browserAsk}
-                    onAnswer={answer}
-                    onOpenChat={onToChat}
-                    onDismiss={() =>
-                      tabs.browserAsk?.kind === 'done' &&
-                      setHiddenAsk(tabs.browserAsk.id)
-                    }
-                  />
-                )
-              }
-              onBack={onToChat}
-            />,
-          );
-        });
-      })()}
+        return slot(
+          t.id,
+          at,
+          <BrowserView
+            tab={t}
+            active={at.shown}
+            focused={at.focused}
+            aside={
+              t.id === askBrowserId &&
+              showingAsk &&
+              tabs.browserAsk && (
+                <AgentPanel
+                  ask={tabs.browserAsk}
+                  onAnswer={answer}
+                  onOpenChat={onToChat}
+                  onDismiss={() =>
+                    tabs.browserAsk?.kind === 'done' &&
+                    setHiddenAsk(tabs.browserAsk.id)
+                  }
+                />
+              )
+            }
+            onBack={onToChat}
+          />,
+        );
+      })}
     </>
   );
 }
