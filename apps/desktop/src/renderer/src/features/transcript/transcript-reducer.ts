@@ -7,6 +7,7 @@ import type {
   PermissionRule,
   RecalledEntry,
   StepUsage,
+  ScriptStep,
   ToolFileEdit,
   TurnRuntime,
   TurnStatus,
@@ -103,6 +104,7 @@ export type Item =
       job?: JobInfo;
       /** File edits made inside a compound tool such as `run_script`, in order. */
       fileEdits?: ToolFileEdit[];
+      scriptSteps?: ScriptStep[];
     }
   | {
       kind: 'approval';
@@ -831,6 +833,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           // stops reading as "Writing…" once it's finished.
           writing: undefined,
           ...(e.fileEdits?.length ? {fileEdits: e.fileEdits} : {}),
+          ...(e.scriptSteps?.length ? {scriptSteps: e.scriptSteps} : {}),
         };
       });
 

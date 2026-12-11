@@ -1,4 +1,4 @@
-import type {ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
 
 /** Structured metadata produced by a tool for harness internals (never sent to the model). */
 export interface ToolResultMeta {
@@ -6,6 +6,7 @@ export interface ToolResultMeta {
   readRange?: {path: string; startLine: number; endLine: number};
   /** File edits made inside a compound tool such as `run_script`, in order. */
   fileEdits?: ToolFileEdit[];
+  scriptSteps?: ScriptStep[];
 }
 
 export interface ToolResult {

@@ -461,6 +461,17 @@ export const ToolFileEdit = z.discriminatedUnion('kind', [
 ]);
 export type ToolFileEdit = z.infer<typeof ToolFileEdit>;
 
+/** Bounded UI-only snapshot of an operation at script completion. */
+export const ScriptStep = z.object({
+  tool: z.string(),
+  subject: z.string(),
+  count: z.number().optional(),
+  status: z.enum(['ok', 'error', 'running']),
+  output: z.string().optional(),
+  exitCode: z.number().optional(),
+});
+export type ScriptStep = z.infer<typeof ScriptStep>;
+
 export const CoreEvent = z.discriminatedUnion('type', [
   /** Carries the user's message so a transcript can be rebuilt from events alone. */
   z.object({
@@ -585,6 +596,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     output: z.string().optional(),
     /** File edits made inside a compound tool such as `run_script`, in order. */
     fileEdits: z.array(ToolFileEdit).optional(),
+    scriptSteps: z.array(ScriptStep).optional(),
   }),
   /**
    * A command that runs in the background changed state: it started (the call returned while it kept running), the agent

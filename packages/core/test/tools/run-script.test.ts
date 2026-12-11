@@ -425,7 +425,9 @@ test('run_script blocks fs.edit and sh under read-only policy', async () => {
 
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
   const {dir, sandbox} = tempSandbox();
-  const tool = runScriptTool();
+  const ns = makeNamespace(() => {});
+  ns.ready = () => new Promise<void>(() => {});
+  const tool = runScriptTool({namespaces: [ns]});
   const ctx = {
     sandbox,
     signal: new AbortController().signal,
@@ -441,7 +443,7 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
         timeout_ms: 1000,
         code: `
           log('step 1 done');
-          await new Promise(r => setTimeout(r, 3000));
+          await demo.read_item({id: 'private'});
           return 'never';
         `,
       },
@@ -453,6 +455,10 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
       timedOut: boolean;
       logs: string[];
     };
+
+    assert.deepEqual(timeoutRes.meta?.scriptSteps, [
+      {tool: 'call_tool', subject: 'demo.read_item', status: 'running'},
+    ]);
 
     assert.equal(tParsed.timedOut, true);
     assert.deepEqual(tParsed.logs, ['step 1 done']);
@@ -798,6 +804,105 @@ const z = null.foo;`,
     const c2 = outputs.get('c2');
     assert.equal(c2?.ok, false);
     assert.match(c2!.output, /at line 3:/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script traces parallel calls in start order without exposing file or catalog data', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const tool = runScriptTool({namespaces: [makeNamespace(() => {})]});
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const res = await tool.run(
+      {
+        title: 'parallel operations',
+        code: `
+        await fs.write('data.txt', 'private'.repeat(10000));
+        await Promise.all([
+          sh('printf boom; exit 2'),
+          demo.read_item({id: 'private'}),
+          fs.read('data.txt'),
+        ]);
+        await fs.edit('data.txt', 'private', 'secret', {replaceAll: true});
+        return 'done';
+      `,
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, true, res.output);
+    assert.deepEqual(res.meta?.scriptSteps, [
+      {tool: 'write_file', subject: 'data.txt', status: 'ok'},
+      {
+        tool: 'run_command',
+        subject: 'printf boom; exit 2',
+        status: 'error',
+        exitCode: 2,
+        output: 'boom',
+      },
+      {tool: 'call_tool', subject: 'demo.read_item', status: 'ok'},
+      {tool: 'read_file', subject: 'data.txt', status: 'ok', count: 1},
+      {tool: 'edit_file', subject: 'data.txt', status: 'ok'},
+    ]);
+
+    assert.equal(res.meta?.fileEdits?.length, 2);
+    assert.doesNotMatch(res.output, /scriptSteps|private|boom/);
+
+    const failure = await tool.run(
+      {
+        title: 'partial failure',
+        code: "await fs.write('new.txt', 'ok'); await fs.read('missing.txt');",
+      },
+      ctx,
+    );
+
+    assert.equal(failure.ok, false);
+    assert.equal(failure.meta?.fileEdits?.length, 1);
+    assert.deepEqual(failure.meta?.scriptSteps, [
+      {tool: 'write_file', subject: 'new.txt', status: 'ok'},
+      {tool: 'read_file', subject: 'missing.txt', status: 'error'},
+    ]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script caps traces without limiting script execution', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'many operations',
+        code: `
+        const result = await sh('printf %05000d 1');
+        for (let i = 0; i < 100; i++) {
+          await call('missing', 'x'.repeat(1000)).catch(() => {});
+        }
+        return result.output.length;
+      `,
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    assert.equal(JSON.parse(res.output).result, 5000);
+    assert.equal(res.meta?.scriptSteps?.length, 64);
+    assert.equal(res.meta?.scriptSteps?.[0]?.output?.length, 2000);
+    assert.equal(res.meta?.scriptSteps?.[1]?.subject.length, 256);
+    assert.equal(res.meta?.scriptSteps?.[1]?.status, 'error');
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

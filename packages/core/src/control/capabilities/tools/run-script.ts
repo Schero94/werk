@@ -3,7 +3,7 @@ import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
-import type {ToolFileEdit} from '@n8n-loop/protocol';
+import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {
@@ -33,6 +33,15 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CALLS_PER_SCRIPT = 300;
 const MAX_OUTPUT_CHARS = 24_000;
+
+const MAX_SCRIPT_STEPS = 64;
+const MAX_STEP_SUBJECT_CHARS = 256;
+const MAX_STEP_OUTPUT_CHARS = 2_000;
+const MAX_TRACE_OUTPUT_CHARS = 12_000;
+
+function clip(value: string, limit: number): string {
+  return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
+}
 
 const runCommandForeground = runCommandTool({background: false});
 
@@ -228,6 +237,46 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       {title, code, timeout_ms = DEFAULT_TIMEOUT_MS, background = false},
       ctx,
     ) {
+      const scriptSteps: ScriptStep[] = [];
+      let remainingOutput = MAX_TRACE_OUTPUT_CHARS;
+
+      // Reserve slots before validation/approval so parallel calls retain start order.
+      // Only shell commands opt into output capture, never files or catalog payloads.
+      const traced = <Args extends unknown[], Result>(
+        tool: string,
+        fn: (...args: Args) => Promise<Result>,
+        subject: (args: Args) => unknown = args => args[0],
+        finish?: (step: ScriptStep, result: Result) => void,
+      ) => {
+        if (background) return fn;
+
+        return async (...args: Args): Promise<Result> => {
+          if (scriptSteps.length >= MAX_SCRIPT_STEPS) return fn(...args);
+          const label = subject(args);
+          const step: ScriptStep = {
+            tool,
+            subject:
+              typeof label === 'string'
+                ? clip(label, MAX_STEP_SUBJECT_CHARS)
+                : '',
+            status: 'running',
+          };
+
+          scriptSteps.push(step);
+
+          try {
+            const result = await fn(...args);
+            step.status = 'ok';
+            finish?.(step, result);
+
+            return result;
+          } catch (err) {
+            step.status = 'error';
+            throw err;
+          }
+        };
+      };
+
       const execute = async (
         scriptSignal: AbortSignal,
         onCall: () => void,
@@ -304,7 +353,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           return tool.run(parsed.input, nestedCtx);
         };
 
-        const callNamespaceTool = async (
+        const runNamespaceTool = async (
           namespace: string,
           toolName: string,
           args: Record<string, unknown> = {},
@@ -373,8 +422,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           return unwrapToolReturn(raw);
         };
 
-        const fsApi = Object.freeze(
-          Object.assign(Object.create(null) as Record<string, unknown>, {
+        const callNamespaceTool = traced(
+          'call_tool',
+          runNamespaceTool,
+          ([ns, name]) =>
+            typeof ns === 'string' && typeof name === 'string'
+              ? ns + '.' + name
+              : '',
+        );
+
+        const fsOps = Object.assign(
+          Object.create(null) as Record<string, unknown>,
+          {
             list: async (dir?: string, glob?: string): Promise<string[]> => {
               bumpCalls();
               const res = await authorizeAndRun(listFiles, 'list_files', {
@@ -741,10 +800,41 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               return res.output;
             },
+          },
+        );
+
+        const fsApi = Object.freeze(
+          Object.assign(fsOps, {
+            list: traced(
+              'list_files',
+              fsOps.list,
+              ([dir = '.']) => dir,
+              (step, files) => {
+                step.count = files.length;
+              },
+            ),
+            read: traced('read_file', fsOps.read, undefined, (step, text) => {
+              step.count = text
+                ? (text.match(/\n/g)?.length ?? 0) +
+                  (text.endsWith('\n') ? 0 : 1)
+                : 0;
+            }),
+            readImage: traced('read_file', fsOps.readImage),
+            search: traced(
+              'search',
+              fsOps.search,
+              undefined,
+              (step, matches) => {
+                step.count = matches.length;
+              },
+            ),
+            edit: traced('edit_file', fsOps.edit),
+            multiEdit: traced('multi_edit', fsOps.multiEdit),
+            write: traced('write_file', fsOps.write),
           }),
         );
 
-        const shFn = async (
+        const runShell = async (
           command: string,
           opts?: {cwd?: string; timeoutMs?: number},
         ): Promise<{ok: boolean; exitCode: number | null; output: string}> => {
@@ -773,6 +863,25 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             output: stripCommandFooter(res.output),
           };
         };
+
+        const shFn = traced(
+          'run_command',
+          runShell,
+          ([command]) => command,
+          (step, result) => {
+            if (!result.ok) step.status = 'error';
+            if (result.exitCode !== null) step.exitCode = result.exitCode;
+
+            if (result.output && remainingOutput > 0) {
+              step.output = clip(
+                result.output,
+                Math.min(MAX_STEP_OUTPUT_CHARS, remainingOutput),
+              );
+
+              remainingOutput -= step.output.length;
+            }
+          },
+        );
 
         const bgApi = Object.freeze(
           Object.assign(Object.create(null) as Record<string, unknown>, {
@@ -1008,6 +1117,19 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const logs: string[] = [];
       const fileEdits: ToolFileEdit[] = [];
       const images: ToolImage[] = [];
+      // Pending operations can settle after timeout or a parallel rejection.
+      const metadata = () =>
+        scriptSteps.length || fileEdits.length
+          ? {
+              meta: {
+                ...(fileEdits.length ? {fileEdits} : {}),
+                ...(scriptSteps.length
+                  ? {scriptSteps: scriptSteps.map(step => ({...step}))}
+                  : {}),
+              },
+            }
+          : {};
+
       const inFlight = new Set<string>();
       let callCount = 0;
       const runAbort = new AbortController();
@@ -1071,7 +1193,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           return {
             ...res,
-            ...(fileEdits.length ? {meta: {fileEdits}} : {}),
+            ...metadata(),
             ...(images.length ? {images} : {}),
           };
         }
@@ -1088,7 +1210,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         return {
           ...res,
-          ...(fileEdits.length ? {meta: {fileEdits}} : {}),
+          ...metadata(),
           ...(images.length ? {images} : {}),
         };
       } catch (err) {
@@ -1102,7 +1224,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           `run_script failed (${title}): ${msg}${loc}${logTail}`,
         );
 
-        return fileEdits.length ? {...res, meta: {fileEdits}} : res;
+        return {...res, ...metadata()};
       } finally {
         if (timer) clearTimeout(timer);
         ctx.signal.removeEventListener('abort', onParentAbort);

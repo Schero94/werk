@@ -259,6 +259,9 @@ export class ToolRunner {
         summary: r.summary,
         output,
         ...(r.meta?.fileEdits?.length ? {fileEdits: r.meta.fileEdits} : {}),
+        ...(r.meta?.scriptSteps?.length
+          ? {scriptSteps: r.meta.scriptSteps}
+          : {}),
       });
 
       return reply(await this.toolOutput(r), r.meta);
