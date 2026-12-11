@@ -1,7 +1,9 @@
+import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 
 import {useHasDraft} from '@/features/composer/kept-drafts';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {host} from '@/lib/host';
 import {newThreadKey} from '@/lib/places';
 import {cn} from '@/lib/utils';
@@ -58,6 +60,13 @@ export function PlaceGroup({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
+  const boardOn = useFeatureFlag('board');
+  // A thread on the project's board says its stage after its title.
+  const stageOf = (t: ThreadSummary): string | null =>
+    boardOn && t.board
+      ? (projectBoardStages(project.board).find(s => s.id === t.board!.stageId)
+          ?.name ?? t.board.stageId)
+      : null;
 
   let folded = false;
 
@@ -223,6 +232,10 @@ export function PlaceGroup({
                     key={t.id}
                     thread={t}
                     active={t.id === activeThreadId}
+                    title={[t.title, stageOf(t) && `Board · ${stageOf(t)}`]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    note={stageOf(t)}
                     onOpen={onOpenThread}
                   />
                 ))}

@@ -22,19 +22,22 @@ import {ThreadStatusMark} from './thread-row';
 /**
  * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
  * status mark, or its age when it has none, at the end, where it stays in view beside the archive action on hover.
- * `title` is the row's tooltip, the thread's title by default.
+ * `title` is the row's tooltip, the thread's title by default. `note` is a quiet word after the title, such as its
+ * board stage.
  */
 export function ThreadListRow({
   thread,
   active,
   icon,
   title = thread.title,
+  note,
   onOpen,
 }: {
   thread: ThreadSummary;
   active: boolean;
   icon?: ReactNode;
   title?: string;
+  note?: string | null;
   onOpen?: () => void;
 }): React.JSX.Element {
   const open = () => {
@@ -63,6 +66,9 @@ export function ThreadListRow({
           >
             {thread.title}
           </SidebarLabel>
+          {note && (
+            <SidebarMeta className="max-w-[40%] truncate">{note}</SidebarMeta>
+          )}
         </SidebarRowMain>
         <SidebarRowActions inline>
           <SidebarAction
