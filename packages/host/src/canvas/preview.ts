@@ -215,6 +215,7 @@ async function fileResponse(
   req: Request,
   source: {path: string} | {bytes: Uint8Array},
   type: string,
+  extraHeaders?: Record<string, string>,
 ): Promise<Response> {
   const size =
     'bytes' in source
@@ -237,6 +238,7 @@ async function fileResponse(
             "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
         }
       : {}),
+    ...extraHeaders,
   };
 
   let start = 0;
@@ -529,6 +531,25 @@ export function previewHandler(
 
     // Content-addressed preview assets: pre-gzipped in `<dataDir>/preview-assets/<sha256>.gz` with immutable caching.
     const cas = await readPreviewCasAsset(root, path, {ensureBlob});
+    const isMedia = type.startsWith('video/') || type.startsWith('audio/');
+
+    if (isMedia) {
+      const mediaHeaders = {
+        'content-security-policy': cspFor(httpOrigin),
+        'access-control-allow-origin': '*',
+      };
+
+      if (cas) {
+        return fileResponse(
+          req,
+          {bytes: new Uint8Array(gunzipSync(cas.gzipped))},
+          type,
+          mediaHeaders,
+        );
+      }
+
+      return fileResponse(req, {path: file}, type, mediaHeaders);
+    }
 
     if (cas) {
       if (type.startsWith('text/html')) {

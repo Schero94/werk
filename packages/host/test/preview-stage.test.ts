@@ -81,3 +81,30 @@ test('a key that is not a staged name is refused', async () => {
 
   assert.equal(res.status, 404);
 });
+
+test('video assets inside a saved show_page preview folder support byte-range seeking', async () => {
+  const {data, get} = setup();
+  const threadId = '11111111-1111-4111-8111-111111111111';
+  const key = '0123456789abcdef';
+  const dir = join(data, 'previews', key);
+  const {mkdirSync} = await import('node:fs');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'before.mp4'),
+    new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]),
+  );
+
+  const full = await get(`rokura-preview://${threadId}.${key}/before.mp4`);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-type'), 'video/mp4');
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.equal(full.headers.get('access-control-allow-origin'), '*');
+
+  const part = await get(`rokura-preview://${threadId}.${key}/before.mp4`, {
+    range: 'bytes=2-5',
+  });
+
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 2-5/8');
+  assert.deepEqual([...new Uint8Array(await part.arrayBuffer())], [2, 3, 4, 5]);
+});
