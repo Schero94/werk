@@ -40,6 +40,11 @@ export function isRendererUrl(url: string): boolean {
   return url.startsWith(pathToFileURL(join(__dirname, '../renderer/')).href);
 }
 
+/** The Cmd+ (Ctrl+ elsewhere) keys main takes from any frame of the window, and the push each sends the page. */
+const TAB_KEYS: Partial<
+  Record<string, 'closeKey' | 'newKey' | 'newTabKey' | 'settingsKey'>
+> = {w: 'closeKey', n: 'newKey', t: 'newTabKey', ',': 'settingsKey'};
+
 /** Local files a link may open: ones that only get viewed. Scripts, apps and anything executable stay blocked. */
 const VIEWABLE = new Set(
   '.html .htm .pdf .png .jpg .jpeg .gif .webp .svg .txt .md .csv .json'.split(
@@ -182,18 +187,18 @@ export class MainWindow {
   }
 
   /**
-   * Cmd+W, Cmd+N and Cmd+T (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window:
-   * the page closes a tab, starts a thread or opens a tab. Taken here, in main, because a focused frame or browser tab
-   * keeps its keys from the page.
+   * Cmd+W, Cmd+N, Cmd+T and Cmd+, (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the
+   * window: the page closes a tab, starts a thread, opens a tab or opens Settings. Taken here, in main, because a
+   * focused frame or browser tab keeps its keys from the page.
    */
   takeTabKeys(e: Electron.Event, input: Electron.Input): void {
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     const other = process.platform === 'darwin' ? input.control : input.meta;
-    const key = input.key.toLowerCase();
+    const push = TAB_KEYS[input.key.toLowerCase()];
 
     if (
       input.type !== 'keyDown' ||
-      (key !== 'w' && key !== 'n' && key !== 't') ||
+      !push ||
       !mod ||
       other ||
       input.alt ||
@@ -201,11 +206,7 @@ export class MainWindow {
     )
       return;
     e.preventDefault();
-    if (!input.isAutoRepeat)
-      this.push(
-        key === 'w' ? 'closeKey' : key === 'n' ? 'newKey' : 'newTabKey',
-        null,
-      );
+    if (!input.isAutoRepeat) this.push(push, null);
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

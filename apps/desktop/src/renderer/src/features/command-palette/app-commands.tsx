@@ -71,6 +71,10 @@ export const THREADS_PAGE = 'threads';
 
 const THREADS_KEY = navigator.platform.startsWith('Mac') ? '⌘E' : 'Ctrl+E';
 
+export const SETTINGS_KEY = navigator.platform.startsWith('Mac')
+  ? '⌘,'
+  : 'Ctrl+,';
+
 /** Threads listed under each project before the rest fold into a "more" row. */
 const THREADS_PER_PROJECT = 4;
 
@@ -506,6 +510,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       group: 'Go to',
       label: 'Settings',
       icon: <SettingsIcon />,
+      meta: SETTINGS_KEY,
       run: () => a.openSettings(),
     },
   ];

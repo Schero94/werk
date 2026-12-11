@@ -967,6 +967,7 @@ export function App() {
     close(): void;
     newThread(): void;
     newTab(): void;
+    settings(): void;
     cycleTab(step: 1 | -1): void;
     pickTab(n: number | 'last'): void;
     panel(action: PanelShortcut): boolean;
@@ -975,6 +976,7 @@ export function App() {
     close: () => {},
     newThread: () => {},
     newTab: () => {},
+    settings: () => {},
     cycleTab: () => {},
     pickTab: () => {},
     panel: () => false,
@@ -989,6 +991,7 @@ export function App() {
       onPanelKey: action => keys.current.panel(action),
       onNewKey: () => keys.current.newThread(),
       onNewTabKey: () => keys.current.newTab(),
+      onSettingsKey: () => keys.current.settings(),
       onCycleTab: step => keys.current.cycleTab(step),
       onPickTab: n => keys.current.pickTab(n),
     });
@@ -1834,6 +1837,8 @@ export function App() {
     newTab: () => {
       if (showingStrip) openPage({kind: 'new-artifact'});
     },
+    // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
+    settings: () => openSettings(),
     cycleTab: step => {
       if (!showingStrip) return;
       const at = Math.max(0, stops.indexOf(frontStop));
