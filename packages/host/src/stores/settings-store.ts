@@ -442,11 +442,11 @@ export class SettingsStore {
   }
 
   get autoWorktrees(): boolean {
-    return this.data.autoWorktrees ?? false;
+    return this.data.autoWorktrees ?? true;
   }
 
   get autoThreads(): boolean {
-    return this.data.autoThreads ?? false;
+    return this.data.autoThreads ?? true;
   }
 
   get startThreadsIn(): 'checkout' | 'worktree' {
