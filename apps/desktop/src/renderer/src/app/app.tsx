@@ -139,6 +139,7 @@ import {
   TabPath,
   TabStrip,
 } from '@/features/tabs';
+import {useTerminalCwds} from '@/features/terminal/terminal-osc';
 import {
   canExport,
   ExportDialog,
@@ -225,6 +226,7 @@ export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
   const local = localApi();
   const isMobile = useIsMobile();
+  const terminalCwds = useTerminalCwds();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   // Where the user is: the thread's page, the pages over it and the tab in front. It survives a refresh, and so do
@@ -2305,6 +2307,7 @@ export function App() {
     localFiles,
     unsavedPaths,
     createdPaths,
+    terminalCwds,
   });
 
   // A browser page the agent still works in folds back into the chat's peek rather than closing out from under it.

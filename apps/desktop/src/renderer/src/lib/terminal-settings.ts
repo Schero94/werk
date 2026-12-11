@@ -10,6 +10,8 @@ export interface TerminalSettings {
   fontSize: number | null;
   /** Line height multiplier (e.g. 1.5); null follows the active theme. */
   lineHeight: number | null;
+  /** Enable OpenType coding ligatures (e.g. =>, !==) when the chosen font supports them. */
+  ligatures: boolean;
   cursorStyle: TerminalCursorStyle;
   cursorBlink: boolean;
   macOptionIsMeta: boolean;
@@ -20,6 +22,7 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   fontFamily: '',
   fontSize: null,
   lineHeight: null,
+  ligatures: true,
   cursorStyle: 'block',
   cursorBlink: true,
   macOptionIsMeta: true,
@@ -29,19 +32,52 @@ export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
 const STORAGE_KEY = 'rokura:terminal-settings';
 const listeners = new Set<() => void>();
 
+/** Bundled Nerd Font Symbols Only fallback (PUA-scoped) so prompt icons render without installing a Nerd Font. */
+export const NERD_FONT_FALLBACK = '"Symbols Nerd Font Mono"';
+
 export function isTerminalCursorStyle(
   value: unknown,
 ): value is TerminalCursorStyle {
   return value === 'bar' || value === 'block' || value === 'underline';
 }
 
-/** Formats a user-selected font family with the theme's fallback stack, quoting single family names safely. */
+/** Inserts the bundled Nerd Font symbols fallback right before any generic `monospace` family. */
+function appendNerdFontFallback(stack: string): string {
+  const parts = stack
+    .split(',')
+    .map(p => p.trim())
+    .filter(Boolean);
+
+  if (
+    parts.some(
+      p =>
+        p.replace(/^['"]|['"]$/g, '').toLowerCase() ===
+        'symbols nerd font mono',
+    )
+  ) {
+    return parts.join(', ');
+  }
+
+  const monoIdx = parts.findIndex(p => p.toLowerCase() === 'monospace');
+
+  if (monoIdx === -1) {
+    return [...parts, NERD_FONT_FALLBACK].join(', ');
+  }
+
+  return [
+    ...parts.slice(0, monoIdx),
+    NERD_FONT_FALLBACK,
+    ...parts.slice(monoIdx),
+  ].join(', ');
+}
+
+/** Formats a user-selected font family with the theme's fallback stack and bundled Nerd Font symbols. */
 export function resolveTerminalFontFamily(
   customFont: string,
   fallback: string,
 ): string {
   const trimmed = customFont.trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) return appendNerdFontFallback(fallback);
 
   const alreadyQuoted =
     trimmed.length >= 2 &&
@@ -49,12 +85,12 @@ export function resolveTerminalFontFamily(
       (trimmed.startsWith("'") && trimmed.endsWith("'")));
 
   if (trimmed.includes(',') || alreadyQuoted) {
-    return `${trimmed}, ${fallback}`;
+    return appendNerdFontFallback(`${trimmed}, ${fallback}`);
   }
 
   const escaped = trimmed.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-  return `"${escaped}", ${fallback}`;
+  return appendNerdFontFallback(`"${escaped}", ${fallback}`);
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -79,6 +115,11 @@ export function normalizeTerminalSettings(
       ? Math.round(clamp(raw.lineHeight, 1.0, 2.2) * 100) / 100
       : null;
 
+  const ligatures =
+    typeof raw.ligatures === 'boolean'
+      ? raw.ligatures
+      : DEFAULT_TERMINAL_SETTINGS.ligatures;
+
   const cursorStyle = isTerminalCursorStyle(raw.cursorStyle)
     ? raw.cursorStyle
     : DEFAULT_TERMINAL_SETTINGS.cursorStyle;
@@ -102,6 +143,7 @@ export function normalizeTerminalSettings(
     fontFamily,
     fontSize,
     lineHeight,
+    ligatures,
     cursorStyle,
     cursorBlink,
     macOptionIsMeta,
@@ -189,6 +231,7 @@ export function isDefaultTerminalSettings(s: TerminalSettings): boolean {
     s.fontFamily === DEFAULT_TERMINAL_SETTINGS.fontFamily &&
     s.fontSize === DEFAULT_TERMINAL_SETTINGS.fontSize &&
     s.lineHeight === DEFAULT_TERMINAL_SETTINGS.lineHeight &&
+    s.ligatures === DEFAULT_TERMINAL_SETTINGS.ligatures &&
     s.cursorStyle === DEFAULT_TERMINAL_SETTINGS.cursorStyle &&
     s.cursorBlink === DEFAULT_TERMINAL_SETTINGS.cursorBlink &&
     s.macOptionIsMeta === DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta &&

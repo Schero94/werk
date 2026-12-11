@@ -1,18 +1,38 @@
 import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
 import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
+import {ImageAddon} from '@xterm/addon-image';
+import {LigaturesAddon} from '@xterm/addon-ligatures';
+import {SearchAddon} from '@xterm/addon-search';
+import {Unicode11Addon} from '@xterm/addon-unicode11';
+import {WebLinksAddon} from '@xterm/addon-web-links';
 import {WebglAddon} from '@xterm/addon-webgl';
 
 import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
+import {useArtifacts} from '@/features/artifacts/context';
 import {host as rokura, terminals} from '@/lib/host';
-import {subscribeTerminalSettings} from '@/lib/terminal-settings';
+import {
+  getTerminalSettings,
+  subscribeTerminalSettings,
+} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
+import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
+import {registerTerminalOscHandlers} from './terminal-osc';
+import {TerminalSearchBar} from './terminal-search';
 import {terminalOptions} from './xterm-style';
+
+function isMacPlatform(): boolean {
+  return (
+    rokura.platform === 'darwin' ||
+    (rokura.platform === 'web' &&
+      /Mac|iPhone|iPad|iPod/i.test(navigator.platform))
+  );
+}
 
 /**
  * One shell's screen. The shell runs in the desktop app's main process, or on a cloud machine through the host, and
@@ -22,6 +42,13 @@ import {terminalOptions} from './xterm-style';
 export function TerminalView({id, active}: {id: string; active: boolean}) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
+  const {openFile} = useArtifacts();
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
+
+  const [searchAddon, setSearchAddon] = useState<SearchAddon | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchFocusTick, setSearchFocusTick] = useState(0);
 
   useEffect(() => {
     const el = host.current;
@@ -31,30 +58,101 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     );
 
     if (!el || !api) return;
+    const mac = isMacPlatform();
     const t = new Terminal(terminalOptions());
 
     const fit = new FitAddon();
     t.loadAddon(fit);
+
+    // Unicode 11 width tables keep modern emojis and wide symbols aligned in prompts and CLI output.
+    const unicode11 = new Unicode11Addon();
+    t.loadAddon(unicode11);
+    t.unicode.activeVersion = '11';
+
+    const webLinks = new WebLinksAddon((event, uri) => {
+      openTerminalUrl(event, uri, mac);
+    });
+
+    t.loadAddon(webLinks);
+
+    const search = new SearchAddon();
+    t.loadAddon(search);
+    setSearchAddon(search);
+
+    // Inline Sixel and iTerm2 images with bounded memory limits.
+    try {
+      const image = new ImageAddon({
+        storageLimit: 64,
+        pixelLimit: 4096 * 4096,
+      });
+
+      t.loadAddon(image);
+    } catch {
+      // Non-fatal if image addon fails in restricted environments.
+    }
+
     t.open(el);
+
+    // Load ligatures before WebGL so fontFeatureSettings applies to the WebGL glyph atlas.
+    let ligaturesAddon: LigaturesAddon | null = null;
+    let ligaturesEnabled = getTerminalSettings().ligatures;
+
+    const loadLigatures = () => {
+      try {
+        const addon = new LigaturesAddon();
+        t.loadAddon(addon);
+        ligaturesAddon = addon;
+      } catch {
+        ligaturesAddon = null;
+      }
+    };
+
+    if (ligaturesEnabled) loadLigatures();
+
     // Drawn on the GPU: the default DOM renderer lays out every changed row as elements, which a busy shell makes the
     // most expensive thing on screen. A browser allows only a few GL contexts at once, so it falls back to the DOM
     // renderer when this one's taken away or can't be made.
     let webgl: WebglAddon | null = null;
 
-    try {
-      webgl = new WebglAddon();
-      webgl.onContextLoss(() => {
-        webgl?.dispose();
-        webgl = null;
-      });
+    const mountWebgl = () => {
+      try {
+        const addon = new WebglAddon();
+        addon.onContextLoss(() => {
+          addon.dispose();
+          if (webgl === addon) webgl = null;
+        });
 
-      t.loadAddon(webgl);
-    } catch {
-      webgl = null;
-    }
+        t.loadAddon(addon);
+        webgl = addon;
+      } catch {
+        webgl = null;
+      }
+    };
+
+    mountWebgl();
+
+    const fileLinkDisposable = t.registerLinkProvider(
+      createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
+    );
+
+    const oscHandlers = registerTerminalOscHandlers(t, id);
 
     term.current = t;
     let disposed = false;
+
+    const flushGlyphAtlas = () => {
+      if (disposed) return;
+      webgl?.clearTextureAtlas();
+      if (t.rows > 0) t.refresh(0, t.rows - 1);
+    };
+
+    // Bundled Symbols Nerd Font Mono loads asynchronously on first paint; flush the WebGL glyph atlas once ready.
+    const fonts = document.fonts;
+
+    if (fonts) {
+      void fonts.ready.then(flushGlyphAtlas);
+      fonts.addEventListener('loadingdone', flushGlyphAtlas);
+    }
 
     // Nothing is written until the screen has its real size: output is laid out for the width the shell was told,
     // and replaying it at xterm's default 80 columns wraps it differently. zsh's missing-newline mark (an inverted
@@ -99,6 +197,7 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
     const applyLook = () => {
       if (disposed) return;
       const next = terminalOptions();
+      const nextLigatures = getTerminalSettings().ligatures;
       const metricsChanged =
         t.options.fontFamily !== next.fontFamily ||
         t.options.fontSize !== next.fontSize ||
@@ -112,6 +211,20 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       t.options.cursorBlink = next.cursorBlink;
       t.options.macOptionIsMeta = next.macOptionIsMeta;
       t.options.scrollback = next.scrollback;
+
+      if (nextLigatures !== ligaturesEnabled) {
+        ligaturesEnabled = nextLigatures;
+        ligaturesAddon?.dispose();
+        ligaturesAddon = null;
+        if (ligaturesEnabled) loadLigatures();
+
+        // Reactivate WebGL so the updated fontFeatureSettings takes effect in the texture atlas.
+        if (webgl) {
+          webgl.dispose();
+          webgl = null;
+          mountWebgl();
+        }
+      }
 
       if (metricsChanged) {
         webgl?.clearTextureAtlas();
@@ -142,28 +255,47 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       flush();
     });
 
-    // ⌘K (Ctrl+Shift+K elsewhere) clears the screen and scrollback, as in iTerm and Terminal. It's the terminal's own
-    // action, so the shell sees nothing and keeps its prompt; Ctrl+L still goes to the shell as usual.
+    // Terminal-local shortcuts:
+    // - ⌘K (Ctrl+Shift+K): clear screen and scrollback
+    // - ⌘F (Ctrl+Shift+F): open in-terminal search bar
+    // - ⌘Up / ⌘Down (Ctrl+Shift+Up/Down): jump between OSC 133 shell prompts
     t.attachCustomKeyEventHandler(e => {
-      const mac =
-        rokura.platform === 'darwin' ||
-        (rokura.platform === 'web' &&
-          /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
+      const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
+      const key = e.key.toLowerCase();
 
-      const clear =
-        e.key.toLowerCase() === 'k' &&
-        !e.altKey &&
-        (mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey);
+      if (mod && !e.altKey && key === 'k') {
+        if (e.type === 'keydown') {
+          e.preventDefault();
+          t.clear();
+          void api.terminalClear(id).catch(() => undefined);
+        }
 
-      if (!clear) return true;
-
-      if (e.type === 'keydown') {
-        e.preventDefault();
-        t.clear();
-        void api.terminalClear(id).catch(() => undefined);
+        return false;
       }
 
-      return false;
+      if (mod && !e.altKey && key === 'f') {
+        if (e.type === 'keydown') {
+          e.preventDefault();
+          setSearchOpen(true);
+          setSearchFocusTick(n => n + 1);
+        }
+
+        return false;
+      }
+
+      if (mod && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        if (e.type === 'keydown') {
+          const jumped = oscHandlers.jump(e.key === 'ArrowUp' ? -1 : 1);
+
+          if (jumped) {
+            e.preventDefault();
+
+            return false;
+          }
+        }
+      }
+
+      return true;
     });
 
     const input = t.onData(
@@ -175,12 +307,16 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
 
     return () => {
       disposed = true;
+      fonts?.removeEventListener('loadingdone', flushGlyphAtlas);
       observer.disconnect();
       offTheme();
       offSettings();
       offData();
       offExit();
       input.dispose();
+      fileLinkDisposable.dispose();
+      oscHandlers.dispose();
+      setSearchAddon(null);
       t.dispose();
       term.current = null;
     };
@@ -201,6 +337,15 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
       )}
     >
       <div ref={host} className="size-full overflow-hidden" />
+      <TerminalSearchBar
+        addon={searchAddon}
+        open={searchOpen}
+        focusTick={searchFocusTick}
+        onClose={() => {
+          setSearchOpen(false);
+          term.current?.focus();
+        }}
+      />
     </div>
   );
 }

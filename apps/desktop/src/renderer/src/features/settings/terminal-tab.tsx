@@ -158,12 +158,14 @@ function TerminalSample({
   fontFamily,
   fontSize,
   lineHeight,
+  ligatures,
   cursorStyle,
   cursorBlink,
 }: {
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
+  ligatures: boolean;
   cursorStyle: TerminalCursorStyle;
   cursorBlink: boolean;
 }) {
@@ -171,13 +173,18 @@ function TerminalSample({
     <div className="py-4">
       <div
         className="overflow-x-auto rounded-[6px] border border-hairline bg-code-bg px-4 py-3 text-body-strong"
-        style={{fontFamily, fontSize: `${fontSize}px`, lineHeight}}
+        style={{
+          fontFamily,
+          fontSize: `${fontSize}px`,
+          lineHeight,
+          fontVariantLigatures: ligatures ? 'contextual' : 'none',
+        }}
       >
         <div className="whitespace-nowrap">
           <span className="text-info">~/Projects/rokura</span>{' '}
-          <span className="text-brand">main</span>{' '}
+          <span className="text-brand">{'\ue0a0'} main</span>{' '}
           <span className="text-muted-soft">❯</span>{' '}
-          <span className="text-ink">pnpm test</span>
+          <span className="text-ink">pnpm test --filter =&gt; !==</span>
         </div>
         <div className="whitespace-nowrap text-muted-ink">
           <span className="text-diff-insert-ink">✓</span>{' '}
@@ -506,6 +513,19 @@ export function TerminalTab({blurb}: {blurb: string}) {
           </SettingsRow>
 
           <SettingsRow
+            title="Font ligatures"
+            description="Combine sequences like => and !== when your font supports them."
+          >
+            <Switch
+              aria-label="Font ligatures"
+              checked={settings.ligatures}
+              onCheckedChange={checked =>
+                setTerminalSettings({ligatures: checked})
+              }
+            />
+          </SettingsRow>
+
+          <SettingsRow
             title="Cursor"
             description="Style and blink in active tabs."
           >
@@ -541,6 +561,7 @@ export function TerminalTab({blurb}: {blurb: string}) {
             fontFamily={resolvedFontFamily}
             fontSize={resolvedFontSize}
             lineHeight={resolvedLineHeight}
+            ligatures={settings.ligatures}
             cursorStyle={settings.cursorStyle}
             cursorBlink={settings.cursorBlink}
           />

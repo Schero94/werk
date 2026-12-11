@@ -46,15 +46,22 @@ function codeTerminalTheme(): ITheme {
  */
 export function terminalLook(): Pick<
   ITerminalOptions,
-  'fontFamily' | 'fontSize' | 'lineHeight' | 'theme'
+  | 'allowProposedApi'
+  | 'fontFamily'
+  | 'fontSize'
+  | 'lineHeight'
+  | 'minimumContrastRatio'
+  | 'theme'
 > {
   const theme = terminalFont();
   const user = getTerminalSettings();
 
   return {
+    allowProposedApi: true,
     fontFamily: resolveTerminalFontFamily(user.fontFamily, theme.family),
     fontSize: user.fontSize ?? theme.size,
     lineHeight: user.lineHeight ?? theme.lineHeight / theme.size,
+    minimumContrastRatio: 4.5,
     theme: codeTerminalTheme(),
   };
 }
@@ -62,13 +69,17 @@ export function terminalLook(): Pick<
 /** Full xterm options for interactive Terminal tabs: `terminalLook()` plus cursor and behavior preferences. */
 export function terminalOptions(): Pick<
   ITerminalOptions,
+  | 'allowProposedApi'
   | 'fontFamily'
   | 'fontSize'
   | 'lineHeight'
+  | 'minimumContrastRatio'
   | 'theme'
   | 'cursorStyle'
   | 'cursorBlink'
+  | 'macOptionClickForcesSelection'
   | 'macOptionIsMeta'
+  | 'scrollOnUserInput'
   | 'scrollback'
 > {
   const user = getTerminalSettings();
@@ -77,7 +88,9 @@ export function terminalOptions(): Pick<
     ...terminalLook(),
     cursorStyle: user.cursorStyle,
     cursorBlink: user.cursorBlink,
+    macOptionClickForcesSelection: true,
     macOptionIsMeta: user.macOptionIsMeta,
+    scrollOnUserInput: true,
     scrollback: user.scrollback,
   };
 }

@@ -1,4 +1,6 @@
 import {FitAddon} from '@xterm/addon-fit';
+import {Unicode11Addon} from '@xterm/addon-unicode11';
+import {WebLinksAddon} from '@xterm/addon-web-links';
 import {Terminal} from '@xterm/xterm';
 
 import '@xterm/xterm/css/xterm.css';
@@ -6,12 +8,15 @@ import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
+import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {describeQuote} from '@/lib/comments-message';
+import {host as rokura} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 
 import {continueLive, type Live, liveAfter, statusOf} from './live-output';
+import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
 import {terminalLook} from './xterm-style';
 
 /** Taller output scrolls inside the terminal, showing its latest lines; shorter output is shown whole. */
@@ -179,6 +184,9 @@ export function CommandTerminal({
   const [above, setAbove] = useState(0);
   const quoted = useRef({command, quoteItem});
   quoted.current = {command, quoteItem};
+  const {openFile} = useArtifacts();
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
 
   const refit = useCallback(
     (t: Terminal, fit: FitAddon) => {
@@ -212,7 +220,40 @@ export function CommandTerminal({
 
     const fit = new FitAddon();
     t.loadAddon(fit);
+
+    const unicode11 = new Unicode11Addon();
+    t.loadAddon(unicode11);
+    t.unicode.activeVersion = '11';
+
+    const mac =
+      rokura.platform === 'darwin' ||
+      (rokura.platform === 'web' &&
+        /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
+
+    const webLinks = new WebLinksAddon((event, uri) => {
+      openTerminalUrl(event, uri, mac);
+    });
+
+    t.loadAddon(webLinks);
+
     t.open(el);
+
+    const fileLinkDisposable = t.registerLinkProvider(
+      createFileLinkProvider(t, mac, path => openFileRef.current?.(path)),
+    );
+
+    let disposed = false;
+
+    const refreshFonts = () => {
+      if (!disposed && t.rows > 0) t.refresh(0, t.rows - 1);
+    };
+
+    const fonts = document.fonts;
+
+    if (fonts) {
+      void fonts.ready.then(refreshFonts);
+      fonts.addEventListener('loadingdone', refreshFonts);
+    }
 
     const applyLook = () => {
       const next = terminalLook();
@@ -282,6 +323,9 @@ export function CommandTerminal({
     document.addEventListener('mouseup', onUp);
 
     return () => {
+      disposed = true;
+      fonts?.removeEventListener('loadingdone', refreshFonts);
+      fileLinkDisposable.dispose();
       document.removeEventListener('mouseup', onUp);
       offSelection.dispose();
       observer.disconnect();

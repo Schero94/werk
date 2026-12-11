@@ -1,6 +1,7 @@
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {browserTitle, hostOf} from '@/features/browser/browser-tabs';
 import type {StripItem} from '@/features/tabs';
+import {formatCwdHint} from '@/features/terminal/terminal-osc';
 
 import type {useThreadTabs} from './use-thread-tabs';
 
@@ -14,6 +15,8 @@ export interface BuildStripItemsOptions {
   localFiles: boolean;
   unsavedPaths: ReadonlySet<string>;
   createdPaths: ReadonlySet<string>;
+  /** Live OSC 7 working directories reported by mounted terminals, keyed by terminalId. */
+  terminalCwds?: ReadonlyMap<string, string>;
 }
 
 function fileTabHint(
@@ -44,6 +47,7 @@ export function buildStripItems({
   localFiles,
   unsavedPaths,
   createdPaths,
+  terminalCwds,
 }: BuildStripItemsOptions): StripItem[] {
   const stripItems = new Map<string, StripItem>();
 
@@ -103,8 +107,15 @@ export function buildStripItems({
       hint: hostOf(t.url) || undefined,
     });
 
-  for (const t of tabs.toolTabs)
-    stripItems.set(t.id, {id: t.id, title: t.title, kind: 'terminal'});
+  for (const t of tabs.toolTabs) {
+    const cwd = terminalCwds?.get(t.terminalId);
+    stripItems.set(t.id, {
+      id: t.id,
+      title: t.title,
+      kind: 'terminal',
+      ...(cwd && {hint: formatCwdHint(cwd)}),
+    });
+  }
 
   return tabs.order.flatMap(id => {
     const item = stripItems.get(id);

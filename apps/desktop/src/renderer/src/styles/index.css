@@ -1,6 +1,16 @@
 @import '@fontsource-variable/inter';
 @import '@fontsource-variable/fraunces/full.css';
 @import '@fontsource-variable/source-serif-4';
+
+@font-face {
+  font-family: 'Symbols Nerd Font Mono';
+  src: url('../assets/fonts/SymbolsNerdFontMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD, U+100000-10FFFD;
+}
+
 @import './shadcn.css';
 @import './theme.css';
 @import './tokens.css' layer(theme);
