@@ -395,3 +395,36 @@ test("discarding skips a file another thread changed too, and still discards the
 
   assert.equal(readFileSync(path.join(root, 'b.txt'), 'utf8'), 'b\n');
 });
+
+test('editsIn reads fileEdits recorded on tool.finished (run_script)', () => {
+  const events: CoreEvent[] = [
+    {
+      sessionId: 's',
+      seq: ++seq,
+      type: 'tool.started',
+      callId: 'script-1',
+      tool: 'run_script',
+      input: {title: 'edit', code: '...'},
+    },
+    {
+      sessionId: 's',
+      seq: ++seq,
+      type: 'tool.finished',
+      callId: 'script-1',
+      ok: true,
+      summary: 'edit (2 calls, 5ms)',
+      fileEdits: [
+        {kind: 'edit', path: 'a.txt', oldString: 'one', newString: 'ONE'},
+        {kind: 'write', path: 'c.txt', lines: 3},
+      ],
+    },
+  ];
+
+  assert.deepEqual(editsIn(events), [
+    {
+      path: 'a.txt',
+      edits: [{kind: 'edit', old: 'one', new: 'ONE', all: false}],
+    },
+    {path: 'c.txt', edits: [{kind: 'write'}]},
+  ]);
+});

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {rmSync} from 'node:fs';
 import {test} from 'node:test';
 
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -501,6 +502,95 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     assert.equal(waited.result.status, 'completed');
     assert.equal(waited.result.result.answer, 42);
     assert.deepEqual(waited.result.logs, ['working']);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script records fileEdits on tool.finished for fs.edit, fs.multiEdit, fs.write, and partial failures', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a.txt', 'alpha\nbeta\n');
+
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      step++;
+
+      if (step === 1) {
+        return callsStep([
+          'run_script',
+          {
+            title: 'edit files',
+            code: `
+              await fs.edit('a.txt', 'alpha', 'ALPHA');
+              await fs.multiEdit('a.txt', [
+                {old_string: 'beta', new_string: 'BETA\\nGAMMA'},
+              ]);
+              await fs.write('b.txt', 'line1\\nline2\\n');
+              return 'ok';
+            `,
+          },
+          'c1',
+        ]);
+      }
+
+      if (step === 2) {
+        return callsStep([
+          'run_script',
+          {
+            title: 'partial edit then error',
+            code: `
+              await fs.edit('a.txt', 'ALPHA', 'ALPHA2');
+              throw new Error('boom');
+            `,
+          },
+          'c2',
+        ]);
+      }
+
+      return textStep('done');
+    },
+  });
+
+  const finished = new Map<
+    string,
+    Extract<CoreEvent, {type: 'tool.finished'}>
+  >();
+
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'yolo',
+    watchWorkspace: false,
+    loadTools: async () => ({
+      tools: {run_script: runScriptTool()},
+    }),
+    onEvent: ev => {
+      if (ev.type === 'tool.finished') finished.set(ev.callId, ev);
+    },
+  });
+
+  try {
+    await session.run('Edit files in script mode');
+
+    const f1 = finished.get('c1');
+    assert.ok(f1 && f1.ok);
+    assert.deepEqual(f1.fileEdits, [
+      {kind: 'edit', path: 'a.txt', oldString: 'alpha', newString: 'ALPHA'},
+      {
+        kind: 'edit',
+        path: 'a.txt',
+        oldString: 'beta',
+        newString: 'BETA\nGAMMA',
+      },
+      {kind: 'write', path: 'b.txt', lines: 2},
+    ]);
+
+    const f2 = finished.get('c2');
+    assert.ok(f2 && !f2.ok);
+    assert.deepEqual(f2.fileEdits, [
+      {kind: 'edit', path: 'a.txt', oldString: 'ALPHA', newString: 'ALPHA2'},
+    ]);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

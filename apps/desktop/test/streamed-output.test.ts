@@ -254,3 +254,56 @@ test('edits and artifacts come out the same from only the items they read', () =
   assert.ok(all.byGroup.size > 0);
   assert.deepEqual(collectArtifacts(items.filter(shapesArtifacts)), all);
 });
+
+test('fileChanges and touchesFiles include fileEdits from run_script calls', () => {
+  const events: CoreEvent[] = [
+    ev({type: 'turn.started', text: 'script edits', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 's1',
+      tool: 'run_script',
+      input: {title: 'batch edit', code: '...'},
+    }),
+    ev({
+      type: 'tool.finished',
+      callId: 's1',
+      ok: true,
+      summary: 'batch edit (3 calls, 10ms)',
+      fileEdits: [
+        {kind: 'edit', path: 'src/a.ts', oldString: 'a', newString: 'b\nc'},
+        {kind: 'write', path: 'src/new.ts', lines: 4},
+      ],
+    }),
+    ev({
+      type: 'tool.started',
+      callId: 's2',
+      tool: 'run_script',
+      input: {title: 'edit then fail', code: '...'},
+    }),
+    ev({
+      type: 'tool.finished',
+      callId: 's2',
+      ok: false,
+      summary: 'run_script failed',
+      fileEdits: [
+        {kind: 'edit', path: 'src/a.ts', oldString: 'c', newString: 'd'},
+      ],
+    }),
+  ];
+
+  const {items} = run(events);
+  const changes = fileChanges(items);
+  assert.deepEqual(fileChanges(items.filter(touchesFiles)), changes);
+  assert.equal(changes.length, 2);
+  assert.equal(changes[0]!.path, 'src/a.ts');
+  assert.equal(changes[0]!.written, false);
+  assert.equal(changes[0]!.additions, 3);
+  assert.equal(changes[0]!.deletions, 2);
+  assert.equal(changes[0]!.hunks.length, 2);
+
+  assert.equal(changes[1]!.path, 'src/new.ts');
+  assert.equal(changes[1]!.written, true);
+  assert.equal(changes[1]!.additions, 4);
+  assert.equal(changes[1]!.deletions, 0);
+  assert.equal(changes[1]!.hunks.length, 1);
+});

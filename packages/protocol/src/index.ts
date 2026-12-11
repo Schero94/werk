@@ -443,6 +443,24 @@ export const TurnRuntime = z.object({
 });
 export type TurnRuntime = z.infer<typeof TurnRuntime>;
 
+/** A file edit performed inside a compound tool such as `run_script`, recorded on `tool.finished`. */
+export const ToolFileEdit = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('edit'),
+    path: z.string(),
+    oldString: z.string(),
+    newString: z.string(),
+    replaceAll: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('write'),
+    path: z.string(),
+    /** Number of lines written, for diff stats before git diffs load. */
+    lines: z.number().int().nonnegative(),
+  }),
+]);
+export type ToolFileEdit = z.infer<typeof ToolFileEdit>;
+
 export const CoreEvent = z.discriminatedUnion('type', [
   /** Carries the user's message so a transcript can be rebuilt from events alone. */
   z.object({
@@ -565,6 +583,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     summary: z.string(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
     output: z.string().optional(),
+    /** File edits made inside a compound tool such as `run_script`, in order. */
+    fileEdits: z.array(ToolFileEdit).optional(),
   }),
   /**
    * A command that runs in the background changed state: it started (the call returned while it kept running), the agent

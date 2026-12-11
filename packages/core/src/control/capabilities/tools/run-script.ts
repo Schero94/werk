@@ -3,6 +3,7 @@ import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
+import type {ToolFileEdit} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
 import {
@@ -55,12 +56,16 @@ interface BgScriptRecord {
   endedAt?: number;
   calls: number;
   logs: string[];
+  fileEdits: ToolFileEdit[];
   result?: unknown;
   error?: string;
   logFile: string;
   abort: AbortController;
   done: Promise<void>;
 }
+
+const countLines = (s: string) =>
+  s === '' ? 0 : s.replace(/\n$/, '').split('\n').length;
 
 function tryParseJson(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -196,6 +201,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         scriptSignal: AbortSignal,
         onCall: () => void,
         logs: string[],
+        fileEdits: ToolFileEdit[],
       ): Promise<unknown> => {
         const scriptCtx: RunContext = {...ctx, signal: scriptSignal};
 
@@ -559,6 +565,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               );
 
               if (!res.ok) throw new Error(res.output);
+              fileEdits.push({
+                kind: 'edit',
+                path: filePath,
+                oldString,
+                newString,
+                ...(opts?.replaceAll ? {replaceAll: true} : {}),
+              });
 
               return res.output;
             },
@@ -581,6 +594,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (!res.ok) throw new Error(res.output);
 
+              for (const e of edits) {
+                fileEdits.push({
+                  kind: 'edit',
+                  path: filePath,
+                  oldString: e.old_string,
+                  newString: e.new_string,
+                  ...(e.replace_all ? {replaceAll: true} : {}),
+                });
+              }
+
               return res.output;
             },
 
@@ -597,6 +620,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               );
 
               if (!res.ok) throw new Error(res.output);
+              fileEdits.push({
+                kind: 'write',
+                path: filePath,
+                lines: countLines(content),
+              });
 
               return res.output;
             },
@@ -642,6 +670,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             status: (id: string) => {
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
+              if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
 
               return {
                 id: s.id,
@@ -671,6 +700,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
                 if (t) clearTimeout(t);
               }
+
+              if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
 
               return {
                 id: s.id,
@@ -768,6 +799,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           startedAt: Date.now(),
           calls: 0,
           logs: [],
+          fileEdits: [],
           logFile,
           abort,
           done: Promise.resolve(),
@@ -811,6 +843,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
           },
           record.logs,
+          record.fileEdits,
         ).then(
           async value => {
             if (record.status === 'running') {
@@ -851,6 +884,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       const startedAt = Date.now();
       const logs: string[] = [];
+      const fileEdits: ToolFileEdit[] = [];
       let callCount = 0;
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
@@ -872,6 +906,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             }
           },
           logs,
+          fileEdits,
         );
 
         const value = await Promise.race([
@@ -902,10 +937,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             meta: {calls: callCount, durationMs},
           };
 
-          return ok(
+          const res = ok(
             await formatScriptOutput(payload, ctx.callId),
             `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
           );
+
+          return fileEdits.length ? {...res, meta: {fileEdits}} : res;
         }
 
         const payload =
@@ -913,17 +950,21 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             ? {result: value, logs, meta: {calls: callCount, durationMs}}
             : {result: value, meta: {calls: callCount, durationMs}};
 
-        return ok(
+        const res = ok(
           await formatScriptOutput(payload, ctx.callId),
           `${title} (${callCount} calls, ${durationMs}ms)`,
         );
+
+        return fileEdits.length ? {...res, meta: {fileEdits}} : res;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const logTail = logs.length
           ? `\nLogs before error:\n${logs.join('\n')}`
           : '';
 
-        return fail(`run_script failed (${title}): ${msg}${logTail}`);
+        const res = fail(`run_script failed (${title}): ${msg}${logTail}`);
+
+        return fileEdits.length ? {...res, meta: {fileEdits}} : res;
       } finally {
         if (timer) clearTimeout(timer);
         ctx.signal.removeEventListener('abort', onParentAbort);

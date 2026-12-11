@@ -1,7 +1,11 @@
+import type {ToolFileEdit} from '@n8n-loop/protocol';
+
 /** Structured metadata produced by a tool for harness internals (never sent to the model). */
 export interface ToolResultMeta {
   /** Line range actually returned by `read_file` (1-based, inclusive). */
   readRange?: {path: string; startLine: number; endLine: number};
+  /** File edits made inside a compound tool such as `run_script`, in order. */
+  fileEdits?: ToolFileEdit[];
 }
 
 export interface ToolResult {

@@ -258,6 +258,7 @@ export class ToolRunner {
         ok: r.ok,
         summary: r.summary,
         output,
+        ...(r.meta?.fileEdits?.length ? {fileEdits: r.meta.fileEdits} : {}),
       });
 
       return reply(await this.toolOutput(r), r.meta);

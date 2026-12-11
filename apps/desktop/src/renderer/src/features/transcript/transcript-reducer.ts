@@ -7,6 +7,7 @@ import type {
   PermissionRule,
   RecalledEntry,
   StepUsage,
+  ToolFileEdit,
   TurnRuntime,
   TurnStatus,
   Usage,
@@ -100,6 +101,8 @@ export type Item =
       agent?: AgentInfo;
       /** The command a `run_command` call left running in the background. */
       job?: JobInfo;
+      /** File edits made inside a compound tool such as `run_script`, in order. */
+      fileEdits?: ToolFileEdit[];
     }
   | {
       kind: 'approval';
@@ -827,6 +830,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
           // A call stopped or rejected while still being written never gets a tool.started with input, so it
           // stops reading as "Writing…" once it's finished.
           writing: undefined,
+          ...(e.fileEdits?.length ? {fileEdits: e.fileEdits} : {}),
         };
       });
 

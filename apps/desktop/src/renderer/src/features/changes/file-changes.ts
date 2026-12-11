@@ -21,8 +21,10 @@ const lines = (s: string) => (s === '' ? [] : s.replace(/\n$/, '').split('\n'));
 
 /** Whether `fileChanges` reads the item: the rest of the transcript can change without changing its result. */
 export function touchesFiles(item: Item): boolean {
+  if (item.kind !== 'tool') return false;
+  if (item.fileEdits?.length) return true;
+
   return (
-    item.kind === 'tool' &&
     item.status === 'ok' &&
     (item.tool === 'edit_file' ||
       item.tool === 'multi_edit' ||
@@ -69,30 +71,58 @@ function splitHunks(item: Item, input: Record<string, unknown>): Hunk[] | null {
     : null;
 }
 
-/** Every file the thread's successful edit_file and write_file calls touched, in first-touched order. */
+/** Every file the thread's successful file-editing calls (including inside `run_script`) touched, in first-touched order. */
 export function fileChanges(items: Item[]): FileChange[] {
   const byPath = new Map<string, FileChange>();
 
-  for (const item of items) {
-    if (item.kind !== 'tool' || !touchesFiles(item)) continue;
-    const input = item.input as Record<string, unknown> | null;
-    if (!input || typeof input.path !== 'string') continue;
-    const hunks = hunksOf(item, input);
-    if (!hunks) continue;
-
-    let change = byPath.get(input.path);
+  const getChange = (path: string): FileChange => {
+    let change = byPath.get(path);
 
     if (!change) {
       change = {
-        path: input.path,
+        path,
         written: false,
         hunks: [],
         additions: 0,
         deletions: 0,
       };
 
-      byPath.set(input.path, change);
+      byPath.set(path, change);
     }
+
+    return change;
+  };
+
+  for (const item of items) {
+    if (item.kind !== 'tool' || !touchesFiles(item)) continue;
+
+    if (item.fileEdits?.length) {
+      for (const edit of item.fileEdits) {
+        const change = getChange(edit.path);
+
+        if (edit.kind === 'write') {
+          change.written = true;
+          change.hunks = [{removed: [], added: []}];
+          change.additions = edit.lines;
+          change.deletions = 0;
+        } else {
+          const removed = lines(edit.oldString);
+          const added = lines(edit.newString);
+          change.hunks.push({removed, added});
+          change.additions += added.length;
+          change.deletions += removed.length;
+        }
+      }
+
+      continue;
+    }
+
+    const input = item.input as Record<string, unknown> | null;
+    if (!input || typeof input.path !== 'string') continue;
+    const hunks = hunksOf(item, input);
+    if (!hunks) continue;
+
+    const change = getChange(input.path);
 
     // A full write replaces whatever came before it, so earlier hunks no longer describe the file.
     if (item.tool === 'write_file') {

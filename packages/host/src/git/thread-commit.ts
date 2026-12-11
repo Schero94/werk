@@ -74,6 +74,28 @@ export function editsIn(events: readonly CoreEvent[]): PathEdits[] {
   const out: PathEdits[] = [];
 
   for (const e of events) {
+    if (e.type === 'tool.finished' && e.fileEdits?.length) {
+      for (const fe of e.fileEdits) {
+        if (fe.kind === 'write') {
+          out.push({path: fe.path, edits: [{kind: 'write'}]});
+        } else if (fe.oldString) {
+          out.push({
+            path: fe.path,
+            edits: [
+              {
+                kind: 'edit',
+                old: fe.oldString,
+                new: fe.newString,
+                all: fe.replaceAll === true,
+              },
+            ],
+          });
+        }
+      }
+
+      continue;
+    }
+
     if (e.type !== 'tool.started' || !ok.has(e.callId)) continue;
     const input = e.input as Record<string, unknown> | null;
     if (!input || typeof input !== 'object' || typeof input.path !== 'string')
@@ -981,6 +1003,7 @@ export async function branchLines(
 ): Promise<LineCount | null> {
   const fork =
     knownFork === undefined ? await mergeBase(root, base) : knownFork;
+
   if (!fork) return null;
 
   const [diff, untracked] = await Promise.all([
