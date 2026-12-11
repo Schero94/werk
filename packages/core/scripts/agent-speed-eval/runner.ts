@@ -119,9 +119,12 @@ async function runCase(
       };
 
   const isCombined = variant === 'harness-v2' || variant.includes('combined');
-  const isProdFlagOn = variant === 'flag-on' || variant === 'script-v2';
+  const isScriptOnly = variant === 'script-only';
+  const isProdFlagOn =
+    variant === 'flag-on' || variant === 'script-v2' || isScriptOnly;
+
   const isProdFlagOff = variant === 'flag-off';
-  const isScriptV2 = variant === 'script-v2';
+  const isScriptV2 = variant === 'script-v2' || isScriptOnly;
 
   const enableScriptMode =
     isProdFlagOn ||
@@ -223,6 +226,7 @@ async function runCase(
     contextWindow: setup.contextWindow,
     maxSteps: 60,
     watchWorkspace: false,
+    ...(isScriptOnly ? {tools: {}} : {}),
     memory: {
       model: {
         model: memoryModel,
@@ -249,9 +253,11 @@ async function runCase(
                     {
                       slot: 'mcp' as const,
                       title: 'Script mode',
-                      body: isScriptV2
-                        ? 'Prefer `run_script` whenever a task needs multiple reads, searches, edits, shell checks, or MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
-                        : 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
+                      body: isScriptOnly
+                        ? 'Use `run_script` for all file reads, listings, searches, edits, shell commands, and multi-step MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
+                        : isScriptV2
+                          ? 'Prefer `run_script` whenever a task needs multiple reads, searches, edits, shell checks, or MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
+                          : 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
                     },
                   ],
                 }
