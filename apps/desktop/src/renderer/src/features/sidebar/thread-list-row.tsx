@@ -46,6 +46,11 @@ export function ThreadListRow({
     void host.openThread(thread.id);
   };
 
+  const mark = hasMark(thread);
+  // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
+  // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
+  const needsYou = mark && thread.status !== 'running' && !active;
+
   return (
     <li data-archive-row={thread.id}>
       <SidebarRow active={active}>
@@ -61,13 +66,13 @@ export function ThreadListRow({
           {icon && (
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
-          <SidebarLabel
-            className={cn(thread.unread && !active && 'font-medium text-ink')}
-          >
+          <SidebarLabel className={cn(needsYou && 'font-medium text-ink')}>
             {thread.title}
           </SidebarLabel>
           {note && (
-            <SidebarMeta className="max-w-[40%] truncate">{note}</SidebarMeta>
+            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+              {note}
+            </SidebarMeta>
           )}
         </SidebarRowMain>
         <SidebarRowActions inline>
@@ -86,11 +91,11 @@ export function ThreadListRow({
           role="presentation"
           className={cn(
             'flex h-full shrink-0 cursor-pointer items-center pr-2',
-            hasMark(thread) ? 'w-6 justify-center' : 'pl-1',
+            mark ? 'w-6 justify-center' : 'pl-1',
           )}
           onClick={open}
         >
-          {hasMark(thread) ? (
+          {mark ? (
             <ThreadStatusMark thread={thread} />
           ) : (
             <SidebarMeta>{relativeTime(thread.updatedAt)}</SidebarMeta>

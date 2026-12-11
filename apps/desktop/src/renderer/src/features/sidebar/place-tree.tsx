@@ -661,7 +661,7 @@ export function PlaceTree({
       {activeWorktreeGroups}
       {pending}
       {finishedEntries.length > 0 && (
-        <div className="mt-2 border-t border-hairline-soft pt-2 opacity-[0.52] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none">
+        <div className="mt-2 border-t border-hairline-soft pt-2 opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
           <div className="mb-1 flex items-center justify-between px-2">
             <button
               type="button"
