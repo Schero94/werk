@@ -449,7 +449,27 @@ export class MemoryScheduler {
       await this.observing;
       await this.continueMidTurn(turnStart);
     } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
-      this.observe(true, this.midTurnCovers(turnStart), false, true);
+      const covers = this.midTurnCovers(turnStart);
+      const {messages} = this.host;
+      const previous = latestObservation(messages)?.observation;
+      const resumableFloor = Math.max(
+        turnStart,
+        latestResume(messages)?.from ?? 0,
+      );
+
+      const hasMidTurnObs =
+        previous !== undefined && previous.covers > resumableFloor;
+
+      const window = this.memoryWindow(memory);
+      const enoughNew =
+        !hasMidTurnObs ||
+        !window ||
+        estimateTokens(textLength(messages.slice(previous.covers, covers))) >=
+          window * memory.observeNewShare;
+
+      if (enoughNew) {
+        this.observe(true, covers, false, true);
+      }
     }
   }
 

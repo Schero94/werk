@@ -699,6 +699,59 @@ test('past 60% of the window a turn observes in the background without busting c
   assert.equal(latestObservation(session.history)?.observation.covers, 3);
 });
 
+test('between observeMidTurnAtShare and waitAtShare, background mid-turn observation waits for observeNewShare before re-running', async () => {
+  const {sandbox} = tempSandbox();
+  const memory = memoryModel(
+    '<observations>\n* 🔴 Agent dumped the build log\n</observations>',
+  );
+
+  const measuredCall = (
+    inputTokens: number,
+    call: [string, Record<string, unknown>, string],
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: callChunks(call).map(c =>
+        c.type === 'finish'
+          ? {
+              ...c,
+              usage: {
+                ...usage,
+                inputTokens: {...usage.inputTokens, total: inputTokens},
+              },
+            }
+          : c,
+      ),
+    }),
+  });
+
+  // Small steps after the initial dump stay in the 60%-90% band while adding well under
+  // observeNewShare (10% of 50K = 5K tokens), so only the initial background observation should run.
+  const model = new MockLanguageModelV4({
+    doStream: [
+      measuredCall(1_000, ['dump', {}, 'c1']),
+      measuredCall(35_000, ['ping', {}, 'c2']),
+      measuredCall(36_000, ['ping', {}, 'c3']),
+      measuredCall(37_000, ['ping', {}, 'c4']),
+      textStep('Done.'),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    tools: longTurnTools(140_000),
+    contextWindow: 50_000,
+    memory: {model: {model: memory.model}, observeAtShare: 1},
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.run('do the big thing');
+  await session.settled();
+
+  assert.equal(memory.calls.length, 1);
+  assert.equal(latestObservation(session.history)?.observation.covers, 3);
+});
+
 test('mid-turn compaction keeps recent steps verbatim when a tail fits within the keep budget', async () => {
   const {sandbox} = tempSandbox();
   const memory = memoryModel(
