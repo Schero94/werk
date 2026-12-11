@@ -117,20 +117,33 @@ async function runCase(
       };
 
   const isCombined = variant === 'harness-v2' || variant.includes('combined');
+  const isProdFlagOn = variant === 'flag-on';
+  const isProdFlagOff = variant === 'flag-off';
 
   const enableScriptMode =
+    isProdFlagOn ||
     variant === 'exp1-script-mode' ||
     variant === 'exp5-script-plus-catalog' ||
     isCombined;
 
   const enableCompactCatalog =
+    isProdFlagOn ||
+    isProdFlagOff ||
     variant === 'exp2-compact-catalog' ||
     variant === 'exp5-script-plus-catalog' ||
     isCombined;
 
-  const enableOutputShaping = variant === 'exp3-output-shaping' || isCombined;
+  const enableOutputShaping =
+    isProdFlagOn ||
+    isProdFlagOff ||
+    variant === 'exp3-output-shaping' ||
+    isCombined;
 
-  const enableMemoryOpt = variant === 'exp4-memory-opt' || isCombined;
+  const enableMemoryOpt =
+    isProdFlagOn ||
+    isProdFlagOff ||
+    variant === 'exp4-memory-opt' ||
+    isCombined;
 
   process.env.ROKURA_COMPACT_CATALOG = enableCompactCatalog ? '1' : '0';
   process.env.ROKURA_OUTPUT_SHAPING = enableOutputShaping ? '1' : '0';
@@ -230,13 +243,9 @@ async function runCase(
               ? {
                   sections: [
                     {
-                      id: 'run-script-guidance',
-                      placement: 'system' as const,
-                      title: 'Fast batching with run_script',
-                      content:
-                        (setup.namespaces?.length ?? 0) > 0
-                          ? 'ALWAYS prefer `run_script` over calling `call_tool` repeatedly when you need to paginate, fetch across multiple MCP/catalog namespaces, join/deduplicate records, or compute exact counts/sums (let JS do exact arithmetic instead of mental math). Save fetched datasets in the persistent `state` object (e.g. `state.issues = ...`) so follow-up scripts or later turns can query `state` without re-fetching, and `return` only a compact structured summary.'
-                          : 'When auditing or scanning more than 3 workspace files, you may use a single `run_script` call (`fs.list` + `Promise.all(files.map(fs.read))`) to inspect all files at once and return only the real logic/bugs with line numbers (stripping repetitive comments/boilerplate). Remember `run_script` is read-only: ALWAYS follow through with `edit_file`/`write_file` and `run_command` to complete every requested code change and verify tests pass.',
+                      slot: 'mcp' as const,
+                      title: 'Script mode',
+                      body: 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
                     },
                   ],
                 }
@@ -396,6 +405,7 @@ async function main() {
     console.log(
       `\n=== Running ${setup.id} [${variant}] (contextWindow=${setup.contextWindow}) ===`,
     );
+
     const m = await runCase(setup, variant);
     results.push(m);
     console.log(
