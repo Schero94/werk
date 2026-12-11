@@ -45,6 +45,7 @@ import {
   sidebarThreads,
 } from './project-places';
 import {ProjectMenu} from './project-section';
+import {ProjectThreadRow} from './project-thread-row';
 import {ProjectThreads} from './project-threads';
 import {
   SidebarAction,
@@ -54,7 +55,6 @@ import {
   SidebarTop,
 } from './sidebar-parts';
 import {ThreadItem} from './thread-item';
-import {ThreadListRow} from './thread-list-row';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
@@ -400,8 +400,9 @@ export function ProjectColumn({
         {plain && own.length > 0 && (
           <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => (
-              <ThreadListRow
+              <ProjectThreadRow
                 key={t.id}
+                project={project}
                 thread={t}
                 active={t.id === workspace.activeThreadId}
                 onOpen={onOpenThread}
