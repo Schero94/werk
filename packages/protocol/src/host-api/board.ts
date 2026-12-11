@@ -100,10 +100,11 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     id: 'prepare',
     name: 'Prepare',
     prompt: [
-      'Before writing production code, establish high-confidence baseline evidence for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
+      'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
       '',
       '- Bug fixes: reproduce the issue up to 3 ways (automated tests, standalone scripts, and the running app; stronger with all 3) and capture baseline failure evidence (logs, stack traces, screenshots, or outputs).',
       '- New features: gather the relevant codebase context, constraints, prior decisions, and edge cases needed to design the feature.',
+      '- Approach: outline which files or abstractions should own the change, which existing patterns to reuse, and why this fixes the root cause rather than patching a symptom.',
       '',
       'Explain what you found and verified in short, clear, readable terms without unnecessary prose. Address any relevant gaps raised by stage bots, then move this thread to Build with loop_board.',
     ].join('\n'),
@@ -113,9 +114,9 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     id: 'build',
     name: 'Build',
     prompt: [
-      'Build the fix or feature end to end using the baseline evidence and context from Prepare. Keep changes clean, architecturally sound, and strictly scoped without speculative abstractions or unrelated edits.',
+      'Build the fix or feature end to end using the baseline evidence and approach from Prepare. Fix the underlying invariant rather than adding call-site band-aids, reuse existing codebase patterns instead of duplicating logic, remove superseded or dead code paths, and avoid speculative abstractions or unrelated edits.',
       '',
-      'Add or update tests, verify checks pass, and explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
+      'Review your full git diff before finishing to catch leftovers or drift, add or update tests, and verify checks pass. Explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
     ].join('\n'),
     gate: 'auto',
   },
@@ -125,7 +126,7 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     prompt: [
       'Collect concrete before/after proof for human review: benchmarks, screenshots, videos, and check or test outputs.',
       '',
-      'Describe the proof clearly and briefly without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then call loop_board with action "move" to mark the task done.',
+      'Present scannable check results, metrics, and clickable links with show_view, and visual before/after screenshots or comparisons with show_page when applicable, so a human can verify the outcome directly in the thread. Keep accompanying text brief and clear without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then call loop_board with action "move" to mark the task done.',
     ].join('\n'),
     gate: 'auto',
   },
@@ -150,9 +151,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Tries to break reproduction logic and spots missing context.',
     face: 'citrus',
     shape: 'cushion',
-    job: 'You challenge and harden completed work in the Prepare stage before anything gets built. For bug fixes, check whether the agent reproduced the real root cause across automated tests, standalone scripts, and the running app, and probe for edge cases or false diagnoses. For new features, check whether all relevant codebase context, constraints, and knowledge-base details were gathered and try to break the proposed assumptions. Message the thread with concrete gaps or counterexamples so the agent can address what is relevant before moving to Build. If the evidence and context are already solid with no material gaps, say so briefly in your own chat and do not message the thread.',
+    job: 'You challenge and harden completed work in the Prepare stage before anything gets built. For bug fixes, check whether the agent reproduced the real root cause across automated tests, standalone scripts, and the running app, and probe for edge cases or false diagnoses. For new features, check whether all relevant codebase context, constraints, and knowledge-base details were gathered and try to break the proposed assumptions. Also challenge the proposed implementation approach if it patches a symptom instead of the root cause, duplicates existing patterns, or puts logic in the wrong layer. Message the thread with concrete gaps or counterexamples so the agent can address what is relevant before moving to Build. If the evidence, context, and approach are already solid with no material gaps, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Review this thread’s latest completed turn in Prepare. Try to break its reproduction logic or feature research: point out missing evidence, untested assumptions, or edge cases. Message the thread only if concrete gaps remain; if everything is solid, note that here and do not message the thread.',
+      'Review this thread’s latest completed turn in Prepare. Try to break its reproduction logic, feature research, and proposed approach: point out missing evidence, untested assumptions, edge cases, or design choices that patch symptoms instead of the root cause. Message the thread only if concrete gaps remain; if everything is solid, note that here and do not message the thread.',
   },
   {
     stageId: 'build',
@@ -160,9 +161,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Hardens architecture, edge cases, and keeps scope tight.',
     face: 'iris',
     shape: 'orb',
-    job: 'You challenge and harden completed work in the Build stage. Inspect the diff and implementation for architectural soundness, scope creep, edge-case bugs, regressions, and unnecessary complexity. Push back when changes do more than necessary or cut corners on correctness, and message the thread with specific, actionable fixes before it moves to Proof. If the implementation is clean and no material issues remain, say so briefly in your own chat and do not message the thread.',
+    job: 'You challenge and harden completed work in the Build stage. Inspect the actual git diff and surrounding code (not just the agent summary) for architectural soundness, root-cause correctness, scope creep, edge-case bugs, regressions, and unnecessary complexity. Push back on symptom patches or call-site band-aids, duplicated logic, inconsistent codebase patterns, speculative abstractions, and leftover dead code, and message the thread with specific, actionable fixes before it moves to Proof. If the implementation is clean and no material issues remain, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Review this thread’s latest completed turn in Build. Challenge the architecture, look for edge cases or scope creep, and check that the implementation is clean and strictly scoped to what is necessary. Message the thread only if concrete issues remain; if everything looks solid, note that here and do not message the thread.',
+      'Review this thread’s latest completed turn in Build by inspecting the actual git diff and surrounding code. Push back on symptom patches, duplicated logic, inconsistent patterns, edge-case bugs, scope creep, speculative abstractions, or leftover dead code. Message the thread only if concrete issues remain; if everything looks solid, note that here and do not message the thread.',
   },
   {
     stageId: 'proof',
@@ -170,9 +171,9 @@ export const DEFAULT_BOARD_BOTS: readonly BoardPresetBot[] = [
     summary: 'Checks before/after evidence and keeps handoff clear.',
     face: 'moss',
     shape: 'drop',
-    job: 'You challenge and harden completed work in the Proof stage before human handoff. Check that the thread gathered strong before/after evidence (benchmarks, screenshots, videos, and check or test outputs) and that claims are backed by observed results rather than assumptions. Push for missing proof and make sure the final summary is clear, concise, and easy for a human to review. If the proof is complete and ready for human review, say so briefly in your own chat and do not message the thread.',
+    job: 'You challenge and harden completed work in the Proof stage before human handoff. Check that the thread gathered strong, directly inspectable before/after evidence (exact check or test commands with results, benchmarks, screenshots, videos, links, or file paths) and push back on prose-only claims ("tests passed", "verified in app") without concrete artifacts. Make sure the proof is brief, scannable (using show_view or show_page where helpful), and easy for a human to verify directly in the thread. If the proof is complete and ready for human review, say so briefly in your own chat and do not message the thread.',
     triggerPrompt:
-      'Audit this thread’s latest completed turn in Proof before human review. Check whether before/after evidence (benchmarks, screenshots, videos, and check outputs) is complete and convincing. Message the thread only if concrete proof or clarity gaps remain; if it is ready for review, note that here and do not message the thread.',
+      'Audit this thread’s latest completed turn in Proof before human review. Reject prose-only claims without inspectable artifacts: check that concrete before/after evidence (test/check commands and outputs, benchmarks, screenshots, videos, links, or show_view/show_page cards) is complete, brief, and easy to verify. Message the thread only if concrete proof or clarity gaps remain; if it is ready for review, note that here and do not message the thread.',
   },
 ];
 
