@@ -42,6 +42,135 @@ function stepStatus(step: ScriptStep) {
   return 'Done';
 }
 
+function returnSummary(value: unknown): string {
+  if (typeof value === 'string') {
+    const lines = value.split('\n');
+
+    return lines.length > 1 ? count(lines.length, 'line') : value.slice(0, 60);
+  }
+
+  if (Array.isArray(value)) return count(value.length, 'item');
+
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value as Record<string, unknown>);
+
+    return keys.length <= 3 ? keys.join(', ') : count(keys.length, 'field');
+  }
+
+  return String(value);
+}
+
+function isPrimitiveArray(value: unknown): value is unknown[] {
+  return (
+    Array.isArray(value) &&
+    value.every(x => x === null || typeof x !== 'object')
+  );
+}
+
+function ReadableValue({value}: {value: unknown}): ReactElement {
+  if (typeof value === 'string') {
+    return <CodePre className="border-0 bg-transparent py-2">{value}</CodePre>;
+  }
+
+  if (Array.isArray(value)) {
+    if (value.every(v => typeof v === 'string')) {
+      return (
+        <div className="divide-y divide-hairline">
+          {value.map((entry, idx) => (
+            <div key={idx} className="px-2.5 py-2">
+              <div className="mb-1 text-[11px] font-medium text-muted-soft">
+                Output {idx + 1}
+              </div>
+              <pre className="overflow-x-auto font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-ink">
+                {String(entry)}
+              </pre>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    return (
+      <CodePre className="border-0 bg-transparent py-2">
+        {JSON.stringify(value, null, 2)}
+      </CodePre>
+    );
+  }
+
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>);
+
+    return (
+      <div className="space-y-2 px-2.5 py-2">
+        {entries.map(([k, v]) => {
+          const multiline = typeof v === 'string' && v.includes('\n');
+          const inlineArray = isPrimitiveArray(v);
+          const complex = v !== null && typeof v === 'object' && !inlineArray;
+
+          return (
+            <div key={k} className="space-y-1">
+              <div className="flex items-baseline gap-2">
+                <span className="shrink-0 font-mono text-[11.5px] font-medium text-muted-soft">
+                  {k}
+                </span>
+                {!multiline && !complex && (
+                  <span className="min-w-0 font-mono text-[11.5px] text-ink">
+                    {inlineArray ? v.map(String).join(', ') : String(v)}
+                  </span>
+                )}
+              </div>
+              {multiline && (
+                <pre className="rounded-(--radius-sm) bg-surface-muted px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-ink">
+                  {String(v)}
+                </pre>
+              )}
+              {complex && (
+                <pre className="rounded-(--radius-sm) bg-surface-muted px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-muted-ink">
+                  {JSON.stringify(v, null, 2)}
+                </pre>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <CodePre className="border-0 bg-transparent py-2">{String(value)}</CodePre>
+  );
+}
+
+function ReturnRow({value}: {value: unknown}): ReactElement {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="mt-1 border-t border-hairline pt-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        className={cn(
+          'flex w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 py-1.5 text-left text-muted-soft hover:bg-floor-hover',
+          open && 'bg-floor-hover',
+        )}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="w-3 shrink-0">
+          <ChevronRightIcon size={12} className={open ? 'rotate-90' : ''} />
+        </span>
+        <span className="min-w-10 shrink-0">Return</span>
+        <span className="min-w-0 flex-1 truncate text-ink">
+          {returnSummary(value)}
+        </span>
+        <span className="shrink-0 text-muted-soft">
+          {open ? 'Hide' : 'View'}
+        </span>
+      </button>
+      {open && <ReadableValue value={value} />}
+    </div>
+  );
+}
+
 function InlineStep({
   step,
   label,
@@ -88,6 +217,7 @@ function InlineStep({
     <div>
       {expandable && !single ? (
         <button
+          type="button"
           aria-expanded={open}
           className={cn(
             style,
@@ -142,6 +272,7 @@ function decodeResult(output: string, shown: number) {
     payload !== null && 'timedOut' in payload && payload.timedOut === true;
 
   const shell = shellResult(result);
+  const value = shell ? String(shell.output) : result;
   const text = shell ? String(shell.output) : print(result);
 
   const meta = payload && 'meta' in payload ? payload.meta : null;
@@ -157,6 +288,7 @@ function decodeResult(output: string, shown: number) {
     data,
     logs,
     timeout,
+    value,
     text,
     exitCode: shell?.exitCode,
     omitted: shown ? calls - shown : 0,
@@ -234,7 +366,7 @@ export function ScriptResult({
       : '';
 
   const steps = item.scriptSteps ?? [];
-  const {data, logs, timeout, text, exitCode, omitted} = decodeResult(
+  const {data, logs, timeout, value, text, exitCode, omitted} = decodeResult(
     item.output,
     steps.length,
   );
@@ -244,6 +376,8 @@ export function ScriptResult({
     timeout || item.status === 'error' || steps.some(s => s.status === 'error');
 
   const repeated = steps.some(s => s.output === text);
+  const hasReturn =
+    value !== undefined && value !== null && value !== '' && !repeated;
 
   return (
     <div className="mt-1.5 mb-2 ml-1.5 overflow-hidden rounded-(--radius-card) border border-hairline text-[12px] text-ink">
@@ -262,6 +396,7 @@ export function ScriptResult({
           .map(v => (
             <button
               key={v}
+              type="button"
               className="cursor-pointer text-muted-soft hover:text-ink"
               onClick={() => setView(view === v ? '' : v)}
             >
@@ -310,9 +445,12 @@ export function ScriptResult({
             </p>
           )}
           {logs && <CodePre>{logs}</CodePre>}
-          {text && !repeated && (
-            <CodePre className="border-0 bg-transparent py-2">{text}</CodePre>
-          )}
+          {hasReturn &&
+            (steps.length > 0 ? (
+              <ReturnRow value={value} />
+            ) : (
+              <ReadableValue value={value} />
+            ))}
         </div>
       )}
     </div>
