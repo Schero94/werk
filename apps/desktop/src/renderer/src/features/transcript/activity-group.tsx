@@ -134,11 +134,11 @@ export function ActivityGroup({
         </span>
         {pinnedLive && (
           <span
-            className="inline-flex shrink-0 items-center gap-1.5 text-muted-ink"
-            title={live.length > 1 ? live.join(', ') : undefined}
+            className="inline-flex min-w-0 shrink items-center gap-1.5 text-muted-ink"
+            title={live.length > 1 ? live.join(', ') : pinnedLive}
           >
             <Dot />
-            <span>{pinnedLive}</span>
+            <span className="truncate">{pinnedLive}</span>
           </span>
         )}
         {tail && (

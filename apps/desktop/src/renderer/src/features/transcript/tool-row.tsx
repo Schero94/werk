@@ -55,7 +55,7 @@ const TOOL_LABELS: Record<string, string> = {
   read_file: 'Read',
   list_files: 'List',
   run_command: 'Run',
-  run_script: 'Script',
+  run_script: 'Step',
   search: 'Search',
   grep: 'Search',
   write_file: 'Write',
@@ -221,7 +221,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-soft">
             {mcp && item.writing ? (
               <span className="animate-thinking">
-                {capitalize(progressLabel(item.tool))}
+                {capitalize(progressLabel(item.tool, item.input))}
               </span>
             ) : mcp ? (
               inputPreview(item.input)
@@ -236,7 +236,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           >
             {item.writing ? (
               <span className="animate-thinking font-sans font-normal text-muted-soft">
-                {capitalize(progressLabel(item.tool))}
+                {capitalize(progressLabel(item.tool, item.input))}
               </span>
             ) : JOB_TOOLS.has(item.tool) ? (
               jobCallSubject(item, ref)

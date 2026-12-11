@@ -377,7 +377,7 @@ export const TOOL_VERBS: Record<string, [string, string]> = {
   read_file: ['read', 'file'],
   list_files: ['listed', 'folder'],
   run_command: ['ran', 'command'],
-  run_script: ['ran', 'script'],
+  run_script: ['completed', 'step'],
   command_output: ['waited on', 'command'],
   command_stop: ['stopped', 'command'],
   search: ['searched', 'time'],
@@ -408,7 +408,7 @@ const TOOL_PROGRESS: Record<string, string> = {
   read_file: 'reading file',
   list_files: 'listing folder',
   run_command: 'running command',
-  run_script: 'running script',
+  run_script: 'working',
   command_output: 'waiting on command',
   command_stop: 'stopping command',
   search: 'searching',
@@ -436,7 +436,24 @@ const TOOL_PROGRESS: Record<string, string> = {
   read_history: 'reading history',
 };
 
-export function progressLabel(tool: string): string {
+function scriptTitle(input: unknown): string | undefined {
+  const title =
+    input && typeof input === 'object'
+      ? (input as {title?: unknown}).title
+      : undefined;
+
+  if (typeof title !== 'string') return undefined;
+  const trimmed = title.trim();
+
+  return trimmed || undefined;
+}
+
+export function progressLabel(tool: string, input?: unknown): string {
+  if (tool === 'run_script') {
+    const title = scriptTitle(input);
+    if (title) return /[….]\.{0,2}$/.test(title) ? title : `${title}…`;
+  }
+
   const known = TOOL_PROGRESS[tool];
   if (known) return `${known}…`;
   const mcp = parseMcpToolName(tool);
@@ -505,7 +522,7 @@ export function activitySummary(items: ActivityItem[]): {
 
     // A call still being written or still running hasn't finished, so it reads as what it's doing.
     if (i.writing || i.status === 'running') {
-      writing.push(progressLabel(i.tool));
+      writing.push(progressLabel(i.tool, i.input));
 
       continue;
     }

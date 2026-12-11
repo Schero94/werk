@@ -430,3 +430,52 @@ test('activitySummary keeps a single exploration tool specific', () => {
   assert.deepEqual(summary.done, [{text: 'read 2 files'}]);
   assert.deepEqual(summary.live, []);
 });
+
+test('activitySummary labels run_script as steps and surfaces live step title', () => {
+  const summary = activitySummary([
+    {
+      kind: 'tool',
+      id: '1',
+      tool: 'run_script',
+      input: {title: 'Find transcript files'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '2',
+      tool: 'run_script',
+      input: {title: 'Inspect activitySummary'},
+      output: '',
+      status: 'ok',
+    },
+    {
+      kind: 'tool',
+      id: '3',
+      tool: 'run_script',
+      input: {title: 'Update step labels and run tests'},
+      output: '',
+      status: 'running',
+    },
+  ]);
+
+  assert.deepEqual(summary.done, [{text: 'completed 2 steps'}]);
+  assert.deepEqual(summary.live, ['Update step labels and run tests…']);
+});
+
+test('activitySummary falls back to working… when a running run_script has no title yet', () => {
+  const summary = activitySummary([
+    {
+      kind: 'tool',
+      id: '1',
+      tool: 'run_script',
+      input: {},
+      output: '',
+      status: 'running',
+      writing: true,
+    },
+  ]);
+
+  assert.deepEqual(summary.done, []);
+  assert.deepEqual(summary.live, ['working…']);
+});
