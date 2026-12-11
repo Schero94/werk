@@ -369,6 +369,50 @@ test('with a branch, from picks the base; a taken or unknown branch is refused w
   );
 });
 
+test('with existing: true, the thread starts in a new worktree on an existing branch', async () => {
+  const {host, store, app, repo, started} = await setup();
+  git(repo, 'branch', 'stack/1-split');
+
+  const plan = await host.plan({
+    title: 'Split files',
+    prompt: 'Review stack/1-split.',
+    branch: 'stack/1-split',
+    existing: true,
+  });
+
+  assert.deepEqual(plan.newWorktree, {
+    branch: 'stack/1-split',
+    base: null,
+    existing: true,
+  });
+
+  assert.equal(plan.worktreeId, null);
+
+  const text = await host.start({domain: 'thread', ...plan});
+  const [made] = store.project(app.id)!.worktrees!;
+  assert.ok(made);
+  assert.equal(made.repos[0]!.branch, 'stack/1-split');
+  assert.ok(existsSync(made.repos[0]!.path));
+  assert.equal(store.thread(plan.threadId)!.worktreeId, made.id);
+  assert.deepEqual(started, [
+    {threadId: plan.threadId, text: 'Review stack/1-split.'},
+  ]);
+
+  assert.match(text, /a new worktree on stack\/1-split/);
+  assert.doesNotMatch(text, /cut from/);
+
+  await assert.rejects(
+    async () =>
+      host.plan({
+        title: 't',
+        prompt: 'p',
+        branch: 'stack/missing',
+        existing: true,
+      }),
+    /no branch called stack\/missing/,
+  );
+});
+
 test('a new worktree goes again when its thread cannot start', async () => {
   const {host, store, app, repo} = await setup({failStart: true});
   const plan = await host.plan({title: 't', prompt: 'p', branch: 'fix/c'});
@@ -380,6 +424,30 @@ test('a new worktree goes again when its thread cannot start', async () => {
   assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
   assert.equal(store.thread(plan.threadId), undefined);
   assert.equal(git(repo, 'branch', '--list', 'fix/c'), '');
+});
+
+test('rolling back a failed start on an existing branch keeps the branch intact', async () => {
+  const {host, store, app, repo} = await setup({failStart: true});
+  git(repo, 'branch', 'stack/keep-me');
+
+  const plan = await host.plan({
+    title: 't',
+    prompt: 'p',
+    branch: 'stack/keep-me',
+    existing: true,
+  });
+
+  await assert.rejects(
+    async () => host.start({domain: 'thread', ...plan}),
+    /No key/,
+  );
+
+  assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
+  assert.equal(store.thread(plan.threadId), undefined);
+  assert.match(
+    git(repo, 'branch', '--list', 'stack/keep-me'),
+    /stack\/keep-me/,
+  );
 });
 
 test('check reports only the threads this one started, with what they last wrote', async () => {

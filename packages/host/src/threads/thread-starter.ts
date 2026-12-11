@@ -35,20 +35,32 @@ export function threadStarterHost(
   const {store} = ctx;
   const {exclusive, machineFor} = worktreePlaces(ctx);
 
-  /** The branch a new worktree for a thread in `projectId` is cut from, checked against the project's repositories. */
+  /** The branch a new worktree for a thread in `projectId` is cut from (or null for an existing branch), checked against the project's repositories. */
   async function baseFor(
     projectId: string,
     branch: string,
     from: string | undefined,
+    existing: boolean,
     placement: 'local' | 'cloud',
-  ): Promise<string> {
+  ): Promise<string | null> {
     const m = machineFor(projectId, placement);
     const roots = await requireRoots(m);
     const first = roots[0]!;
     const {g} = m;
+
+    if (existing) {
+      const known =
+        (await g.branchExists(first, branch)) ||
+        (await g.remoteBranchExists(first, branch));
+
+      if (!known) throw new Error(`There's no branch called ${branch}.`);
+
+      return null;
+    }
+
     if (await g.branchExists(first, branch))
       throw new Error(
-        `There's a branch called ${branch} already. Pick another name, or start the thread in an existing place.`,
+        `There's a branch called ${branch} already. Pass existing: true to open it in a new worktree, pick another name, or start the thread in an existing place.`,
       );
 
     if (from) {
@@ -82,21 +94,33 @@ export function threadStarterHost(
   /** Makes the approved new worktree, under the project's git lock so handoffs side by side take turns. */
   function makeWorktree(
     projectId: string,
-    {branch, base}: {branch: string; base: string},
+    {
+      branch,
+      base,
+      existing,
+    }: {branch: string; base: string | null; existing?: boolean},
     placement: 'local' | 'cloud',
   ) {
     return exclusive(projectId, placement, async () => {
       const m = machineFor(projectId, placement);
       const roots = await requireRoots(m);
       const id = randomUUID();
-      const repos = await wt.createWorktrees(
-        roots,
-        m.dirFor(id),
-        branch,
-        base,
-        m.g,
-        m.copy,
-      );
+      const repos = existing
+        ? await wt.existingBranchWorktrees(
+            roots,
+            m.dirFor(id),
+            branch,
+            m.g,
+            m.copy,
+          )
+        : await wt.createWorktrees(
+            roots,
+            m.dirFor(id),
+            branch,
+            base ?? undefined,
+            m.g,
+            m.copy,
+          );
 
       store.addWorktree(projectId, {
         id,
@@ -199,6 +223,7 @@ export function threadStarterHost(
       project,
       branch,
       from,
+      existing,
       model: modelName,
       effort: effortName,
       contextLimit: limit,
@@ -289,7 +314,14 @@ export function threadStarterHost(
           places: all,
           newWorktree: {
             branch,
-            base: await baseFor(projectId, branch, from, main.placement),
+            base: await baseFor(
+              projectId,
+              branch,
+              from,
+              Boolean(existing),
+              main.placement,
+            ),
+            ...(existing && {existing: true}),
           },
           ...runsOn,
         };
@@ -354,7 +386,11 @@ export function threadStarterHost(
         const m = machineFor(p.projectId, place.placement);
         store.removeWorktree(p.projectId, made.id);
         await wt
-          .removeWorktrees(made.repos, {deleteBranch: true, force: true}, m.g)
+          .removeWorktrees(
+            made.repos,
+            {deleteBranch: !p.newWorktree?.existing, force: true},
+            m.g,
+          )
           .catch(() => {});
       };
 
@@ -419,7 +455,9 @@ export function threadStarterHost(
 
       ctx.broadcastWorkspace();
       const name = p.newWorktree
-        ? `a new worktree on ${p.newWorktree.branch}, cut from ${p.newWorktree.base}`
+        ? p.newWorktree.existing || !p.newWorktree.base
+          ? `a new worktree on ${p.newWorktree.branch}`
+          : `a new worktree on ${p.newWorktree.branch}, cut from ${p.newWorktree.base}`
         : place.name;
 
       const where =

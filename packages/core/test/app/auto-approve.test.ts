@@ -34,7 +34,7 @@ const worktreeHost = (changes: string[]): WorktreeHost => ({
 });
 
 const threadHost: ThreadStarterHost = {
-  plan: ({title, prompt, branch, from}) => ({
+  plan: ({title, prompt, branch, from, existing}) => ({
     threadId: 't2',
     title,
     prompt,
@@ -57,7 +57,11 @@ const threadHost: ThreadStarterHost = {
         name: 'spike',
       },
     ],
-    ...(branch && {newWorktree: {branch, base: from ?? 'spike'}}),
+    ...(branch && {
+      newWorktree: existing
+        ? {branch, base: null, existing: true}
+        : {branch, base: from ?? 'spike'},
+    }),
   }),
   start: () => 'started',
   check: () => '',
@@ -155,6 +159,48 @@ test('from needs a branch to cut', async () => {
       ),
     /from goes with branch/,
   );
+});
+
+test('existing needs a branch and cannot be combined with from', async () => {
+  await assert.rejects(
+    async () =>
+      threadAppTool(threadHost).policy.approval?.(
+        {...start, existing: true},
+        ctx,
+      ),
+    /existing goes with branch/,
+  );
+
+  await assert.rejects(
+    async () =>
+      threadAppTool(threadHost).policy.approval?.(
+        {...start, branch: 'feat/stack-1', from: 'main', existing: true},
+        ctx,
+      ),
+    /from cannot be used with existing/,
+  );
+
+  const approval = await threadAppTool(threadHost).policy.approval?.(
+    {...start, branch: 'feat/stack-1', existing: true},
+    ctx,
+  );
+
+  assert.ok(approval && approval.action.kind === 'app');
+  const proposed = approval.action.proposal;
+  assert.ok(proposed.domain === 'thread');
+  assert.deepEqual(proposed.newWorktree, {
+    branch: 'feat/stack-1',
+    base: null,
+    existing: true,
+  });
+
+  const kept = approval.revise!({
+    kind: 'app',
+    proposal: {...proposed, title: 'Renamed'},
+  });
+
+  assert.ok(kept.kind === 'app' && kept.proposal.domain === 'thread');
+  assert.deepEqual(kept.proposal.newWorktree, proposed.newWorktree);
 });
 
 test('on the card the user keeps the new worktree, or picks an existing place, which drops it', async () => {
