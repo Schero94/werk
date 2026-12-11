@@ -195,7 +195,7 @@ export function DiffViewer(props: Props) {
         ...options,
         originalEditable: false,
         renderSideBySide: sideBySide,
-        useInlineViewWhenSpaceIsTooSmall: false,
+        useInlineViewWhenSpaceIsLimited: false,
         renderIndicators: true,
         renderMarginRevertIcon: false,
         renderOverviewRuler: false,
