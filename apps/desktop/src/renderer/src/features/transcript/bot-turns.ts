@@ -4,6 +4,7 @@ import {
   activityLabel,
   type Grouped,
   groupActivity,
+  isAssistantReply,
   keptInView,
   startsTurn,
   type ToolItem,
@@ -154,7 +155,7 @@ function firstWords(turn: Item[]): Item[] {
 
   for (const i of turn) {
     if (i.kind === 'user') waiting = true;
-    else if (waiting && i.kind === 'assistant') {
+    else if (waiting && isAssistantReply(i)) {
       out.push(i);
       waiting = false;
     }
@@ -227,9 +228,7 @@ function finishedTurn(
   replies: Set<Item>,
 ): Grouped[] {
   const kept = alwaysShown(turn);
-  const lastReply = end.stopped
-    ? -1
-    : turn.findLastIndex(i => i.kind === 'assistant');
+  const lastReply = end.stopped ? -1 : turn.findLastIndex(isAssistantReply);
 
   for (const i of firstWords(turn)) kept.add(i);
   // The answer and anything after it (a closing notice) stay as they are.

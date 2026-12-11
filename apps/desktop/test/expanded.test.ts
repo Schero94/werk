@@ -131,3 +131,41 @@ test('each thread keeps its own store, for the 16 most recently viewed', () => {
   for (let i = 1; i <= 16; i++) expandedFor(`thread-${i}`);
   assert.equal(isOpen(expandedFor('thread-0'), [toolKey('x')]), false);
 });
+
+test('whitespace-only assistant deltas do not split activity groups or count as the final reply', () => {
+  const blank: Item = {kind: 'assistant', id: 'blank', text: '\n\n  '};
+  const running = groupItems([user, tool('a'), blank, tool('b')]);
+  assert.equal(activities(running).length, 1);
+  assert.deepEqual(
+    activities(running)[0]?.items.map(i => i.id),
+    ['a', 'b'],
+  );
+
+  const finished = groupItems([user, tool('a'), say('real'), blank, end]);
+  const w = finished.find((g): g is Worked => g.kind === 'worked');
+  assert.ok(w);
+  assert.ok(finished.some(g => g.kind === 'assistant' && g.id === 'real'));
+  assert.ok(!finished.some(g => g.kind === 'assistant' && g.id === 'blank'));
+});
+
+test('mid-turn memory items stay out of the worked fold so they do not split activity inside it', () => {
+  const mem: Item = {kind: 'memory', id: 'm1', phase: 'resumed', limit: true};
+  const finished = groupItems([
+    user,
+    tool('a'),
+    mem,
+    tool('b'),
+    say('done'),
+    end,
+  ]);
+
+  const w = finished.find((g): g is Worked => g.kind === 'worked');
+  assert.ok(w);
+  assert.equal(activities(w.items).length, 1);
+  assert.deepEqual(
+    activities(w.items)[0]?.items.map(i => i.id),
+    ['a', 'b'],
+  );
+
+  assert.ok(finished.some(g => g.kind === 'memory' && g.id === 'm1'));
+});

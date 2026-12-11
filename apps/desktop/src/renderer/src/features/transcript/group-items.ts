@@ -159,7 +159,7 @@ function foldTurn(
 ): Grouped[] {
   // A stopped turn has no reply to sum it up: folding would hide what it did, and any message that steered it.
   if (end.stopped) return groupActivity(turn);
-  const lastReply = turn.findLastIndex(i => i.kind === 'assistant');
+  const lastReply = turn.findLastIndex(isAssistantReply);
   const before =
     lastReply === -1
       ? turn.filter(i => i.kind !== 'notice')
@@ -203,8 +203,14 @@ export function keptInView(items: Item[]): Set<Item> {
   );
 
   // A card skipped because nobody answered stays in view, so the user can still run it now.
+  // Memory events also stay out of the fold so segmentsOf moves them to the turn footer instead of splitting work.
   const kept = new Set<Item>(
-    items.filter(i => isPreview(i) || (i.kind === 'approval' && i.expired)),
+    items.filter(
+      i =>
+        isPreview(i) ||
+        i.kind === 'memory' ||
+        (i.kind === 'approval' && i.expired),
+    ),
   );
 
   for (const i of items) {
@@ -225,6 +231,10 @@ export function keptInView(items: Item[]): Set<Item> {
 
   return kept;
 }
+
+/** An assistant item with visible text; whitespace-only deltas before tool calls are ignored. */
+export const isAssistantReply = (i: Item): boolean =>
+  i.kind === 'assistant' && i.text.trim().length > 0;
 
 /** A preview that was shown; one that failed stays a tool row, with the reason. */
 const isPreview = (i: Item): boolean =>
@@ -269,6 +279,7 @@ export function groupActivity(items: Item[]): Grouped[] {
   for (const item of items) {
     if (
       item.kind === 'turn-end' ||
+      (item.kind === 'assistant' && !item.text.trim()) ||
       (item.kind === 'tool' && proposalCalls.has(item.id))
     )
       continue;

@@ -999,7 +999,7 @@ function sameSegment(a: Segment, b: Segment): boolean {
       a.at === b.at &&
       a.recalled === b.recalled &&
       sameArray(a.memory, b.memory) &&
-      sameArray(a.items, b.items))
+      sameGrouped(a.items, b.items))
   );
 }
 
@@ -1321,7 +1321,16 @@ function segmentsOf(grouped: Grouped[]): Segment[] {
       segments.push(current);
     }
 
-    current.items.push(item);
+    const prev = current.items.at(-1);
+
+    if (item.kind === 'activity' && prev?.kind === 'activity') {
+      current.items[current.items.length - 1] = {
+        ...prev,
+        items: [...prev.items, ...item.items],
+      };
+    } else {
+      current.items.push(item);
+    }
   }
 
   return segments;
