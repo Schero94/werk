@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
+import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
@@ -181,17 +182,24 @@ export function PlaceHeader({
   const effectivePlacement: Placement =
     placement ?? (kind === 'cloud' ? 'cloud' : 'local');
 
-  const Icon = title
-    ? GitBranchIcon
-    : board && kind === 'worktree'
-      ? Columns3Icon
-      : kind === 'local'
-        ? LaptopIcon
-        : kind === 'cloud'
-          ? CloudIcon
-          : kind === 'folder'
-            ? MessageSquareIcon
-            : GitForkIcon;
+  // A closed worktree says why with its icon, so its row stays one quiet line: merged, or its folder deleted.
+  const Icon = finished
+    ? finished === 'merged'
+      ? GitMergeIcon
+      : FolderXIcon
+    : title
+      ? GitBranchIcon
+      : board && kind === 'worktree'
+        ? Columns3Icon
+        : kind === 'local'
+          ? LaptopIcon
+          : kind === 'cloud'
+            ? CloudIcon
+            : kind === 'folder'
+              ? MessageSquareIcon
+              : GitForkIcon;
+
+  const lastActive = Math.max(0, ...threads.map(t => t.updatedAt));
 
   const trouble =
     finished === 'deleted'
@@ -207,6 +215,17 @@ export function PlaceHeader({
   const twoLines =
     !!removing || (!renaming && (!!branch || !!activity || jobs.length > 0));
 
+  const iconTone =
+    finished === 'merged'
+      ? 'text-unread'
+      : finished === 'deleted'
+        ? 'text-attention-ink'
+        : active
+          ? 'text-ink'
+          : fold
+            ? 'text-muted-soft'
+            : 'text-muted-ink';
+
   const iconEl =
     iconPicker && !renaming && !removing ? (
       iconPicker(<Icon size={fold ? 12 : 14} />)
@@ -221,12 +240,8 @@ export function PlaceHeader({
           render={
             <span
               className={cn(
-                'flex h-5 w-4 shrink-0 items-center justify-center transition-colors duration-(--duration-fast)',
-                active
-                  ? 'text-ink'
-                  : fold
-                    ? 'text-muted-soft hover:text-ink'
-                    : 'text-muted-ink hover:text-ink',
+                'flex h-5 w-4 shrink-0 items-center justify-center transition-colors duration-(--duration-fast) hover:text-ink',
+                iconTone,
               )}
             />
           }
@@ -249,7 +264,7 @@ export function PlaceHeader({
       <span
         className={cn(
           'flex h-5 w-4 shrink-0 items-center justify-center',
-          active ? 'text-ink' : fold ? 'text-muted-soft' : 'text-muted-ink',
+          iconTone,
         )}
         title={tooltip}
       >
@@ -376,7 +391,7 @@ export function PlaceHeader({
               </span>
               {/* Heading a list, the actions menu keeps its slot in layout and fades in on hover so hovering never
               shifts the name or covers the fold chevron, while keeping the status dot pinned at the right edge.
-              For finished rows, the actions share the same grid cell as FinishedMark so swapping them never jumps. */}
+              For finished rows, the actions share the same grid cell as the row's age so swapping them never jumps. */}
               {fold && !removing && (
                 <span
                   className={cn(
@@ -384,9 +399,13 @@ export function PlaceHeader({
                     finished ? 'group/actions grid justify-items-end' : 'flex',
                   )}
                 >
-                  {finished && (
-                    <span className="col-start-1 row-start-1 transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[:focus-visible]/row:pointer-events-none group-has-[:focus-visible]/row:opacity-0 group-has-data-popup-open/actions:pointer-events-none group-has-data-popup-open/actions:opacity-0">
-                      <FinishedMark kind={finished} placeKind={kind} />
+                  {finished && lastActive > 0 && (
+                    <span className="col-start-1 row-start-1 flex items-center transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[:focus-visible]/row:pointer-events-none group-has-[:focus-visible]/row:opacity-0 group-has-data-popup-open/actions:pointer-events-none group-has-data-popup-open/actions:opacity-0">
+                      <SidebarMeta
+                        title={`${finished === 'merged' ? 'Merged' : 'Deleted'} · last active ${relativeTime(lastActive)}`}
+                      >
+                        {relativeTime(lastActive)}
+                      </SidebarMeta>
                     </span>
                   )}
                   <span
@@ -466,11 +485,7 @@ export function PlaceHeader({
                   </TooltipContent>
                 </Tooltip>
               )}
-              {removing ? null : finished && !fold ? (
-                <span className="group-hover/row:opacity-0 group-focus-within/row:opacity-0">
-                  <FinishedMark kind={finished} placeKind={kind} />
-                </span>
-              ) : finished ? null : trouble ? (
+              {removing || finished ? null : trouble ? (
                 <ProblemMark text={trouble} />
               ) : (
                 SHOW_COUNTS &&
@@ -531,33 +546,6 @@ export function PlaceHeader({
         </SidebarRowActions>
       )}
     </SidebarRow>
-  );
-}
-
-/** Why a worktree is in the Finished section: its PR/branch was merged, or its folder was deleted on disk. */
-function FinishedMark({
-  kind,
-  placeKind,
-}: {
-  kind: 'merged' | 'deleted';
-  placeKind: 'local' | 'worktree' | 'cloud' | 'folder';
-}) {
-  if (kind === 'merged') {
-    const MergedIcon = placeKind === 'worktree' ? GitForkIcon : GitMergeIcon;
-
-    return (
-      <span className="flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-unread">
-        <MergedIcon size={11} />
-        Merged
-      </span>
-    );
-  }
-
-  return (
-    <span className="flex shrink-0 items-center gap-1 font-sans text-[11px] font-medium text-attention-ink">
-      <FolderXIcon size={11} />
-      Deleted
-    </span>
   );
 }
 

@@ -153,8 +153,9 @@ export function PlaceTree({
   const {project, threads, git, placeOf, openConflicts} = shared;
   const boardOn = useFeatureFlag('board');
   const [folds, setFolded] = usePlaceFolds(project.id);
-  const finishedKey = `${pl}:closed`;
-  const finishedOpen = !folds.has(finishedKey);
+  // Closed starts folded to its one line, so finished work stays out of the way; opening it is remembered.
+  const finishedKey = `${pl}:closed-open`;
+  const finishedOpen = folds.has(finishedKey);
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const defaultBranch = status?.defaultBranch ?? null;
@@ -660,15 +661,18 @@ export function PlaceTree({
       {activeWorktreeGroups}
       {pending}
       {finishedEntries.length > 0 && (
-        <div className="mt-3 border-t border-hairline-soft pt-2.5 opacity-[0.52] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none">
-          <div className="mb-1.5 flex items-center justify-between px-2">
+        <div className="mt-2 border-t border-hairline-soft pt-2 opacity-[0.52] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none">
+          <div className="mb-1 flex items-center justify-between px-2">
             <button
               type="button"
               aria-expanded={finishedOpen}
-              onClick={() => setFolded(finishedKey, finishedOpen)}
+              onClick={() => setFolded(finishedKey, !finishedOpen)}
               className="flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
             >
               <span>Closed</span>
+              <span className="font-normal tabular-nums">
+                {finishedEntries.length}
+              </span>
               <ChevronDownIcon
                 size={12}
                 aria-hidden
