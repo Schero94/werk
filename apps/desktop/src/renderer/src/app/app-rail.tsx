@@ -11,6 +11,7 @@ import {Logo} from '@/components/logo';
 import {ShareLogo} from '@/components/share-logo';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {BotFace, moodOf} from '@/features/bots';
+import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {ProjectTile} from '@/features/projects';
 import {NEED_DOT, sideNeed, useProjectSort} from '@/features/sidebar';
 import {useBranding} from '@/lib/branding';
@@ -256,6 +257,7 @@ export function AppRail({
         </RailButton>
         <RailButton
           label="Settings"
+          shortcut={SETTINGS_KEY}
           active={view.kind === 'settings'}
           onClick={onSettings}
         >

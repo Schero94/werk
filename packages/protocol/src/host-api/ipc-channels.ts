@@ -277,6 +277,7 @@ export const pushChannels = {
   closeKey: 'window:close-key',
   newKey: 'window:new-key',
   newTabKey: 'window:new-tab-key',
+  settingsKey: 'window:settings-key',
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',

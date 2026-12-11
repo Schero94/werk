@@ -7,6 +7,8 @@ import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
+import {windowKeyPush} from './window-keys';
+
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
  * out/main/ for `dev` and `start`, .stable/out/main/ for `stable`.
@@ -159,7 +161,7 @@ export class MainWindow {
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
-      this.takeTabKeys(e, input);
+      this.takeWindowKeys(e, input);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)
@@ -182,30 +184,15 @@ export class MainWindow {
   }
 
   /**
-   * Cmd+W, Cmd+N and Cmd+T (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the window:
-   * the page closes a tab, starts a thread or opens a tab. Taken here, in main, because a focused frame or browser tab
-   * keeps its keys from the page.
+   * Cmd+W, Cmd+N, Cmd+T and Cmd+, (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the
+   * window: the page closes a tab, starts a thread, opens a tab or opens Settings. Taken here, in main, because a
+   * focused frame or browser tab keeps its keys from the page.
    */
-  takeTabKeys(e: Electron.Event, input: Electron.Input): void {
-    const mod = process.platform === 'darwin' ? input.meta : input.control;
-    const other = process.platform === 'darwin' ? input.control : input.meta;
-    const key = input.key.toLowerCase();
-
-    if (
-      input.type !== 'keyDown' ||
-      (key !== 'w' && key !== 'n' && key !== 't') ||
-      !mod ||
-      other ||
-      input.alt ||
-      input.shift
-    )
-      return;
+  takeWindowKeys(e: Electron.Event, input: Electron.Input): void {
+    const push = windowKeyPush(input, process.platform);
+    if (!push) return;
     e.preventDefault();
-    if (!input.isAutoRepeat)
-      this.push(
-        key === 'w' ? 'closeKey' : key === 'n' ? 'newKey' : 'newTabKey',
-        null,
-      );
+    if (!input.isAutoRepeat) this.push(push, null);
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

@@ -1139,6 +1139,8 @@ export interface Pushes {
   newKey: null;
   /** Cmd+T (Ctrl+T elsewhere) was pressed anywhere in the window; the page opens the new-artefact tab. */
   newTabKey: null;
+  /** Cmd+, (Ctrl+, elsewhere) was pressed anywhere in the window; the page opens Settings. */
+  settingsKey: null;
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves.

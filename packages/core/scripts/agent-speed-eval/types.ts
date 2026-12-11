@@ -1,4 +1,4 @@
-import type {ToolNamespace} from '../../../src/control/capabilities/tools/tool-catalog.ts';
+import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 
 export interface GradeCheck {
   name: string;

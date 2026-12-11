@@ -6,6 +6,7 @@ import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
+import {isSettingsShortcut} from './settings-shortcut';
 
 interface Options {
   local: LocalApi | undefined;
@@ -21,6 +22,8 @@ interface Options {
   onNewKey(): void;
   /** Cmd+T: the new-artefact tab. */
   onNewTabKey(): void;
+  /** Cmd+,: Settings. */
+  onSettingsKey(): void;
   /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
   onCycleTab(step: 1 | -1): void;
   /** Cmd+1 to Cmd+8: that tab of the strip, the chat being the first; Cmd+9: the last. */
@@ -51,6 +54,7 @@ export function useAppShortcuts({
   onPanelKey,
   onNewKey,
   onNewTabKey,
+  onSettingsKey,
   onCycleTab,
   onPickTab,
 }: Options) {
@@ -61,6 +65,7 @@ export function useAppShortcuts({
   const closeKey = useLatest(onCloseKey);
   const newKey = useLatest(onNewKey);
   const newTabKey = useLatest(onNewTabKey);
+  const settingsKey = useLatest(onSettingsKey);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
@@ -84,6 +89,19 @@ export function useAppShortcuts({
     () => local?.onNewTabKey(() => newTabKey.current()),
     [local, newTabKey],
   );
+
+  // Cmd+, opens Settings, as in most Mac apps. Sent by main on desktop, like Cmd+W/N/T; caught here on the web.
+  useEffect(
+    () => local?.onSettingsKey(() => settingsKey.current()),
+    [local, settingsKey],
+  );
+
+  useCaptureKey(e => {
+    if (!isSettingsShortcut(e, isMac())) return;
+    e.preventDefault();
+    e.stopPropagation();
+    settingsKey.current();
+  }, !local);
 
   useCaptureKey(e => {
     if (local) return;
