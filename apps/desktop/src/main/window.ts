@@ -7,6 +7,8 @@ import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
+import {windowKeyPush} from './window-keys';
+
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
  * out/main/ for `dev` and `start`, .stable/out/main/ for `stable`.
@@ -39,11 +41,6 @@ export function isRendererUrl(url: string): boolean {
 
   return url.startsWith(pathToFileURL(join(__dirname, '../renderer/')).href);
 }
-
-/** The Cmd+ (Ctrl+ elsewhere) keys main takes from any frame of the window, and the push each sends the page. */
-const TAB_KEYS: Partial<
-  Record<string, 'closeKey' | 'newKey' | 'newTabKey' | 'settingsKey'>
-> = {w: 'closeKey', n: 'newKey', t: 'newTabKey', ',': 'settingsKey'};
 
 /** Local files a link may open: ones that only get viewed. Scripts, apps and anything executable stay blocked. */
 const VIEWABLE = new Set(
@@ -164,7 +161,7 @@ export class MainWindow {
         inPdfViewer(win.webContents.focusedFrame)
       )
         this.push('frameEscape', null);
-      this.takeTabKeys(e, input);
+      this.takeWindowKeys(e, input);
     });
 
     if (process.env.ELECTRON_RENDERER_URL)
@@ -191,20 +188,9 @@ export class MainWindow {
    * window: the page closes a tab, starts a thread, opens a tab or opens Settings. Taken here, in main, because a
    * focused frame or browser tab keeps its keys from the page.
    */
-  takeTabKeys(e: Electron.Event, input: Electron.Input): void {
-    const mod = process.platform === 'darwin' ? input.meta : input.control;
-    const other = process.platform === 'darwin' ? input.control : input.meta;
-    const push = TAB_KEYS[input.key.toLowerCase()];
-
-    if (
-      input.type !== 'keyDown' ||
-      !push ||
-      !mod ||
-      other ||
-      input.alt ||
-      input.shift
-    )
-      return;
+  takeWindowKeys(e: Electron.Event, input: Electron.Input): void {
+    const push = windowKeyPush(input, process.platform);
+    if (!push) return;
     e.preventDefault();
     if (!input.isAutoRepeat) this.push(push, null);
   }

@@ -6,6 +6,7 @@ import {isQuickOpenShortcut} from '@/features/command-palette/quick-open-logic';
 import {useLatest} from '@/lib/hooks';
 
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
+import {isSettingsShortcut} from './settings-shortcut';
 
 interface Options {
   local: LocalApi | undefined;
@@ -96,8 +97,7 @@ export function useAppShortcuts({
   );
 
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || e.code !== 'Comma') return;
+    if (!isSettingsShortcut(e, isMac())) return;
     e.preventDefault();
     e.stopPropagation();
     settingsKey.current();

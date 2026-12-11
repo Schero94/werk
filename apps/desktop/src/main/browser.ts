@@ -889,7 +889,7 @@ class BrowserTabView {
     wc.on('before-input-event', (e, input) => {
       const key = findKey(input, process.platform);
       if (key && this.onFindKey(key)) e.preventDefault();
-      this.window.takeTabKeys(e, input);
+      this.window.takeWindowKeys(e, input);
     });
 
     // The user using the page themselves; the agent's own input events come while it acts, so they don't count.
