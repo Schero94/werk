@@ -213,7 +213,7 @@ export function boardToolProvider(
               }
 
               const tid = input.thread_id ?? currentThreadId;
-              requireManageableThread(tid);
+              const thread = requireManageableThread(tid);
               const res = await svc.sendToBoard(
                 {
                   threadId: tid,
@@ -222,8 +222,21 @@ export function boardToolProvider(
                 {enforceBotReview: true},
               );
 
+              const project = ctx.store.project(thread.projectId);
+              const stageName =
+                (project
+                  ? projectBoardStages(project.board).find(
+                      s => s.id === res.stageId,
+                    )?.name
+                  : undefined) ?? res.stageId;
+
+              const selfNote =
+                tid === currentThreadId
+                  ? `\n\nThe ${stageName} stage prompt is queued for your next turn. End your turn now without starting ${stageName} work.`
+                  : '';
+
               return ok(
-                JSON.stringify(res, null, 2),
+                `${JSON.stringify(res, null, 2)}${selfNote}`,
                 `Sent thread to board (${res.stageId})`,
               );
             }
@@ -303,14 +316,27 @@ export function boardToolProvider(
             );
 
             if (res.pausedForGate) {
+              const gateNote =
+                tid === currentThreadId
+                  ? ' End your turn now and wait for the user to approve before continuing.'
+                  : '';
+
               return ok(
-                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.`,
+                `Stage "${res.stageId}" is gated and requires user approval before moving to "${res.pendingStageId}". The card is now marked as waiting for the user.${gateNote}`,
                 `Waiting for approval at ${res.stageId}`,
               );
             }
 
+            const targetStageName =
+              stages.find(s => s.id === res.stageId)?.name ?? res.stageId;
+
+            const selfNote =
+              tid === currentThreadId && res.status !== 'done'
+                ? `\n\nThe ${targetStageName} stage prompt is queued for your next turn. End your turn now without starting ${targetStageName} work.`
+                : '';
+
             return ok(
-              JSON.stringify(res, null, 2),
+              `${JSON.stringify(res, null, 2)}${selfNote}`,
               input.action === 'send_back'
                 ? `Sent back to ${res.stageId}`
                 : res.status === 'done'

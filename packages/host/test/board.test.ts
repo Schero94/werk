@@ -1267,6 +1267,7 @@ test('held stage-bot feedback is bundled into one check-in turn once all stage b
     projectId: 'p1',
     title: 'Multi-bot card',
   });
+
   await svc.onTurnFinished(card.threadId);
   assert.equal(
     threads.get(card.threadId).board.botReview.pendingBotIds.length,
@@ -1662,4 +1663,66 @@ test('deleteBoard clears config, removes project cards, detaches shared bots, an
   const res2 = svc.deleteBoard({projectId: 'p2'});
   assert.equal(res2.deletedBotIds.length, DEFAULT_BOARD_BOTS.length);
   assert.ok(savedBots.some(b => b.id === multiPurposeBot.id));
+});
+
+test('loop_board instructs the current thread to end its turn when moving itself to another stage', async () => {
+  const {ctx, projects, threads} = makeFakeContext();
+  const svc = boardService(ctx);
+  const card = await svc.sendToBoard({projectId: 'p1', title: 'Self move'});
+  const other = await svc.sendToBoard({projectId: 'p1', title: 'Other card'});
+
+  const provider = boardToolProvider(ctx, card.threadId);
+
+  const runTool = async (input: Record<string, unknown>) => {
+    const res = await (provider.tools!.loop_board as any).run(input, {
+      toolCallId: 'tc-self',
+      emit: () => {},
+      approved: {
+        kind: 'app',
+        proposal: {domain: 'board', action: input.action, title: 'Self move'},
+      },
+    });
+
+    return typeof res === 'string' ? res : (res?.output ?? JSON.stringify(res));
+  };
+
+  // Moving self to Build appends the end-turn instruction
+  const selfMove = String(await runTool({action: 'move', stage: 'Build'}));
+  assert.match(
+    selfMove,
+    /The Build stage prompt is queued for your next turn\. End your turn now without starting Build work\./,
+  );
+
+  // Moving a different thread does not append the self-turn instruction
+  const otherMove = String(
+    await runTool({action: 'move', thread_id: other.threadId, stage: 'Build'}),
+  );
+
+  assert.doesNotMatch(otherMove, /End your turn now/);
+
+  // Pausing at a gate on self tells the thread to end its turn and wait for approval
+  projects.get('p1').board = {
+    stages: [
+      {id: 'prepare', name: 'Prepare', prompt: 'p', gate: 'auto'},
+      {id: 'build', name: 'Build', prompt: 'b', gate: 'you'},
+      {id: 'proof', name: 'Proof', prompt: 'v', gate: 'auto'},
+    ],
+  };
+
+  const gatedMove = String(await runTool({action: 'move', stage: 'Proof'}));
+  assert.match(
+    gatedMove,
+    /End your turn now and wait for the user to approve before continuing\./,
+  );
+
+  // Marking the final stage done does not tell it a next stage prompt is queued
+  threads.get(card.threadId).board = {
+    stageId: 'proof',
+    status: 'working',
+    updatedAt: Date.now(),
+  };
+
+  const doneMove = String(await runTool({action: 'move'}));
+  assert.match(doneMove, /"status": "done"/);
+  assert.doesNotMatch(doneMove, /End your turn now/);
 });
