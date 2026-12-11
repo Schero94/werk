@@ -665,13 +665,12 @@ async function runAgent(
 
   const childServices = servicesFor(type, opts);
   const childTools = commandTools(type.tools, Boolean(childJobs));
-  const withScript =
-    opts.scriptMode && childServices.deferred?.length
-      ? {
-          ...childTools,
-          run_script: runScriptTool({namespaces: childServices.deferred}),
-        }
-      : childTools;
+  const withScript = opts.scriptMode
+    ? {
+        ...childTools,
+        run_script: runScriptTool({namespaces: childServices.deferred ?? []}),
+      }
+    : childTools;
 
   const child = ctx.spawn({
     id,

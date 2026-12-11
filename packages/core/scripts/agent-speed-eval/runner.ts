@@ -14,6 +14,8 @@ import {modelHarnessFor} from '../../src/intelligence/models/harness/registry.ts
 import {MEMORY_EVENT} from '../../src/shared/constants.ts';
 import {setupCase1} from './cases/case1-incident-mcp.ts';
 import {setupCase2} from './cases/case2-codebase-audit.ts';
+import {setupCase3} from './cases/case3-repo-refactor.ts';
+import {setupCase4} from './cases/case4-fullstack-audit-fix.ts';
 import type {CaseMetrics, CompactionRecord, EvalCaseSetup} from './types.ts';
 
 // Pricing ($ per 1M tokens) from catalog-snapshot.json
@@ -117,8 +119,9 @@ async function runCase(
       };
 
   const isCombined = variant === 'harness-v2' || variant.includes('combined');
-  const isProdFlagOn = variant === 'flag-on';
+  const isProdFlagOn = variant === 'flag-on' || variant === 'script-v2';
   const isProdFlagOff = variant === 'flag-off';
+  const isScriptV2 = variant === 'script-v2';
 
   const enableScriptMode =
     isProdFlagOn ||
@@ -152,6 +155,7 @@ async function runCase(
   const attachScriptTool =
     enableScriptMode &&
     ((setup.namespaces?.length ?? 0) > 0 ||
+      isScriptV2 ||
       variant === 'harness-v2' ||
       variant === 'exp8-combined-code-script');
 
@@ -245,7 +249,9 @@ async function runCase(
                     {
                       slot: 'mcp' as const,
                       title: 'Script mode',
-                      body: 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
+                      body: isScriptV2
+                        ? 'Prefer `run_script` whenever a task needs multiple reads, searches, edits, shell checks, or MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.'
+                        : 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
                     },
                   ],
                 }
@@ -398,6 +404,10 @@ async function main() {
   const setups: EvalCaseSetup[] = [];
   if (target === 'all' || target === 'case1') setups.push(await setupCase1());
   if (target === 'all' || target === 'case2') setups.push(await setupCase2());
+  if (target === 'all' || target === 'case3' || target === 'case34')
+    setups.push(await setupCase3());
+  if (target === 'all' || target === 'case4' || target === 'case34')
+    setups.push(await setupCase4());
 
   const results: CaseMetrics[] = [];
 
@@ -409,8 +419,10 @@ async function main() {
     const m = await runCase(setup, variant);
     results.push(m);
     console.log(
-      `Done ${m.caseId}: wall=${(m.wallMs / 1000).toFixed(1)}s | steps=${m.steps} | tools=${m.toolCalls} | compactions(obs=${m.compactionsObserved}, res=${m.compactionsResumed}) | cost=$${m.totalCostUsd.toFixed(4)} | cache=${(m.cacheHitRate * 100).toFixed(1)}% | score=${m.grade.score}% (${m.grade.passed}/${m.grade.total})`,
+      `Done ${m.caseId}: wall=${(m.wallMs / 1000).toFixed(1)}s | steps=${m.steps} | tools=${m.toolCalls} | compactions(obs=${m.compactionsObserved}, res=${m.compactionsResumed}) | tokens(in=${m.mainTokens.input}, cacheRead=${m.mainTokens.cacheRead}, out=${m.mainTokens.output}, memIn=${m.memoryTokens.input}, memOut=${m.memoryTokens.output}) | cost=$${m.totalCostUsd.toFixed(4)} | cache=${(m.cacheHitRate * 100).toFixed(1)}% | score=${m.grade.score}% (${m.grade.passed}/${m.grade.total})`,
     );
+
+    console.log(`  toolsByName=${JSON.stringify(m.toolCallsByName)}`);
 
     for (const c of m.grade.checks) {
       if (!c.passed) console.log(`  FAIL ${c.name}: ${c.detail}`);

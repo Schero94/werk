@@ -299,3 +299,209 @@ test('run_script aborts promptly when ctx.signal fires and uses null-prototype g
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script returns raw text from fs.read, structured matches from fs.search, and supports fs.edit/multiEdit/write/sh', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('hello.txt', 'alpha\nbeta\ngamma\n');
+
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      step++ === 0
+        ? callsStep([
+            'run_script',
+            {
+              title: 'full coding workflow',
+              code: `
+                const raw = await fs.read('hello.txt');
+                const numbered = await fs.read('hello.txt', {lineNumbers: true, offset: 2, limit: 1});
+                const matches = await fs.search('beta', '.');
+                const editMsg = await fs.edit('hello.txt', 'beta', 'BETA');
+                const multiMsg = await fs.multiEdit('hello.txt', [
+                  {old_string: 'alpha', new_string: 'ALPHA'},
+                  {old_string: 'gamma', new_string: 'GAMMA'},
+                ]);
+                await fs.write('created.txt', 'new-file');
+                const cmd = await sh('cat hello.txt');
+                return {raw, numbered, matches, editMsg, multiMsg, cmd};
+              `,
+            },
+            'c1',
+          ])
+        : textStep('done'),
+  });
+
+  let toolOk: boolean | undefined;
+  let toolOut = '';
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'yolo',
+    watchWorkspace: false,
+    loadTools: async () => ({
+      tools: {run_script: runScriptTool()},
+    }),
+    onEvent: ev => {
+      if (ev.type === 'tool.finished' && ev.callId === 'c1') {
+        toolOk = ev.ok;
+        toolOut = ev.output ?? '';
+      }
+    },
+  });
+
+  try {
+    await session.run('Run workflow');
+    assert.equal(toolOk, true);
+    const parsed = JSON.parse(toolOut) as {
+      result: {
+        raw: string;
+        numbered: string;
+        matches: Array<{path: string; line: number; text: string}>;
+        editMsg: string;
+        multiMsg: string;
+        cmd: {ok: boolean; exitCode: number; output: string};
+      };
+    };
+
+    assert.equal(parsed.result.raw, 'alpha\nbeta\ngamma\n');
+    assert.equal(parsed.result.numbered, '2|beta');
+    assert.equal(parsed.result.matches.length, 1);
+    assert.equal(parsed.result.matches[0]?.path, 'hello.txt');
+    assert.equal(parsed.result.matches[0]?.line, 2);
+    assert.equal(parsed.result.matches[0]?.text, 'beta');
+    assert.match(parsed.result.editMsg, /Edited hello\.txt/);
+    assert.match(parsed.result.multiMsg, /Edited hello\.txt/);
+    assert.equal(parsed.result.cmd.ok, true);
+    assert.equal(parsed.result.cmd.exitCode, 0);
+    assert.match(parsed.result.cmd.output, /ALPHA\nBETA\nGAMMA/);
+    assert.equal(await sandbox.readFile('created.txt'), 'new-file');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script blocks fs.edit and sh under read-only policy', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a.txt', 'hello');
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () =>
+      step++ === 0
+        ? callsStep([
+            'run_script',
+            {
+              title: 'try write in read-only',
+              code: 'return await fs.edit("a.txt", "hello", "world");',
+            },
+            'c1',
+          ])
+        : textStep('done'),
+  });
+
+  let toolOk: boolean | undefined;
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'read-only',
+    watchWorkspace: false,
+    loadTools: async () => ({
+      tools: {run_script: runScriptTool()},
+    }),
+    onEvent: ev => {
+      if (ev.type === 'tool.finished' && ev.callId === 'c1') toolOk = ev.ok;
+    },
+  });
+
+  try {
+    await session.run('Edit a.txt');
+    assert.equal(toolOk, false);
+    assert.equal(await sandbox.readFile('a.txt'), 'hello');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    signal: new AbortController().signal,
+    callId: 'script_test_call',
+    onOutput: () => {},
+  };
+
+  try {
+    // 1. Timeout returns partial logs instead of failing
+    const timeoutRes = await tool.run(
+      {
+        title: 'slow script',
+        timeout_ms: 1000,
+        code: `
+          log('step 1 done');
+          await new Promise(r => setTimeout(r, 3000));
+          return 'never';
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(timeoutRes.ok, true);
+    const tParsed = JSON.parse(timeoutRes.output) as {
+      timedOut: boolean;
+      logs: string[];
+    };
+
+    assert.equal(tParsed.timedOut, true);
+    assert.deepEqual(tParsed.logs, ['step 1 done']);
+
+    // 2. Large output spills to disk
+    const bigRes = await tool.run(
+      {
+        title: 'big output',
+        code: 'return "x".repeat(30000);',
+      },
+      ctx,
+    );
+
+    assert.equal(bigRes.ok, true);
+    assert.match(bigRes.output, /All of it is saved at /);
+
+    // 3. Background script + bg.wait
+    const bgStart = await tool.run(
+      {
+        title: 'bg job',
+        background: true,
+        code: `
+          log('working');
+          await new Promise(r => setTimeout(r, 50));
+          return {answer: 42};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(bgStart.ok, true);
+    const {scriptId} = JSON.parse(bgStart.output) as {scriptId: string};
+    assert.ok(scriptId.startsWith('scr_'));
+
+    const bgWait = await tool.run(
+      {
+        title: 'wait bg',
+        code: `return await bg.wait(${JSON.stringify(scriptId)}, 5000);`,
+      },
+      ctx,
+    );
+
+    assert.equal(bgWait.ok, true);
+    const waited = JSON.parse(bgWait.output) as {
+      result: {status: string; result: {answer: number}; logs: string[]};
+    };
+
+    assert.equal(waited.result.status, 'completed');
+    assert.equal(waited.result.result.answer, 42);
+    assert.deepEqual(waited.result.logs, ['working']);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

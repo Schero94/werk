@@ -175,7 +175,7 @@ export const FEATURE_FLAGS: Record<
   scriptMode: {
     label: 'Script mode',
     description:
-      'Let the agent batch, paginate, filter, and join MCP tool calls inside a single JavaScript script so large payloads stay out of context.',
+      'Let the agent run multi-step file reads, searches, edits, shell commands, and MCP tool calls inside a single JavaScript script so large payloads stay out of context.',
   },
 };
 
