@@ -15,6 +15,7 @@ type WorktreeHandlers = Pick<
   | 'listLocalBranches'
   | 'checkoutLocal'
   | 'renameWorktree'
+  | 'reorderWorktrees'
   | 'swapWithLocal'
   | 'openPlace'
   | 'syncWorktree'
@@ -52,6 +53,7 @@ export function worktreeHandlers(
     listLocalBranches: s.localBranches,
     checkoutLocal: s.checkout,
     renameWorktree: s.rename,
+    reorderWorktrees: s.reorder,
     swapWithLocal: s.swap,
     openPlace: s.open,
     syncWorktree: s.sync,

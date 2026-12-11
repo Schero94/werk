@@ -115,6 +115,7 @@ export const invokeChannels = {
   fetchBranches: 'worktree:fetch-branches',
   checkoutLocal: 'worktree:checkout-local',
   renameWorktree: 'worktree:rename',
+  reorderWorktrees: 'worktree:reorder',
   swapWithLocal: 'worktree:swap-with-local',
   openPlace: 'worktree:open-place',
   syncWorktree: 'worktree:sync',

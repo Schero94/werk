@@ -808,6 +808,12 @@ export function worktreeService(ctx: AppContext) {
     ctx.broadcastWorkspace();
   };
 
+  const reorder: Handlers['reorderWorktrees'] = (projectId, worktreeIds) => {
+    project(projectId);
+    store.reorderWorktrees(projectId, worktreeIds);
+    ctx.broadcastWorkspace();
+  };
+
   const swap: Handlers['swapWithLocal'] = (projectId, worktreeId) => {
     const w = worktree(project(projectId), worktreeId);
     const placement = placementOf(w);
@@ -1456,6 +1462,7 @@ export function worktreeService(ctx: AppContext) {
     localBranches,
     checkout,
     rename,
+    reorder,
     swap,
     open,
     create,

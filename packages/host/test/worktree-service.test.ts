@@ -89,6 +89,25 @@ test('renaming a worktree to its branch clears the name, so it follows the branc
   host.dispose();
 });
 
+test('reordering worktrees updates their stored order while keeping unlisted worktrees in place', async () => {
+  const {h, ctx, projectId, worktree, host} = await setup();
+  const a = await worktree('alpha');
+  const b = await worktree('beta');
+  const c = await worktree('gamma');
+
+  const ids = () => ctx.store.project(projectId)!.worktrees!.map(w => w.id);
+  assert.deepEqual(ids(), [a.id, b.id, c.id]);
+
+  await h.reorderWorktrees(projectId, [c.id, a.id, b.id]);
+  assert.deepEqual(ids(), [c.id, a.id, b.id]);
+
+  // Reordering a subset (e.g. active worktrees while another sits in Closed) preserves the unlisted slot.
+  await h.reorderWorktrees(projectId, [b.id, c.id]);
+  assert.deepEqual(ids(), [b.id, a.id, c.id]);
+
+  host.dispose();
+});
+
 test('merging a worktree lands its branch on main, removes it and moves its threads to Local', async () => {
   const {h, ctx, projectId, work, worktree, thread, stored, host} =
     await setup();

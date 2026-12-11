@@ -38,6 +38,7 @@ export function PlaceGroup({
   activeThreadId,
   drafting = false,
   defaultFolded = false,
+  forceFolded = false,
   onOpenThread,
   header,
 }: {
@@ -51,6 +52,8 @@ export function PlaceGroup({
   drafting?: boolean;
   /** Folded by default unless the user explicitly opened it (used for finished worktrees). */
   defaultFolded?: boolean;
+  /** Temporarily folds the group to its header without animation (used while dragging to reorder). */
+  forceFolded?: boolean;
   onOpenThread?: () => void;
   /** The place's row, given how it folds; omit for a flat list without a collapsible header. */
   header?: (fold: PlaceFold) => ReactNode;
@@ -62,7 +65,8 @@ export function PlaceGroup({
   let folded = false;
 
   if (header) {
-    folded = defaultFolded ? !openedHere : folds.has(place);
+    if (forceFolded) folded = true;
+    else folded = defaultFolded ? !openedHere : folds.has(place);
   }
 
   const own = [...threads].sort(byRecent);
@@ -77,8 +81,8 @@ export function PlaceGroup({
   const draftKey = newThreadKey(project.id, worktree?.id ?? null, placement);
 
   const hasDraft = useHasDraft(draftKey);
-  const peekingThread = folded && activeThread !== null;
-  const peekingDraft = folded && drafting && hasDraft;
+  const peekingThread = !forceFolded && folded && activeThread !== null;
+  const peekingDraft = !forceFolded && folded && drafting && hasDraft;
 
   const startNewThread = () => {
     onOpenThread?.();
@@ -179,7 +183,11 @@ export function PlaceGroup({
       />
       {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}
       <div
-        className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
+        className={cn(
+          'grid',
+          !forceFolded && `transition-[grid-template-rows] ${EASE}`,
+          folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]',
+        )}
       >
         <div
           className={cn('min-h-0 overflow-hidden', header && GUIDE)}

@@ -426,8 +426,8 @@ export function ProjectColumn({
 }
 
 /**
- * The project's threads in the order its column lists them: by place on the side shown (Local, then worktrees in the
- * order they were made), newest first in each.
+ * The project's threads in the order its column lists them: by place on the side shown (Local, then worktrees in their
+ * sidebar order), newest first in each.
  */
 function byPlace(
   project: Project,
@@ -438,7 +438,6 @@ function byPlace(
     null,
     ...project.worktrees
       .filter(w => (w.placement ?? 'local') === side)
-      .sort((a, b) => a.createdAt - b.createdAt)
       .map(w => w.id),
   ];
 

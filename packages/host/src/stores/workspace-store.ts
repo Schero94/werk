@@ -300,6 +300,10 @@ export class WorkspaceStore {
     this.projectRepo.renameWorktree(projectId, worktreeId, name);
   }
 
+  reorderWorktrees(projectId: string, worktreeIds: readonly string[]): void {
+    this.projectRepo.reorderWorktrees(projectId, worktreeIds);
+  }
+
   markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
   }

@@ -548,6 +548,7 @@ export const invokes = {
     ]),
   ),
   renameWorktree: returns()(z.tuple([Id, Id, WorktreeName])),
+  reorderWorktrees: returns()(z.tuple([Id, z.array(Id)])),
   /**
    * Trades branches between Local and a worktree, threads included: a repair for a worktree that holds the default
    * branch, which older versions of the app could leave behind.

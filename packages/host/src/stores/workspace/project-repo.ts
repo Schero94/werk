@@ -282,6 +282,33 @@ export class ProjectRepo {
     this.file.save();
   }
 
+  /** Reorders the given worktrees in place, keeping any unlisted ones in their existing slots. */
+  reorderWorktrees(projectId: string, worktreeIds: readonly string[]): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const list = project.worktrees ?? [];
+    const byId = new Map(list.map(w => [w.id, w]));
+    const seen = new Set<string>();
+    const ordered: StoredWorktree[] = [];
+
+    for (const id of worktreeIds) {
+      if (seen.has(id)) continue;
+      const w = byId.get(id);
+      if (!w) continue;
+      seen.add(id);
+      ordered.push(w);
+    }
+
+    if (ordered.length < 2) return;
+    let cursor = 0;
+    project.worktrees = list.map(w =>
+      seen.has(w.id) ? (ordered[cursor++] ?? w) : w,
+    );
+
+    this.file.save();
+  }
+
   /** Marks a worktree as created for or attached to the project's board. */
   markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
     this.file.refresh();

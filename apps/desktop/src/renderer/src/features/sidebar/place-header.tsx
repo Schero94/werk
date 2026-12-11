@@ -17,7 +17,13 @@ import {
   MessageSquareIcon,
   Trash2Icon,
 } from 'lucide-react';
-import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
+import {
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   AlertIcon,
@@ -89,6 +95,8 @@ export function PlaceHeader({
   jobs = [],
   iconPicker,
   fold,
+  onDragPointerDown,
+  dragging = false,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   /** Where this place runs ('local' or 'cloud'). Defaults from `kind`. */
@@ -141,6 +149,10 @@ export function PlaceHeader({
   iconPicker?: (icon: ReactNode) => ReactNode;
   /** Its threads are listed under it, and fold into it. */
   fold?: PlaceFold;
+  /** Starts pointer-based drag reordering when pressing on the row outside its interactive controls. */
+  onDragPointerDown?: (e: ReactPointerEvent) => void;
+  /** This row is currently lifted in a drag reorder. */
+  dragging?: boolean;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
@@ -298,6 +310,8 @@ export function PlaceHeader({
       className={cn(
         fold ? 'h-[26px]' : 'mb-px h-[30px]',
         twoLines && 'h-auto min-h-[42px]',
+        dragging &&
+          'bg-surface-raised/90 shadow-xs ring-1 ring-hairline-soft select-none',
       )}
     >
       {/* A click on the row folds its group or starts a new thread in the place; its own controls keep theirs.
@@ -314,9 +328,21 @@ export function PlaceHeader({
               )
             : 'type-small text-body-strong',
           twoLines ? 'items-start py-[3px]' : 'items-center',
-          !renaming && !removing && 'cursor-pointer',
+          !renaming &&
+            !removing &&
+            (dragging ? 'cursor-grabbing' : 'cursor-pointer'),
         )}
         title={renaming || removing || branchTooltip ? undefined : rowTitle}
+        onPointerDown={e => {
+          if (renaming || removing || !onDragPointerDown) return;
+          const control = (e.target as Element).closest(
+            'button:not([data-place-name]), input, a, [role=button], [role=combobox], [aria-haspopup]',
+          );
+
+          if (control && e.currentTarget.contains(control)) return;
+
+          onDragPointerDown(e);
+        }}
         onClick={e => {
           if (renaming || removing) return;
           const control = (e.target as Element).closest(

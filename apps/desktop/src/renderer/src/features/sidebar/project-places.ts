@@ -32,7 +32,10 @@ export const placesSignature = (
   threads: readonly ThreadSummary[],
 ): string =>
   [
-    project.worktrees.map(w => w.id).join(),
+    project.worktrees
+      .map(w => w.id)
+      .sort()
+      .join(),
     ...threads
       .filter(t => t.status !== 'running')
       .map(t => `${t.id}${t.status}${t.updatedAt}`),
