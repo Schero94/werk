@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {Columns3Icon, LayoutGridIcon} from 'lucide-react';
+import {ClockIcon, Columns3Icon, LayoutGridIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {
@@ -19,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
   useHasDraft,
   useNewThreadDraftKeys,
@@ -54,7 +55,8 @@ import {
   SidebarSection,
   SidebarTop,
 } from './sidebar-parts';
-import {ThreadItem} from './thread-item';
+import {ThreadListRow} from './thread-list-row';
+import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
@@ -530,7 +532,14 @@ export function HomeColumn({
 
   return (
     <>
-      <SidebarTop title="Workspaces" />
+      <SidebarTop
+        title="Recent"
+        icon={
+          <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
+            <ClockIcon size={15} />
+          </span>
+        }
+      />
       <SidebarScroll className="pt-0.5">
         <SidebarSection
           // Level with the rail's Projects button, as in a project's column.
@@ -550,7 +559,7 @@ export function HomeColumn({
             )
           }
         >
-          Recent
+          Threads
         </SidebarSection>
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
@@ -576,17 +585,55 @@ export function HomeColumn({
           <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => {
               const project = projectById.get(t.projectId);
+              const place = threadPlace(
+                t,
+                project,
+                project ? localBranchOf(project) : null,
+                project ? cloudBranchOf(project) : null,
+              );
+
+              const finished = threadFinishedState(t, project);
+              const note =
+                finished === 'merged'
+                  ? 'Merged'
+                  : finished === 'deleted'
+                    ? 'Deleted'
+                    : null;
 
               return (
-                <ThreadItem
+                <ThreadListRow
                   key={t.id}
                   thread={t}
                   active={t.id === workspace.activeThreadId}
-                  project={project}
-                  showProject
-                  localBranch={project ? localBranchOf(project) : null}
-                  finished={threadFinishedState(t, project)}
-                  cloudBranch={project ? cloudBranchOf(project) : null}
+                  icon={
+                    project && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <span
+                              className="flex items-center justify-center"
+                              aria-label={project.name}
+                            />
+                          }
+                        >
+                          <ProjectGlyph icon={project.icon} size={14} />
+                        </TooltipTrigger>
+                        <TooltipContent side="right" sideOffset={6}>
+                          <span>{project.name}</span>
+                          {place && (
+                            <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
+                              {place.label}
+                            </span>
+                          )}
+                        </TooltipContent>
+                      </Tooltip>
+                    )
+                  }
+                  title={[t.title, project?.name, place?.label]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  note={note}
+                  dimmed={Boolean(finished)}
                   onOpen={onOpenThread}
                 />
               );

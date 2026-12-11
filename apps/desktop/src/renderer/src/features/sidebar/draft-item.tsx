@@ -23,7 +23,6 @@ import {host} from '@/lib/host';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {newThreadKey} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
-import {cn} from '@/lib/utils';
 
 import {
   SidebarAction,
@@ -188,135 +187,71 @@ export function DraftItem({
     });
   };
 
-  if (!showProject) {
-    return (
-      // Inside a project, drafts share the one-line anatomy of `ThreadListRow`: title, quiet "Draft" note (hidden on
-      // hover/focus so the archive action doesn't squeeze the title), and the draft's age at the right end.
-      <li ref={row} data-archive-row={key} className="scroll-mt-10">
-        <SidebarRow active={active}>
-          <SidebarRowMain
-            className="gap-2 pr-1"
-            title={title}
-            aria-label={`Draft: ${title}`}
-            onClick={open}
-          >
-            <SidebarLabel>{title}</SidebarLabel>
-            <SidebarMeta className="group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
-              Draft
-            </SidebarMeta>
-          </SidebarRowMain>
-          {listed && (
-            <SidebarRowActions inline>
-              <SidebarAction
-                onClick={() => void archive()}
-                title="Archive draft"
-                aria-label="Archive draft"
-              >
-                <ArchiveIcon size={12} />
-              </SidebarAction>
-            </SidebarRowActions>
-          )}
-          {draftedAt !== undefined && (
-            <span
-              role="presentation"
-              className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
-              onClick={open}
-            >
-              <SidebarMeta>{relativeTime(draftedAt)}</SidebarMeta>
-            </span>
-          )}
-        </SidebarRow>
-      </li>
-    );
-  }
+  const rowTitle = [title, showProject ? project.name : null, where?.label]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
-    // The margin brings the section's caption above it into view too.
+    // Drafts share the one-line anatomy of `ThreadListRow`: optional project icon on Home, title, quiet "Draft"
+    // note (hidden on hover/focus so the archive action doesn't squeeze the title), and the draft's age at the end.
     <li ref={row} data-archive-row={key} className="scroll-mt-10">
-      <div
-        data-active={active || undefined}
-        className={cn(
-          'group/row relative flex items-center rounded-(--radius-sm) transition-[background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover',
-          active && 'selected bg-selected hover:bg-selected',
-        )}
-      >
-        <button
-          type="button"
-          onClick={open}
-          title={title}
+      <SidebarRow active={active}>
+        <SidebarRowMain
+          className="gap-2 pr-1"
+          title={rowTitle}
           aria-label={`Draft: ${title}`}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 py-[7px] pr-1 pl-2 text-left outline-none focus-visible:outline-2 focus-visible:outline-focus-ring"
+          onClick={open}
         >
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span
-              className={cn(
-                'truncate type-small',
-                active ? 'text-ink' : 'text-prose',
-              )}
+          {showProject && (
+            <span className="flex w-4 shrink-0 justify-center">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      className="flex items-center justify-center"
+                      aria-label={project.name}
+                    />
+                  }
+                >
+                  <ProjectGlyph icon={project.icon} size={14} />
+                </TooltipTrigger>
+                <TooltipContent side="right" sideOffset={6}>
+                  <span>{project.name}</span>
+                  {where && (
+                    <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
+                      {where.label}
+                    </span>
+                  )}
+                </TooltipContent>
+              </Tooltip>
+            </span>
+          )}
+          <SidebarLabel>{title}</SidebarLabel>
+          <SidebarMeta className="group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+            Draft
+          </SidebarMeta>
+        </SidebarRowMain>
+        {listed && (
+          <SidebarRowActions inline>
+            <SidebarAction
+              onClick={() => void archive()}
+              title="Archive draft"
+              aria-label="Archive draft"
             >
-              {title}
-            </span>
-            {showProject ? (
-              <span className="flex min-w-0 items-center gap-1.5 type-caption">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span
-                        className="inline-flex shrink-0 items-center justify-center rounded-[4px] text-muted-soft"
-                        aria-label={project.name}
-                      />
-                    }
-                  >
-                    <ProjectGlyph icon={project.icon} size={12} />
-                  </TooltipTrigger>
-                  <TooltipContent side="top" sideOffset={5}>
-                    {project.name}
-                  </TooltipContent>
-                </Tooltip>
-                {where && (
-                  <>
-                    <span aria-hidden className="shrink-0 text-muted-soft">
-                      ·
-                    </span>
-                    <span className="flex min-w-0 items-center gap-1 text-muted-soft">
-                      <span className="flex shrink-0">{where.icon}</span>
-                      <span className="truncate font-mono text-[11px] tracking-[0.01em]">
-                        {where.label}
-                      </span>
-                    </span>
-                  </>
-                )}
-              </span>
-            ) : (
-              <span className="type-caption text-muted-soft">Draft</span>
-            )}
+              <ArchiveIcon size={12} />
+            </SidebarAction>
+          </SidebarRowActions>
+        )}
+        {draftedAt !== undefined && (
+          <span
+            role="presentation"
+            className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
+            onClick={open}
+          >
+            <SidebarMeta>{relativeTime(draftedAt)}</SidebarMeta>
           </span>
-        </button>
-        <span className="flex shrink-0 items-center gap-1.5 pr-2">
-          {/* Archiving resets the page: its text and attachments go, and an open page gives way to the next row. */}
-          {listed && (
-            <span className="sr-only group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only">
-              <SidebarAction
-                onClick={() => void archive()}
-                title="Archive draft"
-                aria-label="Archive draft"
-              >
-                <ArchiveIcon size={12} />
-              </SidebarAction>
-            </span>
-          )}
-          {/* On Home the second line says where, so "Draft" takes the age's place; inside a project, the age goes here like a thread's. */}
-          {showProject ? (
-            <span className="type-caption text-muted-soft">Draft</span>
-          ) : (
-            draftedAt !== undefined && (
-              <span className="type-caption text-muted-soft tabular-nums dark:text-[color-mix(in_oklch,var(--color-muted-soft)_90%,var(--color-floor))]">
-                {relativeTime(draftedAt)}
-              </span>
-            )
-          )}
-        </span>
-      </div>
+        )}
+      </SidebarRow>
     </li>
   );
 }

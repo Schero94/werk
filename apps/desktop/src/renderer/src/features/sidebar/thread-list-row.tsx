@@ -31,6 +31,7 @@ export function ThreadListRow({
   icon,
   title = thread.title,
   note,
+  dimmed = false,
   onOpen,
 }: {
   thread: ThreadSummary;
@@ -38,6 +39,8 @@ export function ThreadListRow({
   icon?: ReactNode;
   title?: string;
   note?: string | null;
+  /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
+  dimmed?: boolean;
   onOpen?: () => void;
 }): React.JSX.Element {
   const open = () => {
@@ -53,7 +56,15 @@ export function ThreadListRow({
 
   return (
     <li data-archive-row={thread.id}>
-      <SidebarRow active={active}>
+      <SidebarRow
+        active={active}
+        className={cn(
+          dimmed &&
+            !active &&
+            !needsYou &&
+            'opacity-[0.55] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
+        )}
+      >
         <SidebarRowMain
           className="gap-2 pr-1"
           title={title}
