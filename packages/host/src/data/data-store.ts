@@ -125,13 +125,21 @@ export class DataStore {
 
   /** Reads the kind again from the backend, as when another copy of the app saved; logs what differs. */
   async reload(kind: string): Promise<Change[]> {
-    await this.pendingWrite;
-    const [rows, version] = await Promise.all([
-      this.backend.load(kind) as Promise<Row[]>,
-      this.backend.collectionVersion
-        ? this.backend.collectionVersion(kind)
-        : Promise.resolve(0),
-    ]);
+    let written: Promise<void>;
+    let rows: Row[];
+    let version: number;
+
+    // A commit made while the backend is read isn't in what comes back: read again once it's written, or it is lost.
+    do {
+      written = this.pendingWrite;
+      await written;
+      [rows, version] = await Promise.all([
+        this.backend.load(kind) as Promise<Row[]>,
+        this.backend.collectionVersion
+          ? this.backend.collectionVersion(kind)
+          : Promise.resolve(0),
+      ]);
+    } while (written !== this.pendingWrite);
 
     const before = this.saved.get(kind) ?? new Map<string, string>();
     const after = new Map<string, string>();
