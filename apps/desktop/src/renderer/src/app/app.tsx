@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
+import {flushSync} from 'react-dom';
 
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -241,6 +242,9 @@ import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
 import {WindowBar} from './window-bar';
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
+
+/** How often the frame with the keyboard is looked for, while one has it: a press from one to the next isn't heard. */
+const FRAME_WATCH_MS = 150;
 
 export function App() {
   // Terminals and tabs need a host on this machine; without one their buttons are hidden.
@@ -755,19 +759,43 @@ export function App() {
 
   // A press inside a frame (an artifact's page, an HTML or PDF preview) never reaches this document, so its pane
   // can't hear it as it hears any other: the window loses the keyboard to the frame instead, and that says which.
+  // From one frame to the next nothing is heard at all, so while a frame has the keyboard it's looked at again every
+  // so often, and before a key that main sends from it (Cmd+W, Cmd+T) is acted on.
   const focusPane = panes.focusOn;
+  const followFrame = useCallback(() => {
+    const at = document.activeElement;
+    if (!(at instanceof HTMLIFrameElement)) return false;
+    const shown = paneContentOf(at)?.dataset.paneContent;
+    if (shown) focusPane(shown);
+
+    return true;
+  }, [focusPane]);
+
   useEffect(() => {
+    let watching: number | undefined;
+
+    const stop = () => {
+      window.clearInterval(watching);
+      watching = undefined;
+    };
+
     const onBlur = () => {
-      const at = document.activeElement;
-      if (!(at instanceof HTMLIFrameElement)) return;
-      const shown = paneContentOf(at)?.dataset.paneContent;
-      if (shown) focusPane(shown);
+      if (!followFrame() || watching !== undefined) return;
+
+      watching = window.setInterval(() => {
+        if (!followFrame()) stop();
+      }, FRAME_WATCH_MS);
     };
 
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', stop);
 
-    return () => window.removeEventListener('blur', onBlur);
-  }, [focusPane]);
+    return () => {
+      stop();
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', stop);
+    };
+  }, [followFrame]);
 
   // Kept as the user moves between tabs, for onSessionShown above. Not while the view's tab is still on its way (a
   // terminal, an artifact with its transcript): what's in front meanwhile isn't where the thread was left.
@@ -1117,10 +1145,17 @@ export function App() {
       local,
       canQuickOpen,
       onToggleTerminal: () => keys.current.toggleTerminal(),
-      onCloseKey: () => keys.current.close(),
+      // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
+      onCloseKey: () => {
+        flushSync(followFrame);
+        keys.current.close();
+      },
       onPanelKey: action => keys.current.panel(action),
       onNewKey: () => keys.current.newThread(),
-      onNewTabKey: () => keys.current.newTab(),
+      onNewTabKey: () => {
+        flushSync(followFrame);
+        keys.current.newTab();
+      },
       onSettingsKey: () => keys.current.settings(),
       onCycleTab: step => keys.current.cycleTab(step),
       onPickTab: n => keys.current.pickTab(n),
