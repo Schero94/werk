@@ -22,10 +22,12 @@ const onTab = <L extends Place>(l: L, tab: string | null): L => ({
  * The history once the location on screen (as `visible` names it) has changed: it's added after the entry the user
  * was on, and what was ahead of that goes. Two moves between panes differ, told by what the panes had in front
  * before (`was`) and have now:
- * - A tab that was already in view, in front of another pane, only took the focus. Nothing on screen moved, so no
- *   entry is added: the one the user is on is kept as the location is now, and Back leaves for the place before.
- * - A tab that came to the front of a pane without the focus took the place of that pane's tab, not of the one in
- *   focus. That's the tab the entry left is kept on, so Back brings it back where it was.
+ * - A tab that was already in view, in front of another pane, with every pane still showing what it did, only took
+ *   the focus. Nothing on screen moved, so no entry is added: the one the user is on is kept as the location is
+ *   now, and Back leaves for the place before.
+ * - A tab that came to the front of a pane took the place of that pane's tab, which need not be the one that had
+ *   the focus (a pick in another pane's strip, a tab moved onto another pane). That's the tab the entry left is
+ *   kept on, so Back brings it back where it was.
  */
 export function arrive<L extends Place>(
   steps: Steps<L>,
@@ -39,10 +41,11 @@ export function arrive<L extends Place>(
   if (left && visible(left) === visible(location)) return steps;
 
   if (left && visible(onTab(left, null)) === visible(onTab(location, null))) {
-    if (was.includes(location.view.tab))
+    const covered = was.filter(tab => !now.includes(tab));
+
+    if (covered.length === 0 && was.includes(location.view.tab))
       return {stack: stack.map((l, i) => (i === index ? location : l)), index};
 
-    const covered = was.filter(tab => !now.includes(tab));
     if (covered.length === 1) left = onTab(left, covered[0]!);
   }
 

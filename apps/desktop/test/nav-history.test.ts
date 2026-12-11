@@ -76,6 +76,21 @@ test('a tab picked in a pane without the focus leaves that pane’s tab behind, 
   assert.equal(next.index, 2);
 });
 
+test('a tab in view that moves over the one in focus adds an entry, and Back has the one it covered', () => {
+  // The terminal leaves its pane for the chat's, in front of the chat.
+  const next = arrive(onChat, at('b', 'term'), visible, split, ['term']);
+  assert.deepEqual(tabs(next), ['file', null, 'term']);
+  assert.equal(next.index, 2);
+});
+
+test('a tab in view that moves over another pane’s leaves that pane’s tab behind', () => {
+  const was = [null, 'term', 'notes'];
+  // The terminal leaves its pane for the one with the notes; the chat keeps its own.
+  const next = arrive(onChat, at('b', 'term'), visible, was, [null, 'term']);
+  assert.deepEqual(tabs(next), ['file', 'notes', 'term']);
+  assert.equal(next.index, 2);
+});
+
 test('the same tab in another thread is another place', () => {
   const next = arrive(onChat, at('c', 'term'), visible, split, split);
   assert.deepEqual(next.stack.at(-1), at('c', 'term'));
