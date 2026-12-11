@@ -21,6 +21,13 @@ const OPENROUTER_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 const GEMINI_READ_GUIDANCE =
   '\n\nWhen reading files with `read_file`, read the whole file or larger chunks (at least 300–500 lines) rather than stepping through a file in small 30–100 line slices. When you need to inspect or edit multiple independent files, emit all of those tool calls together in a single reply rather than one per turn.';
 
+/**
+ * In script mode `read_file` is absent; guide Gemini to batch independent ops into one `run_script` with
+ * `Promise.all`, inspect unfamiliar MCP/CLI return shapes before indexing, and apply multi-file edits in one pass.
+ */
+const GEMINI_SCRIPT_GUIDANCE =
+  '\n\nIn script mode, batch independent file reads, searches, edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step. Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and apply edits across all affected files in one script before verifying.';
+
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
   name: 'base',
@@ -134,7 +141,10 @@ export const openrouter: ModelHarnessLayer = {
 export const gemini: ModelHarnessLayer = {
   name: 'gemini',
   match: {model: /gemini/i},
-  system: prompt => `${prompt}${GEMINI_READ_GUIDANCE}`,
+  system: prompt =>
+    prompt.includes('# Script mode')
+      ? `${prompt}${GEMINI_SCRIPT_GUIDANCE}`
+      : `${prompt}${GEMINI_READ_GUIDANCE}`,
 };
 
 export const openrouterGemini: ModelHarnessLayer = {

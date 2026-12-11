@@ -29,7 +29,7 @@ import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
 
-const DEFAULT_TIMEOUT_MS = 60_000;
+const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 300_000;
 const MAX_CALLS_PER_SCRIPT = 300;
 const MAX_OUTPUT_CHARS = 24_000;
@@ -107,6 +107,34 @@ function parseExitCode(output: string, succeeded: boolean): number | null {
   return succeeded ? 0 : null;
 }
 
+/** Strips the trailing `[exit code N]` / `[timed out]` / `[stopped]` footer added by `run_command` so `sh().output` is clean stdout/stderr. */
+function stripCommandFooter(raw: string): string {
+  const stripped = raw.replace(
+    /\n\n\[(?:exit code \d+|timed out|stopped)\](?=\n\[The sandbox|\n\[Next time|\s*$)/,
+    '',
+  );
+
+  return stripped === '(no output)' ? '' : stripped;
+}
+
+/** Extracts the user-script line:col from a VM stack trace (subtracting 1 for the async wrapper line). */
+function scriptErrorLocation(err: unknown): string {
+  const stack =
+    typeof err === 'object' &&
+    err !== null &&
+    'stack' in err &&
+    typeof err.stack === 'string'
+      ? err.stack
+      : '';
+
+  if (!stack) return '';
+  const m = /run_script\.js:(\d+):(\d+)/.exec(stack);
+  if (!m) return '';
+  const line = Math.max(1, Number(m[1]) - 1);
+
+  return ` (at line ${line}:${m[2]})`;
+}
+
 async function formatScriptOutput(
   payload: unknown,
   callId?: string,
@@ -162,7 +190,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)`, ' +
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])`, ' +
       '`fs.write(path, content)`, ' +
-      '`sh(command, {cwd?, timeoutMs?}?)` -> {ok, exitCode, output}, ' +
+      '`sh(command, {cwd?, timeoutMs?}?)` -> {ok, exitCode, output} (clean stdout/stderr; `ok` is `exitCode === 0`), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
       '`bg.{list, status, wait, stop}` for background scripts, `log(...args)`, and `Promise.all(...)`. ' +
@@ -206,7 +234,22 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         logs: string[],
         fileEdits: ToolFileEdit[],
         images: ToolImage[],
+        inFlight?: Set<string>,
       ): Promise<unknown> => {
+        const track = async <T>(
+          label: string,
+          fn: () => Promise<T>,
+        ): Promise<T> => {
+          if (!inFlight) return fn();
+          inFlight.add(label);
+
+          try {
+            return await fn();
+          } finally {
+            inFlight.delete(label);
+          }
+        };
+
         const scriptCtx: RunContext = {...ctx, signal: scriptSignal};
 
         const checkAborted = () => {
@@ -319,7 +362,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }
 
-          const raw = await tool.run(parsed.input, nestedCtx);
+          const raw = await track(`${namespace}.${toolName}`, () =>
+            tool.run(parsed.input, nestedCtx),
+          );
 
           if (raw.images?.length) {
             images.push(...raw.images);
@@ -339,10 +384,26 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               if (!res.ok) throw new Error(res.output);
 
+              const cleanDir = dir
+                ? dir.replace(/^\.\//, '').replace(/\/+$/, '')
+                : '';
+
+              const prefix =
+                cleanDir && cleanDir !== '.' && !path.isAbsolute(cleanDir)
+                  ? `${cleanDir}/`
+                  : '';
+
               return res.output
                 .split('\n')
                 .map(l => l.trim())
-                .filter(l => l && !l.startsWith('[Showing '));
+                .filter(
+                  l => l && l !== '(no files)' && !l.startsWith('[Showing '),
+                )
+                .map(l =>
+                  prefix && !l.startsWith(prefix) && !path.isAbsolute(l)
+                    ? `${prefix}${l}`
+                    : l,
+                );
             },
 
             read: async (
@@ -688,23 +749,28 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           opts?: {cwd?: string; timeoutMs?: number},
         ): Promise<{ok: boolean; exitCode: number | null; output: string}> => {
           bumpCalls();
-          const res = await authorizeAndRun(
-            runCommandForeground,
-            'run_command',
-            {
-              command,
-              ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-              ...(opts?.timeoutMs !== undefined
-                ? {timeout_ms: opts.timeoutMs}
-                : {}),
-            },
-            true,
+          const label = `sh(${command.length > 48 ? `${command.slice(0, 48)}…` : command})`;
+          const res = await track(label, () =>
+            authorizeAndRun(
+              runCommandForeground,
+              'run_command',
+              {
+                command,
+                ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
+                ...(opts?.timeoutMs !== undefined
+                  ? {timeout_ms: opts.timeoutMs}
+                  : {}),
+              },
+              true,
+            ),
           );
 
+          const exitCode = parseExitCode(res.output, res.ok);
+
           return {
-            ok: res.ok,
-            exitCode: parseExitCode(res.output, res.ok),
-            output: res.output,
+            ok: res.ok && exitCode === 0,
+            exitCode,
+            output: stripCommandFooter(res.output),
           };
         };
 
@@ -942,6 +1008,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const logs: string[] = [];
       const fileEdits: ToolFileEdit[] = [];
       const images: ToolImage[] = [];
+      const inFlight = new Set<string>();
       let callCount = 0;
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
@@ -965,6 +1032,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           logs,
           fileEdits,
           images,
+          inFlight,
         );
 
         const value = await Promise.race([
@@ -991,6 +1059,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           const payload = {
             timedOut: true,
             timeoutMs: timeout_ms,
+            ...(inFlight.size > 0 ? {inFlight: [...inFlight]} : {}),
             logs,
             meta: {calls: callCount, durationMs},
           };
@@ -1024,11 +1093,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        const loc = scriptErrorLocation(err);
         const logTail = logs.length
           ? `\nLogs before error:\n${logs.join('\n')}`
           : '';
 
-        const res = fail(`run_script failed (${title}): ${msg}${logTail}`);
+        const res = fail(
+          `run_script failed (${title}): ${msg}${loc}${logTail}`,
+        );
 
         return fileEdits.length ? {...res, meta: {fileEdits}} : res;
       } finally {

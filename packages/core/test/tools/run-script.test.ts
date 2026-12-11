@@ -704,3 +704,101 @@ test('run_script supports fs.readImage, hints on fs.read of an image, and forwar
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script sh() strips exit-code footer, reports ok=false on non-zero exit, fs.list returns workspace-relative paths and [] when empty, and errors include line numbers', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('sub/nested.txt', 'hello-nested');
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      step++;
+
+      if (step === 1) {
+        return callsStep([
+          'run_script',
+          {
+            title: 'check sh and fs.list',
+            code: `
+              const jsonRes = await sh('node -e "process.stdout.write(JSON.stringify({a:1}))"');
+              const parsed = JSON.parse(jsonRes.output);
+              const emptyRes = await sh('true');
+              const failRes = await sh('echo boom && exit 2');
+              const noFiles = await fs.list('.', '*.nonexistent');
+              const subFiles = await fs.list('sub');
+              const nestedText = await fs.read(subFiles[0]);
+              return {jsonRes, parsed, emptyRes, failRes, noFiles, subFiles, nestedText};
+            `,
+          },
+          'c1',
+        ]);
+      }
+
+      if (step === 2) {
+        return callsStep([
+          'run_script',
+          {
+            title: 'throw on line 3',
+            code: `const x = 1;
+const y = 2;
+const z = null.foo;`,
+          },
+          'c2',
+        ]);
+      }
+
+      return textStep('done');
+    },
+  });
+
+  const outputs = new Map<string, {ok: boolean; output: string}>();
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'yolo',
+    watchWorkspace: false,
+    loadTools: async () => ({
+      tools: {run_script: runScriptTool()},
+    }),
+    onEvent: ev => {
+      if (ev.type === 'tool.finished') {
+        outputs.set(ev.callId, {ok: ev.ok, output: ev.output ?? ''});
+      }
+    },
+  });
+
+  try {
+    await session.run('Check sh and errors');
+    const c1 = outputs.get('c1');
+    assert.equal(c1?.ok, true, c1?.output);
+    const p1 = JSON.parse(c1!.output) as {
+      result: {
+        jsonRes: {ok: boolean; exitCode: number; output: string};
+        parsed: {a: number};
+        emptyRes: {ok: boolean; exitCode: number; output: string};
+        failRes: {ok: boolean; exitCode: number; output: string};
+        noFiles: string[];
+        subFiles: string[];
+        nestedText: string;
+      };
+    };
+
+    assert.equal(p1.result.jsonRes.ok, true);
+    assert.equal(p1.result.jsonRes.exitCode, 0);
+    assert.equal(p1.result.jsonRes.output, '{"a":1}');
+    assert.deepEqual(p1.result.parsed, {a: 1});
+    assert.equal(p1.result.emptyRes.ok, true);
+    assert.equal(p1.result.emptyRes.output, '');
+    assert.equal(p1.result.failRes.ok, false);
+    assert.equal(p1.result.failRes.exitCode, 2);
+    assert.equal(p1.result.failRes.output.trim(), 'boom');
+    assert.deepEqual(p1.result.noFiles, []);
+    assert.deepEqual(p1.result.subFiles, ['sub/nested.txt']);
+    assert.equal(p1.result.nestedText, 'hello-nested');
+
+    const c2 = outputs.get('c2');
+    assert.equal(c2?.ok, false);
+    assert.match(c2!.output, /at line 3:/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

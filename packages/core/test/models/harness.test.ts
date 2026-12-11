@@ -302,6 +302,13 @@ test('gemini layer appends anti-micro-read guidance across direct and OpenRouter
   assert.match(direct.system('BASE', call), /read_file.*300–500 lines/);
   assert.match(viaOpenRouter.system('BASE', call), /read_file.*300–500 lines/);
   assert.equal(claude.system('BASE', call), 'BASE');
+
+  const scriptPrompt = direct.system(
+    'BASE\n\n# Script mode\nUse run_script.',
+    call,
+  );
+  assert.match(scriptPrompt, /Promise\.all/);
+  assert.doesNotMatch(scriptPrompt, /read_file/);
 });
 
 test('anthropic layer splits tool results from steered user messages without mutating history', () => {

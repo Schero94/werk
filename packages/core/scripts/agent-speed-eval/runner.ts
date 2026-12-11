@@ -96,12 +96,12 @@ async function runCase(
     ? modelHarnessFor({
         adapter: 'anthropic',
         providerId: 'anthropic',
-        model: MAIN_MODEL_ID,
+        modelId: MAIN_MODEL_ID,
       })
     : modelHarnessFor({
         adapter: 'google-vertex',
         providerId: 'google-vertex',
-        model: MAIN_MODEL_ID,
+        modelId: MAIN_MODEL_ID,
       });
 
   const providerOptions = IS_CLAUDE
