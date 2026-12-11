@@ -897,7 +897,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default disabled:hover:bg-surface"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -930,7 +930,7 @@ function BotActivityRow({
         type="button"
         disabled={!bot}
         onClick={() => bot && onOpenThread(bot.threadId)}
-        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default disabled:hover:bg-surface"
+        className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface px-2 py-1 text-left text-[11px] text-muted-ink transition-colors enabled:hover:bg-hairline-soft/70 hover:text-ink disabled:cursor-default"
       >
         {bot ? (
           <BotFace
@@ -956,7 +956,7 @@ function BotActivityRow({
       type="button"
       disabled={!bot}
       onClick={() => bot && onOpenThread(bot.threadId)}
-      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors hover:bg-hairline-soft/60 hover:text-ink disabled:cursor-default disabled:hover:bg-surface/70"
+      className="flex w-full items-center gap-1.5 rounded-[7px] bg-surface/70 px-2 py-1 text-left text-[11px] text-muted-soft transition-colors enabled:hover:bg-hairline-soft/60 hover:text-ink disabled:cursor-default"
     >
       {bot ? (
         <BotFace face={bot.face} shape={bot.shape} size={14} seed={bot.name} />

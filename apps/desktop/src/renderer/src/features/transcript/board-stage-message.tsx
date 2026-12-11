@@ -85,7 +85,7 @@ export function BoardStageMessage({
             aria-expanded={open}
             aria-controls={`${id}-prompt`}
             onClick={() => setOpen(o => !o)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 type-caption text-muted-soft transition-colors hover:bg-surface hover:text-ink"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 type-caption text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
           >
             <span>{info.boardState ? 'Stage state' : 'Stage prompt'}</span>
             <ChevronDownIcon

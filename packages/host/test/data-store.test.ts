@@ -133,6 +133,43 @@ test('readers follow changes from a cursor, and start over when it is from anoth
   assert.equal(store.changesSince(since.cursor).reset, true);
 });
 
+test('a commit made while a reload reads the backend is kept, not replaced by the older read', async () => {
+  const backend = new MemoryBackend();
+  const store = await DataStore.open(backend, specs);
+  const load = backend.load.bind(backend);
+  let reading!: () => void;
+  const started = new Promise<void>(resolve => {
+    reading = resolve;
+  });
+
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  // Only the first read is held back, so the reload's read is older than the commit below.
+  backend.load = async kind => {
+    const rows = await load(kind);
+    backend.load = load;
+    reading();
+    await gate;
+
+    return rows;
+  };
+
+  const reloaded = store.reload('items');
+  await started;
+  store.records<Item>('items').push({id: 'a', name: 'A'});
+  store.commit();
+  release();
+  await reloaded;
+
+  assert.deepEqual(
+    store.records<Item>('items').map(i => i.id),
+    ['a'],
+  );
+});
+
 test('batch coalesces commits into one write and can wait for an after-promise before persisting', async () => {
   const backend = new MemoryBackend();
   const store = await DataStore.open(backend, specs);

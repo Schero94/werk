@@ -429,7 +429,7 @@ test("a session reaches MCP tools through call_tool and asks before running ones
   assert.doesNotMatch(JSON.stringify(system), /echo/);
   assert.match(
     JSON.stringify(first),
-    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo, shout/,
+    /# Tool catalog\\n- fx \(MCP server: Echoes and shouts text\): echo\(text: string\), shout\(text: string\)\\n\\nNote: When a tool's parameter signature is already shown above, call it directly with call_tool without calling find_tools first\./,
   );
 
   const approvals = events.flatMap(e =>
