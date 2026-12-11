@@ -1,10 +1,8 @@
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon, Columns3Icon, FileInputIcon} from 'lucide-react';
+import {ArchiveIcon, FileInputIcon} from 'lucide-react';
 import {memo, useRef} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
-import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph} from '@/features/projects';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
@@ -17,7 +15,7 @@ import {threadPlace} from './thread-place';
 import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 
-/** Compact state label and colour for a thread's second line, in a project column and on Home. */
+/** Compact state label and colour for a thread's status mark tooltip. */
 function threadStatus(thread: ThreadSummary): {label: string; tone: string} {
   if (thread.status === 'running')
     return {label: 'Running', tone: 'text-muted-soft'};
@@ -46,8 +44,8 @@ function importedSourceLabel(thread: ThreadSummary): string | null {
 }
 
 /**
- * Title weight and colour: in a project column and on Home, titles stay regular weight except urgent rows; the selected
- * fill marks the active one.
+ * Title weight and colour: on Home, titles stay regular weight except urgent rows; the selected fill marks the active
+ * one.
  */
 function threadTitleTone(
   quiet: boolean,
@@ -69,9 +67,8 @@ function threadTitleTone(
 }
 
 /**
- * A thread in the sidebar column. Its title, and under it: on Home its project icon (with the project name on hover)
- * and where it works, in the monospace the place headers use; inside a project its status, as its group header already
- * says where it works.
+ * A thread on Home. Its title, and under it its project icon (with the project name on hover) and where it works, in
+ * the monospace the place headers use. Inside a project, threads are `ThreadListRow`s: one line under their place.
  * On the right, what it needs as a dot (its tooltip saying what), or its age when it needs nothing; on hover the
  * archive action shows beside it.
  * Memoized on the thread object so a busy workspace only re-renders the rows that changed.
@@ -85,8 +82,7 @@ export const ThreadItem = memo(
     a.showProject === b.showProject &&
     a.localBranch === b.localBranch &&
     a.finished === b.finished &&
-    a.cloudBranch === b.cloudBranch &&
-    a.nested === b.nested,
+    a.cloudBranch === b.cloudBranch,
 );
 
 function ThreadItemInner({
@@ -97,7 +93,6 @@ function ThreadItemInner({
   localBranch = null,
   finished = null,
   cloudBranch = null,
-  nested = false,
   onOpen,
 }: {
   thread: ThreadSummary;
@@ -111,8 +106,6 @@ function ThreadItemInner({
   finished?: 'merged' | 'deleted' | null;
   /** The branch the project's cloud machine has checked out, which names Cloud threads; null when unknown. */
   cloudBranch?: string | null;
-  /** Listed inside a project column: shows status on the second line instead of repeating the place. */
-  nested?: boolean;
   onOpen?: () => void;
 }) {
   const openRef = useRef(onOpen);
@@ -124,32 +117,19 @@ function ThreadItemInner({
     void host.openThread(thread.id);
   };
 
-  const place = nested
-    ? null
-    : threadPlace(thread, project, localBranch, cloudBranch);
+  const place = threadPlace(thread, project, localBranch, cloudBranch);
 
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its
   // title stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
-  const boardOn = useFeatureFlag('board');
-  // Inside a project the second line says what the thread is doing; on Home it says where, and the mark's tooltip
-  // says what.
+  // The second line says where the thread works, and the mark's tooltip says what it is doing.
   const state = threadStatus(thread);
-  const status = nested ? state : null;
-  const boardStageName =
-    nested && boardOn && thread.board
-      ? (projectBoardStages(project?.board).find(
-          s => s.id === thread.board!.stageId,
-        )?.name ?? thread.board.stageId)
-      : null;
-
   const importedFrom = importedSourceLabel(thread);
 
   const rowTitle = [
     thread.title,
     project && showProject ? project.name : null,
-    boardStageName ? `Board · ${boardStageName}` : null,
     importedFrom ? `Imported from ${importedFrom}` : null,
   ]
     .filter(Boolean)
@@ -182,16 +162,12 @@ function ThreadItemInner({
             <span
               className={cn(
                 'truncate type-small',
-                threadTitleTone(nested || showProject, active, needsYou),
+                threadTitleTone(showProject, active, needsYou),
               )}
             >
               {thread.title}
             </span>
-            {(status ||
-              boardStageName ||
-              place ||
-              importedFrom ||
-              (showProject && project)) && (
+            {(place || importedFrom || (showProject && project)) && (
               <span className="flex min-w-0 items-center gap-1.5 type-caption">
                 {/* On Home, its project icon first (project name on hover), separated from the branch by a dot. */}
                 {showProject && project && (
@@ -212,42 +188,6 @@ function ThreadItemInner({
                   </Tooltip>
                 )}
                 {showProject && project && (place || importedFrom) && (
-                  <span aria-hidden className="shrink-0 text-muted-soft">
-                    ·
-                  </span>
-                )}
-                {status && (
-                  <span className={cn('shrink-0', status.tone)}>
-                    {status.label}
-                  </span>
-                )}
-                {status && boardStageName && (
-                  <span aria-hidden className="shrink-0 text-muted-soft">
-                    ·
-                  </span>
-                )}
-                {boardStageName && (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span
-                          className="group/board -mx-1 inline-flex min-w-0 items-center gap-1 rounded-(--radius-xs) px-1 py-px text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
-                          aria-label={`Board stage: ${boardStageName}`}
-                        />
-                      }
-                    >
-                      <Columns3Icon
-                        size={10.5}
-                        className="shrink-0 text-muted-soft transition-colors duration-(--duration-fast) group-hover/board:text-ink"
-                      />
-                      <span className="truncate">{boardStageName}</span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" sideOffset={5}>
-                      Board · {boardStageName}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                {(status || boardStageName) && importedFrom && (
                   <span aria-hidden className="shrink-0 text-muted-soft">
                     ·
                   </span>

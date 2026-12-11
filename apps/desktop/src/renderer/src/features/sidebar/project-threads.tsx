@@ -35,7 +35,7 @@ import {
   placesSignature,
   sidebarThreads,
 } from './project-places';
-import {ThreadItem} from './thread-item';
+import {ProjectThreadRow} from './project-thread-row';
 import {useGitActions} from './use-git-actions';
 import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
@@ -420,12 +420,11 @@ export function ProjectThreads({
           )}
           <ul className="flex flex-col gap-px">
             {shownFallback.map(t => (
-              <ThreadItem
+              <ProjectThreadRow
                 key={t.id}
+                project={project}
                 thread={t}
                 active={t.id === shared.activeThreadId}
-                project={project}
-                nested
                 onOpen={onOpenThread}
               />
             ))}

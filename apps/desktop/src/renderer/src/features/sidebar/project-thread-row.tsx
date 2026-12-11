@@ -1,0 +1,40 @@
+import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+
+import {useFeatureFlag} from '@/features/feature-flags';
+
+import {ThreadListRow} from './thread-list-row';
+
+/**
+ * A thread in its project's sidebar list: one line, and when it is on the project's board, its stage as a quiet word
+ * after its title.
+ */
+export function ProjectThreadRow({
+  project,
+  thread,
+  active,
+  onOpen,
+}: {
+  project: Project;
+  thread: ThreadSummary;
+  active: boolean;
+  onOpen?: () => void;
+}): React.JSX.Element {
+  const boardOn = useFeatureFlag('board');
+  const stage =
+    boardOn && thread.board
+      ? (projectBoardStages(project.board).find(
+          s => s.id === thread.board!.stageId,
+        )?.name ?? thread.board.stageId)
+      : null;
+
+  return (
+    <ThreadListRow
+      thread={thread}
+      active={active}
+      title={stage ? `${thread.title} · Board · ${stage}` : thread.title}
+      note={stage}
+      onOpen={onOpen}
+    />
+  );
+}

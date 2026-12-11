@@ -25,7 +25,14 @@ import {newThreadKey} from '@/lib/places';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
-import {SidebarAction} from './sidebar-parts';
+import {
+  SidebarAction,
+  SidebarLabel,
+  SidebarMeta,
+  SidebarRow,
+  SidebarRowActions,
+  SidebarRowMain,
+} from './sidebar-parts';
 import {threadPlace} from './thread-place';
 
 /**
@@ -180,6 +187,48 @@ export function DraftItem({
         : undefined,
     });
   };
+
+  if (!showProject) {
+    return (
+      // Inside a project, drafts share the one-line anatomy of `ThreadListRow`: title, quiet "Draft" note (hidden on
+      // hover/focus so the archive action doesn't squeeze the title), and the draft's age at the right end.
+      <li ref={row} data-archive-row={key} className="scroll-mt-10">
+        <SidebarRow active={active}>
+          <SidebarRowMain
+            className="gap-2 pr-1"
+            title={title}
+            aria-label={`Draft: ${title}`}
+            onClick={open}
+          >
+            <SidebarLabel>{title}</SidebarLabel>
+            <SidebarMeta className="group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+              Draft
+            </SidebarMeta>
+          </SidebarRowMain>
+          {listed && (
+            <SidebarRowActions inline>
+              <SidebarAction
+                onClick={() => void archive()}
+                title="Archive draft"
+                aria-label="Archive draft"
+              >
+                <ArchiveIcon size={12} />
+              </SidebarAction>
+            </SidebarRowActions>
+          )}
+          {draftedAt !== undefined && (
+            <span
+              role="presentation"
+              className="flex h-full shrink-0 cursor-pointer items-center pr-2 pl-1"
+              onClick={open}
+            >
+              <SidebarMeta>{relativeTime(draftedAt)}</SidebarMeta>
+            </span>
+          )}
+        </SidebarRow>
+      </li>
+    );
+  }
 
   return (
     // The margin brings the section's caption above it into view too.
