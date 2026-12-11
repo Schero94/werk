@@ -79,7 +79,7 @@ export function dailyTotals(
   return [...totals.values()];
 }
 
-export const COST_PARTS = [
+const COST_PARTS = [
   {key: 'input', label: 'Input', color: 'bg-[#a39d93] dark:bg-[#c9c4bb]'},
   {key: 'cacheRead', label: 'Cache reads', color: 'bg-[#3c8f55]'},
   {key: 'cacheWrite', label: 'Cache writes', color: 'bg-[#d98a3d]'},
@@ -88,7 +88,7 @@ export const COST_PARTS = [
 
 type CostPart = (typeof COST_PARTS)[number]['key'];
 
-export interface Slice {
+interface Slice {
   id: string;
   label: string;
   cost: number;

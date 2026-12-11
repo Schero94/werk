@@ -47,7 +47,6 @@ export function MentionPicker({
   const listRef = useRef<HTMLDivElement>(null);
   const flat = sections.flatMap(s => s.rows);
   const selected = flat[active]?.mention;
-  let index = -1;
 
   useEffect(() => {
     listRef.current
@@ -82,44 +81,50 @@ export function MentionPicker({
                 {searching ? 'Looking…' : 'Nothing by that name'}
               </CommandNote>
             )}
-            {sections.map(s => (
-              <div key={s.label}>
-                <CommandLabel>{s.label}</CommandLabel>
-                {s.rows.map(r => {
-                  index += 1;
-                  const at = index;
+            {sections.map((s, si) => {
+              const offset = sections
+                .slice(0, si)
+                .reduce((n, prev) => n + prev.rows.length, 0);
 
-                  return (
-                    <CommandItem
-                      key={`${s.label}:${r.mention.target}`}
-                      data-item={at}
-                      active={at === active}
-                      onMouseMove={() => at !== active && onActive(at)}
-                      onClick={() => onPick(r.mention)}
-                      title={
-                        r.mention.kind === 'file' || r.mention.kind === 'folder'
-                          ? r.mention.target
-                          : undefined
-                      }
-                      // The same highlight as the ⌘K palette and the skills list.
-                      className={paletteItemClass}
-                    >
-                      <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
-                        <MentionIcon m={r.mention} dir={dir} size={14} />
-                      </span>
-                      <span className="max-w-[60%] shrink-0 truncate">
-                        {chipLabel(r.mention)}
-                      </span>
-                      {r.meta && (
-                        <CommandMeta className="ml-auto min-w-0 truncate pl-3">
-                          {r.meta}
-                        </CommandMeta>
-                      )}
-                    </CommandItem>
-                  );
-                })}
-              </div>
-            ))}
+              return (
+                <div key={s.label}>
+                  <CommandLabel>{s.label}</CommandLabel>
+                  {s.rows.map((r, ri) => {
+                    const at = offset + ri;
+
+                    return (
+                      <CommandItem
+                        key={`${s.label}:${r.mention.target}`}
+                        data-item={at}
+                        active={at === active}
+                        onMouseMove={() => at !== active && onActive(at)}
+                        onClick={() => onPick(r.mention)}
+                        title={
+                          r.mention.kind === 'file' ||
+                          r.mention.kind === 'folder'
+                            ? r.mention.target
+                            : undefined
+                        }
+                        // The same highlight as the ⌘K palette and the skills list.
+                        className={paletteItemClass}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
+                          <MentionIcon m={r.mention} dir={dir} size={14} />
+                        </span>
+                        <span className="max-w-[60%] shrink-0 truncate">
+                          {chipLabel(r.mention)}
+                        </span>
+                        {r.meta && (
+                          <CommandMeta className="ml-auto min-w-0 truncate pl-3">
+                            {r.meta}
+                          </CommandMeta>
+                        )}
+                      </CommandItem>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         </div>
         {selected && (

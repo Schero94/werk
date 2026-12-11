@@ -2,8 +2,8 @@ import {
   type ComponentProps,
   isValidElement,
   memo,
-  useRef,
-  useState,
+  useLayoutEffect,
+  useMemo,
 } from 'react';
 
 import {TranscriptView} from '@/features/transcript';
@@ -54,31 +54,45 @@ type Fn = (...args: unknown[]) => unknown;
  * The props with each callback, at the top or one object down (e.g. `keyFix.save`), swapped for one that keeps its
  * identity and calls the latest. One that comes or goes still does, since some hide buttons by being absent.
  */
-function useSteadyCallbacks<P extends object>(props: P): P {
-  const latest = useRef(props);
-  latest.current = props;
-  const [forwarders] = useState(() => new Map<string, Fn>());
+function createSteadyStore<P extends object>() {
+  let latest: P | undefined;
+  const forwarders = new Map<string, Fn>();
 
-  const forward = (path: [string] | [string, string]): Fn => {
-    const id = path.join('.');
-    let fn = forwarders.get(id);
+  return {
+    update(next: P) {
+      latest = next;
+    },
+    forward(path: [string] | [string, string]): Fn {
+      const id = path.join('.');
+      let fn = forwarders.get(id);
 
-    if (!fn) {
-      fn = (...args) => {
-        let target: unknown = latest.current;
-        for (const k of path)
-          target = (target as Record<string, unknown> | undefined)?.[k];
+      if (!fn) {
+        fn = (...args) => {
+          let target: unknown = latest;
+          for (const k of path)
+            target = (target as Record<string, unknown> | undefined)?.[k];
 
-        return typeof target === 'function'
-          ? (target as Fn)(...args)
-          : undefined;
-      };
+          return typeof target === 'function'
+            ? (target as Fn)(...args)
+            : undefined;
+        };
 
-      forwarders.set(id, fn);
-    }
+        forwarders.set(id, fn);
+      }
 
-    return fn;
+      return fn;
+    },
   };
+}
+
+function useSteadyCallbacks<P extends object>(props: P): P {
+  const store = useMemo(() => createSteadyStore<P>(), []);
+
+  useLayoutEffect(() => {
+    store.update(props);
+  });
+
+  const forward = store.forward;
 
   const out: Record<string, unknown> = {};
 

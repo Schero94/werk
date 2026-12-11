@@ -1,7 +1,7 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
 
-export interface BoardStageStateSnapshot {
+interface BoardStageStateSnapshot {
   currentStageId: string;
   status: string;
   stages: {

@@ -66,7 +66,7 @@ const clientKey = (client: McpSignInClient) => `client:${client}`;
 /** Where the tokens of every server signing in with `client` are kept: one sign-in covers them all. */
 export const clientAuthKey = (client: McpSignInClient) => `signin:${client}`;
 
-export function importedClient(
+function importedClient(
   store: AuthStore,
   client: McpSignInClient,
 ): ImportedClient | undefined {

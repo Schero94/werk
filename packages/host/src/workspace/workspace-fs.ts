@@ -96,7 +96,7 @@ function fuzzy(q: string, t: string): number {
 }
 
 /** How well a path matches a file-name search: hits in the file's own name beat hits in its folders. */
-export function pathScore(query: string, path: string): number {
+function pathScore(query: string, path: string): number {
   const q = query.toLowerCase().replace(/\s+/g, '');
   const p = path.toLowerCase();
   const name = p.slice(p.lastIndexOf('/') + 1);

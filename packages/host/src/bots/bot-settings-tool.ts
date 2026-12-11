@@ -250,7 +250,7 @@ function userAsked(events: readonly CoreEvent[]): boolean {
 }
 
 /** A stored bot as the settings page would save it again. */
-export function inputOf(bot: StoredBot): BotInput {
+function inputOf(bot: StoredBot): BotInput {
   const {
     id: _id,
     projectId: _p,

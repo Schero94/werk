@@ -38,26 +38,28 @@ function useLastProjectsPage(
   threadId: string | null,
   draft: Place | null,
 ): ProjectsPage | null {
-  const [lastPage, setLastPage] = useState(loadLastPage);
-
-  const keep = (page: ProjectsPage) => {
-    setLastPage(page);
-    saveLastPage(page);
-  };
-
-  useEffect(() => {
-    if (threadId) keep({threadId});
-  }, [threadId]);
-
+  const [stored, setStored] = useState(loadLastPage);
   const projectId = draft?.projectId ?? null;
   const worktreeId = draft?.worktreeId ?? null;
   const placement = draft?.placement;
 
-  useEffect(() => {
-    if (projectId) keep({draft: {projectId, worktreeId, placement}});
-  }, [projectId, worktreeId, placement]);
+  const current: ProjectsPage | null = threadId
+    ? {threadId}
+    : projectId
+      ? {draft: {projectId, worktreeId, placement}}
+      : null;
 
-  return lastPage;
+  if (current && JSON.stringify(current) !== JSON.stringify(stored)) {
+    setStored(current);
+  }
+
+  useEffect(() => {
+    if (threadId) saveLastPage({threadId});
+    else if (projectId)
+      saveLastPage({draft: {projectId, worktreeId, placement}});
+  }, [threadId, projectId, worktreeId, placement]);
+
+  return current ?? stored;
 }
 
 /** What the project column shows: Home (recent threads everywhere) or one project's threads. */

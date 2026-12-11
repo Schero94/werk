@@ -39,7 +39,7 @@ const ACCESS: Record<ApprovalPolicy, BotAccess> = {
 };
 
 /** Where a moved automation's files go in its bot's folder, so its routine can point at them. */
-export const MOVED_FILES = 'files';
+const MOVED_FILES = 'files';
 
 /**
  * The bot an automation becomes: named after it, with its prompt and schedule as its one routine, its project's folders

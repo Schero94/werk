@@ -45,7 +45,7 @@ export interface MessageQueueDeps {
 }
 
 /** How long a thread must be idle (no turn running, no recent activity) before a paused bot queue auto-resumes. */
-export const BOT_QUEUE_STALL_MS = 45_000;
+const BOT_QUEUE_STALL_MS = 45_000;
 
 interface ThreadQueue {
   messages: QueuedMessage[];

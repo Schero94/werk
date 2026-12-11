@@ -42,7 +42,7 @@ export interface MemoryDeps {
 }
 
 /** Long-term memory store implemented by either `PgMemoryStore` (Postgres/PGlite) or `JsonMemoryStore` (files/memory). */
-export type HostMemoryStore = MemoryStore & {
+type HostMemoryStore = MemoryStore & {
   adopt(
     entries: readonly MemoryEntry[],
     reason: string,

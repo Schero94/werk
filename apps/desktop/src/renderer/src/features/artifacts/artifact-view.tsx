@@ -125,7 +125,10 @@ function ErrorNotice({
   const fixing = sent && !queued && fix?.busy;
 
   const dismiss = useRef(onDismiss);
-  dismiss.current = onDismiss;
+  useLayoutEffect(() => {
+    dismiss.current = onDismiss;
+  });
+
   // One notice per mount; taken away (not dismissed by the user) when the frame goes.
   const notice = useRef<{id: string; gone: boolean} | null>(null);
 
@@ -1291,7 +1294,10 @@ function PageArtifactView({
 
   // Once the page has focus its keys stay in its frame; it passes Escape, Cmd+S, zoom keys/pinch and right-clicks on.
   const back = useRef(onBack);
-  back.current = onBack;
+  useLayoutEffect(() => {
+    back.current = onBack;
+  });
+
   const saveRef = useLatest(save);
   useEffect(() => {
     if (!active) return;

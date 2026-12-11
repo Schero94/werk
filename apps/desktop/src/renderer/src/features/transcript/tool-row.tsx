@@ -417,7 +417,7 @@ function RunningIndicator() {
  * An edit_file call's change, or a multi_edit call's edits, as the Changes page shows a file. The header carries the
  * path and line counts, so the tool's "Edited …" message isn't repeated under it.
  */
-export function EditDiff({
+function EditDiff({
   path,
   input,
 }: {
@@ -437,7 +437,7 @@ const NUMBERED_LINE = /^\s*(\d+)\|(.*)$/;
  * read_file output is "    12|code" lines, optionally followed by a "[N more lines…]" note. The lines show as the
  * Changes page shows a file: the same card and the same Monaco view, numbered from where the read started.
  */
-export function FileExcerpt({output, path}: {output: string; path: string}) {
+function FileExcerpt({output, path}: {output: string; path: string}) {
   const lines = output.split('\n');
   const matches = lines.map(l => NUMBERED_LINE.exec(l));
   const first = matches.findIndex(Boolean);

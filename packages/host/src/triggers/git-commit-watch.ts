@@ -6,7 +6,7 @@ import {LOG_FORMAT, parseLog} from '../git/parse';
 import type {CommittedInfo} from './loop-source';
 
 /** How long to wait after a ref change for git lockfiles and multi-step writes to settle. */
-export const COMMIT_WATCH_DEBOUNCE_MS = 150;
+const COMMIT_WATCH_DEBOUNCE_MS = 150;
 
 /** Max commit SHAs remembered per repo to avoid duplicate triggers. */
 const MAX_SEEN = 5000;
@@ -15,7 +15,7 @@ const MAX_SEEN = 5000;
 const COMMIT_REFLOG =
   /^(?:commit(?: \([^)]+\))?:|cherry-pick:|merge .+: Merge made\b)/;
 
-export interface WatchedProjectFolder {
+interface WatchedProjectFolder {
   projectId: string;
   folderPath: string;
 }

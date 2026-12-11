@@ -5,9 +5,6 @@ import type {
   Worktree,
 } from '@n8n-loop/protocol/host-api/types';
 
-/** How many threads a place lists before "N more". */
-export const THREAD_LIMIT = 5;
-
 /** A branch, as a caption on its own line under a place's name. */
 export const BRANCH_LINE =
   'flex max-w-full min-w-0 items-center gap-1 self-start type-caption leading-4';

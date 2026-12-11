@@ -69,7 +69,7 @@ function emitCwds(): void {
   for (const listener of cwdListeners) listener();
 }
 
-export function setTerminalCwd(terminalId: string, cwd: string): void {
+function setTerminalCwd(terminalId: string, cwd: string): void {
   if (cwdSnapshot.get(terminalId) === cwd) return;
   const next = new Map(cwdSnapshot);
   next.set(terminalId, cwd);
@@ -77,7 +77,7 @@ export function setTerminalCwd(terminalId: string, cwd: string): void {
   emitCwds();
 }
 
-export function clearTerminalCwd(terminalId: string): void {
+function clearTerminalCwd(terminalId: string): void {
   if (!cwdSnapshot.has(terminalId)) return;
   const next = new Map(cwdSnapshot);
   next.delete(terminalId);

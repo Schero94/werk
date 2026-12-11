@@ -4,19 +4,11 @@ import {
   type Catalog,
   type CatalogModel,
   defaultEffort,
-  type ProviderInfo,
 } from './catalog.ts';
 import type {ModelConfig} from './model-config.ts';
 
 export const BIFROST_PROVIDER_ID = 'bifrost';
 export const BIFROST_DOC_URL = 'https://docs.getbifrost.ai';
-
-export const BIFROST_PROVIDER_INFO: ProviderInfo = {
-  id: BIFROST_PROVIDER_ID,
-  name: 'Bifrost',
-  adapter: 'openai-compatible',
-  env: ['BIFROST_API_KEY'],
-};
 
 /** Known Bifrost API suffixes a user might paste; stripped so we store the gateway root URL. */
 const GATEWAY_API_SUFFIX =

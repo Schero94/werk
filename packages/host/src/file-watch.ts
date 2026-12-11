@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {git} from './git/git';
 
 /** How long changes are gathered before the folders they touched are pushed. */
-export const WATCH_DEBOUNCE_MS = 100;
+const WATCH_DEBOUNCE_MS = 100;
 
 /**
  * Churn nobody browses and build/test caches that flood FSEvents during builds and test runs without changing
@@ -217,9 +217,9 @@ export class FileWatch {
 const GIT_STATE_FILES = new Set(['HEAD', 'index', 'packed-refs', 'config']);
 
 /** How long after a change the checkout is said to have changed, and the min/max time between two sayings. */
-export const CHECKOUT_DELAY_MS = 125;
-export const CHECKOUT_GAP_MS = 3000;
-export const CHECKOUT_MAX_GAP_MS = 10_000;
+const CHECKOUT_DELAY_MS = 125;
+const CHECKOUT_GAP_MS = 3000;
+const CHECKOUT_MAX_GAP_MS = 10_000;
 
 /**
  * Watches a checkout for anything that changes what git status says: its files, and git's own record of the index,

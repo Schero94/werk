@@ -37,7 +37,7 @@ export function isLegacyThreadBlobKey(key: string): boolean {
  *   already persisted as a downscaled attachment under `threads/<id>/<uuid>.png` via `saveImage`).
  * - `threads/<id>/previews/<key>.thumbs/...`: local thumbnail cache regenerated on demand.
  */
-export function isLocalOnlyThreadBlobKey(key: string): boolean {
+function isLocalOnlyThreadBlobKey(key: string): boolean {
   return (
     /^threads\/[^/]+\/browser\//.test(key) ||
     /^threads\/[^/]+\/previews\/[^/]+\.thumbs\//.test(key)

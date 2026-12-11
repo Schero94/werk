@@ -49,6 +49,7 @@ interface Props {
   onAsk?: (key: string, text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
+  sideBySide?: boolean;
   notes?: DiffNote[];
 }
 
@@ -74,6 +75,7 @@ export function DiffViewer(props: Props) {
   } = props;
 
   const lineNumbers = props.lineNumbers ?? true;
+  const sideBySide = props.sideBySide ?? false;
   const canAsk = Boolean(props.onAsk);
   const deletedFile = modified === '' && original !== '';
   const wholeFile = deletedFile || (original === '' && modified !== '');
@@ -93,9 +95,15 @@ export function DiffViewer(props: Props) {
 
   // The editor that shows the file and takes comments: the diff's modified side, or the plain editor.
   const [editor, setEditor] = useState<monaco.editor.ICodeEditor | null>(null);
+  // In side-by-side mode, the original pane is a full editor too and hosts old-side comments and notes.
+  const [origEditor, setOrigEditor] =
+    useState<monaco.editor.ICodeEditor | null>(null);
+
   // Handlers change every render; the editor's listeners and zones read the latest through this.
   const latest = useRef(props);
-  latest.current = props;
+  useLayoutEffect(() => {
+    latest.current = props;
+  });
 
   useEffect(() => {
     const language = languageFor(path);
@@ -115,6 +123,7 @@ export function DiffViewer(props: Props) {
     const commentSide = whole === 'deleted' ? 'old' : 'new';
     let diff: monaco.editor.IStandaloneDiffEditor | null = null;
     let side: monaco.editor.ICodeEditor;
+    let orig: monaco.editor.ICodeEditor | null = null;
     let revealFrame = 0;
     let revealed = false;
     // Until the diff is worked out the editor holds the whole file, with nothing folded away yet. Keep it hidden
@@ -185,7 +194,8 @@ export function DiffViewer(props: Props) {
       diff = monaco.editor.createDiffEditor(hostEl, {
         ...options,
         originalEditable: false,
-        renderSideBySide: false,
+        renderSideBySide: sideBySide,
+        useInlineViewWhenSpaceIsTooSmall: false,
         renderIndicators: true,
         renderMarginRevertIcon: false,
         renderOverviewRuler: false,
@@ -215,22 +225,28 @@ export function DiffViewer(props: Props) {
         }
       });
 
-      // In the unified view the modified editor shows everything, so it sets the height and takes comments.
+      // In the unified view the modified editor shows everything; in side-by-side mode both panes are live.
       side = diff.getModifiedEditor();
+      orig = sideBySide ? diff.getOriginalEditor() : null;
 
       if (lineNumbers) {
-        // The unified view keeps a sliver of the original editor to the left for its line numbers, which made two
-        // number columns. There's one instead: added and unchanged lines show their new number, added ones in the
-        // insert colour, and removed lines a "−" in its place (see the CSS).
-        diff
-          .getOriginalEditor()
-          .updateOptions({lineNumbers: 'off', lineDecorationsWidth: 0});
+        if (!sideBySide) {
+          // The unified view keeps a sliver of the original editor to the left for its line numbers, which made two
+          // number columns. There's one instead: added and unchanged lines show their new number, added ones in the
+          // insert colour, and removed lines a "−" in its place (see the CSS).
+          diff
+            .getOriginalEditor()
+            .updateOptions({lineNumbers: 'off', lineDecorationsWidth: 0});
+        }
 
         const added = side.createDecorationsCollection();
+        const removed = orig?.createDecorationsCollection();
         const shown = diff;
-        const markAdded = () =>
+
+        const markChangedNumbers = () => {
+          const changes = shown.getLineChanges() ?? [];
           added.set(
-            (shown.getLineChanges() ?? [])
+            changes
               .filter(c => c.modifiedEndLineNumber > 0)
               .map(c => ({
                 range: new monaco.Range(
@@ -246,8 +262,26 @@ export function DiffViewer(props: Props) {
               })),
           );
 
-        diff.onDidUpdateDiff(markAdded);
-        markAdded();
+          removed?.set(
+            changes
+              .filter(c => c.originalEndLineNumber > 0)
+              .map(c => ({
+                range: new monaco.Range(
+                  c.originalStartLineNumber,
+                  1,
+                  c.originalEndLineNumber,
+                  1,
+                ),
+                options: {
+                  isWholeLine: true,
+                  lineNumberClassName: 'review-number-delete',
+                },
+              })),
+          );
+        };
+
+        diff.onDidUpdateDiff(markChangedNumbers);
+        markChangedNumbers();
       }
     }
 
@@ -263,7 +297,12 @@ export function DiffViewer(props: Props) {
       // While the tab is hidden (`display: none`, width 0), Monaco can't measure wrapped lines. Skip sizing until
       // the host has real width.
       if (host.current.clientWidth === 0) return;
-      const height = Math.max(side.getContentHeight(), 20);
+      const height = Math.max(
+        side.getContentHeight(),
+        orig ? orig.getContentHeight() : 0,
+        20,
+      );
+
       const next = folded ? height : Math.min(height, UNFOLDED_HEIGHT);
       const px = `${next}px`;
 
@@ -282,6 +321,7 @@ export function DiffViewer(props: Props) {
 
     resizeObserver.observe(hostEl);
     side.onDidContentSizeChange(fit);
+    orig?.onDidContentSizeChange(fit);
     fit();
 
     // Whole-file added/deleted views are already "folded" and don't wait on the diff worker; lay out and reveal
@@ -321,7 +361,6 @@ export function DiffViewer(props: Props) {
       scroller.scrollBy({top: top - view.top - view.height / 3});
     });
 
-    const glyph = side.createDecorationsCollection();
     const hoverable = [
       monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS,
       monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS,
@@ -329,111 +368,150 @@ export function DiffViewer(props: Props) {
       monaco.editor.MouseTargetType.CONTENT_EMPTY,
     ];
 
-    side.onMouseMove(e => {
-      if (!latest.current.onStartDraft) return;
-      const line = e.target.position?.lineNumber;
-      if (drag) return glyph.clear();
+    const wireCommenting = (
+      targetEditor: monaco.editor.ICodeEditor,
+      model: monaco.editor.ITextModel,
+      draftSide: 'new' | 'old',
+      anchorFor: (endLine: number) => number,
+    ) => {
+      const glyph = targetEditor.createDecorationsCollection();
+      // Pressing the "+" and dragging to another line comments on every line between, as on GitHub. Without a
+      // drag, a selection the line falls in sets the range instead.
+      const dragRange = targetEditor.createDecorationsCollection();
+      let drag: {from: number; to: number} | null = null;
 
-      if (line && hoverable.includes(e.target.type)) {
-        glyph.set([
+      targetEditor.onMouseMove(e => {
+        if (!latest.current.onStartDraft) return;
+        const line = e.target.position?.lineNumber;
+        if (drag) return glyph.clear();
+
+        if (line && hoverable.includes(e.target.type)) {
+          glyph.set([
+            {
+              range: new monaco.Range(line, 1, line, 1),
+              options: {linesDecorationsClassName: 'review-add-glyph'},
+            },
+          ]);
+        } else {
+          glyph.clear();
+        }
+      });
+
+      targetEditor.onMouseLeave(() => glyph.clear());
+
+      const showDrag = () => {
+        if (!drag) return dragRange.clear();
+        const [start, end] = [
+          Math.min(drag.from, drag.to),
+          Math.max(drag.from, drag.to),
+        ];
+
+        dragRange.set([
           {
-            range: new monaco.Range(line, 1, line, 1),
-            options: {linesDecorationsClassName: 'review-add-glyph'},
+            range: new monaco.Range(start, 1, end, 1),
+            options: {
+              isWholeLine: true,
+              className: 'review-draft-line',
+              linesDecorationsClassName: 'review-draft-gutter',
+            },
           },
         ]);
-      } else {
-        glyph.clear();
-      }
-    });
+      };
 
-    side.onMouseLeave(() => glyph.clear());
-    // Pressing the "+" and dragging to another line comments on every line between, as on GitHub. Without a
-    // drag, a selection the line falls in sets the range instead.
-    const dragRange = side.createDecorationsCollection();
-    let drag: {from: number; to: number} | null = null;
+      const finishDrag = () => {
+        if (!drag) return;
+        let [start, end] = [
+          Math.min(drag.from, drag.to),
+          Math.max(drag.from, drag.to),
+        ];
 
-    const showDrag = () => {
-      if (!drag) return dragRange.clear();
-      const [start, end] = [
-        Math.min(drag.from, drag.to),
-        Math.max(drag.from, drag.to),
-      ];
+        drag = null;
+        dragRange.clear();
+        const selection = targetEditor.getSelection();
 
-      dragRange.set([
-        {
-          range: new monaco.Range(start, 1, end, 1),
-          options: {
-            isWholeLine: true,
-            className: 'review-draft-line',
-            linesDecorationsClassName: 'review-draft-gutter',
-          },
-        },
-      ]);
-    };
+        if (
+          start === end &&
+          selection &&
+          !selection.isEmpty() &&
+          start >= selection.startLineNumber &&
+          start <= selection.endLineNumber
+        ) {
+          start = selection.startLineNumber;
+          end = selection.endLineNumber;
+          if (selection.endColumn === 1 && end > start) end -= 1;
+        }
 
-    const finishDrag = () => {
-      if (!drag) return;
-      let [start, end] = [
-        Math.min(drag.from, drag.to),
-        Math.max(drag.from, drag.to),
-      ];
+        // Monaco selects the lines the drag passed over; the highlight takes over from here.
+        targetEditor.setSelection(new monaco.Selection(start, 1, start, 1));
+        const code = model.getValueInRange(
+          new monaco.Range(start, 1, end, model.getLineMaxColumn(end)),
+        );
 
-      drag = null;
-      dragRange.clear();
-      const selection = side.getSelection();
+        latest.current.onStartDraft?.({
+          side: draftSide,
+          startLine: start,
+          endLine: end,
+          anchor: anchorFor(end),
+          code,
+        });
+      };
 
-      if (
-        start === end &&
-        selection &&
-        !selection.isEmpty() &&
-        start >= selection.startLineNumber &&
-        start <= selection.endLineNumber
-      ) {
-        start = selection.startLineNumber;
-        end = selection.endLineNumber;
-        if (selection.endColumn === 1 && end > start) end -= 1;
-      }
+      targetEditor.onMouseDown(e => {
+        const onPlus =
+          e.target.type ===
+            monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS &&
+          e.target.element?.classList.contains('review-add-glyph');
 
-      // Monaco selects the lines the drag passed over; the highlight takes over from here.
-      side.setSelection(new monaco.Selection(start, 1, start, 1));
-      const code = shownModel.getValueInRange(
-        new monaco.Range(start, 1, end, shownModel.getLineMaxColumn(end)),
-      );
-
-      latest.current.onStartDraft?.({
-        side: commentSide,
-        startLine: start,
-        endLine: end,
-        anchor: end,
-        code,
+        if (!onPlus || !e.target.position) return;
+        const line = e.target.position.lineNumber;
+        drag = {from: line, to: line};
+        showDrag();
       });
+
+      // Monaco has no public drag event and captures the pointer while pressed, so the window follows it.
+      const onDragMove = (e: MouseEvent) => {
+        if (!drag) return;
+        const target = targetEditor.getTargetAtClientPoint(
+          e.clientX,
+          e.clientY,
+        );
+
+        const line = target?.position?.lineNumber;
+        if (!line || line === drag.to) return;
+        drag.to = line;
+        showDrag();
+      };
+
+      window.addEventListener('mousemove', onDragMove);
+      targetEditor.onMouseUp(finishDrag);
+      window.addEventListener('mouseup', finishDrag);
+
+      return () => {
+        window.removeEventListener('mouseup', finishDrag);
+        window.removeEventListener('mousemove', onDragMove);
+      };
     };
 
-    side.onMouseDown(e => {
-      const onPlus =
-        e.target.type ===
-          monaco.editor.MouseTargetType.GUTTER_LINE_DECORATIONS &&
-        e.target.element?.classList.contains('review-add-glyph');
+    const unwireMain = wireCommenting(
+      side,
+      shownModel,
+      commentSide,
+      end => end,
+    );
 
-      if (!onPlus || !e.target.position) return;
-      const line = e.target.position.lineNumber;
-      drag = {from: line, to: line};
-      showDrag();
-    });
-
-    // Monaco has no public drag event and captures the pointer while pressed, so the window follows it.
-    const onDragMove = (e: MouseEvent) => {
-      if (!drag) return;
-      const target = side.getTargetAtClientPoint(e.clientX, e.clientY);
-      const line = target?.position?.lineNumber;
-      if (!line || line === drag.to) return;
-      drag.to = line;
-      showDrag();
-    };
-
-    window.addEventListener('mousemove', onDragMove);
-    side.onMouseUp(finishDrag);
-    window.addEventListener('mouseup', finishDrag);
+    const unwireOrig = orig
+      ? wireCommenting(
+          orig,
+          originalModel,
+          'old',
+          end =>
+            noteAnchor(
+              {key: '', side: 'old', line: end, node: null},
+              false,
+              diff?.getLineChanges() ?? null,
+            ) ?? end,
+        )
+      : null;
 
     // Removed lines are a block Monaco renders between the lines, with its own "copy" lightbulb menu. That menu
     // is hidden in CSS and kept from clicks here, and hovering a removed line offers a comment instead.
@@ -559,11 +637,11 @@ export function DiffViewer(props: Props) {
       e.preventDefault();
     };
 
-    document.addEventListener('copy', onCopy);
+    if (!sideBySide) document.addEventListener('copy', onCopy);
     const el = frame.current!;
 
     const onMove = (e: MouseEvent) => {
-      if (!diff || !latest.current.onStartDraft) return;
+      if (!diff || sideBySide || !latest.current.onStartDraft) return;
       // The "+" sits left of the removed block, so moving onto it would otherwise count as leaving the line and
       // hide it before it could be clicked.
       if ((e.target as Element).closest?.('.review-add-float')) return;
@@ -597,22 +675,36 @@ export function DiffViewer(props: Props) {
         e.stopPropagation();
     };
 
-    el.addEventListener('mousemove', onMove);
-    el.addEventListener('mouseleave', onLeave);
-    el.addEventListener('mousedown', blockMenu, true);
+    if (!sideBySide) {
+      el.addEventListener('mousemove', onMove);
+      el.addEventListener('mouseleave', onLeave);
+      el.addEventListener('mousedown', blockMenu, true);
+    }
 
-    setEditor(side);
+    let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed) {
+        setEditor(side);
+        setOrigEditor(orig);
+      }
+    });
 
     return () => {
+      disposed = true;
       resizeObserver.disconnect();
-      document.removeEventListener('copy', onCopy);
-      el.removeEventListener('mousemove', onMove);
-      el.removeEventListener('mouseleave', onLeave);
-      el.removeEventListener('mousedown', blockMenu, true);
-      window.removeEventListener('mouseup', finishDrag);
-      window.removeEventListener('mousemove', onDragMove);
+
+      if (!sideBySide) {
+        document.removeEventListener('copy', onCopy);
+        el.removeEventListener('mousemove', onMove);
+        el.removeEventListener('mouseleave', onLeave);
+        el.removeEventListener('mousedown', blockMenu, true);
+      }
+
+      unwireMain();
+      unwireOrig?.();
       setRemovedPlus(null);
       setEditor(null);
+      setOrigEditor(null);
       setLineChanges(null);
       if (revealFrame) cancelAnimationFrame(revealFrame);
       hostEl.style.visibility = '';
@@ -620,15 +712,136 @@ export function DiffViewer(props: Props) {
       originalModel.dispose();
       modifiedModel.dispose();
     };
-  }, [path, original, modified, lineNumbers]);
+  }, [path, original, modified, lineNumbers, sideBySide]);
 
-  // A removed line's draft is in Monaco's removed-lines block, which can't be decorated. A deleted file's lines
-  // are the plain editor's own, so its drafts are "old" and can be.
+  // In unified mode, a removed line's draft is in Monaco's removed-lines block and can't be decorated; in
+  // side-by-side mode, the original pane is a full editor so old-side drafts highlight there.
   const highlightKey = drafts
     .filter(d => d.side === 'new' || deletedFile)
     .map(d => `${d.startLine}:${d.endLine}`)
     .join(',');
 
+  const origHighlightKey = origEditor
+    ? drafts
+        .filter(d => d.side === 'old')
+        .map(d => `${d.startLine}:${d.endLine}`)
+        .join(',')
+    : '';
+
+  useDraftHighlights(editor, highlightKey);
+  useDraftHighlights(origEditor, origHighlightKey);
+
+  // Comments and open drafts keep one zone and React root each while their key and place stay, so a half-typed
+  // comment survives the parent rendering again (e.g. git status refreshes or review updates).
+  const commentItems: ViewZoneItem[] = [];
+  const origCommentItems: ViewZoneItem[] = [];
+
+  for (const c of comments) {
+    const onOrig = Boolean(origEditor) && c.side === 'old';
+    (onOrig ? origCommentItems : commentItems).push({
+      key: `comment:${c.id}`,
+      line: onOrig ? c.endLine : c.anchor,
+      // A high ordinal puts comments after Monaco's removed-lines block when both follow the same line.
+      ordinal: 100_000,
+      initialHeight: 120,
+      node: (
+        <CommentCard
+          comment={c}
+          onDelete={() => latest.current.onDeleteComment?.(c.id)}
+        />
+      ),
+    });
+  }
+
+  for (const d of drafts) {
+    const onOrig = Boolean(origEditor) && d.side === 'old';
+    (onOrig ? origCommentItems : commentItems).push({
+      key: `draft:${d.key}`,
+      line: onOrig ? d.endLine : d.anchor,
+      ordinal: 100_001,
+      initialHeight: 120,
+      node: (
+        <DraftCard
+          label={lineLabel(d)}
+          initialText={d.text}
+          onChangeText={text => latest.current.onChangeDraft?.(d.key, text)}
+          onCancel={() => latest.current.onCancelDraft?.(d.key)}
+          onSubmit={text => latest.current.onAddComment?.(d.key, text)}
+          onAsk={
+            canAsk ? text => latest.current.onAsk?.(d.key, text) : undefined
+          }
+        />
+      ),
+    });
+  }
+
+  useViewZones(editor, commentItems);
+  useViewZones(origEditor, origCommentItems);
+
+  // Notes sit below Monaco's removed-lines block and above pending comments on the same line.
+  const noteItems: ViewZoneItem[] = [];
+  const origNoteItems: ViewZoneItem[] = [];
+
+  for (const n of notes) {
+    if (origEditor && n.side === 'old') {
+      origNoteItems.push({
+        key: n.key,
+        line: n.line,
+        ordinal: 50_000,
+        initialHeight: 80,
+        node: n.node,
+      });
+
+      continue;
+    }
+
+    const line = noteAnchor(n, wholeFile, lineChanges);
+    if (line === null) continue;
+    noteItems.push({
+      key: n.key,
+      line,
+      ordinal: 50_000,
+      initialHeight: 80,
+      node: n.node,
+    });
+  }
+
+  useViewZones(editor, noteItems);
+  useViewZones(origEditor, origNoteItems);
+
+  return (
+    <div ref={frame} className="relative">
+      <div
+        ref={host}
+        className={cn(
+          'review-diff w-full',
+          lineNumbers && 'review-diff-numbered',
+          sideBySide && !wholeFile && 'review-diff-split',
+        )}
+      />
+      {removedPlus && (
+        <button
+          type="button"
+          aria-label="Comment on this removed line"
+          className="review-add-float"
+          style={{top: removedPlus.top + 2, left: removedPlus.left - 17}}
+          onMouseDown={e => e.preventDefault()}
+          onClick={() => {
+            latest.current.onStartDraft?.(removedPlus.draft);
+            setRemovedPlus(null);
+          }}
+        >
+          +
+        </button>
+      )}
+    </div>
+  );
+}
+
+function useDraftHighlights(
+  editor: monaco.editor.ICodeEditor | null,
+  highlightKey: string,
+) {
   useEffect(() => {
     if (!editor || !highlightKey) return;
     const ranges = highlightKey.split(',').map(pair => {
@@ -654,91 +867,6 @@ export function DiffViewer(props: Props) {
       }
     };
   }, [editor, highlightKey]);
-
-  // Comments and open drafts keep one zone and React root each while their key and place stay, so a half-typed
-  // comment survives the parent rendering again (e.g. git status refreshes or review updates).
-  const commentItems: ViewZoneItem[] = comments.map(c => ({
-    key: `comment:${c.id}`,
-    line: c.anchor,
-    // A high ordinal puts comments after Monaco's removed-lines block when both follow the same line.
-    ordinal: 100_000,
-    initialHeight: 120,
-    node: (
-      <CommentCard
-        comment={c}
-        onDelete={() => latest.current.onDeleteComment?.(c.id)}
-      />
-    ),
-  }));
-
-  for (const d of drafts) {
-    commentItems.push({
-      key: `draft:${d.key}`,
-      line: d.anchor,
-      ordinal: 100_001,
-      initialHeight: 120,
-      node: (
-        <DraftCard
-          label={lineLabel(d)}
-          initialText={d.text}
-          onChangeText={text => latest.current.onChangeDraft?.(d.key, text)}
-          onCancel={() => latest.current.onCancelDraft?.(d.key)}
-          onSubmit={text => latest.current.onAddComment?.(d.key, text)}
-          onAsk={
-            canAsk ? text => latest.current.onAsk?.(d.key, text) : undefined
-          }
-        />
-      ),
-    });
-  }
-
-  useViewZones(editor, commentItems);
-
-  // Notes sit below Monaco's removed-lines block and above pending comments on the same line.
-  const noteItems: ViewZoneItem[] = notes.flatMap(n => {
-    const line = noteAnchor(n, wholeFile, lineChanges);
-
-    return line === null
-      ? []
-      : [
-          {
-            key: n.key,
-            line,
-            ordinal: 50_000,
-            initialHeight: 80,
-            node: n.node,
-          },
-        ];
-  });
-
-  useViewZones(editor, noteItems);
-
-  return (
-    <div ref={frame} className="relative">
-      <div
-        ref={host}
-        className={cn(
-          'review-diff w-full',
-          lineNumbers && 'review-diff-numbered',
-        )}
-      />
-      {removedPlus && (
-        <button
-          type="button"
-          aria-label="Comment on this removed line"
-          className="review-add-float"
-          style={{top: removedPlus.top + 2, left: removedPlus.left - 17}}
-          onMouseDown={e => e.preventDefault()}
-          onClick={() => {
-            latest.current.onStartDraft?.(removedPlus.draft);
-            setRemovedPlus(null);
-          }}
-        >
-          +
-        </button>
-      )}
-    </div>
-  );
 }
 
 interface ViewZoneItem {

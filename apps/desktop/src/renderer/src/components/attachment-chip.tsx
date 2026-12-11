@@ -1,6 +1,6 @@
 import type {PreviewMessage} from '@n8n-loop/protocol/host-api/preview';
 import {ExternalLinkIcon} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {FileIcon, XIcon} from '@/components/icons';
 import {ImageMenu} from '@/components/image-menu';
@@ -153,7 +153,10 @@ function FileViewer({
   // A page with focus keeps its keys in its frame; it posts the Escape presses it didn't use, which close the dialog.
   const body = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
-  close.current = onClose;
+  useLayoutEffect(() => {
+    close.current = onClose;
+  });
+
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;

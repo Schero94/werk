@@ -26,7 +26,7 @@ const isString = (v: unknown): v is string => typeof v === 'string';
  * the place of the file tab it replaced, so it stays where that tab was. Other tabs missing from `ids` keep their
  * place, since terminals and artifacts arrive a moment after the thread does; closing a tab forgets it.
  */
-export function arrange(kept: readonly string[], ids: readonly string[]) {
+function arrange(kept: readonly string[], ids: readonly string[]) {
   const now = new Set(ids);
   const fresh = ids.filter(id => !kept.includes(id));
   const placed = kept.flatMap(id => {

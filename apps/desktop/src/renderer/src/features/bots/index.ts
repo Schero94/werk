@@ -1,10 +1,8 @@
 export {BotFace} from './bot-face';
-export {botLook, botPeers} from './bot-look';
-export {botColor, moodOf} from './bot-palette';
-export {BotHeader, BotHello} from './bot-hello';
+export {botPeers} from './bot-look';
+export {moodOf} from './bot-palette';
 export {confirmDeleteBot} from './bot-delete';
 export {FoldersPanel} from './bot-folders';
-export {BotPages} from './bot-pages';
 export {BotRequestsScope, RequestsLine, RequestsPanel} from './bot-requests';
 export {BotsNav} from './bots-nav';
 export {runRoutineNow} from './run-routine';

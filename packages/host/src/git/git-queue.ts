@@ -45,7 +45,7 @@ const samePlace = (a: GitPlace, b: GitPlace) =>
   (a.worktreeId !== null || a.placement === b.placement);
 
 /** Every place a job touches: its primary place plus any extras in `also`. */
-export function jobPlaces(
+function jobPlaces(
   job: Pick<GitJob, 'projectId' | 'worktreeId' | 'placement' | 'also'>,
 ): GitPlace[] {
   const out: GitPlace[] = [placeOf(job)];

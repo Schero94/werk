@@ -136,7 +136,7 @@ export class BotNotices {
 }
 
 /** What each card of a turn that expired unanswered asked. */
-export function skippedIn(turn: readonly CoreEvent[]): string[] {
+function skippedIn(turn: readonly CoreEvent[]): string[] {
   const expired = new Set(
     turn.flatMap(e =>
       e.type === 'approval.resolved' && e.expired ? [e.requestId] : [],

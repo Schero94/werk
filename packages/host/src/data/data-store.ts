@@ -15,7 +15,7 @@ export interface Change {
   reordered?: true;
 }
 
-export const ORDER_ID = '*';
+const ORDER_ID = '*';
 
 /**
  * Where a reader got to in a store's changes. The epoch names this run of the store: a cursor from another run (the

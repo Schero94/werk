@@ -20,7 +20,7 @@ import {LruMap} from '@/lib/lru-map';
 import type {FileChange} from './file-changes';
 import type {GitError, GitErrorAction} from './git-error-summary';
 
-export type {GitError, GitErrorAction};
+export type {GitError};
 
 export interface GitActions {
   state: GitState | null;
@@ -132,9 +132,14 @@ export function useGitState(
     state: GitState | null;
   }>(() => ({key, state: (key && stateCache.get(key)) || null}));
 
+  const paths = changes.map(c => c.path).join('\n');
   // Until the new thread's state arrives, show what it was last time, never the thread before's.
   const state =
-    entry.key === key ? entry.state : (key && stateCache.get(key)) || null;
+    !threadId || !paths
+      ? null
+      : entry.key === key
+        ? entry.state
+        : (key && stateCache.get(key)) || null;
 
   const setState = useCallback(
     (s: GitState | null) => {
@@ -145,26 +150,37 @@ export function useGitState(
   );
 
   const [busy, setBusy] = useState<GitActions['busy']>(null);
-  const [error, setError] = useState<GitError | null>(null);
-  const clearError = useCallback(() => setError(null), []);
+  // Clear a previous thread/checkout's error only when switching away, never on background checkout refreshes
+  // (e.g. a failing pre-commit hook touching files would otherwise wipe its own error via the file watcher).
+  const [errorState, setErrorState] = useState<{
+    key: string | null;
+    error: GitError | null;
+  }>({key: null, error: null});
+
+  const error = errorState.key === key ? errorState.error : null;
+  const keyRef = useRef(key);
+  useLayoutEffect(() => {
+    keyRef.current = key;
+  }, [key]);
+
+  const setError = useCallback(
+    (next: GitError | null) =>
+      setErrorState({key: keyRef.current, error: next}),
+    [],
+  );
+
+  const clearError = useCallback(() => setError(null), [setError]);
   const [version, setVersion] = useState(0);
   const [indexVersion, setIndexVersion] = useState(0);
   const outside = useCheckoutWatch(at);
-  const paths = changes.map(c => c.path).join('\n');
   const edits = changes.reduce((n, c) => n + c.hunks.length, 0);
   const shownThread = useRef<string | null>(null);
   // The thread and paths git last answered for, so a first answer still on its way can be told from a failed one.
   const asked = `${threadId}\n${paths}`;
   const [answered, setAnswered] = useState<string | null>(null);
 
-  // Clear a previous thread/checkout's error only when switching away, never on background checkout refreshes
-  // (e.g. a failing pre-commit hook touching files would otherwise wipe its own error via the file watcher).
   useEffect(() => {
-    setError(null);
-  }, [key]);
-
-  useEffect(() => {
-    if (!threadId || !paths) return setState(null);
+    if (!threadId || !paths) return undefined;
     let live = true;
     const refresh = () =>
       host
@@ -204,26 +220,29 @@ export function useGitState(
     latestRef.current = {at, threadId, paths, setState};
   }, [at, threadId, paths, setState]);
 
-  const commit = useCallback(async (message: string, shared?: SharedChoice) => {
-    const {threadId: tid, paths: p, setState: set} = latestRef.current;
-    if (!tid || !p) return false;
-    setBusy('commit');
-    setError(null);
+  const commit = useCallback(
+    async (message: string, shared?: SharedChoice) => {
+      const {threadId: tid, paths: p, setState: set} = latestRef.current;
+      if (!tid || !p) return false;
+      setBusy('commit');
+      setError(null);
 
-    try {
-      set(await host.commitChanges(tid, p.split('\n'), message, shared));
+      try {
+        set(await host.commitChanges(tid, p.split('\n'), message, shared));
 
-      setVersion(v => v + 1);
+        setVersion(v => v + 1);
 
-      return true;
-    } catch (err) {
-      setError({action: 'commit', message: ipcErrorMessage(err)});
+        return true;
+      } catch (err) {
+        setError({action: 'commit', message: ipcErrorMessage(err)});
 
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  }, []);
+        return false;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [setError],
+  );
 
   const sharedChanges = useCallback(async () => {
     const {threadId: tid, paths: p} = latestRef.current;
@@ -253,7 +272,7 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [],
+    [setError],
   );
 
   const push = useCallback(async () => {
@@ -269,7 +288,7 @@ export function useGitState(
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [setError]);
 
   const pull = useCallback(async () => {
     const {at: curAt, paths: p, setState: set} = latestRef.current;
@@ -291,34 +310,37 @@ export function useGitState(
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [setError]);
 
-  const discard = useCallback(async (files: string[], stage?: 'unstaged') => {
-    const {
-      at: curAt,
-      threadId: tid,
-      paths: p,
-      setState: set,
-    } = latestRef.current;
+  const discard = useCallback(
+    async (files: string[], stage?: 'unstaged') => {
+      const {
+        at: curAt,
+        threadId: tid,
+        paths: p,
+        setState: set,
+      } = latestRef.current;
 
-    if (!curAt) return null;
-    setBusy('discard');
-    setError(null);
+      if (!curAt) return null;
+      setBusy('discard');
+      setError(null);
 
-    try {
-      const skipped = await host.discardChanges(curAt, files, stage);
-      if (tid && p) set(await host.getGitState(tid, p.split('\n')));
-      setVersion(v => v + 1);
+      try {
+        const skipped = await host.discardChanges(curAt, files, stage);
+        if (tid && p) set(await host.getGitState(tid, p.split('\n')));
+        setVersion(v => v + 1);
 
-      return skipped;
-    } catch (err) {
-      setError({action: 'discard', message: ipcErrorMessage(err)});
+        return skipped;
+      } catch (err) {
+        setError({action: 'discard', message: ipcErrorMessage(err)});
 
-      return null;
-    } finally {
-      setBusy(null);
-    }
-  }, []);
+        return null;
+      } finally {
+        setBusy(null);
+      }
+    },
+    [setError],
+  );
 
   /** Runs an index change, then refreshes what the index and a commit move: git state, and with a commit, the diffs. */
   const changeIndex = useCallback(
@@ -350,7 +372,7 @@ export function useGitState(
         setBusy(null);
       }
     },
-    [],
+    [setError],
   );
 
   const stage = useCallback(

@@ -82,14 +82,14 @@ export interface Gate {
 }
 
 /** Context available when deciding whether a tool call may run in parallel with other calls from the same reply. */
-export interface ToolConcurrencyContext {
+interface ToolConcurrencyContext {
   policy: ApprovalPolicy;
   parentPolicy?: ApprovalPolicy;
   workspace: WorkspaceView;
 }
 
 /** Whether a tool call can run concurrently with other concurrent calls from the same model reply. */
-export type ToolConcurrency<TInput = unknown> =
+type ToolConcurrency<TInput = unknown> =
   | boolean
   | ((input: TInput, ctx: ToolConcurrencyContext) => boolean);
 

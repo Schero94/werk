@@ -18,7 +18,7 @@ export interface TerminalSettings {
   scrollback: number;
 }
 
-export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
   fontFamily: '',
   fontSize: null,
   lineHeight: null,

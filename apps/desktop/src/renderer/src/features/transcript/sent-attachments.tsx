@@ -22,34 +22,34 @@ function useAttachmentPreview(threadId: string, attachment: Attachment) {
     kind === 'svg' ? previewSrc(attachmentUrl(threadId, attachment.id)) : null;
 
   const isImage = attachment.mediaType.startsWith('image/') && !svg;
-  const [preview, setPreview] = useState<string | null | undefined>(
-    () => svg ?? previewCache.get(key),
-  );
+  const hasCached = isImage && previewCache.has(key);
+  const cached = hasCached ? previewCache.get(key) : undefined;
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    url: string | null | undefined;
+  }>({key, url: undefined});
 
   useEffect(() => {
-    if (!isImage) return;
-
-    if (previewCache.has(key)) {
-      setPreview(previewCache.get(key));
-
-      return;
-    }
+    if (!isImage || hasCached) return;
 
     let live = true;
     host
       .attachmentPreview(threadId, attachment.id)
       .then(url => {
         previewCache.set(key, url);
-        if (live) setPreview(url);
+        if (live) setLoaded({key, url});
       })
-      .catch(() => live && setPreview(null));
+      .catch(() => live && setLoaded({key, url: null}));
 
     return () => {
       live = false;
     };
-  }, [key, isImage, threadId, attachment.id]);
+  }, [key, isImage, hasCached, threadId, attachment.id]);
 
-  return {kind, svg, isImage, preview: svg ?? preview};
+  const preview =
+    svg ?? (hasCached ? cached : loaded.key === key ? loaded.url : undefined);
+
+  return {kind, svg, isImage, preview};
 }
 
 /** `[Image n]` in a sent message, drawn as the composer's image chip: thumbnail and label; copies as `[Image n]`. */

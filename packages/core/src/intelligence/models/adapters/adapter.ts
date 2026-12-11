@@ -4,7 +4,7 @@ import type {LanguageModel} from 'ai';
  * How Rokura connects to one family of provider APIs. What to send them (options, caching, tool names) is the
  * model harness's job; see `harness/`.
  */
-export interface AdapterOptions {
+interface AdapterOptions {
   apiKey?: string;
   baseURL?: string;
   /** Extra HTTP headers sent on every request (e.g. gateway virtual key headers). */

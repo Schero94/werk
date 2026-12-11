@@ -121,29 +121,52 @@ export function SessionTranscriptDialog({
   onRun?: (command: string) => void;
   onImport?: (session: AgentSession) => void;
 }): ReactElement {
-  const [entries, setEntries] = useState<AgentSessionTranscriptEntry[]>([]);
-  const [truncated, setTruncated] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState<{
+    filePath: string | null;
+    entries: AgentSessionTranscriptEntry[];
+    truncated: boolean;
+    error: string | null;
+  }>({filePath: null, entries: [], truncated: false, error: null});
+
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session) return undefined;
     const api = localApi();
-    if (!api) return;
+    if (!api) return undefined;
 
-    setLoading(true);
-    setError(null);
-
+    let cancelled = false;
     api
       .readAgentSessionTranscript(session.filePath, session.agent)
       .then(transcript => {
-        setEntries(transcript.entries);
-        setTruncated(transcript.truncated);
+        if (!cancelled)
+          setLoaded({
+            filePath: session.filePath,
+            entries: transcript.entries,
+            truncated: transcript.truncated,
+            error: null,
+          });
       })
-      .catch(err => setError(err instanceof Error ? err.message : String(err)))
-      .finally(() => setLoading(false));
+      .catch(err => {
+        if (!cancelled)
+          setLoaded({
+            filePath: session.filePath,
+            entries: [],
+            truncated: false,
+            error: err instanceof Error ? err.message : String(err),
+          });
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [session]);
+
+  const matches = Boolean(session && loaded.filePath === session.filePath);
+  const entries = matches ? loaded.entries : [];
+  const truncated = matches ? loaded.truncated : false;
+  const error = matches ? loaded.error : null;
+  const loading = Boolean(session && localApi() && !matches);
 
   const command = session && onRun ? resumeCommand(session) : null;
   const cwd = session ? shortCwd(session.cwd) : null;

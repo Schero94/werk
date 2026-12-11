@@ -74,7 +74,7 @@ export function placesOf(
 }
 
 /** "github.com/acme/web.git" → "acme/web". */
-export function repoName(scope: MemoryScope): string {
+function repoName(scope: MemoryScope): string {
   if (scope.kind !== 'repo') return '';
 
   return scope.remote

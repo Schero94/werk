@@ -1,5 +1,5 @@
 import type {ConflictState} from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {host} from '@/lib/host';
 import {type Place, placeKey} from '@/lib/places';
@@ -34,11 +34,23 @@ export function useConflicts(
 ): ConflictsApi {
   const [state, setState] = useState<ConflictState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const key = place ? placeKey(place.projectId, place.worktreeId) : null;
+  const [errorState, setErrorState] = useState<{
+    key: string | null;
+    signal: unknown;
+    message: string | null;
+  }>({key: null, signal: null, message: null});
+
+  const error =
+    errorState.key === key && errorState.signal === signal
+      ? errorState.message
+      : null;
+
   const latest = useRef(0);
   const placeRef = useRef(place);
-  placeRef.current = place;
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
 
   const reload = useCallback(async () => {
     const p = placeRef.current;
@@ -57,7 +69,6 @@ export function useConflicts(
 
   // The place's key and `signal` are what say to read again.
   useEffect(() => {
-    setError(null);
     void reload();
   }, [key, signal, reload]);
 
@@ -73,7 +84,7 @@ export function useConflicts(
       const p = placeRef.current;
       if (!p) return false;
       setBusy(true);
-      setError(null);
+      setErrorState({key, signal, message: null});
 
       try {
         const next = await fn(p);
@@ -82,7 +93,7 @@ export function useConflicts(
 
         return true;
       } catch (err) {
-        setError(cleanError(err));
+        setErrorState({key, signal, message: cleanError(err)});
         await reload();
 
         return false;
@@ -90,7 +101,7 @@ export function useConflicts(
         setBusy(false);
       }
     },
-    [reload],
+    [key, signal, reload],
   );
 
   const count = state?.checkouts.reduce((n, c) => n + c.files.length, 0) ?? 0;

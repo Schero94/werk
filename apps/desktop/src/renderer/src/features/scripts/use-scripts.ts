@@ -8,7 +8,7 @@ import type {
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-loop/protocol/host-api/scripts';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {local as localApi} from '@/lib/host';
 
@@ -33,13 +33,37 @@ export interface ScriptsApi {
  * Subscribes to `onScriptsChanged` for real-time output streaming and updates.
  */
 export function useScripts(place: Place | null, active: boolean): ScriptsApi {
-  const [scripts, setScripts] = useState<ProjectScript[]>([]);
-  const [hooks, setHooks] = useState<ProjectHook[]>([]);
-  const [runs, setRuns] = useState<Record<string, ScriptRunState>>({});
-  const [error, setError] = useState<string | null>(null);
+  const placeKey = place
+    ? `${place.projectId}:${place.worktreeId ?? ''}:${place.placement ?? ''}`
+    : '';
+
+  const isLocal = Boolean(place && place.placement !== 'cloud');
+  const [state, setState] = useState<{
+    key: string;
+    scripts: ProjectScript[];
+    hooks: ProjectHook[];
+    runs: Record<string, ScriptRunState>;
+    error: string | null;
+  }>({key: placeKey, scripts: [], hooks: [], runs: {}, error: null});
 
   const placeRef = useRef(place);
-  placeRef.current = place;
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
+
+  const setError = useCallback((err: string | null) => {
+    const p = placeRef.current;
+    const key = p
+      ? `${p.projectId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`
+      : '';
+
+    setState(prev =>
+      prev.key === key
+        ? {...prev, error: err}
+        : {key, scripts: [], hooks: [], runs: {}, error: err},
+    );
+  }, []);
+
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
@@ -50,34 +74,31 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
     const seq = ++latest.current;
 
     try {
+      const key = `${p.projectId}:${p.worktreeId ?? ''}:${p.placement ?? ''}`;
       const view = await api.listScripts(p);
       if (seq !== latest.current) return;
-      setScripts(view.scripts);
-      setHooks(view.hooks);
-      setRuns(view.runs);
-      setError(null);
+      setState({
+        key,
+        scripts: view.scripts,
+        hooks: view.hooks,
+        runs: view.runs,
+        error: null,
+      });
     } catch (err) {
       if (seq === latest.current) {
         setError(err instanceof Error ? err.message : String(err));
       }
     }
-  }, []);
+  }, [setError]);
 
   useEffect(() => {
-    setScripts([]);
-    setHooks([]);
-    setRuns({});
-    setError(null);
-  }, [place?.projectId, place?.worktreeId, place?.placement]);
-
-  useEffect(() => {
-    if (active && place && place.placement !== 'cloud') void reload();
-  }, [place?.projectId, place?.worktreeId, place?.placement, active, reload]);
+    if (active && isLocal) void reload();
+  }, [placeKey, isLocal, active, reload]);
 
   useEffect(() => {
     const api = localApi();
 
-    if (!active || !api || !place || place.placement === 'cloud') {
+    if (!active || !api || !isLocal) {
       return undefined;
     }
 
@@ -86,7 +107,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         void reload();
       }
     });
-  }, [active, place?.projectId, place?.placement, reload]);
+  }, [active, isLocal, place?.projectId, reload]);
 
   const createScript = useCallback(
     async (input: CreateScriptInput) => {
@@ -105,7 +126,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         return null;
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const updateScript = useCallback(
@@ -125,7 +146,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         return null;
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const deleteScript = useCallback(
@@ -141,7 +162,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const createHook = useCallback(
@@ -161,7 +182,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         return null;
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const updateHook = useCallback(
@@ -181,7 +202,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         return null;
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const deleteHook = useCallback(
@@ -197,7 +218,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const run = useCallback(
@@ -213,7 +234,7 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [reload],
+    [reload, setError],
   );
 
   const stop = useCallback(
@@ -229,14 +250,16 @@ export function useScripts(place: Place | null, active: boolean): ScriptsApi {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [reload],
+    [reload, setError],
   );
 
+  const matches = state.key === placeKey;
+
   return {
-    scripts,
-    hooks,
-    runs,
-    error,
+    scripts: matches ? state.scripts : [],
+    hooks: matches ? state.hooks : [],
+    runs: matches ? state.runs : {},
+    error: matches ? state.error : null,
     available: Boolean(localApi() && place && place.placement !== 'cloud'),
     createScript,
     updateScript,

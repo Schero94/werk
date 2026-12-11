@@ -39,7 +39,6 @@ export function useStoredState<T>(
 }
 
 export const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
-export const isString = (v: unknown): v is string => typeof v === 'string';
 export const isNullableString = (v: unknown): v is string | null =>
   v === null || typeof v === 'string';
 export const oneOf =

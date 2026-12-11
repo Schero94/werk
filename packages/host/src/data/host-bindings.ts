@@ -223,7 +223,7 @@ export function splitProject(
 }
 
 /** The project with this host's paths put back; folders this host has no binding for get an empty path. */
-export function joinProject(
+function joinProject(
   project: PathedProject,
   binding: HostBinding | undefined,
 ): PathedProject {

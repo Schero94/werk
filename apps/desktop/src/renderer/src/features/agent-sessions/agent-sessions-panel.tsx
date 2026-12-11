@@ -273,7 +273,11 @@ export function AgentSessionsPanel(props: {
   const [scope, setScope] = useState<AgentSessionScope>('checkout');
   const [agentFilter, setAgentFilter] = useState<AgentFilter>('all');
   const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<Map<string, string>>(new Map());
+  const [matchState, setMatchState] = useState<{
+    key: string;
+    map: Map<string, string>;
+  }>({key: '', map: new Map()});
+
   const [open, setOpen] = useState<AgentSession | null>(null);
   const [importingId, setImportingId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -304,14 +308,25 @@ export function AgentSessionsPanel(props: {
 
   const sessions = scope === 'checkout' ? checkoutSessions : allSessions;
 
+  const trimmedQuery = query.trim();
+  const matchSearchKey =
+    place && trimmedQuery
+      ? `${place.projectId}:${place.worktreeId ?? ''}:${scope}:${trimmedQuery}`
+      : '';
+
+  const matches = useMemo(
+    () =>
+      matchSearchKey && matchState.key === matchSearchKey
+        ? matchState.map
+        : new Map<string, string>(),
+    [matchSearchKey, matchState],
+  );
+
   // Body content search, on the host: debounced, and cleared as soon as the query is empty.
   useEffect(() => {
-    const q = query.trim();
     const api = localApi();
 
-    if (!place || !api || !q) {
-      setMatches(new Map());
-
+    if (!place || !api || !trimmedQuery) {
       return undefined;
     }
 
@@ -320,15 +335,18 @@ export function AgentSessionsPanel(props: {
 
     const timer = setTimeout(() => {
       void api
-        .searchAgentSessions(place, scope, q)
+        .searchAgentSessions(place, scope, trimmedQuery)
         .then(results => {
           if (!stale)
-            setMatches(
-              new Map(results.map(r => [matchKey(r.agent, r.id), r.snippet])),
-            );
+            setMatchState({
+              key: matchSearchKey,
+              map: new Map(
+                results.map(r => [matchKey(r.agent, r.id), r.snippet]),
+              ),
+            });
         })
         .catch(() => {
-          if (!stale) setMatches(new Map());
+          if (!stale) setMatchState({key: matchSearchKey, map: new Map()});
         });
     }, SEARCH_DEBOUNCE_MS);
 
@@ -336,7 +354,7 @@ export function AgentSessionsPanel(props: {
       stale = true;
       clearTimeout(timer);
     };
-  }, [place, scope, query]);
+  }, [place, scope, trimmedQuery, matchSearchKey]);
 
   const counts = useMemo(() => {
     let claude = 0;

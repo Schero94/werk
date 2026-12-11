@@ -19,7 +19,7 @@ export const PREVIEW_ASSETS_DIR = 'preview-assets';
 /** Tiny per-preview manifest pointing each relative path to its SHA-256 asset hash. */
 export const PREVIEW_MANIFEST_NAME = 'manifest.json';
 
-export interface PreviewManifestEntry {
+interface PreviewManifestEntry {
   sha256: string;
   size: number;
 }
@@ -32,7 +32,7 @@ export interface PreviewManifest {
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 /** Normalises a relative preview path to a safe POSIX key (`assets/index.js`). */
-export function normalizePreviewRelPath(rel: string): string | null {
+function normalizePreviewRelPath(rel: string): string | null {
   const cleaned = normalize(rel).replace(/\\/g, '/').replace(/^\/+/, '');
 
   if (
@@ -48,14 +48,12 @@ export function normalizePreviewRelPath(rel: string): string | null {
 }
 
 /** Derives `<dataDir>` from a preview folder `<dataDir>/threads/<threadId>/previews/<key>`. */
-export function dataDirFromPreviewRoot(previewRoot: string): string {
+function dataDirFromPreviewRoot(previewRoot: string): string {
   return dirname(dirname(dirname(dirname(previewRoot))));
 }
 
 /** Reads `<previewRoot>/manifest.json` synchronously when present, or returns `null` for legacy previews. */
-export function readPreviewManifestSync(
-  previewRoot: string,
-): PreviewManifest | null {
+function readPreviewManifestSync(previewRoot: string): PreviewManifest | null {
   const manifestPath = join(previewRoot, PREVIEW_MANIFEST_NAME);
   if (!existsSync(manifestPath)) return null;
 
@@ -182,7 +180,7 @@ export async function deduplicatePreviewDir(
 }
 
 /** Reads a pre-gzipped CAS asset by its SHA-256 hash, optionally hydrating it from a remote `BlobStore` on miss. */
-export async function readCasAssetByHash(
+async function readCasAssetByHash(
   sha256: string,
   dataDir: string,
   ensureBlob?: (key: string) => Promise<boolean>,

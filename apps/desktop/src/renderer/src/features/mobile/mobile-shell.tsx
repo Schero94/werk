@@ -74,8 +74,6 @@ import {
 } from './mobile-types';
 import {MobileWorkspacesView} from './mobile-workspaces';
 
-export type {MobileTab};
-
 export function MobileShell({
   workspace,
   listedWorkspace,

@@ -28,7 +28,7 @@ import type {Approved, ProposalOf} from './app-tool.ts';
 import {norm, pick} from './pick.ts';
 
 /** Per-thread settings snapshot beyond model and approval policy. */
-export interface ThreadSettingsSnapshot {
+interface ThreadSettingsSnapshot {
   network: NetworkAccess;
   effort?: string;
   contextLimit?: number | null;

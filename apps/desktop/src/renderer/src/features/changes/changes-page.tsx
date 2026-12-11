@@ -34,6 +34,7 @@ import {anchor} from './anchors';
 import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
 import {CommitWarning} from './commit-flow';
+import {DiffLayoutToggle} from './diff-layout';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
@@ -53,6 +54,7 @@ import {
   updateReviewDraftText,
 } from './review-drafts';
 import {useCommitFlow} from './use-commit-flow';
+import {useDiffLayout} from './use-diff-layout';
 import {
   fileStatus,
   type LoadedDiff,
@@ -117,6 +119,7 @@ export function ChangesPage({
   onSend: (summary: string) => void;
 }) {
   const {comments, viewed, setComments: onComments} = review;
+  const [diffLayout, setDiffLayout] = useDiffLayout();
   const onToggleViewed = review.toggleViewed;
   // The guide and the review cover the agent's edits; "View all" adds the checkout's other files, which have none.
   const own = useMemo(() => changes.filter(c => c.hunks.length > 0), [changes]);
@@ -200,10 +203,15 @@ export function ChangesPage({
             <span className="hidden @4xl/toolbar:inline">viewed</span>
           </span>
         )}
+        <DiffLayoutToggle
+          layout={diffLayout}
+          onChange={setDiffLayout}
+          className={cn(changes.length === 0 && 'ml-auto')}
+        />
         <Button
           variant="ghost"
           size="icon-sm"
-          className={cn('text-muted-ink', changes.length === 0 && 'ml-auto')}
+          className="text-muted-ink"
           disabled={changes.length === 0 || (allCollapsed && allViewed)}
           title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
           aria-label={allCollapsed ? 'Expand all files' : 'Collapse all files'}
@@ -308,6 +316,7 @@ export function ChangesPage({
         key={path}
         diff={diffs.get(path)}
         change={change}
+        sideBySide={diffLayout === 'split'}
         viewed={viewed.has(path)}
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
@@ -433,6 +442,7 @@ function placeholderHeight(change: FileChange, diff: LoadedDiff): number {
 function FileCard({
   diff,
   change,
+  sideBySide,
   viewed,
   open,
   onToggleOpen,
@@ -453,6 +463,7 @@ function FileCard({
   /** Undefined while it loads. */
   diff: LoadedDiff | undefined;
   change: FileChange;
+  sideBySide: boolean;
   viewed: boolean;
   open: boolean;
   onToggleOpen: () => void;
@@ -488,7 +499,7 @@ function FileCard({
 
   const near = useNearView(section, open);
   const diffHost = useRef<HTMLDivElement>(null);
-  const measuredHeight = useRef<number | null>(null);
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
   const showDiff =
     open &&
     Boolean(diff && !('error' in diff) && !diff.binary) &&
@@ -502,7 +513,7 @@ function FileCard({
     if (!showDiff || !el) return;
     const observer = new ResizeObserver(entries => {
       const h = entries[0]?.contentRect.height;
-      if (h && h > 0) measuredHeight.current = h;
+      if (h && h > 0) setMeasuredHeight(prev => (prev === h ? prev : h));
     });
 
     observer.observe(el);
@@ -616,8 +627,7 @@ function FileCard({
             // unmount cleanly without shifting scroll position.
             <div
               style={{
-                height:
-                  measuredHeight.current ?? placeholderHeight(change, diff),
+                height: measuredHeight ?? placeholderHeight(change, diff),
               }}
             />
           ) : (
@@ -626,6 +636,7 @@ function FileCard({
                 path={change.path}
                 original={diff.original}
                 modified={diff.modified}
+                sideBySide={sideBySide}
                 comments={comments}
                 drafts={drafts}
                 reviewing={reviewing}

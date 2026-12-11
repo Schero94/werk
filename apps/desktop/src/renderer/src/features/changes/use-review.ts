@@ -9,7 +9,14 @@ import {
   type ReviewState,
   type SavedQuote,
 } from '@n8n-loop/protocol/host-api/review';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -71,7 +78,7 @@ export interface ReviewApi {
 }
 
 /** A short fingerprint of the diffs, so a saved guide knows when the files moved on. */
-export function diffFingerprint(diffs: Map<string, LoadedDiff>): string {
+function diffFingerprint(diffs: Map<string, LoadedDiff>): string {
   let h = 5381;
 
   const feed = (s: string) => {
@@ -102,23 +109,61 @@ export function useReview(
     review: ReviewState;
   }>({threadId: null, review: EMPTY_REVIEW});
 
-  const [generating, setGenerating] = useState(false);
-  const [guideError, setGuideError] = useState<string | null>(null);
+  const [status, setStatus] = useState<{
+    threadId: string | null;
+    generating: boolean;
+    guideError: string | null;
+    starting: boolean;
+    startError: string | null;
+  }>({
+    threadId: null,
+    generating: false,
+    guideError: null,
+    starting: false,
+    startError: null,
+  });
+
+  const sameThread = status.threadId === threadId;
+  const generating = sameThread ? status.generating : false;
+  const guideError = sameThread ? status.guideError : null;
+  const starting = sameThread ? status.starting : false;
+  const startError = sameThread ? status.startError : null;
+  const patchStatus = useCallback(
+    (
+      tid: string | null,
+      patch: Partial<{
+        generating: boolean;
+        guideError: string | null;
+        starting: boolean;
+        startError: string | null;
+      }>,
+    ) =>
+      setStatus(prev =>
+        prev.threadId === tid
+          ? {...prev, ...patch}
+          : {
+              threadId: tid,
+              generating: false,
+              guideError: null,
+              starting: false,
+              startError: null,
+              ...patch,
+            },
+      ),
+    [],
+  );
+
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState<string | null>(null);
   const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
   const latest = useRef(review);
-  latest.current = review;
   const current = useRef(threadId);
-  current.current = threadId;
+  useLayoutEffect(() => {
+    latest.current = review;
+    current.current = threadId;
+  });
 
   useEffect(() => {
-    setGuideError(null);
-    setGenerating(false);
-    setStartError(null);
-    setStarting(false);
-    if (!threadId) return setState({threadId, review: EMPTY_REVIEW});
+    if (!threadId) return undefined;
     let live = true;
     void host
       .getReview(threadId)
@@ -203,8 +248,7 @@ export function useReview(
 
   const generateGuide = () => {
     if (!threadId || generating || paths.length === 0) return;
-    setGenerating(true);
-    setGuideError(null);
+    patchStatus(threadId, {generating: true, guideError: null});
     host
       .generateReviewGuide(threadId, paths, fingerprint())
       .then(guide =>
@@ -214,8 +258,10 @@ export function useReview(
             : prev,
         ),
       )
-      .catch((err: unknown) => setGuideError(ipcErrorMessage(err)))
-      .finally(() => setGenerating(false));
+      .catch((err: unknown) =>
+        patchStatus(threadId, {guideError: ipcErrorMessage(err)}),
+      )
+      .finally(() => patchStatus(threadId, {generating: false}));
   };
 
   const agentReview = review.agentReview;
@@ -225,8 +271,7 @@ export function useReview(
     if (!threadId || reviewing || paths.length === 0) return;
     // Saves decisions made so far first, so the new review's push doesn't race them.
     flush();
-    setStarting(true);
-    setStartError(null);
+    patchStatus(threadId, {starting: true, startError: null});
     const started = fingerprint();
     host
       .startAgentReview(threadId, paths, started)
@@ -249,15 +294,19 @@ export function useReview(
             : prev,
         ),
       )
-      .catch((err: unknown) => setStartError(ipcErrorMessage(err)))
-      .finally(() => setStarting(false));
+      .catch((err: unknown) =>
+        patchStatus(threadId, {startError: ipcErrorMessage(err)}),
+      )
+      .finally(() => patchStatus(threadId, {starting: false}));
   };
 
   const stopReview = () => {
     if (!threadId) return;
     host
       .stopAgentReview(threadId)
-      .catch((err: unknown) => setStartError(ipcErrorMessage(err)));
+      .catch((err: unknown) =>
+        patchStatus(threadId, {startError: ipcErrorMessage(err)}),
+      );
   };
 
   const decideFinding: ReviewApi['decideFinding'] = (id, decision) =>
@@ -467,7 +516,7 @@ function withDecisions(
 }
 
 /** A finding as a pending comment on its lines, in words the agent can act on. */
-export function findingComment(
+function findingComment(
   f: ReviewFinding,
   diff: LoadedDiff | undefined,
 ): ReviewComment {

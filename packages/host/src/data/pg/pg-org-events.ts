@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 
 import type {Sql, SqlValue} from './sql';
 
-export type OrgEventSource = 'thread' | 'session_summary' | (string & {});
+type OrgEventSource = 'thread' | 'session_summary' | (string & {});
 
 export interface OrgEventInput {
   id?: string;

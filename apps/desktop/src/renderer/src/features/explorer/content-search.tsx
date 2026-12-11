@@ -55,9 +55,12 @@ export function ContentSearch({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const [matches, setMatches] = useState<CodeMatch[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [searchResult, setSearchResult] = useState<{
+    key: string;
+    matches: CodeMatch[];
+    error: string | null;
+  }>({key: '', matches: [], error: null});
+
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [regex, setRegex] = useState(false);
@@ -72,42 +75,76 @@ export function ContentSearch({
     inputRef.current?.select();
   }, [focusSignal]);
 
-  useEffect(() => {
-    const q = query.trim();
+  const trimmedQuery = query.trim();
+  const searchKey = trimmedQuery
+    ? JSON.stringify([
+        trimmedQuery,
+        caseSensitive,
+        wholeWord,
+        regex,
+        include,
+        exclude,
+      ])
+    : '';
 
-    if (!q) {
+  const matches = useMemo(
+    () =>
+      trimmedQuery && searchResult.key === searchKey
+        ? searchResult.matches
+        : [],
+    [trimmedQuery, searchResult, searchKey],
+  );
+
+  const error =
+    trimmedQuery && searchResult.key === searchKey ? searchResult.error : null;
+
+  const loading = Boolean(trimmedQuery) && searchResult.key !== searchKey;
+
+  useEffect(() => {
+    if (!trimmedQuery) {
       // A search still running for the old query is no longer wanted.
       ++requestId.current;
-      setMatches([]);
-      setLoading(false);
 
-      return;
+      return undefined;
     }
 
-    setLoading(true);
     const id = ++requestId.current;
 
     const timer = setTimeout(() => {
       host
-        .searchCode('', q, {caseSensitive, wholeWord, regex, include, exclude})
+        .searchCode('', trimmedQuery, {
+          caseSensitive,
+          wholeWord,
+          regex,
+          include,
+          exclude,
+        })
         .then(
           results => {
             if (id !== requestId.current) return;
-            setMatches(results);
-            setError(null);
-            setLoading(false);
+            setSearchResult({key: searchKey, matches: results, error: null});
           },
           err => {
             if (id !== requestId.current) return;
-            setMatches([]);
-            setError(ipcErrorMessage(err));
-            setLoading(false);
+            setSearchResult({
+              key: searchKey,
+              matches: [],
+              error: ipcErrorMessage(err),
+            });
           },
         );
     }, DEBOUNCE_MS);
 
     return () => clearTimeout(timer);
-  }, [query, caseSensitive, wholeWord, regex, include, exclude]);
+  }, [
+    trimmedQuery,
+    searchKey,
+    caseSensitive,
+    wholeWord,
+    regex,
+    include,
+    exclude,
+  ]);
 
   const groups = useMemo(() => {
     const map = new Map<string, CodeMatch[]>();

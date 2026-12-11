@@ -17,7 +17,7 @@
     "boundaries": "turbo boundaries",
     "knip": "knip",
     "loopctl": "node .agents/skills/verify-loop/loopctl.mjs",
-    "check": "pnpm lint && pnpm boundaries && turbo run typecheck test",
+    "check": "pnpm lint && pnpm knip && pnpm boundaries && turbo run typecheck test",
     "prepare": "simple-git-hooks"
   },
   "devDependencies": {

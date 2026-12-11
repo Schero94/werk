@@ -20,12 +20,12 @@ import {
 } from '@/components/ui/dialog';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
+import {formatSyncBytes as formatBytes} from '@/lib/account';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 
 import {closeExport, useBundleState} from './bundle-store';
-import {formatBytes} from './compare';
 import {Row, Rows, Section} from './parts';
 
 /** Who reports go to. */

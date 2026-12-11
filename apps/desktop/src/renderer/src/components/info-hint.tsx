@@ -7,19 +7,23 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 export function InfoHint({
   children,
   size = 14,
+  label = 'More info',
+  contentClassName,
 }: {
   children: ReactNode;
   size?: number;
+  label?: string;
+  contentClassName?: string;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger
-        aria-label="More info"
+        aria-label={label}
         className="inline-flex shrink-0 cursor-help items-center justify-center rounded-full p-0.75 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
       >
         <InfoIcon size={size} />
       </TooltipTrigger>
-      <TooltipContent>{children}</TooltipContent>
+      <TooltipContent className={contentClassName}>{children}</TooltipContent>
     </Tooltip>
   );
 }

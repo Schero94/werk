@@ -130,7 +130,7 @@ const COPY_TABLES: readonly {name: string; columns: readonly string[]}[] = [
 ];
 
 /** Returns the PostgreSQL major version string recorded in `pgDir/PG_VERSION`, or null if absent. */
-export function readPgVersion(pgDir: string): string | null {
+function readPgVersion(pgDir: string): string | null {
   const versionFile = join(pgDir, 'PG_VERSION');
   if (!existsSync(versionFile)) return null;
 

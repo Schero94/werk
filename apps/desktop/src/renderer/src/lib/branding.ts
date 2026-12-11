@@ -21,7 +21,7 @@ function read(): Branding {
 
 let branding: Branding = read();
 
-export function getBranding(): Branding {
+function getBranding(): Branding {
   return branding;
 }
 

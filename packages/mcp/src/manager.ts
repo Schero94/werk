@@ -380,7 +380,7 @@ const REFUSAL_BODY_MAX = 300;
  * Fetches, and swaps the body of a refused request (HTTP 400 and up) for a short account of why: the SDK puts the body in
  * its error as it is, and Google's servers send their whole tool list along with a refusal, which drowns the status.
  */
-export const briefRefusals: typeof fetch = async (input, init) => {
+const briefRefusals: typeof fetch = async (input, init) => {
   const res = await fetch(input, init);
   if (res.status < 400) return res;
   const text = await res.text().catch(() => '');

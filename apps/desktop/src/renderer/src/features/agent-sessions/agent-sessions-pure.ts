@@ -1,6 +1,6 @@
 import type {AgentSession} from '@n8n-loop/protocol/host-api/agent-sessions';
 
-export type TimeBucket = 'Today' | 'Yesterday' | 'Earlier this week' | 'Older';
+type TimeBucket = 'Today' | 'Yesterday' | 'Earlier this week' | 'Older';
 
 export interface SessionGroup {
   bucket: TimeBucket;
@@ -27,7 +27,7 @@ export function shortCwd(cwd: string | null): string | null {
 }
 
 /** Classifies a timestamp into a human-scannable time bucket relative to `now`. */
-export function timeBucketFor(iso: string, now: Date = new Date()): TimeBucket {
+function timeBucketFor(iso: string, now: Date = new Date()): TimeBucket {
   const ts = new Date(iso).getTime();
   if (Number.isNaN(ts)) return 'Older';
 

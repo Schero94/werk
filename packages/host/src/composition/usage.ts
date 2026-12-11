@@ -96,7 +96,7 @@ export function botOwner(
  * What threads' logs and dreaming's state recorded of model calls from before the ledger, as ledger lines: a line per
  * thread, day and model, priced at the rates of the thread's model now (memory's, at its own model's).
  */
-export async function legacyRecords(
+async function legacyRecords(
   settings: SettingsStore,
   store: WorkspaceStore,
   catalog: Catalog,

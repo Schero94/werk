@@ -270,7 +270,7 @@ export class PgRecords implements DataBackend {
  * Documents as rows, kept in memory once read: this process is the database's only writer (the data folder's lock
  * makes sure), so what it last read or wrote is what's there.
  */
-export class PgDocuments implements DocumentStore {
+class PgDocuments implements DocumentStore {
   private readonly cache = new Map<
     string,
     {text: string; version: number} | null
@@ -365,7 +365,7 @@ export class PgDocuments implements DocumentStore {
 }
 
 /** Logs as rows by stream, in the order they were added. */
-export class PgEntryLog implements EntryLog {
+class PgEntryLog implements EntryLog {
   constructor(
     private readonly sql: Sql,
     private readonly accountId: string = LOCAL_ACCOUNT_ID,
@@ -508,7 +508,7 @@ const textCharsOf = (text: CachedText): number =>
   (text.messages?.length ?? 0) + (text.events?.length ?? 0);
 
 /** How much conversation text the read cache holds by default, in characters (about bytes: it's mostly ASCII). */
-export const THREAD_TEXT_BUDGET = 48 * 1024 * 1024;
+const THREAD_TEXT_BUDGET = 48 * 1024 * 1024;
 
 const NO_META: ThreadMeta = {version: 0, journal: 0, size: 0};
 

@@ -5,7 +5,7 @@ import {WorkspaceFile} from '../stores/workspace/workspace-file';
 import {FileDocuments, FileEntryLog} from './file-documents';
 import type {Storage} from './storage';
 
-export {FileDocuments, FileEntryLog} from './file-documents';
+export {FileDocuments} from './file-documents';
 
 /** Everything as files in the data folder, where the app has always kept them. */
 export function fileStorage(dataDir: string): Storage {

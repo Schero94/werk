@@ -595,7 +595,10 @@ function Editor({
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [height, setHeight] = useState(200);
   const latest = useRef(onChange);
-  latest.current = onChange;
+  useLayoutEffect(() => {
+    latest.current = onChange;
+  });
+
   // The editor is made once per file from the values at that moment; the effects below keep them in step.
   const initial = useRef({value, readOnly});
   useLayoutEffect(() => {

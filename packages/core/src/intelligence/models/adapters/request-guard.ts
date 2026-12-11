@@ -16,7 +16,7 @@ const MEDIA_AS_TEXT =
   /\\"mediaType\\":\\"[\w-]+\/[\w.+-]+\\",\\"data\\":(?:\{\\"type\\":\\"data\\",\\"data\\":\{\\"0\\":|\\"[A-Za-z0-9+/]{1000})/;
 
 /** Raised instead of sending a request that would cost far more than the app sized it at. */
-export class RequestGuardError extends Error {}
+class RequestGuardError extends Error {}
 
 /** `fetch`, refusing a request that carries images as text or is larger than any provider takes. */
 export const guardedFetch: typeof fetch = (input, init) => {

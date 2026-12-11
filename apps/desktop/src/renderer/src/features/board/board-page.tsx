@@ -126,7 +126,7 @@ export function BoardPage({
   );
 
   const botsView = useBots();
-  const bots = botsView?.bots ?? [];
+  const bots = useMemo(() => botsView?.bots ?? [], [botsView?.bots]);
   const settings = useSettings();
 
   const [busyIds, setBusyIds] = useState<Set<string>>(() => new Set());

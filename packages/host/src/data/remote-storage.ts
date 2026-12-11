@@ -47,11 +47,6 @@ function isUnknownRpcOp(err: unknown, op: string): boolean {
 /** HTTP path on the account server exposing authenticated `Storage` RPC operations. */
 export const STORAGE_RPC_PATH = '/api/storage';
 
-export interface StorageRpcRequest {
-  op: string;
-  args: unknown[];
-}
-
 export type StorageRpcResponse =
   | {ok: true; value: unknown}
   | {

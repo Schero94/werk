@@ -1,5 +1,5 @@
 /** A shell to start: where, how big, with what environment, and where its output and its end go. */
-export interface ShellSpec {
+interface ShellSpec {
   /** The folder it starts in, as the machine running it names it. */
   cwd: string;
   cols: number;

@@ -145,7 +145,7 @@ const describeBot = (b: StoredBot) =>
   `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`;
 
 /** The other bots, as the bots note lists them; undefined when nothing needs saying. */
-export function botsNote(
+function botsNote(
   others: readonly StoredBot[],
   last: string | undefined,
 ): {key: string; text: string} | undefined {

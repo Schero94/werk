@@ -4,7 +4,6 @@ import type {
   StoredProject,
   StoredThreadMeta,
   ThreadMeta,
-  WorkspaceData,
 } from './types';
 
 /**
@@ -89,12 +88,4 @@ export function threadToDisk({
     ...(worktreeId && {worktreeId}),
     ...(placement === 'cloud' && {placement}),
   };
-}
-
-export function workspaceFromDisk(data: StoredWorkspace): WorkspaceData {
-  return {...data, threads: data.threads.map(threadFromDisk)};
-}
-
-export function workspaceToDisk(data: WorkspaceData): StoredWorkspace {
-  return {...data, threads: data.threads.map(threadToDisk)};
 }

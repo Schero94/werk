@@ -361,7 +361,6 @@ export function CommandPalette({
   };
 
   // Group headers only when not searching, where the filtered rows are one ranked list; search results keep theirs.
-  let lastGroup: string | undefined;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -411,12 +410,12 @@ export function CommandPalette({
             <CommandNote>{empty}</CommandNote>
           )}
           {shown.map((c, i) => {
+            const prevGroup = i > 0 ? shown[i - 1]?.group : undefined;
             const header =
-              (!term || searchGroups.has(c.group)) && c.group !== lastGroup
+              (!term || searchGroups.has(c.group)) && c.group !== prevGroup
                 ? c.group
                 : undefined;
 
-            lastGroup = c.group;
             const meta = term ? (c.searchMeta ?? c.meta) : c.meta;
 
             return (

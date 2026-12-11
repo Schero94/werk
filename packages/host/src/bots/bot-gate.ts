@@ -34,7 +34,7 @@ export function smallModel(ctx: Pick<AppContext, 'settings' | 'catalog'>) {
   );
 }
 
-export const accessOf = (bot: StoredBot, server: string): BotAccess =>
+const accessOf = (bot: StoredBot, server: string): BotAccess =>
   accessIn(bot.access, server);
 
 /**

@@ -1,6 +1,6 @@
 import type {AgentSession} from '@n8n-loop/protocol/host-api/agent-sessions';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {local as localApi} from '@/lib/host';
 
@@ -18,12 +18,19 @@ export function useAgentSessions(
   place: Place | null,
   active: boolean,
 ): AgentSessionsApi {
-  const [checkoutSessions, setCheckoutSessions] = useState<AgentSession[]>([]);
+  const [checkoutState, setCheckoutState] = useState<{
+    place: Place | null;
+    items: AgentSession[];
+  }>({place, items: []});
+
   const [allSessions, setAllSessions] = useState<AgentSession[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const placeRef = useRef(place);
-  placeRef.current = place;
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
+
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
@@ -42,7 +49,7 @@ export function useAgentSessions(
 
       // A later scan (another checkout) has the say.
       if (id !== latest.current) return;
-      setCheckoutSessions(checkout);
+      setCheckoutState({place: p, items: checkout});
       setAllSessions(all);
       setError(null);
     } catch (err) {
@@ -53,14 +60,13 @@ export function useAgentSessions(
     }
   }, []);
 
-  // Another checkout's sessions aren't shown, or resumed, while this one's load.
-  useEffect(() => {
-    setCheckoutSessions([]);
-  }, [place]);
-
   useEffect(() => {
     if (active) void reload();
   }, [place, active, reload]);
+
+  // Another checkout's sessions aren't shown, or resumed, while this one's load.
+  const checkoutSessions =
+    checkoutState.place === place ? checkoutState.items : [];
 
   return {checkoutSessions, allSessions, loading, error, reload};
 }

@@ -47,7 +47,7 @@ export interface ReadLoopOptions {
  * Steps are a loose backstop: reading 60 different things in a row is unusual but can be real work. Repeats are the
  * sign of a loop, as paging through a long file never reads the same lines twice.
  */
-export const READ_LOOP_DEFAULTS = {
+const READ_LOOP_DEFAULTS = {
   warnAfterSteps: 40,
   stopAfterSteps: 80,
   warnAfterRepeats: 4,

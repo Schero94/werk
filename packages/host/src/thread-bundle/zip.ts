@@ -1,7 +1,7 @@
 import {promisify} from 'node:util';
 import {crc32, deflateRaw} from 'node:zlib';
 
-import {unzipSync, Zip, type ZipInputFile, zipSync} from 'fflate';
+import {unzipSync, Zip, type ZipInputFile} from 'fflate';
 
 import {concat} from './pace';
 
@@ -12,10 +12,6 @@ export type BundleFiles = Map<string, Uint8Array>;
 
 /** Files that compress to almost nothing are stored as they are, so images and zips aren't squeezed twice. */
 const STORED = /\.(png|jpe?g|gif|webp|zip|gz|woff2?|mp4|pdf)$/i;
-
-export function writeZip(files: BundleFiles): Uint8Array {
-  return zipSync(zipTree(files));
-}
 
 /** A file's bytes as they're stored in the zip: compressed or not, and the checksum of what they were. */
 interface Entry {
@@ -115,17 +111,6 @@ function entry(path: string, bytes: Uint8Array): Promise<Entry> {
   compressed.set(bytes, done);
 
   return done;
-}
-
-function zipTree(files: BundleFiles) {
-  const tree: Record<string, [Uint8Array, {level: 0 | 6}]> = {};
-
-  for (const [path, bytes] of files) {
-    checkEntryName(path);
-    tree[path] = [bytes, {level: STORED.test(path) ? 0 : 6}];
-  }
-
-  return tree;
 }
 
 /** The zip's files; throws when it isn't a zip, or an entry would land outside the folder it's unpacked into. */

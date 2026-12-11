@@ -363,7 +363,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 }
 
 /** The tool-catalog namespace holding rich display artifacts (pages, code guides, and non-bot views). */
-export const DISPLAY_NAMESPACE = 'display';
+const DISPLAY_NAMESPACE = 'display';
 
 /**
  * Bundles the display tools into the deferred `display` namespace so their large schemas stay out of every turn.

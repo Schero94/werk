@@ -160,7 +160,7 @@ function takeThemes(themes: UserTheme[]): void {
 }
 
 /** Asks the host for the themes folder again; only a host on this computer has one. */
-export async function refreshUserThemes(): Promise<void> {
+async function refreshUserThemes(): Promise<void> {
   const api = local();
   if (!api) return;
 

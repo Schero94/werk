@@ -35,7 +35,7 @@ function diffBlockColor(
 }
 
 /** Five-block diff magnitude/ratio bar showing additions and deletions. */
-export function DiffBar({
+function DiffBar({
   additions,
   deletions,
   scale = 'ratio',

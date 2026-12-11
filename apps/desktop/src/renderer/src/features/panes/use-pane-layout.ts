@@ -128,7 +128,10 @@ export function usePaneLayout({
   const [refocusing, setRefocusing] = useState<string | null>(null);
 
   useEffect(() => {
-    if (refocusing !== null) setRefocusing(null);
+    if (refocusing === null) return undefined;
+    const frame = requestAnimationFrame(() => setRefocusing(null));
+
+    return () => cancelAnimationFrame(frame);
   }, [refocusing]);
 
   const save = useCallback(
@@ -174,7 +177,15 @@ export function usePaneLayout({
     );
 
   useEffect(() => {
-    if (dragged && !held) setDragged(null);
+    if (!dragged || held) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setDragged(null);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [dragged, held]);
 
   // What just opened has its pane now, and the pane with the focus shows the view's tab: kept, so the other panes
@@ -189,7 +200,15 @@ export function usePaneLayout({
   }, [enabled, key, resize, resolved, stored]);
 
   useEffect(() => {
-    if (pending) save(pending.key, pending.next);
+    if (!pending) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) save(pending.key, pending.next);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [pending, save]);
 
   // Open and kept in a pane (or with only one to be in), the tab needs nothing held for it. Nor once its pane has
@@ -205,13 +224,29 @@ export function usePaneLayout({
     const paneGone =
       bound.key === key && !(bound.pane in resolved.layout.panes);
 
-    if (settled || paneGone) setBound(null);
+    if (!settled && !paneGone) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setBound(null);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [bound, key, open, stored, resolved]);
 
   useEffect(() => {
-    if (closing.size === 0) return;
+    if (closing.size === 0) return undefined;
     const still = [...closing].filter(id => ids.includes(id));
-    if (still.length < closing.size) setClosing(new Set(still));
+    if (still.length === closing.size) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setClosing(new Set(still));
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [closing, ids]);
 
   const now = useLatest({

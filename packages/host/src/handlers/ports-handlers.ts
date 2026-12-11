@@ -84,7 +84,7 @@ function dedupeByPidAndPort(listeners: RawListener[]): RawListener[] {
 }
 
 /** Parses `lsof -a -p <pids> -d cwd -Fn`'s `p`id/`n`ame pairs into each pid's working directory. */
-export function parseLsofCwd(output: string): Map<number, string> {
+function parseLsofCwd(output: string): Map<number, string> {
   const result = new Map<number, string>();
   let pid: number | undefined;
 
@@ -99,7 +99,7 @@ export function parseLsofCwd(output: string): Map<number, string> {
 }
 
 /** Parses `ps -p <pids> -o pid=,command=` into each pid's full command line. */
-export function parsePsCommands(output: string): Map<number, string> {
+function parsePsCommands(output: string): Map<number, string> {
   const result = new Map<number, string>();
 
   for (const line of output.split('\n')) {

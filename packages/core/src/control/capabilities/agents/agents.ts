@@ -53,7 +53,7 @@ import {runScriptTool} from '../tools/run-script.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A subagent configuration: what it's for, how it's told to work, and what it may use. */
-export interface AgentType {
+interface AgentType {
   /** What the subagent does, as the tool description states it. */
   description: string;
   role: AgentRole;
@@ -76,7 +76,7 @@ const pick = (...names: ToolName[]): Tools =>
 const SUBAGENT_INTRO =
   "You are an n8n Loop subagent: the main agent handed you a task and is waiting for your report. You can't see its conversation or ask the user anything; all you know about the task is in the message you get.";
 
-export const GENERAL_AGENT = 'general';
+const GENERAL_AGENT = 'general';
 export const DEFAULT_SUBAGENT_MAX_STEPS = 200;
 
 /** The single `general` subagent when access is read-only. */

@@ -10,7 +10,7 @@ import {
   RotateCwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {Markdown} from '@/components/markdown';
 import {Button} from '@/components/ui/button';
@@ -23,12 +23,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {ViewedToggle} from '@/features/changes/changes-page';
+import {DiffLayoutToggle} from '@/features/changes/diff-layout';
 import {
   CompareEditor,
   DiffViewer,
   FileEditor,
 } from '@/features/changes/lazy-viewers';
 import {LineStat} from '@/features/changes/source-control';
+import {useDiffLayout} from '@/features/changes/use-diff-layout';
 import {host, local as localApi, previewSrc} from '@/lib/host';
 
 import {changedLines, getDraft, setDraft, useDraft} from './file-drafts';
@@ -117,6 +119,7 @@ export function FileView({
 
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [diffLayout, setDiffLayout] = useDiffLayout();
   const [view, setView] = useState<Rendered>(() =>
     getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
   );
@@ -130,7 +133,10 @@ export function FileView({
 
   // Read in effects and callbacks without re-subscribing them on every keystroke.
   const latest = useRef({file, draft});
-  latest.current = {file, draft};
+  useLayoutEffect(() => {
+    latest.current = {file, draft};
+  });
+
   // Counts saves: a read begun before the last save may have seen the file before it, so what it got is dropped.
   const saves = useRef(0);
 
@@ -393,6 +399,7 @@ export function FileView({
             path={tab.path}
             original={diff.original}
             modified={diff.modified}
+            sideBySide={diffLayout === 'split'}
           />
         )}
       </div>
@@ -548,6 +555,9 @@ export function FileView({
           />
         )}
         <span className="flex-1" />
+        {tab.diff && (
+          <DiffLayoutToggle layout={diffLayout} onChange={setDiffLayout} />
+        )}
         {tab.diff && onToggleViewed && (
           <ViewedToggle viewed={!!viewed} onToggle={onToggleViewed} />
         )}

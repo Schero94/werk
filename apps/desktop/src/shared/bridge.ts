@@ -25,7 +25,7 @@ export interface ServerStart {
 }
 
 /** Calls the server makes to main; each answers with a promise. */
-export const MAIN_BRIDGE_CALLS = [
+const MAIN_BRIDGE_CALLS = [
   'openPath',
   'trashItem',
   'openExternal',

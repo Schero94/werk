@@ -1,4 +1,4 @@
-import {useRef} from 'react';
+import {useState} from 'react';
 
 import type {Item} from '@/features/transcript';
 
@@ -12,19 +12,23 @@ export function useItemsDerived<T>(
   reads: (item: Item) => boolean,
   derive: (items: Item[]) => T,
 ): T {
-  const last = useRef<{read: Item[]; value: T} | null>(null);
-  const prev = last.current;
-  if (prev && readsSame(items, reads, prev.read)) return prev.value;
+  const [last, setLast] = useState<{read: Item[]; value: T}>(() => {
+    const read = items.filter(reads);
+
+    return {read, value: derive(read)};
+  });
+
+  if (readsSame(items, reads, last.read)) return last.value;
 
   const read = items.filter(reads);
   const value = derive(read);
-  last.current = {read, value};
+  setLast({read, value});
 
   return value;
 }
 
 /** Whether the items `reads` keeps are `read`, the same objects in order: checked without building the list again. */
-export function readsSame(
+function readsSame(
   items: Item[],
   reads: (item: Item) => boolean,
   read: Item[],

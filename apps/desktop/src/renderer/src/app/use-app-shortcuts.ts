@@ -189,10 +189,6 @@ export function useAppShortcuts({
   });
 
   // Cmd+P (Ctrl+P elsewhere) opens a file by name, only where the project's files are.
-  useEffect(() => {
-    if (!canQuickOpen) setQuickOpen(false);
-  }, [canQuickOpen]);
-
   useCaptureKey(e => {
     if (!isQuickOpenShortcut(e, isMac())) return;
     // A terminal's Ctrl+P is the shell's.
@@ -207,7 +203,7 @@ export function useAppShortcuts({
     paletteOpen,
     setPaletteOpen,
     paletteStart,
-    quickOpen,
+    quickOpen: canQuickOpen && quickOpen,
     setQuickOpen,
   };
 }

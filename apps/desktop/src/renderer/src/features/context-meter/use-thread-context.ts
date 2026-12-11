@@ -41,32 +41,40 @@ export function textOf(message: ContextMessage): string {
 
 /** Loads what the model was sent in a thread, and which turn is being looked at. Idle while `threadId` is null. */
 export function useThreadContext(threadId: string | null) {
-  const [context, setContext] = useState<ThreadContext | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{
+    threadId: string | null;
+    context: ThreadContext | null;
+    error: string | null;
+  }>({threadId: null, context: null, error: null});
+
   const [selected, setSelected] = useState(0);
   // A turn to select once the context loads, counted from the last turn.
   const focus = useRef<number | null>(null);
 
   useEffect(() => {
-    setContext(null);
-    setError(null);
-    if (!threadId) return;
+    if (!threadId) return undefined;
     let live = true;
     host.getThreadContext(threadId).then(
       c => {
         if (!live) return;
-        setContext(c);
+        setLoaded({threadId, context: c, error: null});
         const count = turnsOf(c.messages).length;
         setSelected(clampTurn(count - 1 - (focus.current ?? 0), count));
         focus.current = null;
       },
-      (err: Error) => live && setError(err.message),
+      (err: Error) =>
+        live && setLoaded({threadId, context: null, error: err.message}),
     );
 
     return () => {
       live = false;
     };
   }, [threadId]);
+
+  const context =
+    threadId && loaded.threadId === threadId ? loaded.context : null;
+
+  const error = threadId && loaded.threadId === threadId ? loaded.error : null;
 
   const turns = useMemo(
     () => (context ? turnsOf(context.messages) : []),

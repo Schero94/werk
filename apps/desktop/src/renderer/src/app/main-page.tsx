@@ -190,7 +190,7 @@ export function MainPage(props: Props): ReactNode {
   // was scrolled to. Each page, and the same page in another thread, starts at its top; the transcript puts itself
   // at its end.
   useLayoutEffect(() => {
-    if (scroller && kind !== 'transcript') scroller.scrollTop = 0;
+    if (scroller && kind !== 'transcript') scroller.scrollTo({top: 0});
   }, [scroller, kind, session.threadId]);
 
   const save = async (update: Parameters<typeof host.updateSettings>[0]) => {

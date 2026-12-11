@@ -10,7 +10,7 @@ import type {
   SessionInfo,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {type PendingAttachment, toAttachmentInputs} from '@/features/composer';
 import {
@@ -124,7 +124,10 @@ export function useAppState(callbacks: Callbacks) {
   }>({paused: false});
 
   const latest = useRef(callbacks);
-  latest.current = callbacks;
+  useLayoutEffect(() => {
+    latest.current = callbacks;
+  });
+
   // Background threads keep streaming events; only the open thread's belong in the transcript.
   const openThread = useRef<string | null>(null);
   const openProject = useRef<string | null>(null);
@@ -158,7 +161,9 @@ export function useAppState(callbacks: Callbacks) {
 
   const [openingThread, setOpeningThread] = useState<string | null>(null);
   const shownSession = useRef(session);
-  shownSession.current = session;
+  useLayoutEffect(() => {
+    shownSession.current = session;
+  });
 
   useEffect(() => {
     // Streamed events are applied once per frame rather than one at a time: a reply arrives token by token.
@@ -770,7 +775,7 @@ export function useAppState(callbacks: Callbacks) {
       offBots();
       offSettings();
     };
-  }, []);
+  }, [dispatch]);
 
   /**
    * Sends a message. If the user stops it before a turn starts, the message is given back through `restored`; messages
@@ -838,7 +843,7 @@ export function useAppState(callbacks: Callbacks) {
         }
       }
     },
-    [],
+    [dispatch],
   );
 
   /** The composer has taken the given-back message. */
@@ -869,7 +874,7 @@ export function useAppState(callbacks: Callbacks) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       }
     },
-    [],
+    [dispatch],
   );
 
   /** Sends a queued message now, steers the running turn with it, or drops it. */
@@ -884,20 +889,23 @@ export function useAppState(callbacks: Callbacks) {
         dispatch({type: 'error', text: ipcErrorMessage(err)});
       }
     },
-    [],
+    [dispatch],
   );
 
   /** Pauses or resumes the open thread's bot message queue. */
-  const setBotQueuePaused = useCallback(async (paused: boolean) => {
-    const threadId = openThread.current;
-    if (!threadId) return;
+  const setBotQueuePaused = useCallback(
+    async (paused: boolean) => {
+      const threadId = openThread.current;
+      if (!threadId) return;
 
-    try {
-      await host.setBotQueuePaused(threadId, paused);
-    } catch (err) {
-      dispatch({type: 'error', text: ipcErrorMessage(err)});
-    }
-  }, []);
+      try {
+        await host.setBotQueuePaused(threadId, paused);
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      }
+    },
+    [dispatch],
+  );
 
   /** Tells the host whether the user currently has text in a thread's composer box. */
   const setThreadComposing = useCallback(
@@ -928,16 +936,19 @@ export function useAppState(callbacks: Callbacks) {
   }, []);
 
   /** Branches the open thread after its first `turns` turns; main opens the new thread. */
-  const fork = useCallback(async (turns: number) => {
-    const threadId = openThread.current;
-    if (!threadId) return;
+  const fork = useCallback(
+    async (turns: number) => {
+      const threadId = openThread.current;
+      if (!threadId) return;
 
-    try {
-      await host.forkThread(threadId, turns);
-    } catch (err) {
-      dispatch({type: 'error', text: ipcErrorMessage(err)});
-    }
-  }, []);
+      try {
+        await host.forkThread(threadId, turns);
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      }
+    },
+    [dispatch],
+  );
 
   return {
     settings,

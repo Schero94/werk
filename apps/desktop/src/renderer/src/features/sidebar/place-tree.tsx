@@ -48,10 +48,11 @@ import {PlaceHeader} from './place-header';
 import {showMainPlaceHeader} from './project-places';
 import {SidebarAction} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
+import {useProjectSort} from './use-project-sort';
 import {mainMenu, worktreeMenu} from './worktree-menu';
 
 /** What a place's row shows of its threads, and the git changes running or waiting there. */
-export interface PlaceProps {
+interface PlaceProps {
   active: boolean;
   onOpenThread?: () => void;
   threads: ThreadSummary[];
@@ -361,11 +362,8 @@ export function PlaceTree({
     />
   );
 
-  // Worktrees follow Local in the order they were made, so a new one doesn't reshuffle the others. Merged and deleted
-  // worktrees move into a collapsible Finished section at the bottom so active work stays at the top.
-  const sortedWorktrees = [...worktrees].sort(
-    (a, b) => a.createdAt - b.createdAt,
-  );
+  // Worktrees follow Local in their saved order (new ones append at the end). Merged and deleted worktrees move into
+  // a collapsible Closed section at the bottom so active work stays at the top.
 
   const classify = (
     w: Worktree,
@@ -417,6 +415,10 @@ export function PlaceTree({
   const renderWorktree = (
     w: Worktree,
     info: ReturnType<typeof classify>,
+    sortable?: {
+      dragging: boolean;
+      onPointerDown?: (e: React.PointerEvent) => void;
+    },
   ): ReactNode => {
     const {ws, pr, own, merged, finished} = info;
     const branch = branchesOf(w);
@@ -462,6 +464,7 @@ export function PlaceTree({
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         defaultFolded={finished !== null}
+        forceFolded={sortable?.dragging ?? false}
         onOpenThread={shared.onOpenThread}
         header={fold => (
           <>
@@ -526,6 +529,8 @@ export function PlaceTree({
                   .renameWorktree(project.id, w.id, name)
                   .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
               }}
+              onDragPointerDown={sortable?.onPointerDown}
+              dragging={sortable?.dragging ?? false}
               {...placeOf(w.id, own)}
               status={ws}
               base={base}
@@ -589,10 +594,64 @@ export function PlaceTree({
     );
   };
 
-  const classified = sortedWorktrees.map(w => ({w, info: classify(w)}));
-  const activeWorktreeGroups = classified
-    .filter(({info}) => info.finished === null)
-    .map(({w, info}) => renderWorktree(w, info));
+  const classified = worktrees.map(w => ({w, info: classify(w)}));
+  const activeEntries = classified.filter(({info}) => info.finished === null);
+  const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
+  const activeIds = activeEntries.map(({w}) => w.id);
+
+  const moveWorktree = (id: string, index: number) => {
+    const next = [...activeIds];
+    const from = next.indexOf(id);
+    if (from === -1 || from === index) return;
+    next.splice(from, 1);
+    next.splice(index, 0, id);
+    void host
+      .reorderWorktrees(project.id, next)
+      .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
+  };
+
+  const sort = useProjectSort(activeIds, moveWorktree);
+  const canReorder = sort.order.length > 1;
+  const activeWorktreeGroups =
+    sort.order.length > 0 ? (
+      <div
+        className={cn(
+          'relative',
+          sort.dragging && 'select-none [&_*]:pointer-events-none',
+        )}
+      >
+        {sort.order.map(id => {
+          const entry = activeById.get(id);
+          if (!entry) return null;
+          const {w, info} = entry;
+
+          return (
+            <div
+              key={w.id}
+              ref={sort.ref(w.id)}
+              style={sort.styleFor(w.id)}
+              role="presentation"
+              className="relative"
+              onKeyDown={e => {
+                if (renaming === w.id || !e.altKey || !e.shiftKey) return;
+
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  sort.moveBy(w.id, e.key === 'ArrowUp' ? -1 : 1);
+                }
+              }}
+            >
+              {renderWorktree(w, info, {
+                dragging: sort.dragging === w.id,
+                onPointerDown: canReorder
+                  ? e => sort.onPointerDown(w.id, e)
+                  : undefined,
+              })}
+            </div>
+          );
+        })}
+      </div>
+    ) : null;
 
   const finishedEntries = classified.filter(({info}) => info.finished !== null);
   const shownFinishedEntries = finishedOpen

@@ -104,22 +104,15 @@ export interface SyncChangeEvent {
 }
 
 /** Default schema where the shared multi-tenant tables live (row-level isolated by `account_id`). */
-export const DEFAULT_DATA_SCHEMA = 'public';
+const DEFAULT_DATA_SCHEMA = 'public';
 
 /** Validates an account id before scoping a Postgres transaction or scratch folder to it. */
-export const validateAccountId = (accountId: string): string => {
+const validateAccountId = (accountId: string): string => {
   if (!/^[0-9a-f]{16}$/.test(accountId))
     throw new Error(`Invalid account id "${accountId}".`);
 
   return accountId;
 };
-
-/**
- * Legacy helper retained for compatibility with older diagnostics/migrations.
- * New accounts share one set of RLS-protected tables in `public` keyed by `account_id`.
- */
-export const accountSchema = (accountId: string) =>
-  `acct_${validateAccountId(accountId)}`;
 
 /**
  * A host per account, started the first time the account is used and kept warm until idle or the server stops.

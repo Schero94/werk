@@ -9,7 +9,7 @@ import {
   MessageSquarePlusIcon,
   TextQuoteIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 import {createPortal} from 'react-dom';
 
 import {Button} from '@/components/ui/button';
@@ -71,9 +71,12 @@ export function QuoteCapture() {
   const [, setTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const stateRef = useRef(state);
-  stateRef.current = state;
   const reviewRef = useRef(review);
-  reviewRef.current = review;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+    reviewRef.current = review;
+  });
+
   const quotes = review?.quotes;
 
   // The highlights follow the thread's quotes, and the transcript: a row re-rendering or scrolling into what's loaded

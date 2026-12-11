@@ -10,7 +10,7 @@ export {
 export {GuideNav, type ReviewMode} from './guide-view';
 export {SourceControl} from './source-control';
 export {useIndex} from './use-index';
-export {formatReview, type ReviewComment} from './review';
+export {formatReview} from './review';
 export {useReview} from './use-review';
 export {fileStatus, useFileDiffs} from './use-file-diffs';
 export {useGitState} from './use-git-state';

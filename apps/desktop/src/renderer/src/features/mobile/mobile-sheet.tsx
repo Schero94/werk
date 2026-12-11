@@ -53,21 +53,30 @@ export function MobileSheet({
 
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  if (open && !rendered) {
+    setRendered(true);
+  }
+
   // Mount/unmount lifecycle for enter & exit transitions.
   useEffect(() => {
     if (open) {
-      setRendered(true);
       const raf = requestAnimationFrame(() => setVisible(true));
 
       return () => cancelAnimationFrame(raf);
     }
 
-    setVisible(false);
-    setDragY(0);
-    setDragging(false);
+    const raf = requestAnimationFrame(() => {
+      setVisible(false);
+      setDragY(0);
+      setDragging(false);
+    });
+
     const timer = window.setTimeout(() => setRendered(false), EXIT_MS);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
   }, [open]);
 
   // Escape key, body scroll lock, focus management, and visualViewport tracking.

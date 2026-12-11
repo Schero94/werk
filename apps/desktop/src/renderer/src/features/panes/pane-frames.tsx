@@ -2,7 +2,9 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -57,6 +59,28 @@ const ZONE: Record<Zone, string> = {
  * while a tab is dragged, where it can be dropped. What the panes show is drawn under these, placed by
  * `paneBodyStyle`.
  */
+function createHoldTimer() {
+  let id: ReturnType<typeof setTimeout> | null = null;
+
+  const cancel = () => {
+    if (id !== null) {
+      clearTimeout(id);
+      id = null;
+    }
+  };
+
+  return {
+    cancel,
+    schedule(fn: () => void) {
+      cancel();
+      id = setTimeout(() => {
+        id = null;
+        fn();
+      }, 0);
+    },
+  };
+}
+
 export function PaneFrames({
   layout,
   strip,
@@ -66,42 +90,34 @@ export function PaneFrames({
   strip: (pane: ShownPane, drag: TabDrag | undefined) => ReactNode;
 }) {
   const [held, setHeld] = useState<string | null>(null);
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timer = useMemo(() => createHoldTimer(), []);
   const {panes} = layout;
   // A tab that went while it was dragged (the agent closed its page, its terminal ended) never says the drag is
   // over: with it gone there's nothing held, and the panes are theirs again.
   const dragging = held !== null && layout.paneOf(held) ? held : null;
 
-  const cancelHold = () => {
-    if (holdTimer.current !== null) {
-      clearTimeout(holdTimer.current);
-      holdTimer.current = null;
-    }
-  };
-
-  useEffect(() => cancelHold, []);
+  useEffect(() => timer.cancel, [timer]);
 
   // With one tab in all there's nothing to split it from.
   const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
 
-  const endDrag = () => {
-    cancelHold();
+  const endDrag = useCallback(() => {
+    timer.cancel();
     setHeld(null);
-  };
+  }, [timer]);
 
-  const drag: TabDrag = {
-    start: (tab, e) => {
-      e.dataTransfer.setData(TAB_TYPE, tab);
-      e.dataTransfer.effectAllowed = 'move';
-      cancelHold();
-      // Once the drag is under way: drawing over the page as it starts would end it.
-      holdTimer.current = setTimeout(() => {
-        holdTimer.current = null;
-        setHeld(tab);
-      }, 0);
-    },
-    end: endDrag,
-  };
+  const drag = useMemo<TabDrag>(
+    () => ({
+      start: (tab, e) => {
+        e.dataTransfer.setData(TAB_TYPE, tab);
+        e.dataTransfer.effectAllowed = 'move';
+        // Once the drag is under way: drawing over the page as it starts would end it.
+        timer.schedule(() => setHeld(tab));
+      },
+      end: endDrag,
+    }),
+    [timer, endDrag],
+  );
 
   return (
     <>

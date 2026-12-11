@@ -25,7 +25,7 @@ const READER_ROLE = 'loop_memory_reader';
 const FORBIDDEN_IDENT =
   /^(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|call|do|execute|prepare|deallocate|listen|notify|set|reset|show|lock|vacuum|analyze|cluster|reindex|comment|security|pg_catalog|information_schema|pg_.*|lo_import|lo_export|lo_get|lo_put|lo_from_bytea|lo_open|lo_unlink|dblink.*|current_setting|set_config|query_to_xml.*|table_to_xml.*|schema_to_xml.*|database_to_xml.*|cursor_to_xml.*|xpath|xpath_exists|xmlexists|xmltable)$/i;
 
-export interface MemorySqlTelemetry {
+interface MemorySqlTelemetry {
   elapsedMs: number;
   rows: number;
   truncated: boolean;
@@ -365,7 +365,7 @@ function formatRows(
   return lines.join('\n') + suffix;
 }
 
-export const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories and events (RLS + ACL enforced, 3s timeout, max 100 rows, 20k chars).
+const MEMORY_SQL_SCHEMA_DOC = `Read-only PostgreSQL query tool over org memories and events (RLS + ACL enforced, 3s timeout, max 100 rows, 20k chars).
 
 Available views (SELECT / WITH only):
 1. memories(id text, scope_key text, topic text, text text, visibility text, author_id text, source_url text, occurred_at bigint, occurred_iso text, superseded_by text, updated_at bigint, search_tsv tsvector)

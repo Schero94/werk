@@ -4,7 +4,7 @@ import {loopTarget, type Mention, pathMention, shortDir} from './mention';
 import type {MentionDirectory} from './mention-directory';
 
 /** One row of the picker: the mention it inserts, and quiet text on the right (a file's folder, a thread's age). */
-export interface MentionRow {
+interface MentionRow {
   mention: Mention;
   meta?: string;
 }
@@ -54,10 +54,7 @@ function rank(rows: MentionRow[], query: string): MentionRow[] {
  * The project's files matching the query, as the host's search found them (best first), with the folders on their way
  * whose own name matches too.
  */
-export function fileRows(
-  paths: readonly string[],
-  query: string,
-): MentionRow[] {
+function fileRows(paths: readonly string[], query: string): MentionRow[] {
   const q = query.trim().toLowerCase();
   const folders = new Map<string, MentionRow>();
   const files: MentionRow[] = [];

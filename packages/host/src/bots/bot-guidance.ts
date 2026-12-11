@@ -95,7 +95,7 @@ export function formatQueuedBotItem(
 }
 
 /** Formats currently queued bot messages across threads so a listening bot can avoid conflicting or duplicating work. */
-export function formatQueuedBotMessages(
+function formatQueuedBotMessages(
   botId: string,
   queues: readonly QueuedBotThreadSummary[],
 ): string {

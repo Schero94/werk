@@ -18,6 +18,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useLayoutEffect,
   useState,
 } from 'react';
 
@@ -162,6 +163,11 @@ export function ProjectTree({
     new Map(),
   );
 
+  const listingsRef = useRef(listings);
+  useLayoutEffect(() => {
+    listingsRef.current = listings;
+  });
+
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [cursor, setCursor] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -252,30 +258,37 @@ export function ProjectTree({
   }, [single, listings, load]);
 
   // Revealing a path: open each folder above it, and scroll it into view once its row is drawn.
-  const listingsRef = useRef(listings);
-  useEffect(() => {
-    listingsRef.current = listings;
-  }, [listings]);
 
   const scrollTo = useRef<string | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   const revealPath = reveal?.path;
   const revealOpen = Boolean(reveal?.open);
   useEffect(() => {
-    if (!revealPath) return;
+    if (!revealPath) return undefined;
     const parts = revealPath.split('/').filter(Boolean);
     const dirs = parts
       .slice(0, revealOpen ? undefined : -1)
       .map((_, i) => parts.slice(0, i + 1).join('/'));
 
-    setExpanded(prev => new Set([...prev, ...dirs]));
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setExpanded(prev => new Set([...prev, ...dirs]));
+    });
+
     for (const d of dirs) if (!listingsRef.current.has(d)) load(d);
     scrollTo.current = revealPath;
+
+    return () => {
+      cancelled = true;
+    };
   }, [revealPath, revealOpen, reveal?.n, load]);
 
   // Files were added: read only the root and currently open folders again, keeping what's shown until each listing comes.
   const expandedRef = useRef(expanded);
-  expandedRef.current = expanded;
+  useLayoutEffect(() => {
+    expandedRef.current = expanded;
+  });
+
   useEffect(() => {
     if (!refresh) return;
     load(rootDir);
@@ -313,10 +326,18 @@ export function ProjectTree({
   const [searching, setSearching] = useState(false);
   const [focusSignal, setFocusSignal] = useState(0);
   useEffect(() => {
-    if (search === undefined || search === searchSeen) return;
+    if (search === undefined || search === searchSeen) return undefined;
     searchSeen = search;
-    setSearching(true);
-    setFocusSignal(n => n + 1);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setSearching(true);
+      setFocusSignal(n => n + 1);
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [search]);
 
   // The host watches the folders shown and says which changed; only folders already read are read again. 'off' is
@@ -448,9 +469,18 @@ export function ProjectTree({
   // Asked for from the palette, perhaps as the tree first shows: once it knows its top folder.
   const ready = top !== undefined && (!single || listings.has(single));
   useEffect(() => {
-    if (!askNew || !ready) return;
-    if (onCreate) startCreate(newFileDir());
-    onAskedNew?.();
+    if (!askNew || !ready) return undefined;
+    let cancelled = false;
+    const dir = newFileDir();
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (onCreate) startCreate(dir);
+      onAskedNew?.();
+    });
+
+    return () => {
+      cancelled = true;
+    };
   });
 
   // The open part of the tree, top to bottom, one row per line, plus an inline input for a new entry being named.

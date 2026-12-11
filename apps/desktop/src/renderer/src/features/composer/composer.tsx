@@ -1,7 +1,14 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
 import {fileView} from '@n8n-loop/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+} from 'react';
 import {createPortal} from 'react-dom';
 
 import {
@@ -55,7 +62,7 @@ export function ComposerDock({
  * one, so it can be viewed (a page with its scripts running, sandboxed) before it's stored; a text file is read here.
  * Images, SVGs included, show their thumbnail.
  */
-export function PendingChip({
+function PendingChip({
   attachment,
   onRemove,
 }: {
@@ -69,7 +76,10 @@ export function PendingChip({
 
   const [url, setUrl] = useState<string | null>();
   const removeRef = useRef(onRemove);
-  removeRef.current = onRemove;
+  useLayoutEffect(() => {
+    removeRef.current = onRemove;
+  });
+
   useEffect(() => {
     if (!served) return;
     let live = true;

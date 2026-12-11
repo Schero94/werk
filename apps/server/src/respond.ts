@@ -133,7 +133,7 @@ export const bearer = (req: IncomingMessage) =>
 export const SESSION_COOKIE = 'rokura_session';
 
 /** 400 days in seconds (the browser cap on cookie Max-Age); refreshed on visits so active users stay signed in. */
-export const SESSION_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
+const SESSION_COOKIE_MAX_AGE = 400 * 24 * 60 * 60;
 
 /** Legacy cookie carrying the session token for `/_preview/` requests; still accepted as fallback and cleared on sign-out. */
 export const PREVIEW_COOKIE = 'rokura_preview';
@@ -216,7 +216,7 @@ export function clearSessionCookieHeaders(req: IncomingMessage): string[] {
 }
 
 /** Sets or clears the legacy preview auth cookie, scoped to `/_preview/`. */
-export function previewCookieHeader(
+function previewCookieHeader(
   req: IncomingMessage,
   token: string | null,
 ): string {

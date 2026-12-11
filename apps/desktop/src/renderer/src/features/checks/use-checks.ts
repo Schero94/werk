@@ -1,6 +1,6 @@
 import type {ChecksView} from '@n8n-loop/protocol/host-api/checks';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {host} from '@/lib/host';
 
@@ -41,16 +41,31 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
     view: ChecksView | null;
   }>(() => ({key, view: savedChecks(key)}));
 
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorState, setLoadErrorState] = useState<{
+    key: string | null;
+    message: string | null;
+  }>({key: null, message: null});
+
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{
+    key: string | null;
+    active: boolean;
+    message: string | null;
+  }>({key: null, active: false, message: null});
 
   // Derive synchronously so switching checkouts never flashes the previous checkout's view for a frame.
   const view = entry.key === key ? entry.view : savedChecks(key);
+  const loadError = loadErrorState.key === key ? loadErrorState.message : null;
+  const error =
+    errorState.key === key && errorState.active === active
+      ? errorState.message
+      : null;
 
   const latest = useRef(0);
   const placeRef = useRef(place);
-  placeRef.current = place;
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
 
   const reload = useCallback(async () => {
     const p = placeRef.current;
@@ -69,18 +84,14 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
       saveChecks(pKey, next);
       if (id !== latest.current) return;
       setEntry({key: pKey, view: next});
-      setLoadError(null);
+      setLoadErrorState({key: pKey, message: null});
     } catch (err) {
-      if (id === latest.current) setLoadError(cleanError(err));
+      if (id === latest.current)
+        setLoadErrorState({key: pKey, message: cleanError(err)});
     }
   }, []);
 
   useEffect(() => {
-    setLoadError(null);
-  }, [key]);
-
-  useEffect(() => {
-    setError(null);
     if (active) void reload();
   }, [key, active, reload]);
 
@@ -99,30 +110,33 @@ export function useChecks(place: Place | null, active: boolean): ChecksApi {
     return () => window.removeEventListener('focus', onFocus);
   }, [active, reload]);
 
-  const act = useCallback(async (fn: (place: Place) => Promise<ChecksView>) => {
-    const p = placeRef.current;
-    if (!p) return false;
-    setBusy(true);
-    setError(null);
+  const act = useCallback(
+    async (fn: (place: Place) => Promise<ChecksView>) => {
+      const p = placeRef.current;
+      if (!p) return false;
+      setBusy(true);
+      setErrorState({key, active, message: null});
 
-    try {
-      const next = await fn(p);
-      const pKey = checkoutOf(p);
-      saveChecks(pKey, next);
-      // Another checkout opened meanwhile: its own view stands.
-      if (placeRef.current !== p) return true;
-      ++latest.current;
-      setEntry({key: pKey, view: next});
+      try {
+        const next = await fn(p);
+        const pKey = checkoutOf(p);
+        saveChecks(pKey, next);
+        // Another checkout opened meanwhile: its own view stands.
+        if (placeRef.current !== p) return true;
+        ++latest.current;
+        setEntry({key: pKey, view: next});
 
-      return true;
-    } catch (err) {
-      setError(cleanError(err));
+        return true;
+      } catch (err) {
+        setErrorState({key, active, message: cleanError(err)});
 
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [key, active],
+  );
 
   return {view, loadError, busy, error, reload, act};
 }

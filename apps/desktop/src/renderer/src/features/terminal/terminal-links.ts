@@ -80,10 +80,7 @@ export function findFileLinks(line: string): FileLinkMatch[] {
 }
 
 /** Whether the platform's primary link-activation modifier (Cmd on macOS, Ctrl elsewhere) is pressed. */
-export function isLinkModifierPressed(
-  event: MouseEvent,
-  mac: boolean,
-): boolean {
+function isLinkModifierPressed(event: MouseEvent, mac: boolean): boolean {
   return mac
     ? event.metaKey && !event.ctrlKey
     : event.ctrlKey && !event.metaKey;

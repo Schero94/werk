@@ -4,7 +4,7 @@ import {type HubView, isHubView} from '@/features/hub';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
 
 /** Which project page is open. `projectId` is null while creating one. */
-export interface ProjectEditor {
+interface ProjectEditor {
   projectId: string | null;
   tab: ProjectTabId;
 }
@@ -138,7 +138,7 @@ function restoreView(view: View, back: View): View {
   };
 }
 
-export function viewReducer(view: View, action: ViewAction): View {
+function viewReducer(view: View, action: ViewAction): View {
   switch (action.type) {
     case 'cover': {
       const rank = RANK[action.cover.kind];

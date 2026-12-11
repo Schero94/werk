@@ -54,7 +54,7 @@ function parseOr<T>(raw: unknown, fallback: T): T {
 }
 
 /** Builds the searchable text indexed in `memories.search_tsv`. */
-export function memorySearchText(entry: MemoryEntry): string {
+function memorySearchText(entry: MemoryEntry): string {
   return [
     entry.topic,
     entry.topic,

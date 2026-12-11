@@ -242,9 +242,11 @@ export function propagateBotPolicy(
 }
 
 /** How a bot's own upkeep calls are tagged in the usage ledger: as the bot's, in its conversation. */
-export const botUsage = (
-  bot: Pick<StoredBot, 'id' | 'projectId' | 'threadId'>,
-) => ({botId: bot.id, projectId: bot.projectId, threadId: bot.threadId});
+const botUsage = (bot: Pick<StoredBot, 'id' | 'projectId' | 'threadId'>) => ({
+  botId: bot.id,
+  projectId: bot.projectId,
+  threadId: bot.threadId,
+});
 
 /**
  * A bot's chat answers a message sent while the bot works at once, from what's been said, rather than when its current

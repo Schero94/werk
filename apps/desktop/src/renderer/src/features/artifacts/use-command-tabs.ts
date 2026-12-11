@@ -36,7 +36,7 @@ export function useCommandTabs(threadId: string | null) {
         new Map(prev).set(threadId, fn(prev.get(threadId) ?? [])),
       );
     },
-    [threadId],
+    [threadId, setByThread],
   );
 
   const tabs = useMemo(

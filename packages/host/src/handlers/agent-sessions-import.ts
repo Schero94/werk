@@ -39,7 +39,7 @@ interface ParsedTurn {
   usage: {inputTokens: number; outputTokens: number};
 }
 
-export interface ParsedClaudeSession {
+interface ParsedClaudeSession {
   sessionId: string;
   title: string;
   cwd: string | null;
@@ -191,7 +191,7 @@ function extractToolResults(
 }
 
 /** Parses a Claude Code `.jsonl` session file into structured turns and metadata. */
-export function parseClaudeSessionJsonl(
+function parseClaudeSessionJsonl(
   jsonlText: string,
   fallbackId: string,
 ): ParsedClaudeSession {
@@ -365,7 +365,7 @@ export function parseClaudeSessionJsonl(
 }
 
 /** Converts a parsed Claude Code session into Loop's `history` and `events` for `threadId`. */
-export function buildLoopThreadData(
+function buildLoopThreadData(
   parsed: ParsedClaudeSession,
   threadId: string,
 ): ThreadData {

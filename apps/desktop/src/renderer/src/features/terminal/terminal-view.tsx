@@ -10,7 +10,7 @@ import {WebglAddon} from '@xterm/addon-webgl';
 
 import '@xterm/xterm/css/xterm.css';
 import {Terminal} from '@xterm/xterm';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {host as rokura, terminals} from '@/lib/host';
@@ -59,7 +59,9 @@ export function TerminalView({
   const term = useRef<Terminal | null>(null);
   const {openFile} = useArtifacts();
   const openFileRef = useRef(openFile);
-  openFileRef.current = openFile;
+  useLayoutEffect(() => {
+    openFileRef.current = openFile;
+  });
 
   const [searchAddon, setSearchAddon] = useState<SearchAddon | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);

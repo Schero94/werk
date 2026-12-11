@@ -1,9 +1,5 @@
 export {ArchivedThreadBar} from './archived-thread-bar';
-export {
-  type ArtifactChoice,
-  NewArtifactPage,
-  type OpenTabChoice,
-} from './new-artifact-page';
+export {NewArtifactPage, type OpenTabChoice} from './new-artifact-page';
 export {pinnedFirst} from './tab-marks';
 export {type PaneAction, type TabActions} from './tab-menu';
 export {TabPath} from './tab-path';

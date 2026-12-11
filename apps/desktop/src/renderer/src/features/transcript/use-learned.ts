@@ -4,21 +4,22 @@ import {useCallback, useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 
 /** What the thread taught long-term memory so far, kept current as memory changes; empty without a thread. */
+const EMPTY_LEARNED: MemoryLearned[] = [];
+
 export function useLearned(threadId: string | null): MemoryLearned[] {
-  const [learned, setLearned] = useState<MemoryLearned[]>([]);
+  const [state, setState] = useState<{
+    threadId: string | null;
+    items: MemoryLearned[];
+  }>({threadId: null, items: EMPTY_LEARNED});
 
   const load = useCallback(() => {
-    if (!threadId) {
-      setLearned([]);
-
-      return () => {};
-    }
+    if (!threadId) return () => {};
 
     let live = true;
     host
       .memoryLearned(threadId)
-      .then(next => live && setLearned(next))
-      .catch(() => live && setLearned([]));
+      .then(next => live && setState({threadId, items: next}))
+      .catch(() => live && setState({threadId, items: EMPTY_LEARNED}));
 
     return () => {
       live = false;
@@ -26,6 +27,7 @@ export function useLearned(threadId: string | null): MemoryLearned[] {
   }, [threadId]);
 
   useEffect(() => {
+    if (!threadId) return undefined;
     let cancel = load();
     const off = host.onMemoryChanged(() => {
       cancel();
@@ -36,7 +38,7 @@ export function useLearned(threadId: string | null): MemoryLearned[] {
       cancel();
       off();
     };
-  }, [load]);
+  }, [threadId, load]);
 
-  return learned;
+  return threadId && state.threadId === threadId ? state.items : EMPTY_LEARNED;
 }

@@ -240,12 +240,6 @@ const BODY = [
   `Use ${APP_TOOLS.memory} with action "search" to query both explicit memories and past thread transcripts (optionally filtered by project, since, or until), then use read_history with thread_id to inspect full turns from any matching past thread. Use ${APP_TOOLS.memory} to remember lasting rules or facts, or to update/forget entries that turned out wrong; changes can always be undone. Never save secrets or personal data.`,
 ].join('\n');
 
-/**
- * At most this many entries come up on commands' words in a thread per `STEP_WINDOW_MS`, so a long session isn't
- * flooded. Rules due at a moment, and what the user's messages bring up, aren't counted.
- */
-export const STEP_RECALLS_PER_WINDOW = 6;
-
 /** How long recall goes on with the entries it read before reading them again, for what was saved since. */
 const POOL_FRESH_MS = 60_000;
 

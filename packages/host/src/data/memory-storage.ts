@@ -62,7 +62,7 @@ export class MemoryEntryLog implements EntryLog {
 }
 
 /** Threads' conversations in memory only. */
-export class MemoryThreadLog implements ThreadLog {
+class MemoryThreadLog implements ThreadLog {
   private readonly threads = new Map<string, {data: string; version: number}>();
   private readonly journals = new Map<
     string,

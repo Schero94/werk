@@ -8,7 +8,7 @@ import type {Sql} from './sql';
  *
  * JSON is kept as `json`, not `jsonb`, so what's read back is exactly what was written, key order included.
  */
-export const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
+const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
   {
     id: 1,
     name: 'storage',

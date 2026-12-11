@@ -94,7 +94,7 @@ function snippetAround(text: string, query: string): string | null {
 }
 
 /** Claude Code's bucket folder name for a cwd: `~/.claude/projects/<this>/`. */
-export function claudeProjectBucketName(cwd: string): string {
+function claudeProjectBucketName(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');
 }
 
@@ -275,7 +275,7 @@ async function statMtime(filePath: string): Promise<number> {
 }
 
 /** Scans `~/.claude/projects`: bucket folders are named from their cwd, so scope filters cheaply before any file is read. */
-export async function scanClaudeSessions(
+async function scanClaudeSessions(
   claudeDir: string,
   opts: {scope: AgentSessionScope; checkoutDirs: readonly string[]},
 ): Promise<AgentSession[]> {
@@ -312,7 +312,7 @@ export async function scanClaudeSessions(
 }
 
 /** Scans `~/.codex/sessions`: date-bucketed, not cwd-bucketed, so files are capped by recency before parsing and scope is checked after. */
-export async function scanCodexSessions(
+async function scanCodexSessions(
   codexDir: string,
   opts: {scope: AgentSessionScope; checkoutDirs: readonly string[]},
 ): Promise<AgentSession[]> {

@@ -66,13 +66,19 @@ export function ChangesBar({
   const [message, setMessage] = useState<string | null>(null);
   // Set once the agent's been asked to commit, until the run doing it ends; the bar then only shows that it's committing.
   const [agentCommitting, setAgentCommitting] = useState(false);
+  const [prevAsked, setPrevAsked] = useState(false);
+
+  if (Boolean(agentCommitAsked) !== prevAsked) {
+    setPrevAsked(Boolean(agentCommitAsked));
+    if (agentCommitAsked) setAgentCommitting(true);
+  }
+
   const sawRun = useRef(false);
   // The review page hides the bar, so its request is picked up when the bar mounts again.
   useEffect(() => {
     if (!agentCommitAsked) return;
     onAgentCommitSeen?.();
     sawRun.current = false;
-    setAgentCommitting(true);
   }, [agentCommitAsked, onAgentCommitSeen]);
 
   const flow = useCommitFlow(
@@ -93,13 +99,18 @@ export function ChangesBar({
   const [queued, setQueued] = useState<Queued | null>(null);
   const uncommitted = state?.uncommitted ?? 0;
   useEffect(() => {
-    if (running || !queued) return;
-    setQueued(null);
-    // The agent may have committed everything itself by then; nothing's left to do.
-    if (uncommitted === 0) return;
-    void (queued.kind === 'agent'
-      ? flow.agentCommit()
-      : flow.commit(queued.message));
+    if (running || !queued) return undefined;
+    const pending = queued;
+    const timer = setTimeout(() => {
+      setQueued(null);
+      // The agent may have committed everything itself by then; nothing's left to do.
+      if (uncommitted === 0) return;
+      void (pending.kind === 'agent'
+        ? flow.agentCommit()
+        : flow.commit(pending.message));
+    }, 0);
+
+    return () => clearTimeout(timer);
     // `flow` is rebuilt every render, but clearing `queued` above means the commit still runs once.
   }, [running, queued, uncommitted, flow]);
 

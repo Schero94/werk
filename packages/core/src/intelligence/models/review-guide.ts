@@ -58,7 +58,7 @@ const FindingsOutput = z.object({
   ),
 });
 
-export type ReviewFindingsOutput = z.infer<typeof FindingsOutput>;
+type ReviewFindingsOutput = z.infer<typeof FindingsOutput>;
 
 /** A code review of the change: bugs and risks on the lines they're in, and a summary. */
 export async function generateReviewFindings(opts: {

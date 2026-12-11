@@ -238,7 +238,7 @@ async function addWorktrees(
  * wins. Ignored folders git reports whole (node_modules/) are never looked inside, so this stays quick. Files already
  * in the worktree are kept. Returns the files copied, relative to the checkout.
  */
-export async function copyIgnored(
+async function copyIgnored(
   g: Git,
   root: string,
   path: string,
@@ -589,7 +589,7 @@ export async function mergeWorktrees(
  * Where a worktree's branch merges: its base, while that's still a local branch other than its own (a remote base
  * like `origin/x` can't take a merge), else the default branch.
  */
-export async function mergeTarget(
+async function mergeTarget(
   r: WorktreeRepo,
   g: Git = localRepos,
 ): Promise<string | null> {

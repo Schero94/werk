@@ -10,6 +10,7 @@ import {
   type ReactNode,
   useEffect,
   useRef,
+  useLayoutEffect,
   useState,
 } from 'react';
 
@@ -30,7 +31,9 @@ export function FindBar() {
   const [result, setResult] = useState<FindResult | null>(null);
   // Read by the show listener, which is subscribed once.
   const matchCaseRef = useRef(matchCase);
-  matchCaseRef.current = matchCase;
+  useLayoutEffect(() => {
+    matchCaseRef.current = matchCase;
+  });
 
   useEffect(() => {
     const api = local();

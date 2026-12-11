@@ -19,7 +19,6 @@ export function useIsMobile(): boolean {
     )
       return;
     const mql = window.matchMedia(MOBILE_QUERY);
-    setMobile(mql.matches);
     const onChange = (e: MediaQueryListEvent) => setMobile(e.matches);
     mql.addEventListener('change', onChange);
 

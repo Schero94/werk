@@ -1,20 +1,6 @@
 /** The account every record belongs to on a desktop that isn't signed in. */
 export const LOCAL_ACCOUNT = 'local';
 
-/** What every saved record carries, whatever it holds: its revision and when it last changed. */
-export interface RecordMeta {
-  /** Goes up by one on every save; a write that names the revision it read fails if another came first. */
-  rev: number;
-  updatedAt: number;
-}
-
-/** A record that follows the user: it carries the account it belongs to. */
-export interface AccountMeta extends RecordMeta {
-  accountId: string;
-}
-
-export type Stamped<T, M extends RecordMeta = RecordMeta> = T & M;
-
 /** A write named the revision it read, and the record has moved on (or gone) since. */
 export class RevConflict extends Error {
   constructor(

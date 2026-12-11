@@ -1,5 +1,12 @@
 import type {BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useLayoutEffect,
+} from 'react';
 
 import {local as localApi} from '@/lib/host';
 import {telemetry} from '@/lib/telemetry';
@@ -46,11 +53,13 @@ export function useBrowserTabs(
   // Where no page can open (the web app) there are none to wait for.
   const [loaded, setLoaded] = useState(() => !localApi());
   const reveal = useRef(onReveal);
-  reveal.current = onReveal;
   const pressed = useRef(onPressed);
-  pressed.current = onPressed;
   const thread = useRef(threadId);
-  thread.current = threadId;
+  useLayoutEffect(() => {
+    reveal.current = onReveal;
+    pressed.current = onPressed;
+    thread.current = threadId;
+  });
 
   useEffect(() => {
     const local = localApi();

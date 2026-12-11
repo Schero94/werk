@@ -36,7 +36,7 @@ const MAX_SNAPSHOT_TOTAL_BLOB_BYTES = 32 * 1024 * 1024;
  * Collects files under `DEFAULT_BLOB_PREFIXES` (`threads/`, `themes/`, `skills/`, `bots/`) from `dataDir` as
  * base64-encoded entries. Skips missing directories and stops adding files if the total budget would be exceeded.
  */
-export async function exportDataDirBlobs(
+async function exportDataDirBlobs(
   dataDir: string,
   prefixes: readonly string[] = DEFAULT_BLOB_PREFIXES,
 ): Promise<Record<string, string>> {
@@ -63,7 +63,7 @@ export async function exportDataDirBlobs(
  * - `mode: 'merge'`: writes only files that do not already exist on disk.
  * - `mode: 'replace'`: overwrites existing files so local matches the account.
  */
-export async function importDataDirBlobs(
+async function importDataDirBlobs(
   dataDir: string,
   blobs: Record<string, string> | undefined,
   mode: 'merge' | 'replace',

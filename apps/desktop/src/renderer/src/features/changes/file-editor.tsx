@@ -1,5 +1,5 @@
 import './file-editor.css';
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useLayoutEffect} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
 import {describeQuote} from '@/lib/comments-message';
@@ -56,10 +56,13 @@ export function FileEditor({
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const on = useRef({onChange, onSave});
-  on.current = {onChange, onSave};
   // The editor is made once per file; the effect below keeps its text in step with `value`.
   const initial = useRef(value);
-  initial.current = value;
+  useLayoutEffect(() => {
+    on.current = {onChange, onSave};
+    initial.current = value;
+  });
+
   const focusFirst = useRef(autoFocus);
 
   useEffect(() => {
@@ -210,9 +213,11 @@ export function CompareEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const on = useRef({onChange, onSave});
-  on.current = {onChange, onSave};
   const initial = useRef({theirs, mine});
-  initial.current = {theirs, mine};
+  useLayoutEffect(() => {
+    on.current = {onChange, onSave};
+    initial.current = {theirs, mine};
+  });
 
   useEffect(() => {
     const language = languageFor(path);

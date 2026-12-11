@@ -1,4 +1,4 @@
-export {type Mention, MENTION_RE, mentionOf, mentionText} from './mention';
+export {type Mention, MENTION_RE, mentionOf} from './mention';
 export {MentionChip} from './mention-chip';
 export {
   MENTION_CHIP,

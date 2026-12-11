@@ -16,7 +16,7 @@ export interface SeedProject {
   remote: string;
 }
 
-export interface SeedMemory {
+interface SeedMemory {
   id: string;
   scope: MemoryScope;
   topic: string;
@@ -57,7 +57,7 @@ export interface OrgCorpus {
 }
 
 // Reference "now": 2026-12-03T12:00:00Z
-export const CORPUS_NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
+const CORPUS_NOW = Date.UTC(2026, 11, 3, 12, 0, 0);
 const DAY = 86_400_000;
 const daysAgo = (n: number) => CORPUS_NOW - n * DAY;
 
@@ -809,6 +809,7 @@ function buildNoiseThreads(count: number, rng: () => number): SeedThread[] {
     'NODE',
     'CE',
   ];
+
   const templates = [
     {
       prefix: 'CI failure on main',

@@ -1,6 +1,6 @@
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
 import type {ListeningPort} from '@n8n-loop/protocol/host-api/ports';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
 
 import {local as localApi} from '@/lib/host';
 
@@ -17,10 +17,17 @@ export interface PortsApi {
 
 /** Ports listening on this machine, for `place`'s checkout. Polls while `active`, on a local host only. */
 export function usePorts(place: Place | null, active: boolean): PortsApi {
-  const [ports, setPorts] = useState<ListeningPort[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<{
+    place: Place | null;
+    ports: ListeningPort[];
+    error: string | null;
+  }>({place, ports: [], error: null});
+
   const placeRef = useRef(place);
-  placeRef.current = place;
+  useLayoutEffect(() => {
+    placeRef.current = place;
+  });
+
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
@@ -34,19 +41,16 @@ export function usePorts(place: Place | null, active: boolean): PortsApi {
       const next = await api.listPorts(p);
       // A later scan (another checkout) has the say.
       if (id !== latest.current) return;
-      setPorts(next);
-      setError(null);
+      setState({place: p, ports: next, error: null});
     } catch (err) {
       if (id === latest.current)
-        setError(err instanceof Error ? err.message : String(err));
+        setState({
+          place: p,
+          ports: [],
+          error: err instanceof Error ? err.message : String(err),
+        });
     }
   }, []);
-
-  // Another checkout's ports aren't shown as this one's while its scan runs.
-  useEffect(() => {
-    setPorts([]);
-    setError(null);
-  }, [place]);
 
   useEffect(() => {
     if (active) void reload();
@@ -77,5 +81,12 @@ export function usePorts(place: Place | null, active: boolean): PortsApi {
     void reload();
   }, [reload]);
 
-  return {ports, error, refresh, stop};
+  const matches = state.place === place;
+
+  return {
+    ports: matches ? state.ports : [],
+    error: matches ? state.error : null,
+    refresh,
+    stop,
+  };
 }

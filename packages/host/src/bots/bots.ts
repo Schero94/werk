@@ -46,7 +46,7 @@ const TICK_MS = 30_000;
  * How many of a bot's trigger messages may wait in its queue at once. A burst beyond it (twenty threads failing at once)
  * is dropped rather than queued, so a bot isn't buried under its own triggers.
  */
-export const MAX_WAITING_TRIGGERS = 5;
+const MAX_WAITING_TRIGGERS = 5;
 
 interface BotsFile {
   bots: StoredBot[];

@@ -1,5 +1,11 @@
 import type {PreviewMessage} from '@n8n-loop/protocol/host-api/preview';
-import {type RefObject, useEffect, useRef, useSyncExternalStore} from 'react';
+import {
+  type RefObject,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  useLayoutEffect,
+} from 'react';
 
 import {type ColorMode, getColorMode, subscribeTheme} from '@/lib/theme';
 
@@ -23,7 +29,9 @@ export function usePageMessages(
 ): void {
   const {openFile, onDraft} = useArtifacts();
   const on = useRef({openFile, onDraft, onHeight});
-  on.current = {openFile, onDraft, onHeight};
+  useLayoutEffect(() => {
+    on.current = {openFile, onDraft, onHeight};
+  });
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {

@@ -30,7 +30,7 @@ import {
 } from './review';
 import {threadOwnSettings} from './thread-defaults';
 
-export const REPORT_FINDING = 'report_finding';
+const REPORT_FINDING = 'report_finding';
 
 /** Most findings one review keeps, as `ReviewFindings` allows. */
 const MAX_FINDINGS = 200;
@@ -38,7 +38,7 @@ const MAX_FINDINGS = 200;
 const MAX_ACTIVITY = 40;
 
 /** Who the reviewer is: the main agent's tools and habits, pointed at someone else's change and kept from changing it. */
-export const REVIEWER_ROLE: AgentRole = {
+const REVIEWER_ROLE: AgentRole = {
   intro:
     "You are n8n Loop's code reviewer. Another agent made a change in the user's project, and you review it the way a careful senior engineer reviews a pull request. You work in a thread of your own that nobody watches. What you find reaches the user as notes on the lines of the diff, where they decide which to send back to the agent.",
   howToWork: `- Read before you judge: the conversation says what the change was for; read the changed files in full where the diff isn't enough, and the code that calls, or is called by, what changed.
@@ -105,7 +105,7 @@ const FindingInput = z.object({
 });
 
 /** One line of what the reviewer did, from a tool call, for the popover. */
-export function activityLine(tool: string, input: unknown): string | null {
+function activityLine(tool: string, input: unknown): string | null {
   const i = (input ?? {}) as Record<string, unknown>;
   const s = (v: unknown) => (typeof v === 'string' ? v : '');
   const cut = (t: string) => (t.length > 120 ? `${t.slice(0, 119)}…` : t);

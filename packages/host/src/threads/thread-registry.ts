@@ -134,7 +134,7 @@ export interface ThreadRegistryDeps {
 export const KEEP_LOADED = 16;
 
 /** How much saved thread the recently used ones may add up to; a few very long threads count for many short ones. */
-export const LOADED_BYTES = 48 * 1024 * 1024;
+const LOADED_BYTES = 48 * 1024 * 1024;
 
 /**
  * Owns the sessions of recently opened threads, and keeps their history and events saved: a running turn step by

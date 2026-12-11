@@ -29,7 +29,7 @@ export function useArtifactTabs(threadId: string | null, artifacts: Artifacts) {
         new Map(prev).set(threadId, fn(prev.get(threadId) ?? [])),
       );
     },
-    [threadId],
+    [threadId, setByThread],
   );
 
   const kept = useMemo(

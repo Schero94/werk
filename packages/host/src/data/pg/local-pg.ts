@@ -51,7 +51,7 @@ export function localPgSchema(dir: string): string {
 }
 
 /** Finds an unused TCP port on localhost. */
-export function findFreePort(): Promise<number> {
+function findFreePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
     const server = createServer();
     server.unref();

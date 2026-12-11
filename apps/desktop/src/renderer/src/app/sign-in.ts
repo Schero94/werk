@@ -13,7 +13,7 @@ const OPERATING_SYSTEMS: [RegExp, string][] = [
   [/Windows/, 'Windows'],
 ];
 
-export function deviceName(): string {
+function deviceName(): string {
   const ua = navigator.userAgent;
   const os = OPERATING_SYSTEMS.find(([test]) => test.test(ua))?.[1] ?? 'Linux';
 

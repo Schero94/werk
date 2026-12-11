@@ -86,26 +86,3 @@ function imageTokens(text: string, keys: readonly string[]): Segment[] {
 
   return out;
 }
-
-/** A URL standing on its own between spaces or line breaks, as a chip leaves it in the text. */
-const STANDALONE_URL_RE = /(?<=^|\s)https?:\/\/[^\s<>"'`]+(?=\s|$)/g;
-
-/** Saved text back into segments: each mention, and each URL standing on its own, becomes a chip again. */
-export function textToSegments(text: string): Segment[] {
-  return withMentions(text, urlChips);
-}
-
-function urlChips(text: string): Segment[] {
-  const out: Segment[] = [];
-  let at = 0;
-
-  for (const m of text.matchAll(STANDALONE_URL_RE)) {
-    if (m.index > at) out.push(text.slice(at, m.index));
-    out.push({url: m[0]});
-    at = m.index + m[0].length;
-  }
-
-  if (at < text.length) out.push(text.slice(at));
-
-  return out;
-}

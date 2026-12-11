@@ -8,10 +8,8 @@ export {
   SidebarAction,
   SidebarFrame,
   SidebarLabel,
-  SidebarMeta,
   SidebarNav,
   SidebarRow,
-  SidebarRowActions,
   SidebarRowMain,
   SidebarScroll,
   SidebarSection,
@@ -19,8 +17,7 @@ export {
 } from './sidebar-parts';
 export {NEED_DOT, sideNeed} from './thread-needs';
 export {useProjectSort} from './use-project-sort';
-export {type ColumnSection, useSidebarSection} from './use-sidebar-section';
-export {ThreadStatusMark} from './thread-row';
+export {useSidebarSection} from './use-sidebar-section';
 export {useSidebarOpen} from './use-sidebar-open';
 export {SidebarResizeHandle} from './sidebar-resize-handle';
 export {useSidebarWidth} from './use-sidebar-width';

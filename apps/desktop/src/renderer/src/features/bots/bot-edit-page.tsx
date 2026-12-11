@@ -36,10 +36,11 @@ import {
   leadField,
   triggerEventSpec,
 } from '@n8n-loop/protocol/host-api/triggers';
-import {GlobeIcon, InfoIcon, PlayIcon, Trash2Icon} from 'lucide-react';
+import {GlobeIcon, PlayIcon, Trash2Icon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
+import {InfoHint} from '@/components/info-hint';
 import {
   ItemDetail,
   ItemIcon,
@@ -60,7 +61,6 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {Textarea} from '@/components/ui/textarea';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
   ServerRow,
@@ -453,27 +453,6 @@ function gatherOptions(current: number) {
   return all.map(m => ({value: String(m), label: gatherLabel(m)}));
 }
 
-/** A quiet ⓘ that explains the choice before it on hover. */
-function InfoTip({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={<span aria-label={label} />}
-        className="flex px-0.5 text-muted-soft hover:text-muted-ink"
-      >
-        <InfoIcon size={13} />
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64">{children}</TooltipContent>
-    </Tooltip>
-  );
-}
-
 /** When it last fired, once it has. */
 function firedText(fired?: {count: number; lastAt: number | null}) {
   if (!fired?.count || !fired.lastAt) return undefined;
@@ -599,9 +578,13 @@ function TriggerRow({
         ) : (
           <span className="px-1.5 type-caption text-ink">{actionLabel}</span>
         )}
-        <InfoTip label="About this trigger">
+        <InfoHint
+          size={13}
+          contentClassName="max-w-64"
+          label="About this trigger"
+        >
           {triggerDescription(trigger.when)}
-        </InfoTip>
+        </InfoHint>
         {spec.fields
           .filter(f => f !== lead)
           .map(f => (
@@ -630,9 +613,9 @@ function TriggerRow({
           }}
           options={gatherOptions(trigger.gather ?? 0)}
         />
-        <InfoTip label="About how often">
+        <InfoHint size={13} contentClassName="max-w-64" label="About how often">
           {gatherDescription(trigger.gather ?? 0)}
-        </InfoTip>
+        </InfoHint>
         <span className="flex-1" />
         {fires && (
           <span

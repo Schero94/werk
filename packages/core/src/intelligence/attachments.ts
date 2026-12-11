@@ -109,7 +109,7 @@ export function toolImageOutput(
  * The messages with attachment references replaced by their bytes. Unchanged messages are reused. Images in tool
  * results reach a model that doesn't take images as a note instead, e.g. after the thread switched models.
  */
-export async function resolveAttachments(
+async function resolveAttachments(
   messages: readonly ModelMessage[],
   read: AttachmentReader,
   inputs: ModelInputs = DEFAULT_MODEL_INPUTS,

@@ -150,13 +150,14 @@ export function ProjectPage({
   const onLaptop = !!local();
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
-  const [hasGit, setHasGit] = useState<boolean>(() => {
-    if (!project) return false;
-    if (
-      project.worktrees.length > 0 ||
-      project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
-    )
-      return true;
+  const hasKnownGit = Boolean(
+    project &&
+    (project.worktrees.length > 0 ||
+      project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))),
+  );
+
+  const [probedGit, setProbedGit] = useState<boolean>(() => {
+    if (!project || hasKnownGit) return false;
     const cached = cachedWorktreeStatus(
       project.id,
       onLaptop ? 'local' : 'cloud',
@@ -165,32 +166,25 @@ export function ProjectPage({
     return cached?.git === true;
   });
 
+  const hasGit = hasKnownGit || probedGit;
+
   useEffect(() => {
-    if (!project) return;
-
-    if (
-      project.worktrees.length > 0 ||
-      project.sources.some(s => s.kind === 'repo' || Boolean(s.repo?.remote))
-    ) {
-      setHasGit(true);
-
-      return;
-    }
+    if (!project || hasKnownGit) return undefined;
 
     let cancelled = false;
     void host
       .getWorktreeStatus(project.id, onLaptop ? 'local' : 'cloud')
       .then(status => {
-        if (!cancelled) setHasGit(status.git);
+        if (!cancelled) setProbedGit(status.git);
       })
       .catch(() => {
-        if (!cancelled) setHasGit(false);
+        if (!cancelled) setProbedGit(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [project, onLaptop]);
+  }, [project, onLaptop, hasKnownGit]);
 
   const add = (inputs: SourceInput[]) =>
     setDrafts(current => {

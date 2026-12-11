@@ -1,6 +1,6 @@
 import type {ListeningPort} from '@n8n-loop/protocol/host-api/ports';
 
-export type PortCategory = 'dev' | 'app' | 'system';
+type PortCategory = 'dev' | 'app' | 'system';
 
 export interface PortMeta {
   label: string;

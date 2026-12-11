@@ -21,9 +21,9 @@
     ],
     "no-unused-vars": ["error", {"ignoreRestSiblings": true}],
 
-    "react/set-state-in-effect": "warn",
-    "react/refs": "warn",
-    "react/immutability": "warn",
+    "react/set-state-in-effect": "error",
+    "react/refs": "error",
+    "react/immutability": "error",
     "react/globals": "warn",
     "jsx-a11y/prefer-tag-over-role": "warn",
     "jsx-a11y/control-has-associated-label": "warn",
@@ -34,7 +34,7 @@
 
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["error", {"allowConstantExport": true}],
-    "react/exhaustive-deps": "warn",
+    "react/exhaustive-deps": "error",
     "react/no-array-index-key": "off",
     "jsx-a11y/no-autofocus": "off",
     "jsx-a11y/no-static-element-interactions": "warn",

@@ -1,14 +1,19 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "ignore": ["**/components/ui/**", ".agents/**"],
-  "ignoreBinaries": ["ditto", "pkill", "plutil", "rg"],
+  "ignoreBinaries": ["ditto", "lipo", "pgrep", "pkill", "plutil", "rg"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs"]
     },
     "apps/desktop": {
       "entry": ["scripts/*.{cjs,mjs}"],
-      "ignoreDependencies": ["elkjs", "mermaid"]
+      "ignoreDependencies": [
+        "@electric-sql/pglite",
+        "@vscode/ripgrep",
+        "elkjs",
+        "mermaid"
+      ]
     },
     "apps/server": {
       "entry": ["scripts/*.mjs"]
@@ -17,10 +22,10 @@
       "ignoreDependencies": ["@fontsource-variable/inter"]
     },
     "packages/core": {
-      "entry": ["scripts/*.{mjs,ts}"]
+      "entry": ["scripts/*.{mjs,ts}", "scripts/agent-speed-eval/runner.ts"]
     },
     "packages/host": {
-      "entry": ["scripts/*.ts"],
+      "entry": ["scripts/*.ts", "evals/memory/run-*.ts"],
       "ignoreDependencies": ["@fontsource-variable/inter", "elkjs", "mermaid"]
     }
   }

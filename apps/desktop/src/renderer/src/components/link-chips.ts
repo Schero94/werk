@@ -48,7 +48,7 @@ const chipUrl = (chip: HTMLElement) =>
   chip.dataset.linkUrl ?? chip.dataset.url ?? chip.dataset.imageText ?? '';
 
 /** Plain text of the selection inside `root`, with every link chip it touches written as its full URL. */
-export function selectedTextWithUrls(root: HTMLElement): string | null {
+function selectedTextWithUrls(root: HTMLElement): string | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0)
     return null;

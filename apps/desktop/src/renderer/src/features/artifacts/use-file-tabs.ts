@@ -26,12 +26,9 @@ export interface FileTab {
 }
 
 const PREFIX = 'file:';
-export const fileTabId = (
-  path: string,
-  diff?: ChangeStage,
-  base?: string,
-): string =>
+const fileTabId = (path: string, diff?: ChangeStage, base?: string): string =>
   PREFIX + (diff ? `${diff}:` : '') + (base ? `${base}:` : '') + path;
+
 export const isFileTabId = (id: string): boolean => id.startsWith(PREFIX);
 /** The tab waiting for a file to be picked in the file tree; no file's path is empty, so it can't clash. */
 const PICK_ID = fileTabId('');

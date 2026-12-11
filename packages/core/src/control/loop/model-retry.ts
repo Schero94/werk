@@ -25,7 +25,7 @@ export const FIRST_RESPONSE_TIMEOUT_MS = 90_000;
 export const FAST_FAILURE_MS = 30_000;
 
 /** No retry starts this long after the first try did. */
-export const RETRY_WINDOW_MS = 60_000;
+const RETRY_WINDOW_MS = 60_000;
 
 /** Delays before the 2nd and 3rd tries when the provider didn't say how long to wait (as the AI SDK's). */
 const BACKOFF_MS = [2_000, 4_000] as const;
