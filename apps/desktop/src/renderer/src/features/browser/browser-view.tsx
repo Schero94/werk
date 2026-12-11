@@ -228,13 +228,16 @@ export function BrowserView({
       </div>
 
       {/* The same frame as an artifact's page. */}
-      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-10 pt-1 pb-4">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-4">
         <div
           ref={slot}
-          className="min-h-0 w-full flex-1 overflow-hidden rounded-[10px] bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
+          className={cn(
+            'min-h-0 w-full flex-1 overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
+            tab.url ? 'bg-white' : 'bg-surface',
+          )}
         >
           {!tab.url && (
-            <div className="flex size-full items-center justify-center type-small text-muted-ink">
+            <div className="flex size-full items-center justify-center px-6 text-center type-small text-muted-ink">
               Enter an address above, or ask the agent to open a page.
             </div>
           )}

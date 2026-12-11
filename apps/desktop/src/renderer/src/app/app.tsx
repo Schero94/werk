@@ -199,7 +199,7 @@ import {cn} from '@/lib/utils';
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
 import {buildStripItems} from './build-strip-items';
-import {MainPage, type MainPageKind} from './main-page';
+import {MainPage, type MainPageKind, NewArtifact} from './main-page';
 import type {PanelShortcut} from './panel-shortcut';
 import {
   BAR_POSITIONS,
@@ -1590,6 +1590,17 @@ export function App() {
   const showingTab = showingTool || showingArtifact;
   // The thread area is split: the chat and the tabs share it, a pane each.
   const split = panes.panes.length > 1;
+  // When + was pressed in a non-chat pane, New artefact opens inside that pane rather than covering Chat.
+  const newArtifactPane =
+    panes.openingIn && panes.panes.find(p => p.id === panes.openingIn?.pane);
+
+  const newArtifactInOtherPane = Boolean(
+    newArtifactOpen && newArtifactPane && newArtifactPane.id !== panes.chatPane,
+  );
+
+  const showingNewArtifactInOtherPane =
+    showingNewArtifact && newArtifactInOtherPane;
+
   // A tab is in front of the conversation in its own pane, covering it. With the area split that's not the same as a
   // tab having the focus: the conversation can be in view beside it.
   const chatCovered = showingThreadArea && panes.paneOf(CHAT)?.front !== CHAT;
@@ -1598,7 +1609,7 @@ export function App() {
     overviewOpen ||
     boardOpen ||
     showingConflicts ||
-    showingNewArtifact ||
+    (showingNewArtifact && !newArtifactInOtherPane) ||
     showingContextPage ||
     showingChanges;
 
@@ -1617,7 +1628,7 @@ export function App() {
     if (showingUsage) return 'usage';
     if (hubPage) return 'hub';
     if (showingConflicts) return 'conflicts';
-    if (showingNewArtifact) return 'new-artifact';
+    if (showingNewArtifact && !newArtifactInOtherPane) return 'new-artifact';
     if (showingChanges) return 'changes';
     if (showingContextPage) return 'context';
     if (!project) return 'welcome';
@@ -1991,13 +2002,15 @@ export function App() {
       if (showingTool) selectTab(null);
       else tabs.showTerminal();
     },
-    // As in a browser, Cmd+W closes the tab in front. With a thread's chat in front it goes to a new thread in the
-    // project; on a new thread's page, with nothing left to leave, it does nothing: closing the window there read as
-    // the app quitting. Cmd+Q quits.
+    // As in a browser, Cmd+W closes the tab in front (except pinned tabs, which are unpinned first or closed from
+    // their menu). With a thread's chat in front in a single pane it goes to a new thread in the project; in a split
+    // workspace or on a new thread's page it does nothing so it can't wipe out open panes or quit the window.
     close: () => {
-      if (showingTab && activeTabId) closeStripTab(activeTabId);
-      else if (shownPage) shownPage.close();
-      else if (showingStrip && session.threadId && project) newThread();
+      if (showingTab && activeTabId) {
+        if (!isPinned(activeTabId)) closeStripTab(activeTabId);
+      } else if (shownPage) shownPage.close();
+      else if (!split && showingStrip && session.threadId && project)
+        newThread();
     },
     // Cmd+N starts a new thread in the open one's project, on its branch or worktree, from wherever the user is.
     newThread: () => {
@@ -2415,9 +2428,23 @@ export function App() {
     id: `page:${kind}`,
     label,
     icon: <span className="contents [&_svg]:shrink-0">{icon}</span>,
-    shown: shown && !chatCovered,
+    shown:
+      kind === 'new-artifact' && newArtifactInOtherPane
+        ? shown
+        : shown && !chatCovered,
     show: () => dispatch({type: 'show-page', kind}),
-    close: () => closeStop(`page:${kind}`, () => closePage(kind)),
+    close: () => {
+      const returnTo =
+        kind === 'new-artifact' &&
+        newArtifactInOtherPane &&
+        newArtifactPane &&
+        newArtifactPane.front !== CHAT
+          ? newArtifactPane.front
+          : undefined;
+
+      closeStop(`page:${kind}`, () => closePage(kind));
+      if (returnTo) selectTab(returnTo);
+    },
   });
 
   // Code review first: it stays open while another page opens and closes beside it.
@@ -2552,13 +2579,23 @@ export function App() {
     if (unsaved[0]) setAskingClose(unsaved[0]);
   };
 
-  /** A pane's strip from left to right: the chat where it has it, its tabs, then the chat's open pages. */
+  const pagesOf = (pane: ShownPane) => {
+    const hasChat = pane.tabs.includes(CHAT);
+
+    return threadPages.filter(p =>
+      p.id === 'page:new-artifact' && newArtifactInOtherPane && newArtifactPane
+        ? pane.id === newArtifactPane.id
+        : hasChat,
+    );
+  };
+
+  /** A pane's strip from left to right: the chat where it has it, its tabs, then its open pages. */
   const stopsOf = (pane: ShownPane | undefined) =>
     pane
       ? [
           ...(pane.tabs.includes(CHAT) ? [CHAT] : []),
           ...tabsOf(pane),
-          ...(pane.tabs.includes(CHAT) ? threadPages.map(p => p.id) : []),
+          ...pagesOf(pane).map(p => p.id),
         ]
       : [CHAT];
 
@@ -2677,15 +2714,25 @@ export function App() {
   /** A pane's tab strip: its tabs, and the chat and the chat's pages in the pane that has them. */
   const paneStrip = (pane: ShownPane, drag: TabDrag | undefined) => {
     const hasChat = pane.tabs.includes(CHAT);
+    const paneHasNewArtifact =
+      showingNewArtifactInOtherPane && pane.id === newArtifactPane?.id;
 
     return (
       place && (
         <TabStrip
           items={tabsOf(pane).flatMap(id => stripItems.get(id) ?? [])}
-          activeId={pane.front === CHAT ? null : pane.front}
-          pages={hasChat ? threadPages : []}
+          activeId={
+            paneHasNewArtifact || pane.front === CHAT ? null : pane.front
+          }
+          pages={pagesOf(pane)}
           chat={hasChat}
-          focused={split ? pane.id === panes.focus : undefined}
+          focused={
+            split
+              ? showingNewArtifactInOtherPane
+                ? pane.id === newArtifactPane?.id
+                : pane.id === panes.focus
+              : undefined
+          }
           drag={isMobile ? undefined : drag}
           actionsOf={tabActionsOf(pane)}
           onChat={toChat}
@@ -2713,8 +2760,11 @@ export function App() {
   /** Where a tab is drawn: its pane's box, when it's in front there. */
   const slotOf = (id: string): TabSlot => {
     const pane = panes.paneOf(id);
+    const coveredByNewArtifact =
+      showingNewArtifactInOtherPane && pane?.id === newArtifactPane?.id;
+
     const front = pane?.front === id;
-    const shown = showingThreadArea && front;
+    const shown = showingThreadArea && front && !coveredByNewArtifact;
 
     return {
       style: pane && paneBodyStyle(pane.rect),
@@ -2733,6 +2783,30 @@ export function App() {
   // The agent's page is already in view in a pane of its own.
   const peekInView =
     tabs.peekBrowser !== undefined && slotOf(tabs.peekBrowser.id).shown;
+
+  const mainNav = {
+    openHub,
+    leaveBotPage,
+    openThread: openFromPage,
+    openBot,
+    openSettings,
+    openProject,
+    closeProject,
+    editProject,
+    uncover: (kind: 'project' | 'usage' | 'hub' | 'rail') =>
+      dispatch({type: 'uncover', kind}),
+    openPage,
+    closePage,
+    newThread: project ? newThread : undefined,
+    showFiles: () => showFiles(),
+    showTab: setActiveTabId,
+    // The pane as this render has it: by the time a terminal or a browser page is there, the page
+    // that opened it has closed, and the pane is asked for nothing more.
+    placeNew: (id: string) => {
+      if (panes.openingIn) panes.putIn(id, panes.openingIn);
+    },
+    onAgentCommitAsked: setAgentCommitAsked,
+  };
 
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -2840,28 +2914,7 @@ export function App() {
                   askAgent={askAgent}
                   answer={answer}
                   fork={fork}
-                  nav={{
-                    openHub,
-                    leaveBotPage,
-                    openThread: openFromPage,
-                    openBot,
-                    openSettings,
-                    openProject,
-                    closeProject,
-                    editProject,
-                    uncover: kind => dispatch({type: 'uncover', kind}),
-                    openPage,
-                    closePage,
-                    newThread: project ? newThread : undefined,
-                    showFiles: () => showFiles(),
-                    showTab: setActiveTabId,
-                    // The pane as this render has it: by the time a terminal or a browser page is there, the page
-                    // that opened it has closed, and the pane is asked for nothing more.
-                    placeNew: id => {
-                      if (panes.openingIn) panes.putIn(id, panes.openingIn);
-                    },
-                    onAgentCommitAsked: setAgentCommitAsked,
-                  }}
+                  nav={mainNav}
                 />
               </main>
             </BackdropHostContext.Provider>
@@ -2968,6 +3021,22 @@ export function App() {
           }}
           onShowFolder={dir => showFiles(dir)}
         />
+        {showingNewArtifactInOtherPane && newArtifactPane && (
+          <div
+            style={paneBodyStyle(newArtifactPane.rect)}
+            className="absolute isolate flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto bg-surface"
+          >
+            <NewArtifact
+              tabs={tabs}
+              project={project}
+              artifacts={artifacts}
+              session={session}
+              place={where}
+              local={Boolean(local)}
+              nav={mainNav}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

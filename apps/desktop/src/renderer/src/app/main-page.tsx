@@ -521,7 +521,7 @@ export function MainPage(props: Props): ReactNode {
   }
 }
 
-function NewArtifact({
+export function NewArtifact({
   tabs,
   project,
   artifacts,
@@ -529,7 +529,10 @@ function NewArtifact({
   place,
   local,
   nav,
-}: Props) {
+}: Pick<
+  Props,
+  'tabs' | 'project' | 'artifacts' | 'session' | 'place' | 'local' | 'nav'
+>) {
   const threadId = session.threadId ?? null;
   const {artifactTabs, fileTabs, commandTabs, browserTabs, toolTabs} = tabs;
   const showTab = nav.showTab;

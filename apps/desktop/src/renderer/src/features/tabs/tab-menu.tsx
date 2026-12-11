@@ -137,6 +137,7 @@ export function WithTabMenu({
     }
   };
 
+  const hasSplit = (actions?.moves[0]?.length ?? 0) > 0;
   const moves = actions?.moves.filter(group => group.length > 0) ?? [];
 
   // Cmd+W is the app's on this computer; in a browser, which keeps it for itself, Alt+W stands in.
@@ -150,22 +151,23 @@ export function WithTabMenu({
           <ContextMenuSub key="split">
             <ContextMenuSubTrigger>
               <SquareSplitHorizontalIcon />
-              Move tab to split
+              {hasSplit ? 'Move tab to split' : 'Move tab to pane'}
             </ContextMenuSubTrigger>
-            <ContextMenuSubContent finalFocus={handsBack}>
+            <ContextMenuSubContent className="max-w-64" finalFocus={handsBack}>
               {moves.map((group, g) => (
                 <Fragment key={group[0]?.label}>
                   {g > 0 && <ContextMenuSeparator />}
                   {group.map(move => (
                     <ContextMenuItem
                       key={move.id ?? move.label}
+                      title={move.label}
                       onClick={() => {
                         leaves.current = true;
                         move.run();
                       }}
                     >
                       {move.icon}
-                      {move.label}
+                      <span className="truncate">{move.label}</span>
                     </ContextMenuItem>
                   ))}
                 </Fragment>
@@ -210,7 +212,9 @@ export function WithTabMenu({
           <ContextMenuItem key="close" onClick={onClose}>
             <XIcon />
             Close
-            <span className={menuMetaClass}>{closeKey}</span>
+            {!actions?.pinned && (
+              <span className={menuMetaClass}>{closeKey}</span>
+            )}
           </ContextMenuItem>
         ),
         actions?.onCloseOthers && (

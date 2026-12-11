@@ -264,37 +264,53 @@ export function ThreadTabDeck({
           />,
         );
       })}
-      {browserTabs.tabs.map(t => {
-        const at = slotOf(t.id);
+      {(() => {
+        // Show the agent's browser prompt in at most one visible browser pane: the agent's own page if it's shown,
+        // else the focused browser tab, else the first shown browser tab.
+        const shownBrowsers = browserTabs.tabs
+          .map(t => ({tab: t, at: slotOf(t.id)}))
+          .filter(({at}) => at.shown);
 
-        return slot(
-          t.id,
-          at,
-          <BrowserView
-            tab={t}
-            active={at.shown}
-            focused={at.focused}
-            aside={
-              tabs.browserAsk &&
-              !(
-                tabs.browserAsk.kind === 'done' &&
-                tabs.browserAsk.id === hiddenAsk
-              ) && (
-                <AgentPanel
-                  ask={tabs.browserAsk}
-                  onAnswer={answer}
-                  onOpenChat={onToChat}
-                  onDismiss={() =>
-                    tabs.browserAsk?.kind === 'done' &&
-                    setHiddenAsk(tabs.browserAsk.id)
-                  }
-                />
-              )
-            }
-            onBack={onToChat}
-          />,
-        );
-      })}
+        const askBrowserId =
+          (tabs.peekBrowser &&
+            shownBrowsers.find(({tab}) => tab.id === tabs.peekBrowser?.id)?.tab
+              .id) ??
+          shownBrowsers.find(({at}) => at.focused)?.tab.id ??
+          shownBrowsers[0]?.tab.id;
+
+        return browserTabs.tabs.map(t => {
+          const at = slotOf(t.id);
+
+          return slot(
+            t.id,
+            at,
+            <BrowserView
+              tab={t}
+              active={at.shown}
+              focused={at.focused}
+              aside={
+                t.id === askBrowserId &&
+                tabs.browserAsk &&
+                !(
+                  tabs.browserAsk.kind === 'done' &&
+                  tabs.browserAsk.id === hiddenAsk
+                ) && (
+                  <AgentPanel
+                    ask={tabs.browserAsk}
+                    onAnswer={answer}
+                    onOpenChat={onToChat}
+                    onDismiss={() =>
+                      tabs.browserAsk?.kind === 'done' &&
+                      setHiddenAsk(tabs.browserAsk.id)
+                    }
+                  />
+                )
+              }
+              onBack={onToChat}
+            />,
+          );
+        });
+      })()}
     </>
   );
 }

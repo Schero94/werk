@@ -2,6 +2,7 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  useEffect,
   useRef,
   useState,
 } from 'react';
@@ -16,7 +17,7 @@ import type {PaneLayoutState} from './use-pane-layout';
 const TAB_TYPE = 'application/x-n8n-loop-tab';
 
 /** No pane is dragged narrower or shorter than this. */
-const MIN_PANE = 180;
+const MIN_PANE = 240;
 
 /** Makes a strip's tabs draggable to other panes and to their edges. */
 export interface TabDrag {
@@ -65,22 +66,41 @@ export function PaneFrames({
   strip: (pane: ShownPane, drag: TabDrag | undefined) => ReactNode;
 }) {
   const [held, setHeld] = useState<string | null>(null);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const {panes} = layout;
   // A tab that went while it was dragged (the agent closed its page, its terminal ended) never says the drag is
   // over: with it gone there's nothing held, and the panes are theirs again.
   const dragging = held !== null && layout.paneOf(held) ? held : null;
 
+  const cancelHold = () => {
+    if (holdTimer.current !== null) {
+      clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    }
+  };
+
+  useEffect(() => cancelHold, []);
+
   // With one tab in all there's nothing to split it from.
   const canDrag = panes.length > 1 || (panes[0]?.tabs.length ?? 0) > 1;
+
+  const endDrag = () => {
+    cancelHold();
+    setHeld(null);
+  };
 
   const drag: TabDrag = {
     start: (tab, e) => {
       e.dataTransfer.setData(TAB_TYPE, tab);
       e.dataTransfer.effectAllowed = 'move';
+      cancelHold();
       // Once the drag is under way: drawing over the page as it starts would end it.
-      setTimeout(() => setHeld(tab), 0);
+      holdTimer.current = setTimeout(() => {
+        holdTimer.current = null;
+        setHeld(tab);
+      }, 0);
     },
-    end: () => setHeld(null),
+    end: endDrag,
   };
 
   return (
@@ -101,7 +121,7 @@ export function PaneFrames({
               <StripZone
                 onDrop={() => {
                   layout.moveTo(dragging, pane.id);
-                  setHeld(null);
+                  endDrag();
                 }}
               />
             )}
@@ -111,7 +131,7 @@ export function PaneFrames({
               pane={pane}
               tab={dragging}
               layout={layout}
-              onDone={() => setHeld(null)}
+              onDone={endDrag}
             />
           )}
         </div>
