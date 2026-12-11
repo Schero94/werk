@@ -1,0 +1,52 @@
+const LIMIT = 100;
+
+/** The part of a location these steps read: the tab the view has in front, or null for the conversation. */
+interface Place {
+  view: {tab: string | null};
+}
+
+export interface Steps<L> {
+  stack: L[];
+  index: number;
+}
+
+/** What each pane of the thread area has in front (null for the conversation). */
+export type InView = readonly (string | null)[];
+
+const onTab = <L extends Place>(l: L, tab: string | null): L => ({
+  ...l,
+  view: {...l.view, tab},
+});
+
+/**
+ * The history once the location on screen (as `visible` names it) has changed: it's added after the entry the user
+ * was on, and what was ahead of that goes. Two moves between panes differ, told by what the panes had in front
+ * before (`was`) and have now:
+ * - A tab that was already in view, in front of another pane, only took the focus. Nothing on screen moved, so no
+ *   entry is added: the one the user is on is kept as the location is now, and Back leaves for the place before.
+ * - A tab that came to the front of a pane without the focus took the place of that pane's tab, not of the one in
+ *   focus. That's the tab the entry left is kept on, so Back brings it back where it was.
+ */
+export function arrive<L extends Place>(
+  steps: Steps<L>,
+  location: L,
+  visible: (l: L) => string,
+  was: InView,
+  now: InView,
+): Steps<L> {
+  const {stack, index} = steps;
+  let left = stack[index];
+  if (left && visible(left) === visible(location)) return steps;
+
+  if (left && visible(onTab(left, null)) === visible(onTab(location, null))) {
+    if (was.includes(location.view.tab))
+      return {stack: stack.map((l, i) => (i === index ? location : l)), index};
+
+    const covered = was.filter(tab => !now.includes(tab));
+    if (covered.length === 1) left = onTab(left, covered[0]!);
+  }
+
+  const next = [...stack.slice(0, index), ...(left ? [left] : []), location];
+
+  return {stack: next.slice(-LIMIT), index: Math.min(next.length, LIMIT) - 1};
+}

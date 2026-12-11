@@ -1085,6 +1085,7 @@ export function App() {
       if (l.view.page.kind === 'changes' || l.view.under?.kind === 'changes')
         showPanelForReview();
     },
+    panes.panes.map(p => (p.front === CHAT ? null : p.front)),
   );
 
   // Cmd+P opens a file by name, whenever a project is open.
