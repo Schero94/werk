@@ -599,13 +599,18 @@ export class SettingsStore {
     if (!credential) return {config: model, keys: {}, env: process.env};
 
     const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
+    const isBifrost = credential.providerId === BIFROST_PROVIDER_ID;
+    const adapter = isBifrost
+      ? bifrostAdapterForModel(model.modelId)
+      : model.adapter;
+
     const baseURL =
-      credential.providerId === BIFROST_PROVIDER_ID && credential.baseURL
-        ? bifrostEndpointForAdapter(credential.baseURL, model.adapter)
+      isBifrost && credential.baseURL
+        ? bifrostEndpointForAdapter(credential.baseURL, adapter)
         : credential.baseURL;
 
     return {
-      config: {...model, baseURL},
+      config: {...model, adapter, baseURL},
       keys: {
         model: apiKey,
         ...(credential.adapter === 'google-vertex' && !apiKey

@@ -20,7 +20,7 @@ export const BIFROST_PROVIDER_INFO: ProviderInfo = {
 
 /** Known Bifrost API suffixes a user might paste; stripped so we store the gateway root URL. */
 const GATEWAY_API_SUFFIX =
-  /\/(?:openai\/v1|openai|anthropic\/v1|anthropic|v1)\/?$/i;
+  /\/(?:openai\/v1|openai|anthropic\/v1|anthropic|genai\/v1beta|genai\/v1|genai|v1)\/?$/i;
 
 /** Canonical root URL for a Bifrost gateway (no trailing slash or API path suffix). */
 export function normalizeBifrostGatewayURL(url: string): string {
@@ -33,7 +33,8 @@ export function normalizeBifrostGatewayURL(url: string): string {
  * Which native adapter should talk to a Bifrost model:
  * - Anthropic models use Bifrost's native `/anthropic/v1` endpoint (prompt caching, adaptive thinking, native tools).
  * - OpenAI models use Bifrost's native `/openai/v1` Responses API endpoint.
- * - Everything else (OpenRouter, Bedrock, Vertex, DeepSeek, etc.) uses `/openai/v1` via the OpenAI-compatible adapter.
+ * - Gemini models (direct or Vertex) use Bifrost's native `/genai/v1beta` endpoint (thought streaming, thinkingConfig, thought signatures).
+ * - Everything else (OpenRouter, Bedrock, Vertex Claude, DeepSeek, etc.) uses `/openai/v1` via the OpenAI-compatible adapter.
  */
 export function bifrostAdapterForModel(modelId: string): AdapterId {
   const id = modelId.trim().toLowerCase();
@@ -47,6 +48,16 @@ export function bifrostAdapterForModel(modelId: string): AdapterId {
     (!id.includes('/') && /^(?:gpt-|o[134](?:$|[-.])|codex-)/.test(id))
   )
     return 'openai';
+  if (
+    id.startsWith('gemini/') ||
+    id.startsWith('google/') ||
+    ((id.startsWith('vertex/') || id.startsWith('google-vertex/')) &&
+      id.slice(id.indexOf('/') + 1).startsWith('gemini-')) ||
+    id.startsWith('openrouter/google/gemini-') ||
+    id.startsWith('openrouter/~google/gemini-') ||
+    (!id.includes('/') && id.startsWith('gemini-'))
+  )
+    return 'google';
 
   return 'openai-compatible';
 }
@@ -58,7 +69,10 @@ export function bifrostEndpointForAdapter(
 ): string {
   const root = normalizeBifrostGatewayURL(gatewayURL);
 
-  return adapter === 'anthropic' ? `${root}/anthropic/v1` : `${root}/openai/v1`;
+  if (adapter === 'anthropic') return `${root}/anthropic/v1`;
+  if (adapter === 'google') return `${root}/genai/v1beta`;
+
+  return `${root}/openai/v1`;
 }
 
 /** Whether a Bifrost credential can serve a model that speaks `adapter`. */
@@ -66,6 +80,7 @@ export function isBifrostAdapterSupported(adapter: AdapterId): boolean {
   return (
     adapter === 'anthropic' ||
     adapter === 'openai' ||
+    adapter === 'google' ||
     adapter === 'openai-compatible'
   );
 }

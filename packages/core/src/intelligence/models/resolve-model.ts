@@ -1,7 +1,11 @@
 import {wrapLanguageModel} from 'ai';
 
 import {adapters} from './adapters/registry.ts';
-import {BIFROST_PROVIDER_ID, bifrostEndpointForAdapter} from './bifrost.ts';
+import {
+  BIFROST_PROVIDER_ID,
+  bifrostAdapterForModel,
+  bifrostEndpointForAdapter,
+} from './bifrost.ts';
 import {validEffort} from './catalog.ts';
 import type {ModelUse} from './harness/harness.ts';
 import {modelHarnessFor} from './harness/registry.ts';
@@ -37,31 +41,51 @@ export function resolveModel(
     );
   }
 
-  const adapter = adapters[config.adapter];
-  const effort = validEffort(config.reasoning, config.effort);
-  const rawBaseURL = keys.baseURL || config.baseURL;
   const isBifrost = config.providerId === BIFROST_PROVIDER_ID;
+  const effectiveAdapter = isBifrost
+    ? bifrostAdapterForModel(config.modelId)
+    : config.adapter;
+
+  const effectiveConfig =
+    effectiveAdapter === config.adapter
+      ? config
+      : {...config, adapter: effectiveAdapter};
+
+  const adapter = adapters[effectiveAdapter];
+  const effort = validEffort(effectiveConfig.reasoning, effectiveConfig.effort);
+  const rawBaseURL = keys.baseURL || effectiveConfig.baseURL;
   const baseURL =
     isBifrost && rawBaseURL
-      ? bifrostEndpointForAdapter(rawBaseURL, config.adapter)
+      ? bifrostEndpointForAdapter(rawBaseURL, effectiveAdapter)
       : rawBaseURL;
 
   const headers = isBifrost && found.key ? {'x-bf-vk': found.key} : undefined;
+  // @ai-sdk/google only prepends `models/` when the modelId has no slash, so provider-prefixed Bifrost IDs
+  // like `vertex/gemini-4-neon` need `models/` explicit to hit `/genai/v1beta/models/{model}:streamGenerateContent`.
+  const adapterModelId =
+    isBifrost &&
+    effectiveAdapter === 'google' &&
+    !effectiveConfig.modelId.startsWith('models/')
+      ? `models/${effectiveConfig.modelId}`
+      : effectiveConfig.modelId;
 
   const model = wrapLanguageModel({
-    model: adapter.create(config.modelId, {
+    model: adapter.create(adapterModelId, {
       apiKey: found.key,
       project: 'project' in found ? found.project : undefined,
       location: 'location' in found ? found.location : undefined,
       baseURL,
       headers,
-      providerName: config.providerName,
+      providerName: effectiveConfig.providerName,
     }),
-    middleware: meteringMiddleware(config, tags),
+    middleware: meteringMiddleware(effectiveConfig, tags),
   });
 
-  const modelHarness = modelHarnessFor(config);
-  const options = modelHarness.providerOptions({...config, effort}, use);
+  const modelHarness = modelHarnessFor(effectiveConfig);
+  const options = modelHarness.providerOptions(
+    {...effectiveConfig, effort},
+    use,
+  );
 
   return {
     model,

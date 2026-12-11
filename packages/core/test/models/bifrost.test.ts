@@ -9,6 +9,7 @@ import {
   discoverBifrostModels,
   listProviders,
   normalizeBifrostGatewayURL,
+  resolveModel,
   snapshotCatalog,
 } from '../../src/index.js';
 
@@ -41,12 +42,22 @@ describe('Bifrost gateway helpers', () => {
     );
 
     assert.equal(
+      normalizeBifrostGatewayURL('https://bifrost.example.com/genai/v1beta/'),
+      'https://bifrost.example.com',
+    );
+
+    assert.equal(
+      normalizeBifrostGatewayURL('https://bifrost.example.com/genai'),
+      'https://bifrost.example.com',
+    );
+
+    assert.equal(
       normalizeBifrostGatewayURL('https://bifrost.example.com/v1'),
       'https://bifrost.example.com',
     );
   });
 
-  it('routes Claude models to Anthropic, GPT/o-series to OpenAI, and others to OpenAI-compatible', () => {
+  it('routes Claude to Anthropic, GPT/o-series to OpenAI, Gemini to Google, and others to OpenAI-compatible', () => {
     assert.equal(
       bifrostAdapterForModel('anthropic/claude-sonnet-4-6'),
       'anthropic',
@@ -55,13 +66,27 @@ describe('Bifrost gateway helpers', () => {
     assert.equal(bifrostAdapterForModel('claude-opus-4-6'), 'anthropic');
     assert.equal(bifrostAdapterForModel('openai/gpt-5.4'), 'openai');
     assert.equal(bifrostAdapterForModel('o3-mini'), 'openai');
+    assert.equal(bifrostAdapterForModel('gemini/gemini-2.5-pro'), 'google');
+    assert.equal(bifrostAdapterForModel('google/gemini-2.5-pro'), 'google');
+    assert.equal(bifrostAdapterForModel('vertex/gemini-4-neon'), 'google');
+    assert.equal(bifrostAdapterForModel('gemini-4-neon'), 'google');
     assert.equal(
       bifrostAdapterForModel('openrouter/google/gemini-2.5-pro'),
+      'google',
+    );
+
+    assert.equal(
+      bifrostAdapterForModel('openrouter/~google/gemini-neon-latest'),
+      'google',
+    );
+
+    assert.equal(
+      bifrostAdapterForModel('openrouter/google/gemma-4-31b-it'),
       'openai-compatible',
     );
 
     assert.equal(
-      bifrostAdapterForModel('gemini/gemini-2.5-pro'),
+      bifrostAdapterForModel('vertex/claude-opus-5-5'),
       'openai-compatible',
     );
   });
@@ -81,12 +106,46 @@ describe('Bifrost gateway helpers', () => {
     );
 
     assert.equal(
+      bifrostEndpointForAdapter('https://bifrost.example.com/', 'google'),
+      'https://bifrost.example.com/genai/v1beta',
+    );
+
+    assert.equal(
       bifrostEndpointForAdapter(
         'https://bifrost.example.com/',
         'openai-compatible',
       ),
       'https://bifrost.example.com/openai/v1',
     );
+  });
+
+  it('resolves Bifrost Gemini models with the google adapter, thinkingConfig, and models/ path prefix', () => {
+    const base = configFromBifrostModel(
+      'vertex/gemini-4-neon',
+      snapshotCatalog(),
+    );
+
+    assert.equal(base.adapter, 'google');
+
+    // Also upgrades previously saved configs that stored openai-compatible.
+    const resolved = resolveModel(
+      {
+        ...base,
+        adapter: 'openai-compatible',
+        effort: 'xhigh',
+        baseURL: 'https://bifrost.example.com',
+      },
+      {model: 'sk-bf-test-key'},
+    );
+
+    assert.deepEqual(resolved.providerOptions, {
+      google: {
+        thinkingConfig: {thinkingLevel: 'xhigh', includeThoughts: true},
+      },
+    });
+
+    assert.ok(typeof resolved.model !== 'string');
+    assert.equal(resolved.model.modelId, 'models/vertex/gemini-4-neon');
   });
 
   it('includes Bifrost in the pinned provider list', () => {

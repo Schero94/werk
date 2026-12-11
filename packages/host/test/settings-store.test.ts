@@ -771,12 +771,24 @@ test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and c
     catalog,
   );
 
-  const [openrouterId] = store.addModels(
+  const [openrouterGeminiId] = store.addModels(
     [
       {
         kind: 'catalog',
         providerId: 'bifrost',
         modelId: 'openrouter/google/gemini-2.5-pro',
+        credentialId: credId,
+      },
+    ],
+    catalog,
+  );
+
+  const [compatId] = store.addModels(
+    [
+      {
+        kind: 'catalog',
+        providerId: 'bifrost',
+        modelId: 'openrouter/deepseek/deepseek-r1',
         credentialId: credId,
       },
     ],
@@ -796,9 +808,19 @@ test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and c
   assert.equal(gptConn.config.adapter, 'openai');
   assert.equal(gptConn.config.baseURL, 'https://bifrost.example.com/openai/v1');
 
-  const orConn = store.connection(openrouterId!)!;
-  assert.equal(orConn.config.adapter, 'openai-compatible');
-  assert.equal(orConn.config.baseURL, 'https://bifrost.example.com/openai/v1');
+  const orGeminiConn = store.connection(openrouterGeminiId!)!;
+  assert.equal(orGeminiConn.config.adapter, 'google');
+  assert.equal(
+    orGeminiConn.config.baseURL,
+    'https://bifrost.example.com/genai/v1beta',
+  );
+
+  const compatConn = store.connection(compatId!)!;
+  assert.equal(compatConn.config.adapter, 'openai-compatible');
+  assert.equal(
+    compatConn.config.baseURL,
+    'https://bifrost.example.com/openai/v1',
+  );
 
   const discovery = store.credentialDiscoveryTarget(credId);
   assert.equal(discovery?.providerId, 'bifrost');
