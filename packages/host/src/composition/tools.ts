@@ -4,6 +4,7 @@ import {
   askUserTools,
   memoryTools,
   mergeProviders,
+  runScriptTool,
   skillsForSession,
   type SubagentModelRequest,
   type ToolProvider,
@@ -146,7 +147,28 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     const isBot = Boolean(ctx.bots.ofThread(threadId));
     const boardOn = settings.featureFlag('board');
+    const scriptModeOn = settings.featureFlag('scriptMode');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
+    const liveMcpNamespaces = () => mcp.liveDeferred?.() ?? mcp.deferred ?? [];
+    const scriptProvider: ToolProvider | undefined =
+      scriptModeOn && liveMcpNamespaces().length > 0
+        ? {
+            tools: {
+              run_script: runScriptTool({
+                namespaces: mcp.deferred ?? [],
+                liveNamespaces: liveMcpNamespaces,
+              }),
+            },
+            sections: [
+              {
+                slot: 'mcp',
+                title: 'Script mode',
+                body: 'When you need to paginate, filter, join, or aggregate across multiple MCP tool calls, prefer `run_script` so large intermediate payloads stay out of context and only the compact summary returns. Keep raw records in `state` across calls instead of re-fetching.',
+              },
+            ],
+          }
+        : undefined;
+
     const botSettings = botSettingsTools({
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
@@ -175,6 +197,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         services: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
         // A change rebuilds the session, so it applies from the thread's next message.
         fullAgents: settings.subagentAccess === 'thread',
+        scriptMode: scriptModeOn,
         maxSteps: settings.subagentMaxSteps,
         timeoutMs: settings.subagentTimeoutMinutes * 60_000,
         maxConcurrent: settings.subagentMaxConcurrent,
@@ -184,6 +207,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       }),
       skills,
       mcp,
+      ...(scriptProvider ? [scriptProvider] : []),
       askUserTools(),
       botGuidance(
         () => ctx.bots.ofThread(threadId),

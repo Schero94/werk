@@ -10,6 +10,7 @@ import type {FeatureFlagId} from '@n8n-loop/protocol';
 export const DESKTOP_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   cloud: false,
   board: false,
+  scriptMode: false,
 };
 
 /**

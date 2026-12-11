@@ -73,11 +73,11 @@ test('a read stops within the inline limit, at a whole line, and says where to g
   assert.ok(next);
   assert.match(
     result.output,
-    new RegExp(`\\s${Number(next) - 1}\\|x+\\n\\n\\[`),
+    new RegExp(`(?:^|\\n)${Number(next) - 1}\\|x+\\n\\n\\[`),
   );
 
   const rest = await read({path: 'wide.txt', offset: Number(next)});
-  assert.match(rest.output, new RegExp(`^\\s+${next}\\|x`));
+  assert.match(rest.output, new RegExp(`^${next}\\|x`));
 });
 
 test('limit still pages by lines', async () => {
@@ -86,15 +86,12 @@ test('limit still pages by lines', async () => {
 
   assert.match(
     result.output,
-    /^\s+1\|a\n\n\[1 more lines; continue with offset=2\]$/,
+    /^1\|a\n\n\[1 more lines; continue with offset=2\]$/,
   );
 });
 
-test('text files read as before', async () => {
+test('text files read with compact line numbers', async () => {
   const {read} = workspace({'a.txt': 'hello\nworld'});
 
-  assert.equal(
-    (await read({path: 'a.txt'})).output,
-    '     1|hello\n     2|world',
-  );
+  assert.equal((await read({path: 'a.txt'})).output, '1|hello\n2|world');
 });

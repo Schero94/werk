@@ -55,6 +55,7 @@ const TOOL_LABELS: Record<string, string> = {
   read_file: 'Read',
   list_files: 'List',
   run_command: 'Run',
+  run_script: 'Script',
   search: 'Search',
   grep: 'Search',
   write_file: 'Write',
@@ -107,7 +108,11 @@ function toolSubject(tool: string, input: unknown): string {
 
     if (typeof command === 'string') return command.split('\n')[0]!;
     if (typeof pattern === 'string') return pattern;
-    if (tool === 'browser_run' && typeof title === 'string' && title.trim())
+    if (
+      (tool === 'browser_run' || tool === 'run_script') &&
+      typeof title === 'string' &&
+      title.trim()
+    )
       return title.trim();
     // A bot handing work over: whom, then what.
     if (tool === 'message_bot' && typeof bot === 'string')

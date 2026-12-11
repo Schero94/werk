@@ -155,7 +155,7 @@ export type SubagentAccess = z.infer<typeof SubagentAccess>;
  * off until the user turns it on in Settings → Feature flags, unless the host's environment starts it on; the user's
  * choice always wins. Adding an id here is all it takes to ship something unfinished without showing it.
  */
-export const FeatureFlagId = z.enum(['cloud', 'board']);
+export const FeatureFlagId = z.enum(['cloud', 'board', 'scriptMode']);
 export type FeatureFlagId = z.infer<typeof FeatureFlagId>;
 
 export const FEATURE_FLAGS: Record<
@@ -171,6 +171,11 @@ export const FEATURE_FLAGS: Record<
     label: 'Board',
     description:
       'Track threads moving through stages (Plan, Build, Review, Ship) in their own worktrees, with optional approval gates and bot triggers.',
+  },
+  scriptMode: {
+    label: 'Script mode',
+    description:
+      'Let the agent batch, paginate, filter, and join MCP tool calls inside a single JavaScript script so large payloads stay out of context.',
   },
 };
 

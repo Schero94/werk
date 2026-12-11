@@ -660,7 +660,7 @@ test('a turn nearly filling the window waits for observations of its steps and c
   );
 });
 
-test('past 60% of the window a turn observes in the background, and swaps in the result while keeping later steps', async () => {
+test('past 60% of the window a turn observes in the background without busting cache until waitAtShare', async () => {
   const {sandbox} = tempSandbox();
   const memory = memoryModel(
     '<observations>\n* 🔴 Agent dumped the build log\n</observations>',
@@ -690,10 +690,11 @@ test('past 60% of the window a turn observes in the background, and swaps in the
 
   // The call right after the dump didn't wait: it still had everything.
   assert.match(textOf(model.doStreamCalls[1]!.prompt), /yyyy/);
-  // The observation covers up to the dump; the ping step after it is still sent as it was.
+  // Because the turn stayed under waitAtShare, the third call keeps the cached prefix instead of busting cache,
+  // while the background observation is already written and ready if the turn later hits waitAtShare.
   const third = textOf(model.doStreamCalls[2]!.prompt);
-  assert.match(third, /<observations>[^"]*build log/);
-  assert.doesNotMatch(third, /yyyy/);
+  assert.match(third, /yyyy/);
+  assert.doesNotMatch(third, /<observations>/);
   assert.match(third, /"toolCallId":"c2"/);
   assert.equal(latestObservation(session.history)?.observation.covers, 3);
 });
@@ -754,7 +755,7 @@ test('mid-turn compaction keeps recent steps verbatim when a tail fits within th
       measuredCalls(13_000, ['chunk', {label: 'SECOND'}, 'c2']),
       measuredCalls(25_000, ['small', {label: 'RECENT_A'}, 'c3']),
       measuredCalls(28_000, ['small', {label: 'RECENT_B'}, 'c4']),
-      measuredCalls(31_000, ['ping', {}, 'c5']),
+      measuredCalls(33_000, ['ping', {}, 'c5']),
       textStep('Done.'),
     ],
   });
@@ -763,7 +764,11 @@ test('mid-turn compaction keeps recent steps verbatim when a tail fits within th
     model,
     tools,
     contextWindow: 50_000,
-    memory: {model: {model: memory.model}, observeAtShare: 1},
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 1,
+      waitAtShare: 0.65,
+    },
     sandbox,
     onEvent: () => {},
   });
@@ -850,7 +855,11 @@ test('mid-turn compaction keeps prefix cache stability across steps after resumi
     model,
     tools,
     contextWindow: 50_000,
-    memory: {model: {model: memory.model}, observeAtShare: 1},
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 1,
+      waitAtShare: 0.62,
+    },
     sandbox,
     onEvent: () => {},
   });

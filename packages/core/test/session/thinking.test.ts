@@ -3,8 +3,11 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {LanguageModelV4Prompt} from '@ai-sdk/provider';
-import {APICallError, type ModelMessage} from 'ai';
+import type {
+  LanguageModelV4Prompt,
+  LanguageModelV4StreamPart,
+} from '@ai-sdk/provider';
+import {APICallError, simulateReadableStream, type ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
 
@@ -21,6 +24,7 @@ import {
   textChunks,
   textStep,
   thinkingStep,
+  usage,
 } from '../helpers.ts';
 
 /** The signatures of the thinking in a prompt or a history, in order. */
@@ -168,8 +172,8 @@ test('a turn that continues from observations of its first steps sends the later
       defineTool({
         description: 'dumps',
         schema: z.object({}),
-        // About 35K tokens in a 50K window: past where a turn observes in the background, short of where it waits.
-        run: async () => ok('y'.repeat(140_000), 'dumped'),
+        // About 34K tokens in a 50K window: past where a turn observes in the background, short of where it waits.
+        run: async () => ok('y'.repeat(120_000), 'dumped'),
       }),
     ),
     ping: toolFromDef(
@@ -185,10 +189,37 @@ test('a turn that continues from observations of its first steps sends the later
     ),
   };
 
+  const measuredThinkingStep = (
+    sig: string,
+    inputTokens: number,
+    ...chunks: LanguageModelV4StreamPart[]
+  ) => ({
+    stream: simulateReadableStream({
+      chunks: [
+        {type: 'reasoning-start', id: 'r1'},
+        {type: 'reasoning-delta', id: 'r1', delta: `thinking ${sig}`},
+        {
+          type: 'reasoning-end',
+          id: 'r1',
+          providerMetadata: {anthropic: {signature: sig}},
+        },
+        ...chunks,
+        {
+          type: 'finish',
+          finishReason: {unified: 'stop', raw: 'end_turn'},
+          usage: {
+            ...usage,
+            inputTokens: {...usage.inputTokens, total: inputTokens},
+          },
+        },
+      ] as LanguageModelV4StreamPart[],
+    }),
+  });
+
   const model = new MockLanguageModelV4({
     doStream: [
       thinkingStep('s1', ...callChunks(['dump', {}, 'c1'])),
-      thinkingStep('s2', ...callChunks(['ping', {}, 'c2'])),
+      measuredThinkingStep('s2', 40_000, ...callChunks(['ping', {}, 'c2'])),
       thinkingStep('s3', ...textChunks('Done.')),
     ],
   });
@@ -197,7 +228,7 @@ test('a turn that continues from observations of its first steps sends the later
     model,
     tools,
     contextWindow: 50_000,
-    memory: {model: {model: observer()}, observeAtShare: 1},
+    memory: {model: {model: observer()}, observeAtShare: 1, waitAtShare: 0.78},
     sandbox,
     onEvent: () => {},
   });

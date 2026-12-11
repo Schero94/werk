@@ -674,7 +674,7 @@ test("a subagent reads connected services without asking, and can't reach the to
   ]);
 
   const childPrompt = JSON.stringify(childCall.prompt);
-  assert.match(childPrompt, /# Tool catalog\\n- tracker: list_issues\\n/);
+  assert.match(childPrompt, /# Tool catalog\\n- tracker: list_issues\(\)\\n/);
   assert.doesNotMatch(childPrompt, /create_issue|mailer/);
 
   // The read ran without a question; the write was never there to call.

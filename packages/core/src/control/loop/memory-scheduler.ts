@@ -427,9 +427,14 @@ export class MemoryScheduler {
     const memory = this.settings;
     if (!memory || !this.host.opts.contextWindow) return;
     const {budget} = this.host;
-    await this.continueMidTurn(turnStart);
     const tooFull = () =>
       budget.windowShare() >= memory.waitAtShare || budget.overLimit() > 0;
+
+    // Delay cache-busting mid-turn resume until we're actually near waitAtShare,
+    // while still pre-computing observations in the background at observeMidTurnAtShare so resume is instant.
+    if (tooFull()) {
+      await this.continueMidTurn(turnStart);
+    }
 
     if (tooFull() && this.observing) {
       await this.observing;
@@ -444,7 +449,7 @@ export class MemoryScheduler {
       await this.observing;
       await this.continueMidTurn(turnStart);
     } else if (budget.windowShare() >= memory.observeMidTurnAtShare) {
-      this.observe(true, this.midTurnCovers(turnStart));
+      this.observe(true, this.midTurnCovers(turnStart), false, true);
     }
   }
 
@@ -527,7 +532,8 @@ export class MemoryScheduler {
 
     if (
       memory &&
-      fixedTokens + obsTokens + chosenTailTokens >= window * memory.waitAtShare
+      fixedTokens + obsTokens + chosenTailTokens >=
+        window * memory.observeMidTurnAtShare
     )
       return total;
 

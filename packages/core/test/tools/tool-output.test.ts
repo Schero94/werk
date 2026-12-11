@@ -70,8 +70,12 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
   assert.equal(saved[12_345], 'line 12345');
 });
 
-test('small outputs pass through whole', async () => {
+test('small outputs pass through whole, minifying inline JSON', async () => {
   assert.equal(await spillLargeOutput('short'), 'short');
+  assert.equal(
+    await spillLargeOutput('{\n  "a": 1,\n  "b": [2, 3]\n}'),
+    '{"a":1,"b":[2,3]}',
+  );
 });
 
 test('a large output is saved pretty-printed, and the model gets its start and where the rest is', async () => {
@@ -109,7 +113,7 @@ test('a large output is saved pretty-printed, and the model gets its start and w
     ctx,
   );
 
-  assert.match(read.output, /^\s+3\|\s+"id": 0,/);
+  assert.match(read.output, /^3\|\s+"id": 0,/);
 
   const other = path.join(
     mkdtempSync(path.join(tmpdir(), 'rokura-other-')),

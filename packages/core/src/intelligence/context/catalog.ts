@@ -13,24 +13,92 @@ export const CATALOG_GUIDANCE = `Some tools aren't loaded up front: the tool cat
 
 /** Most tool names listed inline per namespace in `# Tool catalog`; the rest are found via `find_tools`. */
 export const MAX_CATALOG_TOOLS_PER_NAMESPACE = 25;
+/** Namespaces with at most this many tools render compact inline parameter signatures to avoid `find_tools` round trips. */
+const COMPACT_SIG_MAX_TOOLS = 15;
 
-/** The catalog as the context gives it: each namespace and its tools' names. */
+function compactType(prop: Record<string, unknown>): string {
+  if (
+    Array.isArray(prop.enum) &&
+    prop.enum.length > 0 &&
+    prop.enum.length <= 5
+  ) {
+    return prop.enum.map(v => JSON.stringify(v)).join('|');
+  }
+
+  const t = prop.type;
+
+  if (t === 'array') {
+    const items = prop.items as Record<string, unknown> | undefined;
+
+    return `${items ? compactType(items) : 'any'}[]`;
+  }
+
+  if (typeof t === 'string') return t;
+
+  return 'any';
+}
+
+function compactSignature(name: string, tool: unknown): string {
+  const schema = (tool as {spec?: {jsonSchema?: Record<string, unknown>}})?.spec
+    ?.jsonSchema;
+
+  if (!schema || typeof schema !== 'object') return name;
+  const props = schema.properties as
+    | Record<string, Record<string, unknown>>
+    | undefined;
+
+  if (!props || typeof props !== 'object') return `${name}()`;
+  const req = new Set(
+    Array.isArray(schema.required) ? (schema.required as string[]) : [],
+  );
+
+  const keys = Object.keys(props);
+  if (keys.length === 0) return `${name}()`;
+  const params = keys.slice(0, 8).map(k => {
+    const opt = req.has(k) ? '' : '?';
+
+    return `${k}${opt}: ${compactType(props[k] ?? {})}`;
+  });
+
+  if (keys.length > 8) params.push(`...+${keys.length - 8}`);
+
+  return `${name}(${params.join(', ')})`;
+}
+
+/** The catalog as the context gives it: each namespace and its tools' names (with compact signatures for small namespaces). */
 export function catalogContext(namespaces: readonly CatalogEntry[]): string {
   if (namespaces.length === 0) return 'No deferred tools are available.';
 
-  return namespaces
+  const body = namespaces
     .map(ns => {
       const names = Object.keys(ns.tools);
       const shown = names.slice(0, MAX_CATALOG_TOOLS_PER_NAMESPACE);
       const extra = names.length - shown.length;
+      const showSigs = names.length <= COMPACT_SIG_MAX_TOOLS;
+      const formatted = showSigs
+        ? shown.map(n => compactSignature(n, ns.tools[n]))
+        : shown;
+
       const list =
         names.length === 0
           ? 'no tools'
           : extra > 0
-            ? `${shown.join(', ')}, … +${extra} more; use ${FIND_TOOLS}`
-            : shown.join(', ');
+            ? `${formatted.join(', ')}, … +${extra} more; use ${FIND_TOOLS}`
+            : formatted.join(', ');
 
       return `- ${ns.name}${ns.summary ? ` (${ns.summary})` : ''}: ${list}`;
     })
     .join('\n');
+
+  const hasSignatures = namespaces.some(ns => {
+    const names = Object.keys(ns.tools);
+
+    return names.length > 0 && names.length <= COMPACT_SIG_MAX_TOOLS;
+  });
+
+  if (hasSignatures) {
+    return `${body}\n\nNote: When a tool's parameter signature is already shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first.`;
+  }
+
+  return body;
 }

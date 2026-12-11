@@ -290,6 +290,14 @@ export class ToolRunner {
       ...(this.host.approvals.parentPolicy && {subagent: true}),
       askApproval: gate =>
         this.host.approvals.request(gate, toolCallId, signal),
+      authorizeTool: (nestedDef, nestedInput, nestedToolName) =>
+        this.host.approvals.authorize(nestedDef, nestedInput, {
+          sessionId: this.host.id,
+          callId: toolCallId,
+          toolName: nestedToolName,
+          input: nestedInput,
+          signal,
+        }),
       approvalScope: this.host.opts.approvalScope ?? this.host.id,
       steered: () => this.host.steered(),
       onOutput: chunk => emit({type: 'tool.output', callId: toolCallId, chunk}),

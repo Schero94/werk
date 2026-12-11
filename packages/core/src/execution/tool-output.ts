@@ -48,7 +48,24 @@ export async function spillLargeOutput(
     force = false,
   } = typeof opts === 'string' ? {id: opts} : opts;
 
-  if (output.length <= INLINE_CHARS && !force) return output;
+  if (output.length <= INLINE_CHARS && !force) {
+    const trimmed = output.trim();
+
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        const minified = JSON.stringify(JSON.parse(trimmed));
+        if (minified.length < output.length) return minified;
+      } catch {
+        // Not valid JSON; keep original.
+      }
+    }
+
+    return output;
+  }
+
   const text = prettyJson(output) ?? output;
   const name = `${(id ?? randomUUID()).replace(/[^A-Za-z0-9_-]/g, '_')}.txt`;
   const file = path.join(TOOL_OUTPUT_DIR, name);

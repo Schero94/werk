@@ -114,7 +114,7 @@ function readLines(
         ? `${safeSlice(line, 0, MAX_LINE_CHARS)}…`
         : line;
 
-    const numbered = `${String(offset + i).padStart(6)}|${clipped}`;
+    const numbered = `${offset + i}|${clipped}`;
     // Always at least one line, so paging makes progress.
     if (out.length && size + numbered.length + 1 > INLINE_CHARS) break;
     out.push(numbered);

@@ -49,6 +49,7 @@ import {
   tools,
 } from '../tools/registry.ts';
 import {settleStopped} from '../tools/run-command.ts';
+import {runScriptTool} from '../tools/run-script.ts';
 import {readOnlyNamespaces, type ToolNamespace} from '../tools/tool-catalog.ts';
 
 /** A subagent configuration: what it's for, how it's told to work, and what it may use. */
@@ -224,6 +225,8 @@ export interface AgentToolsOptions {
   timeoutMs?: number;
   /** Called when a subagent actually starts running (not for cached reports). */
   onSpawn?: (info: {customModel: boolean}) => void;
+  /** When true and the subagent has connected service namespaces, attach `run_script` for batching calls. */
+  scriptMode?: boolean;
 }
 
 const MAX_REPORT_CHARS = 20_000;
@@ -660,6 +663,16 @@ async function runAgent(
   const childJobs =
     type.backgroundJobs && sandbox.longRunning ? new Jobs() : undefined;
 
+  const childServices = servicesFor(type, opts);
+  const childTools = commandTools(type.tools, Boolean(childJobs));
+  const withScript =
+    opts.scriptMode && childServices.deferred?.length
+      ? {
+          ...childTools,
+          run_script: runScriptTool({namespaces: childServices.deferred}),
+        }
+      : childTools;
+
   const child = ctx.spawn({
     id,
     ...(opts.model ? {model: opts.model} : {}),
@@ -670,8 +683,8 @@ async function runAgent(
     ...(childJobs ? {jobs: childJobs} : {}),
     policy: type.policy ?? 'read-only',
     maxSteps: opts.maxSteps ?? type.maxSteps,
-    tools: commandTools(type.tools, Boolean(childJobs)),
-    ...servicesFor(type, opts),
+    tools: withScript,
+    ...childServices,
     role: type.role,
     cacheKey: `${opts.parentId}:${GENERAL_AGENT}`,
     history,

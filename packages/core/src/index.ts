@@ -225,6 +225,10 @@ export {
 } from './control/capabilities/tools/define-tool.ts';
 export {type Tools, tools} from './control/capabilities/tools/registry.ts';
 export {
+  type RunScriptOptions,
+  runScriptTool,
+} from './control/capabilities/tools/run-script.ts';
+export {
   catalogTools,
   type ToolNamespace,
 } from './control/capabilities/tools/tool-catalog.ts';
