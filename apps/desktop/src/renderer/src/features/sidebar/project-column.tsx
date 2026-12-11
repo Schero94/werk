@@ -54,6 +54,7 @@ import {
   SidebarTop,
 } from './sidebar-parts';
 import {ThreadItem} from './thread-item';
+import {ThreadListRow} from './thread-list-row';
 import {
   cachedWorktreePrs,
   cachedWorktreeStatus,
@@ -197,17 +198,6 @@ export function ProjectColumn({
   }, [plain, home, project, own, side]);
 
   useArchiveOrder(order);
-  // Local threads go by the branch Local has checked out now (Local itself when detached or not yet read), and Cloud's
-  // by its machine's, when that is the project's own checkout.
-  const localBranch =
-    home === 'local' && local[0]?.git
-      ? (local[0].branch ?? 'Local')
-      : project.worktrees.length || project.cloud
-        ? 'Local'
-        : null;
-
-  const cloudBranch = home === 'cloud' ? (local[0]?.branch ?? null) : null;
-
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? own : own.slice(0, LIMIT);
   const list = useRef<HTMLUListElement>(null);
@@ -410,14 +400,10 @@ export function ProjectColumn({
         {plain && own.length > 0 && (
           <ul ref={list} className="flex flex-col gap-px">
             {shown.map(t => (
-              <ThreadItem
+              <ThreadListRow
                 key={t.id}
                 thread={t}
                 active={t.id === workspace.activeThreadId}
-                project={project}
-                localBranch={localBranch}
-                cloudBranch={cloudBranch}
-                nested
                 onOpen={onOpenThread}
               />
             ))}

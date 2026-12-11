@@ -4,12 +4,13 @@ import {type ReactNode, useLayoutEffect, useRef, useState} from 'react';
 import {useHasDraft} from '@/features/composer/kept-drafts';
 import {host} from '@/lib/host';
 import {newThreadKey} from '@/lib/places';
+import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
 import {MoreFewer} from './more-fewer';
 import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
 import type {PlaceFold} from './place-header';
-import {ThreadItem} from './thread-item';
+import {ThreadListRow} from './thread-list-row';
 
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
@@ -21,6 +22,9 @@ const EASE =
 
 const reducedMotion = () =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Under a place's row, its threads hang on a quiet guide line, so the groups read apart without rules between them. */
+const GUIDE = 'ml-[15px] border-l border-hairline-soft pl-1';
 
 /**
  * A place and its threads, newest first, under its row. Every place starts open; folding one is remembered (see
@@ -156,8 +160,7 @@ export function PlaceGroup({
   };
 
   return (
-    // A gap and quiet hairline between places, so each reads as its own group.
-    <div className="mb-2.5 not-first:border-t not-first:border-hairline-soft not-first:pt-2.5">
+    <div className="mb-1.5">
       {header?.({
         folded,
         onToggle: () => {
@@ -171,13 +174,17 @@ export function PlaceGroup({
         place={place}
         draft={peekingDraft}
         thread={peekingThread ? activeThread : null}
+        className={header && GUIDE}
         onOpenThread={onOpenThread}
       />
       {/* Folding slides the place's contents shut; folded, they are out of reach of the keyboard and screen readers. */}
       <div
         className={`grid transition-[grid-template-rows] ${EASE} ${folded ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]'}`}
       >
-        <div className="min-h-0 overflow-hidden" inert={folded}>
+        <div
+          className={cn('min-h-0 overflow-hidden', header && GUIDE)}
+          inert={folded}
+        >
           {/* A new thread being shaped here, above the threads already started. */}
           {!peekingDraft && (
             <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
@@ -212,12 +219,10 @@ export function PlaceGroup({
             >
               <ul ref={listRef} className="flex flex-col gap-px">
                 {bodyShown.map(t => (
-                  <ThreadItem
+                  <ThreadListRow
                     key={t.id}
                     thread={t}
                     active={t.id === activeThreadId}
-                    project={project}
-                    nested
                     onOpen={onOpenThread}
                   />
                 ))}
@@ -246,18 +251,20 @@ function FoldedActivePeek({
   place,
   draft,
   thread,
+  className,
   onOpenThread,
 }: {
   project: Project;
   place: string;
   draft: boolean;
   thread: ThreadSummary | null;
+  className?: string | false;
   onOpenThread?: () => void;
 }): ReactNode {
   if (!draft && !thread) return null;
 
   return (
-    <>
+    <div className={cn(className)}>
       {draft && (
         <ul className="mt-0.5 flex flex-col gap-px empty:hidden">
           <DraftItem
@@ -270,15 +277,9 @@ function FoldedActivePeek({
       )}
       {thread && (
         <ul className="mt-0.5 mb-1 flex flex-col gap-px">
-          <ThreadItem
-            thread={thread}
-            active
-            project={project}
-            nested
-            onOpen={onOpenThread}
-          />
+          <ThreadListRow thread={thread} active onOpen={onOpenThread} />
         </ul>
       )}
-    </>
+    </div>
   );
 }
