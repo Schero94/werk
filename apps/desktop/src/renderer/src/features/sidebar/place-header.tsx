@@ -233,8 +233,14 @@ export function PlaceHeader({
       <Icon size={fold ? 12 : 14} />
     );
 
+  const isBoard = board && kind === 'worktree';
+  // A closed worktree's icon says why in words too: the row's age hides on hover, so it can't carry them.
+  const closedReason = finished
+    ? `${finished === 'merged' ? 'Merged' : 'Folder deleted'}${lastActive > 0 ? ` · last active ${relativeTime(lastActive)}` : ''}`
+    : null;
+
   const placeIcon =
-    board && kind === 'worktree' ? (
+    isBoard || closedReason ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -252,7 +258,20 @@ export function PlaceHeader({
           side="right"
           className="flex-col items-start gap-0.5 py-1.5"
         >
-          <span className="font-medium text-ink">Board worktree</span>
+          {closedReason && (
+            <span className="font-medium text-ink">{closedReason}</span>
+          )}
+          {isBoard && (
+            <span
+              className={
+                closedReason
+                  ? 'text-[11px] leading-3.5 text-muted-soft'
+                  : 'font-medium text-ink'
+              }
+            >
+              Board worktree
+            </span>
+          )}
           {iconPicker && !renaming && !removing && (
             <span className="text-[11px] leading-3.5 text-muted-soft">
               Click for git actions
@@ -401,11 +420,7 @@ export function PlaceHeader({
                 >
                   {finished && lastActive > 0 && (
                     <span className="col-start-1 row-start-1 flex items-center transition-opacity duration-(--duration-fast) ease-(--ease-out) group-hover/row:pointer-events-none group-hover/row:opacity-0 group-has-[:focus-visible]/row:pointer-events-none group-has-[:focus-visible]/row:opacity-0 group-has-data-popup-open/actions:pointer-events-none group-has-data-popup-open/actions:opacity-0">
-                      <SidebarMeta
-                        title={`${finished === 'merged' ? 'Merged' : 'Deleted'} · last active ${relativeTime(lastActive)}`}
-                      >
-                        {relativeTime(lastActive)}
-                      </SidebarMeta>
+                      <SidebarMeta>{relativeTime(lastActive)}</SidebarMeta>
                     </span>
                   )}
                   <span
