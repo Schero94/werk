@@ -92,7 +92,12 @@ export function useAppShortcuts({
 
   // Cmd+, opens Settings, as in most Mac apps. Sent by main on desktop, like Cmd+W/N/T; caught here on the web.
   useEffect(
-    () => local?.onSettingsKey(() => settingsKey.current()),
+    () =>
+      local?.onSettingsKey(() => {
+        setPaletteOpen(false);
+        setQuickOpen(false);
+        settingsKey.current();
+      }),
     [local, settingsKey],
   );
 
@@ -100,6 +105,8 @@ export function useAppShortcuts({
     if (!isSettingsShortcut(e, isMac())) return;
     e.preventDefault();
     e.stopPropagation();
+    setPaletteOpen(false);
+    setQuickOpen(false);
     settingsKey.current();
   }, !local);
 
