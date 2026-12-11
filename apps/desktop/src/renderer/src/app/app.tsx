@@ -274,17 +274,8 @@ export function App() {
   const showChanges = Boolean(pageOf('changes'));
   const showContext = Boolean(pageOf('context'));
 
-  const hideNewArtifactFor = useRef<(tab: string | null) => boolean>(
-    () => false,
-  );
-
   const setActiveTabId = useCallback(
-    (tab: string | null) =>
-      dispatch({
-        type: 'tab',
-        tab,
-        behind: hideNewArtifactFor.current(tab) || undefined,
-      }),
+    (tab: string | null) => dispatch({type: 'tab', tab}),
     [dispatch],
   );
 
@@ -831,6 +822,22 @@ export function App() {
   useEffect(() => {
     if (!pickingNew) openNextIn(null);
   }, [pickingNew, openNextIn]);
+
+  // Put New artefact behind once a tab in its non-chat pane takes the focus; deciding after the layout renders avoids
+  // hiding it when a tab is moved out of that pane into another.
+  const tabInNewArtifactPane = Boolean(
+    pageInFront('new-artifact') &&
+    panes.openingIn &&
+    panes.openingIn.pane !== panes.chatPane &&
+    view.tab !== null &&
+    panes.paneOf(view.tab)?.id === panes.openingIn.pane,
+  );
+
+  useEffect(() => {
+    if (tabInNewArtifactPane) {
+      dispatch({type: 'tab', tab: view.tab, behind: true});
+    }
+  }, [tabInNewArtifactPane, view.tab, dispatch]);
 
   // The thread a new thread's page started takes what was open there; any other thread shown leaves it be.
   const adoptTabs = tabs.adopt;
@@ -1609,11 +1616,6 @@ export function App() {
 
   const showingNewArtifactInOtherPane =
     showingNewArtifact && newArtifactInOtherPane;
-
-  hideNewArtifactFor.current = tab =>
-    tab !== null &&
-    showingNewArtifactInOtherPane &&
-    panes.paneOf(tab)?.id === newArtifactPane?.id;
 
   // A tab is in front of the conversation in its own pane, covering it. With the area split that's not the same as a
   // tab having the focus: the conversation can be in view beside it.
