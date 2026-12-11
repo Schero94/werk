@@ -3,6 +3,7 @@ import path from 'node:path';
 
 import {createVertex} from '@ai-sdk/google-vertex';
 import {createVertexAnthropic} from '@ai-sdk/google-vertex/anthropic';
+import {createOpenAI} from '@ai-sdk/openai';
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
 
@@ -62,8 +63,12 @@ const VERTEX_ANTHROPIC_PROJECT =
   process.env.VERTEX_ANTHROPIC_PROJECT ?? 'instance-ai-494613';
 
 const VERTEX_LOCATION = process.env.GOOGLE_CLOUD_LOCATION ?? 'global';
+const BIFROST_URL = process.env.BIFROST_URL ?? 'https://bifrost.n8n.cloud';
 const MAIN_MODEL_ID = process.env.EVAL_MODEL ?? 'gemini-4-hydrogen';
 const IS_CLAUDE = MAIN_MODEL_ID.startsWith('claude-');
+const IS_OPENAI =
+  MAIN_MODEL_ID.startsWith('openai/') || MAIN_MODEL_ID.startsWith('gpt-');
+
 const MEMORY_MODEL_ID =
   process.env.EVAL_MEMORY_MODEL ??
   (IS_CLAUDE ? 'claude-haiku-5-5' : 'gemini-3.8-flash');
@@ -84,39 +89,58 @@ async function runCase(
     location: VERTEX_LOCATION,
   });
 
-  const mainModel = IS_CLAUDE
-    ? vertexAnthropic(MAIN_MODEL_ID)
-    : vertex(MAIN_MODEL_ID);
+  const bifrostOpenAI = createOpenAI({
+    baseURL: `${BIFROST_URL.replace(/\/+$/, '')}/openai/v1`,
+    apiKey: process.env.BIFROST_API_KEY ?? '',
+  });
+
+  const mainModel = IS_OPENAI
+    ? bifrostOpenAI(MAIN_MODEL_ID)
+    : IS_CLAUDE
+      ? vertexAnthropic(MAIN_MODEL_ID)
+      : vertex(MAIN_MODEL_ID);
 
   const memoryModel = MEMORY_MODEL_ID.startsWith('claude-')
     ? vertexAnthropic(MEMORY_MODEL_ID)
     : vertex(MEMORY_MODEL_ID);
 
-  const modelHarness = IS_CLAUDE
+  const modelHarness = IS_OPENAI
     ? modelHarnessFor({
-        adapter: 'anthropic',
-        providerId: 'anthropic',
+        adapter: 'openai',
+        providerId: 'bifrost',
         modelId: MAIN_MODEL_ID,
       })
-    : modelHarnessFor({
-        adapter: 'google-vertex',
-        providerId: 'google-vertex',
-        modelId: MAIN_MODEL_ID,
-      });
+    : IS_CLAUDE
+      ? modelHarnessFor({
+          adapter: 'anthropic',
+          providerId: 'anthropic',
+          modelId: MAIN_MODEL_ID,
+        })
+      : modelHarnessFor({
+          adapter: 'google-vertex',
+          providerId: 'google-vertex',
+          modelId: MAIN_MODEL_ID,
+        });
 
-  const providerOptions = IS_CLAUDE
+  const providerOptions = IS_OPENAI
     ? {
-        anthropic: {
-          cacheControl: {type: 'ephemeral'},
-          effort: EFFORT,
-          thinking: {type: 'adaptive'},
+        openai: {
+          reasoningEffort: EFFORT,
         },
       }
-    : {
-        google: {
-          thinkingConfig: {thinkingLevel: EFFORT, includeThoughts: true},
-        },
-      };
+    : IS_CLAUDE
+      ? {
+          anthropic: {
+            cacheControl: {type: 'ephemeral'},
+            effort: EFFORT,
+            thinking: {type: 'adaptive'},
+          },
+        }
+      : {
+          google: {
+            thinkingConfig: {thinkingLevel: EFFORT, includeThoughts: true},
+          },
+        };
 
   const isCombined = variant === 'harness-v2' || variant.includes('combined');
   const isScriptOnly = variant === 'script-only';
@@ -218,7 +242,7 @@ async function runCase(
 
   const session = new Session({
     model: mainModel,
-    modelId: `${IS_CLAUDE ? 'anthropic' : 'google-vertex'}/${MAIN_MODEL_ID}`,
+    modelId: `${IS_OPENAI ? 'bifrost' : IS_CLAUDE ? 'anthropic' : 'google-vertex'}/${MAIN_MODEL_ID}`,
     providerOptions,
     modelHarness,
     sandbox,
@@ -441,7 +465,7 @@ async function main() {
   await mkdir(outDir, {recursive: true});
   const outPath = path.join(
     outDir,
-    `${MAIN_MODEL_ID}-${variant}-${target}-${Date.now()}.json`,
+    `${MAIN_MODEL_ID.replace(/\//g, '_')}-${variant}-${target}-${Date.now()}.json`,
   );
 
   await writeFile(outPath, JSON.stringify(results, null, 2), 'utf8');
