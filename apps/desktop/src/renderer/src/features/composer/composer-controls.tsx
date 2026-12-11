@@ -29,6 +29,8 @@ export function ComposerControls({
   // In a thread the choice is that thread's alone; before the first message there's no thread yet, so it sets the
   // defaults the next thread starts with.
   const threadId = session.threadId;
+  const models = settings.models.filter(m => m.keySource !== 'missing');
+  const selected = models.find(m => m.id === session.modelId);
 
   const selectModel = async (model: ModelInfo, effort: string | null) => {
     if (threadId) {
@@ -102,12 +104,12 @@ export function ComposerControls({
     <>
       {settings.models.length > 0 && (
         <ModelEffortPicker
-          models={settings.models}
+          models={models}
           defaultModelId={null}
-          modelId={session.modelId ?? null}
+          modelId={selected?.id ?? null}
           effort={threadId ? session.threadEffort : null}
           onChange={({modelId, effort}) => {
-            const m = settings.models.find(x => x.id === modelId);
+            const m = models.find(x => x.id === modelId);
             if (m) void selectModel(m, effort);
           }}
           extra={(m, selected) => (selected ? contextMenu(m) : null)}
