@@ -269,6 +269,7 @@ export class AppContext {
     const push = events.push.bind(events);
     this.telemetry = env.telemetry ?? noopTelemetry;
     this.telemetry.setEnabled(settings.telemetryEnabled);
+    this.telemetry.setSuperProperties({feature_flags: settings.featureFlags});
     // First, so every model call from here on is recorded.
     this.usage = composeUsage(this, () => this);
     this.themeChoices = new ThemeChoices(

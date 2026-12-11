@@ -47,7 +47,7 @@ import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
-import {serverFlag} from './server-flag';
+import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
@@ -427,6 +427,10 @@ app.whenReady().then(async () => {
       name: signedIn.name,
     });
   }
+
+  telemetry.setSuperProperties({
+    feature_flags: savedFeatureFlags(app.getPath('userData')),
+  });
 
   telemetry.track('app_opened', {
     is_signed_in: Boolean(signedIn),

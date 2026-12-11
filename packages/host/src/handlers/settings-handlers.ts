@@ -92,10 +92,25 @@ export function settingsHandlers(
       // Policy and the default model have their own paths below; everything else goes straight to the store, so a
       // new field in SettingsUpdate is saved without being listed here.
       if (Object.values(rest).some(v => v !== undefined)) {
+        const prevFlags = rest.featureFlags
+          ? {...settings.featureFlags}
+          : undefined;
+
         settings.update(rest);
 
         if (rest.telemetryEnabled !== undefined) {
           ctx.telemetry?.setEnabled(settings.telemetryEnabled);
+        }
+
+        if (prevFlags) {
+          const nextFlags = settings.featureFlags;
+          ctx.telemetry?.setSuperProperties({feature_flags: nextFlags});
+
+          for (const [flag, enabled] of Object.entries(nextFlags)) {
+            if (prevFlags[flag as keyof typeof prevFlags] !== enabled) {
+              ctx.telemetry?.track('feature_flag_changed', {flag, enabled});
+            }
+          }
         }
 
         // Sessions build their subagent tool and memory, and their models, when they're created.

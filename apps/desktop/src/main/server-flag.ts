@@ -42,6 +42,21 @@ export function savedFlag(
 }
 
 /**
+ * All resolved desktop feature flags as saved in `settings.json`, falling back to `DESKTOP_FLAG_DEFAULTS`.
+ */
+export function savedFeatureFlags(
+  dataDir: string,
+): Record<FeatureFlagId, boolean> {
+  const out = {...DESKTOP_FLAG_DEFAULTS};
+
+  for (const id of Object.keys(DESKTOP_FLAG_DEFAULTS) as FeatureFlagId[]) {
+    out[id] = savedFlag(dataDir, id, DESKTOP_FLAG_DEFAULTS[id]);
+  }
+
+  return out;
+}
+
+/**
  * Whether the host runs in the local server process, keeping its data in the data folder's database, this launch:
  * on by default, overridable via `N8N_LOOP_SERVER` (or a legacy saved `server` flag).
  */

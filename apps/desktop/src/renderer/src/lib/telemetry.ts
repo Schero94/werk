@@ -75,10 +75,19 @@ export function TelemetrySync() {
   useEffect(() => {
     let live = true;
 
-    const applySettings = (s: {telemetryEnabled: boolean; hostId?: string}) => {
+    const applySettings = (s: {
+      telemetryEnabled: boolean;
+      hostId?: string;
+      featureFlags?: Record<string, boolean>;
+    }) => {
       if (!live) return;
       // Set hostId before enabling so posthog-browser bootstraps with the persistent install ID.
       if (s.hostId) telemetry.setDefaultDistinctId(s.hostId);
+
+      if (s.featureFlags) {
+        telemetry.setSuperProperties({feature_flags: s.featureFlags});
+      }
+
       const allowed = config.enabled && s.telemetryEnabled;
       telemetry.setEnabled(allowed);
       setTelemetryAllowed(allowed);

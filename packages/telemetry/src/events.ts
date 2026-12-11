@@ -22,6 +22,7 @@ export interface TelemetrySuperProperties {
   platform?: string;
   arch?: string;
   env?: TelemetryEnvironment;
+  feature_flags?: Record<string, boolean>;
 }
 
 export interface TelemetryUserTraits {
@@ -202,6 +203,10 @@ export interface TelemetryEventMap {
   };
   command_palette_used: {
     mode: 'commands' | 'files';
+  };
+  feature_flag_changed: {
+    flag: string;
+    enabled: boolean;
   };
 
   // Auto-updater
