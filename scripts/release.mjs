@@ -1,17 +1,17 @@
-// Single-command release for n8n Loop: releases cloud server + web first, then macOS desktop, with the same version.
+// Single-command release for n8n Loop: releases cloud server + web and macOS desktop in parallel with the same version.
 // Version is resolved once from apps/desktop/package.json (patch by default, or minor / major / x.y.z).
 //
 // Usage:
-//   pnpm release                     # patch bump (e.g. 0.1.39 -> 0.1.40): cloud then Mac
-//   pnpm release minor               # minor bump: cloud then Mac
-//   pnpm release 0.1.40              # explicit version: cloud then Mac
+//   pnpm release                     # patch bump (e.g. 0.1.39 -> 0.1.40): cloud + Mac in parallel
+//   pnpm release minor               # minor bump: cloud + Mac in parallel
+//   pnpm release 0.1.40              # explicit version: cloud + Mac in parallel
 //   pnpm release --cloud-only        # cloud server + web only (uses current version unless bump/version given)
 //   pnpm release --mac-only          # macOS desktop only (same as apps/desktop pnpm release:mac)
 //   pnpm release --target=gke        # deploy cloud to legacy n8n-model-training GKE (default: cloud-run)
 //   pnpm release --no-infra-pr       # skip opening the n8n-io/model-training tfvars sync PR (gke target only)
 //   pnpm release --dry-run           # run preflight checks for cloud and Mac without publishing
-import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {execFileSync, spawn} from 'node:child_process';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -73,6 +73,59 @@ const run = (cmd, cmdArgs, cwd = repoRoot) => {
   execFileSync(cmd, cmdArgs, {cwd, stdio: 'inherit'});
 };
 
+const formatDuration = ms => {
+  const s = Math.round(ms / 1000);
+  const m = Math.floor(s / 60);
+
+  return m > 0 ? `${m}m ${s % 60}s` : `${s}s`;
+};
+
+const pipePrefixed = (stream, dest, prefix) => {
+  let buf = '';
+
+  stream.on('data', chunk => {
+    buf += chunk.toString('utf8');
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+
+    for (const line of lines) {
+      dest.write(`${prefix}${line}\n`);
+    }
+  });
+
+  stream.on('end', () => {
+    if (buf.length > 0) {
+      dest.write(`${prefix}${buf}\n`);
+      buf = '';
+    }
+  });
+};
+
+const runParallel = (label, cmd, cmdArgs, {cwd = repoRoot, env = {}} = {}) =>
+  new Promise(resolve => {
+    const started = Date.now();
+    const prefix = `[${label}] `;
+    process.stdout.write(`${prefix}$ ${cmd} ${cmdArgs.join(' ')}\n`);
+
+    const child = spawn(cmd, cmdArgs, {
+      cwd,
+      env: {...process.env, ...env},
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    pipePrefixed(child.stdout, process.stdout, prefix);
+    pipePrefixed(child.stderr, process.stderr, prefix);
+
+    child.on('error', err => {
+      process.stderr.write(`${prefix}${err.message}\n`);
+      resolve({label, code: 1, elapsedMs: Date.now() - started});
+    });
+
+    child.on('close', code => {
+      resolve({label, code: code ?? 1, elapsedMs: Date.now() - started});
+    });
+  });
+
 const nextVersion = (current, kind) => {
   const [major, minor, patch] = current.split('.').map(Number);
 
@@ -86,15 +139,16 @@ const nextVersion = (current, kind) => {
 // Resolve target version once from apps/desktop/package.json so cloud and Mac share it.
 const desktopPkgPath = join(repoRoot, 'apps/desktop/package.json');
 const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'));
-const bump = positional[0] ?? (cloudOnly ? desktopPkg.version : 'patch');
-const version = nextVersion(desktopPkg.version, bump);
+const previousVersion = desktopPkg.version;
+const bump = positional[0] ?? (cloudOnly ? previousVersion : 'patch');
+const version = nextVersion(previousVersion, bump);
 
 if (!/^\d+\.\d+\.\d+$/.test(version)) {
   console.error(`Not a version or bump: ${bump}`);
   process.exit(1);
 }
 
-// Preflight everything up front so a missing Mac credential never leaves cloud half-released.
+// Preflight everything up front so a missing credential on either side never leaves the other half-released.
 if (runMac) {
   if (
     !works('xcrun', [
@@ -124,31 +178,75 @@ if (runMac) {
 }
 
 console.log(
-  `n8n Loop release ${desktopPkg.version} -> ${version} ` +
+  `n8n Loop release ${previousVersion} -> ${version} ` +
     `(${[runCloud && 'cloud', runMac && 'mac'].filter(Boolean).join(' + ')})`,
 );
 
-if (runCloud) {
-  const cloudArgs = [
-    join(repoRoot, 'apps/server/scripts/release-cloud.mjs'),
-    version,
-  ];
+const cloudBaseArgs = [
+  join(repoRoot, 'apps/server/scripts/release-cloud.mjs'),
+  version,
+];
 
-  if (target) cloudArgs.push(`--target=${target}`);
-  if (noInfraPr) cloudArgs.push('--no-infra-pr');
-  if (dryRun) cloudArgs.push('--dry-run');
+if (target) cloudBaseArgs.push(`--target=${target}`);
+if (noInfraPr) cloudBaseArgs.push('--no-infra-pr');
 
-  run(process.execPath, cloudArgs);
+if (dryRun) {
+  if (runCloud) {
+    run(process.execPath, [...cloudBaseArgs, '--dry-run']);
+  }
+
+  if (runMac) {
+    console.log(`\nDry run: Mac preflight passed for v${version}.`);
+  }
+
+  process.exit(0);
 }
 
-if (runMac) {
-  if (dryRun) {
-    console.log(`\nDry run: Mac preflight passed for v${version}.`);
-  } else {
-    run(
+if (runCloud && runMac) {
+  // Run cloud preflight before bumping package.json or kicking off parallel builds.
+  run(process.execPath, [...cloudBaseArgs, '--dry-run']);
+
+  // Bump apps/desktop/package.json once before spawning both jobs so cloud's build:web and Mac's
+  // electron-vite build see the same version with no file-write race.
+  if (desktopPkg.version !== version) {
+    desktopPkg.version = version;
+    writeFileSync(desktopPkgPath, `${JSON.stringify(desktopPkg, null, 2)}\n`);
+  }
+
+  const started = Date.now();
+  console.log('\nStarting cloud and Mac releases in parallel...\n');
+
+  const results = await Promise.all([
+    runParallel('cloud', process.execPath, cloudBaseArgs),
+    runParallel(
+      'mac',
       process.execPath,
       [join(repoRoot, 'apps/desktop/scripts/release-mac.mjs'), version],
-      join(repoRoot, 'apps/desktop'),
-    );
+      {
+        cwd: join(repoRoot, 'apps/desktop'),
+        env: {LOOP_PREVIOUS_VERSION: previousVersion},
+      },
+    ),
+  ]);
+
+  console.log(
+    `\nRelease summary (total ${formatDuration(Date.now() - started)}):`,
+  );
+
+  for (const r of results) {
+    const status = r.code === 0 ? 'ok' : `failed (exit ${r.code})`;
+    console.log(`  - ${r.label}: ${status} in ${formatDuration(r.elapsedMs)}`);
   }
+
+  if (results.some(r => r.code !== 0)) {
+    process.exit(1);
+  }
+} else if (runCloud) {
+  run(process.execPath, cloudBaseArgs);
+} else if (runMac) {
+  run(
+    process.execPath,
+    [join(repoRoot, 'apps/desktop/scripts/release-mac.mjs'), version],
+    join(repoRoot, 'apps/desktop'),
+  );
 }

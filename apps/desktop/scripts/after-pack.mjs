@@ -8,10 +8,13 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {
+  closeSync,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   symlinkSync,
   unlinkSync,
@@ -78,11 +81,35 @@ function dedupDylibs(libDir) {
   return savedBytes;
 }
 
+/** Checks whether a file starts with a Mach-O universal (fat) magic header. */
+function isFatMachO(filePath) {
+  let fd;
+
+  try {
+    fd = openSync(filePath, 'r');
+    const buf = Buffer.allocUnsafe(4);
+    if (readSync(fd, buf, 0, 4, 0) < 4) return false;
+    const magic = buf.readUInt32BE(0);
+
+    return (
+      magic === 0xcafebabe ||
+      magic === 0xbebafeca ||
+      magic === 0xcafebabf ||
+      magic === 0xbfbafeca
+    );
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** Strips fat Mach-O files under `nativeDir` down to `targetArch` using `lipo`. */
 function thinUniversalBinaries(nativeDir, targetArch) {
   let savedBytes = 0;
 
   for (const filePath of walkFiles(nativeDir)) {
+    if (!isFatMachO(filePath)) continue;
     let archs;
 
     try {

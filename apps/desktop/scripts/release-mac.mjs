@@ -6,11 +6,13 @@
 // One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
 // Override the notary profile with APPLE_KEYCHAIN_PROFILE. Release notes list the commits since the last release (shown in
 // Settings › Updates); pass LOOP_RELEASE_NOTES=<file> to write them yourself.
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {parseEnv} from 'node:util';
+import {parseEnv, promisify} from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = join(root, '..', '..');
@@ -127,10 +129,14 @@ const releaseNotes = previous => {
   return `Loop ${version} for Apple Silicon Macs.`;
 };
 
-const notes = releaseNotes(pkg.version);
-console.log(`Releasing ${pkg.version} -> ${version}\n\n${notes}`);
-pkg.version = version;
-writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+const previousVersion = process.env.LOOP_PREVIOUS_VERSION || pkg.version;
+const notes = releaseNotes(previousVersion);
+console.log(`Releasing ${previousVersion} -> ${version}\n\n${notes}`);
+
+if (pkg.version !== version) {
+  pkg.version = version;
+  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+}
 
 const dist = join(root, 'dist');
 const dmg = join(dist, `Loop-${version}-mac.dmg`);
@@ -151,51 +157,52 @@ if (posthogCliKey) {
   };
 
   const posthogHost = process.env.POSTHOG_CLI_HOST || 'https://eu.posthog.com';
-  const posthogCliPkg = '@posthog/cli@0.20.2';
+  const envWithPosthog = {...process.env, ...posthogEnv};
 
-  for (const dir of [
-    join(root, 'out', 'main'),
-    join(root, 'out', 'renderer'),
-  ]) {
-    run(
+  const runPosthog = async args => {
+    console.log(`\n$ pnpm exec posthog-cli ${args.join(' ')}`);
+    const {stdout, stderr} = await execFileAsync(
       'pnpm',
-      [
-        'dlx',
-        posthogCliPkg,
-        '--host',
-        posthogHost,
-        'sourcemap',
-        'inject',
-        '-d',
-        dir,
-        '--release-name',
-        'n8n-loop',
-        '--release-version',
-        version,
-      ],
-      posthogEnv,
+      ['exec', 'posthog-cli', ...args],
+      {cwd: root, env: envWithPosthog},
     );
 
-    run(
-      'pnpm',
-      [
-        'dlx',
-        posthogCliPkg,
-        '--host',
-        posthogHost,
-        'sourcemap',
-        'upload',
-        '-d',
-        dir,
-        '--release-name',
-        'n8n-loop',
-        '--release-version',
-        version,
-        '--delete-after',
-      ],
-      posthogEnv,
-    );
-  }
+    if (stdout) process.stdout.write(stdout);
+    if (stderr) process.stderr.write(stderr);
+  };
+
+  await Promise.all(
+    [join(root, 'out', 'main'), join(root, 'out', 'renderer')].map(
+      async dir => {
+        await runPosthog([
+          '--host',
+          posthogHost,
+          'sourcemap',
+          'inject',
+          '-d',
+          dir,
+          '--release-name',
+          'n8n-loop',
+          '--release-version',
+          version,
+        ]);
+
+        await runPosthog([
+          '--host',
+          posthogHost,
+          'sourcemap',
+          'upload',
+          '-d',
+          dir,
+          '--release-name',
+          'n8n-loop',
+          '--release-version',
+          version,
+          '--delete-after',
+        ]);
+      },
+    ),
+  );
 } else {
   console.log(
     '\nSkipping PostHog source map upload (set POSTHOG_CLI_API_KEY or POSTHOG_CLI_TOKEN to enable).',

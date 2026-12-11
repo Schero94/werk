@@ -10,6 +10,7 @@
       "entry": ["scripts/*.{cjs,mjs}"],
       "ignoreDependencies": [
         "@electric-sql/pglite",
+        "@posthog/cli",
         "@vscode/ripgrep",
         "elkjs",
         "mermaid"

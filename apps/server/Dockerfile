@@ -2,18 +2,63 @@
 #   docker build -f apps/server/Dockerfile -t n8n-loop-server .
 #   docker run -p 4317:4317 -e N8N_LOOP_SECRET_KEY=... -v n8n-loop-data:/data n8n-loop-server
 # Plain HTTP: put it behind Tailscale, or a proxy/platform that adds TLS.
+
+# Stage 1: build the static web bundle on the build machine's native architecture (avoids QEMU emulation).
+FROM --platform=$BUILDPLATFORM node:24-slim AS web-builder
+RUN corepack enable
+WORKDIR /app
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+  pnpm fetch --frozen-lockfile --ignore-scripts
+
+COPY apps/desktop/package.json apps/desktop/
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+COPY packages/config/package.json packages/config/
+COPY packages/core/package.json packages/core/
+COPY packages/host/package.json packages/host/
+COPY packages/mcp/package.json packages/mcp/
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/sandbox/package.json packages/sandbox/
+COPY packages/telemetry/package.json packages/telemetry/
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/desktop...
+
+COPY packages ./packages
+COPY apps/desktop ./apps/desktop
+RUN pnpm --filter @n8n-loop/desktop build:web
+
+# Stage 2: target-arch runtime image with only server + shared workspace dependencies.
 FROM node:24-slim
 RUN corepack enable && apt-get update && apt-get install -y --no-install-recommends git ca-certificates zsh && rm -rf /var/lib/apt/lists/* \
   && git clone --depth=1 https://github.com/ohmyzsh/ohmyzsh.git /root/.oh-my-zsh \
   && printf 'export ZSH="$HOME/.oh-my-zsh"\nZSH_THEME="robbyrussell"\nplugins=(git)\nsource "$ZSH/oh-my-zsh.sh"\n' > /root/.zshrc
 ENV SHELL=/bin/zsh
 WORKDIR /app
-# The web build lives in the desktop app; it doesn't need Electron's binary.
-ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
-COPY . .
-RUN pnpm install --frozen-lockfile --ignore-scripts \
-  && pnpm --filter @n8n-loop/desktop build:web \
-  && mkdir -p /data && chown -R node:node /data /app
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store \
+  pnpm fetch --frozen-lockfile --ignore-scripts
+
+COPY apps/desktop/package.json apps/desktop/
+COPY apps/server/package.json apps/server/
+COPY apps/web/package.json apps/web/
+COPY packages/config/package.json packages/config/
+COPY packages/core/package.json packages/core/
+COPY packages/host/package.json packages/host/
+COPY packages/mcp/package.json packages/mcp/
+COPY packages/protocol/package.json packages/protocol/
+COPY packages/sandbox/package.json packages/sandbox/
+COPY packages/telemetry/package.json packages/telemetry/
+RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store \
+  pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/server... --filter .
+
+COPY packages ./packages
+COPY apps/server ./apps/server
+COPY --from=web-builder /app/apps/desktop/out/web /app/apps/desktop/out/web
+RUN mkdir -p /data && chown node:node /data
 
 ENV N8N_LOOP_DATA_DIR=/data \
     N8N_LOOP_WEB_DIR=/app/apps/desktop/out/web \
