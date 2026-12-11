@@ -26,7 +26,7 @@ const GEMINI_READ_GUIDANCE =
  * `Promise.all`, inspect unfamiliar MCP/CLI return shapes before indexing, and apply multi-file edits in one pass.
  */
 const GEMINI_SCRIPT_GUIDANCE =
-  '\n\nIn script mode, batch independent file reads, searches, edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step. Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and apply edits across all affected files in one script before verifying.';
+  '\n\nIn script mode, batch independent file reads, searches, edits, shell checks, and MCP calls into a single `run_script` using `Promise.all` rather than calling `run_script` once per file or step (guard speculative or unverified paths with `.catch(() => null)` so one missing file does not abort the batch). Keep scripts concise, inspect unfamiliar MCP/CLI return shapes before chaining `.map`/`.slice`, and apply edits across all affected files in one script before verifying.';
 
 /** Applies to every model. */
 export const base: ModelHarnessLayer = {
