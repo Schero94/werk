@@ -21,6 +21,8 @@ export interface MessageQueueDeps {
   running(threadId: string): boolean;
   /** A git change is waiting to run in the thread's place: messages wait for it even with the thread idle. */
   held(threadId: string): boolean;
+  /** True while bot messages should stay queued without blocking human messages (e.g. board stage bot check-in). */
+  botHeld?(threadId: string): boolean;
   /** True when the thread's last turn ended in context-full: automated bot messages wait instead of starting dead turns. */
   contextFull?(threadId: string): boolean;
   /** True when the thread is archived (or no longer exists): bot queues never auto-drain into archived threads. */
@@ -200,6 +202,7 @@ export class MessageQueue {
       !q.botPaused &&
       !this.deps.running(threadId) &&
       !this.deps.held(threadId) &&
+      !this.deps.botHeld?.(threadId) &&
       !this.deps.contextFull?.(threadId) &&
       !q.messages.some(m => !m.botQueue) &&
       q.messages[0]?.id === id
@@ -276,6 +279,50 @@ export class MessageQueue {
     }
 
     this.changed(threadId);
+  }
+
+  /**
+   * Removes and returns queued bot messages for `threadId` (optionally filtered to `fromBotIds`)
+   * that are not already steering or interrupting a turn. Used to bundle held stage-bot feedback
+   * into a single board check-in turn once every stage bot has finished.
+   */
+  takeBotMessages(
+    threadId: string,
+    fromBotIds?: ReadonlySet<string>,
+  ): QueuedMessage[] {
+    const q = this.threads.get(threadId);
+    if (!q) return [];
+
+    const taken: QueuedMessage[] = [];
+    const kept: QueuedMessage[] = [];
+
+    for (const msg of q.messages) {
+      const matchesBot =
+        !fromBotIds ||
+        (msg.intent?.kind === 'task' && fromBotIds.has(msg.intent.fromId));
+
+      if (msg.botQueue && !msg.steering && !msg.interrupting && matchesBot) {
+        taken.push({...msg});
+        if (q.sendNext === msg.id) q.sendNext = undefined;
+      } else {
+        kept.push(msg);
+      }
+    }
+
+    if (taken.length === 0) return [];
+
+    q.messages = kept;
+
+    if (!q.messages.some(m => m.botQueue)) {
+      this.clearStallTimer(q);
+      q.botPaused = false;
+      q.botPauseReason = undefined;
+      q.botManualPaused = undefined;
+    }
+
+    this.changed(threadId);
+
+    return taken;
   }
 
   /** Manually pauses or resumes the bot queue for a thread. */
@@ -483,14 +530,14 @@ export class MessageQueue {
     if (!q) return undefined;
     const regular = q.messages.find(m => !m.botQueue);
     if (regular) return regular;
-    if (q.botPaused) return undefined;
+    if (q.botPaused || this.deps.botHeld?.(threadId)) return undefined;
 
     return q.messages.find(m => m.botQueue);
   }
 
   private tryDrainBotQueue(threadId: string): void {
     const q = this.threads.get(threadId);
-    if (!q || q.botPaused) return;
+    if (!q || q.botPaused || this.deps.botHeld?.(threadId)) return;
 
     if (this.deps.archived?.(threadId)) {
       this.clear(threadId);

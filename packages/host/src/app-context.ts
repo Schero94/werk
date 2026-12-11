@@ -840,6 +840,8 @@ export class AppContext {
     this.queue = new MessageQueue({
       running: threadId => this.threads.running(threadId),
       held: threadId => this.gitQueue.holds(threadId),
+      botHeld: threadId =>
+        this.store.thread(threadId)?.board?.botReview?.phase === 'waiting',
       contextFull: threadId =>
         this.threads.lastTurnStatus(threadId) === 'context-full',
       archived: threadId => {

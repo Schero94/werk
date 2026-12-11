@@ -1,11 +1,24 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
 import {DEFAULT_BOARD_STAGES} from '@n8n-loop/protocol/host-api/board';
 
+export interface BoardStageStateSnapshot {
+  currentStageId: string;
+  status: string;
+  stages: {
+    id: string;
+    name: string;
+    bots: string[];
+  }[];
+}
+
 export interface BoardStageMessageInfo {
   stageName: string;
   fromStageName?: string;
   sentBack: boolean;
+  checkIn?: boolean;
   reason?: string;
+  /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
+  boardState?: BoardStageStateSnapshot;
   /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
   userPrompt?: string;
   /** The stage instructions appended after the board header or user prompt, if any. */
@@ -14,13 +27,77 @@ export interface BoardStageMessageInfo {
 
 const MOVED_RE = /^\[Board: moved to (.+)\](?:\r?\n|$)\s*/;
 const SENT_BACK_RE = /^\[Board: sent back from (.+?) to (.+)\](?:\r?\n|$)\s*/;
+const CHECK_IN_RE =
+  /^\[Board: all stage bots have checked in for (.+)\](?:\r?\n|$)\s*/;
+
+const BOARD_STATE_BLOCK_RE =
+  /\[Board state\]\r?\n([\s\S]*?)\r?\n\[\/Board state\](?:\r?\n)*/;
+
 const REASON_LABEL_RE = /^Reason:\s*/;
 const REASON_BLOCK_RE = /^Reason:\s*([\s\S]*?)(?:\r?\n\r?\n|$)/;
 const STAGE_BOTS_FOOTER_RE =
-  /^(?:\r?\n\r?\n)When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After they check in, address any relevant feedback \(or skip what is not\) and move to the next stage\.$/;
+  /^(?:\r?\n\r?\n)When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+$/;
 
 const TRAILING_STAGE_BOTS_FOOTER_RE =
-  /(?:\r?\n\r?\n)(When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After they check in, address any relevant feedback \(or skip what is not\) and move to the next stage\.)$/;
+  /(?:\r?\n\r?\n)(When you finish your work for (.+?), end your turn without calling loop_board move yet so the stage bots can review it\. After (?:they|all stage bots) check in, [\s\S]+)$/;
+
+function stripBoardStateBlock(text: string): {
+  rest: string;
+  parsedState?: BoardStageStateSnapshot;
+} {
+  const match = BOARD_STATE_BLOCK_RE.exec(text);
+  if (!match) return {rest: text};
+
+  const body = match[1] ?? '';
+  let status = 'working';
+  let currentStageId = '';
+  const stages: BoardStageStateSnapshot['stages'] = [];
+
+  for (const rawLine of body.split(/\r?\n/)) {
+    const line = rawLine.trim();
+
+    if (line.startsWith('Current:')) {
+      const m = /^Current:\s*(.+?)\s*\(([^)]+)\)\s*$/.exec(line);
+      if (m) status = m[2]!.trim();
+      continue;
+    }
+
+    const stageMatch =
+      /^-\s+(.+?)(\s+\[current\])?\s+\(bots:\s*(.+?)\)\s*$/.exec(line);
+
+    if (stageMatch) {
+      const name = stageMatch[1]!.trim();
+      const id = name.toLowerCase().replace(/\s+/g, '-');
+      const isCurrent = Boolean(stageMatch[2]);
+      const botsRaw = stageMatch[3]!.trim();
+      const bots =
+        botsRaw === 'none'
+          ? []
+          : botsRaw
+              .split(',')
+              .map(b => b.trim())
+              .filter(Boolean);
+
+      stages.push({id, name, bots});
+      if (isCurrent) currentStageId = id;
+    }
+  }
+
+  const before = text.slice(0, match.index).trimEnd();
+  const after = text.slice(match.index + match[0].length).trimStart();
+  const rest = before && after ? `${before}\n\n${after}` : before || after;
+
+  return {
+    rest,
+    ...(stages.length > 0 && {
+      parsedState: {
+        currentStageId: currentStageId || stages[0]!.id,
+        status,
+        stages,
+      },
+    }),
+  };
+}
 
 function stripExactHeader(rest: string, header: string): string | null {
   if (!rest.startsWith(header)) return null;
@@ -30,11 +107,25 @@ function stripExactHeader(rest: string, header: string): string | null {
   return after.replace(/^\s*/, '');
 }
 
+const LEGACY_PREPARE_PROMPT = [
+  'Before writing production code, establish high-confidence baseline evidence for the builder.',
+  '',
+  '- Bug fixes: reproduce the issue up to 3 ways: automated tests, standalone scripts, and the actual running app (stronger with all 3). Capture baseline failure evidence (logs, stack traces, screenshots, or outputs).',
+  '- New features: scour the codebase and connected knowledge bases to gather all relevant context, constraints, prior decisions, and edge cases needed to design the feature.',
+  '',
+  'In both cases, return with clear confidence and concrete evidence. Address any relevant challenges or gaps raised by stage bots before moving on. When ready, move this thread to Build with loop_board.',
+].join('\n');
+
 function parseLegacyBoardTaskMessage(
   trimmed: string,
 ): BoardStageMessageInfo | null {
-  for (const stage of DEFAULT_BOARD_STAGES) {
-    const stagePrompt = stage.prompt.trim();
+  const candidates = [
+    ...DEFAULT_BOARD_STAGES.map(s => ({name: s.name, prompt: s.prompt.trim()})),
+    {name: 'Prepare', prompt: LEGACY_PREPARE_PROMPT},
+  ];
+
+  for (const stage of candidates) {
+    const stagePrompt = stage.prompt;
     if (!stagePrompt) continue;
 
     // Match `<userPrompt>\n\n<stage.prompt>` optionally followed by the stage-bots review footer.
@@ -140,21 +231,31 @@ export function parseBoardStageMessage(
 
     if (userPrompt) {
       const stripped = stripExactHeader(trimmed, userPrompt);
+      const {rest, parsedState} = stripBoardStateBlock((stripped ?? '').trim());
+      const boardState = intent.boardState ?? parsedState;
 
       return {
         stageName: intent.stageName,
         fromStageName: intent.fromStageName,
         sentBack: false,
+        ...(boardState && {boardState}),
         userPrompt,
-        prompt: (stripped ?? '').trim(),
+        prompt: rest.trim(),
       };
     }
 
     let rest = trimmed;
     let parsedFromStageName: string | undefined;
     let parsedSentBack = false;
+    let parsedCheckIn = false;
 
     const exactHeaders: string[] = [];
+
+    if (intent.checkIn) {
+      exactHeaders.push(
+        `[Board: all stage bots have checked in for ${intent.stageName}]`,
+      );
+    }
 
     if (intent.sentBack && intent.fromStageName) {
       exactHeaders.push(
@@ -170,6 +271,10 @@ export function parseBoardStageMessage(
       const stripped = stripExactHeader(rest, header);
 
       if (stripped !== null) {
+        if (header.startsWith('[Board: all stage bots have checked in for ')) {
+          parsedCheckIn = true;
+        }
+
         rest = stripped;
         strippedHeader = true;
         break;
@@ -177,22 +282,30 @@ export function parseBoardStageMessage(
     }
 
     if (!strippedHeader) {
-      const sentBackMatch = SENT_BACK_RE.exec(rest);
+      const checkInMatch = CHECK_IN_RE.exec(rest);
 
-      if (sentBackMatch) {
-        parsedSentBack = true;
-        parsedFromStageName = sentBackMatch[1]?.trim();
-        rest = rest.slice(sentBackMatch[0].length);
+      if (checkInMatch) {
+        parsedCheckIn = true;
+        rest = rest.slice(checkInMatch[0].length);
       } else {
-        const movedMatch = MOVED_RE.exec(rest);
+        const sentBackMatch = SENT_BACK_RE.exec(rest);
 
-        if (movedMatch) {
-          rest = rest.slice(movedMatch[0].length);
+        if (sentBackMatch) {
+          parsedSentBack = true;
+          parsedFromStageName = sentBackMatch[1]?.trim();
+          rest = rest.slice(sentBackMatch[0].length);
+        } else {
+          const movedMatch = MOVED_RE.exec(rest);
+
+          if (movedMatch) {
+            rest = rest.slice(movedMatch[0].length);
+          }
         }
       }
     }
 
     const sentBack = Boolean(intent.sentBack ?? parsedSentBack);
+    const checkIn = Boolean(intent.checkIn ?? parsedCheckIn);
     let parsedReason: string | undefined;
 
     if (sentBack || intent.reason) {
@@ -201,11 +314,34 @@ export function parseBoardStageMessage(
       rest = stripped.rest;
     }
 
+    const {rest: withoutState, parsedState} = stripBoardStateBlock(rest);
+    const boardState = intent.boardState ?? parsedState;
+
     return {
       stageName: intent.stageName,
       fromStageName: intent.fromStageName ?? parsedFromStageName,
       sentBack,
+      ...(checkIn && {checkIn: true}),
+      ...(boardState && {boardState}),
       reason: intent.reason ?? parsedReason,
+      prompt: withoutState.trim(),
+    };
+  }
+
+  const checkInMatch = CHECK_IN_RE.exec(trimmed);
+
+  if (checkInMatch) {
+    const stageName = checkInMatch[1]?.trim();
+    if (!stageName) return null;
+    const {rest, parsedState} = stripBoardStateBlock(
+      trimmed.slice(checkInMatch[0].length).trim(),
+    );
+
+    return {
+      stageName,
+      sentBack: false,
+      checkIn: true,
+      ...(parsedState && {boardState: parsedState}),
       prompt: rest.trim(),
     };
   }
@@ -218,12 +354,17 @@ export function parseBoardStageMessage(
 
     if (!stageName) return null;
 
-    const {reason, rest} = stripReason(trimmed.slice(sentBackMatch[0].length));
+    const {reason, rest: afterReason} = stripReason(
+      trimmed.slice(sentBackMatch[0].length),
+    );
+
+    const {rest, parsedState} = stripBoardStateBlock(afterReason);
 
     return {
       stageName,
       fromStageName,
       sentBack: true,
+      ...(parsedState && {boardState: parsedState}),
       reason,
       prompt: rest.trim(),
     };
@@ -235,10 +376,15 @@ export function parseBoardStageMessage(
     const stageName = movedMatch[1]?.trim();
     if (!stageName) return null;
 
+    const {rest, parsedState} = stripBoardStateBlock(
+      trimmed.slice(movedMatch[0].length).trim(),
+    );
+
     return {
       stageName,
       sentBack: false,
-      prompt: trimmed.slice(movedMatch[0].length).trim(),
+      ...(parsedState && {boardState: parsedState}),
+      prompt: rest.trim(),
     };
   }
 

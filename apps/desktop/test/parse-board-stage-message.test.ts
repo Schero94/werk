@@ -301,4 +301,80 @@ describe('parseBoardStageMessage', () => {
   it('returns null for normal user messages', () => {
     assert.equal(parseBoardStageMessage('Can we move this to Build?'), null);
   });
+
+  it('strips [Board state] block and preserves structured boardState on stage moves and check-ins', () => {
+    const boardState = {
+      currentStageId: 'prepare',
+      status: 'bots checked in',
+      stages: [
+        {id: 'prepare', name: 'Prepare', bots: ['Prepare Challenger']},
+        {id: 'build', name: 'Build', bots: ['Build Reviewer']},
+        {id: 'proof', name: 'Proof', bots: ['Proof Auditor']},
+      ],
+    };
+
+    const intent: MessageIntent = {
+      kind: 'board',
+      stageId: 'prepare',
+      stageName: 'Prepare',
+      checkIn: true,
+      boardState,
+    };
+
+    const text = [
+      '[Board: all stage bots have checked in for Prepare]',
+      '',
+      '[Board state]',
+      'Current: Prepare (bots checked in)',
+      'Stages:',
+      '- Prepare [current] (bots: Prepare Challenger)',
+      '- Build (bots: Build Reviewer)',
+      '- Proof (bots: Proof Auditor)',
+      '[/Board state]',
+      '',
+      'No stage bots raised any gaps for Prepare. Call loop_board (action: "move") to advance to Build.',
+    ].join('\n');
+
+    assert.deepEqual(parseBoardStageMessage(text, intent), {
+      stageName: 'Prepare',
+      fromStageName: undefined,
+      sentBack: false,
+      checkIn: true,
+      boardState,
+      reason: undefined,
+      prompt:
+        'No stage bots raised any gaps for Prepare. Call loop_board (action: "move") to advance to Build.',
+    });
+  });
+
+  it('parses [Board state] from text when intent is absent', () => {
+    const text = [
+      '[Board: moved to Build]',
+      '',
+      '[Board state]',
+      'Current: Build (working)',
+      'Stages:',
+      '- Prepare (bots: Prepare Challenger)',
+      '- Build [current] (bots: Build Reviewer)',
+      '- Proof (bots: none)',
+      '[/Board state]',
+      '',
+      'Implement the fix.',
+    ].join('\n');
+
+    assert.deepEqual(parseBoardStageMessage(text), {
+      stageName: 'Build',
+      sentBack: false,
+      boardState: {
+        currentStageId: 'build',
+        status: 'working',
+        stages: [
+          {id: 'prepare', name: 'Prepare', bots: ['Prepare Challenger']},
+          {id: 'build', name: 'Build', bots: ['Build Reviewer']},
+          {id: 'proof', name: 'Proof', bots: []},
+        ],
+      },
+      prompt: 'Implement the fix.',
+    });
+  });
 });

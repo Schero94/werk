@@ -554,3 +554,61 @@ test('held add() and contextFull keep automated bot messages queued until a turn
   assert.deepEqual(started, ['Trigger event']);
   queue.dispose();
 });
+
+test('botHeld keeps bot messages queued on idle threads without blocking regular messages, and takeBotMessages extracts matching ones', () => {
+  let botHeld = true;
+  const started: string[] = [];
+
+  const queue = new MessageQueue({
+    running: () => false,
+    held: () => false,
+    botHeld: () => botHeld,
+    start: (_t, m) => {
+      started.push(m.text);
+    },
+    steer: () => false,
+    unsteer: () => false,
+    cancel: () => {},
+    onChanged: () => {},
+    stallMs: 0,
+  });
+
+  const botMsgId = queue.addBotMessage(T, {
+    text: 'Stage bot feedback',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'stage-bot', fromName: 'Prepare Challenger'},
+  });
+
+  const otherBotMsgId = queue.addBotMessage(T, {
+    text: 'Other bot note',
+    attachments: [],
+    intent: {kind: 'task', fromId: 'other-bot', fromName: 'Other Bot'},
+  });
+
+  assert.ok(botMsgId);
+  assert.ok(otherBotMsgId);
+  assert.deepEqual(started, []);
+
+  // Regular user messages are not blocked by botHeld.
+  const regularId = queue.add(T, {text: 'Human message', attachments: []});
+  assert.equal(regularId, null);
+  assert.deepEqual(started, ['Human message']);
+
+  // Extracting only stage-bot messages leaves unrelated bot messages queued.
+  const taken = queue.takeBotMessages(T, new Set(['stage-bot']));
+  assert.deepEqual(
+    taken.map(m => m.text),
+    ['Stage bot feedback'],
+  );
+
+  assert.deepEqual(
+    queue.list(T).map(m => m.text),
+    ['Other bot note'],
+  );
+
+  // Releasing botHeld lets remaining bot messages drain.
+  botHeld = false;
+  queue.resume(T);
+  assert.deepEqual(started, ['Human message', 'Other bot note']);
+  queue.dispose();
+});

@@ -100,27 +100,33 @@ export const DEFAULT_BOARD_STAGES: readonly BoardStage[] = [
     id: 'prepare',
     name: 'Prepare',
     prompt: [
-      'Before writing production code, establish high-confidence baseline evidence for the builder.',
+      'Before writing production code, establish high-confidence baseline evidence for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
       '',
-      '- Bug fixes: reproduce the issue up to 3 ways: automated tests, standalone scripts, and the actual running app (stronger with all 3). Capture baseline failure evidence (logs, stack traces, screenshots, or outputs).',
-      '- New features: scour the codebase and connected knowledge bases to gather all relevant context, constraints, prior decisions, and edge cases needed to design the feature.',
+      '- Bug fixes: reproduce the issue up to 3 ways (automated tests, standalone scripts, and the running app; stronger with all 3) and capture baseline failure evidence (logs, stack traces, screenshots, or outputs).',
+      '- New features: gather the relevant codebase context, constraints, prior decisions, and edge cases needed to design the feature.',
       '',
-      'In both cases, return with clear confidence and concrete evidence. Address any relevant challenges or gaps raised by stage bots before moving on. When ready, move this thread to Build with loop_board.',
+      'Explain what you found and verified in short, clear, readable terms without unnecessary prose. Address any relevant gaps raised by stage bots, then move this thread to Build with loop_board.',
     ].join('\n'),
     gate: 'auto',
   },
   {
     id: 'build',
     name: 'Build',
-    prompt:
-      'Holistically build the fix or feature end to end using the baseline evidence and context from Prepare. Keep the code clean, architecturally sound, and strictly scoped to what is necessary without speculative abstractions or unrelated changes. Add or update tests, verify checks pass, and address any relevant challenges raised by stage bots. When ready, move this thread to Proof with loop_board.',
+    prompt: [
+      'Build the fix or feature end to end using the baseline evidence and context from Prepare. Keep changes clean, architecturally sound, and strictly scoped without speculative abstractions or unrelated edits.',
+      '',
+      'Add or update tests, verify checks pass, and explain what you changed and verified in short, clear, readable terms without unnecessary prose. Address any relevant challenges raised by stage bots, then move this thread to Proof with loop_board.',
+    ].join('\n'),
     gate: 'auto',
   },
   {
     id: 'proof',
     name: 'Proof',
-    prompt:
-      'Collect thorough before/after proof and hand off to a human for final review. Gather as much concrete evidence as possible: benchmarks, screenshots, videos, and check or test outputs. Address any gaps raised by stage bots, then present a clear, concise summary of all evidence and call loop_board with action "move" to mark the task done.',
+    prompt: [
+      'Collect concrete before/after proof for human review: benchmarks, screenshots, videos, and check or test outputs.',
+      '',
+      'Describe the proof clearly and briefly without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then call loop_board with action "move" to mark the task done.',
+    ].join('\n'),
     gate: 'auto',
   },
 ];

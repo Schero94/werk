@@ -577,13 +577,16 @@ export function threadStarterHost(
 
         if (queuedId) {
           const state = ctx.queue.botQueueState(threadId);
-          const why = state.paused
-            ? state.reason === 'typing'
-              ? ' The queue is paused while the user is typing and will resume once the input box is empty and activity stalls.'
-              : state.reason === 'manual'
-                ? ' The queue is manually paused by the user.'
-                : ' The queue is paused while the user is working on the thread and will resume when activity stalls.'
-            : '';
+          const why =
+            t.board?.botReview?.phase === 'waiting'
+              ? ' It will be delivered once all stage bots finish checking in.'
+              : state.paused
+                ? state.reason === 'typing'
+                  ? ' The queue is paused while the user is typing and will resume once the input box is empty and activity stalls.'
+                  : state.reason === 'manual'
+                    ? ' The queue is manually paused by the user.'
+                    : ' The queue is paused while the user is working on the thread and will resume when activity stalls.'
+                : '';
 
           return `Queued it for "${t.title}" (id ${threadId}, message_id ${queuedId}).${why} You can update or remove it with loop_threads (queue_update / queue_remove) before it sends. Its answer arrives as a new message in this conversation, starting "[Message from ${t.title}]", when it's done; end your turn now.`;
         }

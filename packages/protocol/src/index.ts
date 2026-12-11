@@ -330,6 +330,24 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromStageName: z.string().max(60).optional(),
     sentBack: z.boolean().optional(),
     reason: z.string().max(2000).optional(),
+    /** True when this message hands control back to the card after all stage bots checked in. */
+    checkIn: z.boolean().optional(),
+    /** Snapshot of the board pipeline, bots per stage, and current position when this message was sent. */
+    boardState: z
+      .object({
+        currentStageId: z.string().max(60),
+        status: z.string().max(40),
+        stages: z
+          .array(
+            z.object({
+              id: z.string().max(60),
+              name: z.string().max(60),
+              bots: z.array(z.string().max(80)).max(20),
+            }),
+          )
+          .max(12),
+      })
+      .optional(),
     /** The user's task prompt when a new card is created on the board, separate from stage boilerplate. */
     userPrompt: z.string().max(50_000).optional(),
   }),

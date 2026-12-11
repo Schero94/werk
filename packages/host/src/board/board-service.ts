@@ -124,6 +124,46 @@ function branchOfWorktree(w: StoredWorktree | undefined): string | null {
   return w?.repos[0]?.branch ?? w?.name ?? null;
 }
 
+type BoardMessageIntent = Extract<MessageIntent, {kind: 'board'}>;
+type BoardStateSnapshot = NonNullable<BoardMessageIntent['boardState']>;
+
+function buildBoardStateSnapshot(
+  ctx: AppContext,
+  projectId: string,
+  stages: readonly BoardStage[],
+  currentStageId: string,
+  status: string,
+): BoardStateSnapshot {
+  return {
+    currentStageId,
+    status,
+    stages: stages.map(s => ({
+      id: s.id,
+      name: s.name,
+      bots: stageBotsFor(ctx, projectId, s.id).map(b => b.name),
+    })),
+  };
+}
+
+function formatBoardStateBlock(snapshot: BoardStateSnapshot): string {
+  const currentStage = snapshot.stages.find(
+    s => s.id === snapshot.currentStageId,
+  );
+
+  return [
+    '[Board state]',
+    `Current: ${currentStage?.name ?? snapshot.currentStageId} (${snapshot.status})`,
+    'Stages:',
+    ...snapshot.stages.map(s => {
+      const marker = s.id === snapshot.currentStageId ? ' [current]' : '';
+      const bots = s.bots.length > 0 ? s.bots.join(', ') : 'none';
+
+      return `- ${s.name}${marker} (bots: ${bots})`;
+    }),
+    '[/Board state]',
+  ].join('\n');
+}
+
 function stageTurnMessage(
   stage: BoardStage,
   opts: {
@@ -131,6 +171,7 @@ function stageTurnMessage(
     sentBackFrom?: string;
     reason?: string;
     hasStageBots?: boolean;
+    boardState?: BoardStateSnapshot;
   } = {},
 ): string | null {
   const parts: string[] = [];
@@ -147,13 +188,17 @@ function stageTurnMessage(
     parts.push(`[Board: moved to ${stage.name}]`);
   }
 
+  if (opts.boardState) {
+    parts.push(formatBoardStateBlock(opts.boardState));
+  }
+
   if (stage.prompt.trim()) {
     parts.push(stage.prompt.trim());
   }
 
   if (opts.hasStageBots) {
     parts.push(
-      `When you finish your work for ${stage.name}, end your turn without calling loop_board move yet so the stage bots can review it. After they check in, address any relevant feedback (or skip what is not) and move to the next stage.`,
+      `When you finish your work for ${stage.name}, end your turn without calling loop_board move yet so the stage bots can review it. After all stage bots check in, you will receive their feedback (if any) and can move to the next stage.`,
     );
   }
 
@@ -543,14 +588,24 @@ export function boardService(ctx: AppContext) {
         branch,
       });
 
+      const boardStateSnapshot = buildBoardStateSnapshot(
+        ctx,
+        project.id,
+        stages,
+        stage.id,
+        nextState.status,
+      );
+
       const prompt = stageTurnMessage(stage, {
         hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
+        boardState: boardStateSnapshot,
       });
 
       queueStagePrompt(ctx, thread.id, prompt, {
         kind: 'board',
         stageId: stage.id,
         stageName: stage.name,
+        boardState: boardStateSnapshot,
       });
 
       return {threadId: thread.id, worktreeId, stageId: stage.id, branch};
@@ -629,9 +684,18 @@ export function boardService(ctx: AppContext) {
       ? `${input.title}\n\n${input.prompt.trim()}`
       : input.title;
 
+    const boardStateSnapshot = buildBoardStateSnapshot(
+      ctx,
+      project.id,
+      stages,
+      stage.id,
+      boardState.status,
+    );
+
     const text = stageTurnMessage(stage, {
       userPrompt,
       hasStageBots: stageBotsFor(ctx, project.id, stage.id).length > 0,
+      boardState: boardStateSnapshot,
     });
 
     queueStagePrompt(ctx, thread.id, text, {
@@ -639,6 +703,7 @@ export function boardService(ctx: AppContext) {
       stageId: stage.id,
       stageName: stage.name,
       userPrompt,
+      boardState: boardStateSnapshot,
     });
 
     return {
@@ -803,12 +868,21 @@ export function boardService(ctx: AppContext) {
       branch,
     });
 
+    const boardStateSnapshot = buildBoardStateSnapshot(
+      ctx,
+      project.id,
+      stages,
+      target.id,
+      nextStatus,
+    );
+
     const prompt = stageTurnMessage(target, {
       ...(isSendBack && {
         sentBackFrom: currentStage.name,
         reason: input.reason,
       }),
       hasStageBots: stageBotsFor(ctx, project.id, target.id).length > 0,
+      boardState: boardStateSnapshot,
     });
 
     queueStagePrompt(ctx, thread.id, prompt, {
@@ -818,6 +892,7 @@ export function boardService(ctx: AppContext) {
       fromStageName: currentStage.name,
       ...(isSendBack && {sentBack: true}),
       ...(isSendBack && input.reason ? {reason: input.reason} : {}),
+      boardState: boardStateSnapshot,
     });
 
     return {
@@ -1334,27 +1409,54 @@ export function boardService(ctx: AppContext) {
         const currentStage = stages[curIdx]!;
         const nextStage = stages[curIdx + 1];
 
-        if (feedbackBotIds.length === 0) {
-          // No bot raised any gaps: advance automatically (or mark done on the final stage).
-          const targetId = nextStage ? nextStage.id : currentStage.id;
-          await moveBoardCard({threadId: card.id, toStageId: targetId});
-        } else {
-          // Bots left feedback: hand control back to the card's agent to address or skip, then move on.
-          const nextStep = nextStage
-            ? `call loop_board (action: "move") to advance to ${nextStage.name}`
-            : `call loop_board (action: "move") to mark ${currentStage.name} done`;
+        const nextStep = nextStage
+          ? `call loop_board (action: "move") to advance to ${nextStage.name}`
+          : `call loop_board (action: "move") to mark ${currentStage.name} done`;
 
-          queueStagePrompt(
-            ctx,
-            card.id,
-            `[Board: all stage bots have checked in for ${currentStage.name}]\nReview the bot feedback above, address what is relevant or skip what is not, and then ${nextStep}.`,
-            {
-              kind: 'board',
-              stageId: currentStage.id,
-              stageName: currentStage.name,
-            },
+        const heldFeedback =
+          ctx.queue.takeBotMessages?.(card.id, activeBotIds) ?? [];
+
+        const boardStateSnapshot = buildBoardStateSnapshot(
+          ctx,
+          card.projectId,
+          stages,
+          currentStage.id,
+          'bots checked in',
+        );
+
+        const parts: string[] = [
+          `[Board: all stage bots have checked in for ${currentStage.name}]`,
+          formatBoardStateBlock(boardStateSnapshot),
+        ];
+
+        if (heldFeedback.length > 0) {
+          for (const msg of heldFeedback) {
+            const fromName =
+              msg.intent?.kind === 'task' ? msg.intent.fromName : 'Stage bot';
+
+            parts.push(`[Feedback from ${fromName}]\n${msg.text.trim()}`);
+          }
+
+          parts.push(
+            `Stay within the scope of ${currentStage.name} while addressing relevant feedback (or skipping what is not), then ${nextStep}.`,
+          );
+        } else if (feedbackBotIds.length > 0) {
+          parts.push(
+            `Review the bot feedback above, stay within the scope of ${currentStage.name} while addressing what is relevant (or skipping what is not), and then ${nextStep}.`,
+          );
+        } else {
+          parts.push(
+            `No stage bots raised any gaps for ${currentStage.name}. ${nextStep.charAt(0).toUpperCase() + nextStep.slice(1)}.`,
           );
         }
+
+        queueStagePrompt(ctx, card.id, parts.join('\n\n'), {
+          kind: 'board',
+          stageId: currentStage.id,
+          stageName: currentStage.name,
+          checkIn: true,
+          boardState: boardStateSnapshot,
+        });
       }
 
       return;
@@ -1367,6 +1469,15 @@ export function boardService(ctx: AppContext) {
     }
 
     if (thread.board.botReview) return;
+
+    // Do not start stage bot review when a turn is already running or a non-bot message
+    // (such as a "[Board: moved to ...]" entry prompt queued during this turn) is still waiting.
+    if (
+      ctx.threads.running?.(threadId) ||
+      ctx.queue.list(threadId).some(m => !m.botQueue)
+    ) {
+      return;
+    }
 
     const stageBots = stageBotsFor(ctx, thread.projectId, thread.board.stageId);
     if (stageBots.length === 0) return;
