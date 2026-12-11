@@ -34,6 +34,12 @@ function isMacPlatform(): boolean {
   );
 }
 
+function isPlainEscape(e: KeyboardEvent): boolean {
+  return (
+    e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+  );
+}
+
 /**
  * One shell's screen. The shell runs in the desktop app's main process, or on a cloud machine through the host, and
  * outlives this view: on mount it replays what the shell
@@ -268,11 +274,22 @@ export function TerminalView({
     // - ⌘K (Ctrl+Shift+K): clear screen and scrollback
     // - ⌘F (Ctrl+Shift+F): open in-terminal search bar
     // - ⌘Up / ⌘Down (Ctrl+Shift+Up/Down): jump between OSC 133 shell prompts
+    // - Escape (outside full-screen TUIs): blur the terminal so app shortcuts like ⌘K take over
     t.attachCustomKeyEventHandler(e => {
+      if (isPlainEscape(e) && t.buffer.active.type === 'normal') {
+        if (e.type === 'keydown') {
+          e.preventDefault();
+          t.blur();
+        }
+
+        return false;
+      }
+
       const mod = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && e.shiftKey;
+      if (!mod || e.altKey) return true;
       const key = e.key.toLowerCase();
 
-      if (mod && !e.altKey && key === 'k') {
+      if (key === 'k') {
         if (e.type === 'keydown') {
           e.preventDefault();
           t.clear();
@@ -282,7 +299,7 @@ export function TerminalView({
         return false;
       }
 
-      if (mod && !e.altKey && key === 'f') {
+      if (key === 'f') {
         if (e.type === 'keydown') {
           e.preventDefault();
           setSearchOpen(true);
@@ -292,7 +309,7 @@ export function TerminalView({
         return false;
       }
 
-      if (mod && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         if (e.type === 'keydown') {
           const jumped = oscHandlers.jump(e.key === 'ArrowUp' ? -1 : 1);
 

@@ -157,8 +157,10 @@ export function useAppShortcuts({
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {
-    const mod = isMac() ? e.metaKey : e.ctrlKey;
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     if (!mod || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return;
+    // In a terminal, Cmd+K clears the screen (and Ctrl+K kills to end of line).
+    if ((e.target as Element | null)?.closest?.('.xterm')) return;
     e.preventDefault();
     e.stopPropagation();
     setPaletteStart(undefined);
