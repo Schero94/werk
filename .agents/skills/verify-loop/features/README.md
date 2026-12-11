@@ -22,10 +22,11 @@ a snapshot, then write their file.
 | mcp             | not yet |                                                                            |
 | memory          | not yet | sidebar button "Memory"; memory watch is off in the fake profile           |
 | onboarding      | not yet | skipped once a model has a key; `launch --fresh` without seeding shows it  |
+| panes           | mapped  | [tabs-and-panes.md](tabs-and-panes.md) (split, move, resize)               |
 | projects        | not yet | add projects with `seed project`, never the folder picker                  |
 | settings        | not yet | sidebar button "Settings"; fake credential shows as "Fake model (loopctl)" |
 | skills          | not yet |                                                                            |
-| tabs            | not yet |                                                                            |
+| tabs            | mapped  | [tabs-and-panes.md](tabs-and-panes.md)                                     |
 | terminal        | not yet | button "Open a terminal on main (⌃\`)"                                     |
 | thread-bundle   | not yet |                                                                            |
 | usage           | not yet | sidebar button "Today $0.00 …" (fake model reports no cost)                |

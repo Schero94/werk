@@ -39,7 +39,16 @@ function isMacPlatform(): boolean {
  * outlives this view: on mount it replays what the shell
  * printed so far, then follows its output. Hidden tabs stay mounted so their scrollback and selection survive.
  */
-export function TerminalView({id, active}: {id: string; active: boolean}) {
+export function TerminalView({
+  id,
+  active,
+  focused,
+}: {
+  id: string;
+  active: boolean;
+  /** It has the keyboard too: with the thread area split, a terminal in another pane doesn't. */
+  focused: boolean;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const {openFile} = useArtifacts();
@@ -323,8 +332,8 @@ export function TerminalView({id, active}: {id: string; active: boolean}) {
   }, [id]);
 
   useEffect(() => {
-    if (active) term.current?.focus();
-  }, [active]);
+    if (focused) term.current?.focus();
+  }, [focused]);
 
   // The padding lines the text up with the title bar's breadcrumb. It sits on an outer box: the fit addon sizes the
   // terminal to its parent's full box, padding included, so padding on the host would make it overflow, bring up the

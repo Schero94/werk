@@ -60,7 +60,11 @@ There are no test ids. Snapshot first, then use the names you see.
 pnpm loopctl click button Settings
 pnpm loopctl click button "Fake title" --right          # context menu
 pnpm loopctl click e4301                                 # a ref from the last snapshot, when names repeat
+pnpm loopctl click --at 1238,279                         # a point (CSS px), for what no snapshot lists: inside a frame
 pnpm loopctl hover e4301                                 # reveals row actions
+pnpm loopctl drag tab notes.md --to 1030,780             # drag and drop to a point (CSS px) or --to <ref> [--edge right]
+pnpm loopctl drag e2237 --to 640,619 --shot mid-drag     # a resize handle drags too; --shot captures it held there
+pnpm loopctl drag tab notes.md --to 1030,780 --shot outline --cancel   # held there, then let go without a drop
 pnpm loopctl type textbox "Message" "hello"
 pnpm loopctl press Meta+K        # also Enter, Escape, "Shift+Tab Enter"
 pnpm loopctl insert "feature-x"  # into whatever has focus (fields with no name)
@@ -152,6 +156,10 @@ it. When you find a new path or gotcha, add it to that file.
 - Names change with state: rail buttons add what needs you (`Bots · a thread needs approval`, `Memory · 2 suggestions`).
   Prefer `/^Bots/` or `/^Memory/`.
 - Names repeat (a thread title appears as a tab and as a sidebar row). Use the ref from a fresh snapshot.
+- A click while a menu is open only closes the menu. A `--double --then-type … --then-press Enter` after it finds no
+  field: the text goes to the composer and Enter sends it. Close the menu, open the field, check it's in the
+  snapshot (a thread's title gives `textbox "Tab name"`), then `click textbox "Tab name" --then-press-first Meta+A
+  --then-type … --then-press Enter`.
 - Disclosure rows like "Worked for 1s" are role `DisclosureTriangle`, not `button`.
 - The app retries provider errors: one failing request needs four `error` turns to reach the error card.
 - Don't click anything that opens a native dialog (folder pickers, "Create personal project"): loopctl can't drive

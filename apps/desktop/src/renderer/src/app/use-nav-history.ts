@@ -2,9 +2,8 @@ import {useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
+import {arrive, type InView, type Steps} from './nav-history';
 import {coverOf, frontCover, type View} from './use-view';
-
-const LIMIT = 100;
 
 /**
  * Where the user is in the app, as one snapshot: the thread, the tab in front of it, and whichever page covers it
@@ -65,19 +64,22 @@ export function isHubPage(l: NavLocation): boolean {
  * Browser-style back and forward over `NavLocation`s. Every change of the visible location adds an entry; stepping
  * back or forward calls `restore` and adds nothing. Moving to another thread opens it first, then restores the rest
  * once it's shown, since opening a thread resets the page. Entries `exists` rejects (a deleted thread, a closed tab) are
- * skipped.
+ * skipped. `inView` is what each pane of the thread area has in front: the focus moving between them adds no entry.
  */
 export function useNavHistory(
   location: NavLocation,
   exists: (l: NavLocation) => boolean,
   restore: (l: NavLocation) => void,
+  inView: InView,
 ) {
-  const [{stack, index}, setState] = useState<{
-    stack: NavLocation[];
-    index: number;
-  }>({stack: [], index: -1});
+  const [{stack, index}, setState] = useState<Steps<NavLocation>>({
+    stack: [],
+    index: -1,
+  });
 
   const pending = useRef<NavLocation | null>(null);
+  // What the panes had in front as of the last render, for what a change of tab did to them.
+  const wasInView = useRef(inView);
   const key = visible(location);
 
   useEffect(() => {
@@ -100,15 +102,15 @@ export function useNavHistory(
       }
     }
 
-    setState(s => {
-      if (s.stack[s.index] && visible(s.stack[s.index]!) === key) return s;
-      const next = [...s.stack.slice(0, s.index + 1), location].slice(-LIMIT);
-
-      return {stack: next, index: next.length - 1};
-    });
+    const was = wasInView.current;
+    setState(s => arrive(s, location, visible, was, inView));
     // `key` is the location as far as history cares; restore is a fresh closure each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+
+  useEffect(() => {
+    wasInView.current = inView;
+  });
 
   const onCurrent =
     stack[index] !== undefined && visible(stack[index]!) === key;

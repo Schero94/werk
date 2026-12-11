@@ -74,7 +74,7 @@ export type ViewAction =
       page?: ThreadPage;
       behind?: boolean;
     }
-  | {type: 'tab'; tab: string | null}
+  | {type: 'tab'; tab: string | null; behind?: boolean}
   /** The conversation to the front, keeping its page open behind it. */
   | {type: 'chat'}
   /** The open page to the front, over the conversation and any tab; `kind` picks the page kept under it. */
@@ -190,8 +190,13 @@ export function viewReducer(view: View, action: ViewAction): View {
       };
     }
 
-    case 'tab':
-      return view.tab === action.tab ? view : {...view, tab: action.tab};
+    case 'tab': {
+      const behind = action.behind ? true : view.behind;
+
+      return view.tab === action.tab && view.behind === behind
+        ? view
+        : {...view, tab: action.tab, behind};
+    }
 
     case 'chat':
       return {

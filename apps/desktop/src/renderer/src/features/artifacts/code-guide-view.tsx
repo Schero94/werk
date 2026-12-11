@@ -39,6 +39,7 @@ interface Props {
   at: ArtifactAt;
   version: GuideVersion;
   active: boolean;
+  focused: boolean;
   sidebarHost: HTMLElement | null;
   onMove: (at: ArtifactAt) => void;
   onBack: () => void;
@@ -166,6 +167,7 @@ function CodeGuideContent({
   version,
   guide,
   active,
+  focused,
   sidebarHost,
   onMove,
   onBack,
@@ -195,8 +197,8 @@ function CodeGuideContent({
   }, [syncPosition]);
 
   useEffect(() => {
-    if (active) root.current?.focus();
-  }, [active]);
+    if (focused) root.current?.focus();
+  }, [focused]);
 
   // Back first, like the other pages shown over the conversation, then the walkthrough to jump around in.
   const isMobile = useIsMobile();

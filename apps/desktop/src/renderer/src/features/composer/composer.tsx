@@ -447,8 +447,9 @@ export function Composer({
 
   const toolbar = (
     <div className="flex items-center justify-between gap-2">
-      {/* Pulled left so the chips' text lines up with the text box. */}
-      <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none]">
+      {/* Pulled left so the chips' text lines up with the text box. In a narrow window or a narrow pane the chips
+          scroll under the send button rather than run into it. */}
+      <div className="-ml-2 flex min-w-0 flex-1 items-center gap-0 max-md:overflow-x-auto max-md:[scrollbar-width:none] @max-[440px]/chat:overflow-x-auto @max-[440px]/chat:[scrollbar-width:none]">
         <Button
           variant="ghost"
           size="icon-sm"

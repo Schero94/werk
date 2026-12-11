@@ -4,7 +4,13 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {numberFlag, parseArgs} from './lib/args.mjs';
+import {
+  numberFlag,
+  parseArgs,
+  parsePoint,
+  pointIn,
+  shotLabel,
+} from './lib/args.mjs';
 import {
   boxOf,
   describe,
@@ -16,7 +22,7 @@ import {
   suggestions,
 } from './lib/ax.mjs';
 import {logStep, nextFile, taskName, writeIndex} from './lib/evidence.mjs';
-import {click, hover, insertText, press} from './lib/input.mjs';
+import {click, drag, hover, insertText, press} from './lib/input.mjs';
 import {
   cleanup,
   doctor,
@@ -55,8 +61,9 @@ const HELP = {
   eval: '<js>  run in the renderer (setup/read only, never proof of an action)',
   call: '<method> [json-args-array]  window.n8nLoop[method](...args) (setup/read only)',
   click:
-    '<role> <name> [--nth n] [--double] [--right] [--then-press-first keys] [--then-type text] [--then-press keys]  or click <ref>',
+    '<role> <name> [--nth n] [--double] [--right] [--then-press-first keys] [--then-type text] [--then-press keys]  or click <ref>, or click --at x,y for what no snapshot lists (inside a frame), in CSS pixels',
   hover: '<role> <name> [--nth n]  or hover <ref>',
+  drag: '<role> <name> --to <ref|x,y> [--edge left|right|top|bottom] [--shot label] [--cancel]  drag an element onto another (its middle, or just inside an edge) or to a point, in CSS pixels: a drag and drop where it is draggable, else the pointer held down (a resize handle); --shot takes a screenshot while it is held there; --cancel lets go without dropping',
   type: '<role> <name> <text> [--nth n]  click the element, then insert the text',
   press: '<keys>  e.g. Enter, Escape, Meta+K, "Shift+Tab Enter"',
   insert:
@@ -146,7 +153,11 @@ async function screenshot(cdp, task, label) {
   const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'});
   const file = task
     ? nextFile(task, label, 'png')
-    : join(paths.logs, `${Date.now()}-${label ?? 'shot'}.png`);
+    : // Nothing of the label names a folder: it stays in the logs.
+      join(
+        paths.logs,
+        `${Date.now()}-${String(label ?? 'shot').replace(/[^\w.-]+/g, '-')}.png`,
+      );
 
   writeFileSync(file, Buffer.from(data, 'base64'));
 
@@ -323,8 +334,17 @@ const commands = {
 
   click: ({positionals, flags}) =>
     withPage(async cdp => {
-      const {node} = await target(cdp, positionals, flags);
-      const box = await boxOf(cdp, node.backendDOMNodeId);
+      // A point, for what the accessibility tree doesn't hold: a frame's page is another document.
+      const at = flags.at === undefined ? null : parsePoint(flags.at);
+
+      if (flags.at !== undefined && !at)
+        throw new LoopctlError('--at takes a point (x,y)');
+
+      const node = at ? null : (await target(cdp, positionals, flags)).node;
+      const box = at
+        ? {cx: at.x, cy: at.y}
+        : await boxOf(cdp, node.backendDOMNodeId);
+
       await click(cdp, box.cx, box.cy, {
         button: flags.right ? 'right' : 'left',
         clickCount: flags.double ? 2 : 1,
@@ -340,8 +360,71 @@ const commands = {
         await press(cdp, flags['then-press']);
 
       return ok({
-        clicked: describe(node),
+        ...(node && {clicked: describe(node)}),
         at: {x: Math.round(box.cx), y: Math.round(box.cy)},
+      });
+    }),
+
+  drag: ({positionals, flags, task}) =>
+    withPage(async cdp => {
+      const {node} = await target(cdp, positionals, flags);
+      const where = String(need(flags.to, '--to <ref|x,y>'));
+      const ref = /^e\d+$/.test(where) ? Number(where.slice(1)) : null;
+      let to;
+      let label;
+
+      try {
+        label = shotLabel(flags);
+      } catch (err) {
+        throw new LoopctlError(err.message);
+      }
+
+      const targetBox = scroll =>
+        boxOf(cdp, ref, {scroll}).catch(() => {
+          throw new LoopctlError(
+            `no element ${where} on the page now: take a new snapshot`,
+          );
+        });
+
+      // Measuring an element scrolls it into view, which can move the other one (two tabs of a strip that scrolls).
+      // The target comes into view first, then what's dragged, where the press has to land; the target is then read
+      // where that left it.
+      if (ref !== null) await targetBox(true);
+      const from = await boxOf(cdp, node.backendDOMNodeId);
+
+      if (ref === null) {
+        to = parsePoint(where);
+
+        if (!to)
+          throw new LoopctlError('--to takes a ref (e123) or a point (x,y)');
+      } else {
+        const box = await targetBox(false);
+
+        try {
+          to = pointIn(box, flags.edge);
+        } catch (err) {
+          throw new LoopctlError(err.message);
+        }
+      }
+
+      let held;
+
+      const how = await drag(
+        cdp,
+        {x: from.cx, y: from.cy},
+        to,
+        label
+          ? async () => (held = await screenshot(cdp, task, label))
+          : undefined,
+        {cancel: Boolean(flags.cancel)},
+      );
+
+      return ok({
+        dragged: describe(node),
+        how,
+        ...(flags.cancel && {cancelled: true}),
+        to: {x: Math.round(to.x), y: Math.round(to.y)},
+        ...(held && {file: held}),
       });
     }),
 

@@ -21,9 +21,9 @@ import {local as localApi} from '@/lib/host';
 import {browserTitle} from './browser-tabs';
 
 const POPUPS =
-  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [role="menu"], [role="listbox"]';
+  '[data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-overlay"], [data-slot="dialog-content"], [data-slot="pane-drop"], [role="menu"], [role="listbox"]';
 
-/** Whether an open menu, popover, select or dialog reaches into `area`. */
+/** Whether an open menu, popover, select or dialog, or a pane's drop area while a tab is dragged, reaches into `area`. */
 const popupOverlaps = (area: DOMRect): boolean => {
   for (const p of document.querySelectorAll(POPUPS)) {
     const r = p.getBoundingClientRect();
@@ -48,11 +48,14 @@ const popupOverlaps = (area: DOMRect): boolean => {
 export function BrowserView({
   tab,
   active,
+  focused,
   aside,
   onBack,
 }: {
   tab: BrowserTab;
   active: boolean;
+  /** It has the keyboard too: with the thread area split, a page in another pane doesn't. */
+  focused: boolean;
   /** Shown beside the page, e.g. what the agent needs from the user; the page narrows to make room. */
   aside?: ReactNode;
   /** Brings the conversation to the front, leaving the tab open. */
@@ -72,12 +75,18 @@ export function BrowserView({
 
   // Like an artifact, the tab takes focus when it comes to the front; an empty one goes to its address bar.
   useEffect(() => {
-    if (!active) return;
+    if (!focused) return;
     if (tab.url) root.current?.focus();
     else field.current?.focus();
     // Only on coming to the front, not each time the page changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
+  }, [focused]);
+
+  // The page in front of the pane in focus is the one the thread's agent acts in. Said as it comes there, not each
+  // time it's placed: beside another page in view, both are placed again whenever the panes change.
+  useEffect(() => {
+    if (focused) void local?.browserSetCurrent(id).catch(() => undefined);
+  }, [focused, local, id]);
 
   useLayoutEffect(() => {
     const el = slot.current;
@@ -219,13 +228,16 @@ export function BrowserView({
       </div>
 
       {/* The same frame as an artifact's page. */}
-      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-10 pt-1 pb-4">
+      <div className="relative flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-4">
         <div
           ref={slot}
-          className="min-h-0 w-full flex-1 overflow-hidden rounded-[10px] bg-white shadow-(--shadow-md) ring-1 ring-hairline-soft"
+          className={cn(
+            'min-h-0 w-full flex-1 overflow-hidden rounded-[10px] shadow-(--shadow-md) ring-1 ring-hairline-soft',
+            tab.url ? 'bg-white' : 'bg-surface',
+          )}
         >
           {!tab.url && (
-            <div className="flex size-full items-center justify-center type-small text-muted-ink">
+            <div className="flex size-full items-center justify-center px-6 text-center type-small text-muted-ink">
               Enter an address above, or ask the agent to open a page.
             </div>
           )}

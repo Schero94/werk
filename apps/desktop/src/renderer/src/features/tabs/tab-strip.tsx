@@ -2,36 +2,23 @@ import {
   ARTIFACT_KIND_LABEL,
   type ArtifactKind,
 } from '@n8n-loop/protocol/host-api/artifacts';
-import {canOpenInBrowser} from '@n8n-loop/protocol/host-api/preview';
-import {CopyIcon, GlobeIcon, MessageSquareIcon} from 'lucide-react';
+import {MessageSquareIcon, PinIcon} from 'lucide-react';
 import {
-  type ReactElement,
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useRef,
   useState,
 } from 'react';
 
-import {revealLabel} from '@/components/file-paths';
-import {FolderIcon, PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from '@/components/ui/context-menu';
+import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
 import {ArtifactIcon} from '@/features/artifacts';
-import {host, local as localApi} from '@/lib/host';
-import {ipcErrorMessage} from '@/lib/ipc-error';
-import {notify} from '@/lib/notify';
+import {CHAT, type TabDrag} from '@/features/panes';
 import {cn} from '@/lib/utils';
 
+import {tabColorValue} from './tab-marks';
+import {type StripMenuTarget, type TabActions, WithTabMenu} from './tab-menu';
 import {RenameField} from './tab-path';
-
-/** Where a tab's file or saved `show_page` HTML sits on this computer, for its right-click menu. */
-export type StripMenuTarget =
-  | {kind: 'file'; path: string; unsavedNew?: boolean}
-  | {kind: 'page'; threadId: string; callId: string; file: string};
 
 /** Something the thread has open in a tab: an artifact, file, command, browser page or terminal. */
 export interface StripItem {
@@ -70,11 +57,18 @@ const TAIL = 8;
  * What the thread has open, as tabs along the top of the page: the chat first, then everything else in the order it
  * was opened, and the pages of the conversation (Context, Code Review, …) that are open. Chat and + stay in view
  * however many tabs there are; the tabs between them scroll.
+ *
+ * With the thread area split there's one strip to a pane, each with the tabs of its pane: the chat and its pages are
+ * in one of them.
  */
 export function TabStrip({
   items,
   activeId,
   pages,
+  chat = true,
+  focused,
+  drag,
+  actionsOf,
   onChat,
   onSelect,
   onNewArtifact,
@@ -85,6 +79,17 @@ export function TabStrip({
   /** The tab in front, or null for the chat or the page. */
   activeId: string | null;
   pages: StripPage[];
+  /** Whether the chat is one of this strip's tabs. */
+  chat?: boolean;
+  /** With the area split, whether this strip's pane has the focus: its tab in front is marked, the others' go quiet. */
+  focused?: boolean;
+  /** Lets the tabs be dragged to another pane, or to a pane's edge to split it. */
+  drag?: TabDrag;
+  /**
+   * What a tab's right-click menu offers (moving it to a split, pinning, its colour, closing the others) and what
+   * was set on it; the chat goes by `CHAT`.
+   */
+  actionsOf?: (id: string) => TabActions | undefined;
   onChat: () => void;
   onSelect: (id: string) => void;
   onNewArtifact: () => void;
@@ -95,7 +100,20 @@ export function TabStrip({
   const scroller = useRef<HTMLDivElement>(null);
   const active = items.find(i => i.id === activeId) ?? null;
   const pageInFront = active ? undefined : pages.find(p => p.shown);
-  const chatInFront = !active && !pageInFront;
+  const chatInFront = chat && !active && !pageInFront;
+  const look = {quiet: focused === false, marked: focused === true};
+  const chatActions = actionsOf?.(CHAT);
+
+  // The field takes the tab's place once the menu that asked for it has closed, so the menu's closing can't take
+  // the keyboard from it and end the rename.
+  const renameSoon = (id: string) => setTimeout(() => setRenaming(id), 0);
+
+  const dragging = (id: string) =>
+    drag && {
+      draggable: true,
+      onDragStart: (e: React.DragEvent) => drag.start(id, e),
+      onDragEnd: drag.end,
+    };
 
   // Tabs that share a title show what tells them apart.
   const titles = new Map<string, number>();
@@ -133,13 +151,20 @@ export function TabStrip({
     >
       {/* Padded so its icon lines up with the project's icon in the breadcrumb above (the bar's 8px inset, its 2px gap
           and the crumb's 8px padding). */}
-      <Tab
-        className="px-4.5"
-        selected={chatInFront}
-        title="Chat"
-        icon={<MessageSquareIcon size={14} />}
-        onSelect={onChat}
-      />
+      {chat && (
+        <WithTabMenu actions={chatActions}>
+          <Tab
+            className="px-4.5"
+            selected={chatInFront}
+            color={tabColorValue(chatActions?.color)}
+            title="Chat"
+            icon={<MessageSquareIcon size={14} />}
+            onSelect={onChat}
+            {...look}
+            {...dragging(CHAT)}
+          />
+        </WithTabMenu>
+      )}
       <div
         ref={scroller}
         // A mouse wheel scrolls the tabs sideways.
@@ -149,8 +174,11 @@ export function TabStrip({
         }}
         className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none]"
       >
-        {items.map(i =>
-          renaming === i.id ? (
+        {items.map(i => {
+          const actions = actionsOf?.(i.id);
+          const pinned = Boolean(actions?.pinned);
+
+          return renaming === i.id ? (
             <div key={i.id} className={cn(TAB, 'px-1.5', LINE)}>
               <RenameField
                 initial={i.title}
@@ -161,10 +189,21 @@ export function TabStrip({
               />
             </div>
           ) : (
-            <WithTabMenu key={i.id} menu={i.menu}>
+            <WithTabMenu
+              key={i.id}
+              file={i.menu}
+              actions={actions}
+              onClose={() => onClose(i.id)}
+              onRename={
+                i.kind === 'terminal' ? () => renameSoon(i.id) : undefined
+              }
+            >
               <Tab
                 shrinks
                 selected={i === active}
+                {...look}
+                {...dragging(i.id)}
+                color={tabColorValue(actions?.color)}
                 title={i.title}
                 hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
                 note={
@@ -186,16 +225,19 @@ export function TabStrip({
                 onRename={
                   i.kind === 'terminal' ? () => setRenaming(i.id) : undefined
                 }
-                onClose={() => onClose(i.id)}
+                // A pinned tab has no close button: it's unpinned first, or closed from its menu or with the key.
+                onClose={pinned ? undefined : () => onClose(i.id)}
+                onUnpin={pinned ? () => actions?.onPin?.(false) : undefined}
               />
             </WithTabMenu>
-          ),
-        )}
+          );
+        })}
         {pages.map(p => (
           <Tab
             key={p.id}
             shrinks
             selected={p === pageInFront}
+            {...look}
             title={p.label}
             icon={p.icon}
             onSelect={p.show}
@@ -221,88 +263,16 @@ export function TabStrip({
 }
 
 /**
- * Right-click menu on a file or `show_page` tab header when the host runs on this machine: Copy full path, Open in
- * browser (when a browser renders the file itself), and Reveal in Finder / Show in Explorer / Show in folder.
+ * One tab: in front it joins the page below it; behind it, the close button shows on hover. A pinned one shows its
+ * pin instead, which unpins it; one given a colour is tinted with it.
  */
-function WithTabMenu({
-  menu,
-  children,
-}: {
-  menu?: StripMenuTarget;
-  children: ReactElement;
-}) {
-  const local = localApi();
-  if (!menu) return children;
-  if (!local && menu.kind !== 'file') return children;
-
-  const browser =
-    local &&
-    (menu.kind === 'page' || (!menu.unsavedNew && canOpenInBrowser(menu.path)));
-
-  const copyPath = async () => {
-    try {
-      const fullPath = !local
-        ? menu.kind === 'file'
-          ? menu.path
-          : null
-        : menu.kind === 'file'
-          ? await local.filePath(menu.path)
-          : await local.pagePath(menu.threadId, menu.callId, menu.file);
-
-      if (!fullPath) {
-        notify("Couldn't find the file on disk", 'error');
-
-        return;
-      }
-
-      await navigator.clipboard.writeText(fullPath);
-      notify('Copied path');
-    } catch (err) {
-      notify(`Couldn't copy path: ${ipcErrorMessage(err)}`, 'error');
-    }
-  };
-
-  const open = async (action: 'browser' | 'reveal') => {
-    if (!local) return;
-
-    try {
-      if (menu.kind === 'file') await local.openFile(menu.path, action);
-      else await local.openPage(menu.threadId, menu.callId, menu.file, action);
-    } catch (err) {
-      notify(ipcErrorMessage(err), 'error');
-    }
-  };
-
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger render={children} />
-      <ContextMenuContent>
-        <ContextMenuItem onClick={() => void copyPath()}>
-          <CopyIcon />
-          {local ? 'Copy full path' : 'Copy path'}
-        </ContextMenuItem>
-        {browser && (
-          <ContextMenuItem onClick={() => void open('browser')}>
-            <GlobeIcon />
-            Open in browser
-          </ContextMenuItem>
-        )}
-        {local && (
-          <ContextMenuItem onClick={() => void open('reveal')}>
-            <FolderIcon />
-            {revealLabel(host.platform)}
-          </ContextMenuItem>
-        )}
-      </ContextMenuContent>
-    </ContextMenu>
-  );
-}
-
-/** One tab: in front it joins the page below it; behind it, the close button shows on hover. */
 function Tab({
   className,
   shrinks,
   selected,
+  quiet,
+  marked,
+  color,
   title,
   hint,
   note,
@@ -311,12 +281,19 @@ function Tab({
   onSelect,
   onRename,
   onClose,
+  onUnpin,
   ...rest
 }: {
   className?: string;
   /** Narrows, like a browser's tabs, before the strip has to scroll. */
   shrinks?: boolean;
   selected: boolean;
+  /** In front in a pane that doesn't have the focus. */
+  quiet?: boolean;
+  /** In front in the pane with the focus, where there are others. */
+  marked?: boolean;
+  /** The colour it was given from its menu, as CSS. */
+  color?: string;
   title: string;
   hint?: string;
   note?: string;
@@ -325,14 +302,17 @@ function Tab({
   onSelect: () => void;
   onRename?: () => void;
   onClose?: () => void;
+  /** Present on a pinned tab. */
+  onUnpin?: () => void;
 } & Omit<
   React.ComponentPropsWithoutRef<'div'>,
-  'children' | 'title' | 'onSelect'
+  'children' | 'title' | 'onSelect' | 'color'
 >) {
   // A long title is cut in the middle, keeping its end (a file's extension, a terminal's number).
   const cut = title.length > TAIL * 2;
   const head = cut ? title.slice(0, -TAIL) : title;
   const tail = cut ? title.slice(-TAIL) : '';
+  const tinted = color !== undefined;
 
   return (
     <div
@@ -341,8 +321,13 @@ function Tab({
       tabIndex={0}
       aria-selected={selected}
       aria-label={title}
+      style={
+        tinted
+          ? ({...rest.style, '--tab-color': color} as CSSProperties)
+          : rest.style
+      }
       title={[
-        [title, hint, note].filter(Boolean).join(' · '),
+        [title, hint, note, onUnpin && 'Pinned'].filter(Boolean).join(' · '),
         onRename && 'Double-click to rename.',
       ]
         .filter(Boolean)
@@ -366,23 +351,53 @@ function Tab({
       }}
       onKeyDown={e => {
         rest.onKeyDown?.(e);
+        // A key on its pin or close button is that button's.
+        if (e.defaultPrevented || e.target !== e.currentTarget) return;
 
-        if (!e.defaultPrevented && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect();
+        } else if (e.key === 'F10' && e.shiftKey) {
+          // Its right-click menu from the keyboard, just under it: a Mac has no key of its own for that.
+          e.preventDefault();
+          const box = e.currentTarget.getBoundingClientRect();
+
+          e.currentTarget.dispatchEvent(
+            new MouseEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              clientX: box.left + 12,
+              clientY: box.bottom,
+            }),
+          );
         }
       }}
       className={cn(
         TAB,
         shrinks && 'shrink min-w-[96px]',
-        onClose && 'pr-1.5',
+        (onClose || onUnpin) && 'pr-1.5',
         selected
-          ? 'font-medium text-ink [background:var(--color-surface)]'
-          : cn('text-muted-ink hover:bg-floor-hover hover:text-ink', LINE),
+          ? cn(
+              tinted
+                ? '[background:color-mix(in_srgb,var(--tab-color)_24%,var(--color-surface))]'
+                : '[background:var(--color-surface)]',
+              quiet ? 'text-body' : 'font-medium text-ink',
+              marked && 'shadow-[inset_0_2px_0_var(--color-primary)]',
+            )
+          : cn(
+              'text-muted-ink hover:text-ink',
+              tinted
+                ? '[background:color-mix(in_srgb,var(--tab-color)_13%,transparent)] hover:[background:color-mix(in_srgb,var(--tab-color)_22%,transparent)]'
+                : 'hover:bg-floor-hover',
+              LINE,
+            ),
         className,
       )}
     >
-      {icon}
+      {/* Its icon takes the colour too, so the tab still reads as coloured where the tint is faint. */}
+      <span className={cn('contents', tinted && '[color:var(--tab-color)]')}>
+        {icon}
+      </span>
       <span className="flex min-w-0 whitespace-pre">
         <span className="truncate">{head}</span>
         {tail && <span className="shrink-0">{tail}</span>}
@@ -392,32 +407,71 @@ function Tab({
           {hint}
         </span>
       )}
-      {onClose && (
-        <button
-          type="button"
-          aria-label={`Close ${title}`}
-          title={`Close ${title}`}
+      {onUnpin && (
+        <TabButton
+          label={`Unpin ${title}`}
+          Icon={PinIcon}
+          unsaved={unsaved}
           onClick={e => {
-            e.stopPropagation();
-            onClose();
+            // The button goes with the pin: the keyboard stays on its tab.
+            e.currentTarget.closest<HTMLElement>('[role=tab]')?.focus();
+            onUnpin();
           }}
+        />
+      )}
+      {onClose && (
+        <TabButton
+          label={`Close ${title}`}
+          Icon={XIcon}
+          unsaved={unsaved}
+          onClick={onClose}
           className={cn(
-            'ml-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-soft outline-none hover:bg-floor-hover hover:text-ink focus-visible:opacity-100',
+            'focus-visible:opacity-100',
             !selected &&
               !unsaved &&
               'opacity-0 group-hover/tab:opacity-100 max-md:opacity-100',
           )}
-        >
-          {unsaved ? (
-            <>
-              <span className="size-2 rounded-full bg-current group-hover/tab:hidden" />
-              <XIcon size={12} className="hidden group-hover/tab:block" />
-            </>
-          ) : (
-            <XIcon size={12} />
-          )}
-        </button>
+        />
       )}
     </div>
+  );
+}
+
+/** A tab's pin or close button. On a file with unsaved edits it's a dot until the tab is hovered. */
+function TabButton({
+  label,
+  Icon,
+  unsaved,
+  className,
+  onClick,
+}: {
+  label: string;
+  Icon: React.ComponentType<{size?: number; className?: string}>;
+  unsaved?: boolean;
+  className?: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={e => {
+        e.stopPropagation();
+        onClick(e);
+      }}
+      className={cn(
+        'ml-0.5 grid size-5 shrink-0 cursor-pointer place-items-center rounded-(--radius-sm) text-muted-soft outline-none hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover focus-visible:text-ink',
+        className,
+      )}
+    >
+      {unsaved && (
+        <span className="size-2 rounded-full bg-current group-hover/tab:hidden" />
+      )}
+      <Icon
+        size={12}
+        className={unsaved ? 'hidden group-hover/tab:block' : undefined}
+      />
+    </button>
   );
 }

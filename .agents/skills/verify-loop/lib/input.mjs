@@ -102,9 +102,16 @@ export function parseKey(spec) {
   };
 }
 
+/**
+ * Editing chords macOS runs itself, outside the page, so a key event sent over the protocol doesn't do them: the
+ * command goes with the key instead.
+ */
+const EDITING = {a: 'selectAll'};
+
 export async function press(cdp, spec) {
   for (const chord of spec.split(/\s+/).filter(Boolean)) {
     const k = parseKey(chord);
+    const command = k.modifiers === MODIFIERS.Meta ? EDITING[k.key] : undefined;
     const base = {
       key: k.key,
       code: k.code,
@@ -117,6 +124,7 @@ export async function press(cdp, spec) {
       type: k.text ? 'keyDown' : 'rawKeyDown',
       ...base,
       ...(k.text ? {text: k.text, unmodifiedText: k.text} : {}),
+      ...(command ? {commands: [command]} : {}),
     });
 
     await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', ...base});
@@ -141,6 +149,105 @@ export async function click(cdp, x, y, {button = 'left', clickCount = 1} = {}) {
 
 export async function hover(cdp, x, y) {
   await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+}
+
+/**
+ * Drags from one point to another through the page's own drag and drop (`draggable` elements). The press and the
+ * first moves start the drag, which the browser hands over instead of running it itself: a native drag would take
+ * the mouse away from the protocol. Its enter, moves and drop are then dispatched where a real drag would deliver
+ * them. `held` runs while the element is held over the target, before it's dropped (a screenshot of where it would
+ * land). With `cancel` it's then let go without a drop, as with Escape, so the page stays as it was.
+ *
+ * Where the press starts no drag and drop (a resize handle, a slider), the pointer is moved to the target with the
+ * button down and released there instead (back where it started with `cancel`). Returns which it was: 'drop' or
+ * 'pointer'.
+ */
+export async function drag(cdp, from, to, held, {cancel = false} = {}) {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let data = null;
+  let finished = false;
+  cdp.on('Input.dragIntercepted', p => (data = p.data));
+
+  const mouse = (type, at, buttons) =>
+    cdp.send('Input.dispatchMouseEvent', {
+      type,
+      x: at.x,
+      y: at.y,
+      button: 'left',
+      buttons,
+      clickCount: type === 'mouseMoved' ? 0 : 1,
+    });
+
+  await cdp.send('Input.setInterceptDrags', {enabled: true});
+
+  try {
+    await mouse('mouseMoved', from, 0);
+    await mouse('mousePressed', from, 1);
+
+    // A drag starts once the pointer has moved a few pixels with the button down.
+    for (const d of [4, 12, 24]) {
+      await mouse('mouseMoved', {x: from.x + d, y: from.y + d / 2}, 1);
+      await wait(40);
+    }
+
+    for (let i = 0; i < 20 && !data; i++) await wait(50);
+
+    if (!data) {
+      for (const t of [0.25, 0.5, 0.75, 1]) {
+        await mouse(
+          'mouseMoved',
+          {x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t},
+          1,
+        );
+
+        await wait(40);
+      }
+
+      await held?.();
+      if (cancel) await mouse('mouseMoved', from, 1);
+      await mouse('mouseReleased', cancel ? from : to, 0);
+      finished = true;
+
+      return 'pointer';
+    }
+
+    // What the page shows while something is dragged (drop areas) is drawn after the drag starts.
+    await wait(200);
+    const over = type =>
+      cdp.send('Input.dispatchDragEvent', {type, x: to.x, y: to.y, data});
+
+    await over('dragEnter');
+
+    for (let i = 0; i < 3; i++) {
+      await over('dragOver');
+      await wait(60);
+    }
+
+    await held?.();
+    await over(cancel ? 'dragCancel' : 'drop');
+    await mouse('mouseReleased', to, 0);
+    finished = true;
+
+    return 'drop';
+  } finally {
+    // Whatever failed on the way (the screenshot, a lost connection), nothing is left held: the page would stay
+    // mid-drag, with its drop areas over everything.
+    if (!finished) {
+      if (data)
+        await cdp
+          .send('Input.dispatchDragEvent', {
+            type: 'dragCancel',
+            x: from.x,
+            y: from.y,
+            data,
+          })
+          .catch(() => {});
+
+      await mouse('mouseReleased', from, 0).catch(() => {});
+    }
+
+    await cdp.send('Input.setInterceptDrags', {enabled: false}).catch(() => {});
+  }
 }
 
 export async function insertText(cdp, text) {

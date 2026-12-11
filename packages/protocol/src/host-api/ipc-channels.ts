@@ -195,6 +195,7 @@ export const invokeChannels = {
   browserNavigate: 'browser:navigate',
   browserGo: 'browser:go',
   browserSetBounds: 'browser:set-bounds',
+  browserSetCurrent: 'browser:set-current',
   browserThumb: 'browser:thumb',
   findOpen: 'find:open',
   findQuery: 'find:query',

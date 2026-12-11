@@ -73,6 +73,7 @@ export function FileView({
   version,
   scope,
   active,
+  focused,
   pulse,
   askClose,
   viewed,
@@ -94,6 +95,8 @@ export function FileView({
   /** The thread the tab belongs to: its unsaved edits are kept under it. */
   scope: string;
   active: boolean;
+  /** It has the keyboard too: with the thread area split, a tab in front of another pane doesn't. */
+  focused: boolean;
   /** Changes whenever the agent edits a file, so the tab can check whether this one changed. */
   pulse: number;
   /** Closing was asked for while the file had unsaved edits: ask whether to save them. */
@@ -281,9 +284,9 @@ export function FileView({
 
   // Unless something in the tab has it already (a new file's editor).
   useEffect(() => {
-    if (active && !root.current?.contains(document.activeElement))
+    if (focused && !root.current?.contains(document.activeElement))
       root.current?.focus();
-  }, [active]);
+  }, [focused]);
 
   useEffect(() => {
     if (!note) return;
@@ -509,7 +512,7 @@ export function FileView({
           onChange={edit}
           onSave={() => void save()}
           flash={flash}
-          autoFocus={active && created}
+          autoFocus={focused && created}
         />
       </div>
     );
@@ -736,17 +739,18 @@ function Segmented<T extends string>({
 
 /** The tab the file explorer opens before a file is picked: it says what to do, and the picked file takes its place. */
 export function PickFileView({
-  active,
+  focused,
   onBack,
 }: {
-  active: boolean;
+  /** In front of its pane, and it has the keyboard. */
+  focused: boolean;
   /** Brings the conversation to the front, leaving the tab open. */
   onBack: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active) root.current?.focus();
-  }, [active]);
+    if (focused) root.current?.focus();
+  }, [focused]);
 
   return (
     <div

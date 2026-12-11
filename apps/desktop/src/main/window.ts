@@ -186,13 +186,20 @@ export class MainWindow {
   /**
    * Cmd+W, Cmd+N, Cmd+T and Cmd+, (Ctrl+ elsewhere) go to the app's page instead of the menu, which would close the
    * window: the page closes a tab, starts a thread, opens a tab or opens Settings. Taken here, in main, because a
-   * focused frame or browser tab keeps its keys from the page.
+   * focused frame or browser tab keeps its keys from the page. True when the key was one of them.
    */
-  takeWindowKeys(e: Electron.Event, input: Electron.Input): void {
+  takeWindowKeys(e: Electron.Event, input: Electron.Input): boolean {
     const push = windowKeyPush(input, process.platform);
-    if (!push) return;
+    if (!push) return false;
     e.preventDefault();
     if (!input.isAutoRepeat) this.push(push, null);
+
+    return true;
+  }
+
+  /** Gives the keyboard to the app's own page, from a browser tab's page drawn over it. */
+  focusPage(): void {
+    if (this.win && !this.win.isDestroyed()) this.win.webContents.focus();
   }
 
   push<K extends keyof Pushes>(name: K, payload: Pushes[K]): void {

@@ -37,6 +37,7 @@ const LOCAL_ONLY_INVOKES = [
   'browserNavigate',
   'browserGo',
   'browserSetBounds',
+  'browserSetCurrent',
   'browserThumb',
   'findOpen',
   'findQuery',
