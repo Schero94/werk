@@ -14,6 +14,7 @@ import {
 } from '../../src/control/capabilities/tools/define-tool.ts';
 import {
   mergeProviders,
+  requestPreamble,
   Session,
   type Tool,
   type ToolProvider,
@@ -165,4 +166,42 @@ test('a spawned child is never more permissive than its parent', async () => {
 
   await session.handle({type: 'session.message', text: 'go'});
   assert.equal(childPolicy, 'ask');
+});
+
+test('omitBuiltins drops built-in file/command tools across mergeProviders, requestPreamble, and Session', async () => {
+  const merged = mergeProviders(
+    {tools: {only_script: named('ok')}, omitBuiltins: true},
+    {tools: {other: named('ok')}},
+  );
+
+  assert.equal(merged.omitBuiltins, true);
+
+  const preamble = requestPreamble(merged);
+  const preambleNames = preamble.tools.map(t => t.name);
+  assert.ok(preambleNames.includes('only_script'));
+  assert.ok(preambleNames.includes('other'));
+  assert.ok(!preambleNames.includes('read_file'));
+  assert.ok(!preambleNames.includes('run_command'));
+
+  const {sandbox} = tempSandbox();
+  let seenTools: string[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: async opts => {
+      seenTools = (opts.tools ?? []).map(t => t.name);
+
+      return textStep('ok');
+    },
+  });
+
+  const session = new Session({
+    model,
+    sandbox,
+    loadTools: async () => merged,
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'hi'});
+  assert.ok(seenTools.includes('only_script'));
+  assert.ok(!seenTools.includes('read_file'));
+  assert.ok(!seenTools.includes('run_command'));
 });

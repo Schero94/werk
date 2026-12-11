@@ -667,7 +667,6 @@ async function runAgent(
   const childTools = commandTools(type.tools, Boolean(childJobs));
   const withScript = opts.scriptMode
     ? {
-        ...childTools,
         run_script: runScriptTool({namespaces: childServices.deferred ?? []}),
       }
     : childTools;

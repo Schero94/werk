@@ -152,6 +152,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const liveMcpNamespaces = () => mcp.liveDeferred?.() ?? mcp.deferred ?? [];
     const scriptProvider: ToolProvider | undefined = scriptModeOn
       ? {
+          omitBuiltins: true,
           tools: {
             run_script: runScriptTool({
               namespaces: mcp.deferred ?? [],
@@ -162,7 +163,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             {
               slot: 'mcp',
               title: 'Script mode',
-              body: 'Prefer `run_script` whenever a task needs multiple reads, searches, edits, shell checks, or MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.',
+              body: 'Use `run_script` for all file reads, listings, searches, edits, image viewing (`fs.readImage`), shell commands, and multi-step MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.readImage`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.',
             },
           ],
         }

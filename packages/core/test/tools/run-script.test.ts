@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {rmSync} from 'node:fs';
+import {rmSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
@@ -591,6 +592,114 @@ test('run_script records fileEdits on tool.finished for fs.edit, fs.multiEdit, f
     assert.deepEqual(f2.fileEdits, [
       {kind: 'edit', path: 'a.txt', oldString: 'ALPHA', newString: 'ALPHA2'},
     ]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script supports fs.readImage, hints on fs.read of an image, and forwards catalog tool images', async () => {
+  const {dir, sandbox} = tempSandbox();
+  // Minimal valid 1x1 PNG header + bytes
+  const pngBytes = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex',
+  );
+
+  writeFileSync(path.join(dir, 'pixel.png'), pngBytes);
+
+  const imgNs: ToolNamespace = {
+    name: 'shots',
+    summary: 'Screenshots',
+    tools: {
+      snap: toolFromDef({
+        description: 'Take a screenshot',
+        readOnly: true,
+        schema: z.object({}),
+        async run() {
+          return {
+            ...ok('captured', 'Captured'),
+            images: [{data: new Uint8Array(pngBytes), mediaType: 'image/png'}],
+          };
+        },
+      }),
+    },
+  };
+
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      step++;
+
+      if (step === 1) {
+        return callsStep([
+          'run_script',
+          {
+            title: 'view images',
+            code: `
+              let readHint = '';
+              try {
+                await fs.read('pixel.png');
+              } catch (err) {
+                readHint = err.message;
+              }
+              const img = await fs.readImage('pixel.png');
+              const snap = await shots.snap({});
+              return {readHint, img, snap};
+            `,
+          },
+          'c1',
+        ]);
+      }
+
+      return textStep('done');
+    },
+  });
+
+  const savedImages: Array<{mediaType: string; bytes: number}> = [];
+  let finishedOut = '';
+
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'yolo',
+    watchWorkspace: false,
+    modelInputs: {image: true, pdf: false},
+    readAttachment: async () => new Uint8Array(pngBytes),
+    saveImage: async img => {
+      savedImages.push({mediaType: img.mediaType, bytes: img.data.byteLength});
+
+      return {id: `img-${savedImages.length}`, mediaType: img.mediaType};
+    },
+    loadTools: async () => ({
+      omitBuiltins: true,
+      tools: {run_script: runScriptTool({namespaces: [imgNs]})},
+      deferred: [imgNs],
+    }),
+    onEvent: ev => {
+      if (ev.type === 'tool.finished' && ev.callId === 'c1') {
+        finishedOut = ev.output ?? '';
+      }
+    },
+  });
+
+  try {
+    await session.run('Inspect the image');
+    const parsed = JSON.parse(finishedOut) as {
+      result: {
+        readHint: string;
+        img: {path: string; mediaType: string; bytes: number};
+        snap: string;
+      };
+    };
+
+    assert.match(parsed.result.readHint, /fs\.readImage/);
+    assert.equal(parsed.result.img.path, 'pixel.png');
+    assert.equal(parsed.result.img.mediaType, 'image/png');
+    assert.equal(parsed.result.img.bytes, pngBytes.byteLength);
+    assert.equal(parsed.result.snap, 'captured');
+    assert.equal(savedImages.length, 2);
+    assert.equal(savedImages[0]?.mediaType, 'image/png');
+    assert.equal(savedImages[1]?.mediaType, 'image/png');
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

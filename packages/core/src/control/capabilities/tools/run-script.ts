@@ -11,10 +11,11 @@ import {
   isToolOutput,
   spillLargeOutput,
 } from '../../../execution/tool-output.ts';
-import {looksBinaryText} from '../../../shared/file-kind.ts';
+import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
 import {
   type RunContext,
   type Tool,
+  type ToolImage,
   fail,
   ok,
   toolFromDef,
@@ -57,6 +58,7 @@ interface BgScriptRecord {
   calls: number;
   logs: string[];
   fileEdits: ToolFileEdit[];
+  images: ToolImage[];
   result?: unknown;
   error?: string;
   logFile: string;
@@ -155,6 +157,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       'Inside the script you have: ' +
       '`fs.list(dir?, glob?)` -> string[], ' +
       '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> raw string (whole file by default), ' +
+      '`fs.readImage(path)` -> attaches an image (PNG, JPEG, GIF, WebP) for you to view, ' +
       '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Array<{path, line, text}> (or string[] with filesOnly), ' +
       '`fs.edit(path, old_string, new_string, {replaceAll?}?)`, ' +
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])`, ' +
@@ -202,6 +205,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         onCall: () => void,
         logs: string[],
         fileEdits: ToolFileEdit[],
+        images: ToolImage[],
       ): Promise<unknown> => {
         const scriptCtx: RunContext = {...ctx, signal: scriptSignal};
 
@@ -317,6 +321,10 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
           const raw = await tool.run(parsed.input, nestedCtx);
 
+          if (raw.images?.length) {
+            images.push(...raw.images);
+          }
+
           return unwrapToolReturn(raw);
         };
 
@@ -371,6 +379,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 : await scriptCtx.sandbox.readFile(filePath);
 
               if (looksBinaryText(text)) {
+                if (scriptCtx.sandbox.readBytes) {
+                  const mediaType = imageType(
+                    await scriptCtx.sandbox.readBytes(filePath),
+                  );
+
+                  if (mediaType) {
+                    throw new Error(
+                      `${filePath} is an image (${mediaType}); use fs.readImage(${JSON.stringify(filePath)}) to view it.`,
+                    );
+                  }
+                }
+
                 throw new Error(`${filePath} is a binary file, not text.`);
               }
 
@@ -392,6 +412,38 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               return opts?.lineNumbers
                 ? slice.map((line, i) => `${start + i}|${line}`).join('\n')
                 : slice.join('\n');
+            },
+
+            readImage: async (
+              filePath: string,
+            ): Promise<{
+              path: string;
+              mediaType: string;
+              bytes: number;
+              summary: string;
+            }> => {
+              bumpCalls();
+              const res = await authorizeAndRun(readFile, 'read_file', {
+                path: filePath,
+              });
+
+              if (!res.ok) throw new Error(res.output);
+
+              if (!res.images?.length) {
+                throw new Error(
+                  `${filePath} is not a supported image (PNG, JPEG, GIF, WebP).`,
+                );
+              }
+
+              images.push(...res.images);
+              const first = res.images[0]!;
+
+              return {
+                path: filePath,
+                mediaType: first.mediaType,
+                bytes: first.data.byteLength,
+                summary: res.output,
+              };
             },
 
             search: async (
@@ -671,6 +723,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
               if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
+              if (s.images.length) images.push(...s.images.splice(0));
 
               return {
                 id: s.id,
@@ -702,6 +755,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               }
 
               if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
+              if (s.images.length) images.push(...s.images.splice(0));
 
               return {
                 id: s.id,
@@ -800,6 +854,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           calls: 0,
           logs: [],
           fileEdits: [],
+          images: [],
           logFile,
           abort,
           done: Promise.resolve(),
@@ -844,6 +899,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           },
           record.logs,
           record.fileEdits,
+          record.images,
         ).then(
           async value => {
             if (record.status === 'running') {
@@ -885,6 +941,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const startedAt = Date.now();
       const logs: string[] = [];
       const fileEdits: ToolFileEdit[] = [];
+      const images: ToolImage[] = [];
       let callCount = 0;
       const runAbort = new AbortController();
       const onParentAbort = () => runAbort.abort();
@@ -907,6 +964,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           },
           logs,
           fileEdits,
+          images,
         );
 
         const value = await Promise.race([
@@ -942,7 +1000,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
           );
 
-          return fileEdits.length ? {...res, meta: {fileEdits}} : res;
+          return {
+            ...res,
+            ...(fileEdits.length ? {meta: {fileEdits}} : {}),
+            ...(images.length ? {images} : {}),
+          };
         }
 
         const payload =
@@ -955,7 +1017,11 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           `${title} (${callCount} calls, ${durationMs}ms)`,
         );
 
-        return fileEdits.length ? {...res, meta: {fileEdits}} : res;
+        return {
+          ...res,
+          ...(fileEdits.length ? {meta: {fileEdits}} : {}),
+          ...(images.length ? {images} : {}),
+        };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const logTail = logs.length
