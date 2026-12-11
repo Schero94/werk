@@ -1,0 +1,468 @@
+import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import {type ModelMessage, streamText} from 'ai';
+
+import {
+  contextBreakdown,
+  type PromptSizes,
+} from '../../intelligence/context/context-breakdown.ts';
+import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
+import {PART, ROLE} from '../../shared/constants.ts';
+import {errorMessage} from '../../shared/errors.ts';
+import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
+import type {ContextBudget} from './context-budget.ts';
+import {sleepAbortable} from './empty-reply.ts';
+import {contextOverflow, ModelCallError, staleThinking} from './errors.ts';
+import {
+  decideModelRetry,
+  FIRST_RESPONSE_TIMEOUT_MS,
+  MAX_MODEL_TRIES,
+  SLOW_WAIT_MS,
+} from './model-retry.ts';
+import {createRepairToolCall} from './repair-tool-call.ts';
+import type {SessionOptions} from './session-options.ts';
+import type {PendingCall} from './tool-runner.ts';
+
+/** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
+const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
+/** Times one step is made again after the provider refused its images, each time with fewer. */
+const MAX_IMAGE_RETRIES = 2;
+
+export interface ModelStepResult {
+  calls: PendingCall[];
+  answered: boolean;
+  /** Neither text nor calls came back; nothing of it was added to the history. */
+  empty: boolean;
+  /** Whether the model emitted reasoning tokens before ending empty. */
+  hadReasoning: boolean;
+  /** Why the model stopped, as its provider said it. */
+  finishReason?: string;
+}
+
+interface ModelStepState {
+  lastCallAt: number | undefined;
+  lastSent: {images: number; bytes: number};
+  writing: boolean;
+}
+
+export interface ModelStepContext {
+  opts: SessionOptions;
+  state: ModelStepState;
+  messages: ModelMessage[];
+  budget: ContextBudget;
+  promptSizes: PromptSizes | undefined;
+  emit: (event: CoreEventInput) => void;
+  request: (
+    step: number,
+    retryHint?: string,
+  ) => Promise<{
+    params: Parameters<typeof streamText>[0];
+    names: Record<string, string>;
+  }>;
+  currentDeferred: () => readonly ToolNamespace[];
+  dropThinking: (from: number) => boolean;
+  lowerImageLimits: (err: unknown) => void;
+}
+
+/** One model call. Streams text to the client and returns the tool calls the model made. */
+export async function runModelStep(
+  ctx: ModelStepContext,
+  signal: AbortSignal,
+  usage: Usage,
+  step: number,
+  retried = false,
+  imageRetries = 0,
+  retryHint?: string,
+  tries = 1,
+  firstStart?: number,
+): Promise<ModelStepResult> {
+  const {params, names} = await ctx.request(step, retryHint);
+  const callStart = Date.now();
+  const overallStart = firstStart ?? callStart;
+  const responseCapMs =
+    ctx.opts.firstResponseTimeoutMs ?? FIRST_RESPONSE_TIMEOUT_MS;
+
+  const responseAbort = new AbortController();
+  let timedOutOnFirstResponse = false;
+  let responseTimer: ReturnType<typeof setTimeout> | undefined =
+    responseCapMs > 0
+      ? setTimeout(() => {
+          timedOutOnFirstResponse = true;
+          responseAbort.abort();
+        }, responseCapMs)
+      : undefined;
+
+  // Only emit an attempt-1 `waiting` status once the wait is noticeably slow, so fast turns stay quiet.
+  let slowWaitTimer: ReturnType<typeof setTimeout> | undefined =
+    tries === 1 && (responseCapMs === 0 || responseCapMs > SLOW_WAIT_MS)
+      ? setTimeout(() => {
+          slowWaitTimer = undefined;
+
+          if (!signal.aborted && !timedOutOnFirstResponse) {
+            ctx.emit({
+              type: 'model.status',
+              phase: 'waiting',
+              attempt: 1,
+              maxAttempts: MAX_MODEL_TRIES,
+              at: callStart,
+            });
+          }
+        }, SLOW_WAIT_MS)
+      : undefined;
+
+  const clearResponseTimer = () => {
+    if (responseTimer !== undefined) {
+      clearTimeout(responseTimer);
+      responseTimer = undefined;
+    }
+
+    if (slowWaitTimer !== undefined) {
+      clearTimeout(slowWaitTimer);
+      slowWaitTimer = undefined;
+    }
+  };
+
+  const callSignal =
+    responseCapMs > 0
+      ? AbortSignal.any([signal, responseAbort.signal])
+      : signal;
+
+  const result = streamText({
+    ...params,
+    maxRetries: 0,
+    repairToolCall: createRepairToolCall({
+      deferred: () => ctx.currentDeferred(),
+      names,
+    }),
+    abortSignal: callSignal,
+  });
+
+  const calls: PendingCall[] = [];
+  // Call IDs that emitted `tool.started` during `tool-input-start`, so every started call gets a matching
+  // `tool.finished` even when the SDK rejects it or the stream aborts before `ToolRunner` runs.
+  const startedIds = new Set<string>();
+
+  const finishDangling = (
+    exclude: ReadonlySet<string>,
+    summary: string,
+    outputFor: (id: string) => string,
+  ) => {
+    for (const id of startedIds) {
+      if (exclude.has(id)) continue;
+      ctx.emit({
+        type: 'tool.finished',
+        callId: id,
+        ok: false,
+        summary,
+        output: outputFor(id),
+      });
+    }
+  };
+
+  let streamError: unknown;
+  // What the model has written so far, kept if the user stops it mid-reply.
+  let written = '';
+  let hadReasoning = false;
+  // When the reply last moved, so a failed call can say whether the model ever answered.
+  let lastPartAt: number | undefined;
+  let finishReason: string | undefined;
+  // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
+  let cost: Metered['cost'] = null;
+  // Usage reported on `finish`, applied to `ctx.budget` once `ctx.messages` reflects what was kept.
+  let measuredInput = 0;
+  let measuredOutput = 0;
+
+  try {
+    for await (const part of result.fullStream) {
+      if (!SILENT_PARTS.has(part.type)) {
+        lastPartAt = Date.now();
+        clearResponseTimer();
+      }
+
+      switch (part.type) {
+        case 'reasoning-delta':
+          if (part.text) hadReasoning = true;
+          break;
+        case 'text-delta':
+          written += part.text;
+          ctx.state.writing = true;
+          ctx.emit({type: 'assistant.delta', text: part.text});
+          break;
+        // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
+        // the call now, without input, and gets it again with its input when it runs.
+        case 'tool-input-start':
+          startedIds.add(part.id);
+          ctx.emit({
+            type: 'tool.started',
+            callId: part.id,
+            tool: names[part.toolName] ?? part.toolName,
+          });
+
+          break;
+        case PART.toolCall:
+          calls.push({
+            toolCallId: part.toolCallId,
+            toolName: names[part.toolName] ?? part.toolName,
+            ...(names[part.toolName] ? {modelToolName: part.toolName} : {}),
+            input: part.input,
+            error: part.invalid ? errorMessage(part.error) : undefined,
+          });
+
+          break;
+
+        case 'finish-step':
+          cost = metered(part.providerMetadata)?.cost ?? null;
+          break;
+
+        case 'finish': {
+          finishReason = part.rawFinishReason ?? part.finishReason;
+
+          if ((part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0) > 0) {
+            hadReasoning = true;
+          }
+
+          const input = part.totalUsage.inputTokens ?? 0;
+          const output = part.totalUsage.outputTokens ?? 0;
+          usage.inputTokens += input;
+          usage.outputTokens += output;
+          ctx.state.lastCallAt = Date.now();
+
+          // Each call resends the whole conversation, so this call's input plus its reply is the context size.
+          if (input > 0) {
+            measuredInput = input;
+            measuredOutput = output;
+            ctx.emit({
+              type: 'context.updated',
+              contextTokens: input + output,
+              breakdown: contextBreakdown(
+                ctx.promptSizes ?? {system: 0, rules: 0},
+                ctx.messages,
+                input,
+                output,
+              ),
+              step: {
+                inputTokens: input,
+                outputTokens: output,
+                cacheReadTokens:
+                  part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
+                cacheWriteTokens:
+                  part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
+                ...(part.totalUsage.outputTokenDetails?.reasoningTokens
+                  ? {
+                      reasoningTokens:
+                        part.totalUsage.outputTokenDetails.reasoningTokens,
+                    }
+                  : {}),
+                ...(cost ? {cost: cost.total} : {}),
+                ...(cost?.estimated ? {costEstimated: true} : {}),
+              },
+            });
+          }
+
+          break;
+        }
+
+        case 'error':
+          streamError ??= part.error;
+          break;
+      }
+    }
+  } catch (err) {
+    if (!signal.aborted) streamError ??= err;
+  } finally {
+    clearResponseTimer();
+  }
+
+  if (signal.aborted) {
+    finishDangling(new Set(), 'Cancelled', () => 'Cancelled');
+    // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
+    if (written.trim())
+      ctx.messages.push({role: ROLE.assistant, content: written});
+    throw new Error('aborted');
+  }
+
+  if (timedOutOnFirstResponse && lastPartAt === undefined) {
+    streamError ??= new Error('First response timed out');
+  }
+
+  if (streamError) {
+    // The prompt changed under thinking the history still held (new tools, another model, an updated system prompt).
+    // Refused before anything was written, so the call is made again without it, once.
+    if (
+      !retried &&
+      !written &&
+      calls.length === 0 &&
+      staleThinking(streamError) &&
+      ctx.dropThinking(0)
+    ) {
+      ctx.budget.unmeasure();
+
+      return runModelStep(
+        ctx,
+        signal,
+        usage,
+        step,
+        true,
+        imageRetries,
+        retryHint,
+      );
+    }
+
+    // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
+    // itself, and the turn ends for memory to take it in (see `runTurn`).
+    if (
+      imageRetries < MAX_IMAGE_RETRIES &&
+      !written &&
+      calls.length === 0 &&
+      ctx.state.lastSent.images > 0 &&
+      contextOverflow(streamError)
+    ) {
+      ctx.lowerImageLimits(streamError);
+      ctx.budget.unmeasure();
+
+      return runModelStep(
+        ctx,
+        signal,
+        usage,
+        step,
+        retried,
+        imageRetries + 1,
+        retryHint,
+      );
+    }
+
+    // Transient provider failure that came back quickly before anything arrived: retry with backoff and tell the UI.
+    const now = Date.now();
+    const decision =
+      !timedOutOnFirstResponse &&
+      !written &&
+      calls.length === 0 &&
+      lastPartAt === undefined
+        ? decideModelRetry(streamError, {
+            tries,
+            attemptMs: now - callStart,
+            elapsedMs: now - overallStart,
+          })
+        : undefined;
+
+    if (decision?.retry) {
+      const nextAttempt = tries + 1;
+
+      ctx.budget.unmeasure();
+
+      if (decision.delayMs > 0) {
+        ctx.emit({
+          type: 'model.status',
+          phase: 'retrying',
+          attempt: nextAttempt,
+          maxAttempts: MAX_MODEL_TRIES,
+          ...(decision.reason && {reason: decision.reason}),
+          delayMs: decision.delayMs,
+          at: Date.now(),
+        });
+
+        await sleepAbortable(decision.delayMs, signal);
+
+        if (signal.aborted) throw new Error('aborted');
+      }
+
+      ctx.emit({
+        type: 'model.status',
+        phase: 'waiting',
+        attempt: nextAttempt,
+        maxAttempts: MAX_MODEL_TRIES,
+        ...(decision.reason && {reason: decision.reason}),
+        at: Date.now(),
+      });
+
+      return runModelStep(
+        ctx,
+        signal,
+        usage,
+        step,
+        retried,
+        imageRetries,
+        retryHint,
+        nextAttempt,
+        overallStart,
+      );
+    }
+
+    finishDangling(new Set(), 'Interrupted', () => errorMessage(streamError));
+    throw new ModelCallError(streamError, {
+      ms: now - overallStart,
+      received: lastPartAt !== undefined,
+      quietMs: now - (lastPartAt ?? callStart),
+      tries,
+      ...(timedOutOnFirstResponse && lastPartAt === undefined
+        ? {firstResponseTimeoutMs: responseCapMs}
+        : {}),
+    });
+  }
+
+  const responseMessages = await result.responseMessages;
+
+  // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
+  // `measuredInput` (not the discarded output tokens) at the current `ctx.messages.length`.
+  if (!written.trim() && calls.length === 0) {
+    finishDangling(
+      new Set(),
+      'Rejected tool call',
+      () => 'Tool call was not completed.',
+    );
+
+    if (measuredInput > 0)
+      ctx.budget.measure(
+        measuredInput,
+        ctx.messages.length,
+        ctx.opts.readAttachment ? ctx.state.lastSent.images : undefined,
+      );
+
+    return {calls, answered: false, empty: true, hadReasoning, finishReason};
+  }
+
+  ctx.messages.push(...responseMessages);
+  if (measuredInput > 0)
+    ctx.budget.measure(
+      measuredInput + measuredOutput,
+      ctx.messages.length,
+      ctx.opts.readAttachment ? ctx.state.lastSent.images : undefined,
+    );
+
+  // The SDK already answers some invalid calls itself; don't answer those twice, and close any `tool.started`
+  // emitted during streaming so UI/journal event streams stay balanced.
+  const answered = new Map<string, string>();
+
+  for (const m of responseMessages) {
+    if (m.role !== ROLE.tool) continue;
+
+    for (const p of m.content) {
+      if (p.type !== PART.toolResult) continue;
+      const text =
+        p.output.type === 'text' || p.output.type === 'error-text'
+          ? p.output.value
+          : p.output.type === 'execution-denied'
+            ? (p.output.reason ?? 'Execution denied')
+            : JSON.stringify(p.output.value);
+
+      answered.set(p.toolCallId, text);
+    }
+  }
+
+  const remaining = calls.filter(c => !answered.has(c.toolCallId));
+  const remainingIds = new Set(remaining.map(c => c.toolCallId));
+  const callsById = new Map(calls.map(c => [c.toolCallId, c]));
+
+  finishDangling(
+    remainingIds,
+    'Invalid tool call',
+    id => callsById.get(id)?.error ?? answered.get(id) ?? 'Invalid tool call',
+  );
+
+  return {
+    calls: remaining,
+    answered: answered.size > 0,
+    empty: false,
+    hadReasoning,
+    finishReason,
+  };
+}

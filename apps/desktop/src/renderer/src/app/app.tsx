@@ -26,7 +26,6 @@ import {flushSync} from 'react-dom';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
-import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
 import {
   type ArtifactFix,
   ArtifactsContext,
@@ -34,7 +33,6 @@ import {
   collectArtifacts,
   isFileTabId,
   shapesArtifacts,
-  ProjectTree,
   startNewFile,
   useCreatedPaths,
   useDirtyPaths,
@@ -63,7 +61,6 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
-  SourceControl,
   useFileDiffs,
   useGitState,
   useIndex,
@@ -127,9 +124,7 @@ import {
   type TabDrag,
   usePaneLayout,
 } from '@/features/panes';
-import {PortsPanel} from '@/features/ports/ports-panel';
 import type {ProjectTabId} from '@/features/projects';
-import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {
   SETTINGS_TABS,
   type SettingsTabId,
@@ -213,13 +208,7 @@ import {
   visiblePanelTabs,
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
-import {
-  BotPanelTabs,
-  PanelAside,
-  PanelTabs,
-  PanelTitle,
-  RightPanel,
-} from './right-panel';
+import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -229,6 +218,7 @@ import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
 import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
 import {usePlace} from './use-place';
+import {useRightPanel} from './use-right-panel';
 import {useScrollFade} from './use-scroll-fade';
 import {
   isBoolean,
@@ -1359,170 +1349,46 @@ export function App() {
   const localPlace = cloudHere ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
 
-  const panelContents = useMemo(
-    () => ({
-      files: (
-        // Keyed by thread, so each thread's tree starts at its own project.
-        <ProjectTree
-          key={explorerKey}
-          active={
-            isMobile
-              ? mobileToolsOpen && activePanelTab === 'files'
-              : activePanelTab === 'files'
-          }
-          hasGit={workspaceGitKnown ? workspaceHasGit : null}
-          reveal={revealForExplorer}
-          // Re-read when the user made a file, or the agent may have.
-          refresh={filesAdded + fileEdits}
-          askNew={askNewFile}
-          onAskedNew={onAskedNewFile}
-          onCreate={createFile}
-          selected={selectedTreePath}
-          onSelect={onSelectTreeFile}
-          search={fileSearch}
-        />
-      ),
-      agents: (
-        <AgentSessionsPanel
-          place={place}
-          active={
-            isMobile
-              ? mobileToolsOpen && activePanelTab === 'agents'
-              : activePanelTab === 'agents'
-          }
-          hasGit={workspaceHasGit}
-          onRun={localTerminalRunner}
-        />
-      ),
-      changes: (
-        <SourceControl
-          at={gitAt}
-          project={currentProject ?? undefined}
-          place={localPlace ?? undefined}
-          changes={changes}
-          diffs={diffs}
-          statuses={statuses}
-          comments={review}
-          viewed={viewed}
-          git={git}
-          running={transcript.running}
-          cloud={cloudHere}
-          active={
-            isMobile
-              ? mobileToolsOpen && activePanelTab === 'changes'
-              : activePanelTab === 'changes'
-          }
-          worktrees={projectWorktrees}
-          onOpenFile={onOpenDiffFile}
-          onViewAll={onViewAllChanges}
-          onAskAgent={onAskAgentText}
-        />
-      ),
-      ports: (
-        <PortsPanel
-          place={localPlace}
-          active={
-            isMobile
-              ? mobileToolsOpen && activePanelTab === 'ports'
-              : activePanelTab === 'ports'
-          }
-          onOpenUrl={onOpenPortUrl}
-        />
-      ),
-      scripts: (
-        <ScriptsPanel
-          place={localPlace}
-          active={
-            isMobile
-              ? mobileToolsOpen && activePanelTab === 'scripts'
-              : activePanelTab === 'scripts'
-          }
-          onOpenInTerminal={localTerminalRunner}
-        />
-      ),
-    }),
-    [
-      explorerKey,
-      isMobile,
-      mobileToolsOpen,
-      activePanelTab,
-      workspaceGitKnown,
-      workspaceHasGit,
-      revealForExplorer,
-      filesAdded,
-      fileEdits,
-      askNewFile,
-      onAskedNewFile,
-      createFile,
-      selectedTreePath,
-      onSelectTreeFile,
-      fileSearch,
-      place,
-      localTerminalRunner,
-      gitAt,
-      currentProject,
-      localPlace,
-      changes,
-      diffs,
-      statuses,
-      review,
-      viewed,
-      git,
-      transcript.running,
-      cloudHere,
-      projectWorktrees,
-      onOpenDiffFile,
-      onViewAllChanges,
-      onAskAgentText,
-      onOpenPortUrl,
-    ],
-  );
-
-  const rightPanelHeader = useMemo(
-    () =>
-      barPosition === 'top' ? (
-        <PanelTabs
-          tab={activePanelTab}
-          onTab={setPanelTab}
-          tabs={shownPanelTabs}
-          badges={panelBadges}
-          position={barPosition}
-          onPosition={setBarPosition}
-        />
-      ) : (
-        <PanelTitle tab={activePanelTab} />
-      ),
-    [
-      barPosition,
-      activePanelTab,
-      setPanelTab,
-      shownPanelTabs,
-      panelBadges,
-      setBarPosition,
-    ],
-  );
-
-  const rightPanelTabs = useMemo(
-    () =>
-      barPosition === 'side' && (
-        <PanelTabs
-          tab={activePanelTab}
-          onTab={setPanelTab}
-          tabs={shownPanelTabs}
-          badges={panelBadges}
-          position={barPosition}
-          onPosition={setBarPosition}
-        />
-      ),
-    [
-      barPosition,
-      activePanelTab,
-      setPanelTab,
-      shownPanelTabs,
-      panelBadges,
-      setBarPosition,
-    ],
-  );
+  const {panelContents, rightPanelHeader, rightPanelTabs} = useRightPanel({
+    explorerKey,
+    isMobile,
+    mobileToolsOpen,
+    activePanelTab,
+    setPanelTab,
+    shownPanelTabs,
+    panelBadges,
+    barPosition,
+    setBarPosition,
+    workspaceGitKnown,
+    workspaceHasGit,
+    revealForExplorer,
+    filesAdded,
+    fileEdits,
+    askNewFile,
+    onAskedNewFile,
+    createFile,
+    selectedTreePath,
+    onSelectTreeFile,
+    fileSearch,
+    place,
+    localTerminalRunner,
+    gitAt,
+    currentProject,
+    localPlace,
+    changes,
+    diffs,
+    statuses,
+    review,
+    viewed,
+    git,
+    running: transcript.running,
+    cloudHere,
+    projectWorktrees,
+    onOpenDiffFile,
+    onViewAllChanges,
+    onAskAgentText,
+    onOpenPortUrl,
+  });
 
   if (!settings || !workspace || !session)
     return (

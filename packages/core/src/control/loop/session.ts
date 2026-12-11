@@ -12,7 +12,7 @@ import {
   type TurnStatus,
   type Usage,
 } from '@n8n-loop/protocol';
-import {type ModelMessage, streamText, type ToolResultPart} from 'ai';
+import type {ModelMessage, ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
 import {
@@ -33,7 +33,6 @@ import {
   withContextState,
 } from '../../intelligence/context/context-block.ts';
 import {
-  contextBreakdown,
   type PromptSizes,
   promptSizes,
   toolSizes,
@@ -58,7 +57,6 @@ import type {
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
-import {type Metered, metered} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -66,7 +64,6 @@ import {
   PART,
   ROLE,
 } from '../../shared/constants.ts';
-import {errorMessage} from '../../shared/errors.ts';
 import {wellFormedDeep} from '../../shared/text.ts';
 import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
@@ -94,13 +91,9 @@ import {
   contextOverflow,
   errorSource,
   refusalLimits,
-  ModelCallError,
-  staleThinking,
   turnErrorMessage,
 } from './errors.ts';
 
-/** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
-const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
 /** Max consecutive steps where the SDK rejected every tool call before failing the turn. */
 const MAX_INVALID_STEPS = 4;
 import {
@@ -110,23 +103,14 @@ import {
 } from './history.ts';
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
-import {
-  decideModelRetry,
-  FIRST_RESPONSE_TIMEOUT_MS,
-  MAX_MODEL_TRIES,
-  SLOW_WAIT_MS,
-} from './model-retry.ts';
+import {type ModelStepResult, runModelStep} from './model-step.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
-import {createRepairToolCall} from './repair-tool-call.ts';
 import type {SessionOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
 export type {SessionOptions} from './session-options.ts';
 export type {TurnResult} from './types.ts';
-
-/** Times one step is made again after the provider refused its images, each time with fewer. */
-const MAX_IMAGE_RETRIES = 2;
 
 /**
  * One thread's agent loop: takes the user's turns, calls the model step by step and runs the tools it asks for. The rest
@@ -1393,7 +1377,7 @@ export class Session {
   }
 
   /** One model call. Streams text to the client and returns the tool calls the model made. */
-  private async modelStep(
+  private modelStep(
     signal: AbortSignal,
     usage: Usage,
     step: number,
@@ -1402,405 +1386,66 @@ export class Session {
     retryHint?: string,
     tries = 1,
     firstStart?: number,
-  ): Promise<{
-    calls: PendingCall[];
-    answered: boolean;
-    /** Neither text nor calls came back; nothing of it was added to the history. */
-    empty: boolean;
-    /** Whether the model emitted reasoning tokens before ending empty. */
-    hadReasoning: boolean;
-    /** Why the model stopped, as its provider said it. */
-    finishReason?: string;
-  }> {
-    const {params, names} = await this.request(step, retryHint);
-    const callStart = Date.now();
-    const overallStart = firstStart ?? callStart;
-    const responseCapMs =
-      this.opts.firstResponseTimeoutMs ?? FIRST_RESPONSE_TIMEOUT_MS;
+  ): Promise<ModelStepResult> {
+    const getLastCallAt = () => this.lastCallAt;
 
-    const responseAbort = new AbortController();
-    let timedOutOnFirstResponse = false;
-    let responseTimer: ReturnType<typeof setTimeout> | undefined =
-      responseCapMs > 0
-        ? setTimeout(() => {
-            timedOutOnFirstResponse = true;
-            responseAbort.abort();
-          }, responseCapMs)
-        : undefined;
-
-    // Only emit an attempt-1 `waiting` status once the wait is noticeably slow, so fast turns stay quiet.
-    let slowWaitTimer: ReturnType<typeof setTimeout> | undefined =
-      tries === 1 && (responseCapMs === 0 || responseCapMs > SLOW_WAIT_MS)
-        ? setTimeout(() => {
-            slowWaitTimer = undefined;
-
-            if (!signal.aborted && !timedOutOnFirstResponse) {
-              this.emit({
-                type: 'model.status',
-                phase: 'waiting',
-                attempt: 1,
-                maxAttempts: MAX_MODEL_TRIES,
-                at: callStart,
-              });
-            }
-          }, SLOW_WAIT_MS)
-        : undefined;
-
-    const clearResponseTimer = () => {
-      if (responseTimer !== undefined) {
-        clearTimeout(responseTimer);
-        responseTimer = undefined;
-      }
-
-      if (slowWaitTimer !== undefined) {
-        clearTimeout(slowWaitTimer);
-        slowWaitTimer = undefined;
-      }
+    const setLastCallAt = (v: number | undefined) => {
+      this.lastCallAt = v;
     };
 
-    const callSignal =
-      responseCapMs > 0
-        ? AbortSignal.any([signal, responseAbort.signal])
-        : signal;
+    const getLastSent = () => this.lastSent;
 
-    const result = streamText({
-      ...params,
-      maxRetries: 0,
-      repairToolCall: createRepairToolCall({
-        deferred: () => this.currentDeferred(),
-        names,
-      }),
-      abortSignal: callSignal,
-    });
-
-    const calls: PendingCall[] = [];
-    // Call IDs that emitted `tool.started` during `tool-input-start`, so every started call gets a matching
-    // `tool.finished` even when the SDK rejects it or the stream aborts before `ToolRunner` runs.
-    const startedIds = new Set<string>();
-
-    const finishDangling = (
-      exclude: ReadonlySet<string>,
-      summary: string,
-      outputFor: (id: string) => string,
-    ) => {
-      for (const id of startedIds) {
-        if (exclude.has(id)) continue;
-        this.emit({
-          type: 'tool.finished',
-          callId: id,
-          ok: false,
-          summary,
-          output: outputFor(id),
-        });
-      }
+    const setLastSent = (v: {images: number; bytes: number}) => {
+      this.lastSent = v;
     };
 
-    let streamError: unknown;
-    // What the model has written so far, kept if the user stops it mid-reply.
-    let written = '';
-    let hadReasoning = false;
-    // When the reply last moved, so a failed call can say whether the model ever answered.
-    let lastPartAt: number | undefined;
-    let finishReason: string | undefined;
-    // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
-    let cost: Metered['cost'] = null;
-    // Usage reported on `finish`, applied to `this.budget` once `this.messages` reflects what was kept.
-    let measuredInput = 0;
-    let measuredOutput = 0;
+    const getWriting = () => this.writing;
 
-    try {
-      for await (const part of result.fullStream) {
-        if (!SILENT_PARTS.has(part.type)) {
-          lastPartAt = Date.now();
-          clearResponseTimer();
-        }
+    const setWriting = (v: boolean) => {
+      this.writing = v;
+    };
 
-        switch (part.type) {
-          case 'reasoning-delta':
-            if (part.text) hadReasoning = true;
-            break;
-          case 'text-delta':
-            written += part.text;
-            this.writing = true;
-            this.emit({type: 'assistant.delta', text: part.text});
-            break;
-          // The model started writing a call. Its input can take a while (a whole canvas, say), so the client learns of
-          // the call now, without input, and gets it again with its input when it runs.
-          case 'tool-input-start':
-            startedIds.add(part.id);
-            this.emit({
-              type: 'tool.started',
-              callId: part.id,
-              tool: names[part.toolName] ?? part.toolName,
-            });
-
-            break;
-          case PART.toolCall:
-            calls.push({
-              toolCallId: part.toolCallId,
-              toolName: names[part.toolName] ?? part.toolName,
-              ...(names[part.toolName] ? {modelToolName: part.toolName} : {}),
-              input: part.input,
-              error: part.invalid ? errorMessage(part.error) : undefined,
-            });
-
-            break;
-
-          case 'finish-step':
-            cost = metered(part.providerMetadata)?.cost ?? null;
-            break;
-
-          case 'finish': {
-            finishReason = part.rawFinishReason ?? part.finishReason;
-
-            if (
-              (part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0) > 0
-            ) {
-              hadReasoning = true;
-            }
-
-            const input = part.totalUsage.inputTokens ?? 0;
-            const output = part.totalUsage.outputTokens ?? 0;
-            usage.inputTokens += input;
-            usage.outputTokens += output;
-            this.lastCallAt = Date.now();
-
-            // Each call resends the whole conversation, so this call's input plus its reply is the context size.
-            if (input > 0) {
-              measuredInput = input;
-              measuredOutput = output;
-              this.emit({
-                type: 'context.updated',
-                contextTokens: input + output,
-                breakdown: contextBreakdown(
-                  this.promptSizes ?? {system: 0, rules: 0},
-                  this.messages,
-                  input,
-                  output,
-                ),
-                step: {
-                  inputTokens: input,
-                  outputTokens: output,
-                  cacheReadTokens:
-                    part.totalUsage.inputTokenDetails?.cacheReadTokens ?? 0,
-                  cacheWriteTokens:
-                    part.totalUsage.inputTokenDetails?.cacheWriteTokens ?? 0,
-                  ...(part.totalUsage.outputTokenDetails?.reasoningTokens
-                    ? {
-                        reasoningTokens:
-                          part.totalUsage.outputTokenDetails.reasoningTokens,
-                      }
-                    : {}),
-                  ...(cost ? {cost: cost.total} : {}),
-                  ...(cost?.estimated ? {costEstimated: true} : {}),
-                },
-              });
-            }
-
-            break;
-          }
-
-          case 'error':
-            streamError ??= part.error;
-            break;
-        }
-      }
-    } catch (err) {
-      if (!signal.aborted) streamError ??= err;
-    } finally {
-      clearResponseTimer();
-    }
-
-    if (signal.aborted) {
-      finishDangling(new Set(), 'Cancelled', () => 'Cancelled');
-      // The user saw this text, so the model should too: continuing the turn then picks up mid-sentence.
-      if (written.trim())
-        this.messages.push({role: ROLE.assistant, content: written});
-      throw new Error('aborted');
-    }
-
-    if (timedOutOnFirstResponse && lastPartAt === undefined) {
-      streamError ??= new Error('First response timed out');
-    }
-
-    if (streamError) {
-      // The prompt changed under thinking the history still held (new tools, another model, an updated system prompt).
-      // Refused before anything was written, so the call is made again without it, once.
-      if (
-        !retried &&
-        !written &&
-        calls.length === 0 &&
-        staleThinking(streamError) &&
-        this.dropThinking(0)
-      ) {
-        this.budget.unmeasure();
-
-        return this.modelStep(
-          signal,
-          usage,
-          step,
-          true,
-          imageRetries,
-          retryHint,
-        );
-      }
-
-      // Too large with images in it: made again with fewer, never unchanged. Without images, it's the conversation
-      // itself, and the turn ends for memory to take it in (see `runTurn`).
-      if (
-        imageRetries < MAX_IMAGE_RETRIES &&
-        !written &&
-        calls.length === 0 &&
-        this.lastSent.images > 0 &&
-        contextOverflow(streamError)
-      ) {
-        this.lowerImageLimits(streamError);
-        this.budget.unmeasure();
-
-        return this.modelStep(
-          signal,
-          usage,
-          step,
-          retried,
-          imageRetries + 1,
-          retryHint,
-        );
-      }
-
-      // Transient provider failure that came back quickly before anything arrived: retry with backoff and tell the UI.
-      const now = Date.now();
-      const decision =
-        !timedOutOnFirstResponse &&
-        !written &&
-        calls.length === 0 &&
-        lastPartAt === undefined
-          ? decideModelRetry(streamError, {
-              tries,
-              attemptMs: now - callStart,
-              elapsedMs: now - overallStart,
-            })
-          : undefined;
-
-      if (decision?.retry) {
-        const nextAttempt = tries + 1;
-
-        this.budget.unmeasure();
-
-        if (decision.delayMs > 0) {
-          this.emit({
-            type: 'model.status',
-            phase: 'retrying',
-            attempt: nextAttempt,
-            maxAttempts: MAX_MODEL_TRIES,
-            ...(decision.reason && {reason: decision.reason}),
-            delayMs: decision.delayMs,
-            at: Date.now(),
-          });
-
-          await sleepAbortable(decision.delayMs, signal);
-
-          if (signal.aborted) throw new Error('aborted');
-        }
-
-        this.emit({
-          type: 'model.status',
-          phase: 'waiting',
-          attempt: nextAttempt,
-          maxAttempts: MAX_MODEL_TRIES,
-          ...(decision.reason && {reason: decision.reason}),
-          at: Date.now(),
-        });
-
-        return this.modelStep(
-          signal,
-          usage,
-          step,
-          retried,
-          imageRetries,
-          retryHint,
-          nextAttempt,
-          overallStart,
-        );
-      }
-
-      finishDangling(new Set(), 'Interrupted', () => errorMessage(streamError));
-      throw new ModelCallError(streamError, {
-        ms: now - overallStart,
-        received: lastPartAt !== undefined,
-        quietMs: now - (lastPartAt ?? callStart),
-        tries,
-        ...(timedOutOnFirstResponse && lastPartAt === undefined
-          ? {firstResponseTimeoutMs: responseCapMs}
-          : {}),
-      });
-    }
-
-    const responseMessages = await result.responseMessages;
-
-    // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
-    // `measuredInput` (not the discarded output tokens) at the current `this.messages.length`.
-    if (!written.trim() && calls.length === 0) {
-      finishDangling(
-        new Set(),
-        'Rejected tool call',
-        () => 'Tool call was not completed.',
-      );
-
-      if (measuredInput > 0)
-        this.budget.measure(
-          measuredInput,
-          this.messages.length,
-          this.opts.readAttachment ? this.lastSent.images : undefined,
-        );
-
-      return {calls, answered: false, empty: true, hadReasoning, finishReason};
-    }
-
-    this.messages.push(...responseMessages);
-    if (measuredInput > 0)
-      this.budget.measure(
-        measuredInput + measuredOutput,
-        this.messages.length,
-        this.opts.readAttachment ? this.lastSent.images : undefined,
-      );
-
-    // The SDK already answers some invalid calls itself; don't answer those twice, and close any `tool.started`
-    // emitted during streaming so UI/journal event streams stay balanced.
-    const answered = new Map<string, string>();
-
-    for (const m of responseMessages) {
-      if (m.role !== ROLE.tool) continue;
-
-      for (const p of m.content) {
-        if (p.type !== PART.toolResult) continue;
-        const text =
-          p.output.type === 'text' || p.output.type === 'error-text'
-            ? p.output.value
-            : p.output.type === 'execution-denied'
-              ? (p.output.reason ?? 'Execution denied')
-              : JSON.stringify(p.output.value);
-
-        answered.set(p.toolCallId, text);
-      }
-    }
-
-    const remaining = calls.filter(c => !answered.has(c.toolCallId));
-    const remainingIds = new Set(remaining.map(c => c.toolCallId));
-    const callsById = new Map(calls.map(c => [c.toolCallId, c]));
-
-    finishDangling(
-      remainingIds,
-      'Invalid tool call',
-      id => callsById.get(id)?.error ?? answered.get(id) ?? 'Invalid tool call',
+    return runModelStep(
+      {
+        opts: this.opts,
+        state: {
+          get lastCallAt() {
+            return getLastCallAt();
+          },
+          set lastCallAt(v) {
+            setLastCallAt(v);
+          },
+          get lastSent() {
+            return getLastSent();
+          },
+          set lastSent(v) {
+            setLastSent(v);
+          },
+          get writing() {
+            return getWriting();
+          },
+          set writing(v) {
+            setWriting(v);
+          },
+        },
+        messages: this.messages,
+        budget: this.budget,
+        promptSizes: this.promptSizes,
+        emit: event => this.emit(event),
+        request: (s, hint) => this.request(s, hint),
+        currentDeferred: () => this.currentDeferred(),
+        dropThinking: from => this.dropThinking(from),
+        lowerImageLimits: err => this.lowerImageLimits(err),
+      },
+      signal,
+      usage,
+      step,
+      retried,
+      imageRetries,
+      retryHint,
+      tries,
+      firstStart,
     );
-
-    return {
-      calls: remaining,
-      answered: answered.size > 0,
-      empty: false,
-      hadReasoning,
-      finishReason,
-    };
   }
 }
 

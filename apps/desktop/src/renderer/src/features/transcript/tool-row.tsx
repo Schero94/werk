@@ -25,6 +25,7 @@ import {
   jobOfCall,
   showJobRow,
 } from './job-refs';
+import {ScriptResult, ScriptSummary} from './script-result';
 import {
   clock,
   commandInput,
@@ -245,6 +246,9 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             )}
           </span>
         )}
+        {item.tool === 'run_script' && status === 'ok' && (
+          <ScriptSummary item={item} />
+        )}
         {job ? (
           <JobStatus job={job} />
         ) : item.status === 'running' ? (
@@ -275,8 +279,9 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
           className="shrink-0 opacity-0 transition-[rotate,opacity] duration-(--duration-fast) ease-(--ease-out) group-open/tool:rotate-90 group-open/tool:opacity-100 group-hover/summary:opacity-100"
         />
       </summary>
-      {!(renderBody || open) ? null : item.tool === 'read_file' &&
-        item.status === 'ok' ? (
+      {!(renderBody || open) ? null : item.tool === 'run_script' ? (
+        <ScriptResult item={item} label={toolLabel} />
+      ) : item.tool === 'read_file' && item.status === 'ok' ? (
         <FileExcerpt output={item.output} path={path} />
       ) : command ? (
         <div className={RESULT_MARGIN}>

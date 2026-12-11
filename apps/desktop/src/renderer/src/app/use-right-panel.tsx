@@ -1,0 +1,268 @@
+import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
+import {type ComponentProps, useMemo} from 'react';
+
+import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
+import {ProjectTree} from '@/features/artifacts';
+import {SourceControl} from '@/features/changes';
+import type {useFileDiffs} from '@/features/changes/use-file-diffs';
+import type {useGitState} from '@/features/changes/use-git-state';
+import {PortsPanel} from '@/features/ports/ports-panel';
+import {ScriptsPanel} from '@/features/scripts/scripts-panel';
+
+import type {BarPosition, PanelTab} from './panel-state';
+import {PanelTabs, PanelTitle} from './right-panel';
+
+type SourceControlProps = ComponentProps<typeof SourceControl>;
+
+export interface UseRightPanelOptions {
+  explorerKey: string | null;
+  isMobile: boolean;
+  mobileToolsOpen: boolean;
+  activePanelTab: PanelTab;
+  setPanelTab: (tab: PanelTab) => void;
+  shownPanelTabs: readonly PanelTab[];
+  panelBadges: Partial<Record<PanelTab, number>>;
+  barPosition: BarPosition;
+  setBarPosition: (position: BarPosition) => void;
+  workspaceGitKnown: boolean;
+  workspaceHasGit: boolean;
+  revealForExplorer: {path: string; open?: boolean; n: number} | null;
+  filesAdded: number;
+  fileEdits: number;
+  askNewFile: boolean;
+  onAskedNewFile: () => void;
+  createFile: (path: string) => Promise<string | null>;
+  selectedTreePath: string | null;
+  onSelectTreeFile: (path: string) => void;
+  fileSearch: number;
+  place: Place | null;
+  localTerminalRunner: ((command: string, label?: string) => void) | undefined;
+  gitAt: Checkout | null;
+  currentProject: Project | undefined;
+  localPlace: Place | null;
+  changes: SourceControlProps['changes'];
+  diffs: ReturnType<typeof useFileDiffs>;
+  statuses: SourceControlProps['statuses'];
+  review: SourceControlProps['comments'];
+  viewed: SourceControlProps['viewed'];
+  git: ReturnType<typeof useGitState>;
+  running: boolean;
+  cloudHere: boolean;
+  projectWorktrees: {id: string; name: string}[];
+  onOpenDiffFile: SourceControlProps['onOpenFile'];
+  onViewAllChanges: () => void;
+  onAskAgentText: (prompt: string) => void;
+  onOpenPortUrl: (url: string) => void;
+}
+
+/** Builds the memoized right-panel tab contents, header, and side tab bar for both desktop and mobile sheets. */
+export function useRightPanel(opts: UseRightPanelOptions) {
+  const {
+    explorerKey,
+    isMobile,
+    mobileToolsOpen,
+    activePanelTab,
+    setPanelTab,
+    shownPanelTabs,
+    panelBadges,
+    barPosition,
+    setBarPosition,
+    workspaceGitKnown,
+    workspaceHasGit,
+    revealForExplorer,
+    filesAdded,
+    fileEdits,
+    askNewFile,
+    onAskedNewFile,
+    createFile,
+    selectedTreePath,
+    onSelectTreeFile,
+    fileSearch,
+    place,
+    localTerminalRunner,
+    gitAt,
+    currentProject,
+    localPlace,
+    changes,
+    diffs,
+    statuses,
+    review,
+    viewed,
+    git,
+    running,
+    cloudHere,
+    projectWorktrees,
+    onOpenDiffFile,
+    onViewAllChanges,
+    onAskAgentText,
+    onOpenPortUrl,
+  } = opts;
+
+  const panelContents = useMemo(
+    () => ({
+      files: (
+        // Keyed by thread, so each thread's tree starts at its own project.
+        <ProjectTree
+          key={explorerKey}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'files'
+              : activePanelTab === 'files'
+          }
+          hasGit={workspaceGitKnown ? workspaceHasGit : null}
+          reveal={revealForExplorer}
+          // Re-read when the user made a file, or the agent may have.
+          refresh={filesAdded + fileEdits}
+          askNew={askNewFile}
+          onAskedNew={onAskedNewFile}
+          onCreate={createFile}
+          selected={selectedTreePath}
+          onSelect={onSelectTreeFile}
+          search={fileSearch}
+        />
+      ),
+      agents: (
+        <AgentSessionsPanel
+          place={place}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'agents'
+              : activePanelTab === 'agents'
+          }
+          hasGit={workspaceHasGit}
+          onRun={localTerminalRunner}
+        />
+      ),
+      changes: (
+        <SourceControl
+          at={gitAt}
+          project={currentProject ?? undefined}
+          place={localPlace ?? undefined}
+          changes={changes}
+          diffs={diffs}
+          statuses={statuses}
+          comments={review}
+          viewed={viewed}
+          git={git}
+          running={running}
+          cloud={cloudHere}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'changes'
+              : activePanelTab === 'changes'
+          }
+          worktrees={projectWorktrees}
+          onOpenFile={onOpenDiffFile}
+          onViewAll={onViewAllChanges}
+          onAskAgent={onAskAgentText}
+        />
+      ),
+      ports: (
+        <PortsPanel
+          place={localPlace}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'ports'
+              : activePanelTab === 'ports'
+          }
+          onOpenUrl={onOpenPortUrl}
+        />
+      ),
+      scripts: (
+        <ScriptsPanel
+          place={localPlace}
+          active={
+            isMobile
+              ? mobileToolsOpen && activePanelTab === 'scripts'
+              : activePanelTab === 'scripts'
+          }
+          onOpenInTerminal={localTerminalRunner}
+        />
+      ),
+    }),
+    [
+      explorerKey,
+      isMobile,
+      mobileToolsOpen,
+      activePanelTab,
+      workspaceGitKnown,
+      workspaceHasGit,
+      revealForExplorer,
+      filesAdded,
+      fileEdits,
+      askNewFile,
+      onAskedNewFile,
+      createFile,
+      selectedTreePath,
+      onSelectTreeFile,
+      fileSearch,
+      place,
+      localTerminalRunner,
+      gitAt,
+      currentProject,
+      localPlace,
+      changes,
+      diffs,
+      statuses,
+      review,
+      viewed,
+      git,
+      running,
+      cloudHere,
+      projectWorktrees,
+      onOpenDiffFile,
+      onViewAllChanges,
+      onAskAgentText,
+      onOpenPortUrl,
+    ],
+  );
+
+  const rightPanelHeader = useMemo(
+    () =>
+      barPosition === 'top' ? (
+        <PanelTabs
+          tab={activePanelTab}
+          onTab={setPanelTab}
+          tabs={shownPanelTabs}
+          badges={panelBadges}
+          position={barPosition}
+          onPosition={setBarPosition}
+        />
+      ) : (
+        <PanelTitle tab={activePanelTab} />
+      ),
+    [
+      barPosition,
+      activePanelTab,
+      setPanelTab,
+      shownPanelTabs,
+      panelBadges,
+      setBarPosition,
+    ],
+  );
+
+  const rightPanelTabs = useMemo(
+    () =>
+      barPosition === 'side' && (
+        <PanelTabs
+          tab={activePanelTab}
+          onTab={setPanelTab}
+          tabs={shownPanelTabs}
+          badges={panelBadges}
+          position={barPosition}
+          onPosition={setBarPosition}
+        />
+      ),
+    [
+      barPosition,
+      activePanelTab,
+      setPanelTab,
+      shownPanelTabs,
+      panelBadges,
+      setBarPosition,
+    ],
+  );
+
+  return {panelContents, rightPanelHeader, rightPanelTabs};
+}
