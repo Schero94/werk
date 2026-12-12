@@ -24,6 +24,7 @@ import {
 } from 'react';
 
 import {CopyButton} from '@/components/copy-button';
+import {scrollParent} from '@/components/scroll-row-into-view';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
@@ -401,12 +402,17 @@ export function ChangesPage({
   }
 }
 
-/** How far outside the view a file's diff stays mounted, so scrolling rarely meets a placeholder. */
-const NEAR_MARGIN = '1200px 0px';
+/** How far outside the scroll container a file's diff mounts ahead of scrolling. */
+const MOUNT_MARGIN = '1200px 0px';
+/** Further out before unmounting, so a card whose height shifts slightly on mount never oscillates at the edge. */
+const UNMOUNT_MARGIN = '2400px 0px';
 
 /**
- * Whether the element is currently within `NEAR_MARGIN` of the viewport while `active`. Offscreen cards unmount
- * their Monaco diff editors to cap renderer memory, keeping their measured height so scrolling never jumps.
+ * Whether the element is near the scroll container's visible area while `active`. Offscreen cards unmount their
+ * Monaco diff editors to cap renderer memory, keeping their measured height so scrolling never jumps.
+ *
+ * Passes the nearest scrolling ancestor as `root` so `rootMargin` actually applies (with `root: null`, an inner
+ * `overflow-y: auto` container clips targets to its exact box with 0px margin).
  */
 function useNearView(
   ref: RefObject<HTMLElement | null>,
@@ -417,17 +423,27 @@ function useNearView(
   useEffect(() => {
     const el = ref.current;
     if (!active || !el) return;
+    const scroller = scrollParent(el);
+    const root =
+      scroller === document.documentElement ||
+      scroller === document.scrollingElement
+        ? null
+        : scroller;
+
     const observer = new IntersectionObserver(
       entries => {
-        setNear(entries.some(e => e.isIntersecting));
+        // Ignore callbacks while the scroll container is hidden (e.g. an inactive tab with display:none).
+        if (scroller.clientHeight === 0) return;
+        const hit = entries.some(e => e.isIntersecting);
+        setNear(prev => (prev ? hit : prev || hit));
       },
-      {rootMargin: NEAR_MARGIN},
+      {root, rootMargin: near ? UNMOUNT_MARGIN : MOUNT_MARGIN},
     );
 
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [ref, active]);
+  }, [ref, active, near]);
 
   return near;
 }
@@ -498,28 +514,19 @@ function FileCard({
   };
 
   const near = useNearView(section, open);
-  const diffHost = useRef<HTMLDivElement>(null);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
+  const hasTextDiff = Boolean(diff && !('error' in diff) && !diff.binary);
+  const expectedHeight =
+    measuredHeight ??
+    (hasTextDiff && diff ? placeholderHeight(change, diff) : undefined);
+
   const showDiff =
     open &&
-    Boolean(diff && !('error' in diff) && !diff.binary) &&
+    hasTextDiff &&
     (near ||
       drafts.length > 0 ||
       comments.length > 0 ||
       Boolean(notes?.length));
-
-  useEffect(() => {
-    const el = diffHost.current;
-    if (!showDiff || !el) return;
-    const observer = new ResizeObserver(entries => {
-      const h = entries[0]?.contentRect.height;
-      if (h && h > 0) setMeasuredHeight(prev => (prev === h ? prev : h));
-    });
-
-    observer.observe(el);
-
-    return () => observer.disconnect();
-  }, [showDiff]);
 
   const status = fileStatus(diff);
   const isNew = status === 'new';
@@ -625,30 +632,28 @@ function FileCard({
           ) : !showDiff ? (
             // Off screen, a placeholder stands in at the card's last measured (or estimated) height so Monaco editors
             // unmount cleanly without shifting scroll position.
-            <div
-              style={{
-                height: measuredHeight ?? placeholderHeight(change, diff),
-              }}
-            />
+            <div style={{height: expectedHeight}} />
           ) : (
-            <div ref={diffHost}>
-              <DiffViewer
-                path={change.path}
-                original={diff.original}
-                modified={diff.modified}
-                sideBySide={sideBySide}
-                comments={comments}
-                drafts={drafts}
-                reviewing={reviewing}
-                onStartDraft={onStartDraft}
-                onChangeDraft={onChangeDraft}
-                onCancelDraft={onCancelDraft}
-                onAddComment={onAddComment}
-                onAsk={onAsk}
-                notes={notes}
-                onDeleteComment={onDeleteComment}
-              />
-            </div>
+            <DiffViewer
+              path={change.path}
+              original={diff.original}
+              modified={diff.modified}
+              sideBySide={sideBySide}
+              initialHeight={expectedHeight}
+              onHeightChange={h =>
+                setMeasuredHeight(prev => (prev === h ? prev : h))
+              }
+              comments={comments}
+              drafts={drafts}
+              reviewing={reviewing}
+              onStartDraft={onStartDraft}
+              onChangeDraft={onChangeDraft}
+              onCancelDraft={onCancelDraft}
+              onAddComment={onAddComment}
+              onAsk={onAsk}
+              notes={notes}
+              onDeleteComment={onDeleteComment}
+            />
           )}
         </div>
       )}

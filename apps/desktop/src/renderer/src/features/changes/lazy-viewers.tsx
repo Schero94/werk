@@ -25,11 +25,13 @@ const LazyCompareEditor = lazy(() =>
 );
 
 /** Holds some space while Monaco loads, so the page doesn't jump much when the editor appears. */
-const Loading = () => <div className="h-10 w-full" />;
+const Loading = ({height}: {height?: number}) => (
+  <div className="w-full" style={{height: height ?? 40}} />
+);
 
 export function DiffViewer(props: ComponentProps<typeof DiffViewerImpl>) {
   return (
-    <Suspense fallback={<Loading />}>
+    <Suspense fallback={<Loading height={props.initialHeight} />}>
       <LazyDiff {...props} />
     </Suspense>
   );

@@ -51,6 +51,10 @@ interface Props {
   lineNumbers?: boolean;
   sideBySide?: boolean;
   notes?: DiffNote[];
+  /** Height to hold before Monaco finishes folding unchanged lines, so remounting offscreen diffs never jumps. */
+  initialHeight?: number;
+  /** Called with the editor's measured height once unchanged lines are folded. */
+  onHeightChange?: (height: number) => void;
 }
 
 /** The most a diff shows of its file while the unchanged lines aren't folded away yet. */
@@ -104,6 +108,14 @@ export function DiffViewer(props: Props) {
   useLayoutEffect(() => {
     latest.current = props;
   });
+
+  // Hold the caller's known height before the first paint so remounting an offscreen card above the viewport
+  // never collapses to 0px while Monaco spins up.
+  useLayoutEffect(() => {
+    if (props.initialHeight && host.current && !host.current.style.height) {
+      host.current.style.height = `${props.initialHeight}px`;
+    }
+  }, [props.initialHeight]);
 
   useEffect(() => {
     const language = languageFor(path);
@@ -297,6 +309,20 @@ export function DiffViewer(props: Props) {
       // While the tab is hidden (`display: none`, width 0), Monaco can't measure wrapped lines. Skip sizing until
       // the host has real width.
       if (host.current.clientWidth === 0) return;
+
+      // Before the diff worker folds unchanged regions, keep the caller's known height instead of jumping to
+      // UNFOLDED_HEIGHT (which would shift scroll position when a card above the viewport remounts).
+      if (!folded && latest.current.initialHeight) {
+        const px = `${latest.current.initialHeight}px`;
+
+        if (host.current.style.height !== px) {
+          host.current.style.height = px;
+          layout();
+        }
+
+        return;
+      }
+
       const height = Math.max(
         side.getContentHeight(),
         orig ? orig.getContentHeight() : 0,
@@ -310,6 +336,8 @@ export function DiffViewer(props: Props) {
         host.current.style.height = px;
         layout();
       }
+
+      if (folded) latest.current.onHeightChange?.(next);
     };
 
     const resizeObserver = new ResizeObserver(() => {
