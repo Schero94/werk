@@ -160,6 +160,10 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
 
   const {bands, actions} = layout(spec, body);
   const Icon = iconOf(given?.icon) ?? iconOf('grid')!;
+  const tabsInHeader = Boolean(
+    tabsProps && tabsProps.tabs.length <= 3 && !given?.status && !given?.right,
+  );
+
   const draw = (root: string) => (
     <Renderer spec={{...spec, root} as never} registry={viewRegistry} />
   );
@@ -180,20 +184,27 @@ export function ViewCard({callId, input}: {callId: string; input: unknown}) {
               title={<Inline text={given?.title ?? 'View'} />}
               meta={given?.meta}
               right={
-                given?.status ? (
+                tabsInHeader && tabsProps ? (
+                  <TabChips
+                    tabs={tabsProps.tabs}
+                    value={tab}
+                    onChange={setTab}
+                  />
+                ) : given?.status ? (
                   <Chip tone={given.status.tone}>{given.status.label}</Chip>
                 ) : (
                   given?.right
                 )
               }
             >
-              {tabsProps && (
-                <TabChips
-                  tabs={tabsProps.tabs}
-                  value={tab}
-                  onChange={setTab}
-                  className="px-4 pb-2"
-                />
+              {tabsProps && !tabsInHeader && (
+                <div className="px-4 pb-2">
+                  <TabChips
+                    tabs={tabsProps.tabs}
+                    value={tab}
+                    onChange={setTab}
+                  />
+                </div>
               )}
               <Panel key={body}>
                 {bands.map(key => (

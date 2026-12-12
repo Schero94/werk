@@ -197,7 +197,7 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
 
     Stats: ({props}) => (
       <div
-        className="grid gap-3"
+        className="grid divide-x divide-hairline-soft"
         style={{
           gridTemplateColumns: `repeat(${props.items.length}, minmax(0, 1fr))`,
         }}
@@ -205,19 +205,20 @@ export const {registry: viewRegistry} = defineRegistry(viewCatalog, {
         {props.items.map((s, n) => (
           <span
             key={`${n}-${s.label}`}
-            className="flex min-w-0 flex-col gap-0.5"
+            className="flex min-w-0 flex-col gap-1 px-3.5 first:pl-0 last:pr-0"
           >
-            <span className="truncate type-caption text-muted-soft">
+            <span className="truncate text-[11px] font-medium text-muted-soft">
               {s.label}
             </span>
-            <span className="truncate text-[20px] leading-tight font-light text-ink tabular-nums">
+            <span className="truncate text-[18px] leading-tight font-medium tracking-[-0.02em] text-ink tabular-nums">
               {s.value}
             </span>
             {s.change && (
               <span
                 className={cn(
-                  'truncate type-caption tabular-nums',
+                  'truncate text-[11.5px] tabular-nums',
                   toneText(s.good),
+                  s.good !== undefined && 'opacity-85',
                 )}
               >
                 {s.change}

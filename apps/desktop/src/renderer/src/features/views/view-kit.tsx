@@ -73,13 +73,13 @@ export function Card({
 }) {
   return (
     <div className="w-full max-w-[780px] overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
-      <div className="flex items-start gap-2 px-4 pt-2.5 pb-2 type-small font-medium text-ink">
+      <div className="flex items-start gap-2.5 px-4 py-2.5 type-small font-medium text-ink">
         <Icon size={14} className="mt-[3px] shrink-0 text-muted-ink" />
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="max-w-full min-w-0 truncate">{title}</span>
           {meta && (
-            <span className="max-w-full min-w-0 truncate type-caption font-normal text-muted-ink">
-              · {meta}
+            <span className="max-w-full min-w-0 truncate text-[11.5px] font-normal text-muted-soft">
+              {meta}
             </span>
           )}
         </div>
@@ -326,34 +326,43 @@ export function Row({
           </span>
         )}
       </span>
-      {(value || valueSub) && (
-        <span className="flex shrink-0 flex-col items-end gap-px">
-          {value && (
-            <span className="type-small font-medium text-ink tabular-nums">
-              {value}
+      {(value || valueSub || action || expandable) && (
+        <span className="flex shrink-0 items-center gap-2.5 self-center">
+          {(value || valueSub) && (
+            <span className="flex shrink-0 flex-col items-end gap-px">
+              {value && (
+                <span
+                  className={cn(
+                    'type-small font-medium tabular-nums',
+                    valueTone ? TONE_TEXT[valueTone] : 'text-ink',
+                  )}
+                >
+                  {value}
+                </span>
+              )}
+              {valueSub && (
+                <span
+                  className={cn(
+                    'type-caption tabular-nums',
+                    valueTone ? TONE_TEXT[valueTone] : 'text-muted-soft',
+                  )}
+                >
+                  {valueSub}
+                </span>
+              )}
             </span>
           )}
-          {valueSub && (
-            <span
+          {action}
+          {expandable && (
+            <ChevronRightIcon
+              size={14}
               className={cn(
-                'type-caption tabular-nums',
-                valueTone ? TONE_TEXT[valueTone] : 'text-muted-soft',
+                'shrink-0 self-center text-muted-soft transition-transform duration-(--duration-fast) group-hover:text-ink',
+                open && 'rotate-90',
               )}
-            >
-              {valueSub}
-            </span>
+            />
           )}
         </span>
-      )}
-      {action}
-      {expandable && (
-        <ChevronRightIcon
-          size={14}
-          className={cn(
-            'shrink-0 self-center text-muted-ink transition-transform duration-(--duration-fast) group-hover:text-ink',
-            open && 'rotate-90',
-          )}
-        />
       )}
     </>
   );
@@ -442,14 +451,16 @@ export function Mark({icon: Icon, tone}: {icon: LucideIcon; tone?: Tone}) {
 }
 
 const TILE: Record<string, string> = {
-  red: 'bg-[#c8333c]',
-  orange: 'bg-[#d9702b]',
-  green: 'bg-[#2f8f57]',
-  teal: 'bg-[#1e8a8a]',
-  blue: 'bg-[#3a64c8]',
-  purple: 'bg-[#6e4fc0]',
-  pink: 'bg-[#c4457f]',
-  grey: 'bg-ink/15',
+  red: 'bg-error-soft text-error-ink ring-1 ring-inset ring-error-ink/20',
+  orange:
+    'bg-warning-soft text-warning-ink ring-1 ring-inset ring-warning-ink/20',
+  green:
+    'bg-success-soft text-success-ink ring-1 ring-inset ring-success-ink/20',
+  teal: 'bg-success-soft text-success-ink ring-1 ring-inset ring-success-ink/20',
+  blue: 'bg-ink/[0.07] text-ink ring-1 ring-inset ring-hairline',
+  purple: 'bg-ink/[0.07] text-ink ring-1 ring-inset ring-hairline',
+  pink: 'bg-error-soft text-error-ink ring-1 ring-inset ring-error-ink/20',
+  grey: 'bg-ink/[0.06] text-muted-ink ring-1 ring-inset ring-hairline-soft',
 };
 
 /** A leading square for things with an identity (an airline, a place, a service): letters or an icon. */
@@ -462,15 +473,18 @@ export function Tile({
   icon?: LucideIcon;
   color?: string;
 }) {
+  const isRank = Boolean(text && /^\d{1,2}$/.test(text.trim()));
+
   return (
     <span
       className={cn(
-        'inline-flex size-7 shrink-0 items-center justify-center rounded-[8px] text-[10.5px] font-semibold tracking-wide',
-        TILE[color] ?? TILE.grey,
-        color === 'grey' || !TILE[color] ? 'text-ink' : 'text-white',
+        'mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-[6px] text-[11px] font-medium tabular-nums',
+        isRank
+          ? 'bg-ink/[0.05] text-muted-ink ring-1 ring-inset ring-hairline-soft'
+          : (TILE[color] ?? TILE.grey),
       )}
     >
-      {Icon ? <Icon size={13} /> : text}
+      {Icon ? <Icon size={12} /> : text}
     </span>
   );
 }
@@ -488,16 +502,16 @@ export function Chip({
   onClick?: () => void;
 }) {
   const cls = cn(
-    'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 whitespace-nowrap',
+    'inline-flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 whitespace-nowrap',
     tone
       ? 'h-[18px] text-[10.5px] font-medium'
       : 'h-5 type-caption font-normal',
     tone === 'good'
-      ? 'border-success-ink/20 bg-success-soft text-success-ink'
+      ? 'border-transparent bg-success-soft text-success-ink'
       : tone === 'warn'
-        ? 'border-warning-ink/20 bg-warning-soft text-warning-ink'
+        ? 'border-transparent bg-warning-soft text-warning-ink'
         : tone === 'bad'
-          ? 'border-error-ink/20 bg-error-soft text-error-ink'
+          ? 'border-transparent bg-error-soft text-error-ink'
           : active
             ? 'border-hairline bg-ink/10 text-ink'
             : 'border-hairline-soft bg-surface text-muted-ink',
@@ -526,17 +540,34 @@ export function TabChips({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-wrap gap-1', className)}>
-      {tabs.map((t, n) => (
-        <Chip
-          key={`${n}-${t.label}`}
-          active={n === value}
-          onClick={() => onChange(n)}
-        >
-          {t.label}
-          {t.value && <span className="text-ink tabular-nums">{t.value}</span>}
-        </Chip>
-      ))}
+    <div
+      className={cn(
+        'inline-flex flex-wrap items-center rounded-[7px] border border-hairline-soft bg-surface p-0.5',
+        className,
+      )}
+    >
+      {tabs.map((t, n) => {
+        const isActive = n === value;
+
+        return (
+          <button
+            key={`${n}-${t.label}`}
+            type="button"
+            onClick={() => onChange(n)}
+            className={cn(
+              'inline-flex h-[22px] cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-[11.5px] whitespace-nowrap transition-[background-color,color] duration-(--duration-fast)',
+              isActive
+                ? 'bg-surface-card font-medium text-ink ring-1 ring-inset ring-hairline-soft'
+                : 'font-normal text-muted-ink hover:text-ink',
+            )}
+          >
+            {t.label}
+            {t.value && (
+              <span className="text-muted-soft tabular-nums">{t.value}</span>
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 }
