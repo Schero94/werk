@@ -307,3 +307,54 @@ test('fileChanges and touchesFiles include fileEdits from run_script calls', () 
   assert.equal(changes[1]!.deletions, 0);
   assert.equal(changes[1]!.hunks.length, 1);
 });
+
+test('ignores late tool.output after a non-job tool finishes, while still streaming detached jobs', () => {
+  const events: CoreEvent[] = [
+    ev({type: 'turn.started', text: 'go', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 's1',
+      tool: 'run_script',
+      input: {title: 'failing script', code: '...'},
+    }),
+    ev({type: 'tool.output', callId: 's1', chunk: 'running...\n'}),
+    ev({
+      type: 'tool.finished',
+      callId: 's1',
+      ok: false,
+      summary: 'run_script failed',
+      output: 'run_script failed (failing script): boom',
+    }),
+    ev({type: 'tool.output', callId: 's1', chunk: 'LATE_STRAY_OUTPUT\n'}),
+    ev({
+      type: 'tool.started',
+      callId: 'j1',
+      tool: 'run_command',
+      input: {command: 'pnpm dev', background: true},
+    }),
+    ev({
+      type: 'job.updated',
+      callId: 'j1',
+      jobId: 'job_1',
+      state: 'running',
+      startedAt: 2,
+    }),
+    ev({
+      type: 'tool.finished',
+      callId: 'j1',
+      ok: true,
+      summary: 'Started as job job_1',
+      output: 'Started as job job_1.',
+    }),
+    ev({type: 'tool.output', callId: 'j1', chunk: 'server ready\n'}),
+  ];
+
+  const {items} = run(events);
+  const scriptItem = tool(items, 's1');
+  assert.equal(scriptItem.status, 'error');
+  assert.equal(scriptItem.output, 'run_script failed (failing script): boom');
+
+  const jobItem = tool(items, 'j1');
+  assert.equal(jobItem.status, 'ok');
+  assert.equal(jobItem.job?.output, 'server ready\n');
+});

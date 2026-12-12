@@ -776,12 +776,14 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
                     e.chunk.length,
                 },
               }
-            : {
-                ...item,
-                output: appendOutput(item.output, e.chunk),
-                streamed:
-                  (item.streamed ?? item.output.length) + e.chunk.length,
-              },
+            : item.status !== 'running'
+              ? item
+              : {
+                  ...item,
+                  output: appendOutput(item.output, e.chunk),
+                  streamed:
+                    (item.streamed ?? item.output.length) + e.chunk.length,
+                },
       );
 
     case 'job.updated':

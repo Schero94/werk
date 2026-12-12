@@ -15,6 +15,7 @@ import {runScriptTool} from '../../src/control/capabilities/tools/run-script.ts'
 import type {ToolNamespace} from '../../src/control/capabilities/tools/tool-catalog.ts';
 import {Session} from '../../src/control/loop/session.ts';
 import {decideMcp} from '../../src/control/policy/approval-policy.ts';
+import {Jobs} from '../../src/execution/jobs.ts';
 import {callsStep, tempSandbox, textStep} from '../helpers.ts';
 
 function makeNamespace(onMutate: () => void): ToolNamespace {
@@ -904,6 +905,100 @@ test('run_script caps traces without limiting script execution', async () => {
     assert.equal(res.meta?.scriptSteps?.[1]?.subject.length, 256);
     assert.equal(res.meta?.scriptSteps?.[1]?.status, 'error');
   } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script sh() runs more than 4 commands in parallel when ctx.jobs is present', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'parallel sh',
+        code: `
+          const results = await Promise.all(
+            [1, 2, 3, 4, 5, 6].map(i => sh('sleep 0.05 && printf "ok-%s" ' + i)),
+          );
+          return results.map(r => ({ok: r.ok, exitCode: r.exitCode, output: r.output.trim()}));
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const parsed = JSON.parse(res.output) as {
+      result: Array<{ok: boolean; exitCode: number | null; output: string}>;
+    };
+
+    assert.equal(parsed.result.length, 6);
+
+    for (let i = 0; i < 6; i++) {
+      assert.deepEqual(parsed.result[i], {
+        ok: true,
+        exitCode: 0,
+        output: `ok-${i + 1}`,
+      });
+    }
+
+    assert.equal(jobs.running().length, 0);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script aborts in-flight sh() calls and stops streaming onOutput after throwing', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+  const chunksBeforeReturn: string[] = [];
+  const chunksAfterReturn: string[] = [];
+  let returned = false;
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'parallel throw',
+        code: `
+          const slow = sh('echo started; sleep 1; echo LATE_OUTPUT');
+          const fastFail = new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('boom')), 40),
+          );
+          await Promise.all([slow, fastFail]);
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: chunk => {
+          if (returned) {
+            chunksAfterReturn.push(chunk);
+          } else {
+            chunksBeforeReturn.push(chunk);
+          }
+        },
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    returned = true;
+    assert.equal(res.ok, false);
+    assert.match(res.output, /boom/);
+
+    // Give the aborted child process a moment to verify nothing streams after settlement.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.deepEqual(chunksAfterReturn, []);
+    assert.equal(jobs.running().length, 0);
+  } finally {
+    jobs.stopAll();
     rmSync(dir, {recursive: true, force: true});
   }
 });

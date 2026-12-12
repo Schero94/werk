@@ -284,6 +284,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         fileEdits: ToolFileEdit[],
         images: ToolImage[],
         inFlight?: Set<string>,
+        onOutput?: (chunk: string) => void,
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -299,7 +300,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
         };
 
-        const scriptCtx: RunContext = {...ctx, signal: scriptSignal};
+        // Foreground sh() inside run_script runs via sandbox.exec directly rather
+        // than the thread's background-job table (which caps concurrent jobs at 4).
+        const scriptCtx: RunContext = {
+          ...ctx,
+          signal: scriptSignal,
+          jobs: undefined,
+          onOutput: onOutput ?? (() => {}),
+        };
 
         const checkAborted = () => {
           if (scriptSignal.aborted) {
@@ -1086,6 +1094,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             await persist();
           },
           async err => {
+            abort.abort();
+
             if (record.status === 'running') {
               record.status = 'failed';
               record.error = err instanceof Error ? err.message : String(err);
@@ -1138,6 +1148,14 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
       let timer: ReturnType<typeof setTimeout> | undefined;
       let timedOut = false;
+      let settled = false;
+      const forwardOutput = ctx.onOutput
+        ? (chunk: string) => {
+            if (!settled && !runAbort.signal.aborted) {
+              ctx.onOutput?.(chunk);
+            }
+          }
+        : undefined;
 
       try {
         const promise = execute(
@@ -1155,6 +1173,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           fileEdits,
           images,
           inFlight,
+          forwardOutput,
         );
 
         const value = await Promise.race([
@@ -1174,6 +1193,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             );
           }),
         ]);
+
+        settled = true;
+        runAbort.abort();
 
         const durationMs = Date.now() - startedAt;
 
@@ -1226,6 +1248,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
         return {...res, ...metadata()};
       } finally {
+        settled = true;
+        runAbort.abort();
         if (timer) clearTimeout(timer);
         ctx.signal.removeEventListener('abort', onParentAbort);
       }
