@@ -157,3 +157,61 @@ test('a save from another copy of the app is picked up, keeping what this copy h
   assert.ok(mine.thread(made.id));
   assert.equal(mine.activeThreadId, open.id);
 });
+
+test('migrating v4 -> v5 appends Prepare PR and gates Proof on legacy 3-stage preset boards only', () => {
+  const migrated = migrateWorkspace({
+    version: 4,
+    projects: [
+      {
+        id: 'p-preset',
+        name: 'Preset',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {id: 'prepare', name: 'Prepare', prompt: 'prep', gate: 'auto'},
+            {id: 'build', name: 'Build', prompt: 'build', gate: 'auto'},
+            {
+              id: 'proof',
+              name: 'Proof',
+              prompt: 'custom proof prompt',
+              gate: 'auto',
+            },
+          ],
+        },
+      },
+      {
+        id: 'p-custom',
+        name: 'Custom',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {id: 'triage', name: 'Triage', prompt: 'triage', gate: 'auto'},
+          ],
+        },
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p-preset',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  const presetBoard = migrated.projects[0]!.board!;
+  assert.deepEqual(
+    presetBoard.stages.map(s => s.id),
+    ['prepare', 'build', 'proof', 'prepare-pr'],
+  );
+
+  assert.equal(presetBoard.stages[2]!.gate, 'you');
+  assert.equal(presetBoard.stages[2]!.prompt, 'custom proof prompt');
+  assert.equal(presetBoard.stages[3]!.name, 'Prepare PR');
+  assert.equal(presetBoard.stages[3]!.gate, 'auto');
+
+  const customBoard = migrated.projects[1]!.board!;
+  assert.deepEqual(
+    customBoard.stages.map(s => s.id),
+    ['triage'],
+  );
+});
