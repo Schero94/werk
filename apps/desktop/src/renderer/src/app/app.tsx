@@ -3205,11 +3205,24 @@ export function App() {
                       dispatch({type: 'leave'});
                     }}
                     onNewProject={() => openProject(null)}
+                    onNewThreadInProject={p => {
+                      column.openProject(p.id);
+                      dispatch({type: 'leave'});
+                      newThread(p.id);
+                    }}
+                    onOpenProjectOverview={p => {
+                      column.openProject(p.id);
+                      dispatch({type: 'leave'});
+                      void host.openOverview(p.id);
+                    }}
+                    onOpenProjectBoard={p => {
+                      column.openProject(p.id);
+                      dispatch({type: 'leave'});
+                      void host.openBoard(p.id);
+                    }}
+                    onEditProject={openProject}
                     bots={(botsView?.bots ?? []).map(b => ({
-                      id: b.id,
-                      name: b.name,
-                      face: b.face,
-                      shape: b.shape,
+                      bot: b,
                       thread: botThreads.find(t => t.id === b.threadId),
                     }))}
                     onBot={id => {
@@ -3217,6 +3230,18 @@ export function App() {
                       if (bot) openBot(bot);
                     }}
                     onNewBot={() => openHub({page: 'bot', id: null})}
+                    onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
+                    onToggleBotMute={bot =>
+                      void host
+                        .muteBot(bot.id, !bot.muted)
+                        .catch((err: unknown) => console.error(err))
+                    }
+                    onDeleteBot={bot =>
+                      confirmDeleteBot(bot, () => {
+                        if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
+                      })
+                    }
+                    onRunBotRoutine={runRoutineNow}
                     onMemory={openMemory}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
