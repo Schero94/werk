@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -6,6 +7,7 @@ import {
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
+  withUsage,
 } from '@n8n-loop/core';
 import {
   DocumentMcpConfig,
@@ -48,7 +50,7 @@ import {
 } from './composition/bots';
 import {composeMemory} from './composition/memory';
 import {sessionTools} from './composition/tools';
-import {composeUsage} from './composition/usage';
+import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
@@ -194,16 +196,26 @@ export class AppContext {
   private readonly activeTurns = new Map<
     string,
     {
+      traceId: string;
       startedAt: number;
       firstTokenAt?: number;
       toolCalls: number;
       costUsd: number;
       modelId?: string;
       isBot: boolean;
+      inputText?: string;
     }
   >();
-  /** In-flight tool call names keyed by `callId`, for approval and failure telemetry. */
-  private readonly activeToolCalls = new Map<string, string>();
+  /** Pending trace IDs seeded right before `session.handle` so `turn.started` joins the same trace. */
+  private readonly pendingTurnTraces = new Map<
+    string,
+    {traceId: string; inputText?: string}
+  >();
+  /** In-flight tool call metadata keyed by `callId`, for approval, span, and failure telemetry. */
+  private readonly activeToolCalls = new Map<
+    string,
+    {tool: string; startedAt: number; traceId?: string}
+  >();
   /** Pending approval metadata keyed by `requestId`, for `approval_responded` and denial filtering. */
   private readonly pendingApprovals = new Map<
     string,
@@ -564,18 +576,23 @@ export class AppContext {
         }
 
         if (event.type === 'tool.started') {
+          const active = this.activeTurns.get(threadId);
+
           if (!this.activeToolCalls.has(event.callId)) {
-            const active = this.activeTurns.get(threadId);
             if (active) active.toolCalls += 1;
           }
 
-          this.activeToolCalls.set(event.callId, event.tool);
+          this.activeToolCalls.set(event.callId, {
+            tool: event.tool,
+            startedAt: Date.now(),
+            traceId: active?.traceId,
+          });
         }
 
         if (event.type === 'approval.request') {
           const toolName =
             (event.callId
-              ? this.activeToolCalls.get(event.callId)
+              ? this.activeToolCalls.get(event.callId)?.tool
               : undefined) ?? event.action.kind;
 
           this.pendingApprovals.set(event.requestId, {
@@ -594,9 +611,28 @@ export class AppContext {
         }
 
         if (event.type === 'tool.finished') {
-          const toolName = this.activeToolCalls.get(event.callId) ?? 'unknown';
+          const toolEntry = this.activeToolCalls.get(event.callId);
+          const toolName = toolEntry?.tool ?? 'unknown';
           this.activeToolCalls.delete(event.callId);
           const wasDenied = this.deniedToolCalls.delete(event.callId);
+          const traceId =
+            toolEntry?.traceId ?? this.activeTurns.get(threadId)?.traceId;
+
+          if (traceId) {
+            this.telemetry.captureAiSpan({
+              traceId,
+              sessionId: threadId,
+              spanId: event.callId,
+              spanName: `tool:${toolName}`,
+              latencySeconds: toolEntry
+                ? Math.max(0, (Date.now() - toolEntry.startedAt) / 1000)
+                : undefined,
+              isError: !event.ok && !wasDenied,
+              ...(!event.ok && !wasDenied ? {error: event.summary} : {}),
+              outputState: {ok: event.ok, summary: event.summary},
+              properties: {tool_name: toolName, denied: wasDenied},
+            });
+          }
 
           if (!event.ok && !wasDenied) {
             const parts = toolName.startsWith('mcp__')
@@ -612,13 +648,25 @@ export class AppContext {
               ? 'unknown_tool'
               : /invalid|parse|schema/i.test(event.summary)
                 ? 'parse_error'
-                : 'tool_error';
+                : /exception|uncaught|crash|enoent|eacces|econn/i.test(
+                      event.summary,
+                    )
+                  ? 'exception'
+                  : 'tool_error';
 
             this.telemetry.track('tool_failed', {
               tool_name: toolName,
               ...(mcpServer ? {mcp_server: mcpServer} : {}),
               error_type: errorType,
             });
+
+            if (errorType === 'exception') {
+              this.telemetry.captureError(new Error(event.summary), {
+                error_source: 'tool_execution',
+                handled: true,
+                tool_name: toolName,
+              });
+            }
           }
         }
 
@@ -631,6 +679,7 @@ export class AppContext {
 
           if (activeTurn) {
             this.activeTurns.delete(threadId);
+            this.cleanupTraceToolCalls(activeTurn.traceId);
             const meta = store.thread(threadId);
             const modelCfg = settings.modelFor(
               activeTurn.modelId ?? meta?.modelId,
@@ -643,11 +692,12 @@ export class AppContext {
                   ? 'cancelled'
                   : 'completed';
 
+            const durationMs = Math.max(0, Date.now() - activeTurn.startedAt);
             this.telemetry.track('turn_completed', {
               provider: modelCfg?.providerId ?? 'unknown',
               model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
               outcome,
-              duration_ms: Math.max(0, Date.now() - activeTurn.startedAt),
+              duration_ms: durationMs,
               ...(activeTurn.firstTokenAt !== undefined
                 ? {
                     time_to_first_token_ms: Math.max(
@@ -668,6 +718,26 @@ export class AppContext {
                 : {}),
               is_bot: activeTurn.isBot,
             });
+
+            this.telemetry.captureAiTrace({
+              traceId: activeTurn.traceId,
+              sessionId: threadId,
+              spanName: activeTurn.isBot ? 'bot_turn' : 'agent_turn',
+              ...(activeTurn.inputText !== undefined
+                ? {inputState: [{role: 'user', content: activeTurn.inputText}]}
+                : {}),
+              outputState: {
+                outcome,
+                tool_call_count: activeTurn.toolCalls,
+              },
+              latencySeconds: durationMs / 1000,
+              isError: outcome === 'error',
+              properties: {
+                provider: modelCfg?.providerId ?? 'unknown',
+                model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
+                is_bot: activeTurn.isBot,
+              },
+            });
           }
         }
 
@@ -675,12 +745,16 @@ export class AppContext {
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);
+          const pending = this.pendingTurnTraces.get(threadId);
+          this.pendingTurnTraces.delete(threadId);
           this.activeTurns.set(threadId, {
+            traceId: pending?.traceId ?? randomUUID(),
             startedAt: Date.now(),
             toolCalls: 0,
             costUsd: 0,
             modelId: modelCfg?.id ?? meta?.modelId,
             isBot,
+            inputText: pending?.inputText,
           });
 
           this.telemetry.track('turn_started', {
@@ -1021,13 +1095,23 @@ export class AppContext {
     renewTimer.unref?.();
     this.turnLeases.set(threadId, renewTimer);
 
-    session
-      .handle({
-        type: 'session.message',
-        text,
-        attachments,
-        ...(intent ? {intent} : {}),
-      })
+    const traceId = randomUUID();
+    this.pendingTurnTraces.set(threadId, {traceId, inputText: text});
+
+    withUsage(
+      {
+        traceId,
+        threadId,
+        observer: createTelemetryAiObserver(this.telemetry),
+      },
+      () =>
+        session.handle({
+          type: 'session.message',
+          text,
+          attachments,
+          ...(intent ? {intent} : {}),
+        }),
+    )
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
       .catch((err: Error) => {
         console.error('Session error:', err);
@@ -1037,8 +1121,23 @@ export class AppContext {
         });
       })
       .finally(() => {
+        this.pendingTurnTraces.delete(threadId);
+
+        if (this.activeTurns.get(threadId)?.traceId === traceId) {
+          this.activeTurns.delete(threadId);
+        }
+
+        this.cleanupTraceToolCalls(traceId);
         void this.releaseTurnLease(threadId);
       });
+  }
+
+  private cleanupTraceToolCalls(traceId: string): void {
+    for (const [callId, entry] of this.activeToolCalls) {
+      if (entry.traceId === traceId) {
+        this.activeToolCalls.delete(callId);
+      }
+    }
   }
 
   /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */

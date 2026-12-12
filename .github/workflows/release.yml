@@ -17,11 +17,11 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            script: dist:mac
+            builder_flag: --mac
           - os: windows-latest
-            script: dist:win
+            builder_flag: --win
           - os: ubuntu-latest
-            script: dist:linux
+            builder_flag: --linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +31,21 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @n8n-loop/desktop run ${{ matrix.script }}
+      - run: pnpm --filter @n8n-loop/desktop run build
+      - name: Upload PostHog source maps
+        if: ${{ secrets.POSTHOG_CLI_API_KEY != '' }}
+        shell: bash
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
+          POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
+        run: |
+          VERSION=$(node -p "require('./apps/desktop/package.json').version")
+          for dir in apps/desktop/out/main apps/desktop/out/renderer; do
+            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap inject -d "$dir" --release-name n8n-loop --release-version "$VERSION"
+            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap upload -d "$dir" --release-name n8n-loop --release-version "$VERSION" --delete-after
+          done
+      - run: pnpm --filter @n8n-loop/desktop exec electron-builder ${{ matrix.builder_flag }}
         env:
           # macOS signing + notarization. Without these secrets the mac build is unsigned.
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}

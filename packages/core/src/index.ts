@@ -82,9 +82,14 @@ export {
   type PullRequestSuggestion,
 } from './intelligence/models/pull-request.ts';
 export {
+  type AiCallObservation,
+  type AiCallObserver,
+  type AiObservedMessage,
+  type AiObservedMessagePart,
   metered,
   meteredSteps,
   meteringMiddleware,
+  setAiObserver,
   setUsageMeter,
   type UsageMeter,
   type UsageTags,

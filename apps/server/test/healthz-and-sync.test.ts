@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import type {AddressInfo} from 'node:net';
 import {describe, it} from 'node:test';
 
+import {
+  createTelemetryClient,
+  type TelemetryAdapter,
+} from '@n8n-loop/telemetry';
+
 import {createHttpServer} from '../src/http';
 
 describe('HTTP server /healthz security gating', () => {
@@ -73,6 +78,56 @@ describe('HTTP server /healthz security gating', () => {
       const res = await fetch(`http://127.0.0.1:${port}/healthz`);
       assert.equal(res.status, 503);
       assert.deepEqual(await res.json(), {ok: false});
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('captures unexpected HTTP 500 errors via telemetry with error_source cloud_http', async () => {
+    const captured: Array<{error: Error; properties: Record<string, unknown>}> =
+      [];
+
+    const adapter: TelemetryAdapter = {
+      name: 'test-http-errors',
+      capture() {},
+      captureException(error, properties) {
+        captured.push({error, properties});
+      },
+      identify() {},
+      reset() {},
+      setSuperProperties() {},
+      setEnabled() {},
+      async flush() {},
+      async shutdown() {},
+    };
+
+    const telemetry = createTelemetryClient({
+      adapter,
+      enabled: true,
+      defaultDistinctId: 'server-test',
+    });
+
+    const server = createHttpServer({
+      telemetry,
+      gate: {
+        refusal: 'Unauthorized',
+        routes: async () => {
+          throw new Error('unexpected route crash');
+        },
+        reach: () => undefined,
+      },
+    });
+
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const {port} = server.address() as AddressInfo;
+
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/boom`);
+      assert.equal(res.status, 500);
+      assert.equal(captured.length, 1);
+      assert.equal(captured[0]?.error.message, 'unexpected route crash');
+      assert.equal(captured[0]?.properties.error_source, 'cloud_http');
+      assert.equal(captured[0]?.properties.handled, true);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }

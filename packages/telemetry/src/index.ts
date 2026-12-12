@@ -1,3 +1,12 @@
+export type {
+  AiEmbeddingEvent,
+  AiGenerationEvent,
+  AiMessage,
+  AiMessageContentPart,
+  AiMessageRole,
+  AiSpanEvent,
+  AiTraceEvent,
+} from './ai.ts';
 export {
   createScopedTelemetryClient,
   createTelemetryClient,
@@ -21,7 +30,16 @@ export type {
   TelemetrySuperProperties,
   TelemetryUserTraits,
 } from './events.ts';
-export {scrubError, scrubProperties, scrubString} from './scrub.ts';
+export {
+  scrubAiEmbedding,
+  scrubAiGeneration,
+  scrubAiSpan,
+  scrubAiTrace,
+  scrubAiValue,
+  scrubError,
+  scrubProperties,
+  scrubString,
+} from './scrub.ts';
 export {
   CompositeTelemetryAdapter,
   NoopTelemetryAdapter,

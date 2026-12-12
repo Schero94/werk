@@ -193,6 +193,21 @@ async function start(config: ServerStart): Promise<void> {
 
   telemetry.setDefaultDistinctId(hostId(config.dataDir));
 
+  // Use uncaughtExceptionMonitor so Node preserves default fatal crash behavior.
+  process.on('uncaughtExceptionMonitor', err => {
+    telemetry?.captureError(err, {
+      error_source: 'utility_server',
+      handled: false,
+    });
+  });
+
+  process.on('unhandledRejection', err => {
+    telemetry?.captureError(err, {
+      error_source: 'utility_server',
+      handled: false,
+    });
+  });
+
   if (config.account?.id) {
     telemetry.identify(config.account.id, {
       email: config.account.email,

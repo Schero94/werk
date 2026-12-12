@@ -29,6 +29,7 @@ import {
   HOST_API_VERSION,
   refuseClientVersion,
 } from '@n8n-loop/protocol/host-api/wire';
+import type {TelemetryClient} from '@n8n-loop/telemetry';
 
 import {
   assertSameOriginMutation,
@@ -85,6 +86,8 @@ export interface HttpOptions {
     | Promise<Record<string, unknown> | void>
     | Record<string, unknown>
     | void;
+  /** Optional provider-agnostic telemetry client for unexpected 5xx error tracking. */
+  telemetry?: TelemetryClient;
 }
 
 export const MCP_OAUTH_CALLBACK_PATH = '/oauth/mcp/callback';
@@ -120,6 +123,7 @@ export function createHttpServer({
   heartbeatMs = 25_000,
   mcpOAuth,
   healthCheck,
+  telemetry,
 }: HttpOptions): Server {
   const authed = async (req: IncomingMessage) => {
     assertSameOriginMutation(req);
@@ -475,6 +479,13 @@ export function createHttpServer({
       if (err instanceof HttpError)
         return send(res, err.status, {error: err.message});
       console.error(`${req.method} ${path} failed:`, err);
+      telemetry?.captureError(err, {
+        error_source: 'cloud_http',
+        handled: true,
+        method: req.method,
+        status_code: 500,
+      });
+
       send(res, 500, {error: 'Something went wrong on the server.'});
     });
   });

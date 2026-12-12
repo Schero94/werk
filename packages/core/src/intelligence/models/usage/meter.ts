@@ -1,8 +1,12 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {randomUUID} from 'node:crypto';
 
 import type {
   JSONObject,
+  LanguageModelV4Content,
+  LanguageModelV4FinishReason,
   LanguageModelV4Middleware,
+  LanguageModelV4Prompt,
   LanguageModelV4StreamPart,
   LanguageModelV4Usage,
   SharedV4ProviderMetadata,
@@ -18,6 +22,48 @@ import type {
 import type {ModelConfig} from '../model-config.ts';
 import {addCallUsage, addCosts, callUsage, priceCall} from './price.ts';
 
+export type AiObservedMessagePart =
+  | {type: 'text'; text: string}
+  | {type: 'reasoning'; text: string}
+  | {type: 'function'; function: {name: string; arguments: unknown}}
+  | {type: 'file'; mediaType?: string; name?: string};
+
+export interface AiObservedMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string | AiObservedMessagePart[];
+}
+
+export interface AiCallObservation {
+  traceId: string;
+  sessionId: string | null;
+  spanId: string;
+  parentId?: string;
+  spanName: string;
+  feature: UsageFeature;
+  threadId?: string;
+  projectId?: string;
+  agentId?: string;
+  botId?: string;
+  providerId: string;
+  apiModel: string;
+  modelId: string;
+  baseUrl?: string;
+  stream: boolean;
+  latencySeconds: number;
+  timeToFirstTokenSeconds?: number;
+  status: UsageRecord['status'];
+  stopReason?: string;
+  httpStatus?: number;
+  usage: CallUsage | null;
+  cost: CallCost | null;
+  input?: AiObservedMessage[];
+  output?: AiObservedMessage[];
+  error?: unknown;
+}
+
+/** Provider-agnostic observer notified once per model call when it ends. Must not throw. */
+export type AiCallObserver = (observation: AiCallObservation) => void;
+
 /** What a model call is for and whose it is, so the ledger can say where spend went. */
 export interface UsageTags {
   feature?: UsageFeature;
@@ -27,6 +73,12 @@ export interface UsageTags {
   agentId?: string;
   /** The bot the calls are for. */
   botId?: string;
+  /** Active trace ID grouping all generations and spans in a turn or operation. */
+  traceId?: string;
+  /** Optional parent span ID for nested calls (e.g. subagents). */
+  parentSpanId?: string;
+  /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
+  observer?: AiCallObserver;
 }
 
 /** Where metered calls go, and the prices they're charged at. The host installs one with `setUsageMeter`. */
@@ -39,10 +91,16 @@ export interface UsageMeter {
 
 const scope = new AsyncLocalStorage<UsageTags>();
 let meter: UsageMeter | undefined;
+let aiObserver: AiCallObserver | undefined;
 
 /** Installs where every model call made from now on is recorded. Pass undefined to stop recording. */
 export function setUsageMeter(next: UsageMeter | undefined): void {
   meter = next;
+}
+
+/** Installs a provider-agnostic observer for every model call (AI observability / error tracking). */
+export function setAiObserver(next: AiCallObserver | undefined): void {
+  aiObserver = next;
 }
 
 /**
@@ -106,6 +164,194 @@ const isAbort = (err: unknown, signal?: AbortSignal) =>
   signal?.aborted ||
   (err instanceof Error &&
     (err.name === 'AbortError' || err.name === 'TimeoutError'));
+
+function parseJsonSafe(raw: string): unknown {
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return raw;
+  }
+}
+
+function serializePrompt(
+  prompt: LanguageModelV4Prompt | undefined,
+): AiObservedMessage[] | undefined {
+  if (!prompt || prompt.length === 0) return undefined;
+  const out: AiObservedMessage[] = [];
+
+  for (const msg of prompt) {
+    if (msg.role === 'system') {
+      out.push({role: 'system', content: msg.content});
+      continue;
+    }
+
+    const parts: AiObservedMessagePart[] = [];
+
+    for (const part of msg.content) {
+      if (part.type === 'text') {
+        parts.push({type: 'text', text: part.text});
+      } else if (part.type === 'reasoning') {
+        parts.push({type: 'reasoning', text: part.text});
+      } else if (part.type === 'tool-call') {
+        parts.push({
+          type: 'function',
+          function: {
+            name: part.toolName,
+            arguments:
+              typeof part.input === 'string'
+                ? parseJsonSafe(part.input)
+                : part.input,
+          },
+        });
+      } else if (part.type === 'tool-result') {
+        parts.push({
+          type: 'text',
+          text: `[${part.toolName} result] ${typeof part.output === 'string' ? part.output : JSON.stringify(part.output)}`,
+        });
+      } else if (part.type === 'file') {
+        parts.push({
+          type: 'file',
+          ...(part.mediaType ? {mediaType: part.mediaType} : {}),
+          ...(part.filename ? {name: part.filename} : {}),
+        });
+      }
+    }
+
+    if (parts.length === 1 && parts[0]!.type === 'text') {
+      out.push({role: msg.role, content: parts[0]!.text});
+    } else if (parts.length > 0) {
+      out.push({role: msg.role, content: parts});
+    }
+  }
+
+  return out.length > 0 ? out : undefined;
+}
+
+function serializeGenerateContent(
+  content: readonly LanguageModelV4Content[] | undefined,
+): AiObservedMessage[] | undefined {
+  if (!content || content.length === 0) return undefined;
+  const parts: AiObservedMessagePart[] = [];
+
+  for (const part of content) {
+    if (part.type === 'text') {
+      parts.push({type: 'text', text: part.text});
+    } else if (part.type === 'reasoning') {
+      parts.push({type: 'reasoning', text: part.text});
+    } else if (part.type === 'tool-call') {
+      parts.push({
+        type: 'function',
+        function: {
+          name: part.toolName,
+          arguments:
+            typeof part.input === 'string'
+              ? parseJsonSafe(part.input)
+              : part.input,
+        },
+      });
+    } else if (part.type === 'file') {
+      parts.push({
+        type: 'file',
+        ...(part.mediaType ? {mediaType: part.mediaType} : {}),
+      });
+    }
+  }
+
+  if (parts.length === 0) return undefined;
+
+  if (parts.length === 1 && parts[0]!.type === 'text') {
+    return [{role: 'assistant', content: parts[0]!.text}];
+  }
+
+  return [{role: 'assistant', content: parts}];
+}
+
+function finishReasonString(
+  reason: LanguageModelV4FinishReason | string | undefined,
+): string | undefined {
+  if (!reason) return undefined;
+  if (typeof reason === 'string') return reason;
+
+  return reason.unified ?? reason.raw ?? undefined;
+}
+
+function extractHttpStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const rec = err as {statusCode?: unknown; status?: unknown; cause?: unknown};
+  if (typeof rec.statusCode === 'number') return rec.statusCode;
+  if (typeof rec.status === 'number') return rec.status;
+
+  if (rec.cause && typeof rec.cause === 'object') {
+    const cause = rec.cause as {statusCode?: unknown; status?: unknown};
+    if (typeof cause.statusCode === 'number') return cause.statusCode;
+    if (typeof cause.status === 'number') return cause.status;
+  }
+
+  return undefined;
+}
+
+function emitObservation(
+  config: ModelConfig,
+  tags: UsageTags,
+  meteredResult: Metered,
+  details: {
+    stream: boolean;
+    startedAt: number;
+    firstTokenAt?: number;
+    status: UsageRecord['status'];
+    stopReason?: string;
+    input?: AiObservedMessage[];
+    output?: AiObservedMessage[];
+    error?: unknown;
+  },
+): void {
+  const observer = tags.observer ?? aiObserver;
+  if (!observer) return;
+
+  const endedAt = Date.now();
+  const feature = tags.feature ?? 'other';
+
+  try {
+    observer({
+      traceId: tags.traceId ?? randomUUID(),
+      sessionId: tags.threadId ?? null,
+      spanId: randomUUID(),
+      ...(tags.parentSpanId ? {parentId: tags.parentSpanId} : {}),
+      spanName: feature,
+      feature,
+      ...(tags.threadId ? {threadId: tags.threadId} : {}),
+      ...(tags.projectId ? {projectId: tags.projectId} : {}),
+      ...(tags.agentId ? {agentId: tags.agentId} : {}),
+      ...(tags.botId ? {botId: tags.botId} : {}),
+      providerId: config.providerId,
+      apiModel: config.modelId,
+      modelId: config.id,
+      ...(config.baseURL ? {baseUrl: config.baseURL} : {}),
+      stream: details.stream,
+      latencySeconds: Math.max(0, (endedAt - details.startedAt) / 1000),
+      ...(details.firstTokenAt !== undefined
+        ? {
+            timeToFirstTokenSeconds: Math.max(
+              0,
+              (details.firstTokenAt - details.startedAt) / 1000,
+            ),
+          }
+        : {}),
+      status: details.status,
+      ...(details.stopReason ? {stopReason: details.stopReason} : {}),
+      ...(extractHttpStatus(details.error) !== undefined
+        ? {httpStatus: extractHttpStatus(details.error)}
+        : {}),
+      usage: meteredResult.usage,
+      cost: meteredResult.cost,
+      ...(details.input ? {input: details.input} : {}),
+      ...(details.output ? {output: details.output} : {}),
+      ...(details.error !== undefined ? {error: details.error} : {}),
+    });
+  } catch {
+    // Observability must never break model calls.
+  }
+}
 
 /** Records one call with the meter, priced at the model's rates now. Returns what it used and cost. */
 function record(
@@ -176,22 +422,42 @@ export function meteringMiddleware(
 
     wrapGenerate: async ({doGenerate, params}) => {
       const tags = usageTags();
+      const startedAt = Date.now();
+      const hasObserver = Boolean(tags.observer ?? aiObserver);
+      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
 
       try {
         const result = await doGenerate();
         const m = record(config, tags, 'ok', result.usage);
+
+        if (hasObserver) {
+          emitObservation(config, tags, m, {
+            stream: false,
+            startedAt,
+            status: 'ok',
+            stopReason: finishReasonString(result.finishReason),
+            input,
+            output: serializeGenerateContent(result.content),
+          });
+        }
 
         return {
           ...result,
           providerMetadata: withMetered(result.providerMetadata, m),
         };
       } catch (err) {
-        record(
-          config,
-          tags,
-          isAbort(err, params.abortSignal) ? 'aborted' : 'error',
-          null,
-        );
+        const status = isAbort(err, params.abortSignal) ? 'aborted' : 'error';
+        const m = record(config, tags, status, null);
+
+        if (hasObserver) {
+          emitObservation(config, tags, m, {
+            stream: false,
+            startedAt,
+            status,
+            input,
+            error: err,
+          });
+        }
 
         throw err;
       }
@@ -199,19 +465,59 @@ export function meteringMiddleware(
 
     wrapStream: async ({doStream, params}) => {
       const tags = usageTags();
+      const startedAt = Date.now();
+      const hasObserver = Boolean(tags.observer ?? aiObserver);
+      const input = hasObserver ? serializePrompt(params.prompt) : undefined;
       const signal = params.abortSignal;
       let settled = false;
       let failed = false;
+      let firstTokenAt: number | undefined;
+      let streamError: unknown;
+      let textBuf = '';
+      let reasoningBuf = '';
+      const toolCalls: AiObservedMessagePart[] = [];
+
+      const buildStreamOutput = (): AiObservedMessage[] | undefined => {
+        if (!hasObserver) return undefined;
+        const parts: AiObservedMessagePart[] = [];
+        if (reasoningBuf) parts.push({type: 'reasoning', text: reasoningBuf});
+        if (textBuf) parts.push({type: 'text', text: textBuf});
+        parts.push(...toolCalls);
+        if (parts.length === 0) return undefined;
+
+        if (parts.length === 1 && parts[0]!.type === 'text') {
+          return [{role: 'assistant', content: parts[0]!.text}];
+        }
+
+        return [{role: 'assistant', content: parts}];
+      };
 
       const settle = (
         status: UsageRecord['status'],
         usage: LanguageModelV4Usage | null,
+        stopReason?: string,
+        error?: unknown,
       ): Metered | undefined => {
         if (settled) return undefined;
         settled = true;
         signal?.removeEventListener('abort', onAbort);
 
-        return record(config, tags, status, usage);
+        const m = record(config, tags, status, usage);
+
+        if (hasObserver) {
+          emitObservation(config, tags, m, {
+            stream: true,
+            startedAt,
+            firstTokenAt,
+            status,
+            stopReason,
+            input,
+            output: buildStreamOutput(),
+            error: error ?? streamError,
+          });
+        }
+
+        return m;
       };
 
       // A stopped call may never be read again, so it's recorded when it's stopped rather than when its stream ends.
@@ -222,7 +528,13 @@ export function meteringMiddleware(
       try {
         result = await doStream();
       } catch (err) {
-        settle(isAbort(err, signal) ? 'aborted' : 'error', null);
+        settle(
+          isAbort(err, signal) ? 'aborted' : 'error',
+          null,
+          undefined,
+          err,
+        );
+
         throw err;
       }
 
@@ -241,8 +553,41 @@ export function meteringMiddleware(
               return;
             }
 
+            if (hasObserver) {
+              if (
+                firstTokenAt === undefined &&
+                (value.type === 'text-delta' ||
+                  value.type === 'reasoning-delta' ||
+                  value.type === 'tool-call')
+              ) {
+                firstTokenAt = Date.now();
+              }
+
+              if (value.type === 'text-delta') {
+                textBuf += value.delta;
+              } else if (value.type === 'reasoning-delta') {
+                reasoningBuf += value.delta;
+              } else if (value.type === 'tool-call') {
+                toolCalls.push({
+                  type: 'function',
+                  function: {
+                    name: value.toolName,
+                    arguments:
+                      typeof value.input === 'string'
+                        ? parseJsonSafe(value.input)
+                        : value.input,
+                  },
+                });
+              }
+            }
+
             if (value.type === 'finish') {
-              const m = settle('ok', value.usage);
+              const m = settle(
+                'ok',
+                value.usage,
+                finishReasonString(value.finishReason),
+              );
+
               controller.enqueue(
                 m
                   ? {
@@ -255,10 +600,20 @@ export function meteringMiddleware(
               return;
             }
 
-            if (value.type === 'error') failed = true;
+            if (value.type === 'error') {
+              failed = true;
+              streamError = value.error;
+            }
+
             controller.enqueue(value);
           } catch (err) {
-            settle(isAbort(err, signal) ? 'aborted' : 'error', null);
+            settle(
+              isAbort(err, signal) ? 'aborted' : 'error',
+              null,
+              undefined,
+              err,
+            );
+
             controller.error(err);
           }
         },

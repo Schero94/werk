@@ -1,11 +1,24 @@
 import type {
+  AiEmbeddingEvent,
+  AiGenerationEvent,
+  AiSpanEvent,
+  AiTraceEvent,
+} from './ai.ts';
+import type {
   TelemetryErrorContext,
   TelemetryEventMap,
   TelemetryEventName,
   TelemetrySuperProperties,
   TelemetryUserTraits,
 } from './events.ts';
-import {scrubError, scrubProperties} from './scrub.ts';
+import {
+  scrubAiEmbedding,
+  scrubAiGeneration,
+  scrubAiSpan,
+  scrubAiTrace,
+  scrubError,
+  scrubProperties,
+} from './scrub.ts';
 import {
   NoopTelemetryAdapter,
   type TelemetryAdapter,
@@ -79,6 +92,94 @@ export function createTelemetryClient(
         adapter.captureException(
           safeError,
           merged,
+          captureOptions?.distinctId ?? defaultDistinctId,
+        );
+      } catch {
+        // Telemetry must never crash the app.
+      }
+    },
+
+    captureAiGeneration(
+      event: AiGenerationEvent,
+      captureOptions?: TelemetryCaptureOptions,
+    ): void {
+      if (!enabled) return;
+
+      try {
+        const safeEvent = scrubAiGeneration(event);
+        const mergedSuper = scrubProperties({
+          ...superProperties,
+        } as Record<string, unknown>);
+
+        adapter.captureAiGeneration?.(
+          safeEvent,
+          mergedSuper,
+          captureOptions?.distinctId ?? defaultDistinctId,
+        );
+      } catch {
+        // Telemetry must never crash the app.
+      }
+    },
+
+    captureAiTrace(
+      event: AiTraceEvent,
+      captureOptions?: TelemetryCaptureOptions,
+    ): void {
+      if (!enabled) return;
+
+      try {
+        const safeEvent = scrubAiTrace(event);
+        const mergedSuper = scrubProperties({
+          ...superProperties,
+        } as Record<string, unknown>);
+
+        adapter.captureAiTrace?.(
+          safeEvent,
+          mergedSuper,
+          captureOptions?.distinctId ?? defaultDistinctId,
+        );
+      } catch {
+        // Telemetry must never crash the app.
+      }
+    },
+
+    captureAiSpan(
+      event: AiSpanEvent,
+      captureOptions?: TelemetryCaptureOptions,
+    ): void {
+      if (!enabled) return;
+
+      try {
+        const safeEvent = scrubAiSpan(event);
+        const mergedSuper = scrubProperties({
+          ...superProperties,
+        } as Record<string, unknown>);
+
+        adapter.captureAiSpan?.(
+          safeEvent,
+          mergedSuper,
+          captureOptions?.distinctId ?? defaultDistinctId,
+        );
+      } catch {
+        // Telemetry must never crash the app.
+      }
+    },
+
+    captureAiEmbedding(
+      event: AiEmbeddingEvent,
+      captureOptions?: TelemetryCaptureOptions,
+    ): void {
+      if (!enabled) return;
+
+      try {
+        const safeEvent = scrubAiEmbedding(event);
+        const mergedSuper = scrubProperties({
+          ...superProperties,
+        } as Record<string, unknown>);
+
+        adapter.captureAiEmbedding?.(
+          safeEvent,
+          mergedSuper,
           captureOptions?.distinctId ?? defaultDistinctId,
         );
       } catch {
@@ -201,6 +302,50 @@ export function createScopedTelemetryClient(
         {
           distinctId: captureOptions?.distinctId ?? scopedDistinctId,
         },
+      );
+    },
+
+    captureAiGeneration(event, captureOptions) {
+      if (!scopedEnabled || !base.isEnabled()) return;
+      base.captureAiGeneration(
+        {
+          ...event,
+          properties: {...scopedSuperProperties, ...event.properties},
+        },
+        {distinctId: captureOptions?.distinctId ?? scopedDistinctId},
+      );
+    },
+
+    captureAiTrace(event, captureOptions) {
+      if (!scopedEnabled || !base.isEnabled()) return;
+      base.captureAiTrace(
+        {
+          ...event,
+          properties: {...scopedSuperProperties, ...event.properties},
+        },
+        {distinctId: captureOptions?.distinctId ?? scopedDistinctId},
+      );
+    },
+
+    captureAiSpan(event, captureOptions) {
+      if (!scopedEnabled || !base.isEnabled()) return;
+      base.captureAiSpan(
+        {
+          ...event,
+          properties: {...scopedSuperProperties, ...event.properties},
+        },
+        {distinctId: captureOptions?.distinctId ?? scopedDistinctId},
+      );
+    },
+
+    captureAiEmbedding(event, captureOptions) {
+      if (!scopedEnabled || !base.isEnabled()) return;
+      base.captureAiEmbedding(
+        {
+          ...event,
+          properties: {...scopedSuperProperties, ...event.properties},
+        },
+        {distinctId: captureOptions?.distinctId ?? scopedDistinctId},
       );
     },
 

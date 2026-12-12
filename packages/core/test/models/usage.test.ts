@@ -14,7 +14,9 @@ import {MockLanguageModelV4} from 'ai/test';
 import type {ModelConfig} from '../../src/intelligence/models/model-config.ts';
 import {
   meteredSteps,
+  type AiCallObservation,
   meteringMiddleware,
+  setAiObserver,
   setUsageMeter,
   withUsage,
 } from '../../src/intelligence/models/usage/meter.ts';
@@ -271,4 +273,86 @@ test('a stopped stream is recorded once, as aborted', async t => {
   await new Promise(r => setTimeout(r, 100));
   assert.equal(records.length, 1);
   assert.equal(records[0]!.status, 'aborted');
+});
+
+test('AiCallObserver receives generate, stream, and error observations with traceId and I/O', async t => {
+  const observations: AiCallObservation[] = [];
+  setAiObserver(obs => observations.push(obs));
+  t.after(() => setAiObserver(undefined));
+
+  const genModel = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{type: 'text', text: 'hello back'}],
+        finishReason: {unified: 'stop', raw: 'end_turn'},
+        usage: reported(12, 8),
+        warnings: [],
+      }),
+    }),
+    middleware: meteringMiddleware(config, {threadId: 'thread-42'}),
+  });
+
+  await withUsage({feature: 'agent', traceId: 'trace-xyz'}, () =>
+    generateText({model: genModel, prompt: 'hello'}),
+  );
+
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0]!.traceId, 'trace-xyz');
+  assert.equal(observations[0]!.sessionId, 'thread-42');
+  assert.equal(observations[0]!.status, 'ok');
+  assert.equal(observations[0]!.stopReason, 'stop');
+  assert.deepEqual(observations[0]!.input, [{role: 'user', content: 'hello'}]);
+  assert.deepEqual(observations[0]!.output, [
+    {role: 'assistant', content: 'hello back'},
+  ]);
+
+  const streamModel = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doStream: {
+        stream: simulateReadableStream({
+          chunks: [
+            {type: 'text-start', id: '1'},
+            {type: 'text-delta', id: '1', delta: 'hi '},
+            {type: 'text-delta', id: '1', delta: 'there'},
+            {type: 'text-end', id: '1'},
+            finish(reported(5, 4)),
+          ],
+        }),
+      },
+    }),
+    middleware: meteringMiddleware(config, {threadId: 'thread-42'}),
+  });
+
+  const streamed = streamText({model: streamModel, prompt: 'ping'});
+  await streamed.text;
+
+  assert.equal(observations.length, 2);
+  assert.equal(observations[1]!.stream, true);
+  assert.equal(typeof observations[1]!.timeToFirstTokenSeconds, 'number');
+  assert.deepEqual(observations[1]!.output, [
+    {role: 'assistant', content: 'hi there'},
+  ]);
+
+  const failingModel = wrapLanguageModel({
+    model: new MockLanguageModelV4({
+      doGenerate: () => {
+        const err = Object.assign(new Error('rate limit'), {statusCode: 429});
+
+        throw err;
+      },
+    }),
+    middleware: meteringMiddleware(config),
+  });
+
+  await assert.rejects(() =>
+    withUsage({feature: 'title', traceId: 'trace-err'}, () =>
+      generateText({model: failingModel, prompt: 'x', maxRetries: 0}),
+    ),
+  );
+
+  assert.equal(observations.length, 3);
+  assert.equal(observations[2]!.status, 'error');
+  assert.equal(observations[2]!.httpStatus, 429);
+  assert.equal(observations[2]!.sessionId, null);
+  assert.ok(observations[2]!.error instanceof Error);
 });

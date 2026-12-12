@@ -102,6 +102,7 @@ export async function createCloudServer(
     }),
     webDir: config.webDir,
     mcpOAuth,
+    telemetry: options.telemetry,
   });
 
   return {
@@ -166,6 +167,7 @@ async function accountsServer(
     gate: accountGate(directory, hosts, signIn),
     webDir: config.webDir,
     mcpOAuth,
+    telemetry: options.telemetry,
     healthCheck: async () => {
       await directorySql.query('select 1');
       const mem = process.memoryUsage();
