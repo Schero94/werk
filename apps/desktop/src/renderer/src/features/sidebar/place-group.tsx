@@ -11,6 +11,12 @@ import {MoreFewer} from './more-fewer';
 import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
 import type {PlaceFold} from './place-header';
 import {ProjectThreadRow} from './project-thread-row';
+import {ThreadGroupItems} from './thread-group-items';
+import {
+  groupContains,
+  groupPlaceThreads,
+  useHighlightedParent,
+} from './thread-groups';
 
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
@@ -35,6 +41,7 @@ export function PlaceGroup({
   project,
   place,
   threads,
+  projectThreads,
   activeThreadId,
   drafting = false,
   defaultFolded = false,
@@ -47,6 +54,8 @@ export function PlaceGroup({
   place: string;
   /** The place's threads. */
   threads: ThreadSummary[];
+  /** All non-archived threads in this project, used for quiet cross-worktree branch links. */
+  projectThreads?: readonly ThreadSummary[];
   activeThreadId: string | null;
   /** The place's new thread page is the one open. */
   drafting?: boolean;
@@ -61,6 +70,7 @@ export function PlaceGroup({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
+  const [highlightedParentId] = useHighlightedParent();
 
   let folded = false;
 
@@ -89,25 +99,43 @@ export function PlaceGroup({
     void host.newThread(project.id, worktree?.id, placement);
   };
 
+  const groups = groupPlaceThreads(own);
   const within = (n: number) =>
-    own.filter((t, i) => i < n || t.id === activeThreadId);
+    groups.filter((g, i) => i < n || groupContains(g, activeThreadId));
 
   // Rows stay rendered while folded, so folding can slide them shut rather than drop them. The active thread peeks
   // above the fold so it stays visible without rendering twice during the transition.
-  const shown = within(limit);
-  const bodyShown = peekingThread
-    ? shown.filter(t => t.id !== activeThreadId)
-    : shown;
+  const shownGroups = within(limit);
+  const bodyShownGroups = peekingThread
+    ? shownGroups
+        .map(g =>
+          g.root.id === activeThreadId
+            ? null
+            : {
+                ...g,
+                children: g.children.filter(c => c.id !== activeThreadId),
+              },
+        )
+        .filter((g): g is NonNullable<typeof g> => g !== null)
+    : shownGroups;
 
-  const listed = new Set(shown.map(t => t.id));
+  const listed = new Set(
+    shownGroups.flatMap(g => [g.root.id, ...g.children.map(c => c.id)]),
+  );
+
   const offscreen = folded
     ? own.filter(t => t.id !== activeThreadId)
     : own.filter(t => !listed.has(t.id));
 
-  const rest = own.length - shown.length;
+  const rest = groups.length - shownGroups.length;
+  const isHighlighted =
+    Boolean(highlightedParentId) &&
+    place !== 'local' &&
+    place !== 'cloud' &&
+    own.some(t => t.startedBy === highlightedParentId);
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
-  const hasRows = bodyShown.length > 0;
+  const hasRows = bodyShownGroups.length > 0;
   const listRef = useRef<HTMLUListElement>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [animate, setAnimate] = useState(false);
@@ -133,9 +161,11 @@ export function PlaceGroup({
 
   const showFewer = () => {
     const ul = listRef.current;
-    const keep = new Set(within(PAGE).map(t => t.id));
-    const cut = shown.findIndex(t => !keep.has(t.id));
-    const tailOnly = cut >= 0 && shown.slice(cut).every(t => !keep.has(t.id));
+    const keep = new Set(within(PAGE).map(g => g.root.id));
+    const cut = shownGroups.findIndex(g => !keep.has(g.root.id));
+    const tailOnly =
+      cut >= 0 && shownGroups.slice(cut).every(g => !keep.has(g.root.id));
+
     // The last row that stays: the list closes onto its bottom edge, exactly the height it settles at.
     const last = ul?.children[cut - 1] as HTMLElement | undefined;
 
@@ -164,7 +194,12 @@ export function PlaceGroup({
   };
 
   return (
-    <div className="mb-1.5">
+    <div
+      className={cn(
+        'mb-1.5 rounded-(--radius-sm) transition-colors',
+        isHighlighted && 'bg-floor-hover/70 ring-1 ring-hairline',
+      )}
+    >
       {header?.({
         folded,
         onToggle: () => {
@@ -217,7 +252,7 @@ export function PlaceGroup({
               </button>
             </p>
           )}
-          {bodyShown.length > 0 && (
+          {bodyShownGroups.length > 0 && (
             <div
               className={`mt-0.5 mb-1 overflow-hidden ${animate ? `transition-[height] ${EASE}` : ''}`}
               style={{height: clip ?? height ?? undefined}}
@@ -226,15 +261,13 @@ export function PlaceGroup({
               }}
             >
               <ul ref={listRef} className="flex flex-col gap-px">
-                {bodyShown.map(t => (
-                  <ProjectThreadRow
-                    key={t.id}
-                    project={project}
-                    thread={t}
-                    active={t.id === activeThreadId}
-                    onOpen={onOpenThread}
-                  />
-                ))}
+                <ThreadGroupItems
+                  project={project}
+                  groups={bodyShownGroups}
+                  projectThreads={projectThreads}
+                  activeThreadId={activeThreadId}
+                  onOpenThread={onOpenThread}
+                />
               </ul>
             </div>
           )}

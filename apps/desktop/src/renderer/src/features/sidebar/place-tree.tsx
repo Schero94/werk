@@ -253,6 +253,7 @@ export function PlaceTree({
       project={project}
       place={pl}
       threads={mainThreads}
+      projectThreads={shared.threads}
       activeThreadId={shared.activeThreadId}
       drafting={shared.draftPlace === pl}
       onOpenThread={shared.onOpenThread}
@@ -461,6 +462,7 @@ export function PlaceTree({
         project={project}
         place={w.id}
         threads={own}
+        projectThreads={shared.threads}
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         defaultFolded={finished !== null}

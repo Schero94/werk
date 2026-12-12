@@ -47,9 +47,10 @@ import {
   sidebarThreads,
 } from './project-places';
 import {ProjectMenu} from './project-section';
-import {ProjectThreadRow} from './project-thread-row';
 import {ProjectThreads} from './project-threads';
 import {SidebarAction, SidebarScroll, SidebarTop} from './sidebar-parts';
+import {ThreadGroupItems} from './thread-group-items';
+import {groupContains, groupPlaceThreads} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
 import {threadPlace} from './thread-place';
 import {
@@ -196,11 +197,17 @@ export function ProjectColumn({
 
   useArchiveOrder(order);
   const [showAll, setShowAll] = useState(false);
-  const shown = showAll ? own : own.slice(0, LIMIT);
+  const plainGroups = useMemo(() => groupPlaceThreads(own), [own]);
+  const shownGroups = showAll
+    ? plainGroups
+    : plainGroups.filter(
+        (g, i) => i < LIMIT || groupContains(g, workspace.activeThreadId),
+      );
+
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
-    shown.map(t => t.id),
+    shownGroups.map(g => g.root.id),
   );
 
   // A new thread from the list's own menu starts in the main checkout of the machine the list shows, whichever
@@ -394,26 +401,25 @@ export function ProjectColumn({
             )}
           </>
         )}
-        {plain && own.length > 0 && (
+        {plain && plainGroups.length > 0 && (
           <ul ref={list} className="flex flex-col gap-px">
-            {shown.map(t => (
-              <ProjectThreadRow
-                key={t.id}
-                project={project}
-                thread={t}
-                active={t.id === workspace.activeThreadId}
-                onOpen={onOpenThread}
-              />
-            ))}
+            <ThreadGroupItems
+              project={project}
+              groups={shownGroups}
+              activeThreadId={workspace.activeThreadId}
+              onOpenThread={onOpenThread}
+            />
           </ul>
         )}
-        {plain && own.length > LIMIT && (
+        {plain && plainGroups.length > LIMIT && (
           <button
             type="button"
             onClick={() => setShowAll(v => !v)}
             className="mt-px w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-body-strong"
           >
-            {showAll ? 'Show fewer' : `Show ${own.length - LIMIT} more`}
+            {showAll
+              ? 'Show fewer'
+              : `Show ${plainGroups.length - shownGroups.length} more`}
           </button>
         )}
       </SidebarScroll>

@@ -13,12 +13,18 @@ export function ProjectThreadRow({
   project,
   thread,
   active,
+  prefix,
+  trailing,
   onOpen,
+  children,
 }: {
   project: Project;
   thread: ThreadSummary;
   active: boolean;
+  prefix?: React.ReactNode;
+  trailing?: React.ReactNode;
   onOpen?: () => void;
+  children?: React.ReactNode;
 }): React.JSX.Element {
   const boardOn = useFeatureFlag('board');
   const stage =
@@ -32,9 +38,13 @@ export function ProjectThreadRow({
     <ThreadListRow
       thread={thread}
       active={active}
+      prefix={prefix}
       title={stage ? `${thread.title} · Board · ${stage}` : thread.title}
       note={stage}
+      trailing={trailing}
       onOpen={onOpen}
-    />
+    >
+      {children}
+    </ThreadListRow>
   );
 }

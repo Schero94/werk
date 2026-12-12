@@ -28,20 +28,26 @@ import {ThreadStatusMark} from './thread-row';
 export function ThreadListRow({
   thread,
   active,
+  prefix,
   icon,
   title = thread.title,
   note,
+  trailing,
   dimmed = false,
   onOpen,
+  children,
 }: {
   thread: ThreadSummary;
   active: boolean;
+  prefix?: ReactNode;
   icon?: ReactNode;
   title?: string;
   note?: string | null;
+  trailing?: ReactNode;
   /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
   dimmed?: boolean;
   onOpen?: () => void;
+  children?: ReactNode;
 }): React.JSX.Element {
   const open = () => {
     cancelThreadPrefetch(thread.id);
@@ -75,6 +81,7 @@ export function ThreadListRow({
           }}
           onMouseLeave={() => cancelThreadPrefetch(thread.id)}
         >
+          {prefix}
           {icon && (
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
@@ -89,6 +96,7 @@ export function ThreadListRow({
             </SidebarMeta>
           )}
         </SidebarRowMain>
+        {trailing}
         <SidebarRowActions inline>
           <SidebarAction
             onClick={() => void archiveThreads([thread.id])}
@@ -116,6 +124,7 @@ export function ThreadListRow({
           )}
         </span>
       </SidebarRow>
+      {children}
     </li>
   );
 }
