@@ -22,8 +22,22 @@ import {createRepairToolCall} from './repair-tool-call.ts';
 import type {SessionOptions} from './session-options.ts';
 import type {PendingCall} from './tool-runner.ts';
 
-/** Stream parts that don't mean the model sent anything: the SDK makes them itself. */
-const SILENT_PARTS = new Set(['start', 'start-step', 'error', 'abort']);
+/**
+ * Stream parts that don't mean the model just sent new output: the SDK emits them
+ * itself (including closing events flushed when a stalled stream errors out).
+ */
+const SILENT_PARTS = new Set([
+  'start',
+  'start-step',
+  'text-end',
+  'reasoning-end',
+  'tool-input-end',
+  'finish-step',
+  'finish',
+  'error',
+  'abort',
+]);
+
 /** Times one step is made again after the provider refused its images, each time with fewer. */
 const MAX_IMAGE_RETRIES = 2;
 

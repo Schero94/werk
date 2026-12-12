@@ -229,3 +229,66 @@ test('Session aborts a hanging model call after firstResponseTimeoutMs', async (
     /The model provider did not respond within/,
   );
 });
+
+test('Session preserves quietMs when SDK flushes reasoning-end right before a stream error', async () => {
+  const {sandbox} = tempSandbox();
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+
+  try {
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        let phase = 0;
+
+        return {
+          stream: new ReadableStream({
+            async pull(controller) {
+              if (phase === 0) {
+                phase = 1;
+                controller.enqueue({type: 'reasoning-start', id: 'r1'});
+                controller.enqueue({
+                  type: 'reasoning-delta',
+                  id: 'r1',
+                  delta: 'thinking...',
+                });
+
+                return;
+              }
+
+              // Let the consumer read reasoning-delta before advancing the clock.
+              await new Promise(r => setTimeout(r, 10));
+              // Simulate a 65s stall before the upstream closes the stream and the SDK flushes reasoning-end.
+              now += 65_000;
+              controller.enqueue({type: 'reasoning-end', id: 'r1'});
+              controller.enqueue({
+                type: 'error',
+                error: Object.assign(new Error('terminated'), {
+                  code: 'UND_ERR_SOCKET',
+                }),
+              });
+
+              controller.close();
+            },
+          }),
+        };
+      },
+    });
+
+    const events: CoreEvent[] = [];
+    const session = new Session({
+      model,
+      sandbox,
+      onEvent: e => events.push(e),
+    });
+
+    await session.handle({type: 'session.message', text: 'hello'});
+    const done = events.find(e => e.type === 'turn.finished');
+    assert.equal(done?.type === 'turn.finished' && done.status, 'failed');
+    const errorText = done?.type === 'turn.finished' ? (done.error ?? '') : '';
+    assert.match(errorText, /nothing had arrived for the last 1m 5s/);
+    assert.doesNotMatch(errorText, /mid-reply/);
+  } finally {
+    Date.now = realNow;
+  }
+});

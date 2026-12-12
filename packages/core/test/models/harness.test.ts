@@ -307,7 +307,9 @@ test('gemini layer appends anti-micro-read guidance across direct and OpenRouter
     'BASE\n\n# Script mode\nUse run_script.',
     call,
   );
+
   assert.match(scriptPrompt, /Promise\.all/);
+  assert.match(scriptPrompt, /split large file writes/);
   assert.doesNotMatch(scriptPrompt, /read_file/);
 });
 
