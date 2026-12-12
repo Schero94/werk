@@ -56,6 +56,7 @@ const telemetry = createTelemetryClient({
     arch: process.arch,
   },
   enabled: telemetryConfig.enabled,
+  aiObservabilityEnabled: telemetryConfig.aiObservabilityEnabled,
 });
 
 const config = readConfig();

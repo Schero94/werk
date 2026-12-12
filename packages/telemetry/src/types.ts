@@ -91,6 +91,8 @@ export interface TelemetryClient {
   setSuperProperties(properties: TelemetrySuperProperties): void;
   setEnabled(enabled: boolean): void;
   isEnabled(): boolean;
+  setAiObservabilityEnabled(enabled: boolean): void;
+  isAiObservabilityEnabled(): boolean;
   setDefaultDistinctId(distinctId: string): void;
   flush(): Promise<void>;
   shutdown(): Promise<void>;

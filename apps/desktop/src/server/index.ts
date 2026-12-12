@@ -189,6 +189,7 @@ async function start(config: ServerStart): Promise<void> {
       arch: process.arch,
     },
     enabled: telemetryConfig.enabled,
+    aiObservabilityEnabled: telemetryConfig.aiObservabilityEnabled,
   });
 
   telemetry.setDefaultDistinctId(hostId(config.dataDir));

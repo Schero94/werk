@@ -78,6 +78,7 @@ export function getMainTelemetry(): TelemetryClient {
       arch: process.arch,
     },
     enabled: config.enabled && !optedOut,
+    aiObservabilityEnabled: config.aiObservabilityEnabled,
   });
 
   if (userDataDir) {

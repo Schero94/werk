@@ -56,6 +56,7 @@ export const telemetry: TelemetryClient = createTelemetryClient({
     platform: host.platform,
   },
   enabled: false,
+  aiObservabilityEnabled: config.aiObservabilityEnabled,
 });
 
 /**

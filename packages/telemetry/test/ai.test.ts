@@ -5,6 +5,9 @@ import {
   CompositeTelemetryAdapter,
   createScopedTelemetryClient,
   createTelemetryClient,
+  DEFAULT_AI_OBSERVABILITY_ENABLED,
+  resolveBrowserTelemetryConfig,
+  resolveNodeTelemetryConfig,
   scrubAiGeneration,
   scrubAiSpan,
   type AiGenerationEvent,
@@ -202,5 +205,122 @@ describe('AI observability wrapper', () => {
     assert.equal(a1.aiEvents.length, 1);
     assert.equal(a2.aiEvents.length, 1);
     assert.equal(a1.aiEvents[0]?.distinctId, 'acct-a');
+  });
+
+  it('can disable AI observability independently from product analytics and error tracking', () => {
+    const adapter = makeMemoryAdapter();
+    let tracked = 0;
+    let errors = 0;
+
+    adapter.capture = () => {
+      tracked += 1;
+    };
+
+    adapter.captureException = () => {
+      errors += 1;
+    };
+
+    const client = createTelemetryClient({
+      adapter,
+      enabled: true,
+      aiObservabilityEnabled: false,
+    });
+
+    assert.equal(client.isEnabled(), true);
+    assert.equal(client.isAiObservabilityEnabled(), false);
+
+    client.track('app_opened', {
+      is_signed_in: false,
+      host_mode: 'local-server',
+    });
+
+    client.captureError(new Error('boom'), {
+      error_source: 'startup',
+      handled: true,
+    });
+
+    client.captureAiGeneration({
+      traceId: 't-off',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+    });
+
+    client.captureAiTrace({traceId: 't-off'});
+    client.captureAiSpan({traceId: 't-off', spanName: 'tool'});
+    client.captureAiEmbedding({
+      traceId: 't-off',
+      provider: 'openai',
+      model: 'text-embedding-3-small',
+    });
+
+    assert.equal(tracked, 1);
+    assert.equal(errors, 1);
+    assert.equal(adapter.aiEvents.length, 0);
+
+    client.setAiObservabilityEnabled(true);
+    assert.equal(client.isAiObservabilityEnabled(), true);
+
+    const scoped = createScopedTelemetryClient(client, {
+      distinctId: 'acct-1',
+      aiObservabilityEnabled: false,
+    });
+
+    assert.equal(scoped.isAiObservabilityEnabled(), false);
+    scoped.captureAiGeneration({
+      traceId: 't-scoped-off',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+    });
+
+    assert.equal(adapter.aiEvents.length, 0);
+
+    scoped.setAiObservabilityEnabled(true);
+    scoped.captureAiGeneration({
+      traceId: 't-scoped-on',
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+    });
+
+    assert.equal(adapter.aiEvents.length, 1);
+  });
+
+  it('resolves AI observability flag from default and env overrides', () => {
+    assert.equal(
+      resolveNodeTelemetryConfig({isProduction: true, env: {}})
+        .aiObservabilityEnabled,
+      DEFAULT_AI_OBSERVABILITY_ENABLED,
+    );
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {AI_OBSERVABILITY_ENABLED: 'true'},
+      }).aiObservabilityEnabled,
+      true,
+    );
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {AI_OBSERVABILITY_ENABLED: 'false'},
+      }).aiObservabilityEnabled,
+      false,
+    );
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {AI_OBSERVABILITY_DISABLED: '1'},
+      }).aiObservabilityEnabled,
+      false,
+    );
+
+    assert.equal(
+      resolveBrowserTelemetryConfig({
+        isProduction: true,
+        env: {VITE_AI_OBSERVABILITY_ENABLED: '0'},
+      }).aiObservabilityEnabled,
+      false,
+    );
   });
 });

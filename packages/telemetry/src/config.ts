@@ -9,8 +9,16 @@ export const DEFAULT_POSTHOG_KEY =
 
 export const DEFAULT_POSTHOG_HOST = 'https://eu.i.posthog.com';
 
+/**
+ * Code-level toggle for AI observability ($ai_generation / $ai_trace / $ai_span / $ai_embedding).
+ * Set to false to disable AI observability by default while keeping product analytics and error tracking on.
+ * Can also be overridden per environment with AI_OBSERVABILITY_ENABLED / AI_OBSERVABILITY_DISABLED.
+ */
+export const DEFAULT_AI_OBSERVABILITY_ENABLED = false;
+
 export interface ResolvedTelemetryConfig {
   enabled: boolean;
+  aiObservabilityEnabled: boolean;
   env: TelemetryEnvironment;
   posthogKey: string;
   posthogHost: string;
@@ -21,6 +29,16 @@ function isTruthy(value: string | undefined): boolean {
   const v = value.trim().toLowerCase();
 
   return v === '1' || v === 'true' || v === 'yes';
+}
+
+function parseOptionalBoolean(value: string | undefined): boolean | undefined {
+  if (!value) return undefined;
+  const v = value.trim().toLowerCase();
+
+  if (v === '1' || v === 'true' || v === 'yes') return true;
+  if (v === '0' || v === 'false' || v === 'no') return false;
+
+  return undefined;
 }
 
 export function resolveNodeTelemetryConfig(options: {
@@ -60,7 +78,12 @@ export function resolveNodeTelemetryConfig(options: {
     Boolean(posthogKey) &&
     (options.isProduction || enableInDev);
 
-  return {enabled, env, posthogKey, posthogHost};
+  const aiObservabilityEnabled =
+    !isTruthy(envVars.AI_OBSERVABILITY_DISABLED) &&
+    (parseOptionalBoolean(envVars.AI_OBSERVABILITY_ENABLED) ??
+      DEFAULT_AI_OBSERVABILITY_ENABLED);
+
+  return {enabled, aiObservabilityEnabled, env, posthogKey, posthogHost};
 }
 
 export function resolveBrowserTelemetryConfig(options: {
@@ -81,5 +104,10 @@ export function resolveBrowserTelemetryConfig(options: {
   const enabled =
     !disabled && Boolean(posthogKey) && (options.isProduction || enableInDev);
 
-  return {enabled, env, posthogKey, posthogHost};
+  const aiObservabilityEnabled =
+    !isTruthy(envVars.VITE_AI_OBSERVABILITY_DISABLED) &&
+    (parseOptionalBoolean(envVars.VITE_AI_OBSERVABILITY_ENABLED) ??
+      DEFAULT_AI_OBSERVABILITY_ENABLED);
+
+  return {enabled, aiObservabilityEnabled, env, posthogKey, posthogHost};
 }

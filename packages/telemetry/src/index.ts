@@ -15,6 +15,7 @@ export {
   type TelemetryClientOptions,
 } from './client.ts';
 export {
+  DEFAULT_AI_OBSERVABILITY_ENABLED,
   DEFAULT_POSTHOG_HOST,
   DEFAULT_POSTHOG_KEY,
   resolveBrowserTelemetryConfig,

@@ -29,6 +29,7 @@ import {
 export interface TelemetryClientOptions {
   adapter: TelemetryAdapter;
   enabled?: boolean;
+  aiObservabilityEnabled?: boolean;
   superProperties?: TelemetrySuperProperties;
   defaultDistinctId?: string;
 }
@@ -38,6 +39,7 @@ export function createTelemetryClient(
 ): TelemetryClient {
   const {adapter} = options;
   let enabled = options.enabled ?? true;
+  let aiObservabilityEnabled = options.aiObservabilityEnabled ?? true;
   let superProperties: TelemetrySuperProperties = {
     ...options.superProperties,
   };
@@ -103,7 +105,7 @@ export function createTelemetryClient(
       event: AiGenerationEvent,
       captureOptions?: TelemetryCaptureOptions,
     ): void {
-      if (!enabled) return;
+      if (!enabled || !aiObservabilityEnabled) return;
 
       try {
         const safeEvent = scrubAiGeneration(event);
@@ -125,7 +127,7 @@ export function createTelemetryClient(
       event: AiTraceEvent,
       captureOptions?: TelemetryCaptureOptions,
     ): void {
-      if (!enabled) return;
+      if (!enabled || !aiObservabilityEnabled) return;
 
       try {
         const safeEvent = scrubAiTrace(event);
@@ -147,7 +149,7 @@ export function createTelemetryClient(
       event: AiSpanEvent,
       captureOptions?: TelemetryCaptureOptions,
     ): void {
-      if (!enabled) return;
+      if (!enabled || !aiObservabilityEnabled) return;
 
       try {
         const safeEvent = scrubAiSpan(event);
@@ -169,7 +171,7 @@ export function createTelemetryClient(
       event: AiEmbeddingEvent,
       captureOptions?: TelemetryCaptureOptions,
     ): void {
-      if (!enabled) return;
+      if (!enabled || !aiObservabilityEnabled) return;
 
       try {
         const safeEvent = scrubAiEmbedding(event);
@@ -233,6 +235,14 @@ export function createTelemetryClient(
       return enabled;
     },
 
+    setAiObservabilityEnabled(next: boolean): void {
+      aiObservabilityEnabled = next;
+    },
+
+    isAiObservabilityEnabled(): boolean {
+      return enabled && aiObservabilityEnabled;
+    },
+
     setDefaultDistinctId(distinctId: string): void {
       defaultDistinctId = distinctId;
 
@@ -264,19 +274,22 @@ export function createTelemetryClient(
 export interface ScopedTelemetryClientOptions {
   distinctId: string;
   enabled?: boolean;
+  aiObservabilityEnabled?: boolean;
   superProperties?: TelemetrySuperProperties;
 }
 
 /**
  * Per-tenant/per-account telemetry view over a shared process-wide client.
- * Isolates `setEnabled`, `setDefaultDistinctId`, `setSuperProperties`, `reset`,
- * and `shutdown` so one tenant opting out or shutting down never affects others.
+ * Isolates `setEnabled`, `setAiObservabilityEnabled`, `setDefaultDistinctId`,
+ * `setSuperProperties`, `reset`, and `shutdown` so one tenant opting out or
+ * shutting down never affects others.
  */
 export function createScopedTelemetryClient(
   base: TelemetryClient,
   options: ScopedTelemetryClientOptions,
 ): TelemetryClient {
   let scopedEnabled = options.enabled ?? true;
+  let scopedAiEnabled = options.aiObservabilityEnabled ?? true;
   let scopedDistinctId = options.distinctId;
   let scopedSuperProperties: TelemetrySuperProperties = {
     ...options.superProperties,
@@ -306,7 +319,12 @@ export function createScopedTelemetryClient(
     },
 
     captureAiGeneration(event, captureOptions) {
-      if (!scopedEnabled || !base.isEnabled()) return;
+      if (
+        !scopedEnabled ||
+        !scopedAiEnabled ||
+        !base.isAiObservabilityEnabled()
+      )
+        return;
       base.captureAiGeneration(
         {
           ...event,
@@ -317,7 +335,12 @@ export function createScopedTelemetryClient(
     },
 
     captureAiTrace(event, captureOptions) {
-      if (!scopedEnabled || !base.isEnabled()) return;
+      if (
+        !scopedEnabled ||
+        !scopedAiEnabled ||
+        !base.isAiObservabilityEnabled()
+      )
+        return;
       base.captureAiTrace(
         {
           ...event,
@@ -328,7 +351,12 @@ export function createScopedTelemetryClient(
     },
 
     captureAiSpan(event, captureOptions) {
-      if (!scopedEnabled || !base.isEnabled()) return;
+      if (
+        !scopedEnabled ||
+        !scopedAiEnabled ||
+        !base.isAiObservabilityEnabled()
+      )
+        return;
       base.captureAiSpan(
         {
           ...event,
@@ -339,7 +367,12 @@ export function createScopedTelemetryClient(
     },
 
     captureAiEmbedding(event, captureOptions) {
-      if (!scopedEnabled || !base.isEnabled()) return;
+      if (
+        !scopedEnabled ||
+        !scopedAiEnabled ||
+        !base.isAiObservabilityEnabled()
+      )
+        return;
       base.captureAiEmbedding(
         {
           ...event,
@@ -370,6 +403,16 @@ export function createScopedTelemetryClient(
 
     isEnabled() {
       return scopedEnabled && base.isEnabled();
+    },
+
+    setAiObservabilityEnabled(next) {
+      scopedAiEnabled = next;
+    },
+
+    isAiObservabilityEnabled() {
+      return (
+        scopedEnabled && scopedAiEnabled && base.isAiObservabilityEnabled()
+      );
     },
 
     setDefaultDistinctId(distinctId) {
