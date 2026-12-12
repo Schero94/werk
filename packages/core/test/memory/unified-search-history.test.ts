@@ -170,6 +170,7 @@ test('read_history supports thread_id to list turns, read a turn, or regex-searc
     {thread_id: 't_missing', turn: 1},
     {} as never,
   );
+
   assert.equal(missing.ok, false);
   assert.match(missing.output, /not found/i);
 

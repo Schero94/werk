@@ -21,6 +21,7 @@ export interface ThreadStarterHost {
     project?: string;
     branch?: string;
     from?: string;
+    existing?: boolean;
     /** An enabled model, by name or id; this thread's when absent. */
     model?: string;
     /** A reasoning level `model` offers; this thread's when it offers that one, else the model's setting. */
@@ -98,7 +99,7 @@ const Input = z.object({
     .max(200)
     .optional()
     .describe(
-      "start: run it in a new worktree on this new branch, e.g. 'fix/login-timeout', made when the thread starts. Use it when the work needs its own branch, instead of the new thread moving itself. Name it from the task. On this computer only.",
+      "start: run it in a new worktree on this branch, e.g. 'fix/login-timeout', made when the thread starts. Cuts a new branch by default, or opens an existing local or remote branch with existing: true. Use it when the work needs its own branch, instead of the new thread moving itself. Name it from the task. On this computer only.",
     ),
   from: z
     .string()
@@ -106,6 +107,12 @@ const Input = z.object({
     .optional()
     .describe(
       'start, with branch: the branch to cut it from; the branch this thread is on when absent (the default branch for another workspace).',
+    ),
+  existing: z
+    .boolean()
+    .optional()
+    .describe(
+      'start, with branch: open branch as it is (local or remote) instead of cutting a new one.',
     ),
   model: z
     .string()
@@ -260,6 +267,14 @@ export function threadAppTool(
         throw new Error(
           'from goes with branch, the new branch to cut from it.',
         );
+      if (input.existing && !branch)
+        throw new Error(
+          'existing goes with branch, the existing branch to open.',
+        );
+      if (input.existing && from)
+        throw new Error(
+          'from cannot be used with existing; an existing branch is opened as it is.',
+        );
 
       return {
         domain: 'thread',
@@ -269,6 +284,7 @@ export function threadAppTool(
           ...(workspace && {project: workspace}),
           ...(branch && {branch}),
           ...(from && {from}),
+          ...(input.existing && {existing: true}),
           ...(model && {model}),
           ...(effort && {effort}),
           ...(input.context_limit !== undefined && {
@@ -289,7 +305,9 @@ export function threadAppTool(
         proposed.newWorktree &&
         revised.newWorktree &&
         revised.newWorktree.branch === proposed.newWorktree.branch &&
-        revised.newWorktree.base === proposed.newWorktree.base
+        revised.newWorktree.base === proposed.newWorktree.base &&
+        Boolean(revised.newWorktree.existing) ===
+          Boolean(proposed.newWorktree.existing)
       )
         return {...proposed, title};
 

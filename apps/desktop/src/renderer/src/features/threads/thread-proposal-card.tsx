@@ -500,7 +500,10 @@ function Pending({
             {
               key: NEW,
               label: `New worktree on ${newWorktree.branch}`,
-              meta: `From ${newWorktree.base}`,
+              meta:
+                newWorktree.existing || !newWorktree.base
+                  ? 'Existing branch'
+                  : `From ${newWorktree.base}`,
               selected: place === NEW,
               pick: () => {
                 setPlace(NEW);

@@ -350,6 +350,7 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
         {id: 'prepare', name: 'Prepare', bots: []},
         {id: 'build', name: 'Build', bots: []},
         {id: 'proof', name: 'Proof', bots: []},
+        {id: 'prepare-pr', name: 'Prepare PR', bots: []},
       ],
     },
   });
@@ -386,14 +387,29 @@ test('boardService end-to-end: send, move, gate pause, approve, send back, and e
   assert.equal(movedProof.pausedForGate, undefined);
   assert.equal(movedProof.stageId, 'proof');
 
-  // 4. Move on Proof (final stage, no gate) -> marks done immediately
+  // 4. Move Proof -> Prepare PR pauses at Proof's approval gate
+  const pausedForPr = await svc.moveBoardCard({
+    threadId: sent.threadId,
+    toStageId: 'prepare-pr',
+  });
+
+  assert.equal(pausedForPr.pausedForGate, true);
+  assert.equal(pausedForPr.stageId, 'proof');
+  assert.equal(pausedForPr.status, 'waiting');
+  assert.equal(pausedForPr.pendingStageId, 'prepare-pr');
+
+  // 5. User approves -> moves to Prepare PR, then completing Prepare PR marks done
+  const approvedPr = await svc.approveBoardCard({threadId: sent.threadId});
+  assert.equal(approvedPr.stageId, 'prepare-pr');
+  assert.equal(approvedPr.status, 'working');
+
   const completed = await svc.moveBoardCard({
     threadId: sent.threadId,
-    toStageId: 'proof',
+    toStageId: 'prepare-pr',
   });
 
   assert.equal(completed.pausedForGate, undefined);
-  assert.equal(completed.stageId, 'proof');
+  assert.equal(completed.stageId, 'prepare-pr');
   assert.equal(completed.status, 'done');
   assert.equal(threads.get(sent.threadId)?.board?.status, 'done');
 
@@ -667,10 +683,24 @@ test('boardToolProvider enforces project/thread boundaries and stage direction',
   const fwdBack = await runTool({action: 'send_back', stage: 'proof'});
   assert.match(String(fwdBack), /must target an earlier stage/);
 
-  // move on final stage (Proof) marks the card done immediately
+  // move from Proof pauses for approval before Prepare PR
   await svc.moveBoardCard({
     threadId: card.threadId,
     toStageId: 'proof',
+    force: true,
+  });
+
+  const proofMove = await runTool({action: 'move'});
+  assert.match(
+    String(proofMove),
+    /requires user approval before moving to "prepare-pr"/,
+  );
+  assert.equal(threads.get(card.threadId).board.status, 'waiting');
+
+  // move on final stage (Prepare PR) marks the card done immediately
+  await svc.moveBoardCard({
+    threadId: card.threadId,
+    toStageId: 'prepare-pr',
     force: true,
   });
 
@@ -710,8 +740,10 @@ test('enableBoard creates preset stages and bots with Gemini 4 Neon at medium ef
   assert.equal(res.effort, 'medium');
   assert.deepEqual(
     res.board.stages.map(s => s.id),
-    ['prepare', 'build', 'proof'],
+    ['prepare', 'build', 'proof', 'prepare-pr'],
   );
+
+  assert.equal(res.board.stages.find(s => s.id === 'proof')?.gate, 'you');
 
   assert.equal(projects.get('p1').board.model, 'google/gemini-4-neon');
   assert.equal(projects.get('p1').board.effort, 'medium');
@@ -1137,7 +1169,7 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and thread-owned mov
 
   assert.equal(movedToProof.stageId, 'proof');
 
-  // 7. Card finishes Proof turn -> Proof bot reviews with NO feedback -> hands control back to thread to mark done.
+  // 7. Card finishes Proof turn -> Proof bot reviews with NO feedback -> hands control back to thread to request approval for Prepare PR.
   const proofBot = savedBots.find(b => b.name === 'Proof Auditor');
   assert.ok(proofBot);
   await svc.onTurnFinished(sent.threadId);
@@ -1154,10 +1186,26 @@ test('stage bot check-in lifecycle: wait, feedback handoff, and thread-owned mov
   assert.equal(card.board.stageId, 'proof');
   assert.equal(card.board.status, 'working');
   assert.equal(card.board.botReview.phase, 'checked');
-  assert.match(queued.at(-1)!.text, /mark Proof done/i);
+  assert.match(
+    queued.at(-1)!.text,
+    /request approval to advance to Prepare PR/i,
+  );
+
+  const pausedForPr = await svc.moveBoardCard(
+    {threadId: sent.threadId, toStageId: 'prepare-pr'},
+    {enforceBotReview: true},
+  );
+
+  assert.equal(pausedForPr.pausedForGate, true);
+  assert.equal(pausedForPr.status, 'waiting');
+  assert.equal(pausedForPr.pendingStageId, 'prepare-pr');
+
+  const approvedPr = await svc.approveBoardCard({threadId: sent.threadId});
+  assert.equal(approvedPr.stageId, 'prepare-pr');
+  assert.equal(approvedPr.status, 'working');
 
   const markedDone = await svc.moveBoardCard(
-    {threadId: sent.threadId, toStageId: 'proof'},
+    {threadId: sent.threadId, toStageId: 'prepare-pr'},
     {enforceBotReview: true},
   );
 

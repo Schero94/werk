@@ -675,6 +675,7 @@ test('the thread says which entries were brought up, and a message the app wrote
     models,
     dashboards,
   ]);
+
   const events: CoreEvent[] = [];
   const session = new Session({
     model: new MockLanguageModelV4({doStream: [reply('ok'), reply('ok')]}),

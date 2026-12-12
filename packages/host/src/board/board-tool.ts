@@ -41,7 +41,7 @@ const Input = z.object({
     .max(60)
     .optional()
     .describe(
-      'Stage id or name (e.g. Prepare, Build, Proof). Defaults to the first stage for send, or the next stage for move.',
+      'Stage id or name (e.g. Prepare, Build, Proof, Prepare PR). Defaults to the first stage for send, or the next stage for move.',
     ),
   reason: z
     .string()
@@ -140,7 +140,7 @@ export function boardToolProvider(
       loop_board: appTool({
         domain: 'board',
         description:
-          'Inspect and manage threads on a workspace board (Prepare -> Build -> Proof). Use action "status" to see stages and active board threads; "send" to place this thread (or a new worktree thread with title) onto the board; "move" to advance a thread to another stage (gated stages pause for user approval); "send_back" to return a thread to an earlier stage with a reason; "remove" to take a thread off the board.',
+          'Inspect and manage threads on a workspace board (Prepare -> Build -> Proof -> Prepare PR). Use action "status" to see stages and active board threads; "send" to place this thread (or a new worktree thread with title) onto the board; "move" to advance a thread to another stage (gated stages pause for user approval); "send_back" to return a thread to an earlier stage with a reason; "remove" to take a thread off the board.',
         schema: Input,
         propose,
         // Board stage gates themselves pause for user approval; transitions run directly.

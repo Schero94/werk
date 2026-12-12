@@ -195,6 +195,7 @@ function buildSlackMessages(): Record<string, SlackMsg[]> {
     let author = ['alex.chen', 'priya.nair', 'sam.okafor', 'diego.ruiz'][
       i % 4
     ]!;
+
     let text = `Checking metrics slice ${i}: ingress p99 elevated, correlating pod restarts across checkout namespaces. ${pad(i, 'metrics')}`;
 
     if (i === 6) {
@@ -396,6 +397,7 @@ function paginate<T>(items: T[], cursor?: string, pageSize = 10) {
   const page = cursor
     ? Math.max(1, Number(cursor.replace('page_', '')) || 1)
     : 1;
+
   const start = (page - 1) * pageSize;
   const slice = items.slice(start, start + pageSize);
   const nextCursor =

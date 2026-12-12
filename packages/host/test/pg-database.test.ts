@@ -82,6 +82,7 @@ async function turn(
     loadCatalog: false,
     storage,
   });
+
   fakeRuntime(host, work, `re: ${text}`);
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
@@ -120,6 +121,7 @@ async function said(dataDir: string, storage: Storage, threadId: string) {
     loadCatalog: false,
     storage,
   });
+
   const client = connectInMemory(
     host.dispatcher(() => ({}) as never),
     host.events,

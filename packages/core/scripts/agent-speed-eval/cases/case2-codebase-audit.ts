@@ -524,6 +524,7 @@ async function gradeCase2(
     'test',
     '__hidden_grade__.test.ts',
   );
+
   await writeFile(hiddenPath, HIDDEN_GRADING_TEST, 'utf8');
 
   let testOutput = '';
@@ -545,6 +546,7 @@ async function gradeCase2(
     const passed = new RegExp(`✔ CHECK_${i}:|ok \\d+ - CHECK_${i}:`).test(
       testOutput,
     );
+
     checks.push({
       name: `hidden_test_check_${i}`,
       passed,
@@ -632,6 +634,7 @@ export async function setupCase2(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
     path.join(os.tmpdir(), 'rokura-eval-case2-'),
   );
+
   const files = buildRepoFiles();
 
   for (const [rel, content] of Object.entries(files)) {

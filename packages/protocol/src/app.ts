@@ -221,10 +221,12 @@ export const AppProposal = z.discriminatedUnion('domain', [
      */
     newWorktree: z
       .object({
-        /** The new branch. */
+        /** The new branch, or the existing one to check out when `existing` is true. */
         branch: z.string().min(1).max(200),
-        /** The branch it's cut from. */
-        base: z.string().min(1).max(200),
+        /** The branch it's cut from; null when it opens an existing branch. */
+        base: z.string().min(1).max(200).nullable(),
+        /** Open `branch` as it exists (local or remote) rather than cutting a new one from `base`. */
+        existing: z.boolean().optional(),
       })
       .optional(),
     /**

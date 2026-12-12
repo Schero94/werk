@@ -29,6 +29,8 @@ const STAGE_DESCRIPTIONS: Record<string, string> = {
     'Builds the change end to end with clean, architecturally sound code scoped strictly to what is necessary.',
   proof:
     'Showcases visual before/after proof (videos, screenshots, live preview cards) alongside scannable check results so you can verify the fix directly in the UI.',
+  'prepare-pr':
+    'Moves here only after your approval. Creates or assigns a ticket, aligns the branch name, opens the PR, and monitors CI plus Devhub and Cubic reviews until green.',
 };
 
 export function BoardOnboarding({
@@ -111,18 +113,20 @@ export function BoardOnboarding({
 
   let setupSummary: string;
 
+  const stageCount = DEFAULT_BOARD_STAGES.length;
+
   if (botsToCreate === 0) {
-    setupSummary = `Sets up the 3 stages and connects your existing board bots to ${project.name}.`;
+    setupSummary = `Sets up the ${stageCount} stages and connects your existing board bots to ${project.name}.`;
   } else if (botsToCreate === DEFAULT_BOARD_BOTS.length) {
-    setupSummary = `Creates the 3 stages and ${DEFAULT_BOARD_BOTS.length} bots for ${project.name}.`;
+    setupSummary = `Creates the ${stageCount} stages and ${DEFAULT_BOARD_BOTS.length} bots for ${project.name}.`;
   } else {
-    setupSummary = `Sets up the 3 stages for ${project.name} (reuses existing board bots, creates ${botsToCreate} missing).`;
+    setupSummary = `Sets up the ${stageCount} stages for ${project.name} (reuses existing board bots, creates ${botsToCreate} missing).`;
   }
 
   return (
     <div className="relative isolate flex h-full min-h-0 flex-1 flex-col overflow-y-auto text-ink">
       <PixelDither />
-      <div className="mx-auto flex w-full max-w-[820px] flex-1 flex-col justify-center gap-6 px-6 py-10">
+      <div className="mx-auto flex w-full max-w-[960px] flex-1 flex-col justify-center gap-6 px-6 py-10">
         {/* Header */}
         <div className="flex flex-col gap-2">
           <div className="inline-flex w-fit items-center gap-1.5 rounded-full border border-hairline-soft bg-surface-card px-2.5 py-1 text-[11.5px] font-medium text-muted-ink">
@@ -133,15 +137,15 @@ export function BoardOnboarding({
             Ship bug fixes and features with built-in proof
           </h1>
           <p className="max-w-[620px] text-[13.5px] leading-relaxed text-muted-ink">
-            Each task gets its own worktree and moves through three fixed
-            stages. Precreated bots challenge and harden every stage before it
-            reaches your final review. You can edit any stage&apos;s
-            instructions or add more bots anytime.
+            Each task gets its own worktree and moves through four fixed stages.
+            Precreated bots challenge and harden every stage before it reaches
+            your final review. You can edit any stage&apos;s instructions or add
+            more bots anytime.
           </p>
         </div>
 
         {/* Preset stages + bots */}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
           {DEFAULT_BOARD_STAGES.map((stage, idx) => {
             const stageBots = DEFAULT_BOARD_BOTS.filter(
               b => b.stageId === stage.id,
@@ -170,31 +174,33 @@ export function BoardOnboarding({
                   {STAGE_DESCRIPTIONS[stage.id] ?? stage.prompt}
                 </p>
 
-                <div className="flex flex-col gap-1.5 border-t border-hairline-soft pt-2.5">
-                  {stageBots.map(bot => (
-                    <div
-                      key={bot.name}
-                      className="flex items-start gap-2 rounded-[9px] bg-surface-card/80 px-2.5 py-2"
-                    >
-                      <span className="mt-0.5 shrink-0">
-                        <BotFace
-                          face={bot.face}
-                          shape={bot.shape}
-                          size={18}
-                          seed={bot.name}
-                        />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[12px] font-medium text-ink">
-                          {bot.name}
-                        </div>
-                        <div className="text-[11px] leading-snug text-muted-soft">
-                          {bot.summary}
+                {stageBots.length > 0 && (
+                  <div className="flex flex-col gap-1.5 border-t border-hairline-soft pt-2.5">
+                    {stageBots.map(bot => (
+                      <div
+                        key={bot.name}
+                        className="flex items-start gap-2 rounded-[9px] bg-surface-card/80 px-2.5 py-2"
+                      >
+                        <span className="mt-0.5 shrink-0">
+                          <BotFace
+                            face={bot.face}
+                            shape={bot.shape}
+                            size={18}
+                            seed={bot.name}
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12px] font-medium text-ink">
+                            {bot.name}
+                          </div>
+                          <div className="text-[11px] leading-snug text-muted-soft">
+                            {bot.summary}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}

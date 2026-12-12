@@ -116,12 +116,21 @@ const LEGACY_PREPARE_PROMPT = [
   'In both cases, return with clear confidence and concrete evidence. Address any relevant challenges or gaps raised by stage bots before moving on. When ready, move this thread to Build with loop_board.',
 ].join('\n');
 
+const LEGACY_PROOF_PROMPT = [
+  'Collect concrete before/after proof for human review: videos, screenshots, interactive previews, benchmarks, and check or test outputs. Visual proof is essential for the end user to agree that the change actually fixes their issue.',
+  '',
+  'For any UI, visual, or user-facing behavior change, showcase before/after videos, screenshots, or an interactive comparison in a live preview card using show_page (build a folder in this thread’s pages folder with the video/image assets and an index.html comparison page, then pass dir to show_page) so the user can watch and inspect the fix directly in the UI. Pair it with show_view for scannable check results, metrics, and clickable links, and use interactive show_page previews or other UI elements whenever they help the user verify the outcome. Do not rely on prose or metrics tables alone when the user needs to see the behavior.',
+  '',
+  'Keep accompanying text brief and clear without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then call loop_board with action "move" to mark the task done.',
+].join('\n');
+
 function parseLegacyBoardTaskMessage(
   trimmed: string,
 ): BoardStageMessageInfo | null {
   const candidates = [
     ...DEFAULT_BOARD_STAGES.map(s => ({name: s.name, prompt: s.prompt.trim()})),
     {name: 'Prepare', prompt: LEGACY_PREPARE_PROMPT},
+    {name: 'Proof', prompt: LEGACY_PROOF_PROMPT},
   ];
 
   for (const stage of candidates) {

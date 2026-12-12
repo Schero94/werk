@@ -1410,7 +1410,9 @@ export function boardService(ctx: AppContext) {
         const nextStage = stages[curIdx + 1];
 
         const nextStep = nextStage
-          ? `call loop_board (action: "move") to advance to ${nextStage.name} and end your turn immediately so the ${nextStage.name} turn can start`
+          ? currentStage.gate === 'you'
+            ? `call loop_board (action: "move") to request approval to advance to ${nextStage.name} and end your turn immediately`
+            : `call loop_board (action: "move") to advance to ${nextStage.name} and end your turn immediately so the ${nextStage.name} turn can start`
           : `call loop_board (action: "move") to mark ${currentStage.name} done`;
 
         const heldFeedback =

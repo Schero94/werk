@@ -1,6 +1,6 @@
 {
   "name": "@n8n-loop/desktop",
-  "version": "0.1.72",
+  "version": "0.1.73",
   "private": true,
   "description": "n8n Loop, a coding agent for your repositories",
   "author": "Riqwan",
@@ -39,6 +39,7 @@
     "@n8n-loop/protocol": "workspace:*",
     "@n8n-loop/sandbox": "workspace:*",
     "@n8n-loop/telemetry": "workspace:*",
+    "@posthog/cli": "0.20.2",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

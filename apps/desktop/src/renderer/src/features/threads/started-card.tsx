@@ -337,7 +337,11 @@ function StartedRow({
           <BranchLine
             branch={proposal.newWorktree.branch}
             kind="worktree"
-            note={`new worktree from ${proposal.newWorktree.base}`}
+            note={
+              proposal.newWorktree.existing || !proposal.newWorktree.base
+                ? 'new worktree'
+                : `new worktree from ${proposal.newWorktree.base}`
+            }
           />
         ) : (
           chosen && (
