@@ -44,8 +44,8 @@ function styled<T extends keyof JSX.IntrinsicElements>(
 }
 
 // Gaps between blocks are well over the line gap, so where a paragraph or point ends is visible (WCAG 1.4.8).
-const BLOCK = 'mb-[1.1em]';
-const HEADING = 'mt-6 mb-2 type-h3 text-ink';
+const BLOCK = 'mb-[0.95em]';
+const HEADING = 'mt-5 mb-1.5 type-h3 [--text-h3-size:15px] text-ink';
 const LIST = cn(BLOCK, 'pl-[22px] [li>&]:mt-[3px] [li>&]:mb-0');
 const CELL = 'border-b border-hairline-soft px-3 py-1.5 text-left';
 // A solid underline in the text's own colour marks a file, without depending on telling pink from grey (WCAG 1.4.1).
@@ -239,9 +239,9 @@ const components: Components = {
       <li
         {...props}
         className={cn(
-          'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.7em]',
+          'my-[3px] marker:text-muted-ink [[data-roomy]>&]:my-[0.45em]',
           lead &&
-            '[[data-roomy]>&]:mt-[1.1em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
+            '[[data-roomy]>&]:mt-[0.85em] [[data-roomy]>&]:first:mt-0 [[data-roomy]>&]:[&>strong:first-child]:mb-0.5 [[data-roomy]>&]:[&>strong:first-child]:block',
           className,
         )}
       />
@@ -253,8 +253,8 @@ const components: Components = {
   ),
   hr: styled('hr', 'my-4 border-t border-hairline'),
   // type-h3 sorts after text-[…] utilities, so the larger sizes go through its size variable.
-  h1: styled('h1', cn(HEADING, '[--text-h3-size:19px]')),
-  h2: styled('h2', cn(HEADING, '[--text-h3-size:17px]')),
+  h1: styled('h1', cn(HEADING, '[--text-h3-size:18px]')),
+  h2: styled('h2', cn(HEADING, '[--text-h3-size:16px]')),
   h3: styled('h3', HEADING),
   h4: styled('h4', HEADING),
   strong: ({node: _node, className, children, ...props}) => (
@@ -265,7 +265,7 @@ const components: Components = {
   table: ({node: _node, className, ...props}) => (
     <div className={cn(BLOCK, 'overflow-x-auto')}>
       <table
-        className={cn('border-collapse text-[13.5px]', className)}
+        className={cn('border-collapse text-[13px]', className)}
         {...props}
       />
     </div>

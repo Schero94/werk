@@ -900,9 +900,9 @@ export const ComposerInput = forwardRef<
           'py-1 whitespace-pre-wrap wrap-break-word text-ink outline-none',
           'empty:before:pointer-events-none empty:before:text-muted-soft empty:before:content-[attr(data-placeholder)]',
           fill
-            ? 'min-h-0 flex-1 overflow-y-auto text-[15px]/[1.65] max-md:text-[16px]/[1.55]'
+            ? 'min-h-0 flex-1 overflow-y-auto text-[14px]/[1.55] max-md:text-[16px]/[1.55]'
             : cn(
-                'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14.5px]/[1.5] max-md:text-[16px]/[1.45]',
+                'max-h-[min(40vh,calc(12lh+0.5rem))] overflow-y-auto text-[14px]/[1.5] max-md:text-[16px]/[1.45]',
                 minLines === 4
                   ? 'min-h-[calc(4lh+0.5rem)]'
                   : 'min-h-[calc(2lh+0.5rem)]',

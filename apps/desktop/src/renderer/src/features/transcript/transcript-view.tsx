@@ -1800,7 +1800,7 @@ function GroupedItemBody({
       if (inBot)
         return (
           <div
-            className="min-w-0 rounded-[20px] rounded-tl-[6px] bg-surface-card px-4 py-2.5 text-[15px] leading-[1.55] wrap-break-word text-ink dark:bg-surface-strong"
+            className="min-w-0 rounded-[20px] rounded-tl-[6px] bg-surface-card px-4 py-2.5 type-body leading-[1.55] wrap-break-word text-ink dark:bg-surface-strong"
             data-quote="reply"
             data-quote-item={item.id}
           >
@@ -1811,7 +1811,7 @@ function GroupedItemBody({
       return (
         // Prose lines stop at 72 characters (WCAG 1.4.8 asks for at most 80); code blocks and tables keep the full width.
         <div
-          className="text-[15px] leading-[1.6] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]"
+          className="type-body leading-[1.55] wrap-break-word text-prose [&_:is(p,li,blockquote,h1,h2,h3,h4)]:max-w-[72ch]"
           data-quote="reply"
           data-quote-item={item.id}
         >
@@ -2055,7 +2055,7 @@ function BotStatusLine({
         <TooltipTrigger render={<span className="cursor-default px-4" />}>
           <span
             className={cn(
-              'text-[15px]',
+              'type-body',
               awaiting
                 ? 'text-muted-ink'
                 : // Light passing over the words, left to right, while it works.
