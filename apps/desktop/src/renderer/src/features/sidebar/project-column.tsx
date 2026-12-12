@@ -4,32 +4,33 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {ClockIcon, Columns3Icon, LayoutGridIcon} from 'lucide-react';
-import {type ReactNode, useMemo, useRef, useState} from 'react';
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  Columns3Icon,
+  LayoutGridIcon,
+  SearchIcon,
+  XIcon,
+} from 'lucide-react';
+import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
-import {
-  ComposeIcon,
-  MoreIcon,
-  PlusIcon,
-  TerminalIcon,
-} from '@/components/icons';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import {ComposeIcon, PlusIcon, TerminalIcon} from '@/components/icons';
+import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {
+  keptDrafts,
   useHasDraft,
   useNewThreadDraftKeys,
 } from '@/features/composer/kept-drafts';
+import {segmentsToText} from '@/features/composer/segments';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, type Place} from '@/lib/places';
 import {useGlide} from '@/lib/use-glide';
+import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
 import {useMachineSide, useSwitchable} from './machine-side';
@@ -48,13 +49,7 @@ import {
 import {ProjectMenu} from './project-section';
 import {ProjectThreadRow} from './project-thread-row';
 import {ProjectThreads} from './project-threads';
-import {
-  SidebarAction,
-  SidebarNav,
-  SidebarScroll,
-  SidebarSection,
-  SidebarTop,
-} from './sidebar-parts';
+import {SidebarAction, SidebarScroll, SidebarTop} from './sidebar-parts';
 import {ThreadListRow} from './thread-list-row';
 import {threadPlace} from './thread-place';
 import {
@@ -244,9 +239,13 @@ export function ProjectColumn({
     [own],
   );
 
+  const showMachineSwitch = !plain && cloudOn && switchable;
+  const showToolbar = showMachineSwitch || canCreateWorktree;
+
   return (
     <>
       <SidebarTop
+        className="h-10"
         title={project.name}
         icon={
           <button
@@ -257,113 +256,109 @@ export function ProjectColumn({
             // 24px to hover, but it takes the 16px of a row's icon, so the name lines up with the rows' text.
             className="-mx-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) hover:bg-hairline-soft"
           >
-            <ProjectGlyph icon={project.icon} size={16} />
+            <ProjectGlyph icon={project.icon} size={15} />
           </button>
         }
         actions={
-          <ProjectMenu
-            project={project}
-            threadIds={plain ? allIds : undefined}
-            onEdit={() => onEditProject(project)}
-            extra={
-              plain && (
-                <>
-                  {onOpenTerminal && (
-                    <DropdownMenuItem
-                      onClick={() =>
-                        onOpenTerminal({
-                          projectId: project.id,
-                          worktreeId: null,
-                        })
-                      }
-                    >
-                      <TerminalIcon size={13} />
-                      Open terminal
-                    </DropdownMenuItem>
-                  )}
-                </>
-              )
-            }
-          />
+          <>
+            <NewThreadAction active={drafting} onClick={newThread} />
+            <ProjectMenu
+              project={project}
+              threadIds={plain ? allIds : undefined}
+              onEdit={() => onEditProject(project)}
+              extra={
+                plain && (
+                  <>
+                    {onOpenTerminal && (
+                      <DropdownMenuItem
+                        onClick={() =>
+                          onOpenTerminal({
+                            projectId: project.id,
+                            worktreeId: null,
+                          })
+                        }
+                      >
+                        <TerminalIcon size={13} />
+                        Open terminal
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                )
+              }
+            />
+          </>
         }
       />
-      <SidebarScroll className="pt-0.5">
-        {/* The workspace's own page: every thread in it, with none open. */}
-        <div className="flex flex-col gap-0.5 pb-1">
-          <SidebarNav
-            active={overviewOpen}
-            aria-current={overviewOpen ? 'page' : undefined}
+      {/* The workspace's own pages: compact 2-up row above the scrolling threads list. */}
+      <div
+        className={cn(
+          'grid shrink-0 gap-1 border-b border-hairline-soft/70 px-2.5 pb-2',
+          boardOn ? 'grid-cols-2' : 'grid-cols-1',
+        )}
+      >
+        <button
+          type="button"
+          aria-current={overviewOpen ? 'page' : undefined}
+          onClick={() => {
+            onOpenThread?.();
+            void host.openOverview(project.id);
+          }}
+          className={cn(
+            'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast)',
+            overviewOpen
+              ? 'bg-selected text-ink'
+              : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
+          )}
+        >
+          <LayoutGridIcon size={13} className="shrink-0" />
+          <span className="truncate">Overview</span>
+        </button>
+        {boardOn && (
+          <button
+            type="button"
+            aria-current={boardOpen ? 'page' : undefined}
             onClick={() => {
               onOpenThread?.();
-              void host.openOverview(project.id);
+              void host.openBoard(project.id);
             }}
+            className={cn(
+              'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-(--radius-sm) px-2 text-[12px] font-medium transition-colors duration-(--duration-fast)',
+              boardOpen
+                ? 'bg-selected text-ink'
+                : 'bg-hairline-soft/40 text-muted-ink hover:bg-floor-hover hover:text-ink',
+            )}
           >
-            <LayoutGridIcon size={14} />
-            Overview
-          </SidebarNav>
-          {boardOn && (
-            <SidebarNav
-              active={boardOpen}
-              aria-current={boardOpen ? 'page' : undefined}
-              onClick={() => {
-                onOpenThread?.();
-                void host.openBoard(project.id);
-              }}
-            >
-              <Columns3Icon size={14} />
-              <span className="flex-1 truncate">Board</span>
-              {boardAttention > 0 && (
-                <span className="rounded-full bg-warning-ink/15 px-1.5 py-0.5 text-[10.5px] font-medium text-warning-ink tabular-nums">
-                  {boardAttention}
-                </span>
-              )}
-            </SidebarNav>
-          )}
-        </div>
-        <SidebarSection
-          // 6px down puts the caption level with the rail's Projects button, as the header is with the logo.
-          className={plain ? 'mt-1.5' : 'mt-1.5 mb-2'}
-          action={
-            <span className="flex items-center gap-1">
-              {!plain && cloudOn && switchable && (
-                <MachineSwitch value={side} onChange={setSide} threads={own} />
-              )}
-              {/* The worktrees below register their dialog once they've read git. */}
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <SidebarAction
-                      aria-label="Thread actions"
-                      title="Thread actions"
-                    />
-                  }
-                >
-                  <MoreIcon size={14} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  className="min-w-44"
-                >
-                  <DropdownMenuItem onClick={newThread}>
-                    <ComposeIcon size={13} />
-                    New thread
-                  </DropdownMenuItem>
-                  {canCreateWorktree && (
-                    <DropdownMenuItem
-                      onClick={() => requestNewWorktree(project.id)}
-                    >
-                      <PlusIcon size={13} />
-                      New worktree…
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </span>
-          }
-        >
-          Threads
-        </SidebarSection>
+            <Columns3Icon size={13} className="shrink-0" />
+            <span className="truncate">Board</span>
+            {boardAttention > 0 && (
+              <span className="rounded-full bg-warning-ink/15 px-1.5 py-px text-[10px] font-medium text-warning-ink tabular-nums">
+                {boardAttention}
+              </span>
+            )}
+          </button>
+        )}
+      </div>
+      <SidebarScroll className="pt-2">
+        {showToolbar && (
+          <div className="mb-1.5 flex items-center justify-between px-1.5">
+            {showMachineSwitch ? (
+              <MachineSwitch value={side} onChange={setSide} threads={own} />
+            ) : (
+              <span className="px-0.5 type-caption font-medium uppercase tracking-wide text-muted-soft">
+                Threads
+              </span>
+            )}
+            {canCreateWorktree && (
+              <SidebarAction
+                aria-label="New worktree"
+                title="New worktree"
+                onClick={() => requestNewWorktree(project.id)}
+              >
+                <PlusIcon size={13} />
+              </SidebarAction>
+            )}
+          </div>
+        )}
         {!plain ? (
           <ProjectThreads
             project={project}
@@ -472,8 +467,17 @@ export function HomeColumn({
   onNewThread?: () => void;
   onOpenThread?: () => void;
 }): ReactNode {
-  // Ten recent threads, then ten more at a time.
   const [limit, setLimit] = useState(RECENT_PAGE);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [mergedOpen, setMergedOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (searchOpen) searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  const normalizedQuery = query.trim().toLowerCase();
 
   const recent = useMemo(() => {
     return [...threads].sort(byRecent).filter(t => {
@@ -481,13 +485,42 @@ export function HomeColumn({
       if (t.reviewOf) return false;
       // A bot's own thread is opened from its conversation.
       if (t.privateTo) return false;
-
       // Runs of the old automations are listed with the bot that took each over.
-      return !t.automationId;
-    });
-  }, [threads]);
+      if (t.automationId) return false;
 
-  useArchiveOrder(recent);
+      if (normalizedQuery) {
+        const projectName = projectById.get(t.projectId)?.name ?? '';
+
+        return (
+          t.title.toLowerCase().includes(normalizedQuery) ||
+          projectName.toLowerCase().includes(normalizedQuery)
+        );
+      }
+
+      return true;
+    });
+  }, [threads, normalizedQuery, projectById]);
+
+  const {activeRecent, mergedRecent} = useMemo(() => {
+    const active: ThreadSummary[] = [];
+    const merged: ThreadSummary[] = [];
+
+    for (const t of recent) {
+      const finished = threadFinishedState(t, projectById.get(t.projectId));
+      if (finished) merged.push(t);
+      else active.push(t);
+    }
+
+    return {activeRecent: active, mergedRecent: merged};
+  }, [recent, projectById]);
+
+  const mergedExpanded = mergedOpen || Boolean(normalizedQuery);
+  const archiveOrder = useMemo(
+    () => (mergedExpanded ? [...activeRecent, ...mergedRecent] : activeRecent),
+    [activeRecent, mergedRecent, mergedExpanded],
+  );
+
+  useArchiveOrder(archiveOrder);
 
   // New threads being shaped, across projects: above the recent ones, the last edited first.
   const draftKeys = useNewThreadDraftKeys();
@@ -519,33 +552,114 @@ export function HomeColumn({
       )
         return [];
 
+      if (normalizedQuery) {
+        const draftText = segmentsToText(keptDrafts.get(`new:${id}`) ?? []);
+        const matches =
+          project.name.toLowerCase().includes(normalizedQuery) ||
+          draftText.toLowerCase().includes(normalizedQuery);
+
+        if (!matches) return [];
+      }
+
       return [{id, project, place}];
     });
-  }, [draftKeys, projectById]);
+  }, [draftKeys, projectById, normalizedQuery]);
 
-  const shown = recent.slice(0, limit);
+  const shown = activeRecent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);
   useGlide(
     list,
     shown.map(t => t.id),
   );
 
+  const renderThreadRow = (t: ThreadSummary) => {
+    const project = projectById.get(t.projectId);
+    const place = threadPlace(
+      t,
+      project,
+      project ? localBranchOf(project) : null,
+      project ? cloudBranchOf(project) : null,
+    );
+
+    const finished = threadFinishedState(t, project);
+    const note =
+      finished === 'merged'
+        ? 'Merged'
+        : finished === 'deleted'
+          ? 'Deleted'
+          : null;
+
+    return (
+      <ThreadListRow
+        key={t.id}
+        thread={t}
+        active={t.id === workspace.activeThreadId}
+        icon={
+          project && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    className="flex items-center justify-center"
+                    aria-label={project.name}
+                  />
+                }
+              >
+                <ProjectGlyph icon={project.icon} size={14} />
+              </TooltipTrigger>
+              <TooltipContent side="right" sideOffset={6}>
+                <span>{project.name}</span>
+                {place && (
+                  <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
+                    {place.label}
+                  </span>
+                )}
+              </TooltipContent>
+            </Tooltip>
+          )
+        }
+        title={[t.title, project?.name, place?.label]
+          .filter(Boolean)
+          .join(' · ')}
+        note={note}
+        dimmed={Boolean(finished)}
+        onOpen={onOpenThread}
+      />
+    );
+  };
+
   return (
     <>
       <SidebarTop
+        className="h-10"
         title="Recent"
         icon={
           <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
-            <ClockIcon size={15} />
+            <ClockIcon size={14} />
           </span>
         }
-      />
-      <SidebarScroll className="pt-0.5">
-        <SidebarSection
-          // Level with the rail's Projects button, as in a project's column.
-          className="mt-1.5"
-          action={
-            onNewThread && (
+        actions={
+          <>
+            <SidebarAction
+              aria-label="Filter threads"
+              title="Filter threads"
+              aria-pressed={searchOpen}
+              onClick={() => {
+                setSearchOpen(v => {
+                  if (v) setQuery('');
+
+                  return !v;
+                });
+              }}
+              className={
+                searchOpen
+                  ? 'bg-selected text-ink hover:bg-selected'
+                  : undefined
+              }
+            >
+              <SearchIcon size={13} />
+            </SidebarAction>
+            {onNewThread && (
               // The new thread view keeps the button lit.
               <NewThreadAction
                 active={
@@ -556,11 +670,42 @@ export function HomeColumn({
                 }
                 onClick={onNewThread}
               />
-            )
-          }
-        >
-          Threads
-        </SidebarSection>
+            )}
+          </>
+        }
+      />
+      {searchOpen && (
+        <div className="shrink-0 px-2.5 pb-1.5">
+          <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-surface/60 px-2">
+            <SearchIcon size={12} className="shrink-0 text-muted-soft" />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape') {
+                  setQuery('');
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="Filter threads..."
+              aria-label="Filter threads"
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted-soft"
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear filter"
+                onClick={() => setQuery('')}
+                className="cursor-pointer text-muted-soft hover:text-ink"
+              >
+                <XIcon size={11} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      <SidebarScroll className="pt-0.5">
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem
@@ -575,79 +720,56 @@ export function HomeColumn({
             />
           ))}
         </ul>
-        {recent.length === 0 ? (
+        {activeRecent.length === 0 && mergedRecent.length === 0 ? (
           drafts.length === 0 && (
             <p className="px-2 py-1 type-small text-muted-ink">
-              Your threads will show up here.
+              {normalizedQuery
+                ? 'No matching threads.'
+                : 'Your threads will show up here.'}
             </p>
           )
         ) : (
-          <ul ref={list} className="flex flex-col gap-px">
-            {shown.map(t => {
-              const project = projectById.get(t.projectId);
-              const place = threadPlace(
-                t,
-                project,
-                project ? localBranchOf(project) : null,
-                project ? cloudBranchOf(project) : null,
-              );
-
-              const finished = threadFinishedState(t, project);
-              const note =
-                finished === 'merged'
-                  ? 'Merged'
-                  : finished === 'deleted'
-                    ? 'Deleted'
-                    : null;
-
-              return (
-                <ThreadListRow
-                  key={t.id}
-                  thread={t}
-                  active={t.id === workspace.activeThreadId}
-                  icon={
-                    project && (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <span
-                              className="flex items-center justify-center"
-                              aria-label={project.name}
-                            />
-                          }
-                        >
-                          <ProjectGlyph icon={project.icon} size={14} />
-                        </TooltipTrigger>
-                        <TooltipContent side="right" sideOffset={6}>
-                          <span>{project.name}</span>
-                          {place && (
-                            <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
-                              {place.label}
-                            </span>
-                          )}
-                        </TooltipContent>
-                      </Tooltip>
-                    )
-                  }
-                  title={[t.title, project?.name, place?.label]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  note={note}
-                  dimmed={Boolean(finished)}
-                  onOpen={onOpenThread}
-                />
-              );
-            })}
-          </ul>
+          <>
+            {shown.length > 0 && (
+              <ul ref={list} className="flex flex-col gap-px">
+                {shown.map(renderThreadRow)}
+              </ul>
+            )}
+            {/* The chevrons sit in the project icons' column. */}
+            <MoreFewer
+              more={Math.min(RECENT_PAGE, activeRecent.length - shown.length)}
+              fewer={limit > RECENT_PAGE}
+              onMore={() => setLimit(limit + RECENT_PAGE)}
+              onFewer={() => setLimit(RECENT_PAGE)}
+              className="mt-px px-2"
+            />
+            {mergedRecent.length > 0 && (
+              <div className="mt-2 border-t border-hairline-soft/60 pt-1.5">
+                <button
+                  type="button"
+                  aria-expanded={mergedExpanded}
+                  onClick={() => setMergedOpen(v => !v)}
+                  className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-[11px] font-medium text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+                >
+                  {mergedExpanded ? (
+                    <ChevronDownIcon size={12} />
+                  ) : (
+                    <ChevronRightIcon size={12} />
+                  )}
+                  <span>Merged</span>
+                  <span className="ml-auto tabular-nums">
+                    {mergedRecent.length}
+                  </span>
+                </button>
+                {mergedExpanded && (
+                  <ul className="mt-0.5 flex flex-col gap-px">
+                    {mergedRecent.map(renderThreadRow)}
+                  </ul>
+                )}
+              </div>
+            )}
+          </>
         )}
-        {/* The chevrons sit in the project icons' column. */}
-        <MoreFewer
-          more={Math.min(RECENT_PAGE, recent.length - shown.length)}
-          fewer={limit > RECENT_PAGE}
-          onMore={() => setLimit(limit + RECENT_PAGE)}
-          onFewer={() => setLimit(RECENT_PAGE)}
-          className="mt-px px-2"
-        />
       </SidebarScroll>
       {footer}
     </>

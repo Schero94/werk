@@ -24,7 +24,7 @@ export function MachineSwitch({
     <span
       role="tablist"
       aria-label="Machine"
-      className="flex shrink-0 items-center gap-px"
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-(--radius-xs) bg-hairline-soft/60 p-0.5"
     >
       {(['local', 'cloud'] as const).map(side => {
         const Icon = side === 'local' ? LaptopIcon : CloudIcon;
@@ -55,16 +55,13 @@ export function MachineSwitch({
             }}
             onPointerDown={e => e.stopPropagation()}
             className={cn(
-              'relative flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) transition-colors duration-(--duration-fast)',
-              on
-                ? 'bg-hairline-soft text-ink'
-                : 'text-muted-soft hover:bg-hairline-soft hover:text-ink',
+              'relative flex h-[18px] cursor-pointer items-center gap-1 rounded-[3px] px-1.5 text-[11px] font-medium transition-colors duration-(--duration-fast)',
+              on ? 'bg-selected text-ink' : 'text-muted-soft hover:text-ink',
             )}
           >
-            <Icon size={12} />
-            {need && (
-              <span className={cn('absolute top-0.5 right-0.5', need.dot)} />
-            )}
+            <Icon size={11} />
+            <span>{name}</span>
+            {need && <span className={cn('ml-0.5', need.dot)} />}
           </button>
         );
       })}

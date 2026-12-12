@@ -195,7 +195,7 @@ export function DraftItem({
     // Drafts share the one-line anatomy of `ThreadListRow`: optional project icon on Home, title, quiet "Draft"
     // note (hidden on hover/focus so the archive action doesn't squeeze the title), and the draft's age at the end.
     <li ref={row} data-archive-row={key} className="scroll-mt-10">
-      <SidebarRow active={active}>
+      <SidebarRow active={active} className="h-[28px]">
         <SidebarRowMain
           className="gap-2 pr-1"
           title={rowTitle}
@@ -226,10 +226,10 @@ export function DraftItem({
               </Tooltip>
             </span>
           )}
-          <SidebarLabel>{title}</SidebarLabel>
-          <SidebarMeta className="group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+          <SidebarLabel className="text-[12.5px]">{title}</SidebarLabel>
+          <span className="shrink-0 rounded bg-hairline-soft px-1 py-px text-[10px] font-medium text-muted-ink group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
             Draft
-          </SidebarMeta>
+          </span>
         </SidebarRowMain>
         {listed && (
           <SidebarRowActions inline>

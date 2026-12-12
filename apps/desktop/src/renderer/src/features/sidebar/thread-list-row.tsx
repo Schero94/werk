@@ -59,6 +59,7 @@ export function ThreadListRow({
       <SidebarRow
         active={active}
         className={cn(
+          'h-[28px]',
           dimmed &&
             !active &&
             !needsYou &&
@@ -77,7 +78,9 @@ export function ThreadListRow({
           {icon && (
             <span className="flex w-4 shrink-0 justify-center">{icon}</span>
           )}
-          <SidebarLabel className={cn(needsYou && 'font-medium text-ink')}>
+          <SidebarLabel
+            className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
+          >
             {thread.title}
           </SidebarLabel>
           {note && (
