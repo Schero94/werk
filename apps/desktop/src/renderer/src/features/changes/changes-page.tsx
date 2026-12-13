@@ -11,11 +11,13 @@ import {
   FileTextIcon,
   GitCommitHorizontalIcon,
   LoaderIcon,
+  MessageSquareIcon,
   SparklesIcon,
 } from 'lucide-react';
 import {
   type ComponentProps,
   type FormEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useMemo,
@@ -46,13 +48,9 @@ import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {askAsComment, type ReviewComment} from './review';
 import {
-  getReviewDrafts,
   getReviewSummary,
-  removeReviewDraft,
   type ReviewDraft,
   setReviewSummary,
-  startReviewDraft,
-  updateReviewDraftText,
 } from './review-drafts';
 import {useCommitFlow} from './use-commit-flow';
 import {useDiffLayout} from './use-diff-layout';
@@ -100,6 +98,7 @@ export function ChangesPage({
   onMode,
   running,
   onSend,
+  onSelect,
   git,
   onAskAgent,
   onCommitted,
@@ -118,6 +117,7 @@ export function ChangesPage({
   /** The agent is mid-turn, so it can't take the review yet. */
   running: boolean;
   onSend: (summary: string) => void;
+  onSelect: ReviewMenuProps['onSelect'];
 }) {
   const {comments, viewed, setComments: onComments} = review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
@@ -132,19 +132,7 @@ export function ChangesPage({
       review.generateGuide();
   };
 
-  const [draftsState, setDraftsState] = useState<{
-    threadId: string | null;
-    drafts: ReviewDraft[];
-  }>(() => ({
-    threadId: review.threadId,
-    drafts: getReviewDrafts(review.threadId),
-  }));
-
-  const drafts =
-    draftsState.threadId === review.threadId
-      ? draftsState.drafts
-      : getReviewDrafts(review.threadId);
-
+  const drafts = review.drafts.filter(d => !d.stage);
   const tree = useMemo(() => buildTree(changes), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
   // Files the user folded (true) or opened (false) by hand. Otherwise a file is open until it's marked viewed, so
@@ -245,9 +233,10 @@ export function ChangesPage({
           />
           <GroupSeparator />
           <ReviewMenu
-            threadId={review.threadId}
-            count={comments.length + review.quotes.length}
-            fromThread={review.quotes.length}
+            key={review.threadId}
+            review={review}
+            onSelect={onSelect}
+            grouped
             running={running}
             onSend={onSend}
           />
@@ -322,34 +311,13 @@ export function ChangesPage({
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
         onToggleViewed={() => toggleViewed(path)}
-        comments={comments.filter(c => c.path === path)}
+        comments={comments.filter(c => c.path === path && c.stage !== 'branch')}
         reviewing={comments.length > 0}
         drafts={drafts.filter(d => d.path === path)}
-        onStartDraft={d =>
-          setDraftsState({
-            threadId: review.threadId,
-            drafts: startReviewDraft(review.threadId, path, d),
-          })
-        }
-        onChangeDraft={(key, text) =>
-          updateReviewDraftText(review.threadId, key, text)
-        }
-        onCancelDraft={key =>
-          setDraftsState({
-            threadId: review.threadId,
-            drafts: removeReviewDraft(review.threadId, key),
-          })
-        }
-        onAddComment={(key, text) => {
-          const target = drafts.find(d => d.key === key);
-          if (!target) return;
-          const {key: _k, text: _t, ...where} = target;
-          onComments([...comments, {id: crypto.randomUUID(), text, ...where}]);
-          setDraftsState({
-            threadId: review.threadId,
-            drafts: removeReviewDraft(review.threadId, key),
-          });
-        }}
+        onStartDraft={d => review.startDraft(path, d)}
+        onChangeDraft={review.changeDraft}
+        onCancelDraft={review.cancelDraft}
+        onAddComment={review.addComment}
         onAsk={
           asking
             ? (key, question) => {
@@ -357,10 +325,7 @@ export function ChangesPage({
                 if (!target) return;
                 const {key: _k, text: _t, path: _p, ...where} = target;
                 review.ask({question, path, ...where});
-                setDraftsState({
-                  threadId: review.threadId,
-                  drafts: removeReviewDraft(review.threadId, key),
-                });
+                review.cancelDraft(key);
               }
             : undefined
         }
@@ -690,7 +655,7 @@ function AllReviewed({
       </div>
       {comments > 0 && (
         <Button size="sm" disabled={running} onClick={() => onSend('')}>
-          Send review
+          Send to agent
         </Button>
       )}
     </div>
@@ -971,36 +936,47 @@ function CommitMenu({
   );
 }
 
-function ReviewMenu({
-  threadId,
-  count,
-  fromThread,
-  running,
-  onSend,
-}: {
-  threadId: string | null;
-  /** Everything pending: comments on lines, and quotes from the thread, which go out with them. */
-  count: number;
-  fromThread: number;
+export interface ReviewMenuProps {
+  review: ReviewApi;
   running: boolean;
   onSend: (summary: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [summaryState, setSummaryState] = useState<{
-    threadId: string | null;
-    text: string;
-  }>(() => ({threadId, text: getReviewSummary(threadId)}));
+  onSelect: (comment: ReviewComment) => void;
+  grouped?: boolean;
+}
 
-  const summary =
-    summaryState.threadId === threadId
-      ? summaryState.text
-      : getReviewSummary(threadId);
+export function ReviewMenu({
+  review,
+  running,
+  onSend,
+  onSelect,
+  grouped,
+}: ReviewMenuProps): ReactNode {
+  const {threadId, comments, quotes} = review;
+  const count = comments.length + quotes.length;
+  const [open, setOpen] = useState(false);
+  const [summary, setSummary] = useState('');
 
   const updateSummary = (text: string) => {
-    setSummaryState({threadId, text});
+    setSummary(text);
     setReviewSummary(threadId, text);
   };
 
+  // A file can have distinct staged and branch diffs. Reopen the one the comment refers to.
+  const groups = useMemo(() => {
+    const files = new Map<string, {first: ReviewComment; total: number}>();
+
+    for (const comment of comments) {
+      const key = JSON.stringify([comment.path, comment.stage, comment.base]);
+      const group = files.get(key);
+
+      if (group) group.total++;
+      else files.set(key, {first: comment, total: 1});
+    }
+
+    return [...files.values()];
+  }, [comments]);
+
+  const fileCount = new Set(comments.map(c => c.path)).size;
   const canSend = !running && (count > 0 || summary.trim() !== '');
 
   const send = () => {
@@ -1017,12 +993,15 @@ function ReviewMenu({
         variant={count > 0 ? 'default' : 'ghost'}
         size="sm"
         className={cn(
-          'h-7 rounded-none border-0',
-          count === 0 && IN_GROUP,
-          GROUP_END,
+          grouped && 'h-7 rounded-none border-0',
+          grouped && count === 0 && IN_GROUP,
+          grouped && GROUP_END,
         )}
         aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
+        onClick={() => {
+          setSummary(getReviewSummary(threadId));
+          setOpen(!open);
+        }}
       >
         <span className="@3xl/toolbar:hidden">Review</span>
         <span className="hidden @3xl/toolbar:inline">Review changes</span>
@@ -1042,37 +1021,104 @@ function ReviewMenu({
             onClick={() => setOpen(false)}
           />
           <div className={POPOVER}>
-            <div className="border-b border-hairline px-3 py-2 type-body-strong text-ink">
-              Finish your review
+            <div className="flex items-center justify-between border-b border-hairline px-3 py-2">
+              <span className="type-body-strong text-ink">Review changes</span>
+              <span className="type-caption text-muted-ink">
+                {count} {count === 1 ? 'comment' : 'comments'} · {fileCount}{' '}
+                {fileCount === 1 ? 'file' : 'files'}
+              </span>
             </div>
-            <div className="p-3">
+            <div className="max-h-48 overflow-y-auto px-1.5 py-1.5">
+              {groups.map(({first, total}) => {
+                const parts = first.path.split('/');
+                const name = parts.pop();
+
+                return (
+                  <button
+                    key={first.id}
+                    onClick={() => {
+                      setOpen(false);
+                      onSelect(first);
+                    }}
+                    className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-selected"
+                  >
+                    <FileTextIcon
+                      size={16}
+                      className="shrink-0 text-muted-ink"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate type-small font-medium text-ink">
+                          {name}
+                        </span>
+                        <span className="truncate type-caption text-muted-soft">
+                          {parts.join('/')}
+                        </span>
+                        {first.stage && first.stage !== 'unstaged' && (
+                          <span className="truncate type-caption text-muted-soft">
+                            {first.base ?? first.stage}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 truncate type-caption text-muted-ink">
+                        {first.text}
+                      </div>
+                    </div>
+                    <span className="flex items-center gap-1 type-caption text-muted-ink">
+                      <MessageSquareIcon size={13} />
+                      {total}
+                    </span>
+                  </button>
+                );
+              })}
+              {quotes.length > 0 && (
+                <div className="px-2.5 py-1 type-caption text-muted-ink">
+                  {quotes.length} from the thread
+                </div>
+              )}
+              {running && (
+                <p className="px-2.5 py-1 type-caption text-muted-ink">
+                  Send when the agent finishes working.
+                </p>
+              )}
+            </div>
+            <div className="mx-3 mb-3 rounded-(--radius-sm) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
               <textarea
-                ref={el => el?.focus()}
                 value={summary}
-                rows={5}
-                placeholder="Leave a comment"
-                className={cn(FIELD, 'resize-y')}
+                rows={2}
+                autoFocus
+                aria-label="Review note"
+                placeholder="Add a note for the agent…"
+                className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
                 onChange={e => updateSummary(e.target.value)}
                 onKeyDown={e => {
-                  if (e.key === 'Escape') setOpen(false);
-                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send();
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setOpen(false);
+                  }
+
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    send();
+                  }
                 }}
               />
-              <p className="mt-2 type-caption text-muted-ink">
-                {running
-                  ? 'The agent is still working. Send the review when it finishes.'
-                  : count === 0
-                    ? 'No pending comments. Click the + beside a line to add one.'
-                    : `${count} pending ${count === 1 ? 'comment' : 'comments'}${fromThread > 0 ? ` (${fromThread === count ? 'all' : fromThread} from the thread)` : ''} will be sent to the agent.`}
-              </p>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-hairline px-3 py-2">
-              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button size="sm" disabled={!canSend} onClick={send}>
-                Submit review
-              </Button>
+
+              <div className="flex items-center justify-end gap-2 px-2 pb-2">
+                <span className="mr-auto px-1 type-caption text-muted-soft">
+                  ⌘ ↵
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button size="sm" disabled={!canSend} onClick={send}>
+                  Send to agent
+                </Button>
+              </div>
             </div>
           </div>
         </>

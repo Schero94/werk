@@ -14,6 +14,7 @@ import {
 } from '@/features/artifacts';
 import {AgentPanel} from '@/features/browser/agent-panel';
 import {BrowserView} from '@/features/browser/browser-view';
+import type {ReviewMenuProps} from '@/features/changes/changes-page';
 import {ToolView} from '@/features/tabs';
 import {cn} from '@/lib/utils';
 
@@ -70,8 +71,7 @@ export interface ThreadTabDeckProps {
   gitAt: Checkout | null;
   gitVersion: number;
   explorerKey: string | null;
-  viewed: ReadonlySet<string>;
-  onToggleViewed: (path: string) => void;
+  reviewMenu?: ReviewMenuProps;
   filePulse: number;
   askingClose: string | null;
   setAskingClose: (id: string | null) => void;
@@ -102,8 +102,7 @@ export function ThreadTabDeck({
   gitAt,
   gitVersion,
   explorerKey,
-  viewed,
-  onToggleViewed,
+  reviewMenu,
   filePulse,
   askingClose,
   setAskingClose,
@@ -256,12 +255,7 @@ export function ThreadTabDeck({
               scope={explorerKey ?? ''}
               active={at.shown}
               focused={at.focused}
-              viewed={viewed.has(t.path)}
-              onToggleViewed={
-                typeof gitAt === 'string'
-                  ? () => onToggleViewed(t.path)
-                  : undefined
-              }
+              reviewMenu={t.diff ? reviewMenu : undefined}
               pulse={filePulse}
               askClose={askingClose === t.id}
               onBack={onToChat}

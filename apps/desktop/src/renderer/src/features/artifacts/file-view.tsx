@@ -22,7 +22,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {ViewedToggle} from '@/features/changes/changes-page';
+import {
+  ReviewMenu,
+  type ReviewMenuProps,
+  ViewedToggle,
+} from '@/features/changes/changes-page';
 import {DiffLayoutToggle} from '@/features/changes/diff-layout';
 import {
   CompareEditor,
@@ -78,8 +82,7 @@ export function FileView({
   focused,
   pulse,
   askClose,
-  viewed,
-  onToggleViewed,
+  reviewMenu,
   onBack,
   onClose,
   onCancelClose,
@@ -91,9 +94,7 @@ export function FileView({
   at: Checkout | null;
   /** Bumps when the app changed git's index or HEAD, so the tab reads its file or diff again. */
   version: number;
-  /** A diff tab's mark in the thread's review; absent with no thread to keep it. */
-  viewed?: boolean;
-  onToggleViewed?: () => void;
+  reviewMenu?: ReviewMenuProps;
   /** The thread the tab belongs to: its unsaved edits are kept under it. */
   scope: string;
   active: boolean;
@@ -119,6 +120,7 @@ export function FileView({
 
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const review = reviewMenu?.review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
   const [view, setView] = useState<Rendered>(() =>
     getDraft(scope, tab.path)?.created ? 'source' : 'rendered',
@@ -397,6 +399,32 @@ export function FileView({
         {diff && (
           <DiffViewer
             path={tab.path}
+            comments={review?.comments.filter(
+              c =>
+                c.path === tab.path &&
+                ((!c.stage && tab.diff !== 'branch') ||
+                  (c.stage === tab.diff && c.base === tab.base)),
+            )}
+            drafts={review?.drafts.filter(
+              d =>
+                d.path === tab.path &&
+                d.stage === tab.diff &&
+                d.base === tab.base,
+            )}
+            onStartDraft={
+              review
+                ? d =>
+                    review.startDraft(tab.path, {
+                      ...d,
+                      stage: tab.diff,
+                      base: tab.base,
+                    })
+                : undefined
+            }
+            onChangeDraft={review?.changeDraft}
+            onCancelDraft={review?.cancelDraft}
+            onAddComment={review?.addComment}
+            onDeleteComment={review?.removeComment}
             original={diff.original}
             modified={diff.modified}
             sideBySide={diffLayout === 'split'}
@@ -558,8 +586,14 @@ export function FileView({
         {tab.diff && (
           <DiffLayoutToggle layout={diffLayout} onChange={setDiffLayout} />
         )}
-        {tab.diff && onToggleViewed && (
-          <ViewedToggle viewed={!!viewed} onToggle={onToggleViewed} />
+        {tab.diff && reviewMenu && (
+          <>
+            <ViewedToggle
+              viewed={reviewMenu.review.viewed.has(tab.path)}
+              onToggle={() => reviewMenu.review.toggleViewed(tab.path)}
+            />
+            <ReviewMenu key={reviewMenu.review.threadId} {...reviewMenu} />
+          </>
         )}
         {created && !conflict && !note && (
           <span className="shrink-0 type-caption text-muted-soft">

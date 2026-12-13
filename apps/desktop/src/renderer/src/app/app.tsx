@@ -56,6 +56,7 @@ import {
   anchor,
   ChangesBar,
   fileChanges,
+  formatReview,
   isDotfilePath,
   touchesFiles,
   fileStatus,
@@ -2305,6 +2306,22 @@ export function App() {
 
   /** The chat to the front; an open page stays open behind it, as a tab. */
   const toChat = () => dispatch({type: 'chat'});
+  const reviewMenu = {
+    review: reviewState,
+    running: transcript.running || sending,
+    onSelect: ({path, stage, base}: (typeof reviewState.comments)[number]) =>
+      onOpenDiffFile(path, stage ?? 'unstaged', base),
+    onSend: (summary: string) => {
+      const message = pendingComments
+        ? commentsMessage(reviewState, summary)
+        : formatReview([], summary);
+
+      void send(message, [], undefined, reviewState.threadId);
+      reviewState.clearAll();
+      closePage('changes');
+      toChat();
+    },
+  };
 
   // A page of the conversation (Context, Code Review, …), a tab of its own until it's closed.
   const pageTab = (
@@ -2782,7 +2799,7 @@ export function App() {
                   review={{
                     diffs,
                     changes: pageChanges,
-                    state: reviewState,
+                    menu: reviewMenu,
                     git,
                     mode: reviewMode,
                     onMode: setReviewMode,
@@ -2884,8 +2901,7 @@ export function App() {
           gitAt={gitAt}
           gitVersion={git.version + git.indexVersion}
           explorerKey={explorerKey}
-          viewed={viewed}
-          onToggleViewed={path => reviewState.toggleViewed(path)}
+          reviewMenu={typeof gitAt === 'string' ? reviewMenu : undefined}
           filePulse={filePulse}
           askingClose={askingClose}
           setAskingClose={setAskingClose}

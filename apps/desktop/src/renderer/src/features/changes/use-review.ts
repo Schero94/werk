@@ -22,6 +22,14 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import type {ReviewComment} from './review';
+import {
+  type Draft,
+  type ReviewDraft,
+  getReviewDrafts,
+  removeReviewDraft,
+  startReviewDraft,
+  updateReviewDraftText,
+} from './review-drafts';
 import type {LoadedDiff} from './use-file-diffs';
 
 /** How long changes settle before they're saved, so ticking through files writes once. */
@@ -33,6 +41,11 @@ type NewQuote = Omit<SavedQuote, 'id' | 'at'>;
 export interface ReviewApi {
   threadId: string | null;
   comments: ReviewComment[];
+  drafts: ReviewDraft[];
+  startDraft(path: string, draft: Draft): void;
+  changeDraft(key: string, text: string): void;
+  cancelDraft(key: string): void;
+  addComment(key: string, text: string): void;
   /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
   updateComment: (id: string, text: string) => void;
@@ -104,6 +117,14 @@ export function useReview(
   diffs: Map<string, LoadedDiff>,
   paths: string[],
 ): ReviewApi {
+  // All mounted tabs share the same drafts. Typing stays local to the editor.
+  const [, refreshDrafts] = useState(0);
+
+  const cancelDraft = (key: string) => {
+    removeReviewDraft(threadId, key);
+    refreshDrafts(n => n + 1);
+  };
+
   const [state, setState] = useState<{
     threadId: string | null;
     review: ReviewState;
@@ -204,7 +225,7 @@ export function useReview(
     void host.saveReview(p.threadId, latest.current).catch(() => {});
   }, []);
 
-  useEffect(() => flush, [threadId, flush]);
+  useLayoutEffect(() => flush, [threadId, flush]);
 
   const update = useCallback(
     (change: (r: ReviewState) => ReviewState) => {
@@ -424,6 +445,22 @@ export function useReview(
   return {
     threadId,
     comments: review.comments,
+    drafts: getReviewDrafts(threadId),
+    startDraft: (path, draft) => {
+      startReviewDraft(threadId, path, draft);
+      refreshDrafts(n => n + 1);
+    },
+    changeDraft: (key, text) => updateReviewDraftText(threadId, key, text),
+    cancelDraft,
+    addComment: (key, text) => {
+      const target = getReviewDrafts(threadId).find(d => d.key === key);
+      if (!target) return;
+      const {key: _key, ...where} = target;
+      const comment = {...where, id: crypto.randomUUID(), at: Date.now(), text};
+
+      update(r => ({...r, comments: [...r.comments, comment]}));
+      cancelDraft(key);
+    },
     setComments: comments =>
       update(r => {
         const known = new Set(r.comments.map(c => c.id));

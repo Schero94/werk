@@ -116,3 +116,29 @@ test('review summaries and ask drafts persist per key and clear when emptied', a
   setAskDraft('step:thread-1:core', '');
   assert.equal(getAskDraft('step:thread-1:core'), '');
 });
+
+test('comments on the same lines of different Git comparisons keep separate drafts', async () => {
+  const {startReviewDraft, updateReviewDraftText, getReviewDrafts} =
+    await load();
+
+  for (const base of ['main', 'release']) {
+    const list = startReviewDraft('branch-review', 'a.ts', {
+      ...sampleDraft(3),
+      stage: 'branch',
+      base,
+    });
+
+    const last = list.at(-1);
+
+    assert.ok(last);
+    updateReviewDraftText('branch-review', last.key, base);
+  }
+
+  assert.deepEqual(
+    getReviewDrafts('branch-review').map(d => [d.base, d.text]),
+    [
+      ['main', 'main'],
+      ['release', 'release'],
+    ],
+  );
+});

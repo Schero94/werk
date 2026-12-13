@@ -3,7 +3,7 @@ import type {ReviewComment} from './review';
 
 export type Draft = Pick<
   ReviewComment,
-  'side' | 'startLine' | 'endLine' | 'anchor' | 'code'
+  'stage' | 'base' | 'side' | 'startLine' | 'endLine' | 'anchor' | 'code'
 >;
 
 /** An in-progress line comment or question, kept per thread so navigating away never loses typed text. */
@@ -24,7 +24,9 @@ const MAX_THREADS = 50;
 const WRITE_DELAY = 300;
 
 export function draftKey(path: string, draft: Draft): string {
-  return `${path}\0${draft.side}:${draft.startLine}:${draft.endLine}:${draft.anchor}`;
+  const source = draft.stage ? `${draft.stage}\0${draft.base ?? ''}\0` : '';
+
+  return `${source}${path}\0${draft.side}:${draft.startLine}:${draft.endLine}:${draft.anchor}`;
 }
 
 function isReviewDraft(value: unknown): value is ReviewDraft {
@@ -32,6 +34,11 @@ function isReviewDraft(value: unknown): value is ReviewDraft {
   const d = value as Record<string, unknown>;
 
   return (
+    (d.stage === undefined ||
+      d.stage === 'staged' ||
+      d.stage === 'unstaged' ||
+      d.stage === 'branch') &&
+    (d.base === undefined || typeof d.base === 'string') &&
     typeof d.key === 'string' &&
     typeof d.path === 'string' &&
     (d.side === 'new' || d.side === 'old') &&

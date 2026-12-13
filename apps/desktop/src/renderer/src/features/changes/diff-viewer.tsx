@@ -1,3 +1,4 @@
+import {Trash2, UserRound} from 'lucide-react';
 import {
   type ReactNode,
   useEffect,
@@ -8,6 +9,7 @@ import {
 import {createRoot, type Root} from 'react-dom/client';
 
 import {Button} from '@/components/ui/button';
+import {Tooltip, TooltipTrigger, TooltipContent} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
 import {codeEditorOptions} from './code-theme';
@@ -999,7 +1001,11 @@ function useViewZones(
             if (!h || Math.abs(h - zone.heightInPx) < 1) return;
             if (zones.get(item.key)?.id !== id) return;
             zone.heightInPx = h;
-            editor.changeViewZones(a => a.layoutZone(id));
+            // Avoid resizing Monaco inside the card's ResizeObserver callback.
+            requestAnimationFrame(() => {
+              if (zones.get(item.key)?.id === id)
+                editor.changeViewZones(a => a.layoutZone(id));
+            });
           };
 
           z = {
@@ -1147,29 +1153,35 @@ function CommentCard({
   onDelete: () => void;
 }) {
   return (
-    // The same box as the draft it came from: the comment leads, with a quiet line of who, where and status.
-    <div className="group/comment rounded-[16px] border border-hairline bg-surface pt-2.5 pr-2 pb-3 pl-4 shadow-(--shadow-md)">
-      <div className="flex h-6 items-center gap-1.5 type-caption text-muted-soft">
-        <span className="font-medium text-muted-ink">You</span>
-        <span aria-hidden>·</span>
-        <span>{lineLabel(comment)}</span>
-        <span aria-hidden>·</span>
-        <span className="inline-flex items-center gap-1">
-          <span className="size-1.5 rounded-full bg-warning-ink" />
-          Pending
-        </span>
+    <div className="w-fit max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+      <div className="flex items-center gap-1 px-3.5 pt-1.5 type-caption text-ink">
+        <UserRound size={12} className="text-muted-ink" />
+        <span className="font-medium">You</span>
+        <Tooltip>
+          <TooltipTrigger
+            aria-label="Pending"
+            className="flex size-5 items-center justify-center rounded-full hover:bg-surface-strong"
+          >
+            <span className="size-[5px] rounded-full bg-warning-ink ring-2 ring-warning-ink/25" />
+          </TooltipTrigger>
+          <TooltipContent>Pending</TooltipContent>
+        </Tooltip>
         <Button
           variant="ghost"
           size="sm"
-          className="ml-auto h-6 rounded-full px-2.5 text-muted-soft opacity-0 transition-opacity group-hover/comment:opacity-100 hover:text-error-ink focus-visible:opacity-100"
+          aria-label="Delete comment"
+          title="Delete comment"
+          className="ml-auto size-5 rounded-full p-0 text-muted-soft hover:text-error-ink"
           onClick={onDelete}
         >
-          Delete
+          <Trash2 size={12} />
         </Button>
       </div>
-      <p className="mt-1 pr-2 whitespace-pre-wrap text-pretty text-ink">
-        {comment.text}
-      </p>
+      <div className="px-2.5 pb-2.5 pt-1.5">
+        <p className="max-w-[62ch] rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-body wrap-anywhere whitespace-pre-wrap text-ink">
+          {comment.text}
+        </p>
+      </div>
     </div>
   );
 }
@@ -1201,7 +1213,7 @@ function DraftCard({
 
   return (
     // Styled like the new-thread composer: a soft rounded box that only darkens its border on focus.
-    <div className="flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 shadow-(--shadow-md) transition-[border-color] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
+    <div className="flex flex-col gap-1 max-w-2xl rounded-lg border border-hairline bg-surface p-3 transition-[border-color] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
       <textarea
         ref={ref}
         value={text}
@@ -1224,7 +1236,7 @@ function DraftCard({
       />
       <div className="flex items-center gap-1.5">
         <span className="type-caption text-muted-soft">
-          ⌘↵ to send · Esc to cancel
+          ⌘↵ to add · Esc to cancel
         </span>
         <Button
           variant="ghost"
@@ -1252,7 +1264,7 @@ function DraftCard({
           disabled={!text.trim()}
           onClick={submit}
         >
-          Send
+          Add comment
         </Button>
       </div>
     </div>

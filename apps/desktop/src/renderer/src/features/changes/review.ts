@@ -1,4 +1,5 @@
 import type {ReviewAsk} from '@n8n-loop/protocol/host-api/review';
+import type {ChangeStage} from '@n8n-loop/protocol/host-api/types';
 
 import {formatReviewMessage} from '../../lib/review-message';
 
@@ -6,6 +7,9 @@ import {formatReviewMessage} from '../../lib/review-message';
 export interface ReviewComment {
   id: string;
   path: string;
+  /** Reopen the comparison this comment came from, even after its tab closes. */
+  stage?: ChangeStage;
+  base?: string;
   /** "new" for lines of the file as it is now, "old" for lines the change removed. */
   side: 'new' | 'old';
   /** 1-based lines on that side. */

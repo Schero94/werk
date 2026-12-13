@@ -4,6 +4,8 @@ import {z} from 'zod';
 export const SavedReviewComment = z.object({
   id: z.string().max(100),
   path: z.string().min(1).max(4096),
+  stage: z.enum(['staged', 'unstaged', 'branch']).optional(),
+  base: z.string().max(4096).optional(),
   side: z.enum(['new', 'old']),
   startLine: z.number().int().min(1),
   endLine: z.number().int().min(1),

@@ -16,8 +16,8 @@ import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
 import {browserTitle} from '@/features/browser/browser-tabs';
-import {ChangesPage, formatReview, type ReviewMode} from '@/features/changes';
-import {commentsMessage} from '@/features/comments';
+import {ChangesPage, type ReviewMode} from '@/features/changes';
+import type {ReviewMenuProps} from '@/features/changes/changes-page';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
 import {
@@ -130,7 +130,7 @@ interface Props {
   review: {
     diffs: ComponentProps<typeof ChangesPage>['diffs'];
     changes: ComponentProps<typeof ChangesPage>['changes'];
-    state: ComponentProps<typeof ChangesPage>['review'];
+    menu: ReviewMenuProps;
     git: ComponentProps<typeof ChangesPage>['git'];
     mode: ReviewMode;
     onMode(mode: ReviewMode): void;
@@ -294,10 +294,9 @@ export function MainPage(props: Props): ReactNode {
         <ChangesPage
           diffs={review.diffs}
           changes={review.changes}
-          review={review.state}
+          {...review.menu}
           mode={review.mode}
           onMode={review.onMode}
-          running={props.running}
           git={review.git}
           onCommitted={() => nav.closePage('changes')}
           onAskAgent={({text, intent}) => {
@@ -306,19 +305,6 @@ export function MainPage(props: Props): ReactNode {
             void props.askAgent(text, intent);
             if (intent?.kind === 'commit' && threadId)
               nav.onAgentCommitAsked(threadId);
-            nav.closePage('changes');
-          }}
-          onSend={summary => {
-            // Everything pending goes as one message: the diff comments and the thread's quotes, the summary as the
-            // note. A summary alone is still a plain review.
-            const s = review.state;
-            const pending = s.comments.length + s.quotes.length > 0;
-            void props.send(
-              pending ? commentsMessage(s, summary) : formatReview([], summary),
-              [],
-            );
-
-            s.clearAll();
             nav.closePage('changes');
           }}
         />
