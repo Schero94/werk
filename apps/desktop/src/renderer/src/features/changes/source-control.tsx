@@ -222,7 +222,12 @@ export const SourceControl = memo(function SourceControl({
   /** The project's worktrees, so the branch picker can go to the one that holds a branch. */
   worktrees: {id: string; name: string}[];
   /** A file was clicked: open that row's change, staged, unstaged or committed on the branch since `base`, in a tab. */
-  onOpenFile: (path: string, stage: ChangeStage, base?: string) => void;
+  onOpenFile: (
+    path: string,
+    stage: ChangeStage,
+    base?: string,
+    newTab?: boolean,
+  ) => void;
   onViewAll: () => void;
   /** Send a prompt to the agent in the current thread (e.g. to fix a failing CI check). */
   onAskAgent?: (text: string) => void;
@@ -396,18 +401,21 @@ export const SourceControl = memo(function SourceControl({
   }, [shownUnstaged]);
 
   const openUnstaged = useCallback(
-    (path: string) => onOpenFile(path, 'unstaged'),
+    (path: string, newTab?: boolean) =>
+      onOpenFile(path, 'unstaged', undefined, newTab),
     [onOpenFile],
   );
 
   const openStaged = useCallback(
-    (path: string) => onOpenFile(path, 'staged'),
+    (path: string, newTab?: boolean) =>
+      onOpenFile(path, 'staged', undefined, newTab),
     [onOpenFile],
   );
 
   const logBase = log?.base ?? undefined;
   const openBranch = useCallback(
-    (path: string) => onOpenFile(path, 'branch', logBase),
+    (path: string, newTab?: boolean) =>
+      onOpenFile(path, 'branch', logBase, newTab),
     [onOpenFile, logBase],
   );
 
@@ -1821,7 +1829,7 @@ const FileRow = memo(function FileRow({
   notes?: number;
   badge?: string;
   badgeTitle?: string;
-  onSelect: (path: string) => void;
+  onSelect: (path: string, newTab?: boolean) => void;
   onStage?: (path: string) => void;
   onUnstage?: (path: string) => void;
   onDiscard?: (path: string) => void;
@@ -1843,7 +1851,12 @@ const FileRow = memo(function FileRow({
       <button
         type="button"
         onPointerEnter={preloadDiffViewer}
-        onClick={() => onSelect(path)}
+        onClick={e => onSelect(path, e.metaKey || e.ctrlKey)}
+        onContextMenu={e => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          onSelect(path, true);
+        }}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
       >
         <StatusIcon status={status} />

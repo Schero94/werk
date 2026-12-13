@@ -31,6 +31,8 @@ import {
   ArtifactsContext,
   type ArtifactsContextValue,
   collectArtifacts,
+  type FileTab,
+  getDraft,
   isFileTabId,
   shapesArtifacts,
   startNewFile,
@@ -57,6 +59,7 @@ import {
   ChangesBar,
   fileChanges,
   formatReview,
+  getReviewDrafts,
   isDotfilePath,
   touchesFiles,
   fileStatus,
@@ -1287,9 +1290,43 @@ export function App() {
   );
 
   const onAskedNewFile = useCallback(() => setAskNewFile(false), []);
+
+  // A sidebar-opened file tab is dirty (and must not be replaced by the next click) if it has unsaved file edits,
+  // or (for a diff tab) any pending review comment or non-empty comment draft on that diff.
+  const isFileTabDirty = useCallback(
+    (tab: FileTab): boolean => {
+      if (!tab.diff)
+        return Boolean(explorerKey && getDraft(explorerKey, tab.path));
+
+      const hasComment = reviewState.comments.some(
+        c =>
+          c.path === tab.path &&
+          ((!c.stage && tab.diff !== 'branch') ||
+            (c.stage === tab.diff && c.base === tab.base)),
+      );
+
+      if (hasComment) return true;
+
+      return getReviewDrafts(reviewState.threadId).some(
+        d =>
+          d.path === tab.path &&
+          d.stage === tab.diff &&
+          d.base === tab.base &&
+          d.text.trim() !== '',
+      );
+    },
+    [explorerKey, reviewState.comments, reviewState.threadId],
+  );
+
   const onSelectTreeFile = useCallback(
-    (path: string) => setActiveTabId(openFileTab(path, {from: 'tree'})),
-    [setActiveTabId, openFileTab],
+    (path: string, newTab?: boolean) =>
+      setActiveTabId(
+        openFileTab(
+          path,
+          newTab ? undefined : {from: 'tree', keep: isFileTabDirty},
+        ),
+      ),
+    [setActiveTabId, openFileTab, isFileTabDirty],
   );
 
   const onRunCommandInTerminal = useCallback(
@@ -1300,9 +1337,15 @@ export function App() {
   );
 
   const onOpenDiffFile = useCallback(
-    (path: string, stage: ChangeStage, base?: string) =>
-      setActiveTabId(openFileTab(path, {diff: stage, base})),
-    [setActiveTabId, openFileTab],
+    (path: string, stage: ChangeStage, base?: string, newTab?: boolean) =>
+      setActiveTabId(
+        openFileTab(path, {
+          ...(newTab ? {} : {from: 'tree', keep: isFileTabDirty}),
+          diff: stage,
+          base,
+        }),
+      ),
+    [setActiveTabId, openFileTab, isFileTabDirty],
   );
 
   const onViewAllChanges = useCallback(

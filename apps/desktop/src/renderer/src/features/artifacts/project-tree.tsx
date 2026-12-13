@@ -148,7 +148,7 @@ export function ProjectTree({
   askNew?: boolean;
   selected: string | null;
   /** A file was clicked. */
-  onSelect: (path: string) => void;
+  onSelect: (path: string, newTab?: boolean) => void;
   /** Changes on each Cmd+Shift+F, to open a search in the files' contents. */
   search?: number;
   /**
@@ -681,7 +681,7 @@ export function ProjectTree({
       if (!row) return;
       e.preventDefault();
       if (row.entry.dir) toggle(row.path);
-      else onSelect(row.path);
+      else onSelect(row.path, e.metaKey || e.ctrlKey);
     }
   };
 
@@ -776,10 +776,10 @@ export function ProjectTree({
                   if (el) rowRefs.current.set(path, el);
                   else rowRefs.current.delete(path);
                 }}
-                onClick={() => {
+                onClick={ev => {
                   setCursor(path);
                   if (e.dir) toggle(path);
-                  else onSelect(path);
+                  else onSelect(path, ev.metaKey || ev.ctrlKey);
                 }}
                 draggable
                 onDragStart={(ev: DragEvent) => {

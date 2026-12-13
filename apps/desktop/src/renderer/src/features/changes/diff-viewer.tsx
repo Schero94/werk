@@ -1153,7 +1153,7 @@ function CommentCard({
   onDelete: () => void;
 }) {
   return (
-    <div className="w-fit max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
+    <div className="w-fit min-w-[min(280px,100%)] max-w-full overflow-hidden rounded-[16px] border border-hairline bg-surface-card">
       <div className="flex items-center gap-1 px-3.5 pt-1.5 type-caption text-ink">
         <UserRound size={12} className="text-muted-ink" />
         <span className="font-medium">You</span>
@@ -1178,7 +1178,7 @@ function CommentCard({
         </Button>
       </div>
       <div className="px-2.5 pb-2.5 pt-1.5">
-        <p className="max-w-[62ch] rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-body wrap-anywhere whitespace-pre-wrap text-ink">
+        <p className="max-h-[240px] max-w-[62ch] overflow-y-auto rounded-[10px] border border-hairline-soft bg-surface px-2.5 py-2 type-body wrap-anywhere whitespace-pre-wrap text-ink">
           {comment.text}
         </p>
       </div>
@@ -1223,7 +1223,7 @@ function DraftCard({
             ? `Comment on ${label.toLowerCase()}, or ask about it…`
             : `Comment on ${label.toLowerCase()}…`
         }
-        className="block min-h-[44px] w-full resize-none bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
+        className="block max-h-[240px] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={e => {
           const next = e.target.value;
           setText(next);

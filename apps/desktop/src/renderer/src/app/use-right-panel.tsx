@@ -34,7 +34,7 @@ export interface UseRightPanelOptions {
   onAskedNewFile: () => void;
   createFile: (path: string) => Promise<string | null>;
   selectedTreePath: string | null;
-  onSelectTreeFile: (path: string) => void;
+  onSelectTreeFile: (path: string, newTab?: boolean) => void;
   fileSearch: number;
   place: Place | null;
   localTerminalRunner: ((command: string, label?: string) => void) | undefined;

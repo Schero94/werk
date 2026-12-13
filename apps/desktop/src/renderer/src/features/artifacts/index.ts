@@ -6,7 +6,12 @@ export {
   ArtifactsContext,
   type ArtifactsContextValue,
 } from './context';
-export {startNewFile, useCreatedPaths, useDirtyPaths} from './file-drafts';
+export {
+  getDraft,
+  startNewFile,
+  useCreatedPaths,
+  useDirtyPaths,
+} from './file-drafts';
 export {FileView, PickFileView} from './file-view';
 export {
   type ArtifactAt,
@@ -21,4 +26,4 @@ export {ArtifactIcon, KindTag} from './parts';
 export {ProjectTree} from './project-tree';
 export {useArtifactTabs} from './use-artifact-tabs';
 export {isCommandTabId, useCommandTabs} from './use-command-tabs';
-export {isFileTabId, useFileTabs} from './use-file-tabs';
+export {type FileTab, isFileTabId, useFileTabs} from './use-file-tabs';
