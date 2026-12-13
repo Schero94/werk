@@ -1,0 +1,378 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import type {LanguageModelV4StreamPart} from '@ai-sdk/provider';
+import type {CoreEvent} from '@n8n-loop/protocol';
+import {LocalSandbox} from '@n8n-loop/sandbox';
+import {type ModelMessage, simulateReadableStream} from 'ai';
+import {MockLanguageModelV4} from 'ai/test';
+import {z} from 'zod';
+
+import {
+  ok,
+  toolFromDef,
+} from '../../src/control/capabilities/tools/define-tool.ts';
+import {
+  capToolResultOutputs,
+  MAX_SDK_TOOL_RESULT_CHARS,
+  MAX_SEND_TOOL_RESULT_CHARS,
+  truncateMiddle,
+} from '../../src/control/loop/history.ts';
+import {repairJsonInput} from '../../src/control/loop/repair-tool-call.ts';
+import {Session} from '../../src/control/loop/session.ts';
+import {baseModelHarness} from '../../src/intelligence/models/harness/registry.ts';
+
+const USAGE = {
+  inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+  outputTokens: {total: 5, text: 5, reasoning: 0},
+};
+
+const finishChunk = (unified: 'stop' | 'tool-calls' = 'stop') =>
+  ({
+    type: 'finish',
+    usage: USAGE,
+    finishReason: {unified, raw: unified},
+  }) as const;
+
+const textStream = (text: string) => ({
+  stream: simulateReadableStream<LanguageModelV4StreamPart>({
+    chunks: [
+      {type: 'text-start', id: 't1'},
+      {type: 'text-delta', id: 't1', delta: text},
+      {type: 'text-end', id: 't1'},
+      finishChunk('stop'),
+    ],
+  }),
+});
+
+const echoTool = toolFromDef({
+  description: 'Echo a payload',
+  schema: z.object({content: z.string()}),
+  run: async ({content}) => ok(`len=${content.length}`, 'echoed'),
+});
+
+function makeSession(model: MockLanguageModelV4, history?: ModelMessage[]) {
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model,
+    modelHarness: baseModelHarness,
+    sandbox: new LocalSandbox({root: process.cwd(), isolation: 'none'}),
+    tools: {echo: echoTool},
+    policy: 'auto',
+    history,
+    onEvent: e => events.push(e),
+  });
+
+  return {session, events};
+}
+
+test('truncateMiddle preserves head, omission count, and tail', () => {
+  const raw = 'HEAD_START_' + 'x'.repeat(10_000) + '_TAIL_END';
+  const cut = truncateMiddle(raw, 4_000);
+  assert.ok(cut.length < 4_100);
+  assert.ok(cut.startsWith('HEAD_START_'));
+  assert.ok(cut.endsWith('_TAIL_END'));
+  assert.match(cut, /\[\.\.\. \d+ characters omitted \.\.\.\]/);
+});
+
+test('capToolResultOutputs returns same array reference when nothing exceeds maxChars', () => {
+  const msgs: ModelMessage[] = [
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c1',
+          toolName: 'echo',
+          output: {type: 'text', value: 'short'},
+        },
+      ],
+    },
+  ];
+
+  assert.equal(capToolResultOutputs(msgs, 4_000), msgs);
+});
+
+test('repairJsonInput skips syntax repair above 512 KB without stalling', () => {
+  const hugeMalformed = '{"content":"' + 'a'.repeat(600_000);
+  const start = Date.now();
+  assert.equal(repairJsonInput(hugeMalformed), undefined);
+  assert.ok(Date.now() - start < 200);
+});
+
+test('oversized SDK error-text tool results are truncated in history and tool.finished events', async () => {
+  const hugeBrokenJson = '{"content":"' + 'a'.repeat(40_000);
+  let call = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      call++;
+
+      if (call === 1) {
+        return {
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({
+            chunks: [
+              {type: 'tool-input-start', id: 'c_bad', toolName: 'echo'},
+              {
+                type: 'tool-call',
+                toolCallId: 'c_bad',
+                toolName: 'echo',
+                input: hugeBrokenJson,
+              },
+              finishChunk('tool-calls'),
+            ],
+          }),
+        };
+      }
+
+      return textStream('Recovered after invalid tool input.');
+    },
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Recovered after invalid tool input.');
+
+  const finished = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'c_bad',
+  );
+
+  assert.ok(finished && finished.type === 'tool.finished');
+  assert.equal(finished.ok, false);
+  assert.equal(finished.summary, 'Invalid tool call');
+  assert.ok(
+    (finished.output?.length ?? 0) <= MAX_SDK_TOOL_RESULT_CHARS + 100,
+    `expected truncated event output, got ${finished.output?.length}`,
+  );
+
+  const toolMsg = session.history.find(m => m.role === 'tool');
+  assert.ok(toolMsg && toolMsg.role === 'tool');
+  const part = toolMsg.content[0];
+  assert.ok(part && part.type === 'tool-result');
+  assert.equal(part.output.type, 'error-text');
+  assert.ok(part.output.value.length <= MAX_SDK_TOOL_RESULT_CHARS + 100);
+  assert.match(part.output.value, /Invalid input for tool echo/);
+  assert.match(part.output.value, /characters omitted/);
+});
+
+test('runaway whitespace in tool-input-delta aborts early, closes tool.started, and retries cleanly', async () => {
+  const prompts: unknown[] = [];
+  let call = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      prompts.push(options.prompt);
+      call++;
+
+      if (call === 1) {
+        const wsChunk = ' '.repeat(500);
+
+        return {
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({
+            chunks: [
+              {type: 'tool-input-start', id: 'c_ws', toolName: 'echo'},
+              {
+                type: 'tool-input-delta',
+                id: 'c_ws',
+                delta: '{"content":"start',
+              },
+              {type: 'tool-input-delta', id: 'c_ws', delta: wsChunk},
+              {type: 'tool-input-delta', id: 'c_ws', delta: wsChunk},
+              {type: 'tool-input-delta', id: 'c_ws', delta: wsChunk},
+              {type: 'tool-input-delta', id: 'c_ws', delta: wsChunk},
+              {type: 'tool-input-delta', id: 'c_ws', delta: wsChunk},
+              finishChunk('tool-calls'),
+            ],
+          }),
+        };
+      }
+
+      return textStream('Retried cleanly after whitespace abort.');
+    },
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Retried cleanly after whitespace abort.');
+  assert.equal(call, 2);
+
+  const started = events.filter(
+    e => e.type === 'tool.started' && e.callId === 'c_ws',
+  );
+
+  const finished = events.filter(
+    e => e.type === 'tool.finished' && e.callId === 'c_ws',
+  );
+
+  assert.equal(started.length, 1);
+  assert.equal(finished.length, 1);
+  assert.ok(finished[0]?.type === 'tool.finished' && !finished[0].ok);
+
+  // Retry prompt should include the malformed-call steering reminder.
+  const retryPromptStr = JSON.stringify(prompts[1]);
+  assert.match(retryPromptStr, /MALFORMED_FUNCTION_CALL/);
+
+  // History should not contain the aborted tool call.
+  const hasAbortedCall = session.history.some(
+    m =>
+      m.role === 'assistant' &&
+      Array.isArray(m.content) &&
+      m.content.some(p => p.type === 'tool-call' && p.toolCallId === 'c_ws'),
+  );
+
+  assert.equal(hasAbortedCall, false);
+});
+
+test('runaway escaped newlines in tool-input-delta after streamed prose preserves prose and closes tool.started', async () => {
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      const escapedNewlines = '\\n'.repeat(300);
+
+      return {
+        stream: simulateReadableStream<LanguageModelV4StreamPart>({
+          chunks: [
+            {type: 'text-start', id: 't1'},
+            {type: 'text-delta', id: 't1', delta: 'Here is what I found.'},
+            {type: 'text-end', id: 't1'},
+            {type: 'tool-input-start', id: 'c_esc', toolName: 'echo'},
+            {type: 'tool-input-delta', id: 'c_esc', delta: '{"content":"'},
+            {type: 'tool-input-delta', id: 'c_esc', delta: escapedNewlines},
+            {type: 'tool-input-delta', id: 'c_esc', delta: escapedNewlines},
+            {type: 'tool-input-delta', id: 'c_esc', delta: escapedNewlines},
+            {type: 'tool-input-delta', id: 'c_esc', delta: escapedNewlines},
+            finishChunk('tool-calls'),
+          ],
+        }),
+      };
+    },
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('go');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Here is what I found.');
+  const finished = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'c_esc',
+  );
+
+  assert.ok(finished && finished.type === 'tool.finished' && !finished.ok);
+});
+
+test('normal large tool input (100 KB indented HTML) passes through untouched', async () => {
+  const html = Array.from(
+    {length: 1_500},
+    (_, i) => `      <div class="row-${i}">Item ${i}</div>`,
+  ).join('\n');
+
+  assert.ok(html.length > 60_000);
+  const jsonInput = JSON.stringify({content: html});
+  let call = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      call++;
+
+      if (call === 1) {
+        const chunks: LanguageModelV4StreamPart[] = [
+          {type: 'tool-input-start', id: 'c_big', toolName: 'echo'},
+        ];
+
+        for (let i = 0; i < jsonInput.length; i += 4_000) {
+          chunks.push({
+            type: 'tool-input-delta',
+            id: 'c_big',
+            delta: jsonInput.slice(i, i + 4_000),
+          });
+        }
+
+        chunks.push({
+          type: 'tool-call',
+          toolCallId: 'c_big',
+          toolName: 'echo',
+          input: jsonInput,
+        });
+
+        chunks.push(finishChunk('tool-calls'));
+
+        return {
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({chunks}),
+        };
+      }
+
+      return textStream('Done with big payload.');
+    },
+  });
+
+  const {session, events} = makeSession(model);
+  const result = await session.run('write html');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Done with big payload.');
+  const finished = events.find(
+    e => e.type === 'tool.finished' && e.callId === 'c_big',
+  );
+
+  assert.ok(finished && finished.type === 'tool.finished' && finished.ok);
+  assert.equal(finished.output, `len=${html.length}`);
+});
+
+test('send-time ceiling sanitizes pre-existing >1 MB tool-result in resumed history', async () => {
+  const giantSavedError =
+    'AI_InvalidToolInputError: ' + ' '.repeat(1_400_000) + 'SyntaxError: EOF';
+
+  const savedHistory: ModelMessage[] = [
+    {role: 'user', content: 'original task'},
+    {
+      role: 'assistant',
+      content: [
+        {type: 'tool-call', toolCallId: 'c_old', toolName: 'echo', input: {}},
+      ],
+    },
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'c_old',
+          toolName: 'echo',
+          output: {type: 'error-text', value: giantSavedError},
+        },
+      ],
+    },
+  ];
+
+  let sentOutputLen = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      for (const msg of options.prompt) {
+        if (msg.role !== 'tool') continue;
+
+        for (const p of msg.content) {
+          if (
+            p.type === 'tool-result' &&
+            (p.output.type === 'text' || p.output.type === 'error-text')
+          ) {
+            sentOutputLen = p.output.value.length;
+          }
+        }
+      }
+
+      return textStream('Resumed cleanly.');
+    },
+  });
+
+  const {session} = makeSession(model, savedHistory);
+  const result = await session.run('continue');
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'Resumed cleanly.');
+  assert.ok(
+    sentOutputLen > 0 && sentOutputLen <= MAX_SEND_TOOL_RESULT_CHARS + 100,
+    `expected sanitized output <= 1M chars, got ${sentOutputLen}`,
+  );
+});

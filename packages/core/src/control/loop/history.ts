@@ -2,6 +2,68 @@ import {SPAWN_AGENT} from '@n8n-loop/protocol';
 import type {ModelMessage, ToolResultPart} from 'ai';
 
 import {OUTPUT, PART, ROLE} from '../../shared/constants.ts';
+import {safeSlice} from '../../shared/text.ts';
+
+/** Cap on SDK-generated tool-result errors (e.g. AI_InvalidToolInputError) kept in history and events. */
+export const MAX_SDK_TOOL_RESULT_CHARS = 4_000;
+
+/** Hard send-time ceiling on any tool-result string (well under OpenAI's 10 MiB per-output limit). */
+export const MAX_SEND_TOOL_RESULT_CHARS = 1_000_000;
+
+/**
+ * Truncates `text` to at most `maxChars` characters by keeping both head and tail so error classes at the start
+ * and parse-error details at the end survive.
+ */
+export function truncateMiddle(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const headLen = Math.floor(maxChars * 0.65);
+  const tailLen = Math.floor(maxChars * 0.25);
+  const omitted = text.length - headLen - tailLen;
+
+  return `${safeSlice(text, 0, headLen)}\n[... ${omitted} characters omitted ...]\n${safeSlice(text, -tailLen)}`;
+}
+
+/**
+ * Returns `messages` with any `tool-result` text/error-text output exceeding `maxChars` truncated in the middle.
+ * Copies only messages/parts that actually changed, so the common case returns the same array.
+ */
+export function capToolResultOutputs(
+  messages: ModelMessage[],
+  maxChars: number,
+): ModelMessage[] {
+  let out: ModelMessage[] | undefined;
+
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role !== ROLE.tool) continue;
+
+    let partsOut: typeof m.content | undefined;
+
+    for (let j = 0; j < m.content.length; j++) {
+      const p = m.content[j]!;
+      if (p.type !== PART.toolResult) continue;
+      if (p.output.type !== OUTPUT.text && p.output.type !== OUTPUT.errorText)
+        continue;
+      if (p.output.value.length <= maxChars) continue;
+
+      partsOut ??= [...m.content];
+      partsOut[j] = {
+        ...p,
+        output: {
+          ...p.output,
+          value: truncateMiddle(p.output.value, maxChars),
+        },
+      };
+    }
+
+    if (partsOut) {
+      out ??= [...messages];
+      out[i] = {...m, content: partsOut};
+    }
+  }
+
+  return out ?? messages;
+}
 
 /** A tool call as the model made it. */
 export interface CallRef {

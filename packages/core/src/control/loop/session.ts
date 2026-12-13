@@ -97,9 +97,11 @@ import {
 /** Max consecutive steps where the SDK rejected every tool call before failing the turn. */
 const MAX_INVALID_STEPS = 4;
 import {
+  capToolResultOutputs,
   closeUnansweredCalls,
   dropSignedThinking,
   lastAssistantText,
+  MAX_SEND_TOOL_RESULT_CHARS,
 } from './history.ts';
 import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
@@ -1312,8 +1314,13 @@ export class Session {
         model: this.opts.model,
         providerOptions: harness.request({...this.opts.providerOptions}, call),
         system,
-        // A string cut mid-character anywhere in the history would fail every request from then on.
-        messages: wellFormedDeep(harness.messages(messages, call)),
+        // A string cut mid-character or an oversized tool result in history would fail every request from then on.
+        messages: wellFormedDeep(
+          capToolResultOutputs(
+            harness.messages(messages, call),
+            MAX_SEND_TOOL_RESULT_CHARS,
+          ),
+        ),
         tools,
       },
     };

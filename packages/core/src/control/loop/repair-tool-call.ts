@@ -182,8 +182,11 @@ function repairJsonSyntax(text: string): string {
  * Attempts deterministic, zero-LLM repair of a raw tool-call JSON input string.
  * Returns normalized valid JSON for an object payload, or `undefined` if it cannot be repaired.
  */
+/** Skip character-by-character JSON syntax repair above this length to avoid stalling on degenerate payloads. */
+const MAX_REPAIR_INPUT_CHARS = 512_000;
+
 export function repairJsonInput(raw: string, depth = 0): string | undefined {
-  if (depth > 2) return undefined;
+  if (depth > 2 || raw.length > MAX_REPAIR_INPUT_CHARS) return undefined;
   const cleaned = stripCodeFences(raw);
   if (!cleaned) return undefined;
 

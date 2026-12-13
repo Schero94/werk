@@ -13,6 +13,11 @@ import type {ContextBudget} from './context-budget.ts';
 import {sleepAbortable} from './empty-reply.ts';
 import {contextOverflow, ModelCallError, staleThinking} from './errors.ts';
 import {
+  capToolResultOutputs,
+  MAX_SDK_TOOL_RESULT_CHARS,
+  truncateMiddle,
+} from './history.ts';
+import {
   decideModelRetry,
   FIRST_RESPONSE_TIMEOUT_MS,
   MAX_MODEL_TRIES,
@@ -40,6 +45,47 @@ const SILENT_PARTS = new Set([
 
 /** Times one step is made again after the provider refused its images, each time with fewer. */
 const MAX_IMAGE_RETRIES = 2;
+
+/** Consecutive whitespace chars in a single streamed tool-call input before we abort a degenerate loop. */
+const MAX_TOOL_INPUT_WS_RUN = 2_000;
+
+/** Total chars in a single streamed tool-call input before we abort a runaway payload. */
+const MAX_TOOL_INPUT_CHARS = 2_000_000;
+
+interface ToolInputStats {
+  total: number;
+  wsRun: number;
+  trailingSlash: boolean;
+}
+
+/** Updates whitespace-run and total-size counters for a streamed JSON `tool-input-delta` chunk. */
+function trackToolInputDelta(stats: ToolInputStats, delta: string): boolean {
+  stats.total += delta.length;
+
+  for (let i = 0; i < delta.length; i++) {
+    const ch = delta[i]!;
+
+    if (stats.trailingSlash) {
+      stats.trailingSlash = false;
+
+      if (ch === 'n' || ch === 'r' || ch === 't') {
+        stats.wsRun += 2;
+      } else {
+        stats.wsRun = 0;
+      }
+    } else if (ch === '\\') {
+      stats.trailingSlash = true;
+    } else if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+      stats.wsRun++;
+    } else {
+      stats.wsRun = 0;
+    }
+
+    if (stats.wsRun > MAX_TOOL_INPUT_WS_RUN) return true;
+  }
+
+  return stats.total > MAX_TOOL_INPUT_CHARS;
+}
 
 export interface ModelStepResult {
   calls: PendingCall[];
@@ -135,10 +181,7 @@ export async function runModelStep(
     }
   };
 
-  const callSignal =
-    responseCapMs > 0
-      ? AbortSignal.any([signal, responseAbort.signal])
-      : signal;
+  const callSignal = AbortSignal.any([signal, responseAbort.signal]);
 
   const result = streamText({
     ...params,
@@ -173,6 +216,8 @@ export async function runModelStep(
   };
 
   let streamError: unknown;
+  let degenerateToolInput = false;
+  const toolInputStats = new Map<string, ToolInputStats>();
   // What the model has written so far, kept if the user stops it mid-reply.
   let written = '';
   let hadReasoning = false;
@@ -212,6 +257,23 @@ export async function runModelStep(
           });
 
           break;
+
+        case 'tool-input-delta': {
+          let stats = toolInputStats.get(part.id);
+
+          if (!stats) {
+            stats = {total: 0, wsRun: 0, trailingSlash: false};
+            toolInputStats.set(part.id, stats);
+          }
+
+          if (trackToolInputDelta(stats, part.delta)) {
+            degenerateToolInput = true;
+            responseAbort.abort();
+          }
+
+          break;
+        }
+
         case PART.toolCall:
           calls.push({
             toolCallId: part.toolCallId,
@@ -279,6 +341,8 @@ export async function runModelStep(
           streamError ??= part.error;
           break;
       }
+
+      if (degenerateToolInput) break;
     }
   } catch (err) {
     if (!signal.aborted) streamError ??= err;
@@ -292,6 +356,37 @@ export async function runModelStep(
     if (written.trim())
       ctx.messages.push({role: ROLE.assistant, content: written});
     throw new Error('aborted');
+  }
+
+  if (degenerateToolInput) {
+    finishDangling(
+      new Set(),
+      'Invalid tool call',
+      () =>
+        'Aborted degenerate tool call input (excessive whitespace or size).',
+    );
+
+    ctx.budget.unmeasure();
+
+    if (!written.trim()) {
+      return {
+        calls: [],
+        answered: false,
+        empty: true,
+        hadReasoning,
+        finishReason: 'MALFORMED_FUNCTION_CALL',
+      };
+    }
+
+    ctx.messages.push({role: ROLE.assistant, content: written});
+
+    return {
+      calls: [],
+      answered: false,
+      empty: false,
+      hadReasoning,
+      finishReason: 'stop',
+    };
   }
 
   if (timedOutOnFirstResponse && lastPartAt === undefined) {
@@ -413,7 +508,10 @@ export async function runModelStep(
     });
   }
 
-  const responseMessages = await result.responseMessages;
+  const responseMessages = capToolResultOutputs(
+    await result.responseMessages,
+    MAX_SDK_TOOL_RESULT_CHARS,
+  );
 
   // Only hidden thinking, if anything: kept out of the history, so the step can be made again cleanly. Measure only
   // `measuredInput` (not the discarded output tokens) at the current `ctx.messages.length`.
@@ -466,10 +564,11 @@ export async function runModelStep(
   const remainingIds = new Set(remaining.map(c => c.toolCallId));
   const callsById = new Map(calls.map(c => [c.toolCallId, c]));
 
-  finishDangling(
-    remainingIds,
-    'Invalid tool call',
-    id => callsById.get(id)?.error ?? answered.get(id) ?? 'Invalid tool call',
+  finishDangling(remainingIds, 'Invalid tool call', id =>
+    truncateMiddle(
+      callsById.get(id)?.error ?? answered.get(id) ?? 'Invalid tool call',
+      MAX_SDK_TOOL_RESULT_CHARS,
+    ),
   );
 
   return {
