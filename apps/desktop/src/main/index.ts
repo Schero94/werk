@@ -40,6 +40,7 @@ import {
 } from './electron-env';
 import {AppFind} from './find';
 import {listInstalledFonts} from './fonts';
+import {fullDiskAccessHandlers} from './full-disk-access';
 import {HostRuntime} from './host-runtime';
 import {accountHandlers} from './ipc/account-handlers';
 import {browserHandlers} from './ipc/browser-handlers';
@@ -296,6 +297,7 @@ function bootApp(): void {
     ...findHandlers(find),
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
+    ...fullDiskAccessHandlers(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.

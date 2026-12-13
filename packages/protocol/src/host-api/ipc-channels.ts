@@ -212,6 +212,8 @@ export const invokeChannels = {
   updateState: 'update:state',
   updateCheck: 'update:check',
   updateInstall: 'update:install',
+  fullDiskAccessStatus: 'system:full-disk-access-status',
+  openFullDiskAccessSettings: 'system:open-full-disk-access-settings',
   listPorts: 'ports:list',
   stopPort: 'ports:stop',
   listScripts: 'scripts:list',

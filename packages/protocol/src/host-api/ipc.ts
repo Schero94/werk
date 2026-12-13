@@ -950,6 +950,10 @@ export const invokes = {
   updateCheck: returns<UpdateState>()(none),
   /** Restarts into a downloaded update. */
   updateInstall: returns()(none),
+  /** macOS only: whether the app currently has Full Disk Access (checked without triggering a TCC prompt). */
+  fullDiskAccessStatus: returns<boolean>()(none),
+  /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
+  openFullDiskAccessSettings: returns()(none),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */

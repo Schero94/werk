@@ -17,7 +17,7 @@ import {
   ListEndIcon,
   OctagonXIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import {XIcon} from '@/components/icons';
 import {
@@ -27,10 +27,11 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
+import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {host} from '@/lib/host';
+import {host, local as localApi} from '@/lib/host';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
 import {useProjects} from './use-projects';
@@ -174,6 +175,43 @@ const concurrentOptions = (current: number) =>
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
 
+/** macOS Full Disk Access status, re-checked when the window regains focus; null off macOS or on a remote host. */
+function useFullDiskAccess(): {
+  granted: boolean | null;
+  openSettings: () => void;
+} | null {
+  const local = localApi();
+  const isMacDesktop = host.platform === 'darwin' && Boolean(local);
+  const [granted, setGranted] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!isMacDesktop || !local) return;
+
+    let active = true;
+
+    const refresh = () => {
+      void local.fullDiskAccessStatus().then(value => {
+        if (active) setGranted(value);
+      });
+    };
+
+    refresh();
+    window.addEventListener('focus', refresh);
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [isMacDesktop, local]);
+
+  if (!isMacDesktop || !local) return null;
+
+  return {
+    granted,
+    openSettings: () => void local.openFullDiskAccessSettings(),
+  };
+}
+
 export type Save = (update: SettingsUpdate) => Promise<void>;
 
 export function AgentTab({
@@ -194,6 +232,7 @@ export function AgentTab({
   const ReadOnlyIcon = POLICIES[0]!.icon;
   const ThreadIcon = current?.icon ?? ReadOnlyIcon;
   const projects = useProjects();
+  const fullDiskAccess = useFullDiskAccess();
 
   const outcome = (rule: PermissionRule) => {
     const verdict =
@@ -267,6 +306,24 @@ export function AgentTab({
               }))}
             />
           </SettingsRow>
+          {fullDiskAccess && (
+            <SettingsRow
+              title="Full Disk Access"
+              description="Stops macOS from repeatedly asking to access data from other apps when commands use tools like Docker."
+            >
+              {fullDiskAccess.granted ? (
+                <Badge variant="success">Granted</Badge>
+              ) : (
+                <Button
+                  variant="outline"
+                  disabled={fullDiskAccess.granted === null}
+                  onClick={fullDiskAccess.openSettings}
+                >
+                  Open System Settings
+                </Button>
+              )}
+            </SettingsRow>
+          )}
         </SettingsCard>
       </SettingsSection>
 
