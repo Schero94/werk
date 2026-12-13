@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {beforeEach, mock, test} from 'node:test';
+import {after, beforeEach, mock, test} from 'node:test';
 
 import type {UpdateState} from '@n8n-loop/protocol/host-api/ipc';
 
@@ -36,12 +36,14 @@ process.env.LOOP_UPDATE_FEED = 'http://127.0.0.1:0';
 process.env.LOOP_UPDATE_FIRST_CHECK_MS = '600000';
 
 const fakeNativeUpdater = new EventEmitter();
+let inApplicationsFolder = true;
 
 mock.module('electron', {
   namedExports: {
     app: {
       getVersion: () => '0.1.35',
       isPackaged: true,
+      isInApplicationsFolder: () => inApplicationsFolder,
       exit: () => {},
     },
     autoUpdater: fakeNativeUpdater,
@@ -61,6 +63,8 @@ mock.module('electron-updater', {
 const load = () => import('../src/main/updater.ts');
 
 beforeEach(() => {
+  inApplicationsFolder = true;
+  process.env.LOOP_UPDATE_FEED = 'http://127.0.0.1:0';
   fakeUpdater.removeAllListeners();
   fakeNativeUpdater.removeAllListeners();
   fakeUpdater.checkCalls = 0;
@@ -201,7 +205,51 @@ test('installs the staged update even if beforeInstall rejects', async () => {
 
   assert.equal(fakeUpdater.quitCalls, 1);
   assert.equal(states.at(-1)?.status, 'installing');
+});
 
+test('disables updates when launched outside Applications on macOS without a custom feed', async t => {
+  if (process.platform !== 'darwin') {
+    t.skip('macOS-only Applications folder check');
+
+    return;
+  }
+
+  inApplicationsFolder = false;
+  delete process.env.LOOP_UPDATE_FEED;
+
+  const {Updater} = await load();
+  const updater = new Updater(
+    () => {},
+    async () => {},
+  );
+
+  updater.start();
+  const state = await updater.handlers().updateState();
+  assert.equal(state.status, 'disabled');
+  assert.equal(state.disabledReason, 'not-in-applications');
+
+  await updater.handlers().updateCheck();
+  assert.equal(fakeUpdater.checkCalls, 0);
+});
+
+test('allows updates outside Applications when LOOP_UPDATE_FEED is set for E2E tests', async () => {
+  inApplicationsFolder = false;
+  process.env.LOOP_UPDATE_FEED = 'http://127.0.0.1:0';
+
+  const {Updater} = await load();
+  const updater = new Updater(
+    () => {},
+    async () => {},
+  );
+
+  updater.start();
+  assert.equal((await updater.handlers().updateState()).status, 'idle');
+
+  await updater.handlers().updateCheck();
+  assert.equal(fakeUpdater.checkCalls, 1);
+});
+
+after(() => {
   if (originalFeed === undefined) delete process.env.LOOP_UPDATE_FEED;
   else process.env.LOOP_UPDATE_FEED = originalFeed;
 });

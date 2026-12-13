@@ -32,7 +32,9 @@ function useUpdateState(): UpdateState | null {
 function describe(s: UpdateState): string {
   switch (s.status) {
     case 'disabled':
-      return 'The dev build doesn’t update itself.';
+      return s.disabledReason === 'not-in-applications'
+        ? 'Move n8n Loop to Applications to enable automatic updates.'
+        : 'The dev build doesn’t update itself.';
     case 'checking':
       return 'Checking for updates…';
     case 'latest':

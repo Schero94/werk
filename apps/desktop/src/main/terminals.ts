@@ -212,6 +212,11 @@ function ensureSpawnHelper(): void {
     return;
   }
 
+  // Packaged builds enforce execute bits in scripts/after-pack.mjs before code signing;
+  // never chmod inside a signed .app bundle at runtime (mutating the bundle breaks the seal
+  // and can trigger macOS App Management prompts).
+  if (root.includes('.app/Contents/') || root.includes('app.asar')) return;
+
   const candidates = [
     join(root, 'build', 'Release', 'spawn-helper'),
     join(

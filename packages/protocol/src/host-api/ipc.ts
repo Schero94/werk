@@ -1218,6 +1218,8 @@ export interface UpdateState {
   next?: string;
   /** Download progress, 0 to 100. */
   percent?: number;
+  /** Why updates are disabled, when status is 'disabled'. */
+  disabledReason?: 'dev' | 'not-in-applications';
   error?: string;
   /** The latest published releases, newest first (at most 5); refreshed on every check. Absent until fetched. */
   releases?: ReleaseInfo[];

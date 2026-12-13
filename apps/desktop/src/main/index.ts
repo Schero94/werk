@@ -400,8 +400,46 @@ async function holdDataFolder(): Promise<boolean> {
   return false;
 }
 
+/**
+ * On macOS, running a packaged app from ~/Downloads or a mounted DMG triggers App Translocation and
+ * breaks Squirrel.Mac's silent self-update exemption. Offer to move it into /Applications on launch.
+ */
+function ensureInApplicationsFolder(): boolean {
+  if (
+    process.platform !== 'darwin' ||
+    !app.isPackaged ||
+    process.env.LOOP_UPDATE_FEED ||
+    app.commandLine.hasSwitch('user-data-dir') ||
+    app.isInApplicationsFolder()
+  ) {
+    return true;
+  }
+
+  const choice = dialog.showMessageBoxSync({
+    type: 'question',
+    buttons: ['Move to Applications', 'Keep here'],
+    defaultId: 0,
+    cancelId: 1,
+    message: 'Move n8n Loop to Applications?',
+    detail:
+      'Running n8n Loop from Applications enables automatic updates and avoids macOS permission prompts.',
+  });
+
+  if (choice === 0) {
+    try {
+      // Returns true when Electron is quitting this instance to relaunch from /Applications.
+      if (app.moveToApplicationsFolder()) return false;
+    } catch (err) {
+      console.error('Could not move app to Applications:', err);
+    }
+  }
+
+  return true;
+}
+
 app.whenReady().then(async () => {
   mark('electron-ready');
+  if (!ensureInApplicationsFolder()) return;
   if (!(await holdDataFolder())) return;
   if (process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);

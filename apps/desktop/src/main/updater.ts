@@ -63,18 +63,38 @@ export class Updater {
     /** Stops the app cleanly (snapshots, shells) before the update replaces it. */
     private readonly beforeInstall: () => Promise<void>,
   ) {
+    const disabledReason = Updater.disabledReason();
     this.state = {
       version: app.getVersion(),
-      status: app.isPackaged ? 'idle' : 'disabled',
+      status: disabledReason ? 'disabled' : 'idle',
+      ...(disabledReason && {disabledReason}),
     };
+  }
+
+  private static disabledReason(): UpdateState['disabledReason'] {
+    if (!app.isPackaged) return 'dev';
+
+    // Running Squirrel.Mac from ~/Downloads or a mounted DMG (App Translocation) fails macOS's
+    // same-bundle self-update check and can trigger App Management prompts. E2E update tests
+    // set LOOP_UPDATE_FEED to test against a temporary copy.
+    if (
+      process.platform === 'darwin' &&
+      !process.env.LOOP_UPDATE_FEED &&
+      typeof app.isInApplicationsFolder === 'function' &&
+      !app.isInApplicationsFolder()
+    ) {
+      return 'not-in-applications';
+    }
+
+    return undefined;
   }
 
   start(): void {
     // End-to-end tests (scripts/e2e-update.mjs) serve releases from a local folder instead of GitHub.
     const feed = process.env.LOOP_UPDATE_FEED;
-    // The dev build doesn't update, but still lists the releases.
+    // Disabled builds (dev or outside /Applications) don't update, but still list recent releases.
     if (!feed) void this.refreshReleases();
-    if (!app.isPackaged) return;
+    if (this.state.status === 'disabled') return;
     if (feed) autoUpdater.setFeedURL({provider: 'generic', url: feed});
     // Check first, then download only when the release is newer than what's already staged.
     // Keep autoInstallOnAppQuit false so MacUpdater doesn't hand the first downloaded zip to Squirrel.Mac
