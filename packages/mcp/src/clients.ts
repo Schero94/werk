@@ -3,7 +3,7 @@ import {z} from 'zod';
 
 import type {AuthStore, PresetClient} from './oauth.ts';
 
-/** An OAuth client made for n8n colleagues: a Google Desktop client, or an internal Slack app. */
+/** An OAuth client made for n8n colleagues: a Google Desktop client, an internal Slack app, or a GitHub app. */
 export interface ImportedClient {
   client_id: string;
   client_secret?: string;
@@ -15,12 +15,13 @@ const Client = z.looseObject({
 });
 
 /**
- * The n8n sign-in file: `{"google": {client_id, client_secret}, "slack": {client_id, client_secret}}`, either part
- * optional. A client file downloaded from Google Cloud (`{"installed": {…}}`) works too, as the Google part.
+ * The n8n sign-in file: `{"google": …, "slack": …, "github": …}`, each part optional. A client file downloaded from
+ * Google Cloud (`{"installed": {…}}`) works too, as the Google part.
  */
 const SignInFile = z.looseObject({
   google: Client.optional(),
   slack: Client.optional(),
+  github: Client.optional(),
 });
 
 const GoogleFile = z.looseObject({installed: Client});
@@ -46,11 +47,12 @@ export function parseSignInFile(
       : {
           ...(data?.google ? {google: pick(data.google)} : {}),
           ...(data?.slack ? {slack: pick(data.slack)} : {}),
+          ...(data?.github ? {github: pick(data.github)} : {}),
         };
 
   if (Object.keys(clients).length === 0)
     throw new Error(
-      "That isn't the n8n sign-in file: it has no Google or Slack client in it.",
+      "That isn't the n8n sign-in file: it has no Google, Slack or GitHub client in it.",
     );
 
   return clients;
@@ -102,8 +104,65 @@ export function importSignInFile(
   return Object.keys(clients) as McpSignInClient[];
 }
 
+const ALL_CLIENTS: readonly McpSignInClient[] = ['google', 'slack', 'github'];
+
+/** Public OAuth client IDs and upstream token endpoints for n8n's built-in apps (no secrets). */
+export interface BuiltinClient {
+  client_id: string;
+  tokenUrl: string;
+}
+
+export const BUILTIN_CLIENTS: Record<McpSignInClient, BuiltinClient> = {
+  google: {
+    client_id:
+      '804240560056-ipjq1eem3h0upkipthmk4bkicfhc0ur7.apps.googleusercontent.com',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+  },
+  slack: {
+    client_id: '553213193971.12553474476676',
+    tokenUrl: 'https://slack.com/api/oauth.v2.user.access',
+  },
+  github: {
+    client_id: 'Iv23likvMTfwXpnS3NOs',
+    tokenUrl: 'https://github.com/login/oauth/access_token',
+  },
+};
+
+/** Default server-side OAuth token-exchange broker URL for n8n's built-in apps. */
+export const DEFAULT_OAUTH_BROKER_URL =
+  'https://n8n-loop-804240560056.europe-west1.run.app/oauth/mcp';
+
+/**
+ * Resolves the OAuth token-exchange broker URL from the environment, or `undefined` when explicitly disabled
+ * (`N8N_LOOP_OAUTH_BROKER_URL=off` / `none` / empty string).
+ */
+export function oauthBrokerUrl(
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const raw = env.N8N_LOOP_OAUTH_BROKER_URL;
+
+  if (raw !== undefined) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === 'off' || trimmed === 'none') return undefined;
+
+    return trimmed.replace(/\/$/, '');
+  }
+
+  return DEFAULT_OAUTH_BROKER_URL;
+}
+
 export function importedClients(store: AuthStore): McpSignInClient[] {
-  return (['google', 'slack'] as const).filter(c => importedClient(store, c));
+  return ALL_CLIENTS.filter(c => importedClient(store, c));
+}
+
+/** Clients ready to sign in with: either imported from a local sign-in file or backed by the OAuth broker. */
+export function availableClients(
+  store: AuthStore,
+  brokerUrl: string | null = oauthBrokerUrl() ?? null,
+): McpSignInClient[] {
+  if (brokerUrl) return [...ALL_CLIENTS];
+
+  return importedClients(store);
 }
 
 /** Servers that sign in with a client from the n8n sign-in file, by host. */
@@ -114,6 +173,7 @@ const CLIENT_HOSTS: Record<string, McpSignInClient> = {
   'docsmcp.googleapis.com': 'google',
   'sheetsmcp.googleapis.com': 'google',
   'mcp.slack.com': 'slack',
+  'api.githubcopilot.com': 'github',
 };
 
 /** The client from the n8n sign-in file a server signs in with, if it's one of n8n's. */
@@ -177,22 +237,52 @@ const GOOGLE_SCOPES = [
   ].map(s => `https://www.googleapis.com/auth/${s}`),
 ];
 
-/** How to sign in with an imported client, or undefined when it wasn't imported. */
+/**
+ * How to sign in with an n8n preset client: uses a locally imported sign-in file when present, otherwise falls back
+ * to the built-in public client ID routed through the server-side token-exchange broker.
+ */
 export function presetClient(
   store: AuthStore,
   client: McpSignInClient,
+  brokerUrl: string | null = oauthBrokerUrl() ?? null,
 ): PresetClient | undefined {
   const imported = importedClient(store, client);
-  if (!imported) return undefined;
+  const builtin = !imported && brokerUrl ? BUILTIN_CLIENTS[client] : undefined;
+  const creds: ImportedClient | undefined =
+    imported ?? (builtin ? {client_id: builtin.client_id} : undefined);
 
-  return client === 'google'
+  if (!creds) return undefined;
+
+  const tokenProxy = builtin
     ? {
-        client: imported,
-        scope: GOOGLE_SCOPES.join(' '),
-        // Without offline access Google gives no refresh token, and the sign-in would end after an hour.
-        authParams: {access_type: 'offline', prompt: 'consent'},
-        // Google's tokens aren't tied to one API; asking for one would tie the shared sign-in to the first server.
-        anyResource: true,
+        targetUrl: builtin.tokenUrl,
+        proxyUrl: `${brokerUrl}/${client}/token`,
       }
-    : {client: imported};
+    : undefined;
+
+  if (client === 'google') {
+    return {
+      client: creds,
+      scope: GOOGLE_SCOPES.join(' '),
+      // Without offline access Google gives no refresh token, and the sign-in would end after an hour.
+      authParams: {access_type: 'offline', prompt: 'consent'},
+      // Google's tokens aren't tied to one API; asking for one would tie the shared sign-in to the first server.
+      anyResource: true,
+      ...(tokenProxy ? {tokenProxy} : {}),
+    };
+  }
+
+  if (client === 'github') {
+    return {
+      client: creds,
+      // GitHub's AS metadata omits `token_endpoint_auth_methods_supported` and `/login/oauth/access_token`
+      // expects credentials in the POST body rather than HTTP Basic auth.
+      ...(creds.client_secret
+        ? {tokenEndpointAuthMethod: 'client_secret_post' as const}
+        : {}),
+      ...(tokenProxy ? {tokenProxy} : {}),
+    };
+  }
+
+  return {client: creds, ...(tokenProxy ? {tokenProxy} : {})};
 }

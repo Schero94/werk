@@ -21,6 +21,10 @@ import {deviceGate} from './device-gate';
 import {DeviceStore} from './devices';
 import {type ServerConfig, serverCloudProvider, serverEnv} from './env';
 import {createHttpServer, MCP_OAUTH_CALLBACK_PATH} from './http';
+import {
+  createMcpOAuthProxy,
+  DESKTOP_OAUTH_REDIRECT_URI,
+} from './mcp-oauth-proxy';
 import {noAppHandlers} from './no-app';
 import {SignIn} from './sign-in';
 
@@ -48,6 +52,7 @@ type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
       | 'dataSchema'
       | 'dbPoolMax'
       | 'sandbox'
+      | 'mcpOAuthClients'
     >
   >;
 
@@ -74,6 +79,16 @@ export async function createCloudServer(
   const mcpOAuth = new ExternalOAuthCallback(
     `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
   );
+
+  const mcpOAuthProxy = config.mcpOAuthClients
+    ? createMcpOAuthProxy({
+        clients: config.mcpOAuthClients,
+        allowedRedirectUris: [
+          DESKTOP_OAUTH_REDIRECT_URI,
+          `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+        ],
+      })
+    : undefined;
 
   const host = await createHost({
     env: serverEnv(
@@ -102,6 +117,7 @@ export async function createCloudServer(
     }),
     webDir: config.webDir,
     mcpOAuth,
+    mcpOAuthProxy,
     telemetry: options.telemetry,
   });
 
@@ -136,6 +152,16 @@ async function accountsServer(
     `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
   );
 
+  const mcpOAuthProxy = config.mcpOAuthClients
+    ? createMcpOAuthProxy({
+        clients: config.mcpOAuthClients,
+        allowedRedirectUris: [
+          DESKTOP_OAUTH_REDIRECT_URI,
+          `${publicUrl}${MCP_OAUTH_CALLBACK_PATH}`,
+        ],
+      })
+    : undefined;
+
   const blobs =
     options.blobs ??
     (config.gcsBucket
@@ -167,6 +193,7 @@ async function accountsServer(
     gate: accountGate(directory, hosts, signIn),
     webDir: config.webDir,
     mcpOAuth,
+    mcpOAuthProxy,
     telemetry: options.telemetry,
     healthCheck: async () => {
       await directorySql.query('select 1');

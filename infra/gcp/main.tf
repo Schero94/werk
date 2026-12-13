@@ -241,6 +241,17 @@ resource "google_secret_manager_secret" "google_client_secret" {
   depends_on = [google_project_service.enabled]
 }
 
+resource "google_secret_manager_secret" "mcp_oauth_clients" {
+  secret_id = "${local.name}-mcp-oauth-clients"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
 resource "google_secret_manager_secret_iam_member" "secret_key_access" {
   secret_id = google_secret_manager_secret.secret_key.id
   role      = "roles/secretmanager.secretAccessor"
@@ -261,6 +272,12 @@ resource "google_secret_manager_secret_iam_member" "google_client_id_access" {
 
 resource "google_secret_manager_secret_iam_member" "google_client_secret_access" {
   secret_id = google_secret_manager_secret.google_client_secret.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.server.email}"
+}
+
+resource "google_secret_manager_secret_iam_member" "mcp_oauth_clients_access" {
+  secret_id = google_secret_manager_secret.mcp_oauth_clients.id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.server.email}"
 }
@@ -382,6 +399,16 @@ resource "google_cloud_run_v2_service" "server" {
         }
       }
 
+      env {
+        name = "MCP_OAUTH_CLIENTS"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.mcp_oauth_clients.secret_id
+            version = "latest"
+          }
+        }
+      }
+
       startup_probe {
         http_get {
           path = "/healthz"
@@ -420,6 +447,7 @@ resource "google_cloud_run_v2_service" "server" {
     google_secret_manager_secret_iam_member.database_url_access,
     google_secret_manager_secret_iam_member.google_client_id_access,
     google_secret_manager_secret_iam_member.google_client_secret_access,
+    google_secret_manager_secret_iam_member.mcp_oauth_clients_access,
     google_project_iam_member.cloudsql_client,
     google_storage_bucket_iam_member.blobs_rw,
   ]

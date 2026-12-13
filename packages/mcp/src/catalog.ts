@@ -52,7 +52,7 @@ const none = {auth: 'none' as const, secrets: []};
  * Servers whose config was checked against the vendor's docs, and for OAuth ones that the endpoint
  * offers dynamic client registration (Rokura signs in as its own client), or that it signs in with a client from the
  * n8n sign-in file (`client`). Vercel is left out: its server only accepts clients it approved. Checked October
- * 2026. Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
+ * 2026. GitHub's, Slack's and Google's servers have no dynamic client registration. Figma's remote server refuses to
  * register Rokura (403), so it's listed as the Figma desktop app's local server. Checked November 2026.
  */
 export const CURATED: readonly Curated[] = [
@@ -64,19 +64,10 @@ export const CURATED: readonly Curated[] = [
     homepage: 'https://github.com/github/github-mcp-server',
     site: 'github.com',
     tags: ['git', 'code', 'pull requests'],
-    // GitHub's OAuth needs an app registered per client, so other clients use a token.
-    config: {
-      url: 'https://api.githubcopilot.com/mcp/',
-      headers: {Authorization: 'Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}'},
-    },
-    auth: 'secret',
-    secrets: [
-      {
-        name: 'GITHUB_PERSONAL_ACCESS_TOKEN',
-        label: 'GitHub personal access token',
-        help: 'https://github.com/settings/personal-access-tokens/new',
-      },
-    ],
+    // GitHub's OAuth has no dynamic client registration, so it signs in with n8n's GitHub app from the sign-in file.
+    config: {url: 'https://api.githubcopilot.com/mcp/'},
+    ...oauth,
+    client: 'github',
   },
   {
     id: 'slack',

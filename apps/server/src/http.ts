@@ -31,6 +31,7 @@ import {
 } from '@n8n-loop/protocol/host-api/wire';
 import type {TelemetryClient} from '@n8n-loop/telemetry';
 
+import type {McpOAuthProxy} from './mcp-oauth-proxy';
 import {
   assertSameOriginMutation,
   bearer,
@@ -88,9 +89,12 @@ export interface HttpOptions {
     | void;
   /** Optional provider-agnostic telemetry client for unexpected 5xx error tracking. */
   telemetry?: TelemetryClient;
+  /** Stateless OAuth token-exchange proxy for built-in MCP providers (Google, Slack, GitHub). */
+  mcpOAuthProxy?: McpOAuthProxy;
 }
 
 export const MCP_OAUTH_CALLBACK_PATH = '/oauth/mcp/callback';
+const MCP_OAUTH_TOKEN_RE = /^\/oauth\/mcp\/([a-z0-9_-]+)\/token$/;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -122,6 +126,7 @@ export function createHttpServer({
   webDir,
   heartbeatMs = 25_000,
   mcpOAuth,
+  mcpOAuthProxy,
   healthCheck,
   telemetry,
 }: HttpOptions): Server {
@@ -463,16 +468,27 @@ export function createHttpServer({
 
   return createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://host').pathname;
+    const tokenProxyMatch = MCP_OAUTH_TOKEN_RE.exec(path);
     const handle =
       path === '/healthz' || path === '/api/health'
         ? healthz(req, res)
         : path === MCP_OAUTH_CALLBACK_PATH
           ? mcpCallback(req, res)
-          : path.startsWith(PREVIEW_HTTP_PATH)
-            ? preview(req, res, path)
-            : path.startsWith('/api/') || path.startsWith('/auth/')
-              ? api(req, res, path)
-              : (async () => files(res, path))();
+          : tokenProxyMatch
+            ? mcpOAuthProxy
+              ? mcpOAuthProxy.handle(req, res, tokenProxyMatch[1]!)
+              : Promise.resolve(
+                  send(res, 503, {
+                    error: 'temporarily_unavailable',
+                    error_description:
+                      'OAuth token proxy is not configured on this server.',
+                  }),
+                )
+            : path.startsWith(PREVIEW_HTTP_PATH)
+              ? preview(req, res, path)
+              : path.startsWith('/api/') || path.startsWith('/auth/')
+                ? api(req, res, path)
+                : (async () => files(res, path))();
 
     handle.catch((err: unknown) => {
       if (res.headersSent) return res.end();

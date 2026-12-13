@@ -92,6 +92,23 @@ export interface PresetClient {
    * sign-in.
    */
   anyResource?: boolean;
+  /**
+   * Token endpoint auth method to use when the authorization server's metadata omits
+   * `token_endpoint_auth_methods_supported` (the SDK defaults to `client_secret_basic`, while servers like GitHub
+   * expect `client_secret_post`).
+   */
+  tokenEndpointAuthMethod?:
+    | 'client_secret_basic'
+    | 'client_secret_post'
+    | 'none';
+  /**
+   * Routes OAuth token exchanges and refreshes through a stateless server-side proxy that attaches
+   * `client_secret` from Secret Manager, so the desktop app never ships OAuth client secrets.
+   */
+  tokenProxy?: {
+    targetUrl: string;
+    proxyUrl: string;
+  };
 }
 
 /**
@@ -118,6 +135,10 @@ export class OAuthProvider implements OAuthClientProvider {
     return this.redirect;
   }
 
+  get tokenProxy(): PresetClient['tokenProxy'] {
+    return this.preset?.tokenProxy;
+  }
+
   get clientMetadata(): OAuthClientMetadata {
     return {
       client_name: 'n8n Loop',
@@ -133,7 +154,16 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   clientInformation(): OAuthClientInformationMixed | undefined {
-    if (this.preset) return this.preset.client;
+    if (this.preset) {
+      return this.preset.tokenEndpointAuthMethod
+        ? {
+            ...this.preset.client,
+            redirect_uris: [this.redirect],
+            token_endpoint_auth_method: this.preset.tokenEndpointAuthMethod,
+          }
+        : this.preset.client;
+    }
+
     const saved = this.load();
 
     return saved.redirectUrl === this.redirect ? saved.client : undefined;
@@ -218,6 +248,52 @@ export const isSignedIn = (store: AuthStore, key: string) => {
     return false;
   }
 };
+
+const normalizedUrl = (raw: string): string | undefined => {
+  try {
+    const u = new URL(raw);
+
+    return `${u.origin}${u.pathname}`;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Wraps `fetch` so POST requests to a provider's OAuth token endpoint are routed through the server-side
+ * token-exchange proxy, leaving discovery and MCP traffic untouched.
+ */
+export function tokenProxyFetch(
+  tokenProxy: PresetClient['tokenProxy'],
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  if (!tokenProxy) return baseFetch;
+  const target = normalizedUrl(tokenProxy.targetUrl);
+  if (!target) return baseFetch;
+
+  return (input, init) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    ).toUpperCase();
+
+    if (method === 'POST' && normalizedUrl(url) === target) {
+      if (input instanceof Request) {
+        return baseFetch(new Request(tokenProxy.proxyUrl, input), init);
+      }
+
+      return baseFetch(tokenProxy.proxyUrl, init);
+    }
+
+    return baseFetch(input, init);
+  };
+}
 
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {

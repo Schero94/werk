@@ -18,6 +18,8 @@ import {
 } from '@n8n-loop/sandbox';
 import type {TelemetryClient} from '@n8n-loop/telemetry';
 
+import {type McpOAuthClients, parseMcpOAuthClients} from './mcp-oauth-proxy';
+
 /** How the server is started, read from the environment by `readConfig`. */
 export interface ServerConfig {
   /** Where settings, the workspace and threads live. */
@@ -63,6 +65,8 @@ export interface ServerConfig {
   daytonaApiKey?: string;
   /** Optional Daytona API URL override (`DAYTONA_API_URL` or `N8N_LOOP_DAYTONA_API_URL`). */
   daytonaApiUrl?: string;
+  /** Server-side OAuth client credentials (`MCP_OAUTH_CLIENTS`) for the stateless MCP token-exchange proxy. */
+  mcpOAuthClients?: McpOAuthClients;
 }
 
 /** The default data folder: `~/.n8n-loop-server`, or the one from when the app was called Rokura if only that exists. */
@@ -118,6 +122,11 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       ? Math.max(2, Math.floor(Number(poolMaxRaw)))
       : undefined;
 
+  const mcpOAuthRaw = env.MCP_OAUTH_CLIENTS || get('MCP_OAUTH_CLIENTS');
+  const mcpOAuthClients = mcpOAuthRaw
+    ? parseMcpOAuthClients(mcpOAuthRaw)
+    : undefined;
+
   return {
     dataDir: resolve(get('DATA_DIR') ?? defaultDataDir()),
     secretKey,
@@ -140,6 +149,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     sandbox: get('SANDBOX') === 'local' ? 'local' : 'daytona',
     daytonaApiKey: env.DAYTONA_API_KEY || get('DAYTONA_API_KEY'),
     daytonaApiUrl: env.DAYTONA_API_URL || get('DAYTONA_API_URL'),
+    mcpOAuthClients,
   };
 }
 

@@ -41,7 +41,9 @@ function writeJson(file: string, data: unknown) {
   writeFileSync(file, JSON.stringify(data));
 }
 
-function setup(opts: {secrets?: SecretStore} = {}) {
+function setup(
+  opts: {secrets?: SecretStore; oauthBrokerUrl?: string | null} = {},
+) {
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-'));
   const dir = path.join(base, 'api');
   mkdirSync(dir);
@@ -50,6 +52,7 @@ function setup(opts: {secrets?: SecretStore} = {}) {
     globalFile,
     auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
     secrets: opts.secrets,
+    oauthBrokerUrl: opts.oauthBrokerUrl,
   });
 
   services.push(service);
@@ -555,7 +558,7 @@ test("the agent is told about servers that couldn't start, so it can explain ins
 });
 
 test('sign-in errors are surfaced in view() even before a server has connected', async () => {
-  const {globalFile, service} = setup();
+  const {globalFile, service} = setup({oauthBrokerUrl: null});
   writeJson(globalFile, {
     mcpServers: {slack: {url: 'https://mcp.slack.com/mcp'}},
   });

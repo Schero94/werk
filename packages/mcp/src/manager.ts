@@ -31,6 +31,8 @@ import {
 } from '@n8n-loop/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
+import {OAuthProvider, tokenProxyFetch} from './oauth.ts';
+
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL = 2_000;
@@ -273,10 +275,15 @@ export class McpManager {
         client = await connectClient(transport);
       } else {
         const url = new URL(config.url!);
+        const proxy =
+          authProvider instanceof OAuthProvider
+            ? authProvider.tokenProxy
+            : undefined;
+
         const opts = {
           requestInit: {headers: config.headers},
           authProvider,
-          fetch: briefRefusals,
+          fetch: tokenProxyFetch(proxy, briefRefusals),
         };
 
         try {

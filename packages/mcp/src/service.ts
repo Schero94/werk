@@ -20,9 +20,10 @@ import {
   McpCatalogSource,
 } from './catalog.ts';
 import {
+  availableClients,
   clientAuthKey,
-  importedClients,
   importSignInFile,
+  oauthBrokerUrl,
   presetClient,
   signInClientFor,
 } from './clients.ts';
@@ -53,6 +54,7 @@ import {
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
+  tokenProxyFetch,
 } from './oauth.ts';
 import {noSecrets, type SecretStore} from './secrets.ts';
 
@@ -75,6 +77,8 @@ export interface McpServiceOptions {
   auth?: AuthStore;
   /** Where OAuth sign-in callbacks return; a local loopback server on 127.0.0.1 when absent. */
   oauthCallback?: OAuthCallback;
+  /** Server-side OAuth token-exchange broker URL; defaults to n8n Loop's cloud broker, or `null` to disable. */
+  oauthBrokerUrl?: string | null;
   /**
    * Whether to allow local stdio (`command`) MCP servers and fall back to `process.env` for `${NAME}` secrets.
    * Defaults to true; cloud-only hosts set this to false so accounts cannot spawn server commands or read server env.
@@ -152,6 +156,7 @@ export class McpService {
   private readonly onChange: () => void;
   private readonly callback: OAuthCallback;
   private readonly ownsCallback: boolean;
+  private readonly brokerUrl: string | null;
   private readonly allowLocal: boolean;
   private readonly icons?: IconFinder;
   private readonly catalogSource: McpCatalogSource;
@@ -172,6 +177,11 @@ export class McpService {
     this.onChange = opts.onChange ?? (() => {});
     this.ownsCallback = !opts.oauthCallback;
     this.callback = opts.oauthCallback ?? new OAuthCallbackServer();
+    this.brokerUrl =
+      opts.oauthBrokerUrl === undefined
+        ? (oauthBrokerUrl() ?? null)
+        : opts.oauthBrokerUrl;
+
     this.allowLocal = opts.allowLocal ?? true;
     this.manager = new McpManager(this.onChange);
     this.icons = opts.findIcons ? new IconFinder(this.onChange) : undefined;
@@ -228,7 +238,7 @@ export class McpService {
       problems: file.error ? [{file: file.file, error: file.error}] : [],
       globalFile: this.globalFile,
       canSaveSecrets: Boolean(this.secrets.set),
-      clients: importedClients(this.auth),
+      clients: availableClients(this.auth, this.brokerUrl),
     };
   }
 
@@ -539,10 +549,13 @@ export class McpService {
 
     try {
       const client = signInClientFor(url);
-      const preset = client ? presetClient(this.auth, client) : undefined;
+      const preset = client
+        ? presetClient(this.auth, client, this.brokerUrl)
+        : undefined;
+
       if (client && !preset)
         throw new Error(
-          `Import the n8n sign-in file first: ${name} signs in with n8n's own ${client === 'google' ? 'Google' : 'Slack'} app.`,
+          `Import the n8n sign-in file first: ${name} signs in with n8n's own ${CLIENT_LABELS[client]} app.`,
         );
       const redirect = await this.callback.url();
       const provider = new OAuthProvider(
@@ -557,13 +570,19 @@ export class McpService {
         preset,
       );
 
-      if ((await auth(provider, {serverUrl: url})) === 'REDIRECT') {
+      const fetchFn = tokenProxyFetch(preset?.tokenProxy);
+
+      if ((await auth(provider, {serverUrl: url, fetchFn})) === 'REDIRECT') {
         const code = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
         );
 
-        await auth(provider, {serverUrl: url, authorizationCode: code});
+        await auth(provider, {
+          serverUrl: url,
+          authorizationCode: code,
+          fetchFn,
+        });
       }
 
       if (this.signIns.get(plan.key) === state) this.signIns.delete(plan.key);
@@ -616,11 +635,14 @@ export class McpService {
   /** Tokens for servers the user signed in to; others get none, so a 401 means they need a sign-in. */
   private authProviderFor(launch: Launch): OAuthProvider | undefined {
     const url = launch.config.url;
-    if (!url) return undefined;
+    if (!url || hasAuthHeader(launch.config)) return undefined;
     const key = signInKey(url);
     const redirect = savedRedirect(this.auth, key);
     const client = signInClientFor(url);
-    const preset = client ? presetClient(this.auth, client) : undefined;
+    const preset = client
+      ? presetClient(this.auth, client, this.brokerUrl)
+      : undefined;
+
     if (client && !preset) return undefined;
 
     return redirect && isSignedIn(this.auth, key)
@@ -750,9 +772,10 @@ export class McpService {
 
   private status(p: Plan): McpServerStatus {
     const {server} = p;
-    const client = server.config.url
-      ? signInClientFor(server.config.url)
-      : undefined;
+    const client =
+      server.config.url && !hasAuthHeader(server.config)
+        ? signInClientFor(server.config.url)
+        : undefined;
 
     const base = {
       ...(client ? {client} : {}),
@@ -839,14 +862,24 @@ const OAUTH_SERVERS = new Set(
  * Whether a remote server will want a sign-in before it's tried: the catalog says it uses OAuth, or it
  * asked for one before. A token header means it doesn't sign in.
  */
+const CLIENT_LABELS = {
+  google: 'Google',
+  slack: 'Slack',
+  github: 'GitHub',
+} as const;
+
+function hasAuthHeader(config: {headers?: Record<string, string>}): boolean {
+  return Object.keys(config.headers ?? {}).some(
+    h => h.toLowerCase() === 'authorization',
+  );
+}
+
 function wantsSignIn(
   auth: AuthStore,
   config: {url?: string; headers?: Record<string, string>},
 ): boolean {
   if (!config.url) return false;
-  const hasToken = Object.keys(config.headers ?? {}).some(
-    h => h.toLowerCase() === 'authorization',
-  );
+  const hasToken = hasAuthHeader(config);
 
   if (hasToken) return false;
   const key = signInKey(config.url);
