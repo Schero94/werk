@@ -1725,7 +1725,8 @@ test('a Reflector reply cut off at its limit is thrown away, and its limit is wh
   // The first 20K block, the part it rewrites, and room for thinking and the reply's other sections.
   const limit = reflector?.maxOutputTokens ?? 0;
   assert.ok(limit > 31_900 && limit <= 32_000, `${limit}`);
-  assert.equal(observer?.maxOutputTokens, 16_000);
+  // 16K text cap + default 10K thinkingTokens headroom.
+  assert.equal(observer?.maxOutputTokens, 26_000);
   assert.match(result.reflectError ?? '', /token limit/);
   assert.equal(result.observations, `${previous.observations}\n\n* 🔴 fresh`);
 });
@@ -2167,6 +2168,85 @@ test('a backlog bigger than the batch size is observed in several calls, and a f
     observe({memory: {model: failing}, messages, batchTokens: 1_500}),
     /overloaded/,
   );
+});
+
+test('the Observer adds thinkingTokens headroom to its 16K output limit, capped by maxOutput', async () => {
+  const noThink = memoryModel('<observations>\n* 🔴 ok\n</observations>');
+  await observe({
+    memory: {model: noThink.model, maxOutput: 65_536, thinkingTokens: 0},
+    messages: [{role: ROLE.user, content: 'hi'}],
+  });
+
+  assert.equal(noThink.calls[0]?.maxOutputTokens, 16_000);
+
+  const withThink = memoryModel('<observations>\n* 🔴 ok\n</observations>');
+  await observe({
+    memory: {model: withThink.model, maxOutput: 65_536, thinkingTokens: 10_000},
+    messages: [{role: ROLE.user, content: 'hi'}],
+  });
+
+  assert.equal(withThink.calls[0]?.maxOutputTokens, 26_000);
+
+  const capped = memoryModel('<observations>\n* 🔴 ok\n</observations>');
+  await observe({
+    memory: {model: capped.model, maxOutput: 20_000, thinkingTokens: 10_000},
+    messages: [{role: ROLE.user, content: 'hi'}],
+  });
+
+  assert.equal(capped.calls[0]?.maxOutputTokens, 20_000);
+});
+
+test('an Observer batch cut off at its token limit splits in half so it can make progress', async () => {
+  const messages: ModelMessage[] = ['one', 'two', 'three', 'four'].map(
+    word => ({
+      role: ROLE.user,
+      content: word,
+    }),
+  );
+
+  const seen: string[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      const prompt = userOf(options);
+      seen.push(prompt);
+      // Fail when asked to observe more than 2 messages at once; succeed on 2 or fewer.
+      const mentions = ['one', 'two', 'three', 'four'].filter(w =>
+        prompt.includes(w),
+      );
+
+      if (mentions.length > 2) {
+        return {
+          stream: simulateReadableStream({
+            chunks: textChunks('<observations>\n* 🔴 cut off').map(c =>
+              c.type === 'finish'
+                ? {
+                    ...c,
+                    finishReason: {
+                      unified: 'length' as const,
+                      raw: 'max_tokens',
+                    },
+                  }
+                : c,
+            ),
+          }),
+        };
+      }
+
+      return reply(
+        `<observations>\n* 🔴 saw ${mentions.map(w => w.toUpperCase()).join(',')}\n</observations>`,
+      );
+    },
+  });
+
+  const result = await observe({
+    memory: {model},
+    messages,
+  });
+
+  assert.equal(result.count, 4);
+  assert.equal(seen.length, 3);
+  assert.match(result.observations, /saw ONE,TWO/);
+  assert.match(result.observations, /saw THREE,FOUR/);
 });
 
 test('an observation is kept when messages it covers were replaced by copies meanwhile', async () => {

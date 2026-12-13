@@ -3,6 +3,7 @@ import {basename} from 'node:path';
 
 import {
   type Catalog,
+  DEFAULT_SMALL_MODELS,
   effectiveContextWindow,
   type MemoryModel,
   type SubagentModel,
@@ -218,13 +219,26 @@ function localSandbox(
   return sandbox;
 }
 
+const SMALL_MODEL_IDS = new Set(Object.values(DEFAULT_SMALL_MODELS));
+
+function isDefaultSmallModel(config: ModelConfig): boolean {
+  if (DEFAULT_SMALL_MODELS[config.providerId] === config.modelId) return true;
+  const leaf = config.modelId.split('/').pop() ?? config.modelId;
+
+  return SMALL_MODEL_IDS.has(leaf);
+}
+
 /**
  * The model observational memory's Observer and Reflector run on: the observer model the user picked, else the small
- * model they picked, else the thread provider's own small one, as for thread titles. When none of those can be called,
- * the thread's model, at its lowest reasoning effort: the memory's calls are quick jobs.
+ * model they picked, else the thread provider's own small one (as for thread titles), else an enabled small model
+ * (preferring the same provider/gateway before another connected provider). When none of those can be called, the
+ * thread's model at its lowest reasoning effort: memory calls are quick jobs.
  */
-function resolveMemoryModel(
-  settings: SettingsStore,
+export function resolveMemoryModel(
+  settings: Pick<
+    SettingsStore,
+    'observerModel' | 'smallModel' | 'models' | 'connection'
+  >,
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
   tags: UsageTags,
@@ -254,21 +268,49 @@ function resolveMemoryModel(
     };
   };
 
-  try {
-    const chosen = settings.observerModel ?? settings.smallModel;
-    const connection = chosen ? settings.connection(chosen.id) : thread;
+  const candidates: Array<{
+    config: ModelConfig;
+    keys?: ModelKeys;
+    env?: NodeJS.ProcessEnv;
+  }> = [];
 
-    if (connection) {
-      const config = chosen
-        ? minimalReasoning(connection.config)
-        : titleModelConfig(catalog, connection.config);
+  const chosen = settings.observerModel ?? settings.smallModel;
 
-      return ready(config, connection.keys, connection.env);
+  if (chosen) {
+    const conn = settings.connection(chosen.id);
+    if (conn) candidates.push({...conn, config: minimalReasoning(conn.config)});
+  } else {
+    const providerSmall = titleModelConfig(catalog, thread.config);
+
+    if (providerSmall.modelId !== thread.config.modelId) {
+      candidates.push({...thread, config: providerSmall});
+    } else if (!isDefaultSmallModel(thread.config)) {
+      // Gateways like Bifrost or OpenRouter aren't in DEFAULT_SMALL_MODELS: prefer an enabled small model on the same
+      // provider, then any other enabled small model, before falling back to the thread's flagship model.
+      const smalls = settings.models
+        .filter(isDefaultSmallModel)
+        .sort(
+          (a, b) =>
+            Number(b.providerId === thread.config.providerId) -
+            Number(a.providerId === thread.config.providerId),
+        );
+
+      for (const m of smalls) {
+        const conn = settings.connection(m.id);
+        if (conn)
+          candidates.push({...conn, config: minimalReasoning(conn.config)});
+      }
     }
-  } catch (err) {
-    console.warn(
-      `Observational memory falls back to the thread's model: ${(err as Error).message}`,
-    );
+  }
+
+  for (const candidate of candidates) {
+    try {
+      return ready(candidate.config, candidate.keys, candidate.env);
+    } catch (err) {
+      console.warn(
+        `Observational memory falls back from ${candidate.config.id}: ${(err as Error).message}`,
+      );
+    }
   }
 
   try {

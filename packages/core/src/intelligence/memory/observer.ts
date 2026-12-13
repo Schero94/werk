@@ -223,7 +223,11 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     system: string,
     prompt: string,
     {
-      maxOutputTokens = Math.min(OBSERVER_MAX_OUTPUT_TOKENS, maxOutput),
+      // Reasoning tokens count against maxOutputTokens, so give the Observer room to think on top of its text cap.
+      maxOutputTokens = Math.min(
+        OBSERVER_MAX_OUTPUT_TOKENS + thinkingTokens,
+        maxOutput,
+      ),
       totalMs,
     }: {maxOutputTokens?: number; totalMs?: number} = {},
   ): Promise<Memory & {durable: DurableCandidate[]}> => {
@@ -371,26 +375,42 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
     batches < (input.maxBatches ?? Number.POSITIVE_INFINITY)
   ) {
     const room = batchBudget - (memory?.tokens ?? 0);
-    const end = batchEnd(messages, count, room);
-    let observed: Awaited<ReturnType<typeof ask>>;
+    let end = batchEnd(messages, count, room);
+    let observed: Awaited<ReturnType<typeof ask>> | undefined;
 
     const turnOffset =
       (input.priorTurns ?? 0) + turnStarts(messages.slice(0, count)).length;
 
-    try {
-      observed = await ask(
-        input.skipDurable ? OBSERVER_SYSTEM_NO_DURABLE : OBSERVER_SYSTEM,
-        observerPrompt(memory, messages.slice(count, end), input.longTerm, {
-          turnOffset,
-          workingSetTokens: input.workingSetTokens,
-          skipDurable: input.skipDurable,
-        }),
-      );
-    } catch (err) {
-      // The batches before it are kept; the next observation picks up from there.
-      if (batches > 0) break;
-      throw err;
+    while (true) {
+      try {
+        observed = await ask(
+          input.skipDurable ? OBSERVER_SYSTEM_NO_DURABLE : OBSERVER_SYSTEM,
+          observerPrompt(memory, messages.slice(count, end), input.longTerm, {
+            turnOffset,
+            workingSetTokens: input.workingSetTokens,
+            skipDurable: input.skipDurable,
+          }),
+        );
+
+        break;
+      } catch (err) {
+        // A dense batch that ran out of output room is retried in smaller halves before giving up.
+        if (
+          !input.signal?.aborted &&
+          (err as {finishReason?: unknown})?.finishReason === 'length' &&
+          end - count > 1
+        ) {
+          end = count + Math.floor((end - count) / 2);
+          continue;
+        }
+
+        // The batches before it are kept; the next observation picks up from there.
+        if (batches > 0) break;
+        throw err;
+      }
     }
+
+    if (!observed) break;
 
     durable.push(...observed.durable);
 

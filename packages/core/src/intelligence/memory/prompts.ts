@@ -95,6 +95,7 @@ const GUIDELINES = `- Be specific enough for the agent to act on. Good: "User wa
 - Capture the user's words closely: short messages near-verbatim, long ones summarized with key quotes. The user's statements are authoritative
 - When something changes or replaces an earlier state, say so: "Switched the cache to Redis (replacing the in-memory map)"
 - If the agent gave a detailed answer, observe its content so it could be given again
+- Never copy large file contents, diffs, prompts or long prose verbatim into observations: summarize what changed or was answered (key decisions, sections, symbols) and point to the file path or \`(turn N, toolCallId <id>)\` for the full text
 - Make ✅ observations say exactly what is now done; prefer concrete outcomes over progress summaries
 - Start each observation with a priority emoji (🔴, 🟡, 🟢) or ✅`;
 
