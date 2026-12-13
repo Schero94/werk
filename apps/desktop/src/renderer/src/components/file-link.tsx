@@ -29,21 +29,27 @@ import {revealLabel, stripLocation} from './file-paths';
  */
 export function FileLink({
   path,
+  fallbackPaths,
   fallback,
   children,
   className,
 }: {
   /** The path as the agent wrote it, possibly with a line number. */
   path: string;
+  /** Additional candidate paths to try if `path` isn't found (e.g. folder-root fallback for Markdown links). */
+  fallbackPaths?: string[];
   fallback: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
-  const file = stripLocation(path.trim());
+  const primary = stripLocation(path.trim());
+  const extrasKey =
+    fallbackPaths?.map(p => stripLocation(p.trim())).join('\0') ?? '';
   const {openFile} = useArtifacts();
   // Opening, revealing and the browser all hand the file to an app on the host's machine.
   const local = localApi();
   const [found, setFound] = useState<{
+    target: string;
     folder: string;
     relative: string;
     dir?: boolean;
@@ -51,21 +57,36 @@ export function FileLink({
 
   useEffect(() => {
     let live = true;
-    host.findFile(file).then(
-      f => live && setFound(f),
-      () => live && setFound(null),
-    );
+    const candidates = [
+      primary,
+      ...(extrasKey ? extrasKey.split('\0') : []),
+    ].filter(Boolean);
+
+    void (async () => {
+      for (const candidate of candidates) {
+        const hit = await host.findFile(candidate).catch(() => null);
+        if (!live) return;
+
+        if (hit) {
+          setFound({...hit, target: candidate});
+
+          return;
+        }
+      }
+
+      if (live) setFound(null);
+    })();
 
     return () => {
       live = false;
     };
-  }, [file]);
+  }, [primary, extrasKey]);
 
   if (!found) return <>{fallback}</>;
 
   const open = (action: 'reveal' | 'browser' | 'default') =>
     void local
-      ?.openFile(file, action)
+      ?.openFile(found.target, action)
       .catch((err: Error) => console.error(err.message));
 
   return (
@@ -95,7 +116,7 @@ export function FileLink({
             {found.relative}
           </DropdownMenuLabel>
           {openFile && (
-            <DropdownMenuItem onClick={() => openFile(file)}>
+            <DropdownMenuItem onClick={() => openFile(found.target)}>
               {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
               {found.dir ? 'Show in Files' : 'Open as artifact'}
             </DropdownMenuItem>

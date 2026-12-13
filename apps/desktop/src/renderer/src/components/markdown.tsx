@@ -1,10 +1,12 @@
 import {
   Children,
+  createContext,
   createElement,
   type JSX,
   memo,
   type ReactElement,
   type ReactNode,
+  useContext,
 } from 'react';
 import ReactMarkdown, {
   type Components,
@@ -21,13 +23,20 @@ import {CodeBlock} from './code-block';
 import {languageFor} from './code-languages';
 import {CopyButton} from './copy-button';
 import {FileLink} from './file-link';
-import {hrefPath, looksLikePath, openableUrl} from './file-paths';
+import {
+  hrefPath,
+  looksLikePath,
+  type MarkdownBase,
+  openableUrl,
+  resolveMarkdownPaths,
+} from './file-paths';
 import {
   endsInOpenFence,
   type HastNode,
   isBoldLead,
   markdownBlocks,
 } from './markdown-blocks';
+import {MarkdownImage} from './markdown-image';
 import {remarkFileLinks} from './remark-file-links';
 
 /** Renders `tag` with `classes`, keeping any class react-markdown adds (task lists, footnotes). */
@@ -169,58 +178,82 @@ function renderCode(
 const LINK =
   'text-ink underline decoration-link-underline underline-offset-3 hover:decoration-current';
 
+const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
+
+// Opening in a new window routes the link through the main process, which hands it to the system browser.
+// A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
+// A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
+function MarkdownLink({
+  node: _node,
+  className,
+  ...props
+}: JSX.IntrinsicElements['a'] & ExtraProps) {
+  const base = useContext(MarkdownBaseContext);
+  const thread =
+    props.href && kindOf(props.href) === 'thread'
+      ? targetId(props.href)
+      : undefined;
+
+  if (thread) {
+    return (
+      <a
+        className={cn(LINK, 'cursor-pointer', className)}
+        href={props.href}
+        onClick={e => {
+          e.preventDefault();
+          void host.openThread(thread);
+        }}
+      >
+        {props.children}
+      </a>
+    );
+  }
+
+  const path = hrefPath(props.href);
+
+  if (path) {
+    const candidates = resolveMarkdownPaths(path, base);
+    const primary = candidates[0];
+
+    if (!primary) return <span className={className}>{props.children}</span>;
+
+    return (
+      <FileLink
+        path={primary}
+        fallbackPaths={candidates.length > 1 ? candidates.slice(1) : undefined}
+        fallback={<span className={className}>{props.children}</span>}
+        className={cn('text-ink', FILE_LINK)}
+      >
+        {props.children}
+      </FileLink>
+    );
+  }
+
+  return (
+    <a
+      className={cn(LINK, className)}
+      {...props}
+      target="_blank"
+      rel="noreferrer"
+    />
+  );
+}
+
+function ContextualMarkdownImage(
+  props: JSX.IntrinsicElements['img'] & ExtraProps,
+) {
+  const base = useContext(MarkdownBaseContext);
+
+  return <MarkdownImage {...props} base={base} />;
+}
+
 /** react-markdown drops links of schemes it doesn't know; a thread's `loop://thread/<id>` is kept, so it can be opened. */
 const urlTransform = (url: string) =>
   kindOf(url) === 'thread' ? url : defaultUrlTransform(url);
 
 const components: Components = {
-  // Opening in a new window routes the link through the main process, which hands it to the system browser.
-  // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
-  // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
-  a: ({node: _node, className, ...props}) => {
-    const thread =
-      props.href && kindOf(props.href) === 'thread'
-        ? targetId(props.href)
-        : undefined;
-
-    if (thread) {
-      return (
-        <a
-          className={cn(LINK, 'cursor-pointer', className)}
-          href={props.href}
-          onClick={e => {
-            e.preventDefault();
-            void host.openThread(thread);
-          }}
-        >
-          {props.children}
-        </a>
-      );
-    }
-
-    const path = hrefPath(props.href);
-
-    if (path) {
-      return (
-        <FileLink
-          path={path}
-          fallback={<span className={className}>{props.children}</span>}
-          className={cn('text-ink', FILE_LINK)}
-        >
-          {props.children}
-        </FileLink>
-      );
-    }
-
-    return (
-      <a
-        className={cn(LINK, className)}
-        {...props}
-        target="_blank"
-        rel="noreferrer"
-      />
-    );
-  },
+  a: MarkdownLink,
+  img: ContextualMarkdownImage,
   // Fenced blocks render their own <pre> in CodeBlock.
   pre: ({children}) => <>{children}</>,
   code: props => renderCode(props, true),
@@ -351,17 +384,20 @@ export const Markdown = memo(function Markdown({
   text,
   streaming,
   skipHtml,
+  base,
 }: {
   text: string;
   streaming?: boolean;
   skipHtml?: boolean;
+  /** The file's directory when rendering a workspace Markdown file, so relative images and links resolve beside it. */
+  base?: MarkdownBase;
 }) {
   const blocks = markdownBlocks(text);
   const last = blocks.length - 1;
   const plainLast = streaming && last >= 0 && endsInOpenFence(blocks[last]!);
 
   // react-markdown renders no wrapper, so the blocks' elements are this div's children as before.
-  return (
+  const content = (
     <div className="min-w-0 break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0">
       {blocks.map((block, i) => (
         <MarkdownBlock
@@ -373,5 +409,13 @@ export const Markdown = memo(function Markdown({
         />
       ))}
     </div>
+  );
+
+  return base ? (
+    <MarkdownBaseContext.Provider value={base}>
+      {content}
+    </MarkdownBaseContext.Provider>
+  ) : (
+    content
   );
 });

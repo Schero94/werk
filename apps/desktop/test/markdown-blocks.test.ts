@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {openableUrl} from '../src/renderer/src/components/file-paths';
+import {
+  openableUrl,
+  parentDir,
+  resolveMarkdownPaths,
+} from '../src/renderer/src/components/file-paths';
 import {
   type HastNode,
   isBoldLead,
@@ -122,4 +126,52 @@ test('isBoldLead stays inline when punctuation is attached right after strong', 
   for (const [lead, rest] of cases) {
     assert.equal(isBoldLead([strong(lead), textNode(rest)]), false);
   }
+});
+
+test('parentDir returns the directory of a relative path or empty for root files', () => {
+  assert.equal(parentDir('README.md'), '');
+  assert.equal(
+    parentDir('.n8n-loop/evidence/shared-review/index.md'),
+    '.n8n-loop/evidence/shared-review',
+  );
+
+  assert.equal(parentDir('docs/guide.md'), 'docs');
+});
+
+test('resolveMarkdownPaths resolves relative images and links against the Markdown file directory', () => {
+  const base = {folder: 'rokura', dir: '.n8n-loop/evidence/shared-review'};
+
+  assert.deepEqual(resolveMarkdownPaths('04-branch-diff.png', base), [
+    'rokura/.n8n-loop/evidence/shared-review/04-branch-diff.png',
+    'rokura/04-branch-diff.png',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('./07-gutter.png', base), [
+    'rokura/.n8n-loop/evidence/shared-review/07-gutter.png',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('../other/shot.png', base), [
+    'rokura/.n8n-loop/evidence/other/shot.png',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('04-branch-diff.png?raw=1#top', base), [
+    'rokura/.n8n-loop/evidence/shared-review/04-branch-diff.png',
+    'rokura/04-branch-diff.png',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('apps/desktop/src/app.tsx:42', base), [
+    'rokura/.n8n-loop/evidence/shared-review/apps/desktop/src/app.tsx:42',
+    'rokura/apps/desktop/src/app.tsx:42',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('/docs/logo.png', base), [
+    'rokura/docs/logo.png',
+    '/docs/logo.png',
+  ]);
+
+  assert.deepEqual(resolveMarkdownPaths('../../../../etc/passwd', base), []);
+  assert.deepEqual(
+    resolveMarkdownPaths('.n8n-loop/evidence/shared-review/04-branch-diff.png'),
+    ['.n8n-loop/evidence/shared-review/04-branch-diff.png'],
+  );
 });

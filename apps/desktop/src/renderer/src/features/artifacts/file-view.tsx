@@ -10,8 +10,16 @@ import {
   RotateCwIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useRef, useState, useLayoutEffect} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import {type MarkdownBase, parentDir} from '@/components/file-paths';
 import {Markdown} from '@/components/markdown';
 import {Button} from '@/components/ui/button';
 import {
@@ -130,6 +138,7 @@ export function FileView({
   const [flash, setFlash] = useState<{start: number; end: number}[]>([]);
   const [comparing, setComparing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reloadGen, setReloadGen] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const draft = useDraft(scope, tab.path);
 
@@ -309,6 +318,17 @@ export function FileView({
   const created = !!draft?.created;
   const conflict = draft?.theirs !== undefined;
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
+  const markdownBase = useMemo<MarkdownBase | undefined>(
+    () =>
+      markdown && file
+        ? {
+            folder: file.folder || undefined,
+            dir: parentDir(file.relative),
+            cacheKey: `${scope}:${version}:${reloadGen}`,
+          }
+        : undefined,
+    [markdown, file, scope, version, reloadGen],
+  );
 
   const edit = useCallback(
     (next: string) => {
@@ -522,7 +542,7 @@ export function FileView({
     body = (
       <div className="size-full overflow-y-auto">
         <article className="mx-auto max-w-3xl px-4 pt-4 pb-16 sm:px-10">
-          <Markdown text={shown ?? file.text} />
+          <Markdown text={shown ?? file.text} base={markdownBase} />
         </article>
       </div>
     );
@@ -634,7 +654,10 @@ export function FileView({
             <>
               <IconButton
                 label="Reload"
-                onClick={() => load()}
+                onClick={() => {
+                  setReloadGen(g => g + 1);
+                  load();
+                }}
                 className="size-7"
               >
                 <RotateCwIcon size={14} />
