@@ -14,6 +14,7 @@ import {formatQueuedBotItem} from '../bots/bot-guidance';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
+import {expandWithSubthreads} from './sidebar-order';
 import {chooseModel, threadOwnSettings} from './thread-defaults';
 
 /** How much of a thread's last answer `check` gives the agent about one thread. */
@@ -809,22 +810,32 @@ export function threadStarterHost(
         if (p.archived && ctx.bots.ofThread(t.id))
           throw new Error("A bot's conversation can't be archived.");
 
-        if (p.archived) {
-          ctx.queue.clear(t.id);
-        }
+        const targets = p.archived
+          ? expandWithSubthreads(store.threads, [t.id])
+          : [t.id];
 
-        if (p.archived && t.id !== parentId) {
-          if (ctx.threads.status?.(t.id) !== 'idle') {
-            const live = ctx.threads.liveSession?.(t.id);
-            if (live) void live.handle({type: 'session.cancel'});
+        const now = Date.now();
+
+        for (const id of targets) {
+          if (p.archived && ctx.bots.ofThread(id)) continue;
+
+          if (p.archived) {
+            ctx.queue.clear(id);
           }
 
-          ctx.threads.stopJobs?.(t.id);
-        }
+          if (p.archived && id !== parentId) {
+            if (ctx.threads.status?.(id) !== 'idle') {
+              const live = ctx.threads.liveSession?.(id);
+              if (live) void live.handle({type: 'session.cancel'});
+            }
 
-        store.updateThread(t.id, {
-          archivedAt: p.archived ? Date.now() : undefined,
-        });
+            ctx.threads.stopJobs?.(id);
+          }
+
+          store.updateThread(id, {
+            archivedAt: p.archived ? now : undefined,
+          });
+        }
       }
 
       ctx.broadcastWorkspace();

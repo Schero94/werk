@@ -710,3 +710,37 @@ test('planUpdate and update rename and archive/unarchive a thread', async () => 
   await host.update!({domain: 'thread', action: 'update', ...restore});
   assert.equal(store.thread(peer.id)?.archivedAt, undefined);
 });
+
+test('update archiving a thread also archives its subthreads', async () => {
+  const {host, store, app} = await setup();
+  const root = store.createThread(app.id, 'Root', 'model-1');
+  const child = store.createThread(
+    app.id,
+    'Child',
+    'model-1',
+    undefined,
+    'local',
+    {
+      startedBy: root.id,
+    },
+  );
+
+  const grandchild = store.createThread(
+    app.id,
+    'Grandchild',
+    'model-1',
+    undefined,
+    'local',
+    {startedBy: child.id},
+  );
+
+  const unrelated = store.createThread(app.id, 'Unrelated', 'model-1');
+
+  const plan = await host.planUpdate!({threadId: root.id, archived: true});
+  await host.update!({domain: 'thread', action: 'update', ...plan});
+
+  assert.ok(store.thread(root.id)?.archivedAt);
+  assert.ok(store.thread(child.id)?.archivedAt);
+  assert.ok(store.thread(grandchild.id)?.archivedAt);
+  assert.equal(store.thread(unrelated.id)?.archivedAt, undefined);
+});

@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
+import {mkdtempSync, mkdirSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
 
+import {createHost} from '../src/create-host.ts';
 import type {ThreadMeta} from '../src/stores/workspace-store.ts';
-import {threadAfterArchive} from '../src/threads/sidebar-order.ts';
+import {
+  expandWithSubthreads,
+  threadAfterArchive,
+} from '../src/threads/sidebar-order.ts';
+import {testEnv} from './host-env.ts';
 
 const thread = (
   id: string,
@@ -57,4 +65,99 @@ test('an automation run has no neighbours', () => {
   const run = thread('run', 2, {automationId: 'a'});
   const threads = [thread('newer', 3), run, thread('older', 1)];
   assert.equal(threadAfterArchive(threads, run), undefined);
+});
+
+test('expandWithSubthreads collects transitive active descendants and guards against cycles', () => {
+  const threads = [
+    thread('root', 10),
+    thread('child-a', 9, {startedBy: 'root'}),
+    thread('child-wt', 8, {startedBy: 'root', worktreeId: 'wt-1'}),
+    thread('grandchild', 7, {startedBy: 'child-a'}),
+    thread('archived-mid', 6, {startedBy: 'root', archivedAt: 100}),
+    thread('leaf-under-archived', 5, {startedBy: 'archived-mid'}),
+    thread('other', 4),
+    thread('cyc-a', 3, {startedBy: 'cyc-b'}),
+    thread('cyc-b', 2, {startedBy: 'cyc-a'}),
+  ];
+
+  assert.deepEqual(expandWithSubthreads(threads, ['root']), [
+    'root',
+    'child-a',
+    'child-wt',
+    'grandchild',
+    'leaf-under-archived',
+  ]);
+
+  assert.deepEqual(expandWithSubthreads(threads, ['cyc-a']), [
+    'cyc-a',
+    'cyc-b',
+  ]);
+});
+
+test('archiveThreads cascades to subthreads and leaves already-archived or unrelated threads alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-archive-sub-'));
+  const projectDir = join(dir, 'project');
+  mkdirSync(projectDir, {recursive: true});
+  const host = await createHost({
+    env: testEnv(join(dir, 'data')),
+    loadCatalog: false,
+  });
+
+  try {
+    const {store} = host.context;
+    const project = store.createProject({
+      name: 'App',
+      sources: [{kind: 'folder', path: projectDir}],
+    });
+
+    const root = store.createThread(project.id, 'Root');
+    const child = store.createThread(
+      project.id,
+      'Child',
+      undefined,
+      undefined,
+      'local',
+      {startedBy: root.id},
+    );
+
+    const grandchild = store.createThread(
+      project.id,
+      'Grandchild',
+      undefined,
+      undefined,
+      'local',
+      {startedBy: child.id},
+    );
+
+    const alreadyArchived = store.createThread(
+      project.id,
+      'Old child',
+      undefined,
+      undefined,
+      'local',
+      {startedBy: root.id},
+    );
+
+    store.updateThread(alreadyArchived.id, {archivedAt: 12345});
+    const sibling = store.createThread(project.id, 'Sibling');
+
+    // Open the subthread, then archive its parent: active thread moves to sibling.
+    host.context.activate(project.id, child.id);
+    await host.handlers.archiveThreads([root.id], true);
+
+    assert.ok(store.thread(root.id)?.archivedAt);
+    assert.ok(store.thread(child.id)?.archivedAt);
+    assert.ok(store.thread(grandchild.id)?.archivedAt);
+    assert.equal(store.thread(alreadyArchived.id)?.archivedAt, 12345);
+    assert.equal(store.thread(sibling.id)?.archivedAt, undefined);
+    assert.equal(store.activeThreadId, sibling.id);
+
+    // Unarchiving only unarchives the explicitly requested thread(s).
+    await host.handlers.archiveThreads([root.id], false);
+    assert.equal(store.thread(root.id)?.archivedAt, undefined);
+    assert.ok(store.thread(child.id)?.archivedAt);
+  } finally {
+    await host.dispose();
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
