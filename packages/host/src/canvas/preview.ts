@@ -40,7 +40,7 @@ const HOST =
 
 // Pages post their height, errors and unhandled Escape presses to the app; the frame has no other way out.
 const REPORTER = `(() => {
-  const post = (msg) => parent.postMessage({ source: "rokura-preview", ...msg }, "*");
+  const post = (msg) => parent.postMessage({ source: "${PREVIEW_SCHEME}", ...msg }, "*");
   // Kept in the page too, for show_page's check (canvas-check.ts), which reads it once the page has loaded.
   const report = (window.__pageReport = { errors: [], failed: [], blocked: [] });
   const keep = (list, item) => list.length < 50 && list.push(item);

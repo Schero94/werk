@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./constants": "./src/constants/index.ts",
     "./host-api/*": "./src/host-api/*.ts"
   },
   "scripts": {

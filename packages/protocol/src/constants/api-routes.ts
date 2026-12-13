@@ -1,0 +1,30 @@
+/**
+ * HTTP API paths shared across the cloud server, desktop/web clients, host sync, and cloud sandbox provider.
+ */
+export const API_ROUTES = {
+  health: '/api/health',
+  capabilities: '/api/capabilities',
+  call: '/api/call',
+  events: '/api/events',
+  me: '/api/me',
+  signOut: '/api/sign-out',
+  pair: '/api/pair',
+  devices: '/api/devices',
+  pairings: '/api/pairings',
+  sessions: '/api/sessions',
+  snapshot: '/api/snapshot',
+  storage: '/api/storage',
+  syncEvents: '/api/sync/events',
+  syncManifest: '/api/sync/manifest',
+  syncMeta: '/api/sync/meta',
+  syncThreads: '/api/sync/threads',
+  syncThreadsFetch: '/api/sync/threads/fetch',
+  syncBlob: '/api/sync/blob',
+  syncBlobsBatch: '/api/sync/blobs-batch',
+  cloudProvider: '/api/cloud-provider',
+  cloudProviderExecStream: '/api/cloud-provider/exec-stream',
+  cloudProviderPtyOpen: '/api/cloud-provider/pty/open',
+  cloudProviderPtyWrite: '/api/cloud-provider/pty/write',
+  cloudProviderPtyResize: '/api/cloud-provider/pty/resize',
+  cloudProviderPtyKill: '/api/cloud-provider/pty/kill',
+} as const;

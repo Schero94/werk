@@ -1,3 +1,4 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 import {
   CommandIcon,
@@ -274,7 +275,7 @@ function WebAccountSection() {
 
   useEffect(() => {
     let live = true;
-    void fetch('/api/me', {credentials: 'same-origin'})
+    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
       .then(res => (res.ok ? res.json() : null))
       .then((data: {account?: WebAccount} | null) => {
         if (!live) return;
@@ -297,7 +298,7 @@ function WebAccountSection() {
     markExplicitWebSignOut();
 
     try {
-      await fetch('/api/sign-out', {
+      await fetch(API_ROUTES.signOut, {
         method: 'POST',
         credentials: 'same-origin',
         headers: {'content-type': 'application/json'},

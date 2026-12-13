@@ -16,6 +16,7 @@ import {
   previewHandler,
   subscribeBatched,
 } from '@n8n-loop/host';
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {pushCapability} from '@n8n-loop/protocol/host-api/capabilities';
 import {
   KIT_HOST,
@@ -228,21 +229,21 @@ export function createHttpServer({
   ) => {
     const method = req.method ?? 'GET';
 
-    if (method === 'GET' && path === '/api/capabilities')
+    if (method === 'GET' && path === API_ROUTES.capabilities)
       return send(res, 200, {local: false, ...gate.capabilities?.()});
 
     if (await gate.routes(req, res, path)) return;
 
     // Calls and pushes are where the contract matters; a client built against an older one is told to update first.
-    if (path === '/api/call' || path === '/api/events') {
+    if (path === API_ROUTES.call || path === API_ROUTES.events) {
       const outdated = refuseClientVersion(req.headers[API_VERSION_HEADER]);
       if (outdated) throw new HttpError(426, outdated);
     }
 
-    if (method === 'GET' && path === '/api/events')
+    if (method === 'GET' && path === API_ROUTES.events)
       return await stream(req, res);
 
-    if (method === 'POST' && path === '/api/call') {
+    if (method === 'POST' && path === API_ROUTES.call) {
       const token = requestToken(req);
       const {dispatcher} = await authed(req);
       if (token && cookieValue(req, SESSION_COOKIE) !== token)
@@ -470,7 +471,7 @@ export function createHttpServer({
     const path = new URL(req.url ?? '/', 'http://host').pathname;
     const tokenProxyMatch = MCP_OAUTH_TOKEN_RE.exec(path);
     const handle =
-      path === '/healthz' || path === '/api/health'
+      path === '/healthz' || path === API_ROUTES.health
         ? healthz(req, res)
         : path === MCP_OAUTH_CALLBACK_PATH
           ? mcpCallback(req, res)

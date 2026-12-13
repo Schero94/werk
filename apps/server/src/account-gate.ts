@@ -11,6 +11,7 @@ import {
   type SyncMeta,
   type SyncThreadBatch,
 } from '@n8n-loop/host';
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 import {
   type BoxExecOptions,
@@ -175,7 +176,7 @@ export function accountGate(
         failed(err);
       }
 
-      if (method === 'GET' && path === '/api/me') {
+      if (method === 'GET' && path === API_ROUTES.me) {
         const token = requestToken(req);
         const found = await session(req);
         if (token) res.setHeader('set-cookie', sessionCookieHeader(req, token));
@@ -187,7 +188,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'POST' && path === '/api/sign-out') {
+      if (method === 'POST' && path === API_ROUTES.signOut) {
         const found = await session(req);
         await directory.endSession(found.accountId, found.id);
         res.setHeader('set-cookie', clearSessionCookieHeaders(req));
@@ -196,14 +197,14 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'GET' && path === '/api/sessions') {
+      if (method === 'GET' && path === API_ROUTES.sessions) {
         const found = await session(req);
         send(res, 200, await directory.sessions(found.accountId));
 
         return true;
       }
 
-      if (method === 'GET' && path === '/api/snapshot') {
+      if (method === 'GET' && path === API_ROUTES.snapshot) {
         const found = await session(req);
         const snapshot = await hosts.exportSnapshot(found.accountId);
         send(res, 200, snapshot, req);
@@ -211,7 +212,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'POST' && path === '/api/snapshot') {
+      if (method === 'POST' && path === API_ROUTES.snapshot) {
         const found = await session(req);
         // Snapshots can contain full thread histories; allow up to 50 MB.
         const body = (await readJson(req, 50 * 1024 * 1024)) as StorageSnapshot;
@@ -236,7 +237,7 @@ export function accountGate(
 
       // --- Chunked, resumable sync protocol (/api/sync/*) ---
 
-      if (method === 'GET' && path === '/api/sync/manifest') {
+      if (method === 'GET' && path === API_ROUTES.syncManifest) {
         const found = await session(req);
         const manifest = await hosts.syncManifest(found.accountId);
         send(res, 200, manifest, req);
@@ -244,7 +245,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'GET' && path === '/api/sync/meta') {
+      if (method === 'GET' && path === API_ROUTES.syncMeta) {
         const found = await session(req);
         const meta = await hosts.exportSyncMeta(found.accountId);
         send(res, 200, meta, req);
@@ -252,7 +253,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'POST' && path === '/api/sync/meta') {
+      if (method === 'POST' && path === API_ROUTES.syncMeta) {
         const found = await session(req);
         const body = (await readJson(
           req,
@@ -287,7 +288,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'POST' && path === '/api/sync/threads/fetch') {
+      if (method === 'POST' && path === API_ROUTES.syncThreadsFetch) {
         const found = await session(req);
         const body = (await readJson(req, 1024 * 1024)) as {ids?: unknown};
 
@@ -305,7 +306,7 @@ export function accountGate(
         return true;
       }
 
-      if (method === 'POST' && path === '/api/sync/threads') {
+      if (method === 'POST' && path === API_ROUTES.syncThreads) {
         const found = await session(req);
         const body = (await readJson(
           req,
@@ -337,7 +338,7 @@ export function accountGate(
         return true;
       }
 
-      if (path === '/api/sync/blob') {
+      if (path === API_ROUTES.syncBlob) {
         const found = await session(req);
         const key = url.searchParams.get('key') ?? '';
 
@@ -375,7 +376,7 @@ export function accountGate(
         }
       }
 
-      if (method === 'POST' && path === '/api/sync/blobs-batch') {
+      if (method === 'POST' && path === API_ROUTES.syncBlobsBatch) {
         const found = await session(req);
         const body = (await readJson(
           req,

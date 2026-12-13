@@ -11,16 +11,17 @@ import {
 import {copyFile} from 'node:fs/promises';
 import {dirname, isAbsolute, join, relative} from 'node:path';
 
+import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
 import type {Sandbox} from '@n8n-loop/sandbox';
 
 /** Where threads build pages in a project folder; ignored by git through the .gitignore the app puts there. */
-export const PAGES_DIR = join('.n8n-loop', 'pages');
+export const PAGES_DIR = join(APP_DATA_DIR, 'pages');
 
 /** The project's folder from when the app was called Rokura; it moves to `.n8n-loop` the first time it's used. */
 const LEGACY_DIR = '.rokura';
 
 /** Where pages were built before show_page replaced show_preview; it moves to `PAGES_DIR` the first time it's used. */
-const LEGACY_PAGES_DIR = join('.n8n-loop', 'previews');
+const LEGACY_PAGES_DIR = join(APP_DATA_DIR, 'previews');
 
 function moveIfFree(from: string, to: string): void {
   if (existsSync(to) || !existsSync(from)) return;
@@ -33,7 +34,7 @@ function moveIfFree(from: string, to: string): void {
 }
 
 function migrateProjectFolder(projectDir: string): void {
-  moveIfFree(join(projectDir, LEGACY_DIR), join(projectDir, '.n8n-loop'));
+  moveIfFree(join(projectDir, LEGACY_DIR), join(projectDir, APP_DATA_DIR));
   moveIfFree(join(projectDir, LEGACY_PAGES_DIR), join(projectDir, PAGES_DIR));
 }
 

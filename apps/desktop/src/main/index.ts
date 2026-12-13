@@ -20,6 +20,7 @@ import {
   subscribeBatched,
   threadAttachmentsDir,
 } from '@n8n-loop/host/desktop';
+import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
 import {app, BrowserWindow, dialog, ipcMain} from 'electron';
 
 import {
@@ -101,7 +102,7 @@ if (DevData.enabled && !process.env.N8N_LOOP_HOME && !process.env.ROKURA_HOME) {
 
   if (!existsSync(devHome)) {
     mkdirSync(devHome, {recursive: true});
-    const themes = join(homedir(), '.n8n-loop', 'themes');
+    const themes = join(homedir(), APP_DATA_DIR, 'themes');
     if (existsSync(themes))
       cpSync(themes, join(devHome, 'themes'), {recursive: true});
   }

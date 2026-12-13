@@ -1,3 +1,4 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -55,7 +56,7 @@ function clearLegacyToken(): void {
 }
 
 async function readCapabilities(): Promise<SignInMode> {
-  const caps = (await fetch(`${BASE}/api/capabilities`)
+  const caps = (await fetch(`${BASE}${API_ROUTES.capabilities}`)
     .then(r => (r.ok ? r.json() : {}))
     .catch(() => ({}))) as {signIn?: SignInMode};
 
@@ -73,7 +74,10 @@ function start(signedInEmail?: string): void {
 
     unauthorizedCheck = (async () => {
       try {
-        const res = await fetch(`${BASE}/api/me`, {credentials: 'same-origin'});
+        const res = await fetch(`${BASE}${API_ROUTES.me}`, {
+          credentials: 'same-origin',
+        });
+
         if (res.status !== 401) return;
       } catch {
         // Network or transient server outage: keep the session alive.
@@ -164,7 +168,7 @@ async function boot(): Promise<void> {
   const legacy = readLegacyToken();
 
   try {
-    const res = await fetch(`${BASE}/api/me`, {
+    const res = await fetch(`${BASE}${API_ROUTES.me}`, {
       credentials: 'same-origin',
       ...(legacy ? {headers: {authorization: `Bearer ${legacy}`}} : {}),
     });

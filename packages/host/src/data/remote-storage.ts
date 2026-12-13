@@ -2,6 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {decodeWire, encodeWire} from '@n8n-loop/protocol/host-api/wire';
 
 import {packHistory} from '../stores/thread-packing';
@@ -45,7 +46,7 @@ function isUnknownRpcOp(err: unknown, op: string): boolean {
 }
 
 /** HTTP path on the account server exposing authenticated `Storage` RPC operations. */
-export const STORAGE_RPC_PATH = '/api/storage';
+export const STORAGE_RPC_PATH = API_ROUTES.storage;
 
 export type StorageRpcResponse =
   | {ok: true; value: unknown}

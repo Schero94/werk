@@ -2,6 +2,7 @@ import {
   DESKTOP_HEIGHT,
   DESKTOP_WIDTH,
   pageFrameUrl,
+  PREVIEW_SCHEME,
   type PreviewMessage,
   type PreviewPage,
   previewThumbUrl,
@@ -556,7 +557,7 @@ function FitFrame({
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source === 'rokura-preview' && msg.type === 'error')
+      if (msg?.source === PREVIEW_SCHEME && msg.type === 'error')
         setError(msg.message);
     };
 
@@ -1304,7 +1305,7 @@ function PageArtifactView({
 
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== 'rokura-preview') return;
+      if (msg?.source !== PREVIEW_SCHEME) return;
       const frames = root.current?.querySelectorAll('iframe') ?? [];
       const from = [...frames].find(f => f.contentWindow === e.source);
       if (!from) return;

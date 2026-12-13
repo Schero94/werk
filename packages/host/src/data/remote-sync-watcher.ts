@@ -1,3 +1,5 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
+
 export type RemoteSyncScope =
   | 'all'
   | 'workspace'
@@ -26,7 +28,7 @@ export interface RemoteSyncWatcherOptions {
 }
 
 /** Lightweight SSE endpoint for cross-device storage change notifications (no AccountHost hydration). */
-export const SYNC_EVENTS_PATH = '/api/sync/events';
+export const SYNC_EVENTS_PATH = API_ROUTES.syncEvents;
 
 function mergeScopes(
   current: RemoteSyncScope | undefined,
@@ -202,7 +204,7 @@ export class RemoteSyncWatcher {
       this.ac = ac;
 
       try {
-        const path = this.useLegacyPath ? '/api/events' : SYNC_EVENTS_PATH;
+        const path = this.useLegacyPath ? API_ROUTES.events : SYNC_EVENTS_PATH;
         const res = await this.fetchImpl(`${this.base}${path}`, {
           method: 'GET',
           headers: {

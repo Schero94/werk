@@ -5,6 +5,7 @@ import {
   openStorage,
   optimizeStorage as optimizeLocalStorage,
 } from '@n8n-loop/host/desktop';
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {callRemoteHost} from '@n8n-loop/protocol/host-api/http-transport';
 import type {
   AccountStatus,
@@ -163,7 +164,7 @@ export class AccountManager {
       let confirmed = false;
 
       try {
-        const res = await fetch(`${active.serverUrl}/api/me`, {
+        const res = await fetch(`${active.serverUrl}${API_ROUTES.me}`, {
           headers: {authorization: `Bearer ${active.token}`},
         });
 
@@ -581,7 +582,7 @@ export class AccountManager {
     }
 
     // Revoke on the server (best effort — even if unreachable, proceed to sign out locally).
-    await fetch(`${active.serverUrl}/api/sign-out`, {
+    await fetch(`${active.serverUrl}${API_ROUTES.signOut}`, {
       method: 'POST',
       headers: {authorization: `Bearer ${active.token}`},
     }).catch(() => {});

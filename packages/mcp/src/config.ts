@@ -15,6 +15,7 @@ import {
   McpServerConfig,
   McpServerName,
 } from '@n8n-loop/protocol';
+import {APP_DATA_DIR} from '@n8n-loop/protocol/constants';
 
 let migrated = false;
 
@@ -25,7 +26,7 @@ let migrated = false;
 export function loopHome(): string {
   const set = process.env.N8N_LOOP_HOME || process.env.ROKURA_HOME;
   if (set) return set;
-  const dir = path.join(os.homedir(), '.n8n-loop');
+  const dir = path.join(os.homedir(), APP_DATA_DIR);
 
   if (!migrated) {
     migrated = true;

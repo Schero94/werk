@@ -1,3 +1,4 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
@@ -136,7 +137,7 @@ export function TelemetrySync() {
     if (!isWeb || !settingsReady || !telemetryAllowed) return;
     let live = true;
 
-    void fetch('/api/me', {credentials: 'same-origin'})
+    void fetch(API_ROUTES.me, {credentials: 'same-origin'})
       .then(res => (res.ok ? res.json() : null))
       .then(
         (

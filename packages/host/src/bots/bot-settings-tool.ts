@@ -4,6 +4,7 @@ import {
   ApprovalPolicy,
   type CoreEvent,
 } from '@n8n-loop/protocol';
+import {LOOP_THREAD_PREFIX} from '@n8n-loop/protocol/constants';
 import {
   BOT_FACES,
   BOT_SHAPES,
@@ -876,7 +877,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
           return ok(
             me
               ? `Made ${made.name}.${scheduleNote} You can hand it work with message_bot now. Tell the user in a line.`
-              : `Made ${made.name} (id ${made.id}).${scheduleNote} Link its conversation to the user as [${made.name}](loop://thread/${made.threadId}).`,
+              : `Made ${made.name} (id ${made.id}).${scheduleNote} Link its conversation to the user as [${made.name}](${LOOP_THREAD_PREFIX}${made.threadId}).`,
             `Made ${made.name}`,
           );
         },

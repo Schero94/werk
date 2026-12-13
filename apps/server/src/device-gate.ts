@@ -1,3 +1,5 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
+
 import type {DeviceStore} from './devices';
 import type {Gate, Reached} from './http';
 import {
@@ -29,7 +31,7 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
         return token;
       };
 
-      if (method === 'GET' && path === '/api/me') {
+      if (method === 'GET' && path === API_ROUTES.me) {
         const token = authed();
         res.setHeader('set-cookie', sessionCookieHeader(req, token));
         send(res, 200, {paired: true});
@@ -37,7 +39,7 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
         return true;
       }
 
-      if (method === 'POST' && path === '/api/sign-out') {
+      if (method === 'POST' && path === API_ROUTES.signOut) {
         authed();
         res.setHeader('set-cookie', clearSessionCookieHeaders(req));
         send(res, 200, {ok: true});
@@ -45,7 +47,7 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
         return true;
       }
 
-      if (method === 'POST' && path === '/api/pair') {
+      if (method === 'POST' && path === API_ROUTES.pair) {
         const body = (await readJson(req)) as {code?: unknown; name?: unknown};
         const paired =
           typeof body.code === 'string' &&
@@ -62,14 +64,14 @@ export function deviceGate(devices: DeviceStore, host: Reached): Gate {
         return true;
       }
 
-      if (method === 'GET' && path === '/api/devices') {
+      if (method === 'GET' && path === API_ROUTES.devices) {
         authed();
         send(res, 200, devices.list());
 
         return true;
       }
 
-      if (method === 'POST' && path === '/api/pairings') {
+      if (method === 'POST' && path === API_ROUTES.pairings) {
         authed();
         send(res, 200, devices.newPairingCode());
 

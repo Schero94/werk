@@ -1,4 +1,7 @@
-import type {PreviewMessage} from '@n8n-loop/protocol/host-api/preview';
+import {
+  PREVIEW_SCHEME,
+  type PreviewMessage,
+} from '@n8n-loop/protocol/host-api/preview';
 import {ExternalLinkIcon} from 'lucide-react';
 import {useEffect, useRef, useState, useLayoutEffect} from 'react';
 
@@ -160,7 +163,7 @@ function FileViewer({
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== 'rokura-preview' || msg.type !== 'escape') return;
+      if (msg?.source !== PREVIEW_SCHEME || msg.type !== 'escape') return;
       const frame = body.current?.querySelector('iframe');
       if (frame && frame.contentWindow === e.source) close.current();
     };

@@ -1,11 +1,9 @@
+import {PREVIEW_SCHEME} from '../constants/index.ts';
+
+export {PREVIEW_SCHEME};
+
 /** Replaced by `show_page`; kept so threads that used it still show their previews. */
 export const SHOW_PREVIEW = 'show_preview';
-
-/**
- * Serves saved previews to the sandboxed frames that show them. Each preview is its own host,
- * `rokura-preview://<threadId>.<key>/`, so a build's root-relative paths ("/assets/app.js") resolve inside it.
- */
-export const PREVIEW_SCHEME = 'rokura-preview';
 
 /** Path prefix the HTTP server mounts `previewHandler` at for browsers that don't have `PREVIEW_SCHEME`. */
 export const PREVIEW_HTTP_PATH = '/_preview/';
@@ -222,17 +220,17 @@ export function previewPages(input: unknown): {
 
 /** What a preview's page posts to the window that shows it. */
 export type PreviewMessage =
-  | {source: 'rokura-preview'; type: 'height'; height: number}
-  | {source: 'rokura-preview'; type: 'error'; message: string}
+  | {source: typeof PREVIEW_SCHEME; type: 'height'; height: number}
+  | {source: typeof PREVIEW_SCHEME; type: 'error'; message: string}
   /** Escape pressed in the page, which didn't handle it. */
-  | {source: 'rokura-preview'; type: 'escape'}
+  | {source: typeof PREVIEW_SCHEME; type: 'escape'}
   /** Cmd+S (Ctrl+S elsewhere) pressed in the page: save it. */
-  | {source: 'rokura-preview'; type: 'save'}
+  | {source: typeof PREVIEW_SCHEME; type: 'save'}
   /** Cmd/Ctrl +, -, 0 or pinch-to-zoom inside the page. */
-  | {source: 'rokura-preview'; type: 'zoom'; dir: 'in' | 'out' | 'reset'}
+  | {source: typeof PREVIEW_SCHEME; type: 'zoom'; dir: 'in' | 'out' | 'reset'}
   /** A right-click the page didn't handle, at a point in the page's own viewport. */
-  | {source: 'rokura-preview'; type: 'contextmenu'; x: number; y: number}
+  | {source: typeof PREVIEW_SCHEME; type: 'contextmenu'; x: number; y: number}
   /** The page asks the app to show a project file, as "path" or "path:line". */
-  | {source: 'rokura-preview'; type: 'open-file'; path: string}
+  | {source: typeof PREVIEW_SCHEME; type: 'open-file'; path: string}
   /** The page starts a question: text for the composer, which the user finishes and sends. */
-  | {source: 'rokura-preview'; type: 'ask'; text: string};
+  | {source: typeof PREVIEW_SCHEME; type: 'ask'; text: string};

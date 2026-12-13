@@ -1,3 +1,4 @@
+import {API_ROUTES} from '../constants/index.ts';
 import {
   API_VERSION_HEADER,
   decodeWire,
@@ -84,7 +85,7 @@ export async function callRemoteHost<T = unknown>(
   const fetchFn = endpoint.fetch ?? globalThis.fetch;
   const sent = trimTrailingUndefined(args);
 
-  const res = await fetchFn(`${endpoint.base}/api/call`, {
+  const res = await fetchFn(`${endpoint.base}${API_ROUTES.call}`, {
     method: 'POST',
     ...(endpoint.token ? {} : {credentials: 'same-origin' as const}),
     headers: {
@@ -184,7 +185,7 @@ export class HttpHostTransport {
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
 
       try {
-        const res = await fetchFn(`${this.opts.base}/api/events`, {
+        const res = await fetchFn(`${this.opts.base}${API_ROUTES.events}`, {
           ...(this.opts.token ? {} : {credentials: 'same-origin' as const}),
           headers: authHeaders(this.opts.token),
           signal: ac.signal,

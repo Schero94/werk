@@ -1,5 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
+
 import type {DirEntry, FileStat} from '../types.ts';
 import {isDaytonaBoxStoppedError} from './daytona.ts';
 import {
@@ -13,17 +15,17 @@ import {
 } from './provider.ts';
 
 /** Authenticated JSON RPC endpoint on the cloud account server that proxies managed cloud sandboxes. */
-export const CLOUD_PROVIDER_RPC_PATH = '/api/cloud-provider';
+export const CLOUD_PROVIDER_RPC_PATH = API_ROUTES.cloudProvider;
 
 /** NDJSON streaming exec endpoint supporting live `onChunk` output and `AbortSignal` cancellation. */
 export const CLOUD_PROVIDER_EXEC_STREAM_PATH =
-  '/api/cloud-provider/exec-stream';
+  API_ROUTES.cloudProviderExecStream;
 
 /** NDJSON streaming PTY endpoints for interactive remote terminals. */
-export const CLOUD_PROVIDER_PTY_OPEN_PATH = '/api/cloud-provider/pty/open';
-export const CLOUD_PROVIDER_PTY_WRITE_PATH = '/api/cloud-provider/pty/write';
-export const CLOUD_PROVIDER_PTY_RESIZE_PATH = '/api/cloud-provider/pty/resize';
-export const CLOUD_PROVIDER_PTY_KILL_PATH = '/api/cloud-provider/pty/kill';
+export const CLOUD_PROVIDER_PTY_OPEN_PATH = API_ROUTES.cloudProviderPtyOpen;
+export const CLOUD_PROVIDER_PTY_WRITE_PATH = API_ROUTES.cloudProviderPtyWrite;
+export const CLOUD_PROVIDER_PTY_RESIZE_PATH = API_ROUTES.cloudProviderPtyResize;
+export const CLOUD_PROVIDER_PTY_KILL_PATH = API_ROUTES.cloudProviderPtyKill;
 
 /** Default workspace root inside server-managed Daytona boxes. */
 const DEFAULT_WORKDIR = '/home/daytona/workspace';

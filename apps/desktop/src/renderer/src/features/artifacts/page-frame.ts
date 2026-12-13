@@ -1,4 +1,7 @@
-import type {PreviewMessage} from '@n8n-loop/protocol/host-api/preview';
+import {
+  PREVIEW_SCHEME,
+  type PreviewMessage,
+} from '@n8n-loop/protocol/host-api/preview';
 import {
   type RefObject,
   useEffect,
@@ -37,7 +40,7 @@ export function usePageMessages(
     const onMessage = (e: MessageEvent) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
       const msg = e.data as PreviewMessage;
-      if (msg?.source !== 'rokura-preview') return;
+      if (msg?.source !== PREVIEW_SCHEME) return;
 
       if (msg.type === 'height' && typeof msg.height === 'number') {
         on.current.onHeight?.(msg.height);

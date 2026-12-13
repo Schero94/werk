@@ -1,3 +1,4 @@
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import {type FormEvent, useState} from 'react';
 
 import {Button} from '@/components/ui/button';
@@ -37,7 +38,7 @@ export function PairPage({
     setError(null);
 
     try {
-      const res = await fetch(`${base}/api/pair`, {
+      const res = await fetch(`${base}${API_ROUTES.pair}`, {
         method: 'POST',
         headers: {'content-type': 'application/json'},
         body: JSON.stringify({code, name: deviceName()}),

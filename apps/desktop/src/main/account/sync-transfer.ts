@@ -18,6 +18,7 @@ import {
   type SyncMeta,
   writeSyncBlob,
 } from '@n8n-loop/host/desktop';
+import {API_ROUTES} from '@n8n-loop/protocol/constants';
 import type {AccountSyncProgress} from '@n8n-loop/protocol/host-api/types';
 
 import {serverFlag} from '../server-flag';
@@ -105,7 +106,7 @@ export class AccountSyncTransfer {
 
       const [localManifest, remoteManifest] = await Promise.all([
         buildSyncManifest(opened.storage, {dataDir: dir}),
-        this.fetchJson<SyncManifest>(session, '/api/sync/manifest', signal),
+        this.fetchJson<SyncManifest>(session, API_ROUTES.syncManifest, signal),
       ]);
 
       if (signal?.aborted) return false;
@@ -238,7 +239,7 @@ export class AccountSyncTransfer {
         () =>
           this.postGzipJson(
             session,
-            '/api/sync/meta',
+            API_ROUTES.syncMeta,
             {...meta, mode: 'merge', hostId: hostId(dir)},
             signal,
           ),
@@ -306,7 +307,7 @@ export class AccountSyncTransfer {
           () =>
             this.postGzipJson(
               session,
-              '/api/sync/threads',
+              API_ROUTES.syncThreads,
               {
                 version: 1 as const,
                 mode: 'merge' as const,
@@ -400,7 +401,7 @@ export class AccountSyncTransfer {
       await withRetry(
         async () => {
           const res = await fetch(
-            `${session.serverUrl}/api/sync/blob?key=${encodeURIComponent(key)}`,
+            `${session.serverUrl}${API_ROUTES.syncBlob}?key=${encodeURIComponent(key)}`,
             {
               method: 'PUT',
               headers: {
@@ -488,7 +489,7 @@ export class AccountSyncTransfer {
             await withRetry(
               async () => {
                 const res = await fetch(
-                  `${session.serverUrl}/api/sync/blobs-batch`,
+                  `${session.serverUrl}${API_ROUTES.syncBlobsBatch}`,
                   {
                     method: 'POST',
                     headers: {
@@ -597,7 +598,7 @@ export class AccountSyncTransfer {
       });
 
       const [remoteManifest, localManifest] = await Promise.all([
-        this.fetchJson<SyncManifest>(session, '/api/sync/manifest', signal),
+        this.fetchJson<SyncManifest>(session, API_ROUTES.syncManifest, signal),
         buildSyncManifest(opened.storage, {dataDir: dir}),
       ]);
 
@@ -629,7 +630,7 @@ export class AccountSyncTransfer {
           const bytes = await withRetry(
             async () => {
               const res = await fetch(
-                `${session.serverUrl}/api/sync/blob?key=${encodeURIComponent(key)}`,
+                `${session.serverUrl}${API_ROUTES.syncBlob}?key=${encodeURIComponent(key)}`,
                 {
                   headers: {authorization: `Bearer ${session.token}`},
                   signal,
@@ -694,7 +695,7 @@ export class AccountSyncTransfer {
             () =>
               this.postJson<{version: 1; threads: Record<string, unknown>}>(
                 session,
-                '/api/sync/threads/fetch',
+                API_ROUTES.syncThreadsFetch,
                 {ids: chunkIds},
                 signal,
               ),
@@ -742,7 +743,7 @@ export class AccountSyncTransfer {
       });
 
       const meta = await withRetry(
-        () => this.fetchJson<SyncMeta>(session, '/api/sync/meta', signal),
+        () => this.fetchJson<SyncMeta>(session, API_ROUTES.syncMeta, signal),
         3,
         signal,
       );
