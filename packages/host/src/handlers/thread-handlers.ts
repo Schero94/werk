@@ -38,7 +38,10 @@ import {
   writeAttachment,
 } from '../threads/attachments';
 import {forkThreadData} from '../threads/fork';
-import {threadAfterArchive} from '../threads/sidebar-order';
+import {
+  expandWithSubthreads,
+  threadAfterArchive,
+} from '../threads/sidebar-order';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {
   worktreeService,
@@ -311,8 +314,14 @@ export function threadHandlers(
     archiveThreads(ids, archived, next) {
       const now = Date.now();
       let leftActive: ThreadMeta | null = null;
+      const targets = archived
+        ? expandWithSubthreads(
+            store.threads,
+            ids.filter(id => store.thread(id) && !ctx.bots.ofThread(id)),
+          )
+        : ids;
 
-      for (const id of ids) {
+      for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
         // A bot's conversation stays: it's the bot's one thread. One archived before is let back.

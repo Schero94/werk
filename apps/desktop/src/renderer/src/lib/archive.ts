@@ -142,7 +142,7 @@ export function openRow(row: HTMLElement): () => void {
  */
 export async function closeRows(ids: readonly string[]): Promise<void> {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const rows = ids
+  const matched = ids
     .flatMap(id => [
       ...document.querySelectorAll<HTMLElement>(
         `[data-archive-row="${CSS.escape(id)}"]`,
@@ -151,6 +151,11 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
     // Skip rows inside hidden/unlaid-out containers (e.g. mobile's kept-mounted root screen):
     // animating a display:none element can hang `Animation.finished` on WebKit/mobile browsers.
     .filter(row => row.offsetHeight > 0);
+
+  // A child thread's row lives inside its parent's <li>; folding the parent already folds it shut.
+  const rows = matched.filter(
+    row => !matched.some(other => other !== row && other.contains(row)),
+  );
 
   if (rows.length === 0) return;
 
@@ -207,19 +212,67 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
  * Archives the threads (or brings them back with `false`); every archive action goes through here. Archiving shows a
  * notice with Undo, which brings them back and reopens the one that was open.
  */
+/** Expands `ids` with every non-archived descendant thread (transitively via `startedBy`). */
+function expandWithSubthreads(
+  threads: readonly ThreadSummary[],
+  ids: readonly string[],
+): string[] {
+  const byParent = new Map<string, ThreadSummary[]>();
+
+  for (const t of threads) {
+    if (!t.startedBy) continue;
+    let kids = byParent.get(t.startedBy);
+
+    if (!kids) {
+      kids = [];
+      byParent.set(t.startedBy, kids);
+    }
+
+    kids.push(t);
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const queue: string[] = [];
+
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    queue.push(id);
+  }
+
+  for (let i = 0; i < queue.length; i++) {
+    const kids = byParent.get(queue[i]!);
+    if (!kids) continue;
+
+    for (const kid of kids) {
+      if (seen.has(kid.id)) continue;
+      seen.add(kid.id);
+      if (!kid.archivedAt) result.push(kid.id);
+      queue.push(kid.id);
+    }
+  }
+
+  return result;
+}
+
 export async function archiveThreads(
   ids: readonly string[],
   archived = true,
 ): Promise<void> {
   const before = shown;
-  if (archived) await closeRows(ids);
+  const targets =
+    archived && before ? expandWithSubthreads(before.threads, ids) : [...ids];
+
+  if (archived) await closeRows(targets);
   await host.archiveThreads(
-    [...ids],
+    targets,
     archived,
-    archived ? nextAfter(ids) : undefined,
+    archived ? nextAfter(targets) : undefined,
   );
 
-  if (archived && ids.length > 0) showUndo(ids, before);
+  if (archived && targets.length > 0) showUndo(targets, before);
 }
 
 const UNDO_DURATION = 6000;

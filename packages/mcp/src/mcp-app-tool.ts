@@ -589,7 +589,7 @@ function formatCatalog(
 ): string {
   const lines = catalog.entries.map(e => {
     const setup = e.client
-      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : 'Slack app'}; ${view.clients.includes(e.client) ? 'its n8n sign-in file is already imported' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
+      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
       : e.auth === 'oauth'
         ? 'the user signs in from the card'
         : e.auth === 'secret'

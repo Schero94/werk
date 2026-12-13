@@ -29,3 +29,54 @@ export function threadAfterArchive(
 
   return list[i + 1] ?? list[i - 1];
 }
+
+/**
+ * Expands `ids` with every non-archived descendant thread (transitively via `startedBy`), keeping the given `ids`
+ * first, skipping already-archived descendants (while still traversing through them), and guarding against cycles.
+ */
+export function expandWithSubthreads(
+  threads: readonly Pick<ThreadMeta, 'id' | 'startedBy' | 'archivedAt'>[],
+  ids: readonly string[],
+): string[] {
+  const byParent = new Map<
+    string,
+    Pick<ThreadMeta, 'id' | 'startedBy' | 'archivedAt'>[]
+  >();
+
+  for (const t of threads) {
+    if (!t.startedBy) continue;
+    let kids = byParent.get(t.startedBy);
+
+    if (!kids) {
+      kids = [];
+      byParent.set(t.startedBy, kids);
+    }
+
+    kids.push(t);
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const queue: string[] = [];
+
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    queue.push(id);
+  }
+
+  for (let i = 0; i < queue.length; i++) {
+    const kids = byParent.get(queue[i]!);
+    if (!kids) continue;
+
+    for (const kid of kids) {
+      if (seen.has(kid.id)) continue;
+      seen.add(kid.id);
+      if (!kid.archivedAt) result.push(kid.id);
+      queue.push(kid.id);
+    }
+  }
+
+  return result;
+}
