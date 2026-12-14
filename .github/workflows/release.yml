@@ -32,6 +32,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @n8n-loop/desktop run build
+        env:
+          N8N_LOOP_RELEASE_BUILD: '1'
       - name: Upload PostHog source maps
         shell: bash
         env:

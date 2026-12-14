@@ -145,7 +145,9 @@ const app = join(dist, 'mac-arm64', 'n8n Loop.app');
 
 // Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
 // latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
-run('pnpm', ['exec', 'electron-vite', 'build']);
+run('pnpm', ['exec', 'electron-vite', 'build'], {
+  N8N_LOOP_RELEASE_BUILD: '1',
+});
 
 const posthogCliKey =
   process.env.POSTHOG_CLI_API_KEY || process.env.POSTHOG_CLI_TOKEN;

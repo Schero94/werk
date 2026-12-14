@@ -1288,6 +1288,8 @@ export type N8nLoopApi = {
   pathForFile(file: File): string;
   /** The host is copying the data into its database before it answers, which can take a while on first start. */
   movingData?: boolean;
+  /** Whether the desktop app is running as a packaged bundle (`app.isPackaged`). */
+  isPackaged?: boolean;
 } & {
   [K in InvokeName]: (
     ...args: z.input<Invokes[K]['args']>

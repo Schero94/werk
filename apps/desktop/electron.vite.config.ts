@@ -13,6 +13,8 @@ const appVersion = (
   }
 ).version;
 
+const isReleaseBuild = process.env.N8N_LOOP_RELEASE_BUILD === '1';
+
 // Workspace packages ship TypeScript source, so they must be bundled rather than required at runtime. More generally,
 // only package.json `dependencies` stay external and get copied into the installer, so that list is kept to native
 // modules (node-pty); everything else is a devDependency and bundled, which keeps the installed app small.
@@ -28,6 +30,9 @@ const bundled = [
 
 export default defineConfig({
   main: {
+    define: {
+      __RELEASE_BUILD__: JSON.stringify(isReleaseBuild),
+    },
     // Minified: main parses its whole bundle before the window can open, so a smaller one is a faster start.
     // (V8 bytecode via `bytecode: true` fails on core's arrow-function class fields.)
     build: {
@@ -53,6 +58,7 @@ export default defineConfig({
   renderer: {
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
+      __RELEASE_BUILD__: JSON.stringify(isReleaseBuild),
     },
     // electron-vite doesn't minify by default; the renderer parses all of its code at startup, so smaller is cheaper.
     build: {

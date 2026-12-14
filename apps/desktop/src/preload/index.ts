@@ -21,6 +21,7 @@ import {
   HOST_PORT_REQUEST,
   MAIN_CALLS,
   MOVING_DATA_ARG,
+  PACKAGED_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
 
@@ -30,6 +31,7 @@ const api: Record<string, unknown> = {
   capabilities: {local: true},
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   movingData: process.argv.includes(MOVING_DATA_ARG),
+  isPackaged: process.argv.includes(PACKAGED_ARG),
 };
 
 type Listener = (payload: unknown) => void;

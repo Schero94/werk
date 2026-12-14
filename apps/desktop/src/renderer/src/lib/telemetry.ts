@@ -12,8 +12,12 @@ import {useAccountStatus} from '@/lib/account';
 import {host, local} from '@/lib/host';
 
 declare const __APP_VERSION__: string | undefined;
+declare const __RELEASE_BUILD__: boolean | undefined;
 
 const isWeb = !local();
+const isReleaseBuild =
+  typeof __RELEASE_BUILD__ === 'boolean' ? __RELEASE_BUILD__ : false;
+
 const appVersion =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__.length > 0
     ? __APP_VERSION__
@@ -25,7 +29,9 @@ const viteEnv = import.meta.env as unknown as Record<
 >;
 
 const config = resolveBrowserTelemetryConfig({
-  isProduction: !import.meta.env.DEV,
+  isProduction: isWeb
+    ? !import.meta.env.DEV
+    : Boolean(host.isPackaged) && isReleaseBuild,
   env: {
     VITE_TELEMETRY_DISABLED: viteEnv.VITE_TELEMETRY_DISABLED,
     VITE_POSTHOG_ENABLE_IN_DEV: viteEnv.VITE_POSTHOG_ENABLE_IN_DEV,

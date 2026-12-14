@@ -16,6 +16,8 @@ export interface ServerStart {
   featureFlags?: Partial<Record<FeatureFlagId, boolean>>;
   /** Where the login shell's PATH is cached; absent in the dev build, which already has the terminal's. */
   shellPathCache?: string;
+  /** Whether the app is running as a packaged bundle (`app.isPackaged`). */
+  isPackaged?: boolean;
   /** Whether the window is in front when the server starts. */
   focused: boolean;
   /** When signed into a cloud account supporting `POST /api/storage`, use Cloud SQL as the single source of truth. */

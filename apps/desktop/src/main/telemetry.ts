@@ -11,6 +11,11 @@ import {
 import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
 import {app} from 'electron';
 
+declare const __RELEASE_BUILD__: boolean | undefined;
+
+const isReleaseBuild =
+  typeof __RELEASE_BUILD__ === 'boolean' ? __RELEASE_BUILD__ : false;
+
 let client: TelemetryClient | undefined;
 let handlersAttached = false;
 
@@ -47,7 +52,7 @@ export function getMainTelemetry(): TelemetryClient {
   if (client) return client;
 
   const config = resolveNodeTelemetryConfig({
-    isProduction: app.isPackaged,
+    isProduction: app.isPackaged && isReleaseBuild,
   });
 
   let userDataDir: string | undefined;

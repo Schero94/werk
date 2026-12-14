@@ -51,6 +51,8 @@ import {
 const parent = process.parentPort;
 let host: Host | undefined;
 let remoteWatcher: RemoteSyncWatcher | undefined;
+declare const __RELEASE_BUILD__: boolean | undefined;
+
 let telemetry: TelemetryClient | undefined;
 let focused = false;
 const clients = new Set<PortClient>();
@@ -175,8 +177,11 @@ async function start(config: ServerStart): Promise<void> {
     import('@n8n-loop/host/create-host'),
   ]);
 
+  const isReleaseBuild =
+    typeof __RELEASE_BUILD__ === 'boolean' ? __RELEASE_BUILD__ : false;
+
   const telemetryConfig = resolveNodeTelemetryConfig({
-    isProduction: !process.env.ELECTRON_RENDERER_URL,
+    isProduction: Boolean(config.isPackaged) && isReleaseBuild,
   });
 
   const telemetryAdapter =

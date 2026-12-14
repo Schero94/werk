@@ -27,6 +27,7 @@ import {
   HOST_PORT_REQUEST,
   type MainCall,
   MOVING_DATA_ARG,
+  PACKAGED_ARG,
   SERVER_ARG,
 } from '../shared/main-calls';
 import {AccountManager, type StoredAccountSession} from './account';
@@ -138,9 +139,12 @@ function movingData(): boolean {
   );
 }
 
-const window = new MainWindow(
-  useServer ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])] : [],
-);
+const window = new MainWindow([
+  ...(app.isPackaged ? [PACKAGED_ARG] : []),
+  ...(useServer
+    ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
+    : []),
+]);
 
 // Lives as long as the app, across the dev build's host rebuilds, so the page and its sign-ins stay put.
 const browser = new AppBrowser(window);

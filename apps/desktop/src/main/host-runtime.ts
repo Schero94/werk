@@ -43,7 +43,7 @@ export interface HostRuntimeDeps {
   ) => Parameters<typeof createHost>[0]['env'];
   buildServerStartBasics: () => Omit<
     Parameters<ServerProcess['start']>[0],
-    'focused' | 'legacyDataDirs' | 'shellPathCache'
+    'focused' | 'isPackaged' | 'legacyDataDirs' | 'shellPathCache'
   >;
   onRuntimeChanged: () => void;
   /** Called when a remote storage or cloud provider RPC receives 401 Unauthorized. */
@@ -217,6 +217,7 @@ export class HostRuntime {
       return this.deps.server.start({
         ...this.deps.buildServerStartBasics(),
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
+        isPackaged: this.deps.isPackaged,
         ...(this.deps.isPackaged && {
           shellPathCache: join(this.deps.getUserDataDir(), 'shell-path.txt'),
         }),
