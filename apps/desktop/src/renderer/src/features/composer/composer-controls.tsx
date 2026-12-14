@@ -1,14 +1,12 @@
 import type {AppSettings, SessionInfo} from '@n8n-loop/protocol/host-api/types';
 
 import {ApprovalsPicker, NetworkPicker} from '@/components/access-pickers';
-import {ModelEffortPicker} from '@/components/model-effort-picker';
 import {
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-} from '@/components/ui/dropdown-menu';
+  ModelEffortPicker,
+  PickerOption,
+  PickerSection,
+} from '@/components/model-effort-picker';
+import {Button} from '@/components/ui/button';
 import {host} from '@/lib/host';
 import {contextLimitOptions, formatTokens} from '@/lib/model-format';
 
@@ -84,19 +82,17 @@ export function ComposerControls({
     if (sizes.length < 2) return null;
 
     return (
-      <DropdownMenuGroup>
-        <DropdownMenuLabel>Context window</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={String(current)}
-          onValueChange={v => typeof v === 'string' && setContext(m, v)}
-        >
-          {sizes.map(n => (
-            <DropdownMenuRadioItem key={n} value={String(n)}>
-              {formatTokens(n)}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuGroup>
+      <>
+        <PickerSection>Context window</PickerSection>
+        {sizes.map(n => (
+          <PickerOption
+            key={n}
+            label={formatTokens(n)}
+            checked={n === current}
+            onClick={() => void setContext(m, String(n))}
+          />
+        ))}
+      </>
     );
   };
 
@@ -112,7 +108,7 @@ export function ComposerControls({
             const m = models.find(x => x.id === modelId);
             if (m) void selectModel(m, effort);
           }}
-          extra={(m, selected) => (selected ? contextMenu(m) : null)}
+          extra={contextMenu}
           mobileExtra={m => {
             const current =
               (threadId ? session.threadContextLimit : null) ??
@@ -146,9 +142,19 @@ export function ComposerControls({
               </div>
             );
           }}
-          footer={
-            <DropdownMenuItem onClick={onAddModel}>Add model…</DropdownMenuItem>
-          }
+          footer={close => (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-2 type-caption font-normal text-muted-ink"
+              onClick={() => {
+                close();
+                onAddModel();
+              }}
+            >
+              Add model…
+            </Button>
+          )}
           mobileFooter={close => (
             <button
               type="button"

@@ -1,36 +1,53 @@
 import type {ModelSummary} from '@n8n-loop/protocol';
 import {CheckIcon, ChevronDownIcon} from 'lucide-react';
-import {type ReactNode, useState} from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {EffortIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+  CommandFooter,
+  CommandItem,
+  CommandLabel,
+  CommandMeta,
+  CommandNote,
+  CommandSearch,
+  commandPanelClass,
+} from '@/components/ui/command';
+import {menuCheckableClass, menuCheckClass} from '@/components/ui/menu-styles';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {MobileSheet} from '@/features/mobile/mobile-sheet';
-import {capitalize, effectiveEffort, effortBars} from '@/lib/model-format';
+import {
+  capitalize,
+  effectiveEffort,
+  effortBars,
+  formatTokens,
+} from '@/lib/model-format';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
+
+interface Row {
+  id: string | null;
+  model: ModelSummary | undefined;
+  label: string;
+  group: string | null;
+}
 
 const effortLabel = (model: ModelSummary, level: string) =>
   model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
 
 /**
- * The app's one model menu, used by the composer and bots: an optional "follow the default" entry,
- * then every model by provider, each with a submenu of its effort levels. A level equal to the model's own is saved
- * as null, "follow the model".
+ * The app's one model menu, used by the composer and bots: a searchable list of models by provider (after an optional
+ * "follow the default" entry) beside a settings pane that always shows the chosen model's reasoning levels (and the
+ * composer's context window), so model and effort are set in one view rather than a submenu per model. The pane
+ * doesn't follow the pointer: crossing other rows on the way to it would swap it. A level equal to the model's own is
+ * saved as null, "follow the model".
  */
 export function ModelEffortPicker({
   models,
@@ -54,12 +71,12 @@ export function ModelEffortPicker({
   /** What the "follow the default" entry and the trigger say when `modelId` is null; without it there's no such entry. */
   defaultLabel?: string;
   onChange: (next: {modelId: string | null; effort: string | null}) => void;
-  /** More of a model's submenu under its effort levels, e.g. the composer's context window. */
-  extra?: (model: ModelSummary, selected: boolean) => ReactNode;
+  /** More of the settings pane under the effort levels, e.g. the composer's context window, built from PickerSection and PickerOption. */
+  extra?: (model: ModelSummary) => ReactNode;
   /** Mobile sheet equivalent of `extra`, rendered inline under the selected model's effort pills. */
   mobileExtra?: (model: ModelSummary) => ReactNode;
-  /** Items under the models, e.g. "Add model…". */
-  footer?: ReactNode;
+  /** An action at the foot of the picker, e.g. "Add model…", called with a close helper. */
+  footer?: (close: () => void) => ReactNode;
   /** Mobile sheet equivalent of `footer`, called with a close helper. */
   mobileFooter?: (close: () => void) => ReactNode;
   /** Which edge of the trigger the menu lines up with: "end" for a picker at the right of a settings row. */
@@ -74,6 +91,63 @@ export function ModelEffortPicker({
 
   const pick = (id: string | null, m: ModelSummary | undefined, l?: string) =>
     onChange({modelId: id, effort: l && m && l !== m.effort ? l : null});
+
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  // The highlighted row, by pointer or keys; -1 once the pointer leaves the list, so only one row in the menu is lit.
+  const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const q = query.trim().toLowerCase();
+  const all: Row[] = [
+    ...(defaultLabel !== undefined
+      ? [{id: null, model: fallback, label: defaultLabel, group: null}]
+      : []),
+    ...models.map(m => ({
+      id: m.id,
+      model: m,
+      label: m.name,
+      group: m.providerName,
+    })),
+  ];
+
+  const rows = all.filter(
+    r =>
+      !q ||
+      r.label.toLowerCase().includes(q) ||
+      (r.group ?? '').toLowerCase().includes(q),
+  );
+
+  const groups = [...new Set(rows.map(r => r.group))].map(label => ({
+    label,
+    rows: rows.filter(r => r.group === label),
+  }));
+
+  const levels = model?.reasoning?.levels ?? [];
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector(`[data-item="${active}"]`)
+      ?.scrollIntoView({block: 'nearest'});
+  }, [active]);
+
+  const choose = (r: Row) => {
+    pick(r.id, r.model);
+    setOpen(false);
+  };
+
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const move = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+
+    if (move && rows.length) {
+      e.preventDefault();
+      const from = active < 0 ? (move > 0 ? -1 : 0) : active;
+      setActive((from + move + rows.length) % rows.length);
+    } else if (e.key === 'Enter' && rows[active]) {
+      e.preventDefault();
+      choose(rows[active]);
+    }
+  };
 
   const triggerLabel =
     modelId === null
@@ -208,56 +282,27 @@ export function ModelEffortPicker({
     );
   }
 
-  const entry = (
-    id: string | null,
-    m: ModelSummary | undefined,
-    label: string,
-  ) => {
-    const selected = id === modelId;
-    const levels = m?.reasoning?.levels ?? [];
-    const more = m && extra ? extra(m, selected) : null;
-
-    if (!m || (levels.length === 0 && !more))
-      return (
-        <DropdownMenuItem key={id ?? 'default'} onClick={() => pick(id, m)}>
-          {label}
-          {selected && <CheckIcon className="ml-auto" />}
-        </DropdownMenuItem>
-      );
-
-    return (
-      <DropdownMenuSub key={id ?? 'default'}>
-        <DropdownMenuSubTrigger>
-          {label}
-          {selected && <CheckIcon className="ml-auto" />}
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent>
-          {levels.length > 0 && (
-            <DropdownMenuRadioGroup
-              value={selected ? (effectiveEffort(m, effort) ?? '') : ''}
-              onValueChange={l => typeof l === 'string' && pick(id, m, l)}
-            >
-              {more && <DropdownMenuLabel>Effort</DropdownMenuLabel>}
-              {levels.map(l => (
-                <DropdownMenuRadioItem key={l} value={l}>
-                  {effortLabel(m, l)}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          )}
-          {levels.length > 0 && more && <DropdownMenuSeparator />}
-          {more}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-    );
-  };
-
   return (
-    <DropdownMenu>
+    <Popover
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+
+        if (next) {
+          setQuery('');
+          setActive(
+            Math.max(
+              0,
+              all.findIndex(r => r.id === modelId),
+            ),
+          );
+        }
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
-            <DropdownMenuTrigger
+            <PopoverTrigger
               render={
                 <Button
                   variant="ghost"
@@ -275,36 +320,146 @@ export function ModelEffortPicker({
           {model?.reasoning && level && (
             <EffortIcon bars={effortBars(model.reasoning, level)} size={12} />
           )}
-          <span className="min-w-0 truncate">
-            {modelId === null
-              ? (defaultLabel ?? model?.name ?? 'Choose a model')
-              : (model?.name ?? 'A removed model')}
-          </span>
+          <span className="min-w-0 truncate">{triggerLabel}</span>
           <ChevronDownIcon className="opacity-60" />
         </TooltipTrigger>
         <TooltipContent>Model</TooltipContent>
       </Tooltip>
-      <DropdownMenuContent align={align} className="max-w-72 min-w-44">
-        {defaultLabel !== undefined && (
-          <DropdownMenuGroup>
-            {entry(null, fallback, defaultLabel)}
-          </DropdownMenuGroup>
-        )}
-        {[...new Set(models.map(m => m.providerName))].map(provider => (
-          <DropdownMenuGroup key={provider}>
-            <DropdownMenuLabel>{provider}</DropdownMenuLabel>
-            {models
-              .filter(m => m.providerName === provider)
-              .map(m => entry(m.id, m, m.name))}
-          </DropdownMenuGroup>
-        ))}
-        {footer && (
-          <>
-            <DropdownMenuSeparator />
-            {footer}
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      <PopoverContent
+        align={align}
+        side="top"
+        sideOffset={6}
+        className={cn(commandPanelClass, 'w-[34rem]')}
+      >
+        <div className="flex h-96 min-h-0">
+          <div className="flex min-w-0 flex-1 flex-col border-r border-hairline-soft">
+            <CommandSearch
+              autoFocus
+              placeholder="Search models…"
+              value={query}
+              onChange={e => {
+                setQuery(e.target.value);
+                setActive(0);
+              }}
+              onKeyDown={onSearchKey}
+            />
+            <div
+              ref={listRef}
+              onMouseLeave={() => setActive(-1)}
+              className="min-h-0 flex-1 overflow-y-auto p-1"
+            >
+              {rows.length === 0 && (
+                <CommandNote>No model by that name</CommandNote>
+              )}
+              {groups.map(g => (
+                <div key={g.label ?? 'default'}>
+                  {g.label && <CommandLabel>{g.label}</CommandLabel>}
+                  {g.rows.map(r => {
+                    const at = rows.indexOf(r);
+                    const chosen = r.id === modelId;
+
+                    return (
+                      <CommandItem
+                        key={r.id ?? 'default'}
+                        data-item={at}
+                        active={at === active}
+                        onMouseMove={() => {
+                          if (at !== active) setActive(at);
+                        }}
+                        onClick={() => choose(r)}
+                      >
+                        <span className="min-w-0 truncate">{r.label}</span>
+                        {chosen && <CheckIcon className="text-primary!" />}
+                        {r.model && (
+                          <CommandMeta className="pl-2">
+                            {formatTokens(
+                              r.model.contextLimit ?? r.model.contextWindow,
+                            )}
+                          </CommandMeta>
+                        )}
+                      </CommandItem>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex w-48 shrink-0 flex-col overflow-y-auto p-1">
+            {model ? (
+              <>
+                <CommandLabel>Reasoning</CommandLabel>
+                {levels.length === 0 ? (
+                  <CommandNote>No reasoning setting</CommandNote>
+                ) : (
+                  levels.map(l => (
+                    <PickerOption
+                      key={l}
+                      label={effortLabel(model, l)}
+                      meta={l === model.effort ? 'Default' : undefined}
+                      checked={level === l}
+                      onClick={() => pick(modelId, model, l)}
+                    />
+                  ))
+                )}
+                {extra?.(model)}
+              </>
+            ) : (
+              <CommandNote>Pick a model to see its settings</CommandNote>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center justify-between border-t border-hairline-soft">
+          <CommandFooter
+            className="border-t-0 bg-transparent"
+            keys={[
+              ['↑↓', 'Move'],
+              ['↵', 'Choose'],
+              ['esc', 'Close'],
+            ]}
+          />
+          {footer && (
+            <div className="px-1 py-1">{footer(() => setOpen(false))}</div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A choice in the picker's settings pane, e.g. a reasoning level or a context window size. */
+export function PickerOption({
+  label,
+  meta,
+  checked,
+  onClick,
+}: {
+  label: ReactNode;
+  meta?: ReactNode;
+  checked: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <CommandItem
+      aria-pressed={checked}
+      onClick={onClick}
+      className={cn('hover:bg-floor-hover hover:text-ink', menuCheckableClass)}
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      {meta && <CommandMeta>{meta}</CommandMeta>}
+      {checked && (
+        <span className={menuCheckClass}>
+          <CheckIcon />
+        </span>
+      )}
+    </CommandItem>
+  );
+}
+
+/** A heading in the picker's settings pane, set off from what's above it. */
+export function PickerSection({children}: {children: ReactNode}) {
+  return (
+    <CommandLabel className="mt-1 border-t border-hairline-soft pt-2">
+      {children}
+    </CommandLabel>
   );
 }
