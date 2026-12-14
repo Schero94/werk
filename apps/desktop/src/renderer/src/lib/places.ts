@@ -17,12 +17,30 @@ export interface Place {
 export const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
 
-/** A new thread's page in a place: its unsent text, files and tabs belong to that place alone. */
+/**
+ * A new thread's page in a place: its unsent text, files and tabs belong to that place alone. A sub-thread being
+ * drafted under `parentId` has a page of its own, so each thread can have one alongside its place's.
+ */
 export const newThreadKey = (
   projectId: string,
   worktreeId: string | null,
   placement: Placement,
-): string => `new:${projectId}:${worktreeId ?? placement}`;
+  parentId: string | null = null,
+): string =>
+  `new:${projectId}:${worktreeId ?? placement}${parentId ? `/${parentId}` : ''}`;
+
+/** A new thread page's key read back: its project, its place ('local', 'cloud' or a worktree's id) and its parent. */
+export function parseNewThreadKey(
+  key: string,
+): {projectId: string; place: string; parentId: string | null} | null {
+  if (!key.startsWith('new:')) return null;
+  const rest = key.slice('new:'.length);
+  const at = rest.indexOf(':');
+  if (at < 0) return null;
+  const [place = '', parentId] = rest.slice(at + 1).split('/');
+
+  return {projectId: rest.slice(0, at), place, parentId: parentId || null};
+}
 
 /** Whether two places are the same checkout. */
 export const samePlace = (a: Place, b: Place) =>

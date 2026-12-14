@@ -140,6 +140,8 @@ export interface Selection {
   draftWorktreeId?: string | null;
   /** Where the blank thread will run, when it isn't this computer. */
   draftPlacement?: 'cloud' | null;
+  /** The thread the blank one will be a sub-thread of, when it's drafted as one. */
+  draftParentId?: string | null;
   /** The project's Overview is open instead of a thread: no thread, and no blank one either. */
   overview?: true | null;
   /** The project's Board is open instead of a thread: no thread, and no blank one either. */

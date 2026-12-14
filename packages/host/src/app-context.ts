@@ -1324,12 +1324,16 @@ export class AppContext {
     this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 
-  /** Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local). */
+  /**
+   * Opens a project, and a thread in it or a blank one, which will work in `worktreeId` (default: Local), as a
+   * sub-thread of `parentId` when given.
+   */
   activate(
     projectId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
+    parentId: string | null = null,
   ): void {
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it on PGlite.
     let release!: () => void;
@@ -1339,7 +1343,14 @@ export class AppContext {
 
     this.store.batch(
       () => {
-        this.store.setActive(projectId, threadId, worktreeId, placement);
+        this.store.setActive(
+          projectId,
+          threadId,
+          worktreeId,
+          placement,
+          parentId,
+        );
+
         this.attention.seen(threadId);
       },
       {after: () => sessionReady},

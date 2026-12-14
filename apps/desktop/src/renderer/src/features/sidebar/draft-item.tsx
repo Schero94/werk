@@ -40,14 +40,15 @@ import {threadPlace} from './thread-place';
  * message is sent. Each place keeps one such page, so a project shows one per worktree (and Local, Cloud) it has one in.
  * On Home it reads like a thread there: its project and where it works under it, and "Draft" where the age goes.
  */
-/** A draft's page: its project, and 'local', 'cloud' or the worktree's id. */
+/** A draft's page: its project, 'local', 'cloud' or the worktree's id, and the thread it's a sub-thread of, if any. */
 export interface DraftPlace {
   project: Project;
   place: string;
+  parentId?: string | null;
 }
 
 /** Where a draft's page lives: its worktree (if any) and the machine it runs on. */
-function pageOf({project, place}: DraftPlace): {
+function pageOf({project, place}: Omit<DraftPlace, 'parentId'>): {
   worktreeId: string | undefined;
   placement: 'local' | 'cloud';
 } {
@@ -63,6 +64,7 @@ function pageOf({project, place}: DraftPlace): {
 export function DraftItem({
   project,
   place,
+  parentId = null,
   active,
   showProject = false,
   localBranch = null,
@@ -72,6 +74,8 @@ export function DraftItem({
   project: Project;
   /** 'local', 'cloud' or the worktree's id. */
   place: string;
+  /** The thread it's drafted as a sub-thread of; null for a thread of its own. */
+  parentId?: string | null;
   /** Its page is the one open. */
   active: boolean;
   /** Across projects (Home): the project's icon (name on hover), then its place, on the second line. */
@@ -83,7 +87,7 @@ export function DraftItem({
   onOpen?: () => void;
 }): ReactNode {
   const {worktreeId, placement} = pageOf({project, place});
-  const key = newThreadKey(project.id, worktreeId ?? null, placement);
+  const key = newThreadKey(project.id, worktreeId ?? null, placement, parentId);
   const segments = useKeptDraft(key);
   const attachmentCount = useDraftAttachmentCount(key);
   const draftedAt = useKeptDraftAt(key);
@@ -126,7 +130,13 @@ export function DraftItem({
   const attachmentLabel =
     attachmentCount === 1 ? '1 attachment' : `${attachmentCount} attachments`;
 
-  const title = text || (attachmentCount > 0 ? attachmentLabel : 'New thread');
+  const title =
+    text ||
+    (attachmentCount > 0
+      ? attachmentLabel
+      : parentId
+        ? 'New sub-thread'
+        : 'New thread');
 
   const where = showProject
     ? threadPlace(
@@ -138,7 +148,7 @@ export function DraftItem({
 
   const open = () => {
     onOpen?.();
-    void host.newThread(project.id, worktreeId, placement);
+    void host.newThread(project.id, worktreeId, placement, parentId);
   };
 
   // As archiving a thread does: the open page gives way to the row below it, and Undo brings the text back.
@@ -164,7 +174,12 @@ export function DraftItem({
 
     if (active && below) {
       const next = pageOf(below);
-      void host.newThread(below.project.id, next.worktreeId, next.placement);
+      void host.newThread(
+        below.project.id,
+        next.worktreeId,
+        next.placement,
+        below.parentId ?? null,
+      );
     } else if (nextThread) void host.openThread(nextThread);
 
     const id = showNotice({

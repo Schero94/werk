@@ -28,7 +28,7 @@ import {useFeatureFlag} from '@/features/feature-flags';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
-import {newThreadKey, type Place} from '@/lib/places';
+import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -202,7 +202,10 @@ export function ProjectColumn({
   const shownGroups = showAll
     ? plainGroups
     : plainGroups.filter(
-        (g, i) => i < LIMIT || groupContains(g, workspace.activeThreadId),
+        (g, i) =>
+          i < LIMIT ||
+          groupContains(g, workspace.activeThreadId) ||
+          groupContains(g, workspace.activeDraftParentId ?? null),
       );
 
   const list = useRef<HTMLUListElement>(null);
@@ -386,7 +389,7 @@ export function ProjectColumn({
               <DraftItem
                 project={project}
                 place="local"
-                active={drafting}
+                active={drafting && !workspace.activeDraftParentId}
                 onOpen={onOpenThread}
               />
             </ul>
@@ -410,6 +413,9 @@ export function ProjectColumn({
               project={project}
               groups={shownGroups}
               activeThreadId={workspace.activeThreadId}
+              draftParentId={
+                drafting ? (workspace.activeDraftParentId ?? null) : null
+              }
               onOpenThread={onOpenThread}
             />
           </ul>
@@ -542,16 +548,16 @@ export function HomeColumn({
     workspace.activeThreadId === null &&
     !workspace.overview &&
     !workspace.board
-      ? `${workspace.activeProjectId}:${openPlace}`
+      ? `${workspace.activeProjectId}:${openPlace}${workspace.activeDraftParentId ? `/${workspace.activeDraftParentId}` : ''}`
       : null;
 
   const drafts = useMemo(() => {
-    const ids = draftKeys.map(k => k.slice('new:'.length));
-
-    return ids.flatMap(id => {
-      const at = id.indexOf(':');
-      const project = projectById.get(id.slice(0, at));
-      const place = id.slice(at + 1);
+    return draftKeys.flatMap(key => {
+      const parsed = parseNewThreadKey(key);
+      if (!parsed) return [];
+      const id = key.slice('new:'.length);
+      const project = projectById.get(parsed.projectId);
+      const {place, parentId} = parsed;
       // A worktree removed since leaves its page behind; it has nowhere to open.
       if (
         !project ||
@@ -562,7 +568,7 @@ export function HomeColumn({
         return [];
 
       if (normalizedQuery) {
-        const draftText = segmentsToText(keptDrafts.get(`new:${id}`) ?? []);
+        const draftText = segmentsToText(keptDrafts.get(key) ?? []);
         const matches =
           project.name.toLowerCase().includes(normalizedQuery) ||
           draftText.toLowerCase().includes(normalizedQuery);
@@ -570,7 +576,7 @@ export function HomeColumn({
         if (!matches) return [];
       }
 
-      return [{id, project, place}];
+      return [{id, project, place, parentId}];
     });
   }, [draftKeys, projectById, normalizedQuery]);
 
@@ -721,6 +727,7 @@ export function HomeColumn({
               key={d.id}
               project={d.project}
               place={d.place}
+              parentId={d.parentId}
               active={d.id === drafting}
               showProject
               localBranch={localBranchOf(d.project)}

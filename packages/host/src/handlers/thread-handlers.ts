@@ -207,7 +207,29 @@ export function threadHandlers(
       : `c:${at.projectId}:${at.worktreeId ?? ''}:${at.placement ?? ''}`;
 
   return {
-    newThread(projectId, worktreeId, placement) {
+    newThread(projectId, worktreeId, placement, parentId) {
+      // A sub-thread works where its parent does, and starts linked to it once its first message is sent.
+      if (parentId) {
+        const parent = store.thread(parentId);
+        if (!parent || parent.projectId !== projectId)
+          throw new Error('Thread not found.');
+        if (parent.archivedAt)
+          throw new Error('Restore the thread to start a sub-thread of it.');
+        if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
+        if (ctx.cloudHidden(parent)) throw new CloudOffError();
+        if (ctx.bots.ofProject(projectId))
+          throw new Error('A bot has just the one conversation.');
+        ctx.activate(
+          projectId,
+          null,
+          parent.worktreeId ?? null,
+          parent.placement ?? 'local',
+          parent.id,
+        );
+
+        return;
+      }
+
       const project = store.project(projectId);
       if (!project) throw new Error('Project not found.');
       // A bot's place keeps its one conversation.
@@ -410,6 +432,7 @@ export function threadHandlers(
       const projectId = store.activeProjectId;
       const draftWorktreeId = store.draftWorktreeId;
       const placement = ctx.env.cloudOnly ? 'cloud' : store.draftPlacement;
+      const draftParentId = store.draftParentId;
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
 
@@ -419,7 +442,8 @@ export function threadHandlers(
         ctx.runtime(projectId, null);
         let worktreeId = draftWorktreeId ?? undefined;
 
-        if (!worktreeId && freshWorktree && !intent) {
+        // A sub-thread works where its parent does, so it never moves to a worktree of its own.
+        if (!worktreeId && freshWorktree && !intent && !draftParentId) {
           worktreeId =
             (await worktrees.createForNewThread(projectId, placement, text)) ??
             undefined;
@@ -439,7 +463,12 @@ export function threadHandlers(
           modelId,
           worktreeId,
           placement,
-          threadOwnSettings(settings, modelId),
+          {
+            ...threadOwnSettings(settings, modelId),
+            // Drafted as a sub-thread: it's listed under its parent and links back to it.
+            ...(draftParentId &&
+              store.thread(draftParentId) && {startedBy: draftParentId}),
+          },
         ).id;
       }
 
@@ -469,7 +498,8 @@ export function threadHandlers(
         const stillOnDraft =
           store.activeProjectId === projectId &&
           !store.activeThreadId &&
-          store.draftWorktreeId === draftWorktreeId;
+          store.draftWorktreeId === draftWorktreeId &&
+          store.draftParentId === draftParentId;
 
         if (stillOnDraft) ctx.activate(projectId, threadId);
         else ctx.broadcastWorkspace();

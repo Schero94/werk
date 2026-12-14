@@ -346,6 +346,8 @@ export interface Workspace {
   activeWorktreeId: string | null;
   /** Where the blank thread will run. Meaningless once a thread is open. */
   activePlacement: Placement;
+  /** The thread the blank one will be a sub-thread of, when it's drafted as one. Meaningless once a thread is open. */
+  activeDraftParentId?: string | null;
   /** Where new threads can run on this host right now: cloud needs a cloud sandbox set up in settings. */
   placements: Placement[];
   /**

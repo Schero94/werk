@@ -242,10 +242,16 @@ export const invokes = {
   moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
   /**
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
-   * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead.
+   * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead. With a
+   * parent thread's id it's a sub-thread of that thread: it works where the parent does and starts linked to it.
    */
   newThread: returns()(
-    z.tuple([Id, Id.nullable().optional(), Placement.optional()]),
+    z.tuple([
+      Id,
+      Id.nullable().optional(),
+      Placement.optional(),
+      Id.nullable().optional(),
+    ]),
   ),
   openThread: returns()(z.tuple([Id])),
   /** Opens a project's Overview: its thread closes, and no blank one takes its place. */

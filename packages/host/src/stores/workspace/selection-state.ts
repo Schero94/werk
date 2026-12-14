@@ -28,6 +28,11 @@ export class SelectionState {
     return this.file.data.draftPlacement ?? this.defaultPlacement;
   }
 
+  /** The thread the blank one will be a sub-thread of, or null for a thread of its own. */
+  get draftParentId(): string | null {
+    return this.file.data.draftParentId ?? null;
+  }
+
   /** Whether the project's Overview is open: no thread, not even a blank one. */
   get overview(): boolean {
     return Boolean(this.file.data.overview);
@@ -46,6 +51,7 @@ export class SelectionState {
     data.activeThreadId = null;
     data.draftWorktreeId = null;
     data.draftPlacement = null;
+    data.draftParentId = null;
     data.overview = true;
     data.board = null;
     this.check();
@@ -60,18 +66,23 @@ export class SelectionState {
     data.activeThreadId = null;
     data.draftWorktreeId = null;
     data.draftPlacement = null;
+    data.draftParentId = null;
     data.overview = null;
     data.board = true;
     this.check();
     this.file.save();
   }
 
-  /** Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local). */
+  /**
+   * Opens a project, and a thread in it or a blank one, which works in `worktreeId` (default: Local), as a sub-thread
+   * of `parentId` when given.
+   */
   set(
     projectId: string | null,
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.defaultPlacement,
+    parentId: string | null = null,
   ): void {
     this.file.refresh();
     const {data} = this.file;
@@ -79,6 +90,7 @@ export class SelectionState {
     data.activeThreadId = threadId;
     data.draftWorktreeId = threadId ? null : worktreeId;
     data.draftPlacement = !threadId && placement === 'cloud' ? 'cloud' : null;
+    data.draftParentId = threadId ? null : parentId;
     data.overview = null;
     data.board = null;
     this.check();
@@ -125,6 +137,17 @@ export class SelectionState {
     }
 
     if (data.activeThreadId) data.draftPlacement = null;
+
+    const parent = data.draftParentId;
+
+    if (
+      parent &&
+      (data.activeThreadId ||
+        data.threads.find(t => t.id === parent)?.projectId !==
+          data.activeProjectId)
+    ) {
+      data.draftParentId = null;
+    }
 
     if (data.activeThreadId || !data.activeProjectId) {
       data.overview = null;

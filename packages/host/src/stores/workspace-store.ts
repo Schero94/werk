@@ -180,6 +180,10 @@ export class WorkspaceStore {
     return this.selection.draftPlacement;
   }
 
+  get draftParentId(): string | null {
+    return this.selection.draftParentId;
+  }
+
   /** Whether the open project's Overview is showing instead of a thread. */
   get overview(): boolean {
     return this.selection.overview;
@@ -262,8 +266,9 @@ export class WorkspaceStore {
     threadId: string | null,
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = 'local',
+    parentId: string | null = null,
   ): void {
-    this.selection.set(projectId, threadId, worktreeId, placement);
+    this.selection.set(projectId, threadId, worktreeId, placement, parentId);
   }
 
   /** Opens a project's Overview: no thread open, and no blank one. */

@@ -335,6 +335,7 @@ export function ProjectThreads({
     threads,
     activeThreadId: active ? workspace.activeThreadId : null,
     draftPlace: activePlace,
+    draftParentId: activePlace ? (workspace.activeDraftParentId ?? null) : null,
     onOpenThread,
     // A worktree being made or removed holds the project's other git changes, which the host would refuse meanwhile.
     git: {...git, busy: busy || creating.length > 0 || removing.length > 0},
