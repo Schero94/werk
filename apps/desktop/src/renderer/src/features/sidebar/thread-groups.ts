@@ -70,26 +70,6 @@ export function groupPlaceThreads(
   return list;
 }
 
-/**
- * Non-archived threads in the same project started by `parent`, but living in a different worktree
- * or placement. Shown as a quiet branch link on the parent rather than nested under it.
- */
-export function externalWorktreeChildren(
-  parent: ThreadSummary,
-  projectThreads: readonly ThreadSummary[],
-): ThreadSummary[] {
-  const parentWt = parent.worktreeId ?? null;
-  const parentPlacement = parent.placement ?? 'local';
-
-  return projectThreads.filter(
-    t =>
-      !t.archivedAt &&
-      t.startedBy === parent.id &&
-      ((t.worktreeId ?? null) !== parentWt ||
-        (t.placement ?? 'local') !== parentPlacement),
-  );
-}
-
 export function groupContains(
   group: ThreadGroup,
   threadId: string | null,
@@ -126,34 +106,4 @@ export function useThreadGroupExpanded(
   }, [rootId]);
 
   return [expandedIds.has(rootId), toggle] as const;
-}
-
-/** Session-only highlight when the user clicks a parent's cross-worktree branch pill. */
-let highlightedParentId: string | null = null;
-const highlightListeners = new Set<() => void>();
-
-const subscribeHighlight = (l: () => void) => {
-  highlightListeners.add(l);
-
-  return () => {
-    highlightListeners.delete(l);
-  };
-};
-
-export function useHighlightedParent(): readonly [
-  string | null,
-  (id: string | null) => void,
-] {
-  const value = useSyncExternalStore(
-    subscribeHighlight,
-    () => highlightedParentId,
-  );
-
-  const set = useCallback((id: string | null) => {
-    if (highlightedParentId === id) return;
-    highlightedParentId = id;
-    highlightListeners.forEach(l => l());
-  }, []);
-
-  return [value, set] as const;
 }

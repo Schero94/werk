@@ -30,21 +30,34 @@ export function threadAfterArchive(
   return list[i + 1] ?? list[i - 1];
 }
 
+type SubthreadNode = Pick<
+  ThreadMeta,
+  'id' | 'startedBy' | 'archivedAt' | 'projectId' | 'worktreeId' | 'placement'
+>;
+
+const sameThreadPlace = (a: SubthreadNode, b: SubthreadNode) =>
+  a.projectId === b.projectId &&
+  (a.worktreeId ?? null) === (b.worktreeId ?? null) &&
+  (a.placement ?? 'local') === (b.placement ?? 'local');
+
 /**
- * Expands `ids` with every non-archived descendant thread (transitively via `startedBy`), keeping the given `ids`
- * first, skipping already-archived descendants (while still traversing through them), and guarding against cycles.
+ * Expands `ids` with every non-archived same-place descendant thread (transitively via `startedBy`), keeping the
+ * given `ids` first, skipping already-archived descendants (while still traversing through them), and guarding
+ * against cycles. Threads in a different project, worktree, or placement are detached and never cascaded.
  */
 export function expandWithSubthreads(
-  threads: readonly Pick<ThreadMeta, 'id' | 'startedBy' | 'archivedAt'>[],
+  threads: readonly SubthreadNode[],
   ids: readonly string[],
 ): string[] {
-  const byParent = new Map<
-    string,
-    Pick<ThreadMeta, 'id' | 'startedBy' | 'archivedAt'>[]
-  >();
+  const byId = new Map<string, SubthreadNode>();
+  for (const t of threads) byId.set(t.id, t);
+
+  const byParent = new Map<string, SubthreadNode[]>();
 
   for (const t of threads) {
     if (!t.startedBy) continue;
+    const parent = byId.get(t.startedBy);
+    if (!parent || !sameThreadPlace(parent, t)) continue;
     let kids = byParent.get(t.startedBy);
 
     if (!kids) {

@@ -728,7 +728,23 @@ function Transcript({
                 verb="Review of"
                 onOpen={id => void host.openThread(id)}
               />
-            ) : session.threadId && thread?.startedBy ? (
+            ) : session.threadId &&
+              thread?.startedBy &&
+              (() => {
+                const parent = workspace.threads.find(
+                  t => t.id === thread.startedBy,
+                );
+
+                if (!parent) return true;
+                if (bots?.bots.some(b => b.threadId === parent.id)) return true;
+
+                return (
+                  parent.projectId === thread.projectId &&
+                  (parent.worktreeId ?? null) === (thread.worktreeId ?? null) &&
+                  (parent.placement ?? 'local') ===
+                    (thread.placement ?? 'local')
+                );
+              })() ? (
               <StartedByThread
                 parentId={thread.startedBy}
                 threads={workspace.threads}

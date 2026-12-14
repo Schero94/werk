@@ -25,9 +25,10 @@ const LIST_LIMIT = 30;
 
 /**
  * Lets the agent in one thread start others: a thread in a place the user picks on the card (this thread's own by
- * default), on this thread's model, whose first turn starts without opening it. The new thread remembers which one
- * started it. The agent may also ask for a new worktree for it, on this computer, which is made only once the user
- * approves, right before the thread starts there.
+ * default), on this thread's model, whose first turn starts without opening it. Threads started in the same place
+ * (or by a bot) remember which one started them; threads started in another worktree or place run detached. The agent
+ * may also ask for a new worktree for it, on this computer, which is made only once the user approves, right before
+ * the thread starts there.
  */
 export function threadStarterHost(
   ctx: AppContext,
@@ -395,6 +396,16 @@ export function threadStarterHost(
           .catch(() => {});
       };
 
+      const childWorktreeId = made?.id ?? p.worktreeId ?? null;
+      const samePlace =
+        p.projectId === parent.projectId &&
+        childWorktreeId === (parent.worktreeId ?? null) &&
+        place.placement === (parent.placement ?? 'local');
+
+      // Only link threads that stay in the same place (or were handed off by a bot); a thread spawned in another
+      // worktree, branch, or project starts detached from the spawning thread.
+      const linked = Boolean(bot) || samePlace;
+
       let threadId: string | null = null;
 
       try {
@@ -402,7 +413,7 @@ export function threadStarterHost(
           p.projectId,
           p.title,
           model.id,
-          made?.id ?? p.worktreeId ?? undefined,
+          childWorktreeId ?? undefined,
           p.placement,
           // A thread started by another runs with its parent's access, except a bot's thread that shows in a project:
           // that one belongs to the project, so it takes the app's default permissions rather than the bot's.
@@ -420,7 +431,7 @@ export function threadStarterHost(
               }),
             }),
             id: p.threadId,
-            startedBy: parentId,
+            ...(linked && {startedBy: parentId}),
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
             ...(bot && p.private && {privateTo: bot.id}),
           },
@@ -469,9 +480,12 @@ export function threadStarterHost(
       const meta = store.thread(threadId!);
       const on = `${model.name}${meta?.effort ? ` at ${meta.effort} effort` : ''}`;
 
-      return bot
-        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`
-        : `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. It works on its own and doesn't report back; check on it with action check.`;
+      if (bot)
+        return `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. Its answer arrives as a new message in this conversation, starting "[Message from ${p.title}]", when it's done; end your turn now.`;
+
+      return linked
+        ? `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. It works on its own and doesn't report back; check on it with action check.`
+        : `Started the thread "${p.title}" (id ${threadId}) in ${where}, on ${on}. It runs detached on its own and doesn't report back.`;
     },
 
     list(project?: string) {

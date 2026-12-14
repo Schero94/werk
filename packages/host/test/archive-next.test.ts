@@ -83,7 +83,6 @@ test('expandWithSubthreads collects transitive active descendants and guards aga
   assert.deepEqual(expandWithSubthreads(threads, ['root']), [
     'root',
     'child-a',
-    'child-wt',
     'grandchild',
     'leaf-under-archived',
   ]);

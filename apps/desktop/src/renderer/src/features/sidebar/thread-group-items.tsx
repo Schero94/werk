@@ -1,17 +1,14 @@
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {GitBranchIcon} from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useMemo} from 'react';
 
 import {ChevronDownIcon, SpinnerIcon} from '@/components/icons';
+import {useNewThreadDraftKeys} from '@/features/composer/kept-drafts';
+import {parseNewThreadKey} from '@/lib/places';
 import {cn} from '@/lib/utils';
 
+import {DraftItem} from './draft-item';
 import {ProjectThreadRow} from './project-thread-row';
-import {
-  externalWorktreeChildren,
-  type ThreadGroup,
-  useHighlightedParent,
-  useThreadGroupExpanded,
-} from './thread-groups';
+import {type ThreadGroup, useThreadGroupExpanded} from './thread-groups';
 import {NEED_DOT, sideNeed} from './thread-needs';
 
 const SUB_GUIDE = 'ml-[15px] mt-0.5 mb-1 border-l border-hairline-soft pl-1';
@@ -36,64 +33,49 @@ function GroupNeedDot({threads}: {threads: ThreadSummary[]}): ReactNode {
   return <span className={cn('shrink-0', need.dot)} title={need.label} />;
 }
 
+/** The place key a thread's drafts sit in: 'local', 'cloud' or its worktree's id. */
+const placeOf = (t: ThreadSummary) => t.worktreeId ?? t.placement ?? 'local';
+
 function ThreadGroupItem({
   project,
   group,
-  projectThreads,
   activeThreadId,
+  draftParentId,
+  subDrafts,
   onOpenThread,
 }: {
   project: Project;
   group: ThreadGroup;
-  projectThreads?: readonly ThreadSummary[];
   activeThreadId: string | null;
+  /** The thread whose sub-thread draft is the page open now, if one is. */
+  draftParentId: string | null;
+  /** The threads with a sub-thread being drafted under them. */
+  subDrafts: ReadonlySet<string>;
   onOpenThread?: () => void;
 }): ReactNode {
   const {root, children} = group;
   const [expanded, toggle] = useThreadGroupExpanded(root.id);
-  const [highlightedParentId, setHighlightedParentId] = useHighlightedParent();
+  const members = [root, ...children];
 
-  const externalKids = projectThreads
-    ? externalWorktreeChildren(root, projectThreads)
-    : [];
+  // Sub-threads being drafted under any thread of the group, listed with its sub-threads.
+  const drafts = members.filter(
+    t => subDrafts.has(t.id) || t.id === draftParentId,
+  );
 
   const hasActiveChild =
-    activeThreadId !== null && children.some(c => c.id === activeThreadId);
+    (activeThreadId !== null && children.some(c => c.id === activeThreadId)) ||
+    (draftParentId !== null && members.some(t => t.id === draftParentId));
 
   const open = expanded || hasActiveChild;
+  const count =
+    children.length + drafts.filter(t => subDrafts.has(t.id)).length;
 
-  const wtWord = externalKids.length === 1 ? 'thread' : 'threads';
-  const branchPill =
-    externalKids.length > 0 ? (
-      <button
-        type="button"
-        onClick={() =>
-          setHighlightedParentId(
-            highlightedParentId === root.id ? null : root.id,
-          )
-        }
-        className={cn(
-          'mr-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 text-[10px] font-medium transition-colors',
-          highlightedParentId === root.id
-            ? 'bg-selected text-ink'
-            : 'bg-floor-hover text-muted-ink hover:text-ink',
-        )}
-        title={`Started ${externalKids.length} ${wtWord} in other worktrees`}
-        aria-label={`Highlight ${externalKids.length} spawned worktree ${wtWord}`}
-      >
-        <GroupNeedDot threads={externalKids} />
-        <GitBranchIcon size={9} />
-        <span>{externalKids.length}</span>
-      </button>
-    ) : null;
-
-  if (children.length === 0) {
+  if (count === 0 && !hasActiveChild) {
     return (
       <ProjectThreadRow
         project={project}
         thread={root}
         active={root.id === activeThreadId}
-        trailing={branchPill}
         onOpen={onOpenThread}
       />
     );
@@ -126,24 +108,31 @@ function ThreadGroupItem({
         </button>
       }
       trailing={
-        <>
-          {branchPill}
-          <button
-            type="button"
-            onClick={toggle}
-            aria-expanded={open}
-            title={open ? 'Collapse sub-threads' : 'Expand sub-threads'}
-            className="mr-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) bg-floor-hover px-1.5 py-0.5 text-[10px] font-medium text-muted-ink hover:text-ink"
-          >
-            {!open && <GroupNeedDot threads={children} />}
-            <span>{children.length}</span>
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          title={open ? 'Collapse sub-threads' : 'Expand sub-threads'}
+          className="mr-0.5 inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) bg-floor-hover px-1.5 py-0.5 text-[10px] font-medium text-muted-ink hover:text-ink"
+        >
+          {!open && <GroupNeedDot threads={children} />}
+          <span>{count}</span>
+        </button>
       }
     >
       {open && (
         <div className={SUB_GUIDE}>
-          <ul className="flex flex-col gap-px">
+          <ul className="flex flex-col gap-px empty:hidden">
+            {drafts.map(t => (
+              <DraftItem
+                key={`draft:${t.id}`}
+                project={project}
+                place={placeOf(t)}
+                parentId={t.id}
+                active={t.id === draftParentId}
+                onOpen={onOpenThread}
+              />
+            ))}
             {children.map(child => (
               <ProjectThreadRow
                 key={child.id}
@@ -161,22 +150,38 @@ function ThreadGroupItem({
 }
 
 /**
- * Renders grouped thread rows (`<li>` items) for a single place: standalone threads, same-place
- * collapsible parent trees, and quiet branch pills on parents that spawned other worktrees.
+ * Renders grouped thread rows (`<li>` items) for a single place: standalone threads and same-place
+ * collapsible parent trees.
  */
 export function ThreadGroupItems({
   project,
   groups,
-  projectThreads,
   activeThreadId,
+  draftParentId = null,
   onOpenThread,
 }: {
   project: Project;
   groups: readonly ThreadGroup[];
-  projectThreads?: readonly ThreadSummary[];
   activeThreadId: string | null;
+  /** The thread whose sub-thread draft is the page open now, if one is. */
+  draftParentId?: string | null;
   onOpenThread?: () => void;
 }): ReactNode {
+  const draftKeys = useNewThreadDraftKeys();
+  const subDrafts = useMemo(
+    () =>
+      new Set(
+        draftKeys.flatMap(k => {
+          const parsed = parseNewThreadKey(k);
+
+          return parsed?.parentId && parsed.projectId === project.id
+            ? [parsed.parentId]
+            : [];
+        }),
+      ),
+    [draftKeys, project.id],
+  );
+
   return (
     <>
       {groups.map(group => (
@@ -184,8 +189,9 @@ export function ThreadGroupItems({
           key={group.root.id}
           project={project}
           group={group}
-          projectThreads={projectThreads}
           activeThreadId={activeThreadId}
+          draftParentId={draftParentId}
+          subDrafts={subDrafts}
           onOpenThread={onOpenThread}
         />
       ))}

@@ -4,7 +4,6 @@ import {describe, it} from 'node:test';
 import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 
 import {
-  externalWorktreeChildren,
   groupContains,
   groupPlaceThreads,
 } from '../src/renderer/src/features/sidebar/thread-groups';
@@ -79,48 +78,6 @@ describe('groupPlaceThreads', () => {
     assert.deepEqual(
       rootGroup.children.map(c => c.id),
       ['l', 'm'],
-    );
-  });
-});
-
-describe('externalWorktreeChildren', () => {
-  it('returns only non-archived children living in a different worktree or placement', () => {
-    const parent = thread({id: 'root', worktreeId: null, placement: 'local'});
-    const samePlace = thread({
-      id: 'same',
-      startedBy: 'root',
-      worktreeId: null,
-      placement: 'local',
-    });
-    const otherWt = thread({
-      id: 'wt1',
-      startedBy: 'root',
-      worktreeId: 'wt-a',
-      placement: 'local',
-    });
-    const archivedWt = thread({
-      id: 'wt2',
-      startedBy: 'root',
-      worktreeId: 'wt-b',
-      archivedAt: 999,
-    });
-    const cloudKid = thread({
-      id: 'cld',
-      startedBy: 'root',
-      worktreeId: null,
-      placement: 'cloud',
-    });
-
-    const ext = externalWorktreeChildren(parent, [
-      parent,
-      samePlace,
-      otherWt,
-      archivedWt,
-      cloudKid,
-    ]);
-    assert.deepEqual(
-      ext.map(t => t.id),
-      ['wt1', 'cld'],
     );
   });
 });

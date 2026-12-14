@@ -212,15 +212,25 @@ export async function closeRows(ids: readonly string[]): Promise<void> {
  * Archives the threads (or brings them back with `false`); every archive action goes through here. Archiving shows a
  * notice with Undo, which brings them back and reopens the one that was open.
  */
-/** Expands `ids` with every non-archived descendant thread (transitively via `startedBy`). */
+const sameThreadPlace = (a: ThreadSummary, b: ThreadSummary) =>
+  a.projectId === b.projectId &&
+  (a.worktreeId ?? null) === (b.worktreeId ?? null) &&
+  (a.placement ?? 'local') === (b.placement ?? 'local');
+
+/** Expands `ids` with every non-archived same-place descendant thread (transitively via `startedBy`). */
 function expandWithSubthreads(
   threads: readonly ThreadSummary[],
   ids: readonly string[],
 ): string[] {
+  const byId = new Map<string, ThreadSummary>();
+  for (const t of threads) byId.set(t.id, t);
+
   const byParent = new Map<string, ThreadSummary[]>();
 
   for (const t of threads) {
     if (!t.startedBy) continue;
+    const parent = byId.get(t.startedBy);
+    if (!parent || !sameThreadPlace(parent, t)) continue;
     let kids = byParent.get(t.startedBy);
 
     if (!kids) {

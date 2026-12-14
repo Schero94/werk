@@ -12,11 +12,7 @@ import {PAGE, usePlaceFolds, usePlaceLimit} from './place-folds';
 import type {PlaceFold} from './place-header';
 import {ProjectThreadRow} from './project-thread-row';
 import {ThreadGroupItems} from './thread-group-items';
-import {
-  groupContains,
-  groupPlaceThreads,
-  useHighlightedParent,
-} from './thread-groups';
+import {groupContains, groupPlaceThreads} from './thread-groups';
 
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
@@ -41,9 +37,9 @@ export function PlaceGroup({
   project,
   place,
   threads,
-  projectThreads,
   activeThreadId,
   drafting = false,
+  draftParentId = null,
   defaultFolded = false,
   forceFolded = false,
   onOpenThread,
@@ -54,11 +50,11 @@ export function PlaceGroup({
   place: string;
   /** The place's threads. */
   threads: ThreadSummary[];
-  /** All non-archived threads in this project, used for quiet cross-worktree branch links. */
-  projectThreads?: readonly ThreadSummary[];
   activeThreadId: string | null;
   /** The place's new thread page is the one open. */
   drafting?: boolean;
+  /** While `drafting`, the thread the open page drafts a sub-thread of, if it does. */
+  draftParentId?: string | null;
   /** Folded by default unless the user explicitly opened it (used for finished worktrees). */
   defaultFolded?: boolean;
   /** Temporarily folds the group to its header without animation (used while dragging to reorder). */
@@ -70,7 +66,6 @@ export function PlaceGroup({
   const [folds, setFolded] = usePlaceFolds(project.id);
   const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
-  const [highlightedParentId] = useHighlightedParent();
 
   let folded = false;
 
@@ -92,7 +87,9 @@ export function PlaceGroup({
 
   const hasDraft = useHasDraft(draftKey);
   const peekingThread = !forceFolded && folded && activeThread !== null;
-  const peekingDraft = !forceFolded && folded && drafting && hasDraft;
+  const subDrafting = drafting && draftParentId !== null;
+  const ownDrafting = drafting && !subDrafting;
+  const peekingDraft = !forceFolded && folded && ownDrafting && hasDraft;
 
   const startNewThread = () => {
     onOpenThread?.();
@@ -101,7 +98,12 @@ export function PlaceGroup({
 
   const groups = groupPlaceThreads(own);
   const within = (n: number) =>
-    groups.filter((g, i) => i < n || groupContains(g, activeThreadId));
+    groups.filter(
+      (g, i) =>
+        i < n ||
+        groupContains(g, activeThreadId) ||
+        (subDrafting && groupContains(g, draftParentId)),
+    );
 
   // Rows stay rendered while folded, so folding can slide them shut rather than drop them. The active thread peeks
   // above the fold so it stays visible without rendering twice during the transition.
@@ -128,11 +130,6 @@ export function PlaceGroup({
     : own.filter(t => !listed.has(t.id));
 
   const rest = groups.length - shownGroups.length;
-  const isHighlighted =
-    Boolean(highlightedParentId) &&
-    place !== 'local' &&
-    place !== 'cloud' &&
-    own.some(t => t.startedBy === highlightedParentId);
 
   // The list's height follows its rows, so More grows it smoothly instead of pushing everything down at once.
   const hasRows = bodyShownGroups.length > 0;
@@ -194,12 +191,7 @@ export function PlaceGroup({
   };
 
   return (
-    <div
-      className={cn(
-        'mb-1.5 rounded-(--radius-sm) transition-colors',
-        isHighlighted && 'bg-floor-hover/70 ring-1 ring-hairline',
-      )}
-    >
+    <div className="mb-1.5">
       {header?.({
         folded,
         onToggle: () => {
@@ -234,7 +226,7 @@ export function PlaceGroup({
               <DraftItem
                 project={project}
                 place={place}
-                active={drafting}
+                active={ownDrafting}
                 onOpen={onOpenThread}
               />
             </ul>
@@ -264,8 +256,8 @@ export function PlaceGroup({
                 <ThreadGroupItems
                   project={project}
                   groups={bodyShownGroups}
-                  projectThreads={projectThreads}
                   activeThreadId={activeThreadId}
+                  draftParentId={subDrafting ? draftParentId : null}
                   onOpenThread={onOpenThread}
                 />
               </ul>

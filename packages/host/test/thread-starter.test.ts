@@ -340,9 +340,14 @@ test('with a branch, the thread starts in a new worktree cut from the branch thi
   assert.ok(made);
   assert.equal(made.repos[0]!.branch, 'fix/login');
   assert.ok(existsSync(made.repos[0]!.path));
-  assert.equal(store.thread(plan.threadId)!.worktreeId, made.id);
+  const child = store.thread(plan.threadId)!;
+  assert.equal(child.worktreeId, made.id);
+  // Spawned in a new worktree/branch: detached from the spawning thread.
+  assert.equal(child.startedBy, undefined);
   assert.deepEqual(started, [{threadId: plan.threadId, text: 'Fix login.'}]);
   assert.match(text, /a new worktree on fix\/login, cut from spike/);
+  assert.match(text, /runs detached/);
+  assert.equal(await host.check(), "This thread hasn't started any threads.");
 });
 
 test('with a branch, from picks the base; a taken or unknown branch is refused when planned', async () => {
@@ -393,13 +398,16 @@ test('with existing: true, the thread starts in a new worktree on an existing br
   assert.ok(made);
   assert.equal(made.repos[0]!.branch, 'stack/1-split');
   assert.ok(existsSync(made.repos[0]!.path));
-  assert.equal(store.thread(plan.threadId)!.worktreeId, made.id);
+  const child = store.thread(plan.threadId)!;
+  assert.equal(child.worktreeId, made.id);
+  assert.equal(child.startedBy, undefined);
   assert.deepEqual(started, [
     {threadId: plan.threadId, text: 'Review stack/1-split.'},
   ]);
 
   assert.match(text, /a new worktree on stack\/1-split/);
   assert.doesNotMatch(text, /cut from/);
+  assert.match(text, /runs detached/);
 
   await assert.rejects(
     async () =>
@@ -657,6 +665,54 @@ test("a bot's thread that appears in a project inherits the project's permission
   await host.start({domain: 'thread', ...scratch, private: true});
   assert.equal(store.thread(scratch.threadId)!.policy, 'read-only');
   assert.equal(store.thread(scratch.threadId)!.network, 'off');
+});
+
+test('spawning a thread in another existing worktree or project leaves it detached, while a bot stays linked', async () => {
+  const {host, store, app, docs, repo} = await setup();
+  // Add an existing worktree to app.
+  store.addWorktree(app.id, {
+    id: 'wt-other',
+    createdAt: Date.now(),
+    repos: [
+      {repoRoot: repo, path: repo, branch: 'feat/other', baseBranch: 'main'},
+    ],
+  });
+
+  const plan = await host.plan({title: 'Other WT', prompt: 'p'});
+  const wtText = await host.start({
+    domain: 'thread',
+    ...plan,
+    worktreeId: 'wt-other',
+  });
+
+  assert.equal(store.thread(plan.threadId)!.worktreeId, 'wt-other');
+  assert.equal(store.thread(plan.threadId)!.startedBy, undefined);
+  assert.match(wtText, /runs detached/);
+
+  const otherProjPlan = await host.plan({
+    title: 'Docs task',
+    prompt: 'p',
+    project: docs.name,
+  });
+
+  await host.start({domain: 'thread', ...otherProjPlan});
+  assert.equal(store.thread(otherProjPlan.threadId)!.projectId, docs.id);
+  assert.equal(store.thread(otherProjPlan.threadId)!.startedBy, undefined);
+
+  // A bot lives in its own place, so threads it hands off into a project/worktree stay linked to it.
+  const botSetup = await setup({asBot: true});
+  const botPlan = await botSetup.host.plan({
+    title: 'Bot fix',
+    prompt: 'p',
+    project: 'app',
+    branch: 'fix/bot',
+  });
+
+  await botSetup.host.start({domain: 'thread', ...botPlan});
+  assert.equal(
+    botSetup.store.thread(botPlan.threadId)!.startedBy,
+    botSetup.parent.id,
+  );
 });
 
 test('a non-bot thread still passes its own permissions to threads it starts', async () => {
