@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import {describe, it} from 'node:test';
+
+import type {AppContext} from '../src/app-context';
+import {memoryStorage} from '../src/data/memory-storage';
+import {todoHandlers} from '../src/handlers/todo-handlers';
+import {TodoService} from '../src/todos/todo-service';
+
+function makeMockCtx() {
+  const storage = memoryStorage();
+  const pushes: Array<{name: string; payload: unknown}> = [];
+  const queued: Array<{threadId: string; text: string}> = [];
+  const threads = new Map<
+    string,
+    {
+      id: string;
+      projectId: string;
+      title: string;
+      worktreeId: string | null;
+      placement: 'local' | 'cloud';
+      updatedAt: number;
+      archivedAt?: number;
+      unread?: boolean;
+      failed?: boolean;
+    }
+  >();
+
+  const threadStatuses = new Map<string, 'idle' | 'running' | 'waiting'>();
+  const threadEvents = new Map<
+    string,
+    Array<{type: string; text?: string; requestId?: string}>
+  >();
+
+  const mcpCalls: Array<{
+    server: string;
+    tool: string;
+    args: Record<string, unknown>;
+  }> = [];
+
+  const projects = [
+    {
+      id: 'proj-a',
+      name: 'Loop Desktop',
+      sources: [{path: '/tmp/a', name: 'a'}],
+    },
+    {id: 'proj-b', name: 'API Server', sources: [{path: '/tmp/b', name: 'b'}]},
+  ];
+
+  let nextThreadNum = 1;
+
+  let todosEnabled = true;
+
+  const ctx = {
+    storage,
+    events: {
+      push(name: string, payload: unknown) {
+        pushes.push({name, payload});
+      },
+    },
+    mcp: {
+      server(name: string) {
+        if (name === 'linear') {
+          return {
+            name: 'linear',
+            state: 'connected',
+            signedIn: true,
+            tools: [
+              {name: 'list_issues'},
+              {name: 'save_issue'},
+              {name: 'save_comment'},
+            ],
+          };
+        }
+
+        return undefined;
+      },
+      async callToolRaw(
+        server: string,
+        tool: string,
+        args: Record<string, unknown>,
+      ) {
+        mcpCalls.push({server, tool, args});
+
+        if (server === 'linear' && tool === 'list_issues') {
+          return {
+            ok: true,
+            text: JSON.stringify({
+              issues: [
+                {
+                  id: 'lin-1',
+                  identifier: 'ENG-412',
+                  title: 'Fix OAuth token refresh',
+                  description: 'Tokens expire silently after 24h',
+                  url: 'https://linear.app/team/issue/ENG-412',
+                  state: {
+                    id: 'in-progress',
+                    name: 'In Progress',
+                    type: 'started',
+                  },
+                  dueDate: '2026-12-18',
+                  updatedAt: '2026-12-13T12:00:00.000Z',
+                },
+              ],
+            }),
+          };
+        }
+
+        if (
+          server === 'linear' &&
+          (tool === 'save_issue' || tool === 'save_comment')
+        ) {
+          return {ok: true, text: '{}'};
+        }
+
+        return {ok: false, text: '', error: 'not connected'};
+      },
+    },
+    store: {
+      projects,
+      activeProjectId: 'proj-a',
+      activeThreadId: null as string | null,
+      project(id: string) {
+        return projects.find(p => p.id === id);
+      },
+      thread(id: string) {
+        return threads.get(id);
+      },
+      createThread(projectId: string, title: string) {
+        const id = `thread-${nextThreadNum++}`;
+        const meta = {
+          id,
+          projectId,
+          title,
+          worktreeId: null,
+          placement: 'local' as const,
+          updatedAt: Date.now(),
+        };
+
+        threads.set(id, meta);
+        threadStatuses.set(id, 'idle');
+
+        return meta;
+      },
+      setThreadProject(threadId: string, projectId: string) {
+        const t = threads.get(threadId);
+        if (t) t.projectId = projectId;
+      },
+    },
+    threads: {
+      status(id: string) {
+        return threadStatuses.get(id) ?? 'idle';
+      },
+      cachedEvents(id: string) {
+        return threadEvents.get(id) ?? [];
+      },
+      lastTurnStatus() {
+        return 'ok';
+      },
+      retarget() {},
+      invalidate() {},
+    },
+    settings: {
+      featureFlag(id: string) {
+        return id === 'todos' ? todosEnabled : false;
+      },
+      modelFor() {
+        return {id: 'test-model'};
+      },
+      all() {
+        return {};
+      },
+    },
+    queue: {
+      add(threadId: string, msg: {text: string}) {
+        queued.push({threadId, text: msg.text});
+      },
+    },
+    effectivePlacement() {
+      return 'local' as const;
+    },
+    broadcastWorkspace() {},
+    broadcastSession() {},
+    activate() {},
+  } as unknown as AppContext;
+
+  return {
+    ctx,
+    pushes,
+    queued,
+    threads,
+    threadStatuses,
+    threadEvents,
+    mcpCalls,
+    setTodosEnabled(on: boolean) {
+      todosEnabled = on;
+    },
+  };
+}
+
+describe('TodoService', () => {
+  it('creates, updates, completes, and deletes local tasks', async () => {
+    const {ctx, pushes} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const created = await svc.create({
+      title: 'Draft launch notes',
+      plannedFor: 'today',
+      projectId: 'proj-a',
+    });
+
+    assert.equal(created.source, 'local');
+    assert.equal(created.title, 'Draft launch notes');
+    assert.equal(created.plannedFor, 'today');
+    assert.equal(created.completed, false);
+
+    const updated = await svc.update({
+      id: created.id,
+      title: 'Finalize launch notes',
+      completed: true,
+      checklist: [{id: 'c1', text: 'Proofread', done: true}],
+    });
+
+    assert.equal(updated.title, 'Finalize launch notes');
+    assert.equal(updated.completed, true);
+    assert.equal(updated.checklist.length, 1);
+
+    await svc.delete(created.id);
+    assert.equal(svc.snapshot().tasks.length, 0);
+    assert.ok(pushes.some(p => p.name === 'todosChanged'));
+  });
+
+  it('syncs Linear issues, preserves local overlays, and enforces tracker capability rules', async () => {
+    const {ctx, mcpCalls} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const snap = await svc.sync('linear');
+    assert.equal(snap.tasks.length, 1);
+    const issue = snap.tasks[0]!;
+    assert.equal(issue.key, 'ENG-412');
+    assert.equal(issue.remoteStatus?.label, 'In Progress');
+    assert.equal(issue.capabilities.editableFields.title, false);
+    assert.equal(issue.capabilities.canDelete, false);
+
+    // Local overlay: pin to Today + add private checklist
+    const pinned = await svc.update({
+      id: issue.id,
+      plannedFor: 'today',
+      checklist: [{id: 's1', text: 'Check token expiry', done: false}],
+    });
+
+    assert.equal(pinned.plannedFor, 'today');
+    assert.equal(pinned.checklist.length, 1);
+
+    // Re-sync preserves local overlay
+    const afterResync = await svc.sync('linear');
+    assert.equal(afterResync.tasks[0]?.plannedFor, 'today');
+    assert.equal(afterResync.tasks[0]?.checklist.length, 1);
+
+    // Read-only fields and delete are rejected for Linear
+    await assert.rejects(
+      () => svc.update({id: issue.id, title: 'Hacked title'}),
+      /read-only/i,
+    );
+
+    await assert.rejects(() => svc.delete(issue.id), /cannot be deleted/i);
+
+    // Workflow status change calls Linear save_issue
+    const done = await svc.update({id: issue.id, statusId: 'done'});
+    assert.equal(done.completed, true);
+    assert.equal(done.remoteStatus?.label, 'Done');
+    assert.ok(
+      mcpCalls.some(c => c.server === 'linear' && c.tool === 'save_issue'),
+    );
+
+    // Explicit comment post calls Linear save_comment
+    const commentRes = await svc.postComment(issue.id, 'Fixed in PR #99');
+    assert.equal(commentRes.ok, true);
+    assert.ok(
+      mcpCalls.some(c => c.server === 'linear' && c.tool === 'save_comment'),
+    );
+  });
+
+  it('runs a task in Loop, locks inline workspace switching, and supports move/new-thread/unlink', async () => {
+    const {ctx, queued, threads, threadStatuses} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const task = await svc.create({
+      title: 'Audit auth middleware',
+      projectId: 'proj-a',
+    });
+
+    const started = await svc.runInLoop(task.id);
+    assert.ok(started.thread);
+    assert.equal(started.thread.projectId, 'proj-a');
+    assert.equal(queued.length, 1);
+
+    // Inline workspace edit is blocked while thread is attached
+    await assert.rejects(
+      () => svc.update({id: task.id, projectId: 'proj-b'}),
+      /locked/i,
+    );
+
+    // Reply enqueues on the linked thread
+    await svc.reply(task.id, 'Also check refresh rotation');
+    assert.equal(queued.length, 2);
+
+    // Moving while running is blocked
+    threadStatuses.set(started.thread.id, 'running');
+    await assert.rejects(() => svc.moveThread(task.id, 'proj-b'), /finish/i);
+
+    // Moving while idle with a worktree is blocked
+    threadStatuses.set(started.thread.id, 'idle');
+    threads.get(started.thread.id)!.worktreeId = 'wt-1';
+    await assert.rejects(() => svc.moveThread(task.id, 'proj-b'), /worktree/i);
+
+    // Moving while idle without a worktree succeeds
+    threads.get(started.thread.id)!.worktreeId = null;
+    const moved = await svc.moveThread(task.id, 'proj-b');
+    assert.equal(moved.thread?.projectId, 'proj-b');
+
+    // Unlinking detaches thread and unlocks workspace
+    const unlinked = await svc.unlinkThread(task.id);
+    assert.equal(unlinked.thread, null);
+    const repicked = await svc.update({id: task.id, projectId: 'proj-a'});
+    assert.equal(repicked.projectId, 'proj-a');
+  });
+
+  it('refuses todo handlers when the todos feature flag is off', async () => {
+    const {ctx, setTodosEnabled} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+    (ctx as unknown as {todos: TodoService}).todos = svc;
+    const handlers = todoHandlers(ctx);
+
+    setTodosEnabled(false);
+    assert.throws(() => handlers.todosSnapshot(), /Tasks is turned off/);
+
+    setTodosEnabled(true);
+    const snap = await handlers.todosSnapshot();
+    assert.equal(snap.tasks.length, 0);
+  });
+});

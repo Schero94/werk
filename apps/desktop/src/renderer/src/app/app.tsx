@@ -167,6 +167,7 @@ import {
   openExport,
   openImport,
 } from '@/features/thread-bundle';
+import {TodosNav, type TodosView, useTodos} from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
@@ -289,7 +290,10 @@ export function App() {
   const [view, dispatch] = useView();
   const rail = coverOf(view, 'rail');
   const showSettings = Boolean(rail);
+  const todosOn = useFeatureFlag('todos');
   const showingMemory = rail?.page === 'memory';
+  const showingTodos = todosOn && rail?.page === 'todos';
+  const todos = useTodos(todosOn);
   const showUsage = Boolean(coverOf(view, 'usage'));
   const editor = coverOf(view, 'project')?.editor;
   // The thread's open pages: the one in front, and code review kept open under another.
@@ -1177,6 +1181,7 @@ export function App() {
       settingsTab,
       settingsProvider,
       memoryView,
+      todosView: todos.view,
     },
     (l: NavLocation) => {
       const tab = l.view.tab;
@@ -1208,6 +1213,7 @@ export function App() {
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
+      if (l.todosView) todos.setView(l.todosView as TodosView);
       const tab = l.view.tab && tabs.tabOpen(l.view.tab) ? l.view.tab : null;
       dispatch({type: 'restore', view: {...l.view, tab}});
 
@@ -1674,6 +1680,7 @@ export function App() {
     : 0;
 
   const mainKind = ((): MainPageKind => {
+    if (showingTodos) return 'todos';
     if (showingMemory) return 'memory';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
@@ -1791,6 +1798,7 @@ export function App() {
 
   // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
   const pickedBot =
+    showingTodos ||
     showingMemory ||
     showSettings ||
     showingUsage ||
@@ -1805,15 +1813,17 @@ export function App() {
           : openBotOf;
 
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = showingMemory
-    ? {kind: 'memory'}
-    : showSettings
-      ? {kind: 'settings'}
-      : showingUsage || editingProject !== undefined
-        ? {kind: 'none'}
-        : column.section.kind === 'home'
-          ? {kind: 'home'}
-          : {kind: 'project', projectId: column.section.projectId};
+  const railView: RailView = showingTodos
+    ? {kind: 'todos'}
+    : showingMemory
+      ? {kind: 'memory'}
+      : showSettings
+        ? {kind: 'settings'}
+        : showingUsage || editingProject !== undefined
+          ? {kind: 'none'}
+          : column.section.kind === 'home'
+            ? {kind: 'home'}
+            : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -1853,6 +1863,19 @@ export function App() {
   };
 
   // Opens on what needs the user, if anything does.
+  const openTodos = () => {
+    if (!todosOn) return;
+    dispatch({type: 'cover', cover: {kind: 'rail', page: 'todos'}});
+  };
+
+  const todosLabel =
+    todos.view === 'today'
+      ? 'Today'
+      : todos.view === 'all'
+        ? 'All tasks'
+        : (todos.snapshot?.sources.find(s => `source:${s.id}` === todos.view)
+            ?.label ?? 'Tasks');
+
   const openMemory = () => {
     if (!showingMemory)
       setMemoryView(memory.pending.length ? 'pending' : memoryView);
@@ -2376,6 +2399,7 @@ export function App() {
         void host.openThread(id);
       },
       toggleSidebar,
+      openTodos: todosOn ? openTodos : undefined,
       openMemory,
       openSettings,
       threadSubagentModelId: session.threadSubagentModelId,
@@ -2927,6 +2951,8 @@ export function App() {
                   settingsTab={settingsTab}
                   settingsProvider={settingsProvider}
                   onSettingsProvider={setSettingsProvider}
+                  todos={todos}
+                  todoProjects={listedWorkspace.projects}
                   memory={memory}
                   memoryView={memoryView}
                   onMemoryView={setMemoryView}
@@ -3245,7 +3271,9 @@ export function App() {
                 >
                   <Titlebar
                     settingsTab={
-                      showSettings && !showingMemory ? settingsTab : null
+                      showSettings && !showingMemory && !showingTodos
+                        ? settingsTab
+                        : null
                     }
                     settingsPage={
                       settingsTab === 'models'
@@ -3258,6 +3286,7 @@ export function App() {
                       setSettingsProvider(null);
                       setSettingsTab(tab);
                     }}
+                    todos={showingTodos ? todosLabel : null}
                     memory={showingMemory ? memoryLabel : null}
                     hub={
                       hubPage &&
@@ -3349,6 +3378,7 @@ export function App() {
                     view={railView}
                     projects={listedWorkspace.projects}
                     threadsByProject={threadsByProject}
+                    todosPending={todos.needsCount}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
                     onHome={() => {
@@ -3376,6 +3406,7 @@ export function App() {
                       void host.openBoard(p.id);
                     }}
                     onEditProject={openProject}
+                    onTodos={openTodos}
                     onMemory={openMemory}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
@@ -3399,7 +3430,9 @@ export function App() {
                       onEditProject={openProject}
                       onOpenCloudSettings={() => openSettings('cloud')}
                       settingsTab={
-                        showSettings && !showingMemory ? settingsTab : null
+                        showSettings && !showingMemory && !showingTodos
+                          ? settingsTab
+                          : null
                       }
                       onSettingsTab={tab => {
                         setSettingsProvider(null);
@@ -3430,6 +3463,9 @@ export function App() {
                           }
                           onRunBotRoutine={runRoutineNow}
                         />
+                      }
+                      todosNav={
+                        showingTodos ? <TodosNav todos={todos} /> : null
                       }
                       memoryNav={
                         showingMemory ? (

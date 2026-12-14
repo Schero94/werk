@@ -47,6 +47,7 @@ import {RailAccountButton} from './rail-account';
 export type RailView =
   | {kind: 'home'}
   | {kind: 'project'; projectId: string}
+  | {kind: 'todos'}
   | {kind: 'memory'}
   | {kind: 'settings'}
   | {kind: 'none'};
@@ -62,6 +63,7 @@ export function AppRail({
   view,
   projects,
   threadsByProject,
+  todosPending = 0,
   memorySuggestions,
   creatingProject,
   onHome,
@@ -71,6 +73,7 @@ export function AppRail({
   onOpenProjectOverview,
   onOpenProjectBoard,
   onEditProject,
+  onTodos,
   onMemory,
   onSettings,
   onAccountSettings,
@@ -79,6 +82,8 @@ export function AppRail({
   projects: readonly Project[];
   /** Each project's listed threads, for the dot that says what they need. */
   threadsByProject: ReadonlyMap<string, ThreadSummary[]>;
+  /** Tasks needing attention, for the Tasks button's dot. */
+  todosPending?: number;
   /** Memory suggestions waiting for the user, for the Memory button's dot. */
   memorySuggestions: number;
   creatingProject: boolean;
@@ -89,12 +94,14 @@ export function AppRail({
   onOpenProjectOverview: (project: Project) => void;
   onOpenProjectBoard: (project: Project) => void;
   onEditProject: (project: Project) => void;
+  onTodos: () => void;
   onMemory: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
 }) {
   const share = useBranding() === 'share';
   const boardOn = useFeatureFlag('board');
+  const todosOn = useFeatureFlag('todos');
   // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
   const sort = useProjectSort(
     projects.map(p => p.id),
@@ -269,6 +276,36 @@ export function AppRail({
         </RailButton>
       </div>
       <div className="flex flex-col items-center gap-1 pt-2">
+        {todosOn && (
+          <RailButton
+            label="Tasks"
+            status={
+              todosPending
+                ? `${todosPending} need${todosPending === 1 ? 's' : ''} attention`
+                : undefined
+            }
+            active={view.kind === 'todos'}
+            onClick={onTodos}
+            dot={todosPending ? NEED_DOT.waiting : null}
+          >
+            <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
+              <circle
+                cx="8"
+                cy="8"
+                r="5.75"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M5.6 8.15L7.25 9.8L10.5 6.35"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </RailButton>
+        )}
         <RailButton
           label="Memory"
           status={

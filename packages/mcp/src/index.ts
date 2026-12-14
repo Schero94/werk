@@ -14,6 +14,7 @@ export {
   ExternalOAuthCallback,
   type OAuthCallback,
 } from './oauth.ts';
+export type {RawToolResult} from './manager.ts';
 export {
   type McpProject,
   McpService,

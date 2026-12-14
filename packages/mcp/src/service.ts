@@ -38,10 +38,12 @@ import {
 } from './config.ts';
 import {IconFinder} from './icons.ts';
 import {
+  callToolRaw,
   type Connection,
   connectionTools,
   type Launch,
   McpManager,
+  type RawToolResult,
 } from './manager.ts';
 import {
   type AuthStore,
@@ -367,6 +369,29 @@ export class McpService {
     await Promise.all(conns.map(c => c.ready));
 
     return conns.filter(c => c.state === 'connected');
+  }
+
+  /** Host-side raw tool call for background services (e.g. Tasks sync). */
+  async callToolRaw(
+    serverName: string,
+    toolName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<RawToolResult> {
+    const started = await this.started([serverName]);
+    const conn = started[0];
+
+    if (!conn) {
+      return {
+        ok: false,
+        text: '',
+        error: `The ${serverName} MCP server isn't configured or enabled.`,
+      };
+    }
+
+    await conn.ready;
+
+    return callToolRaw(conn, toolName, args, signal);
   }
 
   /** Starts the enabled servers (with `only`, just those), retrying failed ones, and returns their connections. */

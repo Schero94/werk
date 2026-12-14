@@ -110,6 +110,8 @@ export interface AppCommandsInput {
   newWorktree?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
+  /** Absent while the Tasks feature flag is off. */
+  openTodos?: () => void;
   openMemory: () => void;
   /** Absent while the Bots feature flag is off. */
   openBots?: () => void;
@@ -487,6 +489,35 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
             label: 'Bots',
             icon: <BotIcon />,
             run: a.openBots,
+          },
+        ]
+      : []),
+    ...(a.openTodos
+      ? [
+          {
+            id: 'todos',
+            group: 'Go to',
+            label: 'Tasks',
+            keywords: 'todos checklist linear todoist reminders',
+            icon: (
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="5.5"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                />
+                <path
+                  d="M5.75 8.15L7.3 9.7L10.4 6.4"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ),
+            run: a.openTodos,
           },
         ]
       : []),

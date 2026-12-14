@@ -35,6 +35,7 @@ export function Titlebar({
   place,
   tabs,
   showingUsage = false,
+  todos,
   memory,
   hub,
   bot,
@@ -79,6 +80,8 @@ export function Titlebar({
   tabs: ReactNode;
   /** The usage page is open; the breadcrumb names it instead of the thread. */
   showingUsage?: boolean;
+  /** The Tasks page is open, at this view; the breadcrumb names it. */
+  todos?: string | null;
   /** The Memory page is open, at this section; the breadcrumb names it. */
   memory?: string | null;
   /** The breadcrumb's project name opens a new thread in it. */
@@ -86,7 +89,31 @@ export function Titlebar({
 }) {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
-      {memory ? (
+      {todos ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle
+                cx="8"
+                cy="8"
+                r="5.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M5.75 8.15L7.3 9.7L10.4 6.4"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <BreadcrumbText>Tasks</BreadcrumbText>
+          </span>
+          <BreadcrumbSeparator />
+          <BreadcrumbCurrent>{todos}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : memory ? (
         <Breadcrumb>
           <span className={BREADCRUMB_ITEM}>
             <BrainIcon size={14} />

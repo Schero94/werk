@@ -20,6 +20,7 @@ export interface NavLocation {
   settingsTab: string;
   settingsProvider: string | null;
   memoryView: string;
+  todosView?: string;
 }
 
 /**
@@ -36,9 +37,11 @@ function visible(l: NavLocation): string {
   const page = editor
     ? {editor}
     : front?.kind === 'rail'
-      ? front.page === 'memory'
-        ? {memory: l.memoryView}
-        : {settings: l.settingsTab, provider: l.settingsProvider}
+      ? front.page === 'todos'
+        ? {todos: l.todosView ?? 'today'}
+        : front.page === 'memory'
+          ? {memory: l.memoryView}
+          : {settings: l.settingsTab, provider: l.settingsProvider}
       : front?.kind === 'usage'
         ? {usage: true}
         : {

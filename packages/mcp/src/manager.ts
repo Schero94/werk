@@ -668,6 +668,140 @@ export async function callTool(
   return images.length > 0 ? {...base, images} : base;
 }
 
+export interface RawToolResult {
+  ok: boolean;
+  text: string;
+  structuredContent?: unknown;
+  needsAuth?: boolean;
+  error?: string;
+}
+
+/**
+ * Host-side raw MCP tool call outside an LLM turn: no interactive approval prompt and no disk spilling.
+ */
+export async function callToolRaw(
+  conn: Connection,
+  tool: string,
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<RawToolResult> {
+  const active = conn.current?.() ?? conn;
+  let client = active.client;
+  if (!client && active.reconnecting) client = await active.reconnecting;
+
+  if (active.state === 'needs-auth') {
+    return {
+      ok: false,
+      text: '',
+      needsAuth: true,
+      error: `The ${active.server} MCP server needs sign-in.`,
+    };
+  }
+
+  if (active.state !== 'connected' || !client) {
+    return {
+      ok: false,
+      text: '',
+      error: `The ${active.server} MCP server isn't connected.`,
+    };
+  }
+
+  const invoke = (c: Client) =>
+    c.callTool({name: tool, arguments: input}, undefined, {
+      ...(signal ? {signal} : {}),
+      timeout: CALL_TIMEOUT_MS,
+      resetTimeoutOnProgress: true,
+    }) as Promise<CallToolResult>;
+
+  let result: CallToolResult;
+
+  try {
+    result = await invoke(client);
+  } catch (err) {
+    if ((active.state as Connection['state']) === 'needs-auth') {
+      return {
+        ok: false,
+        text: '',
+        needsAuth: true,
+        error: `The ${active.server} MCP server needs sign-in.`,
+      };
+    }
+
+    if (
+      (isSessionExpired(err) ||
+        (active.client !== client && !signal?.aborted)) &&
+      active.reconnect
+    ) {
+      const fresh = await active.reconnect(client);
+
+      if (!fresh) {
+        if ((active.state as Connection['state']) === 'needs-auth') {
+          return {
+            ok: false,
+            text: '',
+            needsAuth: true,
+            error: `The ${active.server} MCP server needs sign-in.`,
+          };
+        }
+
+        return {
+          ok: false,
+          text: '',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+
+      try {
+        result = await invoke(fresh);
+      } catch (retryErr) {
+        if (isUnauthorized(retryErr) && active.lostSignIn) {
+          active.lostSignIn();
+
+          return {
+            ok: false,
+            text: '',
+            needsAuth: true,
+            error: `The ${active.server} MCP server needs sign-in.`,
+          };
+        }
+
+        return {
+          ok: false,
+          text: '',
+          error:
+            retryErr instanceof Error ? retryErr.message : String(retryErr),
+        };
+      }
+    } else if (isUnauthorized(err) && active.lostSignIn) {
+      active.lostSignIn();
+
+      return {
+        ok: false,
+        text: '',
+        needsAuth: true,
+        error: `The ${active.server} MCP server needs sign-in.`,
+      };
+    } else {
+      return {
+        ok: false,
+        text: '',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  const {text} = formatResult(result);
+
+  return {
+    ok: !result.isError,
+    text,
+    ...(result.structuredContent !== undefined
+      ? {structuredContent: result.structuredContent}
+      : {}),
+    ...(result.isError ? {error: text} : {}),
+  };
+}
+
 function formatResult(result: CallToolResult): {
   text: string;
   images: ToolImage[];

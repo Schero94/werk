@@ -88,6 +88,7 @@ import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
+import {TodoService} from './todos/todo-service';
 import {
   GitCommitWatcher,
   attributeCommitThread,
@@ -176,6 +177,8 @@ export class AppContext {
   readonly bots!: Bots;
   /** Threads' own schedules: reminders and recurring asks that post into the thread itself. */
   readonly threadRoutines!: ThreadRoutines;
+  /** Unified Tasks across Loop Local and connected apps. */
+  readonly todos!: TodoService;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
@@ -826,6 +829,8 @@ export class AppContext {
           .onTurnFinished(threadId)
           .catch(err => console.error('Board turnFinished error:', err));
 
+        this.todos?.onThreadChanged(threadId);
+
         if (
           meta &&
           !meta.reviewOf &&
@@ -1000,12 +1005,16 @@ export class AppContext {
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
+    const todos = new TodoService(ctx);
+    await todos.open();
+    (ctx as {todos: TodoService}).todos = todos;
     moveOldAutomations(ctx);
     ctx.bots.start();
     (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
       await composeThreadRoutines(ctx);
 
     ctx.threadRoutines.start();
+    ctx.todos.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
 

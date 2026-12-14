@@ -122,6 +122,16 @@ import type {
   ThreadImportPreview,
 } from './thread-bundle.ts';
 import {type ThreadRoutine, ThreadRoutineInput} from './thread-routines.ts';
+import {
+  TodoCreateInput,
+  type TodoItem,
+  type TodoPostCommentResult,
+  TodoSourceId,
+  type TodoSourceStatus,
+  TodoSourceUpdateInput,
+  type TodosSnapshot,
+  TodoUpdateInput,
+} from './todos.ts';
 import type {
   AccountStatus,
   AgentStaging,
@@ -1111,6 +1121,42 @@ export const invokes = {
   enableBoard: returns<EnableBoardResult>()(z.tuple([EnableBoardInput])),
   /** Deletes a project's board, removes its threads from the board, and deletes its board-only stage bots. */
   deleteBoard: returns<DeleteBoardResult>()(z.tuple([DeleteBoardInput])),
+  /** Returns the current unified tasks snapshot (tasks + source statuses). */
+  todosSnapshot: returns<TodosSnapshot>()(none),
+  /** Syncs enabled external task sources (or one specific source) and returns the fresh snapshot. */
+  todosSync: returns<TodosSnapshot>()(z.tuple([TodoSourceId.optional()])),
+  /** Creates a new task (in Loop Local or a connected writable source) and optionally runs it in Loop. */
+  todosCreate: returns<TodoItem>()(z.tuple([TodoCreateInput])),
+  /** Updates a task's local overlay and/or remote fields according to its source capabilities. */
+  todosUpdate: returns<TodoItem>()(z.tuple([TodoUpdateInput])),
+  /** Permanently deletes a personal task (blocked on team trackers/triage sources). */
+  todosDelete: returns()(z.tuple([z.string().min(1).max(300)])),
+  /** Starts or opens a Loop thread for a task (or forces a new thread in another workspace). */
+  todosRunInLoop: returns<TodoItem>()(
+    z.tuple([
+      z.string().min(1).max(300),
+      Id.optional(),
+      z.boolean().optional(),
+    ]),
+  ),
+  /** Sends a private inline reply to the task's linked Loop thread. */
+  todosReply: returns<TodoItem>()(
+    z.tuple([z.string().min(1).max(300), z.string().trim().min(1).max(20_000)]),
+  ),
+  /** Moves an idle, non-worktree linked thread to another workspace. */
+  todosMoveThread: returns<TodoItem>()(
+    z.tuple([z.string().min(1).max(300), Id]),
+  ),
+  /** Detaches the linked Loop thread from a task without deleting the thread. */
+  todosUnlinkThread: returns<TodoItem>()(z.tuple([z.string().min(1).max(300)])),
+  /** Explicitly posts a user-reviewed comment to the task's external source. */
+  todosPostComment: returns<TodoPostCommentResult>()(
+    z.tuple([z.string().min(1).max(300), z.string().trim().min(1).max(20_000)]),
+  ),
+  /** Updates per-source sync configuration (enabled, scope, comment mode, auto-run section). */
+  todosUpdateSource: returns<TodoSourceStatus>()(
+    z.tuple([TodoSourceUpdateInput]),
+  ),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -1203,6 +1249,8 @@ export interface Pushes {
   accountChanged: AccountStatus;
   /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
   scriptsChanged: {projectId: string};
+  /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
+  todosChanged: null;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

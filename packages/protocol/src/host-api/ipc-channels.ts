@@ -257,6 +257,17 @@ export const invokeChannels = {
   accountStorageUsage: 'account:storage-usage',
   accountOptimizeStorage: 'account:optimize-storage',
   syncGhToken: 'account:sync-gh-token',
+  todosSnapshot: 'todos:snapshot',
+  todosSync: 'todos:sync',
+  todosCreate: 'todos:create',
+  todosUpdate: 'todos:update',
+  todosDelete: 'todos:delete',
+  todosRunInLoop: 'todos:run-in-loop',
+  todosReply: 'todos:reply',
+  todosMoveThread: 'todos:move-thread',
+  todosUnlinkThread: 'todos:unlink-thread',
+  todosPostComment: 'todos:post-comment',
+  todosUpdateSource: 'todos:update-source',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -296,4 +307,5 @@ export const pushChannels = {
   updateChanged: 'update:changed',
   accountChanged: 'account:changed',
   scriptsChanged: 'scripts:changed',
+  todosChanged: 'todos:changed',
 } as const;

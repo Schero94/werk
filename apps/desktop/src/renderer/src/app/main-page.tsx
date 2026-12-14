@@ -40,6 +40,7 @@ import {NewArtifactPage, type OpenTabChoice} from '@/features/tabs';
 import {ImportedBanner} from '@/features/thread-bundle';
 import {StartedByThread} from '@/features/threads/started-by-thread';
 import {ThreadsProvider} from '@/features/threads/threads-provider';
+import {TodosPage, type TodosState} from '@/features/todos';
 import type {Answer} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
@@ -62,6 +63,7 @@ const BoardPage = deferred(() =>
 
 /** What the page under the window bar shows, from the view and what the open thread has. */
 export type MainPageKind =
+  | 'todos'
   | 'memory'
   | 'settings'
   | 'usage'
@@ -119,6 +121,8 @@ interface Props {
   settingsTab: SettingsTabId;
   settingsProvider: string | null;
   onSettingsProvider(id: string | null): void;
+  todos: TodosState;
+  todoProjects: Project[];
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
@@ -202,6 +206,24 @@ export function MainPage(props: Props): ReactNode {
   };
 
   switch (kind) {
+    case 'todos':
+      return (
+        <McpIconsContext.Provider value={props.mcpIcons}>
+          <TodosPage
+            todos={props.todos}
+            projects={props.todoProjects}
+            defaultProjectId={
+              props.project?.id ?? props.todoProjects[0]?.id ?? null
+            }
+            onOpenThread={id => {
+              nav.uncover('rail');
+              void host.openThread(id);
+            }}
+            onOpenMcpSettings={() => nav.openSettings('mcp')}
+          />
+        </McpIconsContext.Provider>
+      );
+
     case 'memory':
       return (
         <MemoryPage

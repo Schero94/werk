@@ -25,6 +25,7 @@ import {terminalHandlers} from './handlers/terminal-handlers';
 import {themeHandlers} from './handlers/theme-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {threadRoutineHandlers} from './handlers/thread-routine-handlers';
+import {todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
@@ -59,6 +60,7 @@ function hostHandlers(ctx: AppContext) {
     ...botHandlers(ctx),
     ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
+    ...todoHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
     ...scriptsHandlers(ctx),
@@ -198,6 +200,7 @@ export async function createHost({
         context.commitWatch.stop();
         context.bots.stop();
         context.threadRoutines.stop();
+        context.todos.dispose();
         context.queue.dispose();
         context.fileWatch.stop();
         context.checkoutWatch.stop();

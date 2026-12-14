@@ -34,6 +34,7 @@ export function Sidebar({
   onEditProject,
   settingsTab,
   onSettingsTab,
+  todosNav,
   memoryNav,
   botsSection,
   projectTab,
@@ -60,6 +61,8 @@ export function Sidebar({
   /** Non-null while settings is open; the sidebar then shows settings navigation. */
   settingsTab: SettingsTabId | null;
   onSettingsTab: (tab: SettingsTabId) => void;
+  /** Non-null while the Tasks page is open; the sidebar then shows its views and sources. */
+  todosNav?: ReactNode;
   /** Non-null while the Memory page is open; the sidebar then shows its places. */
   memoryNav?: ReactNode;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
@@ -194,6 +197,15 @@ export function Sidebar({
             ))}
           </div>
         </SidebarScroll>
+      </SidebarFrame>
+    );
+  }
+
+  if (todosNav) {
+    return (
+      <SidebarFrame>
+        <SidebarTop title="Tasks" />
+        <SidebarScroll>{todosNav}</SidebarScroll>
       </SidebarFrame>
     );
   }
