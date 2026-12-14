@@ -92,6 +92,19 @@ export class GitQueue {
     return this.entries.some(e => jobTouches(e.job, place));
   }
 
+  /** First waiting (not yet running) job of this kind for the exact place, so repeat pulls don't stack up. */
+  findWaiting(place: GitPlace, kind: GitJob['kind']): GitJob | undefined {
+    const entry = this.entries.find(
+      e =>
+        !e.job.running &&
+        e.job.kind === kind &&
+        !e.job.also?.length &&
+        samePlace(e.job, place),
+    );
+
+    return entry ? {...entry.job} : undefined;
+  }
+
   /** Queues a git change for its place(s); it runs once their threads have all finished. */
   add(
     job: Omit<GitJob, 'id' | 'running'>,

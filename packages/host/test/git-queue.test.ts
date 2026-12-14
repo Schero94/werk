@@ -156,3 +156,20 @@ test('a job with `also` waits for busy threads in both places, holds both, and r
   assert.ok(!queue.holds('c'));
   assert.ok(!queue.holds('l'));
 });
+
+test('findWaiting returns an existing waiting job of the same kind and place', () => {
+  const {queue} = setup();
+  assert.equal(queue.findWaiting(W1, 'pull'), undefined);
+
+  const job = queue.add(
+    {...W1, kind: 'pull', label: 'Git pull', place: 'w'},
+    async () => ok('pulled'),
+  );
+
+  assert.equal(queue.findWaiting(W1, 'pull')?.id, job.id);
+  assert.equal(queue.findWaiting(W1, 'update'), undefined);
+  assert.equal(queue.findWaiting(LOCAL, 'pull'), undefined);
+
+  queue.remove(job.id);
+  assert.equal(queue.findWaiting(W1, 'pull'), undefined);
+});

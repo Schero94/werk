@@ -750,3 +750,26 @@ test('merging a worktree while a thread is working in Local or the worktree queu
 
   host.dispose();
 });
+
+test('repeated pullCurrent calls while a thread is working reuse the single queued pull job', async () => {
+  const {h, ctx, projectId, thread, host} = await setup();
+  const localThread = thread('working on main');
+
+  let busy = true;
+  const origStatus = ctx.threads.status.bind(ctx.threads);
+  ctx.threads.status = (tid: string) =>
+    tid === localThread && busy ? 'running' : origStatus(tid);
+
+  const first = await h.pullCurrent(projectId);
+  const second = await h.pullCurrent(projectId);
+  const third = await h.pullCurrent(projectId);
+
+  assert.ok(first.queued);
+  assert.equal(second.queued?.jobId, first.queued.jobId);
+  assert.equal(third.queued?.jobId, first.queued.jobId);
+  assert.equal(ctx.gitQueue.list().length, 1);
+
+  busy = false;
+  ctx.gitQueue.remove(first.queued.jobId);
+  host.dispose();
+});

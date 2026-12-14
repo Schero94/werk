@@ -2133,6 +2133,8 @@ export function App() {
                   projectId={currentProject.id}
                   placement={placement}
                   status={checkoutGit}
+                  busy={where.gitThreads.some(t => t.status !== 'idle')}
+                  pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
                   autoPull={settings.autoPullDefaultBranch}
                   onAutoPull={async on => {
                     setSettings(

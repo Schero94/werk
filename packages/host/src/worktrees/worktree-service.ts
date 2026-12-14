@@ -185,6 +185,8 @@ export function worktreePlaces(ctx: AppContext) {
       kind: GitJob['kind'];
       /** Extra places in the same project/placement this job also touches and waits for. */
       also?: (string | null)[];
+      /** Reuse an already-waiting job of the same kind in this place instead of stacking duplicates. */
+      dedupe?: boolean;
       /** What it does; worked out only when it queues, as it may take git to name. */
       label: () => Promise<string>;
       /** Where it runs; worked out only when it queues when it takes git to name. */
@@ -228,6 +230,23 @@ export function worktreePlaces(ctx: AppContext) {
     // Naming it took a moment, in which the place may have gone quiet.
     const busy = busyNow();
     if (busy === 0 && !anyPending()) return run();
+
+    const existing =
+      job.dedupe && !job.also?.length
+        ? ctx.gitQueue.findWaiting(place, job.kind)
+        : undefined;
+
+    if (existing) {
+      return result(
+        busy === 1
+          ? `${existing.label} is already queued for ${existing.place} once its active thread finishes.`
+          : busy > 1
+            ? `${existing.label} is already queued for ${existing.place} once its ${busy} active threads finish.`
+            : `${existing.label} is already queued for ${existing.place}.`,
+        {queued: {jobId: existing.id, busy}},
+      );
+    }
+
     const queued = ctx.gitQueue.add(
       {
         ...place,
@@ -1202,6 +1221,7 @@ export function worktreeService(ctx: AppContext) {
     const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
     const job = {
       kind: 'pull' as const,
+      dedupe: true,
       label: async () => 'Git pull',
       place: () => mainPlace(projectId, effective),
     };
