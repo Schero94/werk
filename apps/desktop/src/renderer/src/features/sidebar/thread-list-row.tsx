@@ -136,12 +136,6 @@ export function ThreadListRow({
           >
             {thread.title}
           </SidebarLabel>
-          {topicHover.hasTopics && (
-            <span
-              aria-hidden
-              className="h-[5px] w-[5px] shrink-0 rounded-full bg-muted-ink/45"
-            />
-          )}
           {note && (
             <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
               {note}
