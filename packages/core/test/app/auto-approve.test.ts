@@ -84,6 +84,22 @@ const threadHost: ThreadStarterHost = {
     ],
   }),
   message: () => 'sent',
+  planSchedule: ({threadId}) =>
+    threadId === 't1'
+      ? {
+          threadId: 't1',
+          title: 'Notes',
+          prompt: 'Look again',
+          projectId: 'p1',
+          worktreeId: null,
+          placement: 'local',
+          places: [],
+          changes: [{label: 'Schedule', after: 'Once'}],
+        }
+      : null,
+  schedule: () => 'scheduled',
+  schedules: () => 'none',
+  unschedule: () => 'removed',
 };
 
 const decide = async (
@@ -309,4 +325,83 @@ test('messaging an existing thread always asks in a regular thread, even when au
     ),
     null,
   );
+});
+
+test('a reminder on this thread runs without a card; one on another thread always asks', async () => {
+  const remind = {
+    action: 'schedule',
+    prompt: 'Look again',
+    schedule: {kind: 'once', inMinutes: 30},
+  };
+
+  assert.equal(await decide(threadAppTool(threadHost), remind), undefined);
+  assert.equal(
+    await decide(threadAppTool(threadHost, {autoApprove: () => true}), {
+      ...remind,
+      thread: 't1',
+    }),
+    'ask',
+  );
+
+  assert.equal(
+    await decide(threadAppTool(threadHost), {
+      action: 'unschedule',
+      schedule_id: 'r1',
+    }),
+    undefined,
+  );
+});
+
+test('schedule needs a prompt and a schedule, or an id to change', async () => {
+  await assert.rejects(
+    async () =>
+      threadAppTool(threadHost).policy.approval?.(
+        {action: 'schedule', prompt: 'x'},
+        ctx,
+      ),
+    /prompt and a schedule/,
+  );
+});
+
+test('a schedule approved on a card is saved as the card showed it, not counted again from approval', async () => {
+  const saved: unknown[] = [];
+  const at = {kind: 'once', date: '2026-12-14', time: '14:29'} as const;
+  const tool = threadAppTool({
+    ...threadHost,
+    planSchedule: () => ({
+      threadId: 't1',
+      title: 'Notes',
+      prompt: 'Look again',
+      projectId: 'p1',
+      worktreeId: null,
+      placement: 'local',
+      places: [],
+      changes: [{label: 'Schedule', after: 'Once'}],
+      schedule: at,
+    }),
+    schedule: call => {
+      saved.push(call);
+
+      return 'scheduled';
+    },
+  });
+
+  const input = {
+    action: 'schedule',
+    thread: 't1',
+    prompt: 'Look again',
+    schedule: {kind: 'once', inMinutes: 2},
+  };
+
+  const approval = await tool.policy.approval?.(input, ctx);
+  assert.ok(approval && approval.action.kind === 'app');
+  const res = await tool.run(input, {
+    approved: approval.action,
+    signal: new AbortController().signal,
+  } as never);
+
+  assert.equal(res.ok, true);
+  assert.deepEqual(saved, [
+    {threadId: 't1', prompt: 'Look again', schedule: at},
+  ]);
 });

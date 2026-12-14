@@ -49,6 +49,7 @@ import {
   moveOldAutomations,
 } from './composition/bots';
 import {composeMemory} from './composition/memory';
+import {composeThreadRoutines} from './composition/thread-routines';
 import {sessionTools} from './composition/tools';
 import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
@@ -83,6 +84,7 @@ import {AgentReviews} from './threads/agent-review';
 import {MessageQueue, type OutgoingMessage} from './threads/message-queue';
 import {ThreadAttention} from './threads/thread-attention';
 import {ThreadRegistry} from './threads/thread-registry';
+import type {ThreadRoutines} from './threads/thread-routines';
 import {ThreadSnapshots} from './threads/thread-snapshots';
 import type {LiveRepo} from './threads/turn-history';
 import {UserEdits} from './threads/user-edits';
@@ -172,6 +174,8 @@ export class AppContext {
   readonly scripts: ScriptRunner;
   /** Named agents, each with one ongoing conversation in a place of its own, and the routines that post into it. */
   readonly bots!: Bots;
+  /** Threads' own schedules: reminders and recurring asks that post into the thread itself. */
+  readonly threadRoutines!: ThreadRoutines;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
@@ -334,6 +338,9 @@ export class AppContext {
     );
 
     this.triggers.add(this.loopEvents);
+
+    // A deleted thread's schedules go with it, however it was deleted.
+    store.onDeleted = id => this.threadRoutines?.removeThread(id);
 
     store.onArchived = ids => {
       this.loopEvents.archived(ids);
@@ -995,6 +1002,10 @@ export class AppContext {
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
     moveOldAutomations(ctx);
     ctx.bots.start();
+    (ctx as {threadRoutines: ThreadRoutines}).threadRoutines =
+      await composeThreadRoutines(ctx);
+
+    ctx.threadRoutines.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
 

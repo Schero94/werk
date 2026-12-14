@@ -62,6 +62,8 @@ export class WorkspaceStore {
   readonly files: ThreadFiles;
   /** Told of threads just archived, however that happened (by hand, or with their worktree): bots' triggers wait for it. */
   onArchived?: (threadIds: readonly string[]) => void;
+  /** Told of a thread just deleted, however that happened, so what hangs off it (its schedules) goes too. */
+  onDeleted?: (threadId: string) => void;
 
   private constructor(
     legacyWorkspace: string | null,
@@ -521,6 +523,7 @@ export class WorkspaceStore {
     });
 
     this.file.save();
+    if (meta) this.onDeleted?.(id);
 
     return removed;
   }

@@ -24,6 +24,7 @@ import {skillHandlers} from './handlers/skill-handlers';
 import {terminalHandlers} from './handlers/terminal-handlers';
 import {themeHandlers} from './handlers/theme-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
+import {threadRoutineHandlers} from './handlers/thread-routine-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
@@ -56,6 +57,7 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx, worktrees),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
+    ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
@@ -195,6 +197,7 @@ export async function createHost({
         context.triggers.stop();
         context.commitWatch.stop();
         context.bots.stop();
+        context.threadRoutines.stop();
         context.queue.dispose();
         context.fileWatch.stop();
         context.checkoutWatch.stop();

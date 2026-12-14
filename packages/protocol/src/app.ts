@@ -13,6 +13,7 @@ import {
 } from './host-api/types.ts';
 
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
+import {Schedule} from './host-api/schedule.ts';
 import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {isMcpServerRequest, McpCatalogInfo, McpRequest} from './mcp.ts';
 import {describeRule} from './permissions.ts';
@@ -202,8 +203,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
   }),
   z.object({
     domain: z.literal('thread'),
-    /** Start a new thread, send a message to an existing one, or update a thread's settings. Absent in saved proposals from older builds (start). */
-    action: z.enum(['start', 'message', 'update']).optional(),
+    /**
+     * Start a new thread, send a message to an existing one, update a thread's settings, or put a schedule (a reminder
+     * or a recurring ask) on another thread. Absent in saved proposals from older builds (start).
+     */
+    action: z.enum(['start', 'message', 'update', 'schedule']).optional(),
     /** The thread's id: for start, chosen when proposed so the card can open it; for message/update, the existing thread. */
     threadId: z.string().min(1).max(100),
     title: z.string().min(1).max(200),
@@ -242,6 +246,11 @@ export const AppProposal = z.discriminatedUnion('domain', [
     changes: z.array(ProposalChange).max(10).optional(),
     /** update: whether to archive (true) or unarchive (false) the thread. */
     archived: z.boolean().optional(),
+    /**
+     * schedule: when it runs, as the card shows it. A reminder asked for in minutes is fixed to a time when proposed,
+     * so it's saved for the time the user approved rather than counted again from when they approved it.
+     */
+    schedule: Schedule.optional(),
     /** Why the agent wants a new thread, to message one, or to update one, in its words. */
     reason: z.string().max(500).optional(),
     /**
@@ -313,11 +322,13 @@ export function describeProposal(p: AppProposal): string {
   if (p.domain === 'thread')
     return p.action === 'update'
       ? `Update thread "${p.title}": ${(p.changes ?? []).map(c => c.label.toLowerCase()).join(', ') || 'nothing'}`
-      : p.action === 'message'
-        ? `Message the thread: ${p.title}`
-        : p.newWorktree
-          ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
-          : `Start a new thread: ${p.title}`;
+      : p.action === 'schedule'
+        ? `Schedule on the thread ${p.title}: ${p.changes?.[0]?.after ?? p.prompt}`
+        : p.action === 'message'
+          ? `Message the thread: ${p.title}`
+          : p.newWorktree
+            ? `Start a new thread in a new worktree on ${p.newWorktree.branch}: ${p.title}`
+            : `Start a new thread: ${p.title}`;
   if (p.domain === 'bot')
     return p.action === 'create'
       ? `Make a new bot: ${p.name}`

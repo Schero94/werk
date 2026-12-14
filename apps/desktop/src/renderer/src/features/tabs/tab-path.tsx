@@ -1,4 +1,5 @@
 import type {BoardStage} from '@n8n-loop/protocol/host-api/board';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -25,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {canExport, openExport} from '@/features/thread-bundle';
+import {ThreadSchedules} from '@/features/threads/thread-schedules';
 import {archiveThreads} from '@/lib/archive';
 import {formatArchiveAge} from '@/lib/archive-time';
 import {host} from '@/lib/host';
@@ -58,6 +60,7 @@ export function TabPath({
   onFork,
   onDelete,
   conflicts,
+  schedules,
 }: {
   /** The thread's id, for renaming it. Absent for a new thread. */
   threadId?: string;
@@ -84,6 +87,8 @@ export function TabPath({
   onDelete?: () => void;
   /** The checkout is mid-merge or has conflicts, and the page to resolve them isn't open: a step that opens it. */
   conflicts?: {count: number; open: () => void} | null;
+  /** The thread can have schedules of its own (not a bot's conversation): a clock shows while it has upcoming ones. */
+  schedules?: {status?: ThreadSummary['status']} | null;
 }) {
   return (
     <>
@@ -101,6 +106,14 @@ export function TabPath({
         onFork={onFork}
         onDelete={onDelete}
       />
+      {threadId && schedules && (
+        <ThreadSchedules
+          threadId={threadId}
+          status={schedules.status}
+          archived={archivedAt !== null}
+          onUnarchive={onRestore}
+        />
+      )}
       {conflicts && <Separator />}
       {conflicts && (
         <button

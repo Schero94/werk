@@ -7,6 +7,7 @@ import {after, test} from 'node:test';
 import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
 
 import {MemoryDocuments} from '../src/data/memory-storage.ts';
+import {threadRoutineHandlers} from '../src/handlers/thread-routine-handlers.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import type {OutgoingMessage} from '../src/threads/message-queue.ts';
 import {ThreadRoutines} from '../src/threads/thread-routines.ts';
@@ -246,4 +247,53 @@ test('an archived thread keeps its schedules paused, and they pick up when it is
   routines.tick();
   assert.equal(sent.length, 1, 'fires once after unarchiving');
   assert.deepEqual(routines.list('t1'), []);
+});
+
+test('the panel adds a schedule to a thread, but not to an archived one or a bot conversation', async () => {
+  const now = {t: NINE};
+  const {routines} = await setup(now);
+  const threads: Record<string, {archivedAt: number | null}> = {
+    t1: {archivedAt: null},
+    old: {archivedAt: NINE - 1},
+    bot: {archivedAt: null},
+  };
+
+  const handlers = threadRoutineHandlers({
+    threadRoutines: routines,
+    telemetry: {track: () => {}},
+    store: {thread: (id: string | null) => (id ? threads[id] : undefined)},
+    bots: {ofThread: (id: string) => (id === 'bot' ? {id: 'b1'} : undefined)},
+  } as unknown as Parameters<typeof threadRoutineHandlers>[0]);
+
+  const saved = await handlers.saveThreadRoutine('t1', {
+    prompt: 'Check the deploy',
+    schedule: {kind: 'weekdays', time: '10:00'},
+  });
+
+  assert.equal(saved.threadId, 't1');
+  assert.equal(routines.list('t1').length, 1);
+
+  const input = {
+    prompt: 'x',
+    schedule: {kind: 'daily', time: '10:00'},
+  } as const;
+
+  assert.throws(
+    () => handlers.saveThreadRoutine('old', input),
+    /archived, so its schedules are paused\. Unarchive it first/,
+  );
+
+  assert.throws(() => handlers.saveThreadRoutine('bot', input), /bot's/);
+  assert.throws(() => handlers.saveThreadRoutine('gone', input), /not found/);
+  assert.throws(
+    () =>
+      handlers.saveThreadRoutine('t1', {
+        prompt: 'late',
+        schedule: {kind: 'once', date: '2026-03-10', time: '08:00'},
+      }),
+    /already passed/,
+  );
+
+  assert.deepEqual(routines.list('old'), []);
+  assert.deepEqual(routines.list('bot'), []);
 });

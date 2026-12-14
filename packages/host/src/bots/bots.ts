@@ -16,7 +16,6 @@ import {
   stripHandoff,
 } from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
-import {nextRunAt} from '@n8n-loop/protocol/host-api/schedule';
 import {
   type BotTrigger,
   MAX_GATHERED,
@@ -38,6 +37,7 @@ import {
   taskAsker,
   taskReply,
 } from './bot-handoff';
+import {advanceAfterRun, isDue, plannedRun} from './routine-runs';
 
 /** How often the scheduler looks for routines that are due. */
 const TICK_MS = 30_000;
@@ -488,22 +488,13 @@ export class Bots {
 
     const routines: BotRoutine[] = input.routines.map(r => {
       const had = r.id ? old?.routines.find(x => x.id === r.id) : undefined;
-      const sameSchedule =
-        had && JSON.stringify(had.schedule) === JSON.stringify(r.schedule);
-
-      const next = r.enabled
-        ? sameSchedule && had.enabled && had.nextRunAt !== null
-          ? had.nextRunAt
-          : nextRunAt(r.schedule, now)
-        : null;
 
       return {
         id: had?.id ?? randomUUID(),
         prompt: r.prompt,
         schedule: r.schedule,
         // A one-off routine whose time is already in the past has no future run, so it stays off.
-        enabled: r.enabled && next !== null,
-        nextRunAt: next,
+        ...plannedRun(r.schedule, r.enabled, had, now),
         lastRunAt: had?.lastRunAt ?? null,
       };
     });
@@ -851,9 +842,7 @@ export class Bots {
       for (const bot of this.read().bots)
         for (const routine of bot.routines) {
           if (
-            !routine.enabled ||
-            routine.nextRunAt === null ||
-            routine.nextRunAt > now ||
+            !isDue(routine, now) ||
             this.deps.busy(bot.threadId) ||
             this.deps.contextFull?.(bot.threadId)
           )
@@ -864,16 +853,11 @@ export class Bots {
             const b = data.bots.find(x => x.id === bot.id);
             const r = b?.routines.find(x => x.id === routine.id);
 
-            if (!b || !r?.enabled || r.nextRunAt === null || r.nextRunAt > now)
-              return false;
+            if (!b || !r || !isDue(r, now)) return false;
 
-            if (r.schedule.kind === 'once') {
-              // One-off routines are removed once claimed so they don't linger or re-fire.
+            // One-off routines are removed once claimed so they don't linger or re-fire.
+            if (advanceAfterRun(r, now) === 'remove')
               b.routines = b.routines.filter(x => x.id !== routine.id);
-            } else {
-              r.nextRunAt = nextRunAt(r.schedule, now);
-              r.lastRunAt = now;
-            }
 
             return true;
           });

@@ -73,13 +73,18 @@ export function ThreadProposalCard({
   onAnswer,
 }: ProposalCardProps<ThreadProposal>) {
   const messaging = proposal.action === 'message';
-  const updating = proposal.action === 'update';
+  const scheduling = proposal.action === 'schedule';
+  // A schedule on another thread is a settings change to it, asked and shown like one.
+  const updating = proposal.action === 'update' || scheduling;
+  const verb = scheduling ? 'schedule on' : 'update';
+  const doing = scheduling ? 'Scheduling on' : 'Updating';
+  const done = scheduling ? 'Scheduled on' : 'Updated';
 
   if (status === 'rejected')
     return (
       <ProposalNote icon={<XIcon size={12} />}>
         {updating
-          ? `Didn't update ${proposal.title}`
+          ? `Didn't ${verb} ${proposal.title}`
           : messaging
             ? `Didn't message ${proposal.title}`
             : `Didn't start ${proposal.title}`}
@@ -91,7 +96,7 @@ export function ThreadProposalCard({
       return (
         <ProposalNote icon={<AlertIcon size={12} />}>
           {updating
-            ? `Couldn't update ${proposal.title}: ${result.summary}`
+            ? `Couldn't ${verb} ${proposal.title}: ${result.summary}`
             : messaging
               ? `Couldn't message ${proposal.title}: ${result.summary}`
               : `Couldn't start ${proposal.title}: ${result.summary}`}
@@ -110,8 +115,8 @@ export function ThreadProposalCard({
           }
         >
           {result?.status === 'running'
-            ? `Updating ${proposal.title}…`
-            : `Updated ${proposal.title}`}
+            ? `${doing} ${proposal.title}…`
+            : `${done} ${proposal.title}`}
         </ProposalNote>
       );
 
@@ -123,7 +128,13 @@ export function ThreadProposalCard({
   }
 
   return updating ? (
-    <PendingUpdate proposal={proposal} onAnswer={onAnswer} />
+    <PendingUpdate
+      proposal={proposal}
+      onAnswer={onAnswer}
+      heading={
+        scheduling ? `Change schedules on ${proposal.title}?` : undefined
+      }
+    />
   ) : messaging ? (
     <PendingMessage proposal={proposal} onAnswer={onAnswer} />
   ) : (
@@ -131,11 +142,17 @@ export function ThreadProposalCard({
   );
 }
 
-/** The agent wants to update a thread (rename or archive/unarchive): one yes/no step showing the changes. */
+/**
+ * The agent wants to update a thread (rename or archive/unarchive) or change another thread's schedules: one yes/no step
+ * showing the changes.
+ */
 function PendingUpdate({
   proposal,
   onAnswer,
-}: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'>) {
+  heading = 'Update this thread?',
+}: Pick<ProposalCardProps<ThreadProposal>, 'proposal' | 'onAnswer'> & {
+  heading?: string;
+}) {
   const [cursor, setCursor] = useState(0);
   const [picked, setPicked] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -189,7 +206,7 @@ function PendingUpdate({
       className="flex flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none"
     >
       <div className="flex flex-col gap-0.5 px-4 pt-3.5 pb-1">
-        <h3 className="type-body text-pretty text-ink">Update this thread?</h3>
+        <h3 className="type-body text-pretty text-ink">{heading}</h3>
       </div>
 
       {proposal.changes && proposal.changes.length > 0 && (

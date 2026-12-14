@@ -17,10 +17,10 @@ import {
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import {
-  Schedule,
+  ScheduleInput,
   describeSchedule,
   nextRunAt,
-  onceScheduleAt,
+  resolveSchedule,
 } from '@n8n-loop/protocol/host-api/schedule';
 import {
   type BotTriggerInput,
@@ -56,18 +56,6 @@ export interface BotSettingsDeps {
   now?(): number;
 }
 
-const OnceInMinutes = z.object({
-  kind: z.literal('once'),
-  inMinutes: z
-    .number()
-    .int()
-    .min(1)
-    .max(525_600)
-    .describe('Minutes from now to fire once, e.g. 15'),
-});
-
-const RoutineScheduleInput = z.union([Schedule, OnceInMinutes]);
-
 const Routine = z.object({
   id: z
     .string()
@@ -83,7 +71,7 @@ const Routine = z.object({
     .describe(
       'What the bot is asked each time, e.g. "Send today\'s AI briefing"',
     ),
-  schedule: RoutineScheduleInput.describe(
+  schedule: ScheduleInput.describe(
     'On the local clock: {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, {kind:"hourly", minute}, or one-off {kind:"once", date:"YYYY-MM-DD", time:"HH:MM"} or {kind:"once", inMinutes:15} (fires once and is removed automatically)',
   ),
   enabled: z.boolean().optional().describe('Default true'),
@@ -536,13 +524,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
     const now = deps.now?.() ?? Date.now();
 
     return rs.map(r => {
-      const schedule: Schedule =
-        r.schedule.kind === 'once' && 'inMinutes' in r.schedule
-          ? onceScheduleAt(
-              Math.ceil((now + r.schedule.inMinutes * 60_000) / 60_000) *
-                60_000,
-            )
-          : r.schedule;
+      const schedule = resolveSchedule(r.schedule, now);
 
       const enabled = r.enabled ?? true;
 
@@ -745,8 +727,8 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       loop_bots: appTool({
         domain: 'bot',
         description: isBot
-          ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for a job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
-          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
+          ? 'See and change your own settings as a bot (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far you may go in them, policy, folders, model, face), and make new bots. Use it when the user asks you to change how you work, to add or change a routine ("every day at 9" or once at a specific time / in N minutes) or a trigger ("whenever a thread fails"), or to set up a bot for an ongoing job. Making a bot needs the user to ask for it in their message, unless your settings let you make bots. A new bot gets its own conversation and runs its routines on its own; after making one, hand it work with message_bot if needed. Changes to apps, access, policy, folders or making bots are always shown to the user on a card. Call show first to see your routines\' and triggers\' ids before replacing them.'
+          : 'Inspect, create, or update n8n Loop bots (name, job, routines on a recurring or one-off schedule, triggers on things that happen in n8n Loop, apps and how far they may go in them, policy, folders, model, face). Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or a schedule for the work in this thread ("remind me to come back to this", "check this again tomorrow") goes on the thread with loop_threads action schedule, not on a new bot. Call show first to see existing bots (including their ids, routines, and triggers), connected apps, and projects a trigger can narrow to. create makes a new bot (needs name and job); update changes an existing bot named in bot (by id or name; only the fields you pass change). Every create or update is shown to the user on a card they approve.',
         schema: deps.boardEnabled
           ? Input.extend({
               triggers: z

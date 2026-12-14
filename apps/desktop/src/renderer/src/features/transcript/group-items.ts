@@ -320,6 +320,7 @@ export function groupActivity(items: Item[]): Grouped[] {
       if (
         item.action.proposal.domain === 'thread' &&
         item.action.proposal.action !== 'update' &&
+        item.action.proposal.action !== 'schedule' &&
         item.status === 'approved' &&
         call?.status !== 'error'
       ) {

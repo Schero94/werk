@@ -7,10 +7,17 @@ import {test} from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import {
+  describeSchedule,
+  nextRunAt,
+} from '@n8n-loop/protocol/host-api/schedule';
+import {MAX_THREAD_ROUTINES} from '@n8n-loop/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../src/app-context.ts';
+import {MemoryDocuments} from '../src/data/memory-storage.ts';
 import {GitLocks} from '../src/git/git-locks.ts';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
+import {ThreadRoutines} from '../src/threads/thread-routines.ts';
 import {threadStarterHost} from '../src/threads/thread-starter.ts';
 
 const git = (cwd: string, ...args: string[]) =>
@@ -141,6 +148,13 @@ async function setup(
         },
       );
 
+  const threadRoutines = await ThreadRoutines.open({
+    documents: new MemoryDocuments(),
+    busy: () => false,
+    send: () => {},
+    changed: () => {},
+  });
+
   const started: {threadId: string; text: string}[] = [];
   const queued: {threadId: string; text: string; intent?: unknown}[] = [];
   const events = new Map<string, CoreEvent[]>();
@@ -188,6 +202,7 @@ async function setup(
       ofProject: (id: string) => bots.find(b => b.projectId === id),
     },
     broadcastWorkspace: () => {},
+    threadRoutines,
     startTurn: (threadId: string, m: {text: string}) => {
       if (opts.failStart) throw new Error('No key for that model.');
       started.push({threadId, text: m.text});
@@ -209,6 +224,7 @@ async function setup(
     queued,
     events,
     scout,
+    threadRoutines,
     host: threadStarterHost(ctx, parent.id),
   };
 }
@@ -799,4 +815,63 @@ test('update archiving a thread also archives its subthreads', async () => {
   assert.ok(store.thread(child.id)?.archivedAt);
   assert.ok(store.thread(grandchild.id)?.archivedAt);
   assert.equal(store.thread(unrelated.id)?.archivedAt, undefined);
+});
+
+test('a reminder in minutes on another thread is fixed to a time on the card, and that is what is approved', async () => {
+  const {host, store, app} = await setup();
+  const notes = store.createThread(app.id, 'Release notes', 'model-1');
+  const before = Date.now();
+  const plan = host.planSchedule!({
+    threadId: notes.id,
+    prompt: 'Look again',
+    schedule: {kind: 'once', inMinutes: 2},
+  });
+
+  assert.ok(plan);
+  assert.equal(plan.schedule?.kind, 'once');
+  // The card's line and the proposal's schedule are the same minute, two from now (rounded up).
+  assert.equal(plan.changes?.[0]?.after, describeSchedule(plan.schedule!));
+  const at = nextRunAt(plan.schedule!, before - 60_000)!;
+  assert.ok(at >= before + 2 * 60_000 && at <= before + 3 * 60_000);
+  // This thread's own needs no card.
+  assert.equal(
+    host.planSchedule!({prompt: 'x', schedule: {kind: 'once', inMinutes: 2}}),
+    null,
+  );
+});
+
+test('a full thread is refused when a schedule on it is planned, before any card; changing or removing one still asks', async () => {
+  const {host, store, app, threadRoutines} = await setup();
+  const full = store.createThread(app.id, 'Latency spike', 'model-1');
+  for (let i = 0; i < MAX_THREAD_ROUTINES; i++)
+    threadRoutines.save(full.id, {
+      prompt: `n${i}`,
+      schedule: {kind: 'hourly', minute: i},
+    });
+
+  assert.throws(
+    () =>
+      host.planSchedule!({
+        threadId: full.id,
+        prompt: 'One more',
+        schedule: {kind: 'daily', time: '10:00'},
+      }),
+    /at most 20 schedules/,
+  );
+
+  const [first] = threadRoutines.list(full.id);
+  const change = host.planSchedule!({
+    threadId: full.id,
+    id: first!.id,
+    prompt: 'Changed',
+  });
+
+  assert.equal(change?.changes?.[0]?.label, 'Change schedule');
+  const remove = host.planSchedule!({
+    threadId: full.id,
+    id: first!.id,
+    remove: true,
+  });
+
+  assert.equal(remove?.changes?.[0]?.label, 'Remove schedule');
 });

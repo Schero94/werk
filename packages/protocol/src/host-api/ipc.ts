@@ -121,6 +121,7 @@ import type {
   ThreadExportSummary,
   ThreadImportPreview,
 } from './thread-bundle.ts';
+import {type ThreadRoutine, ThreadRoutineInput} from './thread-routines.ts';
 import type {
   AccountStatus,
   AgentStaging,
@@ -341,6 +342,16 @@ export const invokes = {
   muteBot: returns()(z.tuple([Id, z.boolean()])),
   /** Sends a bot's routine now, whatever its schedule. Throws while the bot is busy. */
   runBotRoutine: returns()(z.tuple([Id, Id])),
+  /** A thread's own schedules (reminders and recurring asks), soonest first. */
+  listThreadRoutines: returns<ThreadRoutine[]>()(z.tuple([Id])),
+  /** Adds a schedule to a thread. Throws for an archived thread, a bot's conversation, a full thread or a past time. */
+  saveThreadRoutine: returns<ThreadRoutine>()(
+    z.tuple([Id, ThreadRoutineInput]),
+  ),
+  /** Removes one of a thread's schedules. */
+  removeThreadRoutine: returns()(z.tuple([Id, Id])),
+  /** Sends one of a thread's schedules now, whatever its time; a one-off is then done. Throws while the thread is busy. */
+  runThreadRoutine: returns()(z.tuple([Id, Id])),
   /** A bot proposed from one sentence about the job, for the user to look over before saving it. */
   draftBot: returns<BotInput>()(z.tuple([z.string().trim().min(1).max(4000)])),
   /** What a bot did in its conversation, newest first: each thing it did or tried in an app, a file or a command. */
@@ -1129,6 +1140,8 @@ export interface Pushes {
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
+  /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
+  threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */
   showThread: {threadId: string};
   /** A shell printed something; `end` counts its characters so far, to line up with a snapshot. */

@@ -49,6 +49,31 @@ export const Schedule = z.discriminatedUnion('kind', [
 ]);
 export type Schedule = z.infer<typeof Schedule>;
 
+/** A one-off run some minutes from now, as an agent asks for it; resolved to a `once` schedule when saved. */
+export const OnceInMinutes = z.object({
+  kind: z.literal('once'),
+  inMinutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(525_600)
+    .describe('Minutes from now to fire once, e.g. 15'),
+});
+
+/** A schedule as tools accept it: any `Schedule`, or a one-off `inMinutes` from now. */
+export const ScheduleInput = z.union([Schedule, OnceInMinutes]);
+export type ScheduleInput = z.infer<typeof ScheduleInput>;
+
+/** The schedule a tool's input stands for at `now`: `inMinutes` becomes a one-off at that minute, rounded up. */
+export function resolveSchedule(input: ScheduleInput, now: number): Schedule {
+  if ('inMinutes' in input)
+    return onceScheduleAt(
+      Math.ceil((now + input.inMinutes * 60_000) / 60_000) * 60_000,
+    );
+
+  return input;
+}
+
 /** Formats a local timestamp (ms since the epoch) as a one-off schedule. */
 export function onceScheduleAt(ms: number): Extract<Schedule, {kind: 'once'}> {
   const d = new Date(ms);

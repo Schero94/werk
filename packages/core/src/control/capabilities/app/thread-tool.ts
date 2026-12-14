@@ -1,4 +1,5 @@
 import {type AppProposal, ContextLimit} from '@n8n-loop/protocol';
+import {ScheduleInput} from '@n8n-loop/protocol/host-api/schedule';
 import {z} from 'zod';
 
 import {fail, ok} from '../tools/define-tool.ts';
@@ -60,6 +61,27 @@ export interface ThreadStarterHost {
   }): ThreadPlan | Promise<ThreadPlan>;
   /** Applies the thread settings update the user approved. */
   update?(proposal: Proposal): string | Promise<string>;
+  /**
+   * What putting a schedule on, or taking one off, another thread would be, for the card; null for this thread's own,
+   * which needs no card. Throws, saying why, when it can't (a bot's conversation, an unknown thread or schedule).
+   */
+  planSchedule?(input: ScheduleCall): ThreadPlan | null;
+  /** Adds a schedule (a reminder or a recurring ask) to a thread, this one by default, or changes one by `id`. */
+  schedule?(input: ScheduleCall): string;
+  /** A thread's schedules, this one's by default, as text for the agent. */
+  schedules?(threadId?: string): string;
+  /** Removes one of a thread's schedules, this one's by default. */
+  unschedule?(input: {threadId?: string; id: string}): string;
+}
+
+/** A schedule the agent asks for: on `threadId` (this thread when absent), new or, with `id`, a change to one. */
+export interface ScheduleCall {
+  threadId?: string;
+  id?: string;
+  prompt?: string;
+  schedule?: ScheduleInput;
+  /** Taking the schedule `id` off rather than setting it. */
+  remove?: boolean;
 }
 
 const Input = z.object({
@@ -72,6 +94,9 @@ const Input = z.object({
     'queue_list',
     'queue_update',
     'queue_remove',
+    'schedule',
+    'schedules',
+    'unschedule',
   ]),
   title: z
     .string()
@@ -85,7 +110,7 @@ const Input = z.object({
     .max(20_000)
     .optional()
     .describe(
-      "start: the new thread's first message. It starts from nothing and can't see this conversation, so brief it fully: the goal, what you already know, where to start, and what done looks like.",
+      "start: the new thread's first message. It starts from nothing and can't see this conversation, so brief it fully: the goal, what you already know, where to start, and what done looks like. schedule: the message the thread gets when the schedule fires, written as an instruction to the agent there, e.g. 'Remind the user to review the login fix; recap where we left off in two lines.'",
     ),
   workspace: z
     .string()
@@ -135,7 +160,17 @@ const Input = z.object({
     .string()
     .optional()
     .describe(
-      'check: the id of a thread you started (all of them when absent). message/queue_update/queue_remove: the id of the thread. queue_list: optional thread id (all threads with queued bot messages when absent). update: the id of the thread to update (this thread when absent).',
+      'check: the id of a thread you started (all of them when absent). message/queue_update/queue_remove: the id of the thread. queue_list: optional thread id (all threads with queued bot messages when absent). update, schedule, schedules, unschedule: the id of the thread (this thread when absent).',
+    ),
+  schedule: ScheduleInput.optional().describe(
+    'schedule: when it fires, on the local clock: {kind:"once", inMinutes:30} or {kind:"once", date:"YYYY-MM-DD", time:"HH:MM"} for a reminder (removed once it fires), or {kind:"daily"|"weekdays", time:"09:00"}, {kind:"weekly", day:0-6 (0 Sunday), time}, {kind:"hourly", minute}.',
+  ),
+  schedule_id: z
+    .string()
+    .max(200)
+    .optional()
+    .describe(
+      'schedule: change this schedule instead of adding one (only the fields you pass change). unschedule: the schedule to remove, as schedules lists it.',
     ),
   message_id: z
     .string()
@@ -173,6 +208,9 @@ const DESCRIPTION = `Starts a new thread that works on its own, alongside this o
 - message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Always asks the user on a card first. It doesn't report back here.
 - update: proposes renaming or archiving/unarchiving this thread (or another thread named in \`thread\`). Shown to the user as a card before saving.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
+- schedule: puts a reminder or a recurring ask on this thread (or another, by id in thread): at that time prompt arrives here as a new message and the agent works on it, even if nobody is watching, and the thread shows as unread. Use it when the user asks to be reminded or to come back to something later ("remind me in an hour", "check this again tomorrow at 9", "every Monday look at..."), rather than making a bot. Pass schedule_id to change one. On this thread it runs right away; on another thread the user approves it on a card.
+- schedules: lists a thread's schedules with their ids and next run. Runs right away.
+- unschedule: removes a schedule by schedule_id. On this thread it runs right away; on another thread the user approves it on a card.
 Use it for work that should go on independently of this thread, e.g. separate tasks the user asked for at once, a follow-up worth its own thread, or continuing work in an existing thread. For research whose answer you need here, use spawn_agent instead.`;
 
 /**
@@ -188,6 +226,7 @@ const BOT_DESCRIPTION = `Hands work to a thread in one of the user's workspaces,
 - queue_remove: removes a queued bot message you created from a thread's queue, by \`thread\` and \`message_id\`. Runs right away.
 - update: proposes renaming or archiving/unarchiving a thread (by id in \`thread\`).
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
+- schedule, schedules, unschedule: put a reminder or a recurring ask on one of the user's threads (by id in thread), list or remove them. The user approves each change on a card. Your own reminders and schedules are routines: change them with loop_bots.
 You keep this one conversation: you can't start threads in your own folder. Work for another bot goes to it with message_bot. Use this for work that would take more than a minute or so, and for any change to code: write the title the way you'd name the job to a colleague, e.g. 'Explore alternative sidebar designs', and brief it fully, since it can't see this conversation.`;
 
 export interface ThreadToolOptions {
@@ -210,9 +249,27 @@ export function threadAppTool(
     autoApprove: p =>
       p.action !== 'message' &&
       p.action !== 'update' &&
+      p.action !== 'schedule' &&
       Boolean(opts.autoApprove?.()) &&
       (!p.newWorktree || Boolean(opts.autoApproveWorktree?.())),
     async propose(input) {
+      if (input.action === 'schedule' || input.action === 'unschedule') {
+        const call = scheduleCall(input);
+        if (!call.threadId) return null;
+        if (!host.planSchedule)
+          throw new Error('This host cannot schedule on threads.');
+        const plan = host.planSchedule(call);
+
+        return (
+          plan && {
+            domain: 'thread',
+            action: 'schedule',
+            ...plan,
+            ...(input.reason && {reason: input.reason}),
+          }
+        );
+      }
+
       if (input.action === 'message') {
         // Bots run unattended and message threads without a card; regular threads always ask the user first.
         if (opts.reportsBack) return null;
@@ -297,7 +354,11 @@ export function threadAppTool(
       };
     },
     revise(proposed, revised) {
-      if (proposed.action === 'message' || proposed.action === 'update')
+      if (
+        proposed.action === 'message' ||
+        proposed.action === 'update' ||
+        proposed.action === 'schedule'
+      )
         throw new Error("This proposal can't be changed.");
       const title = revised.title.trim().slice(0, 200) || proposed.title;
       // The new worktree the agent proposed, as it was: its workspace, branch and base aren't the user's to change here.
@@ -381,6 +442,43 @@ export function threadAppTool(
           );
         }
 
+        if (input.action === 'schedules') {
+          if (!host.schedules) return fail('This host cannot schedule.');
+
+          return ok(
+            host.schedules(input.thread?.trim() || undefined),
+            'Listed schedules',
+          );
+        }
+
+        if (input.action === 'schedule' || input.action === 'unschedule') {
+          if (!host.schedule || !host.unschedule)
+            return fail('This host cannot schedule.');
+          const call = scheduleCall(input);
+          const threadId = approved?.proposal.threadId ?? call.threadId;
+
+          if (input.action === 'unschedule') {
+            if (!call.id) return fail('unschedule needs schedule_id.');
+
+            return ok(
+              host.unschedule({...(threadId && {threadId}), id: call.id}),
+              'Removed a schedule',
+            );
+          }
+
+          // On another thread, what the user approved: a reminder in minutes was fixed to a time on the card.
+          const schedule = approved?.proposal.schedule;
+
+          return ok(
+            host.schedule({
+              ...call,
+              ...(threadId && {threadId}),
+              ...(schedule && {schedule}),
+            }),
+            call.id ? 'Changed a schedule' : 'Scheduled',
+          );
+        }
+
         if (input.action === 'message') {
           if (!host.message) return fail('This host cannot message threads.');
           const thread = approved?.proposal.threadId ?? input.thread?.trim();
@@ -418,4 +516,29 @@ export function threadAppTool(
       }
     },
   });
+}
+
+/** The schedule a `schedule` or `unschedule` call asks for. */
+function scheduleCall(input: z.infer<typeof Input>): ScheduleCall {
+  const threadId = input.thread?.trim() || undefined;
+  const id = input.schedule_id?.trim() || undefined;
+  const prompt = input.prompt?.trim() || undefined;
+
+  if (input.action === 'unschedule') {
+    if (!id) throw new Error('unschedule needs schedule_id.');
+
+    return {...(threadId && {threadId}), id, remove: true};
+  }
+
+  if (!id && (!prompt || !input.schedule))
+    throw new Error(
+      'schedule needs a prompt and a schedule (or schedule_id to change one).',
+    );
+
+  return {
+    ...(threadId && {threadId}),
+    ...(id && {id}),
+    ...(prompt && {prompt}),
+    ...(input.schedule && {schedule: input.schedule}),
+  };
 }

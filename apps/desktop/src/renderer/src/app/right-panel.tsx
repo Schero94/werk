@@ -1,4 +1,5 @@
 import {
+  AlarmClockIcon,
   FilesIcon,
   FolderIcon,
   GitBranchIcon,
@@ -44,6 +45,7 @@ const TAB_INFO: Record<
   changes: {title: 'Source Control', icon: GitBranchIcon, shortcut: 'changes'},
   ports: {title: 'Ports', icon: PlugIcon, shortcut: 'ports'},
   scripts: {title: 'Scripts', icon: SquareTerminalIcon},
+  schedules: {title: 'Schedules', icon: AlarmClockIcon},
 };
 
 const MAC = navigator.platform.startsWith('Mac');

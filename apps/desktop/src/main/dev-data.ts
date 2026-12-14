@@ -45,6 +45,7 @@ const CLONE_ENTRIES = [
   'auth.json',
   'bots',
   'bots.json',
+  'thread-routines.json',
   'canvas-themes.json',
   'database',
   'host-id',

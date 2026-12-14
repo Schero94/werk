@@ -1,5 +1,5 @@
 import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
@@ -9,6 +9,7 @@ import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
+import {SchedulesPanel} from '@/features/threads/schedules-panel';
 
 import type {BarPosition, PanelTab} from './panel-state';
 import {PanelTabs, PanelTitle} from './right-panel';
@@ -54,6 +55,10 @@ export interface UseRightPanelOptions {
   onViewAllChanges: () => void;
   onAskAgentText: (prompt: string) => void;
   onOpenPortUrl: (url: string) => void;
+  /** The open thread, for its Schedules tab; null when none is open or it's a bot's conversation. */
+  scheduleThreadId: string | null;
+  scheduleThreadStatus: ThreadSummary['status'] | undefined;
+  scheduleThreadArchived: boolean;
 }
 
 /** Builds the memoized right-panel tab contents, header, and side tab bar for both desktop and mobile sheets. */
@@ -97,6 +102,9 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     onViewAllChanges,
     onAskAgentText,
     onOpenPortUrl,
+    scheduleThreadId,
+    scheduleThreadStatus,
+    scheduleThreadArchived,
   } = opts;
 
   const panelContents = useMemo(
@@ -180,6 +188,13 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           onOpenInTerminal={localTerminalRunner}
         />
       ),
+      schedules: scheduleThreadId ? (
+        <SchedulesPanel
+          threadId={scheduleThreadId}
+          status={scheduleThreadStatus}
+          archived={scheduleThreadArchived}
+        />
+      ) : null,
     }),
     [
       explorerKey,
@@ -215,6 +230,9 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       onViewAllChanges,
       onAskAgentText,
       onOpenPortUrl,
+      scheduleThreadId,
+      scheduleThreadStatus,
+      scheduleThreadArchived,
     ],
   );
 

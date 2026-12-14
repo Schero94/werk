@@ -695,7 +695,17 @@ export function App() {
     (currentProject?.worktrees.length ?? 0) > 0 ||
     (!!currentProject && checkoutGit?.git !== false);
 
-  const shownPanelTabs = visiblePanelTabs(workspaceHasGit);
+  // The open thread, for the Schedules tab: not a bot's conversation, whose schedules are its routines.
+  const scheduleThread =
+    threadId && !botsView?.bots.some(b => b.threadId === threadId)
+      ? workspace?.threads.find(t => t.id === threadId)
+      : undefined;
+
+  const shownPanelTabs = visiblePanelTabs(
+    workspaceHasGit,
+    scheduleThread !== undefined,
+  );
+
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
 
   const reviewBehind = !pageInFront('changes');
@@ -1469,6 +1479,9 @@ export function App() {
     onViewAllChanges,
     onAskAgentText,
     onOpenPortUrl,
+    scheduleThreadId: scheduleThread?.id ?? null,
+    scheduleThreadStatus: scheduleThread?.status,
+    scheduleThreadArchived: Boolean(scheduleThread?.archivedAt),
   });
 
   if (!settings || !workspace || !session)
@@ -3182,6 +3195,10 @@ export function App() {
                           }
                           archivable={!openBotOf}
                           archivedAt={archivedAt}
+                          // A bot's reminders are its routines, shown with the bot.
+                          schedules={
+                            openBotOf ? null : {status: thread?.status}
+                          }
                           onViewArchived={
                             project
                               ? () => void host.openOverview(project.id)

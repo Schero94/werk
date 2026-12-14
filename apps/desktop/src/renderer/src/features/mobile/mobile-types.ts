@@ -31,6 +31,7 @@ export const PANEL_TAB_LABELS: Record<PanelTab, string> = {
   agents: 'Agents',
   ports: 'Ports',
   scripts: 'Scripts',
+  schedules: 'Schedules',
 };
 
 export const TAB_TITLES: Record<MobileTab, string> = {
