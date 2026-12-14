@@ -27,6 +27,7 @@ import {
   currentStatus,
   existingBranchWorktrees,
   fetchDefaultBranches,
+  mergeWorktrees,
   removeWorktrees,
   swapWorktrees,
   syncWorktrees,
@@ -693,4 +694,27 @@ test('preferRemoteDefault falls back to local default branch when there is no re
 
   assert.equal(r!.baseBranch, 'main');
   assert.equal(await currentBranch(r!.path), 'feat-local');
+});
+
+test('syncWorktrees and mergeWorktrees fail with a clear message when a rebase is already paused on conflicts', async () => {
+  const {root, dir} = repo();
+  const [r] = await createWorktrees([root], dir('conflict-rebase'), 'feat');
+  commit(r!.path, 'a.txt', 'branch version\n');
+  commit(root, 'a.txt', 'main version\n');
+
+  // First rebase stops on conflicts and leaves the rebase in progress.
+  const first = await syncWorktrees([r!], 'rebase');
+  assert.deepEqual(first.conflicts, ['app/a.txt']);
+
+  // Rebasing again should explain the conflict rather than failing inside git stash with "could not write index".
+  await assert.rejects(
+    syncWorktrees([r!], 'rebase'),
+    /has 1 conflicted file. Resolve them or abort the rebase first./,
+  );
+
+  // Merging into main should also refuse while conflicts remain.
+  await assert.rejects(
+    mergeWorktrees([r!], {commit: false, switchMain: false}),
+    /has 1 conflicted file. Resolve them or abort the rebase first./,
+  );
 });

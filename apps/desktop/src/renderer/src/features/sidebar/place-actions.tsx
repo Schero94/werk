@@ -17,22 +17,56 @@ import {
 import {host} from '@/lib/host';
 
 import type {Activity} from './activity-line';
+import {hasConflicts} from './place-format';
 import type {Run} from './use-git-actions';
 
 /**
- * A git action a place offers on its branch, grouped into Sync (remote) and Branch (base) sections.
+ * A git action a place offers on its branch, grouped into Conflicts, Sync (remote) and Branch (base) sections.
  * Shown in the unified git popover across the sidebar, right Git panel, and composer bar.
  */
 export interface PlaceAction {
-  key: 'pull' | 'push' | 'fetch' | 'update' | 'rebase' | 'merge';
-  group: 'sync' | 'branch';
+  key: 'resolve' | 'pull' | 'push' | 'fetch' | 'update' | 'rebase' | 'merge';
+  group: 'conflicts' | 'sync' | 'branch';
   label: string;
   icon: LucideIcon;
   /** Muted on the right in the popover, e.g. "3 new" or "↑2". */
   hint?: string;
+  /** Highlights urgent actions like resolving conflicts. */
+  tone?: 'attention';
   /** Why it can't run now, when it can't. */
   blocked?: string;
   act: () => void;
+}
+
+/** Plain explanation for why sync/branch actions wait while a merge or rebase is unfinished. */
+function conflictBlock(status: BranchStatus | undefined): string | undefined {
+  if (!status || !hasConflicts(status)) return undefined;
+
+  return status.conflicts > 0
+    ? `Resolve ${status.conflicts} ${status.conflicts === 1 ? 'conflict' : 'conflicts'} first`
+    : 'Finish or abort the merge or rebase first';
+}
+
+/** Top-of-menu shortcut to resolve conflicts or finish a paused merge/rebase. */
+function resolveAction(
+  status: BranchStatus | undefined,
+  onConflicts: (() => void) | undefined,
+): PlaceAction | null {
+  if (!onConflicts || !status || !hasConflicts(status)) return null;
+
+  return {
+    key: 'resolve',
+    group: 'conflicts',
+    label:
+      status.conflicts > 0 ? 'Resolve conflicts…' : 'Finish merge or rebase…',
+    icon: GitMergeIcon,
+    hint:
+      status.conflicts > 0
+        ? `${status.conflicts} ${status.conflicts === 1 ? 'file' : 'files'}`
+        : undefined,
+    tone: 'attention',
+    act: onConflicts,
+  };
 }
 
 const BUSY = 'Another git change is running';
@@ -107,6 +141,7 @@ function syncActions({
   unpushed,
   hasUpstream,
   why,
+  fetchWhy,
   onPull,
   onPush,
   onFetch,
@@ -116,6 +151,8 @@ function syncActions({
   /** When explicitly false, the branch has no upstream yet so Push is shown as "Publish branch". */
   hasUpstream?: boolean;
   why: string | undefined;
+  /** Fetch is read-only and still safe while conflicts are pending, so only busy/problem blocks it. */
+  fetchWhy?: string | undefined;
   onPull?: () => void;
   onPush?: () => void;
   onFetch?: () => void;
@@ -156,7 +193,7 @@ function syncActions({
       group: 'sync',
       label: 'Fetch all remotes',
       icon: RefreshCwIcon,
-      blocked: why,
+      blocked: fetchWhy ?? why,
       act: onFetch,
     });
   }
@@ -178,6 +215,7 @@ export function mainActions({
   onPull,
   onPush,
   onFetch,
+  onConflicts,
 }: {
   project: Project;
   placement: Placement;
@@ -194,19 +232,26 @@ export function mainActions({
   onPull: (branch: string) => void;
   onPush?: (branch: string) => void;
   onFetch?: () => void;
+  onConflicts?: () => void;
 }): PlaceAction[] {
-  if (!branch) return [];
+  const resolve = resolveAction(status, onConflicts);
+  if (!branch) return resolve ? [resolve] : [];
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
-  const why = busy ? BUSY : undefined;
-  const actions: PlaceAction[] = syncActions({
-    branch,
-    unpushed: status?.unpushed,
-    hasUpstream,
-    why,
-    onPull: () => onPull(branch),
-    onPush: onPush ? () => onPush(branch) : undefined,
-    onFetch,
-  });
+  const busyWhy = busy ? BUSY : undefined;
+  const why = busyWhy ?? conflictBlock(status);
+  const actions: PlaceAction[] = [
+    ...(resolve ? [resolve] : []),
+    ...syncActions({
+      branch,
+      unpushed: status?.unpushed,
+      hasUpstream,
+      why,
+      fetchWhy: busyWhy,
+      onPull: () => onPull(branch),
+      onPush: onPush ? () => onPush(branch) : undefined,
+      onFetch,
+    }),
+  ];
 
   if (!base || !status) return actions;
   let mergeWhy = why;
@@ -289,6 +334,7 @@ export function worktreeActions({
   onPull,
   onPush,
   onFetch,
+  onConflicts,
 }: {
   project: Project;
   worktree: Worktree;
@@ -306,8 +352,11 @@ export function worktreeActions({
   onPull?: (branch: string) => void;
   onPush?: (branch: string) => void;
   onFetch?: () => void;
+  onConflicts?: () => void;
 }): PlaceAction[] {
-  const why = busy ? BUSY : (worktree.problem ?? undefined);
+  const resolve = resolveAction(ws, onConflicts);
+  const baseWhy = busy ? BUSY : (worktree.problem ?? undefined);
+  const why = baseWhy ?? conflictBlock(ws);
   // As the host picks it: the base while it's a local branch, which a remote one (`origin/x`) isn't.
   const local = base && !base.startsWith('origin/') ? base : null;
   const target = local ?? defaultBranch ?? 'the default branch';
@@ -320,15 +369,19 @@ export function worktreeActions({
       w.repos.some(r => r.branch === target),
   );
 
-  const actions: PlaceAction[] = syncActions({
-    branch,
-    unpushed: ws?.unpushed,
-    hasUpstream,
-    why,
-    onPull: onPull ? () => onPull(branch) : undefined,
-    onPush: onPush ? () => onPush(branch) : undefined,
-    onFetch,
-  });
+  const actions: PlaceAction[] = [
+    ...(resolve ? [resolve] : []),
+    ...syncActions({
+      branch,
+      unpushed: ws?.unpushed,
+      hasUpstream,
+      why,
+      fetchWhy: baseWhy,
+      onPull: onPull ? () => onPull(branch) : undefined,
+      onPush: onPush ? () => onPush(branch) : undefined,
+      onFetch,
+    }),
+  ];
 
   if (base)
     actions.push(

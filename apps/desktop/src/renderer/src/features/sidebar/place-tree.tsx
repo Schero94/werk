@@ -202,6 +202,7 @@ export function PlaceTree({
     onPull: branch => void git.pullLocal(branch, pl),
     onPush: branch => void git.pushPlace(null, branch, pl),
     onFetch: () => void git.fetchAll(pl, pl),
+    onConflicts: openConflicts && (() => openConflicts(null, pl)),
   });
 
   const hasGit = status?.git === true;
@@ -444,6 +445,7 @@ export function PlaceTree({
       onPull: b => void git.pullWorktree(w.id, b, pl),
       onPush: b => void git.pushPlace(w.id, b, pl),
       onFetch: () => void git.fetchAll(w.id, pl),
+      onConflicts: openConflicts && (() => openConflicts(w.id, pl)),
     });
 
     const finishedLine =

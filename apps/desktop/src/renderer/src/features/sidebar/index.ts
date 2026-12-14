@@ -1,6 +1,7 @@
 export {BranchPicker} from './branch-picker';
 export {GitNotice, type Notice} from './git-notice';
 export {mainActions, type PlaceAction, worktreeActions} from './place-actions';
+export {hasConflicts} from './place-format';
 export {PlaceActionsPicker} from './place-actions-picker';
 export {canNewWorktree, requestNewWorktree} from './new-worktree-request';
 export {BotsSection} from './bots-section';

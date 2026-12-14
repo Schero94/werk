@@ -408,6 +408,33 @@ function uniqueName(base: string, used: Set<string>): string {
  * with the base, or the stashed work no longer fits on top of it, that worktree is put back exactly as it was and
  * `blocked` is set: the user can commit the work first (`commit`), after which the conflicts are left to resolve in place.
  */
+/** Fails fast with a plain message when a checkout already has conflicts or an unfinished merge/rebase. */
+async function assertNoIntegrationInProgress(
+  r: WorktreeRepo,
+  g: Git,
+): Promise<void> {
+  const [inProgress, unmerged] = await Promise.all([
+    g.integrationInProgress(r.path),
+    g.unmergedFiles(r.path),
+  ]);
+
+  if (!inProgress && unmerged.length === 0) return;
+
+  const where = `${name(r.repoRoot)} (${r.branch})`;
+
+  if (unmerged.length > 0) {
+    const noun = unmerged.length === 1 ? 'file' : 'files';
+
+    throw new Error(
+      `${where} has ${unmerged.length} conflicted ${noun}. Resolve them or abort the ${inProgress ?? 'merge or rebase'} first.`,
+    );
+  }
+
+  throw new Error(
+    `${where} is in the middle of a ${inProgress}. Finish or abort it first.`,
+  );
+}
+
 export async function syncWorktrees(
   repos: WorktreeRepo[],
   strategy: Strategy,
@@ -428,6 +455,7 @@ export async function syncWorktrees(
         !(await g.remoteBranchExists(r.repoRoot, r.baseBranch)))
     )
       continue;
+    await assertNoIntegrationInProgress(r, g);
     const {ahead, behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
     if (behind === 0) continue;
     const dirty = (await g.changedFiles(r.path)).length > 0;
@@ -563,6 +591,7 @@ export async function mergeWorktrees(
       );
     if (!(await g.exists(r.path)))
       throw new Error(`${name(r.repoRoot)}'s worktree folder is missing.`);
+    await assertNoIntegrationInProgress(r, g);
     const dirty = (await g.changedFiles(r.path)).length > 0;
     const here = await g.currentBranch(r.repoRoot);
 

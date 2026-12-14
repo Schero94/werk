@@ -8,11 +8,13 @@ import {
   commandPanelClass,
 } from '@/components/ui/command';
 import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
+import {cn} from '@/lib/utils';
 
 import type {PlaceAction} from './place-actions';
 import {PLACE_ICON_BUTTON} from './place-format';
 
 const GROUP_LABEL: Record<PlaceAction['group'], string> = {
+  conflicts: 'Conflicts',
   sync: 'Sync',
   branch: 'Branch',
 };
@@ -55,8 +57,21 @@ export function ActionRows({
           onMouseMove={() => i !== at && onHover(i)}
           onClick={() => onRun(a)}
         >
-          <a.icon size={14} className="shrink-0 text-muted-ink" />
-          <span className="min-w-0 flex-1 truncate">{a.label}</span>
+          <a.icon
+            size={14}
+            className={cn(
+              'shrink-0',
+              a.tone === 'attention' ? 'text-attention-ink' : 'text-muted-ink',
+            )}
+          />
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate',
+              a.tone === 'attention' && 'font-medium text-attention-ink',
+            )}
+          >
+            {a.label}
+          </span>
           {a.hint && <CommandMeta>{a.hint}</CommandMeta>}
         </CommandItem>
       </div>
