@@ -171,18 +171,28 @@ function ReturnRow({value}: {value: unknown}): ReactElement {
   );
 }
 
+function isNonZeroExit(step: ScriptStep): boolean {
+  return step.status === 'error' && step.exitCode !== undefined;
+}
+
 function InlineStep({
   step,
   label,
   edits,
   single,
+  scriptOk,
 }: {
   step: ScriptStep;
   label: string;
   edits: ToolFileEdit[];
   single: boolean;
+  scriptOk?: boolean;
 }) {
-  const [open, setOpen] = useState(single || step.status === 'error');
+  const softExit = Boolean(scriptOk) && isNonZeroExit(step);
+  const [open, setOpen] = useState(
+    single || (step.status === 'error' && !softExit),
+  );
+
   const changes = edits.filter(e => e.kind === 'edit');
   const expandable = !!step.output || changes.length > 0;
   const row = (
@@ -203,7 +213,11 @@ function InlineStep({
         {step.subject}
       </span>
       <span
-        className={cn('shrink-0', step.status === 'error' && 'text-danger')}
+        className={cn(
+          'shrink-0',
+          step.status === 'error' &&
+            (softExit ? 'text-warning-ink' : 'text-danger'),
+        )}
       >
         {stepStatus(step)}
       </span>
@@ -307,12 +321,17 @@ function scriptStatus(item: ScriptItem, timeout: boolean, steps: ScriptStep[]) {
     item.input.background
   )
     return 'Started in background';
-  const failures = steps.filter(s => s.status === 'error').length;
+  const softExits = steps.filter(isNonZeroExit).length;
+  const failures = steps.filter(
+    s => s.status === 'error' && !isNonZeroExit(s),
+  ).length;
+
   const files = new Set(item.fileEdits?.map(e => e.path)).size;
   const summary = [
     files && count(files, 'file') + ' changed',
     steps.some(s => s.status === 'running') && 'Unfinished operations',
     failures && count(failures, 'step') + ' failed',
+    softExits && count(softExits, 'non-zero exit'),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -323,7 +342,7 @@ function scriptStatus(item: ScriptItem, timeout: boolean, steps: ScriptStep[]) {
 export function ScriptSummary({item}: {item: ScriptItem}): ReactElement | null {
   const steps = item.scriptSteps;
   if (!steps?.length) return null;
-  const failed = steps.filter(s => s.status === 'error');
+  const failed = steps.filter(s => s.status === 'error' && !isNonZeroExit(s));
   const timedOut = item.summary?.includes('(timed out after ');
   const timing = item.summary?.match(/\((\d+) calls?, (\d+ms)\)$/);
   let text = timing
@@ -373,7 +392,9 @@ export function ScriptResult({
 
   const status = scriptStatus(item, timeout, steps);
   const failed =
-    timeout || item.status === 'error' || steps.some(s => s.status === 'error');
+    timeout ||
+    item.status === 'error' ||
+    steps.some(s => s.status === 'error' && !isNonZeroExit(s));
 
   const repeated = steps.some(s => s.output === text);
   const hasReturn =
@@ -436,6 +457,7 @@ export function ScriptResult({
                     : []
                 }
                 single={steps.length === 1}
+                scriptOk={!timeout && item.status === 'ok'}
               />
             );
           })}
