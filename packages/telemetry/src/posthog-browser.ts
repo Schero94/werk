@@ -1,8 +1,18 @@
-import {posthog} from 'posthog-js';
-
 import type {TelemetrySuperProperties, TelemetryUserTraits} from './events.ts';
 import {scrubProperties} from './scrub.ts';
 import type {TelemetryAdapter} from './types.ts';
+
+export type BrowserClient = Pick<
+  typeof import('posthog-js').posthog,
+  | 'init'
+  | 'capture'
+  | 'captureException'
+  | 'identify'
+  | 'reset'
+  | 'register'
+  | 'opt_in_capturing'
+  | 'opt_out_capturing'
+>;
 
 export interface PostHogBrowserAdapterOptions {
   apiKey: string;
@@ -19,16 +29,17 @@ export interface PostHogBrowserAdapterOptions {
  */
 export function createPostHogBrowserAdapter(
   options: PostHogBrowserAdapterOptions,
+  load: () => Promise<BrowserClient> = async () =>
+    (await import('posthog-js')).posthog,
 ): TelemetryAdapter {
-  let initialized = false;
+  let client: BrowserClient | undefined;
+  let pending: Promise<void> | undefined;
   let enabled = !options.optOutByDefault;
+  let optedIn = false;
   let bootstrapDistinctId = options.bootstrapDistinctId;
   let pendingSuperProperties: TelemetrySuperProperties = {};
 
-  const ensureInit = () => {
-    if (initialized) return;
-    initialized = true;
-
+  const init = (posthog: BrowserClient) => {
     posthog.init(options.apiKey, {
       api_host: options.host,
       defaults: '2025-05-24',
@@ -63,44 +74,78 @@ export function createPostHogBrowserAdapter(
     }
   };
 
-  if (enabled) {
-    ensureInit();
-  }
+  const start = () => {
+    if (client) {
+      if (optedIn) client.opt_in_capturing();
+
+      return;
+    }
+
+    if (pending) return;
+    const request = load()
+      .then(posthog => {
+        if (pending !== request || !enabled) return;
+        init(posthog);
+        client = posthog;
+        if (optedIn) client.opt_in_capturing();
+      })
+      .catch(() => {
+        if (pending === request) pending = undefined;
+      });
+
+    pending = request;
+  };
+
+  const run = (action: (posthog: BrowserClient) => void) => {
+    if (!enabled) return;
+
+    if (client) {
+      action(client);
+
+      return;
+    }
+
+    if (!pending) start();
+    const request = pending;
+    void request
+      ?.then(() => {
+        if (enabled && request === pending && client) action(client);
+      })
+      .catch(() => {});
+  };
+
+  if (enabled) start();
 
   return {
     name: 'posthog-browser',
 
     capture(event: string, properties: Record<string, unknown>): void {
-      if (!enabled) return;
-      ensureInit();
-      posthog.capture(event, properties);
+      run(posthog => posthog.capture(event, properties));
     },
 
     captureException(error: Error, properties: Record<string, unknown>): void {
-      if (!enabled) return;
-      ensureInit();
-      posthog.captureException(error, properties);
+      run(posthog => posthog.captureException(error, properties));
     },
 
     identify(userId: string, traits?: TelemetryUserTraits): void {
-      if (!enabled || !userId) return;
-      ensureInit();
-      posthog.identify(userId, {
-        ...(traits?.email && {email: traits.email}),
-        ...(traits?.name && {name: traits.name}),
-        ...(traits?.provider && {auth_provider: traits.provider}),
-      });
+      if (!userId) return;
+      run(posthog =>
+        posthog.identify(userId, {
+          ...(traits?.email && {email: traits.email}),
+          ...(traits?.name && {name: traits.name}),
+          ...(traits?.provider && {auth_provider: traits.provider}),
+        }),
+      );
     },
 
     reset(): void {
-      if (!initialized) return;
-      posthog.reset();
+      if (client) client.reset();
+      else run(posthog => posthog.reset());
     },
 
     setSuperProperties(properties: TelemetrySuperProperties): void {
       pendingSuperProperties = {...pendingSuperProperties, ...properties};
-      if (!initialized) return;
-      posthog.register(pendingSuperProperties as Record<string, unknown>);
+      client?.register(pendingSuperProperties as Record<string, unknown>);
     },
 
     setDefaultDistinctId(distinctId: string): void {
@@ -110,17 +155,18 @@ export function createPostHogBrowserAdapter(
 
     setEnabled(next: boolean): void {
       enabled = next;
+      optedIn = next;
 
       if (next) {
-        ensureInit();
-        posthog.opt_in_capturing();
-      } else if (initialized) {
-        posthog.opt_out_capturing();
+        start();
+      } else {
+        pending = undefined;
+        client?.opt_out_capturing();
       }
     },
 
     async flush(): Promise<void> {
-      // posthog-js batches and flushes automatically via sendBeacon / fetch.
+      await pending;
     },
 
     async shutdown(): Promise<void> {

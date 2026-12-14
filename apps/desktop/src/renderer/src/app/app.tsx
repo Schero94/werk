@@ -117,7 +117,6 @@ import {
   MentionDirectoryContext,
   useMentionApps,
 } from '@/features/mentions';
-import {MobileShell} from '@/features/mobile/mobile-shell';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -173,6 +172,7 @@ import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
+import {deferred} from '@/lib/deferred';
 import {focusComposerIn, paneContentOf} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {
@@ -220,7 +220,11 @@ import {useAppState} from './use-app-state';
 import {useCheckoutGit} from './use-checkout-git';
 import {useCloudProgress} from './use-cloud-progress';
 import {useItemsDerived} from './use-items-derived';
-import {isHubPage, type NavLocation, useNavHistory} from './use-nav-history';
+import {
+  isHubPage,
+  type NavLocation,
+  type useNavHistory,
+} from './use-nav-history';
 import {usePlace} from './use-place';
 import {useRightPanel} from './use-right-panel';
 import {useScrollFade} from './use-scroll-fade';
@@ -233,7 +237,36 @@ import {
 import {useThreadTabs} from './use-thread-tabs';
 import {useUpdateNotice} from './use-update-notice';
 import {coverOf, frontCover, type ThreadPage, useView} from './use-view';
-import {WindowBar} from './window-bar';
+import {Navigation, WindowBar} from './window-bar';
+
+function paletteNames(projects: Project[]) {
+  const byId = new Map(projects.map(p => [p.id, p]));
+  const branches = new Map<string, string>();
+
+  return {
+    projectName: (id: string) => byId.get(id)?.name,
+    placeName: (thread: ThreadSummary) => {
+      const project = byId.get(thread.projectId);
+      if (!project) return undefined;
+      if (thread.worktreeId)
+        return project.worktrees.find(w => w.id === thread.worktreeId)?.name;
+      if (thread.placement === 'cloud') return 'Cloud';
+      if (!project.worktrees.length && !project.cloud) return undefined;
+      const cached = branches.get(project.id);
+      if (cached) return cached;
+      const status = cachedWorktreeStatus(project.id, 'local');
+      const names = new Set(status?.current.repos?.map(r => r.branch));
+      const name = (names.size < 2 && status?.branch) || 'Local';
+      branches.set(project.id, name);
+
+      return name;
+    },
+  };
+}
+
+const MobileShell = deferred(() =>
+  import('@/features/mobile/mobile-shell').then(m => m.MobileShell),
+);
 
 const EMPTY_WORKTREES: {id: string; name: string}[] = [];
 
@@ -1071,7 +1104,7 @@ export function App() {
       dispatch({type: 'uncover', kind: 'project'});
   }, [workspace, editor, dispatch]);
 
-  const history = useNavHistory(
+  const navigation: Parameters<typeof useNavHistory> = [
     {
       thread: session?.threadId ?? null,
       overview:
@@ -1124,7 +1157,7 @@ export function App() {
         showPanelForReview();
     },
     panes.panes.map(p => (p.front === CHAT ? null : p.front)),
-  );
+  ];
 
   // Cmd+P opens a file by name, whenever a project is open.
   const canQuickOpen = Boolean(explorerKey);
@@ -1150,26 +1183,25 @@ export function App() {
     panel: () => false,
   });
 
-  const {paletteOpen, setPaletteOpen, paletteStart, quickOpen, setQuickOpen} =
-    useAppShortcuts({
-      local,
-      canQuickOpen,
-      onToggleTerminal: () => keys.current.toggleTerminal(),
-      // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
-      onCloseKey: () => {
-        flushSync(followFrame);
-        keys.current.close();
-      },
-      onPanelKey: action => keys.current.panel(action),
-      onNewKey: () => keys.current.newThread(),
-      onNewTabKey: () => {
-        flushSync(followFrame);
-        keys.current.newTab();
-      },
-      onSettingsKey: () => keys.current.settings(),
-      onCycleTab: step => keys.current.cycleTab(step),
-      onPickTab: n => keys.current.pickTab(n),
-    });
+  const {palette, quickOpen, setQuickOpen} = useAppShortcuts({
+    local,
+    canQuickOpen,
+    onToggleTerminal: () => keys.current.toggleTerminal(),
+    // For the pane with the focus: the one whose frame the key came from, seen before the key is acted on.
+    onCloseKey: () => {
+      flushSync(followFrame);
+      keys.current.close();
+    },
+    onPanelKey: action => keys.current.panel(action),
+    onNewKey: () => keys.current.newThread(),
+    onNewTabKey: () => {
+      flushSync(followFrame);
+      keys.current.newTab();
+    },
+    onSettingsKey: () => keys.current.settings(),
+    onCycleTab: step => keys.current.cycleTab(step),
+    onPickTab: n => keys.current.pickTab(n),
+  });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   const findView = JSON.stringify([
@@ -2234,23 +2266,7 @@ export function App() {
       threadEffort: openThreadId ? session.threadEffort : null,
       threads: workspace?.threads ?? [],
       currentThreadId: session.threadId ?? null,
-      projectName: id => workspace?.projects.find(p => p.id === id)?.name,
-      placeName: t => {
-        const p = workspace?.projects.find(x => x.id === t.projectId);
-        if (!p) return undefined;
-        if (t.worktreeId)
-          return p.worktrees.find(w => w.id === t.worktreeId)?.name;
-        if (t.placement === 'cloud') return 'Cloud';
-
-        // Local only needs saying when the project has somewhere else to be.
-        if (!p.worktrees.length && !p.cloud) return undefined;
-
-        // Named as the sidebar names it: by its branch, unless its repositories are on different ones.
-        const status = cachedWorktreeStatus(p.id, 'local');
-        const branches = new Set(status?.current.repos?.map(r => r.branch));
-
-        return (branches.size < 2 && status?.branch) || 'Local';
-      },
+      ...paletteNames(workspace.projects),
       projects: workspace?.projects.filter(p => !botProjectIds.has(p.id)),
       currentProjectId: project?.id ?? null,
       switchProject: id => {
@@ -3005,7 +3021,7 @@ export function App() {
   const usageTotalLabel =
     totalSpend > 0 ? `$${totalSpend.toFixed(totalSpend >= 10 ? 0 : 2)}` : null;
 
-  return (
+  const shell = (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
       <BotPeersContext.Provider value={allBotPeers}>
@@ -3069,7 +3085,7 @@ export function App() {
                 onOpenUsage={() =>
                   dispatch({type: 'cover', cover: {kind: 'usage'}})
                 }
-                onOpenPalette={() => setPaletteOpen(true)}
+                onOpenPalette={() => palette.current?.open()}
                 onLeaveCovers={() => {
                   dispatch({type: 'leave'});
                   if (showingChanges) closePage('changes');
@@ -3135,10 +3151,6 @@ export function App() {
                 <WindowBar
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
-                  canGoBack={history.canGoBack}
-                  canGoForward={history.canGoForward}
-                  onBack={history.back}
-                  onForward={history.forward}
                   panelOpen={rightOpen}
                   onTogglePanel={
                     panelAllowed
@@ -3521,12 +3533,7 @@ export function App() {
                 </div>
               </div>
             )}
-            <CommandPalette
-              open={paletteOpen}
-              onOpenChange={setPaletteOpen}
-              commands={paletteCommands}
-              startAt={paletteStart}
-            />
+            <CommandPalette ref={palette} commands={paletteCommands} />
             <QuickOpen
               open={quickOpen && canQuickOpen}
               onOpenChange={setQuickOpen}
@@ -3573,4 +3580,6 @@ export function App() {
       </BotPeersContext.Provider>
     </ArtifactsContext.Provider>
   );
+
+  return <Navigation params={navigation}>{shell}</Navigation>;
 }
