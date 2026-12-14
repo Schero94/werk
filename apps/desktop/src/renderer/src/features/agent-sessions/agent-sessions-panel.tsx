@@ -26,6 +26,8 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import {useArtifacts} from '@/features/artifacts/context';
+import {type Edge, SplitContextSubmenu} from '@/features/panes';
 import {local as localApi} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -92,11 +94,12 @@ function SessionContextMenu({
   children,
 }: {
   session: AgentSession;
-  onRun?: (command: string) => void;
+  onRun?: (command: string, split?: Edge) => void;
   onImport?: (session: AgentSession) => void;
   onOpen: (session: AgentSession) => void;
   children: ReactElement;
 }) {
+  const {canSplit} = useArtifacts();
   const command = onRun && resumeCommand(session);
   const canImport = Boolean(onImport && canImportToLoop(session));
 
@@ -113,9 +116,17 @@ function SessionContextMenu({
           </DropdownMenuItem>
         )}
         {command && (
-          <DropdownMenuItem onClick={() => onRun(command)}>
-            Resume in terminal
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem onClick={() => onRun(command)}>
+              Resume in terminal
+            </DropdownMenuItem>
+            {canSplit && (
+              <SplitContextSubmenu
+                label="Resume in split"
+                onSplit={edge => onRun(command, edge)}
+              />
+            )}
+          </>
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
@@ -149,7 +160,7 @@ function SessionRow({
   snippet?: string;
   showCwd: boolean;
   importing: boolean;
-  onRun?: (command: string) => void;
+  onRun?: (command: string, split?: Edge) => void;
   onImport?: (session: AgentSession) => void;
   onOpen: (session: AgentSession) => void;
 }) {
@@ -267,7 +278,7 @@ export function AgentSessionsPanel(props: {
   /** Whether the current workspace is a git repository (labels the local tab "This checkout" vs "This workspace"). */
   hasGit?: boolean;
   /** Runs a command (resuming a session) in a new terminal tab of the checkout; absent without a local host. */
-  onRun?: (command: string) => void;
+  onRun?: (command: string, split?: Edge) => void;
 }): ReactElement {
   const {place, active, hasGit = true, onRun} = props;
   const [scope, setScope] = useState<AgentSessionScope>('checkout');

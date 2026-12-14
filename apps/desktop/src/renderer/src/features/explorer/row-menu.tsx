@@ -2,10 +2,13 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import {type Edge, SplitContextSubmenu} from '@/features/panes';
 
-/** A tree row's right-click menu: new entries beside it, copy its path, reveal it, and (for an item) rename or delete it. */
+/** A tree row's right-click menu: open or split, new entries beside it, copy its path, reveal it, and (for an item) rename or delete it. */
 export function RowMenuContent({
   canReveal,
+  onOpen,
+  onSplit,
   onNewFile,
   onNewFolder,
   onCopyPath,
@@ -16,6 +19,8 @@ export function RowMenuContent({
   onDelete,
 }: {
   canReveal: boolean;
+  onOpen?: () => void;
+  onSplit?: (edge: Edge) => void;
   onNewFile: () => void;
   onNewFolder: () => void;
   onCopyPath?: () => void;
@@ -25,6 +30,7 @@ export function RowMenuContent({
   onDuplicate?: () => void;
   onDelete?: () => void;
 }) {
+  const hasOpenActions = Boolean(onOpen) || Boolean(onSplit);
   const hasPathActions =
     Boolean(onCopyPath) ||
     Boolean(onCopyRelativePath) ||
@@ -35,6 +41,13 @@ export function RowMenuContent({
 
   return (
     <>
+      {hasOpenActions && (
+        <>
+          {onOpen && <DropdownMenuItem onClick={onOpen}>Open</DropdownMenuItem>}
+          {onSplit && <SplitContextSubmenu onSplit={onSplit} />}
+          <DropdownMenuSeparator />
+        </>
+      )}
       <DropdownMenuItem onClick={onNewFile}>New File</DropdownMenuItem>
       <DropdownMenuItem onClick={onNewFolder}>New Folder</DropdownMenuItem>
       {hasPathActions && (

@@ -40,8 +40,10 @@ import {
 import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
+import {useArtifacts} from '@/features/artifacts/context';
 import {ContentSearch} from '@/features/explorer/content-search';
 import {RowMenuContent} from '@/features/explorer/row-menu';
+import type {Edge} from '@/features/panes';
 import {SidebarAction, SidebarScroll, SidebarSection} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
 import {notify} from '@/lib/notify';
@@ -148,7 +150,7 @@ export function ProjectTree({
   askNew?: boolean;
   selected: string | null;
   /** A file was clicked. */
-  onSelect: (path: string, newTab?: boolean) => void;
+  onSelect: (path: string, newTab?: boolean, split?: Edge) => void;
   /** Changes on each Cmd+Shift+F, to open a search in the files' contents. */
   search?: number;
   /**
@@ -323,6 +325,7 @@ export function ProjectTree({
   };
 
   // Opening a search (Cmd+Shift+F) swaps the tree for a search panel; focusSignal re-focuses it on each repeat press.
+  const {canSplit} = useArtifacts();
   const [searching, setSearching] = useState(false);
   const [focusSignal, setFocusSignal] = useState(0);
   useEffect(() => {
@@ -848,6 +851,12 @@ export function ProjectTree({
           <ContextMenuContent finalFocus={false}>
             <RowMenuContent
               canReveal={!!local()}
+              onOpen={e.dir ? undefined : () => onSelect(path, false)}
+              onSplit={
+                !e.dir && canSplit
+                  ? edge => onSelect(path, true, edge)
+                  : undefined
+              }
               onNewFile={() => startNew('new-file', newDir)}
               onNewFolder={() => startNew('new-folder', newDir)}
               onCopyPath={() => navigator.clipboard.writeText(path)}

@@ -9,6 +9,7 @@ import {cn} from 'cn';
 import {Maximize2Icon} from 'lucide-react';
 import {useRef, useState} from 'react';
 
+import {type Edge, WithSplitMenu} from '@/features/panes';
 import {previewSrc} from '@/lib/host';
 
 import {CodeGuideCard} from './code-guide-card';
@@ -38,10 +39,12 @@ function InlinePage({
   threadId,
   v,
   onOpen,
+  onSplit,
 }: {
   threadId: string;
   v: ArtifactVersion;
   onOpen: () => void;
+  onSplit?: (edge: Edge) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const mode = useColorMode();
@@ -74,13 +77,15 @@ function InlinePage({
         // The frame is see-through only while its colour scheme matches the page's.
         style={{height, colorScheme: mode}}
       />
-      <IconButton
-        label="Open in a tab"
-        onClick={onOpen}
-        className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
-      >
-        <Maximize2Icon size={12} />
-      </IconButton>
+      <WithSplitMenu openLabel="Open in tab" onOpen={onOpen} onSplit={onSplit}>
+        <IconButton
+          label="Open in a tab"
+          onClick={onOpen}
+          className="absolute top-0 right-0 bg-surface opacity-0 shadow-(--shadow-sm) transition-opacity group-hover/page:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
+        >
+          <Maximize2Icon size={12} />
+        </IconButton>
+      </WithSplitMenu>
     </div>
   );
 }
@@ -91,7 +96,7 @@ function InlinePage({
  * line that still opens it. Tries the assistant replaced within the same turn aren't shown at all.
  */
 export function ArtifactCard({callId}: {callId: string}) {
-  const {threadId, artifacts, onDraft, open} = useArtifacts();
+  const {threadId, artifacts, canSplit, onDraft, open} = useArtifacts();
   if (!threadId) return null;
   const group = artifacts.groupOf.get(callId);
   const artifact = group ? artifacts.byGroup.get(group) : undefined;
@@ -101,8 +106,11 @@ export function ArtifactCard({callId}: {callId: string}) {
   const count = artifact.versions.length;
   const several = v.pages.length > 1;
   // The newest version's card opens the tab following new versions; an older one's pins it.
-  const show = (page: number) =>
-    open({group, n: v === newest ? null : v.n, page});
+  const show = (page: number, split?: Edge) =>
+    open({group, n: v === newest ? null : v.n, page}, split);
+
+  const splitOf = (page: number) =>
+    canSplit ? (edge: Edge) => show(page, edge) : undefined;
 
   if (v.kind === 'code-guide')
     return (
@@ -110,41 +118,57 @@ export function ArtifactCard({callId}: {callId: string}) {
         version={v}
         replacedBy={v !== newest ? newest.n : undefined}
         onOpen={() => show(0)}
+        onSplit={splitOf(0)}
       />
     );
 
   if (supersededInTurn(artifact, v)) return null;
   if (v.inline)
-    return <InlinePage threadId={threadId} v={v} onOpen={() => show(0)} />;
+    return (
+      <InlinePage
+        threadId={threadId}
+        v={v}
+        onOpen={() => show(0)}
+        onSplit={splitOf(0)}
+      />
+    );
 
   if (v !== newest)
     return (
-      <button
-        type="button"
-        onClick={() => show(0)}
-        className="flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] border border-hairline-soft px-3 py-2 text-left transition-colors hover:bg-floor-hover"
+      <WithSplitMenu
+        openLabel="Open in tab"
+        onOpen={() => show(0)}
+        onSplit={splitOf(0)}
       >
-        <ArtifactIcon kind={v.kind} className="text-muted-ink" />
-        <span className="min-w-0 truncate type-small text-ink">{v.title}</span>
-        <span className="shrink-0 type-caption text-muted-ink">
-          v{v.n}
-          {several ? ` · ${v.pages.length} versions` : ''} · replaced by v
-          {newest.n}
-        </span>
-        <span className="flex-1" />
-        <span className="flex shrink-0 gap-1">
-          {v.pages.map(page => (
-            <Thumb
-              key={page.file}
-              src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
-              pageSrc={previewSrc(previewUrl(threadId, v.callId, page.file))}
-              label={page.label}
-              width={page.width}
-              className="h-5 rounded-[3px]"
-            />
-          ))}
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={() => show(0)}
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[12px] border border-hairline-soft px-3 py-2 text-left transition-colors hover:bg-floor-hover"
+        >
+          <ArtifactIcon kind={v.kind} className="text-muted-ink" />
+          <span className="min-w-0 truncate type-small text-ink">
+            {v.title}
+          </span>
+          <span className="shrink-0 type-caption text-muted-ink">
+            v{v.n}
+            {several ? ` · ${v.pages.length} versions` : ''} · replaced by v
+            {newest.n}
+          </span>
+          <span className="flex-1" />
+          <span className="flex shrink-0 gap-1">
+            {v.pages.map(page => (
+              <Thumb
+                key={page.file}
+                src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
+                pageSrc={previewSrc(previewUrl(threadId, v.callId, page.file))}
+                label={page.label}
+                width={page.width}
+                className="h-5 rounded-[3px]"
+              />
+            ))}
+          </span>
+        </button>
+      </WithSplitMenu>
     );
 
   return (
@@ -178,19 +202,27 @@ export function ArtifactCard({callId}: {callId: string}) {
                 ((page.width ?? DESKTOP_WIDTH) / DESKTOP_HEIGHT),
             }}
           >
-            <button
-              type="button"
-              aria-label={`Open ${page.label}`}
-              onClick={() => show(i)}
-              className="block cursor-zoom-in rounded-[8px] transition-shadow hover:shadow-(--shadow-md)"
+            <WithSplitMenu
+              openLabel="Open in tab"
+              onOpen={() => show(i)}
+              onSplit={splitOf(i)}
             >
-              <Thumb
-                src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
-                pageSrc={previewSrc(previewUrl(threadId, v.callId, page.file))}
-                label={page.label}
-                width={page.width}
-              />
-            </button>
+              <button
+                type="button"
+                aria-label={`Open ${page.label}`}
+                onClick={() => show(i)}
+                className="block cursor-zoom-in rounded-[8px] transition-shadow hover:shadow-(--shadow-md)"
+              >
+                <Thumb
+                  src={previewSrc(previewThumbUrl(threadId, v.callId, page))}
+                  pageSrc={previewSrc(
+                    previewUrl(threadId, v.callId, page.file),
+                  )}
+                  label={page.label}
+                  width={page.width}
+                />
+              </button>
+            </WithSplitMenu>
             {several && (
               <div className="flex h-5 items-center gap-1 px-0.5">
                 <span className="min-w-0 flex-1 truncate type-caption text-muted-ink">

@@ -23,6 +23,8 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import {useArtifacts} from '@/features/artifacts/context';
+import {type Edge, SplitContextSubmenu} from '@/features/panes';
 import {local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -78,11 +80,12 @@ function PortContextMenu({
   children,
 }: {
   port: ListeningPort;
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
   onStop: (port: ListeningPort) => void;
   onShowDetails: (port: ListeningPort) => void;
   children: ReactElement;
 }) {
+  const {canSplit} = useArtifacts();
   const url = urlFor(port);
   const canStop = port.ownedByPlace && port.pid !== null;
 
@@ -93,6 +96,9 @@ function PortContextMenu({
         <DropdownMenuItem onClick={() => onOpenUrl(url)}>
           Open in browser
         </DropdownMenuItem>
+        {canSplit && (
+          <SplitContextSubmenu onSplit={edge => onOpenUrl(url, edge)} />
+        )}
         <DropdownMenuItem
           onClick={() => void navigator.clipboard.writeText(url)}
         >
@@ -125,7 +131,7 @@ function ExpandedPortDetails({
   onStop,
 }: {
   port: ListeningPort;
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
   onStop?: (port: ListeningPort) => void;
 }) {
   const url = urlFor(port);
@@ -187,7 +193,7 @@ function CheckoutPortRow({
   port: ListeningPort;
   expanded: boolean;
   onToggle: () => void;
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
   onStop: (port: ListeningPort) => void;
   onShowDetails: (port: ListeningPort) => void;
 }) {
@@ -297,7 +303,7 @@ function FlatOtherPortRow({
   port: ListeningPort;
   expanded: boolean;
   onToggle: () => void;
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
   onStop: (port: ListeningPort) => void;
   onShowDetails: (port: ListeningPort) => void;
 }) {
@@ -353,7 +359,7 @@ function GroupedOtherSection({
   groups: PortGroup[];
   expandedKey: string | null;
   onToggleExpanded: (key: string) => void;
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
   onStop: (port: ListeningPort) => void;
   onShowDetails: (port: ListeningPort) => void;
 }) {
@@ -441,7 +447,7 @@ export function PortsPanel(props: {
   /** Whether the tab is in front, so it polls only while seen. */
   active: boolean;
   /** Opens a link (a server's address) in the app's browser. */
-  onOpenUrl: (url: string) => void;
+  onOpenUrl: (url: string, split?: Edge) => void;
 }): ReactElement {
   const {place, active, onOpenUrl} = props;
   const {ports, error, refresh, stop} = usePorts(place, active);

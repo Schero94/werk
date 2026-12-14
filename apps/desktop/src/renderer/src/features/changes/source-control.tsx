@@ -14,6 +14,7 @@ import {
   FilePlusIcon,
   FolderIcon,
   GitBranchIcon,
+  GitMergeIcon,
   ListIcon,
   LoaderIcon,
   MessageSquareIcon,
@@ -54,10 +55,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
+import {useArtifacts} from '@/features/artifacts/context';
 import {useChecks} from '@/features/checks/use-checks';
+import {type Edge, SplitContextSubmenu, WithSplitMenu} from '@/features/panes';
 import {
   BranchPicker,
   GitNotice,
+  hasConflicts,
   mainActions,
   type Notice,
   type PlaceAction,
@@ -199,6 +203,7 @@ export const SourceControl = memo(function SourceControl({
   onOpenFile,
   onViewAll,
   onAskAgent,
+  onOpenConflicts,
 }: {
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
@@ -227,10 +232,13 @@ export const SourceControl = memo(function SourceControl({
     stage: ChangeStage,
     base?: string,
     newTab?: boolean,
+    split?: Edge,
   ) => void;
   onViewAll: () => void;
   /** Send a prompt to the agent in the current thread (e.g. to fix a failing CI check). */
   onAskAgent?: (text: string) => void;
+  /** Opens the conflicts page for a checkout. */
+  onOpenConflicts?: (place: Place) => void;
 }) {
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
   const [grouped, setGrouped] = useStoredState(
@@ -400,22 +408,24 @@ export const SourceControl = memo(function SourceControl({
     ];
   }, [shownUnstaged]);
 
+  const {canSplit} = useArtifacts();
+
   const openUnstaged = useCallback(
-    (path: string, newTab?: boolean) =>
-      onOpenFile(path, 'unstaged', undefined, newTab),
+    (path: string, newTab?: boolean, split?: Edge) =>
+      onOpenFile(path, 'unstaged', undefined, newTab, split),
     [onOpenFile],
   );
 
   const openStaged = useCallback(
-    (path: string, newTab?: boolean) =>
-      onOpenFile(path, 'staged', undefined, newTab),
+    (path: string, newTab?: boolean, split?: Edge) =>
+      onOpenFile(path, 'staged', undefined, newTab, split),
     [onOpenFile],
   );
 
   const logBase = log?.base ?? undefined;
   const openBranch = useCallback(
-    (path: string, newTab?: boolean) =>
-      onOpenFile(path, 'branch', logBase, newTab),
+    (path: string, newTab?: boolean, split?: Edge) =>
+      onOpenFile(path, 'branch', logBase, newTab, split),
     [onOpenFile, logBase],
   );
 
@@ -637,16 +647,34 @@ export const SourceControl = memo(function SourceControl({
   const defaultBranch =
     placeStatus?.defaultBranch ?? log?.defaultBranch ?? null;
 
-  const currentBranch = log?.branch ?? placeStatus?.branch ?? null;
+  const currentPlaceStatus = panelWorktree
+    ? placeStatus?.worktrees[panelWorktree.id]
+    : placeStatus?.current;
+
+  const currentBranch =
+    log?.branch ??
+    panelWorktree?.repos[0]?.branch ??
+    placeStatus?.branch ??
+    null;
+
   const isBusy = git.busy !== null || actionBusy || fetching;
 
+  const openHereConflicts = useMemo(
+    () =>
+      onOpenConflicts && local
+        ? () => onOpenConflicts({...local, placement: pl})
+        : undefined,
+    [onOpenConflicts, local, pl],
+  );
+
   const panelActions: PlaceAction[] = useMemo(() => {
-    if (!project || !local || !currentBranch) return [];
+    if (!project || !local) return [];
     const onPull = () => void git.pull();
     const onPush = () => void git.push();
     const onFetch = () => void fetchRemote();
 
     if (panelWorktree) {
+      const wtBranch = currentBranch ?? panelWorktree.name;
       const wtBase =
         panelWorktree.repos[0]?.baseBranch ?? log?.base ?? defaultBranch;
 
@@ -659,7 +687,7 @@ export const SourceControl = memo(function SourceControl({
       return worktreeActions({
         project,
         worktree: panelWorktree,
-        branch: currentBranch,
+        branch: wtBranch,
         base: wtBase,
         defaultBranch,
         busy: isBusy,
@@ -671,6 +699,7 @@ export const SourceControl = memo(function SourceControl({
         onPull,
         onPush,
         onFetch,
+        onConflicts: openHereConflicts,
       });
     }
 
@@ -701,6 +730,7 @@ export const SourceControl = memo(function SourceControl({
       onPull,
       onPush,
       onFetch,
+      onConflicts: openHereConflicts,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- action closures invoke latest handlers
   }, [
@@ -714,6 +744,7 @@ export const SourceControl = memo(function SourceControl({
     hasUpstream,
     pl,
     log?.base,
+    openHereConflicts,
   ]);
 
   const discard = useCallback(
@@ -858,18 +889,25 @@ export const SourceControl = memo(function SourceControl({
       const {path, status, lines} = row.item;
 
       return (
-        <FileRow
-          path={path}
-          status={status}
-          additions={lines?.additions}
-          deletions={lines?.deletions}
-          showDir={showDir}
-          indented={grouped}
-          onSelect={openBranch}
-        />
+        <WithSplitMenu
+          onOpen={() => openBranch(path)}
+          onSplit={canSplit ? edge => openBranch(path, true, edge) : undefined}
+        >
+          <div>
+            <FileRow
+              path={path}
+              status={status}
+              additions={lines?.additions}
+              deletions={lines?.deletions}
+              showDir={showDir}
+              indented={grouped}
+              onSelect={openBranch}
+            />
+          </div>
+        </WithSplitMenu>
       );
     },
-    [showDir, grouped, openBranch],
+    [showDir, grouped, openBranch, canSplit],
   );
 
   const tabs = [
@@ -1108,6 +1146,28 @@ export const SourceControl = memo(function SourceControl({
               </div>
             )}
           </>
+        )}
+
+        {currentPlaceStatus && hasConflicts(currentPlaceStatus) && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-(--radius-sm) border border-attention-ring bg-surface px-2.5 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <GitMergeIcon size={13} className="shrink-0 text-attention-ink" />
+              <span className="truncate text-[12px] font-medium text-ink">
+                {currentPlaceStatus.conflicts > 0
+                  ? `${currentPlaceStatus.conflicts} ${currentPlaceStatus.conflicts === 1 ? 'file has' : 'files have'} conflicts`
+                  : 'Merge or rebase in progress'}
+              </span>
+            </div>
+            {openHereConflicts && (
+              <button
+                type="button"
+                onClick={openHereConflicts}
+                className="shrink-0 cursor-pointer rounded-(--radius-xs) bg-attention px-2 py-0.5 text-[11.5px] font-medium text-on-attention transition-opacity hover:opacity-90"
+              >
+                Resolve
+              </button>
+            )}
+          </div>
         )}
 
         {git.error ? (
@@ -1436,6 +1496,12 @@ export const SourceControl = memo(function SourceControl({
                             busy={busy}
                             canDiscard={false}
                             onOpen={() => openStaged(activeStagedMenuPath)}
+                            onSplit={
+                              canSplit
+                                ? edge =>
+                                    openStaged(activeStagedMenuPath, true, edge)
+                                : undefined
+                            }
                             onStage={() => unstageOne(activeStagedMenuPath)}
                           />
                         )}
@@ -1558,6 +1624,16 @@ export const SourceControl = memo(function SourceControl({
                             busy={busy}
                             canDiscard={canDiscard}
                             onOpen={() => openUnstaged(activeWorkingMenuPath)}
+                            onSplit={
+                              canSplit
+                                ? edge =>
+                                    openUnstaged(
+                                      activeWorkingMenuPath,
+                                      true,
+                                      edge,
+                                    )
+                                : undefined
+                            }
                             onStage={() => stageOne(activeWorkingMenuPath)}
                             onDiscard={() => discardOne(activeWorkingMenuPath)}
                           />
@@ -1681,6 +1757,18 @@ export const SourceControl = memo(function SourceControl({
         <GitNotice
           notice={actionNotice}
           onDismiss={gone => setActionNotice(n => (n === gone ? null : n))}
+          onResolveManually={
+            onOpenConflicts && local
+              ? () =>
+                  onOpenConflicts({
+                    projectId: local.projectId,
+                    worktreeId: actionNotice.inLocal
+                      ? null
+                      : (actionNotice.worktreeId ?? local.worktreeId),
+                    placement: actionNotice.placement ?? pl,
+                  })
+              : undefined
+          }
           onFix={
             actionNotice.result?.blocked && actionNotice.again
               ? () => {
@@ -1960,6 +2048,7 @@ function FileRowMenu({
   busy,
   canDiscard,
   onOpen,
+  onSplit,
   onStage,
   onDiscard,
 }: {
@@ -1969,12 +2058,14 @@ function FileRowMenu({
   busy: boolean;
   canDiscard: boolean;
   onOpen: () => void;
+  onSplit?: (edge: Edge) => void;
   onStage: () => void;
   onDiscard?: () => void;
 }) {
   return (
     <>
       <DropdownMenuItem onClick={onOpen}>Open</DropdownMenuItem>
+      {onSplit && <SplitContextSubmenu onSplit={onSplit} />}
       <DropdownMenuItem onClick={() => void copyPath(path)}>
         Copy path
       </DropdownMenuItem>

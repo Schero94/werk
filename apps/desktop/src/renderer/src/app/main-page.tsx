@@ -575,7 +575,7 @@ export function NewArtifact({
   return (
     <NewArtifactPage
       openTabs={openTabs}
-      onOpenTab={leaving((id: string) => showTab(id))}
+      onOpenTab={leaving(showNew)}
       onNewThread={nav.newThread && leaving(nav.newThread)}
       folders={folders}
       artifacts={[...artifacts.byGroup.values()].map(a => {

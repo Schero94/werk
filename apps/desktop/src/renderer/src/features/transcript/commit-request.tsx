@@ -7,6 +7,7 @@ import {useId, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {useArtifacts} from '@/features/artifacts/context';
+import {WithSplitMenu} from '@/features/panes';
 import {cn} from '@/lib/utils';
 
 import type {CommitOutcome} from './commit-outcomes';
@@ -178,7 +179,7 @@ function byFolder(paths: string[]): [string, string[]][] {
  */
 function Folder({dir, names}: {dir: string; names: string[]}) {
   const [open, setOpen] = useState(false);
-  const {openFile} = useArtifacts();
+  const {openFile, canSplit} = useArtifacts();
 
   return (
     <div>
@@ -211,14 +212,23 @@ function Folder({dir, names}: {dir: string; names: string[]}) {
           {names.map(name => (
             <li key={name} className="flex min-w-0 pr-2.5 pl-[42px]">
               {openFile ? (
-                <button
-                  type="button"
-                  onClick={() => openFile(dir === './' ? name : dir + name)}
-                  className="min-w-0 cursor-pointer truncate rounded-sm py-px text-left font-mono text-[11.5px] text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
-                  title={`Open ${dir + name}`}
+                <WithSplitMenu
+                  onOpen={() => openFile(dir === './' ? name : dir + name)}
+                  onSplit={
+                    canSplit
+                      ? edge => openFile(dir === './' ? name : dir + name, edge)
+                      : undefined
+                  }
                 >
-                  {name}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => openFile(dir === './' ? name : dir + name)}
+                    className="min-w-0 cursor-pointer truncate rounded-sm py-px text-left font-mono text-[11.5px] text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus-ring"
+                    title={`Open ${dir + name}`}
+                  >
+                    {name}
+                  </button>
+                </WithSplitMenu>
               ) : (
                 <span
                   className="truncate py-px font-mono text-[11.5px] text-ink"

@@ -138,7 +138,7 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
   const open = isOpen(expanded, keys);
   const [renderBody, setRenderBody] = useState(open);
   const path = toolCallSubject(item.input) ?? '';
-  const {openCommand} = useArtifacts();
+  const {openCommand, canSplit} = useArtifacts();
   const command = item.tool === 'run_command' ? commandInput(item.input) : null;
   const shown = command ? commandState(item) : null;
   const job = shown?.job;
@@ -294,6 +294,11 @@ export function ToolRow({item}: {item: Extract<Item, {kind: 'tool'}>}) {
             quoteItem={item.id}
             onOpenTab={
               openCommand && (() => openCommand(item.id, command.command))
+            }
+            onSplitTab={
+              openCommand && canSplit
+                ? edge => openCommand(item.id, command.command, edge)
+                : undefined
             }
           />
         </div>

@@ -23,6 +23,8 @@ interface Options {
   onNewKey(): void;
   /** Cmd+T: the new-artefact tab. */
   onNewTabKey(): void;
+  /** Cmd+D (right) and Cmd+Shift+D (bottom): splits the focused pane with the new-artefact page. */
+  onSplitKey(edge: 'right' | 'bottom'): void;
   /** Cmd+,: Settings. */
   onSettingsKey(): void;
   /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
@@ -55,6 +57,7 @@ export function useAppShortcuts({
   onPanelKey,
   onNewKey,
   onNewTabKey,
+  onSplitKey,
   onSettingsKey,
   onCycleTab,
   onPickTab,
@@ -163,6 +166,22 @@ export function useAppShortcuts({
     e.preventDefault();
     e.stopPropagation();
     palette.current?.toggle();
+  });
+
+  // Cmd+D (split right) and Cmd+Shift+D (split down), as in iTerm: opens the new-artefact page in a split pane.
+  useCaptureKey(e => {
+    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    if (!mod || e.altKey || e.code !== 'KeyD') return;
+    // On non-Mac, Ctrl+D in a terminal sends EOF to the shell.
+    if (
+      !isMac() &&
+      !e.shiftKey &&
+      (e.target as Element | null)?.closest?.('.xterm')
+    )
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    onSplitKey(e.shiftKey ? 'bottom' : 'right');
   });
 
   // Cmd+E (Ctrl+E elsewhere) opens the palette on every thread, to switch by typing part of a title or place.

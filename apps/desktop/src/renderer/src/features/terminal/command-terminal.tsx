@@ -10,6 +10,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
+import {type Edge, WithSplitMenu} from '@/features/panes';
 import {describeQuote} from '@/lib/comments-message';
 import {host as rokura} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
@@ -150,6 +151,7 @@ export function CommandTerminal({
   failed,
   fill = false,
   onOpenTab,
+  onSplitTab,
   quoteItem,
 }: {
   /** The tool call it shows in the transcript, so a quote of its output can scroll back to it. */
@@ -170,6 +172,7 @@ export function CommandTerminal({
   fill?: boolean;
   /** Opens the output full size in its own tab; absent hides Open in tab. */
   onOpenTab?: () => void;
+  onSplitTab?: (edge: Edge) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const state = useRef<{
@@ -391,14 +394,20 @@ export function CommandTerminal({
         <div className="flex items-center gap-2 border-t border-hairline px-3.5 py-1 type-caption text-muted-soft">
           <span className="min-w-0 flex-1 truncate">{note}</span>
           {onOpenTab && (
-            <button
-              type="button"
-              onClick={onOpenTab}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-1.5 py-0.5 text-muted-ink transition-colors hover:bg-surface-strong hover:text-ink"
+            <WithSplitMenu
+              openLabel="Open in tab"
+              onOpen={onOpenTab}
+              onSplit={onSplitTab}
             >
-              <Maximize2Icon size={11} />
-              Open in tab
-            </button>
+              <button
+                type="button"
+                onClick={onOpenTab}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-sm) px-1.5 py-0.5 text-muted-ink transition-colors hover:bg-surface-strong hover:text-ink"
+              >
+                <Maximize2Icon size={11} />
+                Open in tab
+              </button>
+            </WithSplitMenu>
           )}
         </div>
       )}

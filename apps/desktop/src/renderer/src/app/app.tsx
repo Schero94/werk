@@ -121,6 +121,7 @@ import {
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
+  type Edge,
   keptFront,
   paneBodyStyle,
   PaneFrames,
@@ -750,16 +751,34 @@ export function App() {
   // The pins and colours the user gave tabs from their right-click menu.
   const marks = useTabMarks(explorerKey);
 
+  // When Cmd+D / Cmd+Shift+D opens New artefact in its own split pane, it holds a transient slot in the layout until
+  // something is picked or the page is closed.
+  const NEW_ARTIFACT_TAB = 'page:new-artifact';
+  const [newArtifactSplit, setNewArtifactSplit] = useState(false);
+  const pickingNew = Boolean(pageOf('new-artifact'));
+  const paneIds = useMemo(
+    () =>
+      newArtifactSplit && pickingNew
+        ? [...tabs.order, NEW_ARTIFACT_TAB]
+        : tabs.order,
+    [newArtifactSplit, pickingNew, tabs.order],
+  );
+
+  const tabGoneWithNew = useCallback(
+    (id: string) => id === NEW_ARTIFACT_TAB || tabs.gone(id),
+    [tabs],
+  );
+
   // The thread area's panes: the chat and the tabs can sit side by side or stacked, each pane with its own strip. The
   // view names one tab in front; its pane is the one with the focus, and the others show what they were left on.
   const panes = usePaneLayout({
     key: explorerKey,
-    ids: tabs.order,
+    ids: paneIds,
     viewTab: view.tab,
     select: selectTab,
     enabled: !isMobile,
     swaps: isFileTabId,
-    gone: tabs.gone,
+    gone: tabGoneWithNew,
     isBrowser: isBrowserTabId,
     // As the strips list them: the chat, the pinned tabs, then the rest.
     listed: ids =>
@@ -862,10 +881,12 @@ export function App() {
 
   // What's picked on the new-artefact page goes to the pane whose + opened it. The page left, however that was,
   // that pane is asked for nothing more: what opens next goes where it would have anyway.
-  const pickingNew = Boolean(pageOf('new-artifact'));
   const openNextIn = panes.openNextIn;
   useEffect(() => {
-    if (!pickingNew) openNextIn(null);
+    if (!pickingNew) {
+      openNextIn(null);
+      setNewArtifactSplit(false);
+    }
   }, [pickingNew, openNextIn]);
 
   // Put New artefact behind once a tab in its non-chat pane takes the focus; deciding after the layout renders avoids
@@ -918,20 +939,31 @@ export function App() {
   const openFileTab = fileTabs.open;
   const openCommandTab = commandTabs.open;
   const revealPath = tabs.revealPath;
+  const openInSplit = panes.openInSplit;
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
       artifacts,
+      canSplit: !isMobile,
       onDraft: draft,
       fix: artifactFix,
-      open: at => setActiveTabId(openArtifactTab(at)),
+      open: (at, split) => {
+        const id = openArtifactTab(at);
+        if (split) openInSplit(id, split);
+        else setActiveTabId(id);
+      },
       // A project file opens shown in the file tree; a cloud thread has no tree, so its tab names the path as given. A
       // folder's tab says it's a folder and where its files are, and the right panel opens on the tree with it open.
       openFile: threadId
-        ? path => {
+        ? (path, split) => {
+            const show = (id: string) => {
+              if (split) openInSplit(id, split);
+              else setActiveTabId(id);
+            };
+
             if (cloudThread) {
-              setActiveTabId(openFileTab(path));
+              show(openFileTab(path));
 
               return;
             }
@@ -943,34 +975,40 @@ export function App() {
                   setPanelOpen(true);
                   setPanelTab('files');
                   revealPath(dir, true);
-                  setActiveTabId(openFileTab(dir));
+                  show(openFileTab(dir));
 
                   return;
                 }
 
-                setActiveTabId(
+                show(
                   found
                     ? openProjectFile(`${found.folder}/${found.relative}`)
                     : openFileTab(path),
                 );
               },
-              () => setActiveTabId(openFileTab(path)),
+              () => show(openFileTab(path)),
             );
           }
         : undefined,
       openCommand: threadId
-        ? (callId, command) => setActiveTabId(openCommandTab(callId, command))
+        ? (callId, command, split) => {
+            const id = openCommandTab(callId, command);
+            if (split) openInSplit(id, split);
+            else setActiveTabId(id);
+          }
         : undefined,
     }),
     [
       threadId,
       artifacts,
+      isMobile,
       draft,
       artifactFix,
       openArtifactTab,
       openFileTab,
       openCommandTab,
       openProjectFile,
+      openInSplit,
       revealPath,
       setPanelOpen,
       setPanelTab,
@@ -1187,6 +1225,7 @@ export function App() {
     close(): void;
     newThread(): void;
     newTab(): void;
+    split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
     pickTab(n: number | 'last'): void;
@@ -1196,6 +1235,7 @@ export function App() {
     close: () => {},
     newThread: () => {},
     newTab: () => {},
+    split: () => {},
     settings: () => {},
     cycleTab: () => {},
     pickTab: () => {},
@@ -1216,6 +1256,10 @@ export function App() {
     onNewTabKey: () => {
       flushSync(followFrame);
       keys.current.newTab();
+    },
+    onSplitKey: edge => {
+      flushSync(followFrame);
+      keys.current.split(edge);
     },
     onSettingsKey: () => keys.current.settings(),
     onCycleTab: step => keys.current.cycleTab(step),
@@ -1288,7 +1332,7 @@ export function App() {
 
   /** Runs a command in a new terminal tab of the checkout in view, and brings the tab to the front. */
   const runInTerminal = useCallback(
-    async (command: string) => {
+    async (command: string, split?: Edge) => {
       if (!place || !shells || !explorerKey) return;
 
       try {
@@ -1298,28 +1342,30 @@ export function App() {
           source: 'user',
         });
 
-        selectTab(tab.id);
+        if (split) openInSplit(tab.id, split);
+        else selectTab(tab.id);
         // The shell starts once its tab is drawn; what's written before then is typed when it does.
         await shells.terminalWrite(tab.terminalId, `${command}\r`);
       } catch (err) {
         console.error(err);
       }
     },
-    [place, shells, explorerKey, selectTab],
+    [place, shells, explorerKey, openInSplit, selectTab],
   );
 
   /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
   const openBrowserTab = browserTabs.open;
   const openBesideChat = panes.openBesideChat;
   const openInBrowserTab = useCallback(
-    async (url: string, side = false) => {
+    async (url: string, side = false, split?: Edge) => {
       const id = local ? await openBrowserTab() : null;
       if (!id || !local) return void window.open(url, '_blank');
-      if (side) openBesideChat(id);
+      if (split) openInSplit(id, split);
+      else if (side) openBesideChat(id);
       selectTab(id);
       await local.browserNavigate(id, url);
     },
-    [local, openBrowserTab, openBesideChat, selectTab],
+    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
   );
 
   const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
@@ -1372,33 +1418,43 @@ export function App() {
   );
 
   const onSelectTreeFile = useCallback(
-    (path: string, newTab?: boolean) =>
-      setActiveTabId(
-        openFileTab(
-          path,
-          newTab ? undefined : {from: 'tree', keep: isFileTabDirty},
-        ),
-      ),
-    [setActiveTabId, openFileTab, isFileTabDirty],
+    (path: string, newTab?: boolean, split?: Edge) => {
+      const id = openFileTab(
+        path,
+        newTab || split ? undefined : {from: 'tree', keep: isFileTabDirty},
+      );
+
+      if (split) openInSplit(id, split);
+      else setActiveTabId(id);
+    },
+    [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
   );
 
   const onRunCommandInTerminal = useCallback(
-    (command: string) => {
-      void runInTerminal(command);
+    (command: string, split?: Edge) => {
+      void runInTerminal(command, split);
     },
     [runInTerminal],
   );
 
   const onOpenDiffFile = useCallback(
-    (path: string, stage: ChangeStage, base?: string, newTab?: boolean) =>
-      setActiveTabId(
-        openFileTab(path, {
-          ...(newTab ? {} : {from: 'tree', keep: isFileTabDirty}),
-          diff: stage,
-          base,
-        }),
-      ),
-    [setActiveTabId, openFileTab, isFileTabDirty],
+    (
+      path: string,
+      stage: ChangeStage,
+      base?: string,
+      newTab?: boolean,
+      split?: Edge,
+    ) => {
+      const id = openFileTab(path, {
+        ...(newTab || split ? {} : {from: 'tree', keep: isFileTabDirty}),
+        diff: stage,
+        base,
+      });
+
+      if (split) openInSplit(id, split);
+      else setActiveTabId(id);
+    },
+    [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
   );
 
   const onViewAllChanges = useCallback(
@@ -1414,8 +1470,8 @@ export function App() {
   );
 
   const onOpenPortUrl = useCallback(
-    (url: string) => {
-      void openInBrowserTab(url);
+    (url: string, split?: Edge) => {
+      void openInBrowserTab(url, false, split);
     },
     [openInBrowserTab],
   );
@@ -1484,6 +1540,7 @@ export function App() {
     onOpenDiffFile,
     onViewAllChanges,
     onAskAgentText,
+    onOpenConflicts: target => openConflicts(target),
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -1590,8 +1647,10 @@ export function App() {
     newArtifactOpen && newArtifactPane && newArtifactPane.id !== panes.chatPane,
   );
 
-  const showingNewArtifactInOtherPane =
-    showingNewArtifact && newArtifactInOtherPane;
+  const showingNewArtifactInOtherPane = Boolean(
+    newArtifactInOtherPane &&
+    (showingNewArtifact || newArtifactPane?.front === NEW_ARTIFACT_TAB),
+  );
 
   // A tab is in front of the conversation in its own pane, covering it. With the area split that's not the same as a
   // tab having the focus: the conversation can be in view beside it.
@@ -1953,6 +2012,8 @@ export function App() {
 
       newArtifactIn(pane);
     },
+    // Cmd+D (right) and Cmd+Shift+D (down) split the focused pane and open the new-artefact page in it.
+    split: edge => splitNewArtifact(edge),
     // Cmd+, opens Settings on the tab it was last left on, from wherever the user is.
     settings: () => openSettings(),
     cycleTab: step => {
@@ -2563,6 +2624,24 @@ export function App() {
     openPage({kind: 'new-artifact'});
   };
 
+  /** Splits the focused pane on `edge` and opens the new-artefact page inside the new pane. */
+  const splitNewArtifact = (edge: Edge) => {
+    if (!showingStrip || isMobile) return;
+    const beside =
+      showingNewArtifactInOtherPane && !showingTab && newArtifactPane
+        ? newArtifactPane.id
+        : panes.focus;
+
+    const created = panes.openInSplit(NEW_ARTIFACT_TAB, edge, beside, {
+      focus: false,
+    });
+
+    if (!created) return;
+    setNewArtifactSplit(true);
+    panes.openNextIn(created, {beside, edge});
+    openPage({kind: 'new-artifact'});
+  };
+
   const goToStop = (stop: string) => {
     const page = threadPages.find(p => p.id === stop);
     if (stop === CHAT) toChat();
@@ -2677,7 +2756,7 @@ export function App() {
           chat={hasChat}
           focused={
             split
-              ? showingNewArtifactInOtherPane && !showingTab
+              ? showingNewArtifact && newArtifactInOtherPane && !showingTab
                 ? pane.id === newArtifactPane?.id
                 : pane.id === panes.focus
               : undefined

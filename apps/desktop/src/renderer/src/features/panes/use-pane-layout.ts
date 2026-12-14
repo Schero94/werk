@@ -13,6 +13,7 @@ import {
   kept,
   type Listed,
   moveTab,
+  openInSplit as openInSplitLayout,
   type PaneLayout,
   paneOf,
   type PaneResize,
@@ -109,8 +110,13 @@ export function usePaneLayout({
   // Tabs on their way out: a terminal or a browser page closes a moment after it was asked to, and must not be
   // taken for one that just opened in the meantime.
   const [closing, setClosing] = useState(NONE);
-  // The pane whose + was pressed, while the page it opened is still there to pick from.
-  const [asked, setAsked] = useState<{key: string; pane: string} | null>(null);
+  // The pane whose + was pressed (or a split pane created for New artefact), while the page is still open.
+  const [asked, setAsked] = useState<{
+    key: string;
+    pane: string;
+    split?: {beside: string; edge: Edge};
+  } | null>(null);
+
   // A tab picked there that isn't open yet (a terminal or a browser page arrives a moment later): it goes to that
   // pane as it does, and whatever else opens meanwhile (the agent's page) goes where it would have. No other thread
   // has a tab of its id, so it's found in whichever is shown when it arrives: the one it was picked in, come back
@@ -339,6 +345,47 @@ export function usePaneLayout({
   );
 
   /**
+   * Opens a tab in a new pane on one edge of `beside` (defaults to the focused pane). Returns the new pane's id, or
+   * null when the layout didn't change (mobile, or `tab` is already the only tab in `beside`).
+   */
+  const openInSplit = useCallback(
+    (
+      tab: string,
+      edge: Edge,
+      beside?: string,
+      options?: {focus?: boolean},
+    ): string | null => {
+      const {resolved, enabled, listed} = now.current;
+      if (!enabled) return null;
+      const target = beside ?? resolved.focus;
+      const next = openInSplitLayout(
+        resolved.layout,
+        tab,
+        target,
+        edge,
+        isOpen,
+        listed,
+      );
+
+      if (next === resolved.layout) {
+        if (options?.focus !== false) focusOn(tab);
+
+        return null;
+      }
+
+      commit(next);
+
+      if (options?.focus !== false) {
+        focusOn(tab);
+        setRefocusing(tab);
+      }
+
+      return paneOf(next, tab) ?? null;
+    },
+    [now, isOpen, commit, focusOn],
+  );
+
+  /**
    * Takes tabs that are closing out of their panes. When one of them had the focus, the tab beside it takes it, or
    * with its pane gone, the pane in focus before. `then` names a tab that stays to give the focus to instead.
    */
@@ -409,26 +456,38 @@ export function usePaneLayout({
     [now, commit, isBrowser],
   );
 
-  /** Says whose + was pressed: what's picked from the page it opened is for that pane, until the page is left (null). */
+  /** Says whose + was pressed (or split pane opened): what's picked there goes to that pane, until left (null). */
   const openNextIn = useCallback(
-    (pane: string | null) => {
+    (pane: string | null, split?: {beside: string; edge: Edge}) => {
       const {key} = now.current;
-      setAsked(pane && key ? {key, pane} : null);
+      setAsked(pane && key ? {key, pane, split} : null);
     },
     [now],
   );
 
   /**
    * Puts a tab that was opened for a pane (as `openingIn` named it) in it: at once when it has a place in another of
-   * the panes shown, or else as it arrives, which may be after the thread shown has changed.
+   * the panes shown, or else as it arrives, which may be after the thread shown has changed. When a transient split
+   * pane collapsed while an async tab (terminal/browser) was opening, re-creates the split on the same edge.
    */
   const putIn = useCallback(
-    (tab: string, at: {key: string; pane: string}) => {
-      const from = paneOf(now.current.resolved.layout, tab);
-      if (from === undefined) setBound({...at, tab});
+    (
+      tab: string,
+      at: {key: string; pane: string; split?: {beside: string; edge: Edge}},
+    ) => {
+      const {layout} = now.current.resolved;
+
+      if (!(at.pane in layout.panes)) {
+        if (at.split) openInSplit(tab, at.split.edge, at.split.beside);
+
+        return;
+      }
+
+      const from = paneOf(layout, tab);
+      if (from === undefined) setBound({key: at.key, pane: at.pane, tab});
       else if (from !== at.pane) moveTo(tab, at.pane);
     },
-    [now, moveTo],
+    [now, moveTo, openInSplit],
   );
 
   /**
@@ -476,6 +535,7 @@ export function usePaneLayout({
     openBesideChat,
     moveTo,
     splitOff,
+    openInSplit,
     close,
     resizeTo,
     endResize,

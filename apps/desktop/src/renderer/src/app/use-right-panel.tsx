@@ -7,6 +7,7 @@ import {ProjectTree} from '@/features/artifacts';
 import {SourceControl} from '@/features/changes';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
+import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {SchedulesPanel} from '@/features/threads/schedules-panel';
@@ -35,10 +36,10 @@ export interface UseRightPanelOptions {
   onAskedNewFile: () => void;
   createFile: (path: string) => Promise<string | null>;
   selectedTreePath: string | null;
-  onSelectTreeFile: (path: string, newTab?: boolean) => void;
+  onSelectTreeFile: (path: string, newTab?: boolean, split?: Edge) => void;
   fileSearch: number;
   place: Place | null;
-  localTerminalRunner: ((command: string, label?: string) => void) | undefined;
+  localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
   gitAt: Checkout | null;
   currentProject: Project | undefined;
   localPlace: Place | null;
@@ -54,7 +55,8 @@ export interface UseRightPanelOptions {
   onOpenDiffFile: SourceControlProps['onOpenFile'];
   onViewAllChanges: () => void;
   onAskAgentText: (prompt: string) => void;
-  onOpenPortUrl: (url: string) => void;
+  onOpenConflicts?: SourceControlProps['onOpenConflicts'];
+  onOpenPortUrl: (url: string, split?: Edge) => void;
   /** The open thread, for its Schedules tab; null when none is open or it's a bot's conversation. */
   scheduleThreadId: string | null;
   scheduleThreadStatus: ThreadSummary['status'] | undefined;
@@ -101,6 +103,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     onOpenDiffFile,
     onViewAllChanges,
     onAskAgentText,
+    onOpenConflicts,
     onOpenPortUrl,
     scheduleThreadId,
     scheduleThreadStatus,
@@ -164,6 +167,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           onOpenFile={onOpenDiffFile}
           onViewAll={onViewAllChanges}
           onAskAgent={onAskAgentText}
+          onOpenConflicts={onOpenConflicts}
         />
       ),
       ports: (
@@ -229,6 +233,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       onOpenDiffFile,
       onViewAllChanges,
       onAskAgentText,
+      onOpenConflicts,
       onOpenPortUrl,
       scheduleThreadId,
       scheduleThreadStatus,

@@ -30,6 +30,7 @@ import {scrollParent} from '@/components/scroll-row-into-view';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
+import {WithSplitMenu} from '@/features/panes';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -735,25 +736,31 @@ export function ViewedToggle({
 /** Copies text, showing a tick for a moment after. Shown while the pointer is over the file header (group/header). */
 /** Opens the whole file, as it is now, in its own tab next to the chat. */
 function OpenFileButton({path}: {path: string}) {
-  const {openFile} = useArtifacts();
+  const {openFile, canSplit} = useArtifacts();
   if (!openFile) return null;
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <button
-            type="button"
-            aria-label="View whole file"
-            className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
-            onClick={() => openFile(path)}
-          />
-        }
-      >
-        <FileTextIcon size={14} />
-      </TooltipTrigger>
-      <TooltipContent>View whole file</TooltipContent>
-    </Tooltip>
+    <WithSplitMenu
+      openLabel="View whole file"
+      onOpen={() => openFile(path)}
+      onSplit={canSplit ? edge => openFile(path, edge) : undefined}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label="View whole file"
+              className="shrink-0 cursor-pointer rounded p-1 text-muted-ink opacity-0 transition-opacity group-hover/header:opacity-100 hover:bg-floor-hover hover:text-ink focus-visible:opacity-100"
+              onClick={() => openFile(path)}
+            />
+          }
+        >
+          <FileTextIcon size={14} />
+        </TooltipTrigger>
+        <TooltipContent>View whole file</TooltipContent>
+      </Tooltip>
+    </WithSplitMenu>
   );
 }
 

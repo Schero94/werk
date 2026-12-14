@@ -395,6 +395,31 @@ export function splitTab(
 }
 
 /**
+ * Opens a tab in a new pane on one edge of `beside`. When `tab` is already placed in a pane, it moves out of that
+ * pane (as `splitTab` does); when it isn't placed yet (just opened), a new pane is created for it beside `beside`.
+ */
+export function openInSplit(
+  layout: PaneLayout,
+  tab: string,
+  beside: string,
+  edge: Edge,
+  open: Open,
+  listed?: Listed,
+): PaneLayout {
+  if (!layout.panes[beside]) return layout;
+  if (paneOf(layout, tab) !== undefined)
+    return splitTab(layout, tab, beside, edge, open, listed);
+
+  const id = freshId(layout, 'p');
+
+  return {
+    root: withPaneBeside(layout.root, beside, id, edge, freshId(layout, 's')),
+    panes: {...layout.panes, [id]: {tabs: [tab], front: tab}},
+    recent: [id, ...layout.recent.filter(p => p !== id)],
+  };
+}
+
+/**
  * Closes a tab. `focus` is what takes the focus when the tab had it: its pane's new front, or with its pane gone,
  * the front of the pane that had the focus before.
  */

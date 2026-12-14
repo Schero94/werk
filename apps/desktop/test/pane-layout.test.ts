@@ -10,6 +10,7 @@ import {
   kept,
   leaves,
   moveTab,
+  openInSplit,
   type PaneLayout,
   resizeSplit,
   resolve,
@@ -564,4 +565,23 @@ test('a layout read back is checked before it is used', () => {
   assert.ok(!isPaneLayout({root: {kind: 'pane', id: 'p1'}, panes: {}}));
   assert.ok(!isPaneLayout({...layout, panes: {p1: layout.panes.p1}}));
   assert.ok(!isPaneLayout(null));
+});
+
+test('openInSplit places a new tab in a new pane on the requested edge and moves an existing tab', () => {
+  // Brand-new tab beside a single-tab pane (only Chat open): creates a new pane to the right.
+  const base = start();
+  const right = openInSplit(base, 'a', 'p1', 'right', all);
+  assert.deepEqual(drawn(right, ['a'], 'a'), ['[chat]', '[a]']);
+
+  // Brand-new tab stacked below the new pane: creates a vertical split on p2.
+  const down = openInSplit(right, 'b', 'p2', 'bottom', all);
+  assert.deepEqual(drawn(down, ['a', 'b'], 'b'), ['[chat]', '[a]', '[b]']);
+
+  // Already-open tab moved out of a multi-tab pane into a split.
+  const two = start('a', 'b');
+  const moved = openInSplit(two, 'b', 'p1', 'left', all);
+  assert.deepEqual(drawn(moved, ['a', 'b'], 'b'), ['[b]', '[chat] a']);
+
+  // Sole tab in its own pane cannot split away from itself.
+  assert.equal(openInSplit(right, 'a', 'p2', 'right', all), right);
 });

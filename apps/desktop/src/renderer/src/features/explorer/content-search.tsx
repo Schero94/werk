@@ -11,6 +11,8 @@ import {
 import {type ComponentProps, useEffect, useMemo, useRef, useState} from 'react';
 
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useArtifacts} from '@/features/artifacts/context';
+import {type Edge, WithSplitMenu} from '@/features/panes';
 import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -51,9 +53,10 @@ export function ContentSearch({
 }: {
   /** Changes each time the search should take focus (opened via Cmd+Shift+F). */
   focusSignal: number;
-  onOpen: (path: string, newTab?: boolean) => void;
+  onOpen: (path: string, newTab?: boolean, split?: Edge) => void;
   onClose: () => void;
 }) {
+  const {canSplit} = useArtifacts();
   const [query, setQuery] = useState('');
   const [searchResult, setSearchResult] = useState<{
     key: string;
@@ -253,22 +256,24 @@ export function ContentSearch({
               {path}
             </p>
             {ms.map((m, i) => (
-              <button
+              <WithSplitMenu
                 key={i}
-                type="button"
-                onClick={e => onOpen(m.path, e.metaKey || e.ctrlKey)}
-                onContextMenu={e => {
-                  if (!e.ctrlKey) return;
-                  e.preventDefault();
-                  onOpen(m.path, true);
-                }}
-                className="flex w-full cursor-pointer items-baseline gap-2 truncate rounded-(--radius-sm) px-3 py-0.5 text-left type-small text-body-strong hover:bg-floor-hover"
+                onOpen={() => onOpen(m.path, false)}
+                onSplit={
+                  canSplit ? edge => onOpen(m.path, true, edge) : undefined
+                }
               >
-                <span className="shrink-0 tabular-nums text-muted-soft">
-                  {m.line}
-                </span>
-                <span className="min-w-0 truncate">{m.text}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={e => onOpen(m.path, e.metaKey || e.ctrlKey)}
+                  className="flex w-full cursor-pointer items-baseline gap-2 truncate rounded-(--radius-sm) px-3 py-0.5 text-left type-small text-body-strong hover:bg-floor-hover"
+                >
+                  <span className="shrink-0 tabular-nums text-muted-soft">
+                    {m.line}
+                  </span>
+                  <span className="min-w-0 truncate">{m.text}</span>
+                </button>
+              </WithSplitMenu>
             ))}
           </div>
         ))}

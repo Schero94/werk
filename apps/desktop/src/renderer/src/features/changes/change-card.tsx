@@ -1,6 +1,7 @@
 import {Fragment} from 'react';
 
 import {useArtifacts} from '@/features/artifacts/context';
+import {WithSplitMenu} from '@/features/panes';
 
 import {DiffStat, FilePath} from './diff-stat';
 import {CodeViewer, DiffViewer} from './lazy-viewers';
@@ -12,18 +13,23 @@ export interface SnippetEdit {
 
 /** The header's path; clicking it opens the whole file in its own tab next to the chat, when there's a thread to open it in. */
 export function OpenablePath({path}: {path: string}) {
-  const {openFile} = useArtifacts();
+  const {openFile, canSplit} = useArtifacts();
   if (!openFile || !path) return <FilePath path={path} />;
 
   return (
-    <button
-      type="button"
-      className="flex min-w-0 cursor-pointer rounded text-left hover:underline focus-visible:underline"
-      title={`Open ${path}`}
-      onClick={() => openFile(path)}
+    <WithSplitMenu
+      onOpen={() => openFile(path)}
+      onSplit={canSplit ? edge => openFile(path, edge) : undefined}
     >
-      <FilePath path={path} />
-    </button>
+      <button
+        type="button"
+        className="flex min-w-0 cursor-pointer rounded text-left hover:underline focus-visible:underline"
+        title={`Open ${path}`}
+        onClick={() => openFile(path)}
+      >
+        <FilePath path={path} />
+      </button>
+    </WithSplitMenu>
   );
 }
 

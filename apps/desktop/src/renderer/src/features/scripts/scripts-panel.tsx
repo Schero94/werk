@@ -24,6 +24,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useArtifacts} from '@/features/artifacts/context';
+import {type Edge, WithSplitMenu} from '@/features/panes';
 import {cn} from '@/lib/utils';
 
 import {useScripts} from './use-scripts';
@@ -74,7 +76,7 @@ export function ScriptsPanel({
 }: {
   place: Place | null;
   active: boolean;
-  onOpenInTerminal?: (command: string) => void;
+  onOpenInTerminal?: (command: string, split?: Edge) => void;
 }) {
   const {
     scripts,
@@ -92,6 +94,7 @@ export function ScriptsPanel({
     stop,
   } = useScripts(place, active);
 
+  const {canSplit} = useArtifacts();
   const [tab, setTab] = useState<ScriptsTab>('scripts');
   const [creating, setCreating] = useState(false);
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null);
@@ -862,23 +865,33 @@ export function ScriptsPanel({
               </Tooltip>
 
               {onOpenInTerminal && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label="Run this command in a new terminal tab"
-                        onClick={() => onOpenInTerminal(drawerItem.command)}
-                        className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
-                      />
-                    }
-                  >
-                    <ExternalLinkIcon size={11} />
-                  </TooltipTrigger>
-                  <TooltipContent side="top">
-                    Run this command in a new terminal tab
-                  </TooltipContent>
-                </Tooltip>
+                <WithSplitMenu
+                  openLabel="Open in terminal"
+                  onOpen={() => onOpenInTerminal(drawerItem.command)}
+                  onSplit={
+                    canSplit
+                      ? edge => onOpenInTerminal(drawerItem.command, edge)
+                      : undefined
+                  }
+                >
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label="Run this command in a new terminal tab"
+                          onClick={() => onOpenInTerminal(drawerItem.command)}
+                          className="flex size-5 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
+                        />
+                      }
+                    >
+                      <ExternalLinkIcon size={11} />
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      Run this command in a new terminal tab
+                    </TooltipContent>
+                  </Tooltip>
+                </WithSplitMenu>
               )}
             </div>
           </div>

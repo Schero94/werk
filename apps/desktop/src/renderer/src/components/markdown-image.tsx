@@ -3,6 +3,7 @@ import {type JSX, useEffect, useRef, useState} from 'react';
 import type {ExtraProps} from 'react-markdown';
 
 import {useArtifacts} from '@/features/artifacts/context';
+import {WithSplitMenu} from '@/features/panes';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -148,7 +149,7 @@ function WorkspaceImage({
   candidatesKey: string;
   cacheKey: string;
 }) {
-  const {openFile} = useArtifacts();
+  const {openFile, canSplit} = useArtifacts();
 
   const [state, setState] = useState<CachedImage | 'pending'>(() => {
     if (!candidatesKey) return {status: 'error'};
@@ -251,17 +252,23 @@ function WorkspaceImage({
   if (!openFile) return image;
 
   return (
-    <button
-      type="button"
-      title={title ?? 'Open image in tab'}
-      onClick={e => {
-        if (onClick) onClick(e as never);
-        if (e.defaultPrevented || e.currentTarget.closest('a')) return;
-        openFile(state.path);
-      }}
-      className="my-2 block max-w-full cursor-zoom-in border-0 bg-transparent p-0 text-left focus-visible:rounded-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+    <WithSplitMenu
+      openLabel="Open image in tab"
+      onOpen={() => openFile(state.path)}
+      onSplit={canSplit ? edge => openFile(state.path, edge) : undefined}
     >
-      {image}
-    </button>
+      <button
+        type="button"
+        title={title ?? 'Open image in tab'}
+        onClick={e => {
+          if (onClick) onClick(e as never);
+          if (e.defaultPrevented || e.currentTarget.closest('a')) return;
+          openFile(state.path);
+        }}
+        className="my-2 block max-w-full cursor-zoom-in border-0 bg-transparent p-0 text-left focus-visible:rounded-[6px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        {image}
+      </button>
+    </WithSplitMenu>
   );
 }

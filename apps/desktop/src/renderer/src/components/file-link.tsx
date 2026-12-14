@@ -9,6 +9,15 @@ import {type ReactNode, useEffect, useState} from 'react';
 
 import {FolderIcon} from '@/components/icons';
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -18,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {useArtifacts} from '@/features/artifacts/context';
+import {SplitContextSubmenu, SplitDropdownSubmenu} from '@/features/panes';
 import {host, local as localApi} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
@@ -45,7 +55,8 @@ export function FileLink({
   const primary = stripLocation(path.trim());
   const extrasKey =
     fallbackPaths?.map(p => stripLocation(p.trim())).join('\0') ?? '';
-  const {openFile} = useArtifacts();
+
+  const {openFile, canSplit} = useArtifacts();
   // Opening, revealing and the browser all hand the file to an app on the host's machine.
   const local = localApi();
   const [found, setFound] = useState<{
@@ -96,20 +107,69 @@ export function FileLink({
         the line drops below the sentence as a centred block. A span wraps with the text around it; Base UI still gives
         it the button role, focus and Enter/Space.
       */}
-      <DropdownMenuTrigger
-        nativeButton={false}
-        render={
-          <span
-            title={`${found.folder}/${found.relative}`}
-            className={cn(
-              'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
-              className,
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={
+            <DropdownMenuTrigger
+              nativeButton={false}
+              render={
+                <span
+                  title={`${found.folder}/${found.relative}`}
+                  className={cn(
+                    'cursor-pointer wrap-anywhere underline decoration-link-underline/40 decoration-dotted underline-offset-3 hover:decoration-current hover:decoration-solid data-popup-open:decoration-current',
+                    className,
+                  )}
+                />
+              }
+            />
+          }
+        >
+          {children}
+        </ContextMenuTrigger>
+        <ContextMenuContent className="w-auto min-w-52">
+          <ContextMenuGroup>
+            <ContextMenuLabel className="max-w-80 truncate font-mono">
+              {found.relative}
+            </ContextMenuLabel>
+            {openFile && (
+              <ContextMenuItem onClick={() => openFile(found.target)}>
+                {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
+                {found.dir ? 'Show in Files' : 'Open as artifact'}
+              </ContextMenuItem>
             )}
-          />
-        }
-      >
-        {children}
-      </DropdownMenuTrigger>
+            {openFile && canSplit && !found.dir && (
+              <SplitContextSubmenu
+                onSplit={edge => openFile(found.target, edge)}
+              />
+            )}
+            {local && (
+              <>
+                {!found.dir && (
+                  <ContextMenuItem onClick={() => open('browser')}>
+                    <GlobeIcon />
+                    Open in browser
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem onClick={() => open('reveal')}>
+                  <FolderIcon />
+                  {revealLabel(host.platform)}
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => open('default')}>
+                  <ExternalLinkIcon />
+                  Open in default app
+                </ContextMenuItem>
+              </>
+            )}
+          </ContextMenuGroup>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            onClick={() => void navigator.clipboard.writeText(found.relative)}
+          >
+            <CopyIcon />
+            Copy path
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
       <DropdownMenuContent align="start" className="w-auto min-w-52">
         <DropdownMenuGroup>
           <DropdownMenuLabel className="max-w-80 truncate font-mono">
@@ -120,6 +180,11 @@ export function FileLink({
               {found.dir ? <FolderTreeIcon /> : <PanelTopIcon />}
               {found.dir ? 'Show in Files' : 'Open as artifact'}
             </DropdownMenuItem>
+          )}
+          {openFile && canSplit && !found.dir && (
+            <SplitDropdownSubmenu
+              onSplit={edge => openFile(found.target, edge)}
+            />
           )}
           {local && (
             <>

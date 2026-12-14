@@ -8,6 +8,7 @@ import {CheckIcon, ExternalLinkIcon} from 'lucide-react';
 
 import {oneOf, useStoredState} from '@/app/use-stored-state';
 import {useArtifacts} from '@/features/artifacts/context';
+import {WithSplitMenu} from '@/features/panes';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -32,7 +33,7 @@ function shortPath(path: string): {dir: string; file: string} {
 
 /** One review thread: file path, author avatar, compact 3-line comment preview, and a link to GitHub. */
 function ThreadCard({thread, act}: {thread: PrThread; act: ActFn}) {
-  const {openFile} = useArtifacts();
+  const {openFile, canSplit} = useArtifacts();
   const first: PrComment | undefined = thread.comments[0];
   const replyCount = Math.max(0, thread.comments.length - 1);
   const path = thread.path;
@@ -46,17 +47,24 @@ function ThreadCard({thread, act}: {thread: PrThread; act: ActFn}) {
         <div className="min-w-0 flex-1">
           {path && parts ? (
             openFile ? (
-              <button
-                type="button"
-                onClick={() => openFile(path)}
-                title={path}
-                className="flex max-w-full cursor-pointer items-baseline gap-1 truncate font-mono text-[11px] hover:underline"
+              <WithSplitMenu
+                onOpen={() => openFile(path)}
+                onSplit={canSplit ? edge => openFile(path, edge) : undefined}
               >
-                <span className="font-medium text-ink">{parts.file}</span>
-                {parts.dir && (
-                  <span className="truncate text-muted-soft">{parts.dir}</span>
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => openFile(path)}
+                  title={path}
+                  className="flex max-w-full cursor-pointer items-baseline gap-1 truncate font-mono text-[11px] hover:underline"
+                >
+                  <span className="font-medium text-ink">{parts.file}</span>
+                  {parts.dir && (
+                    <span className="truncate text-muted-soft">
+                      {parts.dir}
+                    </span>
+                  )}
+                </button>
+              </WithSplitMenu>
             ) : (
               <span
                 title={path}
