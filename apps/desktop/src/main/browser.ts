@@ -4,6 +4,7 @@ import type {BrowserControl, BrowserPage} from '@n8n-loop/host';
 import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
 import {
   type BrowserWindow,
+  type BrowserWindowConstructorOptions,
   session,
   shell,
   type WebContents,
@@ -583,6 +584,77 @@ class BrowserTabView {
     this.popups.clear();
   }
 
+  /**
+   * Wires popup handling and navigation guards on a tab or popup WebContents.
+   * OAuth popups must not set `parent: this.host` or stay `fullscreenable`: on macOS,
+   * attaching a child window or opening a fullscreenable popup from a fullscreen window
+   * can merge it into the fullscreen Space and leave the entire Loop window black on `window.close()`.
+   */
+  private wirePopups(wc: WebContents): void {
+    wc.setWindowOpenHandler(({url, disposition, features}) => {
+      // Real popups (e.g. OAuth / Google Sign-In) need window.opener and window.close() to work.
+      if (
+        (disposition === 'new-window' || Boolean(features)) &&
+        /^(https?|about):/i.test(url)
+      ) {
+        const options: BrowserWindowConstructorOptions = {
+          width: 520,
+          height: 680,
+          autoHideMenuBar: true,
+          fullscreenable: false,
+          backgroundColor: '#ffffff',
+          webPreferences: {
+            partition: PARTITION,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        };
+
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: options,
+        };
+      }
+
+      // Regular target="_blank" links open in place, in the tab that opened them.
+      if (/^https?:/i.test(url)) void wc.loadURL(url);
+
+      return {action: 'deny'};
+    });
+
+    wc.on('did-create-window', popup => {
+      this.popups.add(popup);
+      let wasFocused = false;
+
+      popup.on('close', () => {
+        wasFocused = popup.isFocused();
+      });
+
+      popup.on('closed', () => {
+        this.popups.delete(popup);
+
+        if (
+          wasFocused &&
+          this.host &&
+          !this.host.isDestroyed() &&
+          !this.host.isMinimized()
+        ) {
+          this.host.show();
+        }
+      });
+
+      this.wirePopups(popup.webContents);
+    });
+
+    wc.on('will-navigate', e => {
+      if (!/^(https?|about):/i.test(e.url)) {
+        e.preventDefault();
+        if (/^mailto:/i.test(e.url)) void shell.openExternal(e.url);
+      }
+    });
+  }
+
   /** What the agent's browser tools call; the page is locked to the user while each runs. */
   readonly control: BrowserControl = Object.fromEntries(
     Object.entries(this.agentControl()).map(([name, fn]) => [
@@ -833,49 +905,7 @@ class BrowserTabView {
     });
 
     const wc = view.webContents;
-    wc.setWindowOpenHandler(({url, disposition, features}) => {
-      // Real popups (e.g. OAuth / Google Sign-In) need window.opener and window.close() to work.
-      if (
-        (disposition === 'new-window' || Boolean(features)) &&
-        /^(https?|about):/i.test(url)
-      ) {
-        return {
-          action: 'allow',
-          overrideBrowserWindowOptions: {
-            parent:
-              this.host && !this.host.isDestroyed() ? this.host : undefined,
-            width: 520,
-            height: 680,
-            autoHideMenuBar: true,
-            webPreferences: {
-              partition: PARTITION,
-              contextIsolation: true,
-              nodeIntegration: false,
-              sandbox: true,
-            },
-          },
-        };
-      }
-
-      // Regular target="_blank" links open in place, in the tab that opened them.
-      if (/^https?:/i.test(url)) void wc.loadURL(url);
-
-      return {action: 'deny'};
-    });
-
-    wc.on('did-create-window', popup => {
-      this.popups.add(popup);
-      popup.on('closed', () => {
-        this.popups.delete(popup);
-      });
-
-      popup.webContents.on('will-navigate', e => {
-        if (!/^(https?|about):/i.test(e.url)) {
-          e.preventDefault();
-          if (/^mailto:/i.test(e.url)) void shell.openExternal(e.url);
-        }
-      });
-    });
+    this.wirePopups(wc);
 
     // If page script calls window.close(), Electron detaches view.webContents; drop the dead view so the tab recovers.
     wc.once('destroyed', () => {
@@ -885,13 +915,6 @@ class BrowserTabView {
       this.view = null;
       this.dropOverlay();
       this.push();
-    });
-
-    wc.on('will-navigate', e => {
-      if (!/^(https?|about):/i.test(e.url)) {
-        e.preventDefault();
-        if (/^mailto:/i.test(e.url)) void shell.openExternal(e.url);
-      }
     });
 
     // Cmd+F and friends reach the page, not the app's renderer, while it has focus; find takes them here, as Chrome's
