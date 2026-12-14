@@ -174,19 +174,23 @@ export function NewWorktreeDialog({
   const all = useMemo(() => merge(found ?? []), [found]);
   const matches = useMemo(() => filter(all, query.trim()), [all, query]);
 
-  // When Local sits on the default branch, start new branches from origin/<default> so a stale local checkout doesn't
-  // hold them back (falling back to local when there is no origin/<default>).
+  // Always start new worktrees from origin/<default> so they begin from the latest default branch, regardless of what
+  // Local has checked out (falling back to the local default branch, then current when offline or without a remote).
   const createFrom = useMemo(() => {
-    if (!current || !found) return current;
-    const isDefault = found.some(
-      b => b.kind === 'local' && b.name === current && b.isDefault,
-    );
+    if (!found) return current;
+    const def = found.find(b => b.kind === 'local' && b.isDefault)?.name;
 
-    const remoteRef = `origin/${current}`;
-    const hasRemote =
-      isDefault && found.some(b => b.kind === 'remote' && b.name === remoteRef);
+    if (def) {
+      const remoteRef = `origin/${def}`;
 
-    return hasRemote ? remoteRef : current;
+      if (found.some(b => b.kind === 'remote' && b.name === remoteRef)) {
+        return remoteRef;
+      }
+
+      return def;
+    }
+
+    return current;
   }, [current, found]);
 
   // Spaces become dashes, since a branch name can't have them.

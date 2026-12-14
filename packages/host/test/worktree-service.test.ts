@@ -131,11 +131,17 @@ test('merging a worktree lands its branch on main, removes it and moves its thre
 });
 
 test('a worktree made from another branch merges into that branch, not the default one', async () => {
-  const {h, projectId, work, worktree, host} = await setup();
+  const {h, projectId, work, stored, host} = await setup();
   git(work, 'switch', '-q', '-c', 'stack');
   commit(work, 'base.txt', 'stack\n');
-  // Made while Local is on stack, so stack is its base.
-  const {id, path} = await worktree('child');
+  // Explicitly cut from stack, so stack is its base.
+  const created = await h.createWorktree(projectId, {
+    branch: 'child',
+    from: 'stack',
+  });
+
+  const id = created.worktreeId!;
+  const path = stored(id)!.repos[0]!.path;
   commit(path, 'child.txt', 'child\n');
   git(work, 'switch', '-q', 'main');
 
@@ -285,6 +291,7 @@ test('syncing brings the base branch into a worktree, and Local can bring main i
   assert.equal(nothing.message, 'Already up to date.');
 
   commit(work, 'base.txt', 'base\n');
+  git(work, 'push', '-q');
   const synced = await h.syncWorktree(projectId, id, {
     strategy: 'merge',
     commit: false,
@@ -417,6 +424,7 @@ test('a conflicting sync is left to resolve: listed, resolved file by file, then
   const {id, path} = await worktree('feat');
   commit(path, 'a.txt', 'feature\n');
   commit(work, 'a.txt', 'main\n');
+  git(work, 'push', '-q');
 
   const synced = await h.syncWorktree(projectId, id, {
     strategy: 'merge',
@@ -453,6 +461,7 @@ test('aborting conflicts puts the checkout back as it was', async () => {
   const {id, path} = await worktree('feat');
   commit(path, 'a.txt', 'feature\n');
   commit(work, 'a.txt', 'main\n');
+  git(work, 'push', '-q');
   const before = git(path, 'rev-parse', 'HEAD');
 
   await h.syncWorktree(projectId, id, {strategy: 'merge', commit: false});
@@ -463,6 +472,30 @@ test('aborting conflicts puts the checkout back as it was', async () => {
   assert.equal(aborted.checkouts.length, 0);
   assert.equal(git(path, 'rev-parse', 'HEAD'), before);
   assert.equal(readFileSync(join(path, 'a.txt'), 'utf8'), 'feature\n');
+
+  host.dispose();
+});
+
+test('createWorktree fetches and starts from the latest origin/main even when Local is on another branch', async () => {
+  const {dir, origin, work, worktree, host} = await setup();
+
+  // Put Local on a different branch with a local-only commit.
+  git(work, 'checkout', '-q', '-b', 'local-wip');
+  commit(work, 'local-wip.txt', 'wip\n');
+
+  // Advance origin/main from another clone.
+  const other = join(dir, 'other');
+  git(dir, 'clone', '-q', origin, other);
+  commit(other, 'latest-main.txt', 'from origin\n');
+  git(other, 'push', '-q');
+
+  const {path} = await worktree('fresh-feat');
+  assert.equal(
+    readFileSync(join(path, 'latest-main.txt'), 'utf8'),
+    'from origin\n',
+  );
+
+  assert.equal(existsSync(join(path, 'local-wip.txt')), false);
 
   host.dispose();
 });

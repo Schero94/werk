@@ -151,12 +151,21 @@ export function threadWorktreeHost(
         )
           throw new Error(`There's no branch called ${input.from}.`);
 
-        // A checkout not on a branch (detached) starts from the default one; the card says which.
-        const base = input.existing
-          ? null
-          : (input.from ??
-            (await g.currentBranch(first)) ??
-            (await g.defaultBranch(first)));
+        // New worktrees start from origin/<default> unless the caller asked for a specific base.
+        let base: string | null = null;
+
+        if (!input.existing) {
+          if (input.from) {
+            base = input.from;
+          } else {
+            const def = await g.defaultBranch(first);
+            const remoteDef = def ? `origin/${def}` : null;
+            base =
+              remoteDef && (await g.remoteBranchExists(first, remoteDef))
+                ? remoteDef
+                : (def ?? (await g.currentBranch(first)));
+          }
+        }
 
         return {
           action: 'create',
@@ -217,6 +226,14 @@ export function threadWorktreeHost(
         if (proposal.action === 'create') {
           const roots = await requireRoots(m);
           const id = randomUUID();
+
+          if (
+            !proposal.existing &&
+            (!proposal.base || proposal.base.startsWith('origin/'))
+          ) {
+            await wt.fetchDefaultBranches(roots, m.g);
+          }
+
           const repos = proposal.existing
             ? await wt.existingBranchWorktrees(
                 roots,
@@ -232,6 +249,7 @@ export function threadWorktreeHost(
                 proposal.base ?? undefined,
                 m.g,
                 m.copy,
+                {preferRemoteDefault: true},
               );
 
           store.addWorktree(proj.id, {

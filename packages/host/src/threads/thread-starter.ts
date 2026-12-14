@@ -80,19 +80,14 @@ export function threadStarterHost(
       return from;
     }
 
-    // The branch this thread works on, when the new one is in the same project here; else the default one.
-    const parent = own();
-    const here =
-      parent?.projectId === projectId && parent.placement === placement
-        ? parent.worktreeId
-          ? store
-              .project(projectId)
-              ?.worktrees?.find(w => w.id === parent.worktreeId)?.repos[0]
-              ?.branch
-          : await g.currentBranch(first)
-        : null;
+    // New worktrees start from origin/<default> unless the caller asked for a specific base.
+    const def = await g.defaultBranch(first);
+    const remoteDef = def ? `origin/${def}` : null;
+    const base =
+      remoteDef && (await g.remoteBranchExists(first, remoteDef))
+        ? remoteDef
+        : (def ?? (await g.currentBranch(first)));
 
-    const base = here ?? (await g.defaultBranch(first));
     if (!base) throw new Error('That project has no commits to branch from.');
 
     return base;
@@ -112,6 +107,11 @@ export function threadStarterHost(
       const m = machineFor(projectId, placement);
       const roots = await requireRoots(m);
       const id = randomUUID();
+
+      if (!existing && (!base || base.startsWith('origin/'))) {
+        await wt.fetchDefaultBranches(roots, m.g);
+      }
+
       const repos = existing
         ? await wt.existingBranchWorktrees(
             roots,
@@ -127,6 +127,7 @@ export function threadStarterHost(
             base ?? undefined,
             m.g,
             m.copy,
+            {preferRemoteDefault: true},
           );
 
       store.addWorktree(projectId, {

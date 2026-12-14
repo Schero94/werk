@@ -336,7 +336,7 @@ test('a place that is not offered is refused', async () => {
   );
 });
 
-test('with a branch, the thread starts in a new worktree cut from the branch this thread is on', async () => {
+test('with a branch, the thread starts in a new worktree cut from the default branch', async () => {
   const {host, store, app, repo, started} = await setup();
   git(repo, 'switch', '-q', '-c', 'spike');
 
@@ -346,7 +346,7 @@ test('with a branch, the thread starts in a new worktree cut from the branch thi
     branch: 'fix/login',
   });
 
-  assert.deepEqual(plan.newWorktree, {branch: 'fix/login', base: 'spike'});
+  assert.deepEqual(plan.newWorktree, {branch: 'fix/login', base: 'main'});
   assert.equal(plan.worktreeId, null);
   // Nothing is made until the user approves.
   assert.equal(store.project(app.id)!.worktrees?.length ?? 0, 0);
@@ -361,7 +361,7 @@ test('with a branch, the thread starts in a new worktree cut from the branch thi
   // Spawned in a new worktree/branch: detached from the spawning thread.
   assert.equal(child.startedBy, undefined);
   assert.deepEqual(started, [{threadId: plan.threadId, text: 'Fix login.'}]);
-  assert.match(text, /a new worktree on fix\/login, cut from spike/);
+  assert.match(text, /a new worktree on fix\/login, cut from main/);
   assert.match(text, /runs detached/);
   assert.equal(await host.check(), "This thread hasn't started any threads.");
 });

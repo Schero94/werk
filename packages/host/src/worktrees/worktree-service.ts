@@ -892,6 +892,10 @@ export function worktreeService(ctx: AppContext) {
         let repos: WorktreeRepo[];
 
         try {
+          if (!input.existing && !input.from) {
+            await wt.fetchDefaultBranches(roots, m.g);
+          }
+
           repos = input.existing
             ? await wt.existingBranchWorktrees(
                 roots,
@@ -907,6 +911,7 @@ export function worktreeService(ctx: AppContext) {
                 input.from,
                 m.g,
                 m.copy,
+                {preferRemoteDefault: true},
               );
         } catch (err) {
           throw placement === 'cloud' ? classifyCloudGitError(err) : err;
