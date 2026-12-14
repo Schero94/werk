@@ -39,6 +39,31 @@ importers:
         specifier: ^5.9.3
         version: 5.9.3
 
+  apps/cli:
+    dependencies:
+      '@ai-sdk/google-vertex':
+        specifier: ^5.0.146
+        version: 5.0.146(zod@4.6.5)
+      '@n8n-loop/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@n8n-loop/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@n8n-loop/sandbox':
+        specifier: workspace:*
+        version: link:../../packages/sandbox
+      ai:
+        specifier: ^7.0.181
+        version: 7.0.181(zod@4.6.5)
+    devDependencies:
+      '@n8n-loop/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+
   apps/desktop:
     dependencies:
       '@electric-sql/pglite':
