@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {
-  arrive,
-  mouseNavDirection,
-  type Steps,
-} from '../src/renderer/src/app/nav-history.ts';
+import {arrive, type Steps} from '../src/renderer/src/app/nav-history.ts';
 
 interface Place {
   thread: string;
@@ -110,13 +106,4 @@ test('no more than a hundred places are kept', () => {
   assert.equal(steps.stack.length, 100);
   assert.equal(steps.index, 99);
   assert.equal(steps.stack[0]!.thread, 't20');
-});
-
-test('mouse side buttons 3 and 4 map to back and forward, ignoring primary, middle and right buttons', () => {
-  assert.equal(mouseNavDirection(3), 'back');
-  assert.equal(mouseNavDirection(4), 'forward');
-  assert.equal(mouseNavDirection(0), null);
-  assert.equal(mouseNavDirection(1), null);
-  assert.equal(mouseNavDirection(2), null);
-  assert.equal(mouseNavDirection(5), null);
 });

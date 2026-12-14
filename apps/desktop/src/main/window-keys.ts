@@ -38,11 +38,3 @@ export function windowMouseNav(input: MouseInput): NavDirection | null {
 
   return null;
 }
-
-/** Windows AppCommand names for browser Back and Forward; null for every other command. */
-export function appCommandNav(command: string): NavDirection | null {
-  if (command === 'browser-backward') return 'back';
-  if (command === 'browser-forward') return 'forward';
-
-  return null;
-}

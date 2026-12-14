@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {
-  appCommandNav,
-  windowKeyPush,
-  windowMouseNav,
-} from '../src/main/window-keys.ts';
+import {windowKeyPush, windowMouseNav} from '../src/main/window-keys.ts';
 import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
 
 const input = (key: string, mods: Partial<Record<string, boolean>> = {}) => ({
@@ -112,11 +108,4 @@ test('main maps mouse Back and Forward side buttons on press and release, and le
   assert.equal(windowMouseNav({type: 'mouseMove', button: 'back'}), null);
   assert.equal(windowMouseNav({type: 'mouseWheel', button: 'back'}), null);
   assert.equal(windowMouseNav({type: 'mouseUp'}), null);
-});
-
-test('Windows app-command maps browser Back and Forward and ignores other commands', () => {
-  assert.equal(appCommandNav('browser-backward'), 'back');
-  assert.equal(appCommandNav('browser-forward'), 'forward');
-  assert.equal(appCommandNav('browser-refresh'), null);
-  assert.equal(appCommandNav('media-play-pause'), null);
 });

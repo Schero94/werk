@@ -17,7 +17,6 @@ import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
-import {mouseNavDirection} from './nav-history';
 import {panelShortcutLabel} from './panel-shortcut';
 import {useNavHistory} from './use-nav-history';
 
@@ -31,6 +30,11 @@ export function Navigation({
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
+  const latest = useLatest(history);
+  useEffect(
+    () => local()?.onNavHistory(direction => latest.current[direction]()),
+    [latest],
+  );
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
@@ -63,39 +67,6 @@ export function WindowBar({
   children?: ReactNode;
 }) {
   const history = useContext(History);
-  const latestHistory = useLatest(history);
-
-  // Mouse Back and Forward side buttons behave like the title-bar arrows. On desktop, main intercepts them on the
-  // app's own page (including inside preview and PDF frames) while leaving an embedded browser's native WebContentsView
-  // to navigate its own page history; the window listener covers synthetic DOM events and desktop web.
-  useEffect(() => {
-    const step = (direction: 'back' | 'forward') => {
-      if (direction === 'back') latestHistory.current?.back();
-      else latestHistory.current?.forward();
-    };
-
-    const offPush = local()?.onNavHistory(step);
-
-    const onMouse = (e: MouseEvent) => {
-      if (e.defaultPrevented) return;
-      const direction = mouseNavDirection(e.button);
-      if (!direction) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.type === 'mouseup') step(direction);
-    };
-
-    window.addEventListener('mousedown', onMouse, true);
-    window.addEventListener('mouseup', onMouse, true);
-    window.addEventListener('auxclick', onMouse, true);
-
-    return () => {
-      offPush?.();
-      window.removeEventListener('mousedown', onMouse, true);
-      window.removeEventListener('mouseup', onMouse, true);
-      window.removeEventListener('auxclick', onMouse, true);
-    };
-  }, [latestHistory]);
 
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
