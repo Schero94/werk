@@ -88,6 +88,7 @@ import {
   Composer,
   ComposerControls,
   ComposerDock,
+  ConflictTab,
   GitQueueBar,
   QueueBar,
   StaleBranchTab,
@@ -2205,6 +2206,16 @@ export function App() {
                   onRefresh={checkoutGit?.reload}
                 />
               )}
+              {!readOnlyLocal &&
+                conflicts.active &&
+                !showingConflicts &&
+                place && (
+                  <ConflictTab
+                    state={conflicts.state}
+                    count={conflicts.count}
+                    onResolve={() => openConflicts(place)}
+                  />
+                )}
               <ChangesBar
                 // A commit queued behind one thread's run mustn't go off in another thread.
                 key={session.threadId ?? 'new'}
