@@ -1,5 +1,4 @@
 import type {Project, Workspace} from '@n8n-loop/protocol/host-api/types';
-import {BotIcon, OrbitIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
@@ -7,7 +6,6 @@ import {ChevronLeftIcon} from '@/components/icons';
 import {type ProjectTabId, useProjectTabs} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import type {Place} from '@/lib/places';
-import {cn} from '@/lib/utils';
 
 import {HiddenPlaces, HomeColumn, ProjectColumn} from './project-column';
 import {
@@ -37,8 +35,7 @@ export function Sidebar({
   settingsTab,
   onSettingsTab,
   memoryNav,
-  botsNav,
-  modeSwitch,
+  botsSection,
   projectTab,
   projectName,
   onProjectTab,
@@ -65,16 +62,8 @@ export function Sidebar({
   onSettingsTab: (tab: SettingsTabId) => void;
   /** Non-null while the Memory page is open; the sidebar then shows its places. */
   memoryNav?: ReactNode;
-  /** Non-null while a Bots page or a bot's conversation is open; the sidebar then shows the active bot's profile. */
-  botsNav?: ReactNode;
-  /** The top Workspaces / Bots switch rendered above the workspace or bot column. */
-  modeSwitch?: {
-    mode: 'projects' | 'bots';
-    onProjects: () => void;
-    onBots: () => void;
-    projectsDot?: string | null;
-    botsDot?: string | null;
-  };
+  /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
+  botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
@@ -281,79 +270,14 @@ export function Sidebar({
     ? projectById.get(currentProjectId)
     : undefined;
 
-  const switchBar = modeSwitch && (
-    <div className="shrink-0 border-b border-hairline-soft px-2.5 py-2">
-      <div
-        role="tablist"
-        aria-label="Mode"
-        className="grid grid-cols-2 gap-0.5 rounded-[8px] border border-hairline-soft bg-[color-mix(in_oklab,var(--color-floor),var(--color-ink)_3%)] p-0.5"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={modeSwitch.mode === 'projects'}
-          onClick={modeSwitch.onProjects}
-          className={cn(
-            'relative flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
-            modeSwitch.mode === 'projects'
-              ? 'bg-selected text-ink shadow-(--shadow-card-edge)'
-              : 'text-muted-ink hover:text-ink',
-          )}
-        >
-          <OrbitIcon size={13} className="shrink-0" />
-          <span className="truncate">Workspaces</span>
-          {modeSwitch.mode === 'bots' && modeSwitch.projectsDot && (
-            <span
-              className={cn('absolute top-1 right-1', modeSwitch.projectsDot)}
-            />
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={modeSwitch.mode === 'bots'}
-          onClick={modeSwitch.onBots}
-          className={cn(
-            'relative flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] px-2 text-[12px] font-medium outline-none transition-[background-color,color,box-shadow] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-2 focus-visible:outline-focus-ring',
-            modeSwitch.mode === 'bots'
-              ? 'bg-selected text-ink shadow-(--shadow-card-edge)'
-              : 'text-muted-ink hover:text-ink',
-          )}
-        >
-          <BotIcon size={13} className="shrink-0" />
-          <span className="truncate">Bots</span>
-          {modeSwitch.mode === 'projects' && modeSwitch.botsDot && (
-            <span
-              className={cn('absolute top-1 right-1', modeSwitch.botsDot)}
-            />
-          )}
-        </button>
-      </div>
-    </div>
-  );
-
-  // Bots covers the column rather than replacing it, so going back finds it as it was left: scrolled where it was,
-  // without rebuilding its rows or replaying the usage chart.
   return (
-    <>
-      {botsNav && (
-        <SidebarFrame>
-          {switchBar}
-          {botsNav}
-        </SidebarFrame>
-      )}
-      {/* Hidden by visibility, not display: coming back from display:none restarts its CSS animations. */}
-      <SidebarFrame
-        inert={Boolean(botsNav)}
-        className={cn(botsNav && 'invisible absolute inset-y-0 left-0')}
-      >
-        {!botsNav && switchBar}
+    <SidebarFrame>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {shownProject ? (
           <ProjectColumn
             key={shownProject.id}
             project={shownProject}
             workspace={workspace}
-            footer={footer}
             onEditProject={onEditProject}
             onOpenThread={onOpenThread}
             onOpenConflicts={onOpenConflicts}
@@ -366,7 +290,6 @@ export function Sidebar({
               workspace={workspace}
               projectById={projectById}
               threads={liveThreads}
-              footer={footer}
               onNewThread={currentProject ? onNewThread : undefined}
               onOpenThread={onOpenThread}
             />
@@ -379,7 +302,9 @@ export function Sidebar({
             )}
           </>
         )}
-      </SidebarFrame>
-    </>
+      </div>
+      {botsSection}
+      {footer}
+    </SidebarFrame>
   );
 }

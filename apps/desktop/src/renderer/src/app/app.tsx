@@ -42,7 +42,6 @@ import {
 import {
   botPeers,
   BotRequestsScope,
-  BotsNav,
   confirmDeleteBot,
   FoldersPanel,
   lastBot,
@@ -108,7 +107,7 @@ import {useFeatureFlag} from '@/features/feature-flags';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
-import {type HubView, isBotsPage} from '@/features/hub';
+import type {HubView} from '@/features/hub';
 import {OpenMcpSettingsContext, useMcpIcons} from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {
@@ -135,8 +134,8 @@ import {
 } from '@/features/settings';
 import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
+  BotsSection,
   cachedWorktreeStatus,
-  sideNeed,
   canNewWorktree,
   requestNewWorktree,
   Sidebar,
@@ -536,7 +535,12 @@ export function App() {
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
   const blankKey = session?.projectId
-    ? newThreadKey(session.projectId, placeWorktreeId, placement)
+    ? newThreadKey(
+        session.projectId,
+        placeWorktreeId,
+        placement,
+        session.threadId ? null : (workspace?.activeDraftParentId ?? null),
+      )
     : null;
 
   const send: typeof sendMessage = useCallback(
@@ -885,6 +889,7 @@ export function App() {
           thread.projectId,
           thread.worktreeId ?? null,
           thread.placement ?? 'local',
+          thread.startedBy ?? null,
         ) &&
       thread.createdAt >= started.at - 1000
     ) {
@@ -1513,9 +1518,19 @@ export function App() {
           ),
         };
 
+  const activeIsBot = Boolean(
+    workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
+  );
+
   const sidebarWorkspace =
-    hubPage || showingUsage || editingProject === null
-      ? {...listedWorkspace, activeProjectId: null, activeThreadId: null}
+    hubPage || showingUsage || editingProject === null || activeIsBot
+      ? {
+          ...listedWorkspace,
+          activeProjectId: null,
+          activeThreadId: null,
+          overview: false,
+          board: false,
+        }
       : listedWorkspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
@@ -1692,52 +1707,36 @@ export function App() {
         )
       : undefined;
 
-  // The column lists the bots while a Bots page, or a bot's conversation opened from there, is in front.
-  const botsColumn =
-    !showingMemory &&
-    !showSettings &&
-    (isBotsPage(hubPage) ||
-      (column.bots &&
-        !hubPage &&
-        Boolean(openBotOf) &&
-        !showingUsage &&
-        editingProject === undefined));
+  const columnShown = isSidebarOpen('main');
+  const toggleSidebar = () => toggleSidebarIn('main');
 
-  // Bots remember whether the sidebar is shown apart from the rest of the app.
-  const sidebarScope = botsColumn ? 'bots' : 'main';
-  const columnShown = isSidebarOpen(sidebarScope);
-  const toggleSidebar = () => toggleSidebarIn(sidebarScope);
+  // The bot currently open in the main pane (its conversation or settings), highlighted in the Bots section.
+  const pickedBot =
+    showingMemory ||
+    showSettings ||
+    showingUsage ||
+    editingProject !== undefined
+      ? undefined
+      : hubPage?.page === 'bot'
+        ? hubPage.id
+          ? botsView?.bots.find(b => b.id === hubPage.id)
+          : undefined
+        : hubPage
+          ? undefined
+          : openBotOf;
 
-  // The bot Bots is on: the one whose settings or conversation are open. None on a new bot.
-  const pickedBot = !botsColumn
-    ? undefined
-    : hubPage?.page === 'bot'
-      ? hubPage.id
-        ? botsView?.bots.find(b => b.id === hubPage.id)
-        : undefined
-      : hubPage
-        ? undefined
-        : openBotOf;
-
-  // What the rail marks: the page in front, else what the column lists.
+  // What the rail marks: the page in front, else what the workspace column lists.
   const railView: RailView = showingMemory
     ? {kind: 'memory'}
     : showSettings
       ? {kind: 'settings'}
-      : botsColumn
-        ? {
-            kind: 'bots',
-            botId: pickedBot?.id ?? null,
-            creating: hubPage?.page === 'bot' && hubPage.id === null,
-          }
-        : showingUsage || editingProject !== undefined
-          ? {kind: 'none'}
-          : column.section.kind === 'home'
-            ? {kind: 'home'}
-            : {kind: 'project', projectId: column.section.projectId};
+      : showingUsage || editingProject !== undefined
+        ? {kind: 'none'}
+        : column.section.kind === 'home'
+          ? {kind: 'home'}
+          : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
-    if (isBotsPage(next)) column.openBots();
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
   };
 
@@ -1749,9 +1748,8 @@ export function App() {
     void host.openThread(id);
   };
 
-  // A bot's conversation, which stays under Bots.
+  // Opens a bot's conversation in the main pane while keeping the unified sidebar in place.
   const openBot = (bot: Bot) => {
-    column.openBots();
     rememberBot(bot.id);
     if (bot.threadId === session?.threadId)
       dispatch({type: 'uncover', kind: 'hub'});
@@ -1764,54 +1762,6 @@ export function App() {
     const bot = openBotOf ?? lastBot(botsView);
     if (bot) openBot(bot);
     else openHub({page: 'bot', id: null});
-  };
-
-  // Back from Bots (or switching to Workspaces): returns to where Workspaces was left, at the thread last open.
-  const openWorkspaces = () => {
-    if (botsColumn) column.leaveBots();
-    dispatch({type: 'leave'});
-    if (!openBotOf) return;
-
-    const page = column.lastPage;
-
-    // A draft, while it's still listed (not archived or sent).
-    if (page && 'draft' in page) {
-      const {projectId, worktreeId, placement: at} = page.draft;
-      const listed =
-        listedWorkspace.projects.some(p => p.id === projectId) &&
-        keptDrafts.has(newThreadKey(projectId, worktreeId, at ?? 'local'));
-
-      if (listed) {
-        void host.newThread(projectId, worktreeId ?? undefined, at);
-
-        return;
-      }
-    }
-
-    const last =
-      page && 'threadId' in page
-        ? listedWorkspace.threads.find(
-            t => t.id === page.threadId && !t.archivedAt,
-          )
-        : undefined;
-
-    if (last) {
-      void host.openThread(last.id);
-
-      return;
-    }
-
-    // With no thread left from before, the latest one, so the page matches the column.
-    let latest: ThreadSummary | null = null;
-
-    for (const t of listedWorkspace.threads) {
-      if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
-      if (!latest || t.updatedAt > latest.updatedAt) latest = t;
-    }
-
-    const first = listedWorkspace.projects[0];
-    if (latest) void host.openThread(latest.id);
-    else if (first) void host.newThread(first.id);
   };
 
   // Leaving a bot's settings, or a new bot's, lands on a conversation; with no bot left, on what was under the page.
@@ -3264,13 +3214,10 @@ export function App() {
                     threadsByProject={threadsByProject}
                     memorySuggestions={memory.pending.length}
                     creatingProject={editingProject === null}
-                    sidebarCollapsed={!columnShown}
                     onHome={() => {
                       column.openHome();
                       dispatch({type: 'leave'});
                     }}
-                    onProjects={openWorkspaces}
-                    onBots={openBots}
                     onProject={id => {
                       column.openProject(id);
                       dispatch({type: 'leave'});
@@ -3292,27 +3239,6 @@ export function App() {
                       void host.openBoard(p.id);
                     }}
                     onEditProject={openProject}
-                    bots={(botsView?.bots ?? []).map(b => ({
-                      bot: b,
-                      thread: botThreads.find(t => t.id === b.threadId),
-                    }))}
-                    onBot={id => {
-                      const bot = botsView?.bots.find(b => b.id === id);
-                      if (bot) openBot(bot);
-                    }}
-                    onNewBot={() => openHub({page: 'bot', id: null})}
-                    onBotSettings={bot => openHub({page: 'bot', id: bot.id})}
-                    onToggleBotMute={bot =>
-                      void host
-                        .muteBot(bot.id, !bot.muted)
-                        .catch((err: unknown) => console.error(err))
-                    }
-                    onDeleteBot={bot =>
-                      confirmDeleteBot(bot, () => {
-                        if (bot.id === pickedBot?.id) leaveBotPage(bot.id);
-                      })
-                    }
-                    onRunBotRoutine={runRoutineNow}
                     onMemory={openMemory}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
@@ -3342,50 +3268,31 @@ export function App() {
                         setSettingsProvider(null);
                         setSettingsTab(tab);
                       }}
-                      modeSwitch={{
-                        mode: botsColumn ? 'bots' : 'projects',
-                        onProjects: openWorkspaces,
-                        onBots: openBots,
-                        projectsDot: botsColumn
-                          ? (sideNeed(
-                              listedWorkspace.projects.flatMap(
-                                p => threadsByProject.get(p.id) ?? [],
-                              ),
-                            )?.dot ?? null)
-                          : null,
-                        botsDot: !botsColumn
-                          ? (sideNeed(botThreads)?.dot ?? null)
-                          : null,
-                      }}
-                      botsNav={
-                        botsColumn ? (
-                          <BotsNav
-                            view={botsView}
-                            threads={botThreads}
-                            projects={listedWorkspace.projects}
-                            botId={pickedBot?.id ?? null}
-                            creating={
-                              hubPage?.page === 'bot' && hubPage.id === null
-                            }
-                            onNewBot={() => openHub({page: 'bot', id: null})}
-                            onSettings={bot =>
-                              openHub({page: 'bot', id: bot.id})
-                            }
-                            onToggleMute={bot =>
-                              void host
-                                .muteBot(bot.id, !bot.muted)
-                                .catch((err: unknown) => console.error(err))
-                            }
-                            // Deleting the bot in front moves to another; any other leaves the page as it is.
-                            onDelete={bot =>
-                              confirmDeleteBot(bot, () => {
-                                if (bot.id === pickedBot?.id)
-                                  leaveBotPage(bot.id);
-                              })
-                            }
-                            onRunRoutine={runRoutineNow}
-                          />
-                        ) : null
+                      botsSection={
+                        <BotsSection
+                          bots={botsView?.bots ?? []}
+                          threads={botThreads}
+                          activeBotId={pickedBot?.id ?? null}
+                          onSelectBot={openBot}
+                          onNewBot={draft =>
+                            openHub({page: 'bot', id: null, draft})
+                          }
+                          onBotSettings={bot =>
+                            openHub({page: 'bot', id: bot.id})
+                          }
+                          onToggleBotMute={bot =>
+                            void host
+                              .muteBot(bot.id, !bot.muted)
+                              .catch((err: unknown) => console.error(err))
+                          }
+                          onDeleteBot={bot =>
+                            confirmDeleteBot(bot, () => {
+                              if (bot.id === pickedBot?.id)
+                                leaveBotPage(bot.id);
+                            })
+                          }
+                          onRunBotRoutine={runRoutineNow}
+                        />
                       }
                       memoryNav={
                         showingMemory ? (
