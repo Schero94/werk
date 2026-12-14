@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  besideChat,
   CHAT,
   closeTab,
   focusFront,
@@ -31,6 +32,38 @@ const drawn = (
   );
 
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9);
+
+test('links share a right pane whether the tab arrives before or after placement', () => {
+  const browser = (id: string) => id.startsWith('web');
+  const first = besideChat(resolve(undefined, [], null), 'web1', browser, 0.6);
+  const next = resolve(first, ['web1', 'web2'], null);
+  const both = besideChat(next, 'web2', browser, 0.5);
+  const shown = resolve(both, ['web1', 'web2'], 'web2');
+  assert.deepEqual(drawn(both, ['web1', 'web2'], 'web2'), [
+    '[chat]',
+    'web1 [web2]',
+  ]);
+
+  near(shown.panes[0]!.rect.w, 0.6);
+});
+
+test('a terminal above chat does not prevent reuse of the full-height browser on the right', () => {
+  const right = splitTab(start('term', 'web1'), 'web1', 'p1', 'right', all);
+  const stacked = splitTab(right, 'term', 'p1', 'top', all);
+  const ids = ['term', 'web1', 'web2'];
+  const next = besideChat(
+    resolve(stacked, ids, null),
+    'web2',
+    id => id.startsWith('web'),
+    0.5,
+  );
+
+  assert.deepEqual(drawn(next, ids, 'web2'), [
+    '[term]',
+    '[chat]',
+    'web1 [web2]',
+  ]);
+});
 
 test('a thread starts as one pane: the chat, then its tabs in the order they opened', () => {
   const r = resolve(undefined, ['a', 'b'], null);
