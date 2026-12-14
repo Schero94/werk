@@ -215,3 +215,90 @@ test('migrating v4 -> v5 appends Prepare PR and gates Proof on legacy 3-stage pr
     ['triage'],
   );
 });
+
+test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves custom ones', () => {
+  const oldPrepare = [
+    'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
+    '',
+    '- Bug fixes: reproduce the issue up to 3 ways (automated tests, standalone scripts, and the running app; stronger with all 3) and capture baseline failure evidence (logs, stack traces, outputs, and for any UI or interactive issue, a before video or screenshots from the running app so Proof has real baseline visuals to compare against).',
+    '- New features: gather the relevant codebase context, constraints, prior decisions, and edge cases needed to design the feature.',
+    '- Approach: outline which files or abstractions should own the change, which existing patterns to reuse, and why this fixes the root cause rather than patching a symptom.',
+    '',
+    'Explain what you found and verified in short, clear, readable terms without unnecessary prose. Address any relevant gaps raised by stage bots, then move this thread to Build with loop_board.',
+  ].join('\n');
+
+  const oldProof = [
+    'Collect concrete before/after proof for human review: videos, screenshots, interactive previews, benchmarks, and check or test outputs. Visual proof is essential for the end user to agree that the change actually fixes their issue.',
+    '',
+    'For any UI, visual, or user-facing behavior change, showcase before/after videos, screenshots, or an interactive comparison in a live preview card using show_page (build a folder in this thread’s pages folder with the video/image assets and an index.html comparison page, then pass dir to show_page) so the user can watch and inspect the fix directly in the UI. Pair it with show_view for scannable check results, metrics, and clickable links, and use interactive show_page previews or other UI elements whenever they help the user verify the outcome. Do not rely on prose or metrics tables alone when the user needs to see the behavior.',
+    '',
+    'Keep accompanying text brief and clear without unnecessary prose, with easy access to links, file paths, assets, or other evidence. Address any gaps raised by stage bots, then move this thread to Prepare PR with loop_board (it will pause for user approval before PR preparation begins).',
+  ].join('\n');
+
+  const oldPreparePr = [
+    'Prepare the pull request and shepherd it until CI and reviews are green.',
+    '',
+    '- Ticket: create a ticket if one does not already exist for this work, and assign it to yourself.',
+    '- Branch and PR: create or rename the branch from the ticket if not already using one, push it, and open the PR.',
+    '- CI and reviews: keep an eye on CI checks and review comments from Devhub or Cubic, and address any valid feedback.',
+    '- Do not stop until CI is green on both tests and reviews. Once everything is green and ready, ping the user with the PR and ticket links and call loop_board with action "move" to mark the task done.',
+  ].join('\n');
+
+  const migrated = migrateWorkspace({
+    version: 5,
+    projects: [
+      {
+        id: 'p-default',
+        name: 'Default',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {id: 'prepare', name: 'Prepare', prompt: oldPrepare, gate: 'auto'},
+            {id: 'build', name: 'Build', prompt: 'custom build', gate: 'auto'},
+            {id: 'proof', name: 'Proof', prompt: oldProof, gate: 'you'},
+            {
+              id: 'prepare-pr',
+              name: 'Prepare PR',
+              prompt: oldPreparePr,
+              gate: 'auto',
+            },
+          ],
+        },
+      },
+      {
+        id: 'p-custom',
+        name: 'Custom',
+        sources: [],
+        createdAt: 1,
+        board: {
+          stages: [
+            {
+              id: 'proof',
+              name: 'Proof',
+              prompt: 'my custom proof',
+              gate: 'you',
+            },
+          ],
+        },
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p-default',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  const stages = migrated.projects[0]!.board!.stages;
+  assert.match(
+    stages[0]!.prompt,
+    /Judge whether an issue is user-facing by its symptom/,
+  );
+  assert.equal(stages[1]!.prompt, 'custom build');
+  assert.match(stages[2]!.prompt, /Never fabricate synthetic UI mockups/);
+  assert.match(stages[3]!.prompt, /Publish evidence:/);
+  assert.equal(
+    migrated.projects[1]!.board!.stages[0]!.prompt,
+    'my custom proof',
+  );
+});
