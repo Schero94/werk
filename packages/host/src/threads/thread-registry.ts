@@ -3,6 +3,7 @@ import {
   type DurableCandidate,
   type ExtraTools,
   estimateContextBreakdown,
+  harnessSessionOptions,
   Jobs,
   MEMORY_EVENT,
   type Middleware,
@@ -296,12 +297,31 @@ export class ThreadRegistry {
     const own = this.deps.ownRules?.(meta.projectId) ?? null;
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
+    // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.
+    const harness = harnessSessionOptions({
+      model: {
+        model,
+        modelId,
+        providerOptions,
+        modelHarness,
+        inputs,
+        contextWindow,
+      },
+      // A bot's conversation keeps the policy it was given; other threads follow the app's.
+      policy: meta.policy ?? this.deps.settings.policy,
+      // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
+      limits: {
+        maxSteps: this.deps.settings.maxSteps,
+        maxImages: this.deps.settings.maxImages,
+      },
+      memory: memoryModel,
+      learnedLimits: this.learnedLimits,
+      loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
+    });
+
     t.session = new Session({
+      ...harness,
       id: threadId,
-      model,
-      modelId,
-      providerOptions,
-      modelHarness,
       sandbox,
       jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(
@@ -321,14 +341,6 @@ export class ThreadRegistry {
 
         return {id: saved.id, mediaType: saved.mediaType};
       },
-      modelInputs: inputs,
-      learnedLimits: this.learnedLimits,
-      ...(contextWindow ? {contextWindow} : {}),
-      // A bot's conversation keeps the policy it was given; other threads follow the app's.
-      policy: meta.policy ?? this.deps.settings.policy,
-      // A change in settings rebuilds the session (invalidateAll), so it applies from the next turn.
-      maxSteps: this.deps.settings.maxSteps,
-      maxImages: this.deps.settings.maxImages,
       ...(middleware?.length && {middleware}),
       quickReply: this.deps.quickReply?.(threadId),
       approvalTimeout: this.deps.approvalTimeout?.(threadId),
@@ -398,11 +410,10 @@ export class ThreadRegistry {
           ),
           this.live.get(threadId)?.events ?? [],
         ),
-      loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
       onEvent: event => this.onSessionEvent(threadId, event),
       onCheckpoint: checkpoint => this.journal(threadId, checkpoint),
       memory: {
-        ...(memoryModel && {model: memoryModel}),
+        ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
           longTerm: () => this.deps.longTerm!.render(meta.projectId),
         }),

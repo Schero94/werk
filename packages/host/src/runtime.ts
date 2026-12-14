@@ -3,17 +3,14 @@ import {basename} from 'node:path';
 
 import {
   type Catalog,
-  DEFAULT_SMALL_MODELS,
   effectiveContextWindow,
   type MemoryModel,
   type SubagentModel,
-  memoryLimits,
   type ModelConfig,
   type ModelKeys,
-  minimalReasoning,
   modelInputs,
+  resolveMemoryModel as resolveHarnessMemoryModel,
   resolveModel,
-  titleModelConfig,
   type UsageTags,
 } from '@n8n-loop/core';
 import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
@@ -219,20 +216,8 @@ function localSandbox(
   return sandbox;
 }
 
-const SMALL_MODEL_IDS = new Set(Object.values(DEFAULT_SMALL_MODELS));
-
-function isDefaultSmallModel(config: ModelConfig): boolean {
-  if (DEFAULT_SMALL_MODELS[config.providerId] === config.modelId) return true;
-  const leaf = config.modelId.split('/').pop() ?? config.modelId;
-
-  return SMALL_MODEL_IDS.has(leaf);
-}
-
 /**
- * The model observational memory's Observer and Reflector run on: the observer model the user picked, else the small
- * model they picked, else the thread provider's own small one (as for thread titles), else an enabled small model
- * (preferring the same provider/gateway before another connected provider). When none of those can be called, the
- * thread's model at its lowest reasoning effort: memory calls are quick jobs.
+ * The model observational memory's Observer and Reflector run on; see core's `resolveMemoryModel`, shared with the CLI.
  */
 export function resolveMemoryModel(
   settings: Pick<
@@ -243,82 +228,7 @@ export function resolveMemoryModel(
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
   tags: UsageTags,
 ): MemoryModel | undefined {
-  const ready = (
-    config: ModelConfig,
-    keys?: ModelKeys,
-    env?: NodeJS.ProcessEnv,
-  ): MemoryModel => {
-    // Each Observer and Reflector request is read once, so none of it is cached.
-    const {model, providerOptions} = resolveModel(
-      config,
-      keys,
-      env,
-      {oneShot: true},
-      tags,
-    );
-
-    // Its own window, not the thread's cap: that limits what the agent is sent, not what the Observer can read.
-    return {
-      id: config.id,
-      model,
-      providerOptions,
-      contextWindow: effectiveContextWindow(config),
-      // What it can write a reply and may think, so a rewrite is sized and timed to fit.
-      ...memoryLimits(config),
-    };
-  };
-
-  const candidates: Array<{
-    config: ModelConfig;
-    keys?: ModelKeys;
-    env?: NodeJS.ProcessEnv;
-  }> = [];
-
-  const chosen = settings.observerModel ?? settings.smallModel;
-
-  if (chosen) {
-    const conn = settings.connection(chosen.id);
-    if (conn) candidates.push({...conn, config: minimalReasoning(conn.config)});
-  } else {
-    const providerSmall = titleModelConfig(catalog, thread.config);
-
-    if (providerSmall.modelId !== thread.config.modelId) {
-      candidates.push({...thread, config: providerSmall});
-    } else if (!isDefaultSmallModel(thread.config)) {
-      // Gateways like Bifrost or OpenRouter aren't in DEFAULT_SMALL_MODELS: prefer an enabled small model on the same
-      // provider, then any other enabled small model, before falling back to the thread's flagship model.
-      const smalls = settings.models
-        .filter(isDefaultSmallModel)
-        .sort(
-          (a, b) =>
-            Number(b.providerId === thread.config.providerId) -
-            Number(a.providerId === thread.config.providerId),
-        );
-
-      for (const m of smalls) {
-        const conn = settings.connection(m.id);
-        if (conn)
-          candidates.push({...conn, config: minimalReasoning(conn.config)});
-      }
-    }
-  }
-
-  for (const candidate of candidates) {
-    try {
-      return ready(candidate.config, candidate.keys, candidate.env);
-    } catch (err) {
-      console.warn(
-        `Observational memory falls back from ${candidate.config.id}: ${(err as Error).message}`,
-      );
-    }
-  }
-
-  try {
-    return ready(minimalReasoning(thread.config), thread.keys, thread.env);
-  } catch {
-    // The thread can't run on it either; its own resolution reports why.
-    return undefined;
-  }
+  return resolveHarnessMemoryModel(settings, catalog, thread, tags);
 }
 
 /**

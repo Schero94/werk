@@ -11,9 +11,9 @@ import {
   configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
-  DEFAULT_MAX_IMAGES,
   DEFAULT_MODELS,
   findApiKey,
+  HARNESS_DEFAULTS,
   isBifrostAdapterSupported,
   listProviders,
   type ModelConfig,
@@ -131,7 +131,7 @@ interface StoredSettings {
   turnHistoryMB?: number;
   /** Model calls the agent may make per turn; 200 when absent. */
   maxSteps?: number;
-  /** Images and PDFs one request to the model may carry; `DEFAULT_MAX_IMAGES` when absent. */
+  /** Images and PDFs one request to the model may carry; `HARNESS_DEFAULTS.maxImages` when absent. */
   maxImages?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
@@ -428,15 +428,20 @@ export class SettingsStore {
   }
 
   get subagentMaxSteps(): number {
-    return this.data.subagentMaxSteps ?? 200;
+    return this.data.subagentMaxSteps ?? HARNESS_DEFAULTS.subagentMaxSteps;
   }
 
   get subagentTimeoutMinutes(): number {
-    return this.data.subagentTimeoutMinutes ?? 10;
+    return (
+      this.data.subagentTimeoutMinutes ??
+      HARNESS_DEFAULTS.subagentTimeoutMinutes
+    );
   }
 
   get subagentMaxConcurrent(): number {
-    return this.data.subagentMaxConcurrent ?? 4;
+    return (
+      this.data.subagentMaxConcurrent ?? HARNESS_DEFAULTS.subagentMaxConcurrent
+    );
   }
 
   get memoryAskFirst(): boolean {
@@ -478,11 +483,11 @@ export class SettingsStore {
   }
 
   get maxSteps(): number {
-    return this.data.maxSteps ?? 200;
+    return this.data.maxSteps ?? HARNESS_DEFAULTS.maxSteps;
   }
 
   get maxImages(): number {
-    return this.data.maxImages ?? DEFAULT_MAX_IMAGES;
+    return this.data.maxImages ?? HARNESS_DEFAULTS.maxImages;
   }
 
   /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */

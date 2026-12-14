@@ -2,10 +2,11 @@ import {
   agentTools,
   appTools,
   askUserTools,
+  harnessTools,
   memoryTools,
   mergeProviders,
-  runScriptTool,
   skillsForSession,
+  subagentLimits,
   type SubagentModelRequest,
   type ToolProvider,
 } from '@n8n-loop/core';
@@ -54,32 +55,32 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // every project.
     const onChanged = () => ctx.threads.invalidateAll();
 
-    const [skills, mcp, memory] = await Promise.all([
-      skillsForSession(
-        project.dirs,
-        undefined,
-        env.appSkillsDir,
-        // A reviewer may read skills but not write learned ones.
-        ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
-          learned && {store: learned, threadId})(),
-        ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
-        {
-          onUsed: scope =>
-            ctx.telemetry.track('skill_used', {
-              kind:
-                scope === 'app'
-                  ? 'built-in'
-                  : scope === 'learned'
-                    ? 'learned'
-                    : 'project',
-            }),
-          onChanged: action =>
-            ctx.telemetry.track(
-              action === 'create' ? 'skill_created' : 'skill_updated',
-              {source: 'agent'},
-            ),
-        },
-      ),
+    const skillOptions = {
+      projectDirs: project.dirs,
+      appDir: env.appSkillsDir,
+      // A reviewer may read skills but not write learned ones.
+      learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
+        learned && {store: learned, threadId})(),
+      sandbox: ctx.isCloudThread(threadId) ? sessionSandbox : undefined,
+      callbacks: {
+        onUsed: (scope: string) =>
+          ctx.telemetry.track('skill_used', {
+            kind:
+              scope === 'app'
+                ? 'built-in'
+                : scope === 'learned'
+                  ? 'learned'
+                  : 'project',
+          }),
+        onChanged: (action: 'create' | 'update') =>
+          ctx.telemetry.track(
+            action === 'create' ? 'skill_created' : 'skill_updated',
+            {source: 'agent'},
+          ),
+      },
+    };
+
+    const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
         store.thread(threadId)?.mcpServers,
@@ -134,41 +135,31 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       services: reviewer ? [] : (mcp.deferred ?? []),
       // A reviewer's subagents read, like it.
       fullAgents: !reviewer && settings.subagentAccess === 'thread',
-      maxSteps: settings.subagentMaxSteps,
-      timeoutMs: settings.subagentTimeoutMinutes * 60_000,
-      maxConcurrent: settings.subagentMaxConcurrent,
+      ...subagentLimits(settings),
       store: store.agentStore(threadId),
       parentId: threadId,
       onSpawn: onSubagentSpawn,
     });
 
     const review = reviewer && ctx.agentReviews.tools(threadId);
-    if (review) return mergeProviders(subagents, skills, review);
+
+    if (review) {
+      const s = skillOptions;
+      const skills = await skillsForSession(
+        s.projectDirs,
+        undefined,
+        s.appDir,
+        s.learned,
+        s.sandbox,
+        s.callbacks,
+      );
+
+      return mergeProviders(subagents, skills, review);
+    }
 
     const isBot = Boolean(ctx.bots.ofThread(threadId));
     const boardOn = settings.featureFlag('board');
-    const scriptModeOn = settings.featureFlag('scriptMode');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
-    const liveMcpNamespaces = () => mcp.liveDeferred?.() ?? mcp.deferred ?? [];
-    const scriptProvider: ToolProvider | undefined = scriptModeOn
-      ? {
-          omitBuiltins: true,
-          tools: {
-            run_script: runScriptTool({
-              namespaces: mcp.deferred ?? [],
-              liveNamespaces: liveMcpNamespaces,
-            }),
-          },
-          sections: [
-            {
-              slot: 'mcp',
-              title: 'Script mode',
-              body: 'Use `run_script` for all file reads, listings, searches, edits, image viewing (`fs.readImage`), shell commands, and multi-step MCP calls: run the whole workflow in one JS program (`fs.list`, `fs.read`, `fs.readImage`, `fs.search`, `fs.edit`, `fs.multiEdit`, `fs.write`, `sh`, and `call`/`ns.tool`) using `Promise.all` for independent calls. Never return whole file contents or raw API pages from `run_script`; keep raw data in `state`, extract only the relevant snippets/counts, and perform edits and verification inside the script.',
-            },
-          ],
-        }
-      : undefined;
-
     const botSettings = botSettingsTools({
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
@@ -185,29 +176,34 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           .map(({id, name}) => ({id, name})),
     });
 
-    return mergeProviders(
-      agentTools({
+    // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
+    const harness = await harnessTools({
+      subagents: {
         model,
         modelName,
         providerOptions,
         modelHarness,
         chooseModel,
         sandbox,
-        // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
-        services: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
         // A change rebuilds the session, so it applies from the thread's next message.
         fullAgents: settings.subagentAccess === 'thread',
-        scriptMode: scriptModeOn,
-        maxSteps: settings.subagentMaxSteps,
-        timeoutMs: settings.subagentTimeoutMinutes * 60_000,
-        maxConcurrent: settings.subagentMaxConcurrent,
+        limits: settings,
         store: store.agentStore(threadId),
         parentId: threadId,
         onSpawn: onSubagentSpawn,
-      }),
-      skills,
-      mcp,
-      ...(scriptProvider ? [scriptProvider] : []),
+      },
+      skills: skillOptions,
+      // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
+      services: {
+        provider: mcp,
+        namespaces: mcp.deferred ?? [],
+        live: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
+      },
+      scriptMode: settings.featureFlag('scriptMode'),
+    });
+
+    return mergeProviders(
+      harness,
       askUserTools(),
       botGuidance(
         () => ctx.bots.ofThread(threadId),

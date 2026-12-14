@@ -1,6 +1,5 @@
 import type {
   ApprovalPolicy,
-  CoreEvent,
   NetworkAccess,
   TurnRuntime,
 } from '@n8n-loop/protocol';
@@ -38,40 +37,4 @@ export function turnRuntime(
   };
 }
 
-/** The stamp the thread's latest turns ran with: the last one recorded, or undefined if none was. */
-export function lastTurnRuntime(
-  events: readonly CoreEvent[],
-): TurnRuntime | undefined {
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i]!;
-    if (e.type === 'turn.started' && e.runtime) return e.runtime;
-  }
-
-  return undefined;
-}
-
-/** `now`, unless the thread's last stamp already says the same: then nothing needs recording. */
-export function changedTurnRuntime(
-  now: TurnRuntime,
-  events: readonly CoreEvent[],
-): TurnRuntime | undefined {
-  const last = lastTurnRuntime(events);
-
-  return last && sameRuntime(last, now) ? undefined : now;
-}
-
-function sameRuntime(a: TurnRuntime, b: TurnRuntime): boolean {
-  return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
-}
-
-/** Key order doesn't matter: stamps read back from disk may list fields in another order. */
-function sorted(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sorted);
-  if (!value || typeof value !== 'object') return value;
-
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map(k => [k, sorted((value as Record<string, unknown>)[k])]),
-  );
-}
+export {changedTurnRuntime, lastTurnRuntime} from '@n8n-loop/core';

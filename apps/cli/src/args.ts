@@ -1,18 +1,21 @@
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 
+import {HARNESS_DEFAULTS} from '@n8n-loop/core';
+
 export type OutputFormat = 'text' | 'json' | 'stream-json';
 type CliPolicy = 'yolo' | 'auto' | 'read-only';
 
-function parseMaxSteps(raw: string | undefined): number {
-  if (raw === undefined) return DEFAULT_MAX_STEPS;
+function positiveInt(
+  flag: string,
+  raw: string | undefined,
+): number | undefined {
+  if (raw === undefined) return undefined;
 
-  const parsed = Number(raw);
+  const parsed = Number(raw.replace(/_/g, ''));
 
   if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw new Error(
-      `Invalid --max-steps "${raw}". Expected a positive integer.`,
-    );
+    throw new Error(`Invalid ${flag} "${raw}". Expected a positive integer.`);
   }
 
   return parsed;
@@ -30,6 +33,8 @@ export interface CliOptions {
   subagents: boolean;
   policy: CliPolicy;
   maxSteps: number;
+  /** Caps the context window, like a thread's context limit in the app; the model's default cap (200k) when absent. */
+  contextLimit?: number;
   output: OutputFormat;
   baseUrl?: string;
   resume?: string;
@@ -48,7 +53,7 @@ const VALID_EFFORTS = new Set<string>([
 ]);
 
 export const DEFAULT_MODEL = 'anthropic/claude-opus-5-5';
-export const DEFAULT_MAX_STEPS = 200;
+export const DEFAULT_MAX_STEPS = HARNESS_DEFAULTS.maxSteps;
 
 export const HELP_TEXT = `Usage: loop -p "<prompt>" [options]
 
@@ -66,6 +71,8 @@ Options:
   --no-subagents              Disable spawn_agent subagents
   --policy <mode>             Approval policy: yolo | auto | read-only (default: yolo)
   --max-steps <n>             Max model steps per turn (default: ${DEFAULT_MAX_STEPS})
+  --context-limit <tokens>    Cap the context window (default: the app's, 200k
+                              for models with a larger window)
   --output <format>           Output format: text | json | stream-json (default: text)
   --base-url <url>            Custom API endpoint / proxy URL override
   --resume <id>               Resume a saved JSONL session by id or path
@@ -96,6 +103,7 @@ export function parseCliArgs(
       subagents: {type: 'boolean', default: true},
       policy: {type: 'string', default: 'yolo'},
       'max-steps': {type: 'string'},
+      'context-limit': {type: 'string'},
       output: {type: 'string', default: 'text'},
       'base-url': {type: 'string'},
       resume: {type: 'string'},
@@ -143,7 +151,10 @@ export function parseCliArgs(
     );
   }
 
-  const maxSteps = parseMaxSteps(values['max-steps']);
+  const maxSteps =
+    positiveInt('--max-steps', values['max-steps']) ?? DEFAULT_MAX_STEPS;
+
+  const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
   const prompt =
     values.prompt ??
@@ -161,6 +172,7 @@ export function parseCliArgs(
     subagents: values.subagents,
     policy: policy as CliPolicy,
     maxSteps,
+    ...(contextLimit ? {contextLimit} : {}),
     output: output as OutputFormat,
     ...(values['base-url'] ? {baseUrl: values['base-url']} : {}),
     ...(values.resume ? {resume: values.resume} : {}),

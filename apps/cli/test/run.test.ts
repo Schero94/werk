@@ -148,6 +148,7 @@ test('end-to-end: LocalSandbox + run_script + JSONL save and resume', async t =>
 
   assert.match(system, /# Working unattended/);
   assert.match(system, /no user to ask/);
+  assert.match(system, /Listing it as a caveat/);
   assert.equal(result.text, 'Wrote out.txt successfully.');
   assert.equal(
     readFileSync(join(workDir, 'out.txt'), 'utf8'),

@@ -242,3 +242,4 @@ export {
   type ToolNamespace,
 } from './control/capabilities/tools/tool-catalog.ts';
 export {spillLargeOutput} from './execution/tool-output.ts';
+export * from './harness/index.ts';

@@ -4,6 +4,7 @@ import {
   type Catalog,
   configFromBifrostModel,
   configFromCatalog,
+  effectiveContextWindow,
   findApiKey,
   type MemoryModel,
   meteringMiddleware,
@@ -13,6 +14,7 @@ import {
   type ModelInputs,
   modelInputs,
   type ModelKeys,
+  resolveMemoryModel as resolveHarnessMemoryModel,
   resolveModel,
   snapshotCatalog,
   validEffort,
@@ -41,6 +43,8 @@ export interface ResolveModelOptions {
   effort?: string;
   baseUrl?: string;
   oneShot?: boolean;
+  /** Caps the context window below the model's own, like a thread's context limit in the app. */
+  contextLimit?: number;
   env?: NodeJS.ProcessEnv;
   catalog?: Catalog;
 }
@@ -82,10 +86,7 @@ function vertexAnthropicModelId(modelId: string): string {
   return modelId.replace(/@default$/, '');
 }
 
-/**
- * Looks up a catalog ModelConfig without imposing the desktop 200k default context cap,
- * so the CLI uses the model's real catalog `contextWindow`.
- */
+/** Looks up a model's catalog config, with the same default context cap the desktop app gives a new model. */
 export function lookupModelConfig(
   catalog: Catalog,
   spec: string,
@@ -123,25 +124,38 @@ export function lookupModelConfig(
     config = modelFromSpec(catalog, `${providerId}/${modelId}`, {}, env);
   }
 
-  // Use the real catalog contextWindow rather than desktop's 200k default cap.
-  const {contextLimit: _ignored, ...uncapped} = config;
-  const resolvedEffort =
-    effort !== undefined
-      ? validEffort(uncapped.reasoning, effort)
-      : uncapped.effort;
-
   return {
-    ...uncapped,
-    effort: resolvedEffort,
+    ...config,
+    effort:
+      effort !== undefined
+        ? validEffort(config.reasoning, effort)
+        : config.effort,
   };
 }
 
-/** Resolves a CLI model spec into a callable LanguageModel, harness, providerOptions, and catalog contextWindow. */
+/** Resolves a CLI model spec into a callable LanguageModel, harness, providerOptions, and context window. */
 export function resolveCliModel(opts: ResolveModelOptions): ResolvedCliModel {
-  const env = opts.env ?? process.env;
   const catalog = opts.catalog ?? snapshotCatalog();
-  const config = lookupModelConfig(catalog, opts.spec, opts.effort, env);
+  const config = lookupModelConfig(
+    catalog,
+    opts.spec,
+    opts.effort,
+    opts.env ?? process.env,
+  );
+
+  return resolveCliConfig(config, {...opts, catalog});
+}
+
+/** Makes a model config callable, through `--base-url` when given (Vertex Claude goes through Vertex's Anthropic API). */
+function resolveCliConfig(
+  config: ModelConfig,
+  opts: Omit<ResolveModelOptions, 'spec' | 'effort'> & {catalog: Catalog},
+): ResolvedCliModel {
+  const env = opts.env ?? process.env;
+  const {catalog} = opts;
   const use = opts.oneShot ? {oneShot: true} : {};
+  // The same window the app gives a thread: the model's, lowered by its cap and then the thread's limit.
+  const contextWindow = effectiveContextWindow(config, opts.contextLimit);
 
   if (isVertexClaude(config.providerId, config.modelId)) {
     const apiModelId = vertexAnthropicModelId(config.modelId);
@@ -196,7 +210,7 @@ export function resolveCliModel(opts: ResolveModelOptions): ResolvedCliModel {
       id: config.id,
       label: `${config.providerName}: ${config.name}`,
       model,
-      contextWindow: config.contextWindow,
+      contextWindow,
       maxOutput: config.maxOutput,
       ...(Object.keys(providerOptions).length > 0 ? {providerOptions} : {}),
       modelHarness,
@@ -224,7 +238,7 @@ export function resolveCliModel(opts: ResolveModelOptions): ResolvedCliModel {
     id: config.id,
     label: resolved.label,
     model: resolved.model,
-    contextWindow: config.contextWindow,
+    contextWindow,
     maxOutput: config.maxOutput,
     ...(resolved.providerOptions
       ? {providerOptions: resolved.providerOptions}
@@ -235,61 +249,43 @@ export function resolveCliModel(opts: ResolveModelOptions): ResolvedCliModel {
   };
 }
 
-/** Picks a lighter default observer model when `--memory-model` is not explicitly passed. */
-export function defaultMemoryModelSpec(
-  mainSpec: string,
-  catalog: Catalog = snapshotCatalog(),
-): string {
-  const {providerId, modelId} = parseModelSpec(mainSpec);
-
-  if (
-    providerId === 'google-vertex' &&
-    modelId.startsWith('claude-opus-') &&
-    (configFromCatalog(catalog, 'google-vertex', 'claude-sonnet-5-5@default') ||
-      configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5'))
-  ) {
-    return 'vertex/claude-sonnet-5-5';
-  }
-
-  if (
-    providerId === 'anthropic' &&
-    modelId.startsWith('claude-opus-') &&
-    configFromCatalog(catalog, 'anthropic', 'claude-sonnet-5-5')
-  ) {
-    return 'anthropic/claude-sonnet-5-5';
-  }
-
-  return mainSpec;
-}
-
-/** Resolves the observational memory model (Observer + Reflector) as a `MemoryModel`. */
+/**
+ * The observational memory model, chosen the way the app chooses it (core's `resolveMemoryModel`): `--memory-model`
+ * when given, like the app's observer model setting, else the main model's provider's small model, else the main model
+ * at its lowest effort.
+ */
 export function resolveMemoryModel(opts: {
   mainSpec: string;
   memorySpec?: string;
   baseUrl?: string;
   env?: NodeJS.ProcessEnv;
   catalog?: Catalog;
-}): MemoryModel {
+}): MemoryModel | undefined {
+  const env = opts.env ?? process.env;
   const catalog = opts.catalog ?? snapshotCatalog();
-  const spec =
-    opts.memorySpec ?? defaultMemoryModelSpec(opts.mainSpec, catalog);
+  const main = lookupModelConfig(catalog, opts.mainSpec, undefined, env);
+  const observer =
+    opts.memorySpec !== undefined
+      ? lookupModelConfig(catalog, opts.memorySpec, undefined, env)
+      : undefined;
 
-  const resolved = resolveCliModel({
-    spec,
-    effort: 'low',
-    baseUrl: opts.baseUrl,
-    oneShot: true,
-    env: opts.env,
+  return resolveHarnessMemoryModel(
+    {
+      observerModel: observer,
+      smallModel: undefined,
+      models: [],
+      connection: id =>
+        id === observer?.id ? {config: observer, env} : undefined,
+    },
     catalog,
-  });
-
-  return {
-    id: resolved.id,
-    model: resolved.model,
-    ...(resolved.providerOptions
-      ? {providerOptions: resolved.providerOptions}
-      : {}),
-    contextWindow: resolved.contextWindow,
-    ...(resolved.maxOutput > 0 ? {maxOutput: resolved.maxOutput} : {}),
-  };
+    {config: main, env},
+    {},
+    (config, _keys, _env, use) =>
+      resolveCliConfig(config, {
+        catalog,
+        env,
+        ...(opts.baseUrl && {baseUrl: opts.baseUrl}),
+        ...(use.oneShot && {oneShot: true}),
+      }),
+  );
 }
