@@ -238,6 +238,8 @@ export const SettingsView = z.object({
   autoThreads: z.boolean(),
   /** Where new threads in a git project start unless the user picks another place: `checkout` by default. */
   startThreadsIn: StartThreadsIn,
+  /** Automatically fast-forward the main checkout's default branch when clean and idle. Off by default. */
+  autoPullDefaultBranch: z.boolean(),
   /**
    * Gitignore-style patterns for files git ignores (like `.env`) that each new worktree gets a copy of from the main
    * checkout, in every project; a project can add to them or replace them.

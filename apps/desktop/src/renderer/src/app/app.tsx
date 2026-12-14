@@ -89,6 +89,7 @@ import {
   ComposerDock,
   GitQueueBar,
   QueueBar,
+  StaleBranchTab,
   useAttachments,
   useBtw,
   useFileDrop,
@@ -2122,6 +2123,20 @@ export function App() {
                 onAction={(id, action) => void actOnQueued(id, action)}
                 onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
               />
+              {placeWorktreeId === null && !readOnlyLocal && currentProject && (
+                <StaleBranchTab
+                  projectId={currentProject.id}
+                  placement={placement}
+                  status={checkoutGit}
+                  autoPull={settings.autoPullDefaultBranch}
+                  onAutoPull={async on => {
+                    setSettings(
+                      await host.updateSettings({autoPullDefaultBranch: on}),
+                    );
+                  }}
+                  onRefresh={checkoutGit?.reload}
+                />
+              )}
               <ChangesBar
                 // A commit queued behind one thread's run mustn't go off in another thread.
                 key={session.threadId ?? 'new'}

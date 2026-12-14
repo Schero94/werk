@@ -350,6 +350,16 @@ export function AgentTab({
             />
           </SettingsRow>
           <SettingsRow
+            title="Auto-pull default branch"
+            description="Automatically fast-forward the main checkout's default branch when it is clean and no threads are running in it."
+          >
+            <Switch
+              checked={settings.autoPullDefaultBranch}
+              aria-label="Auto-pull default branch"
+              onCheckedChange={on => void onSave({autoPullDefaultBranch: on})}
+            />
+          </SettingsRow>
+          <SettingsRow
             title="Create worktrees without asking"
             description="The agent moves its thread into a new or existing worktree without a card. It still asks when there are uncommitted changes."
           >

@@ -309,6 +309,85 @@ test('syncing brings the base branch into a worktree, and Local can bring main i
   host.dispose();
 });
 
+test('checkDefaultBranch fetches read-only by default and reports upstreamBehind and headCommitAt', async () => {
+  const {dir, origin, h, projectId, work, host} = await setup();
+
+  const other = join(dir, 'other');
+  git(dir, 'clone', '-q', origin, other);
+  commit(other, 'r1.txt', 'one\n');
+  commit(other, 'r2.txt', 'two\n');
+  git(other, 'push', '-q');
+
+  // Before fetch, Local does not know origin moved.
+  assert.equal(
+    (await h.getWorktreeStatus(projectId)).current.upstreamBehind,
+    undefined,
+  );
+
+  const first = await h.checkDefaultBranch(projectId);
+  assert.deepEqual(first, {fetched: true, pulled: false});
+  assert.equal(
+    existsSync(join(work, 'r1.txt')),
+    false,
+    'local checkout is untouched',
+  );
+
+  const status = await h.getWorktreeStatus(projectId);
+  assert.equal(status.current.upstreamBehind, 2);
+  assert.ok(
+    typeof status.current.headCommitAt === 'number' &&
+      status.current.headCommitAt > 0,
+  );
+
+  // Within the cooldown window, a repeat call is skipped unless forced.
+  const throttled = await h.checkDefaultBranch(projectId);
+  assert.deepEqual(throttled, {fetched: false, pulled: false});
+
+  host.dispose();
+});
+
+test('checkDefaultBranch fast-forwards when autoPullDefaultBranch is on, clean and idle, and skips dirty or diverged checkouts', async () => {
+  const {dir, origin, h, projectId, work, host} = await setup();
+  await h.updateSettings({autoPullDefaultBranch: true});
+
+  const other = join(dir, 'other');
+  git(dir, 'clone', '-q', origin, other);
+  commit(other, 'clean.txt', 'from origin\n');
+  git(other, 'push', '-q');
+
+  // Clean and idle: fast-forwards local main.
+  const synced = await h.checkDefaultBranch(projectId, 'local', true);
+  assert.deepEqual(synced, {fetched: true, pulled: true});
+  assert.equal(readFileSync(join(work, 'clean.txt'), 'utf8'), 'from origin\n');
+  assert.equal(
+    (await h.getWorktreeStatus(projectId)).current.upstreamBehind,
+    undefined,
+  );
+
+  // Dirty working tree: fetches, but does not touch local main.
+  commit(other, 'dirty-skip.txt', 'later\n');
+  git(other, 'push', '-q');
+  writeFileSync(join(work, 'wip.txt'), 'uncommitted\n');
+
+  const whileDirty = await h.checkDefaultBranch(projectId, 'local', true);
+  assert.deepEqual(whileDirty, {fetched: true, pulled: false});
+  assert.equal(existsSync(join(work, 'dirty-skip.txt')), false);
+  assert.equal(
+    (await h.getWorktreeStatus(projectId)).current.upstreamBehind,
+    1,
+  );
+
+  // Diverged local main: --ff-only refuses cleanly and leaves local commits intact.
+  git(work, 'add', 'wip.txt');
+  git(work, 'commit', '-q', '-m', 'local diverge');
+
+  const diverged = await h.checkDefaultBranch(projectId, 'local', true);
+  assert.deepEqual(diverged, {fetched: true, pulled: false});
+  assert.equal(existsSync(join(work, 'dirty-skip.txt')), false);
+
+  host.dispose();
+});
+
 test('pulling brings origin into Local, and says when there is nothing to pull', async () => {
   const {dir, origin, h, projectId, work, host} = await setup();
 

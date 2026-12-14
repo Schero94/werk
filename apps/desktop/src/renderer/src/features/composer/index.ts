@@ -4,6 +4,7 @@ export {Composer, ComposerDock} from './composer';
 export {ComposerControls} from './composer-controls';
 export {GitQueueBar} from './git-queue-bar';
 export {QueueBar} from './queue-bar';
+export {StaleBranchTab} from './stale-branch-tab';
 export {useBtw} from './use-btw';
 export {
   type PendingAttachment,

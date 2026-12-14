@@ -174,6 +174,21 @@ export function NewWorktreeDialog({
   const all = useMemo(() => merge(found ?? []), [found]);
   const matches = useMemo(() => filter(all, query.trim()), [all, query]);
 
+  // When Local sits on the default branch, start new branches from origin/<default> so a stale local checkout doesn't
+  // hold them back (falling back to local when there is no origin/<default>).
+  const createFrom = useMemo(() => {
+    if (!current || !found) return current;
+    const isDefault = found.some(
+      b => b.kind === 'local' && b.name === current && b.isDefault,
+    );
+
+    const remoteRef = `origin/${current}`;
+    const hasRemote =
+      isDefault && found.some(b => b.kind === 'remote' && b.name === remoteRef);
+
+    return hasRemote ? remoteRef : current;
+  }, [current, found]);
+
   // Spaces become dashes, since a branch name can't have them.
   const name = query.trim().replace(/\s+/g, '-');
   const same = all.find(b => b.name === name);
@@ -196,7 +211,7 @@ export function NewWorktreeDialog({
     if (!r) return;
     onCreate(
       r.kind === 'create'
-        ? {branch: r.name, ...(current && {from: current}), placement}
+        ? {branch: r.name, ...(createFrom && {from: createFrom}), placement}
         : {existing: r.branch.ref, placement},
     );
 
@@ -225,7 +240,7 @@ export function NewWorktreeDialog({
   else if (query.trim()) empty = 'No matches';
 
   const meta = (r: Row) => {
-    if (r.kind === 'create') return current && `from ${current}`;
+    if (r.kind === 'create') return createFrom && `from ${createFrom}`;
 
     return r.branch.isDefault ? 'default' : relativeTime(r.branch.committedAt);
   };

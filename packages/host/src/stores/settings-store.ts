@@ -119,6 +119,8 @@ interface StoredSettings {
   autoThreads?: boolean;
   /** Where new threads in a git project start; the main checkout when absent. */
   startThreadsIn?: 'checkout' | 'worktree';
+  /** Automatically fast-forward the main checkout's default branch when clean and idle; off when absent. */
+  autoPullDefaultBranch?: boolean;
   /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -453,6 +455,10 @@ export class SettingsStore {
     return this.data.startThreadsIn ?? 'checkout';
   }
 
+  get autoPullDefaultBranch(): boolean {
+    return this.data.autoPullDefaultBranch ?? false;
+  }
+
   get worktreeCopy(): readonly string[] {
     return this.data.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   }
@@ -656,6 +662,8 @@ export class SettingsStore {
     if (u.autoThreads !== undefined) this.data.autoThreads = u.autoThreads;
     if (u.startThreadsIn !== undefined)
       this.data.startThreadsIn = u.startThreadsIn;
+    if (u.autoPullDefaultBranch !== undefined)
+      this.data.autoPullDefaultBranch = u.autoPullDefaultBranch;
     if (u.worktreeCopy !== undefined)
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
@@ -1201,6 +1209,7 @@ export class SettingsStore {
       autoWorktrees: this.autoWorktrees,
       autoThreads: this.autoThreads,
       startThreadsIn: this.startThreadsIn,
+      autoPullDefaultBranch: this.autoPullDefaultBranch,
       worktreeCopy: [...this.worktreeCopy],
       archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,

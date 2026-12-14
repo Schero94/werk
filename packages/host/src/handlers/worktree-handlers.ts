@@ -21,6 +21,7 @@ type WorktreeHandlers = Pick<
   | 'syncWorktree'
   | 'syncCurrent'
   | 'pullCurrent'
+  | 'checkDefaultBranch'
   | 'gitJob'
   | 'mergeWorktree'
   | 'mergeCurrent'
@@ -59,6 +60,7 @@ export function worktreeHandlers(
     syncWorktree: s.sync,
     syncCurrent: s.syncMain,
     pullCurrent: s.pullMain,
+    checkDefaultBranch: s.checkDefaultBranch,
     mergeWorktree: async (projectId, worktreeId, strategy) => {
       const result = await s.merge(projectId, worktreeId, strategy);
       ctx.telemetry.track('worktree_merged', {source: 'user'});

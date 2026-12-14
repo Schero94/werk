@@ -2,7 +2,7 @@ import type {
   Placement,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {cachedWorktreeStatus} from '@/features/sidebar';
 import {host} from '@/lib/host';
@@ -18,12 +18,19 @@ const checkoutGitCache = new Map<string, WorktreeStatus>();
  * the branch it's on, for the title bar. Starts from what the sidebar last saw, then asks git again when `signature`
  * changes and when the window regains focus. Null while unknown, and for no project.
  */
+export type CheckoutGit = Pick<
+  WorktreeStatus,
+  'git' | 'branch' | 'defaultBranch' | 'current'
+> & {
+  reload: () => void;
+};
+
 export function useCheckoutGit(
   projectId: string | null,
   placement: Placement,
   enabled: boolean,
   signature: string,
-): Pick<WorktreeStatus, 'git' | 'branch'> | null {
+): CheckoutGit | null {
   const key = `${placement}:${projectId}`;
 
   const start = useMemo(
@@ -40,7 +47,10 @@ export function useCheckoutGit(
     status: WorktreeStatus;
   } | null>(null);
 
+  const [reloads, setReloads] = useState(0);
+  const reload = useCallback(() => setReloads(n => n + 1), []);
   const shownKey = useRef<string | null>(null);
+  const lastReloads = useRef(0);
 
   useEffect(() => {
     if (!projectId || !enabled) return;
@@ -56,10 +66,13 @@ export function useCheckoutGit(
         })
         .catch(() => undefined);
 
-    // Switching projects reads right away; turns end in bursts so signature updates wait.
-    const switched = shownKey.current !== key;
+    // Switching projects or explicit reloads read right away; turns end in bursts so signature updates wait.
+    const immediate =
+      shownKey.current !== key || lastReloads.current !== reloads;
+
     shownKey.current = key;
-    const timer = setTimeout(load, switched ? 0 : REFRESH_DELAY_MS);
+    lastReloads.current = reloads;
+    const timer = setTimeout(load, immediate ? 0 : REFRESH_DELAY_MS);
     window.addEventListener('focus', load);
 
     return () => {
@@ -67,15 +80,26 @@ export function useCheckoutGit(
       clearTimeout(timer);
       window.removeEventListener('focus', load);
     };
-  }, [key, projectId, placement, enabled, signature]);
+  }, [key, projectId, placement, enabled, signature, reloads]);
 
   // Never another project's (or machine's) answer while this one's is on its way.
   const status = read?.key === key ? read.status : start;
   const git = status?.git;
   const branch = status?.branch;
+  const defaultBranch = status?.defaultBranch;
+  const current = status?.current;
 
   return useMemo(
-    () => (git !== undefined ? {git, branch: branch ?? null} : null),
-    [git, branch],
+    () =>
+      git !== undefined && current
+        ? {
+            git,
+            branch: branch ?? null,
+            defaultBranch: defaultBranch ?? null,
+            current,
+            reload,
+          }
+        : null,
+    [git, branch, defaultBranch, current, reload],
   );
 }

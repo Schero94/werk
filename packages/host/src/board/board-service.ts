@@ -292,6 +292,7 @@ async function createBoardWorktree(
     );
 
     const id = randomUUID();
+    await wt.fetchDefaultBranches(roots, m.g);
     const repos = await wt.createWorktrees(
       roots,
       m.dirFor(id),
@@ -299,6 +300,7 @@ async function createBoardWorktree(
       undefined,
       m.g,
       m.copy,
+      {preferRemoteDefault: true},
     );
 
     const stored: StoredWorktree = {

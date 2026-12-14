@@ -415,6 +415,10 @@ export interface BranchStatus {
   behind: number;
   /** Commits on this branch not yet pushed to its remote (`@{u}` or `origin/<branch>`). */
   unpushed?: number;
+  /** Commits on the remote default branch not yet in this checkout, when Local is on the default branch. */
+  upstreamBehind?: number;
+  /** When HEAD was committed (ms since epoch), set when `upstreamBehind` is positive so the UI can show age. */
+  headCommitAt?: number;
   /** The worktree's folder is gone from disk. */
   missing: boolean;
   /** Pull request opened from the worktree's branch, when known. */

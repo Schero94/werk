@@ -106,11 +106,13 @@ export function porcelainV2Summary(out: string): {
   unmerged: number;
   branch: string | null;
   upstreamAhead: number | null;
+  upstreamBehind: number | null;
 } {
   let changed = 0;
   let unmerged = 0;
   let branch: string | null = null;
   let upstreamAhead: number | null = null;
+  let upstreamBehind: number | null = null;
 
   for (const line of out.split('\n')) {
     if (!line) continue;
@@ -124,7 +126,10 @@ export function porcelainV2Summary(out: string): {
           line.slice('# branch.ab '.length).trim(),
         );
 
-        if (match) upstreamAhead = Number(match[1]);
+        if (match) {
+          upstreamAhead = Number(match[1]);
+          upstreamBehind = Number(match[2]);
+        }
       }
 
       continue;
@@ -140,5 +145,5 @@ export function porcelainV2Summary(out: string): {
     }
   }
 
-  return {changed, unmerged, branch, upstreamAhead};
+  return {changed, unmerged, branch, upstreamAhead, upstreamBehind};
 }

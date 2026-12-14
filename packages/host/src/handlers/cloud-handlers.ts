@@ -217,9 +217,10 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
         if (!root) continue;
         await g.git(root, ['fetch', '-q', 'origin']);
         const def = (await g.defaultBranch(root)) ?? 'main';
+        const baseRef = r.baseBranch ?? def;
         const base = await sharedBase(r.path, [
           `origin/${r.branch}`,
-          `origin/${r.baseBranch ?? def}`,
+          baseRef.startsWith('origin/') ? baseRef : `origin/${baseRef}`,
           `origin/${def}`,
         ]);
 
@@ -318,10 +319,11 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           if (!root) continue;
           await localRepos.git(root, ['fetch', '-q', 'origin']).catch(() => '');
           const def = (await localRepos.defaultBranch(root)) ?? 'main';
+          const baseRef = r.baseBranch ?? def;
           const base = await machine.git.git(r.path, [
             'merge-base',
             'HEAD',
-            `origin/${r.baseBranch ?? def}`,
+            baseRef.startsWith('origin/') ? baseRef : `origin/${baseRef}`,
           ]);
 
           const dir = join(
@@ -379,7 +381,9 @@ export function cloudHandlers(ctx: AppContext): CloudHandlers {
           : await machine.git.git(r.path, [
               'merge-base',
               'HEAD',
-              `origin/${r.baseBranch ?? 'HEAD'}`,
+              r.baseBranch?.startsWith('origin/')
+                ? r.baseBranch
+                : `origin/${r.baseBranch ?? 'HEAD'}`,
             ]);
 
         commits += await fetchCheckout(machine, r.path, l.path, since);

@@ -173,6 +173,7 @@ function memoryHost() {
     autoWorktrees: false,
     autoThreads: false,
     startThreadsIn: 'checkout',
+    autoPullDefaultBranch: false,
     worktreeCopy: ['.env*'],
     featureFlags: {cloud: false, board: false, scriptMode: false},
     archiveRetentionDays: 3,

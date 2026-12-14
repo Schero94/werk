@@ -584,6 +584,10 @@ export const invokes = {
   ),
   /** Pulls the branch Local has checked out from its upstream (fast-forward only), in each repository that has one. */
   pullCurrent: returns<WorktreeResult>()(z.tuple([Id, Placement.optional()])),
+  /** Fetches `origin/<default>` (throttled unless forced) and fast-forwards Local's default branch when auto-pull is on, clean and idle. */
+  checkDefaultBranch: returns<{fetched: boolean; pulled: boolean}>()(
+    z.tuple([Id, Placement.optional(), z.boolean().optional()]),
+  ),
   /**
    * Acts on a queued git job: `run` stops the turns it waits for so it runs now, `remove` takes it off the queue. A job
    * already running can't be removed.

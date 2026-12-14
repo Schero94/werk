@@ -964,10 +964,7 @@ export function worktreeService(ctx: AppContext) {
         if (placement === 'cloud') await checkCloudDiskSpace(projectId);
 
         const id = randomUUID();
-        const from =
-          roots.length === 1
-            ? ((await m.g.defaultBranch(first)) ?? undefined)
-            : undefined;
+        await wt.fetchDefaultBranches(roots, m.g);
 
         const slug = branchFromMessage(text);
         let branch = slug ? `rokura/${slug}` : `rokura/${id.slice(0, 8)}`;
@@ -987,9 +984,10 @@ export function worktreeService(ctx: AppContext) {
             roots,
             m.dirFor(id),
             branch,
-            from,
+            undefined,
             m.g,
             m.copy,
+            {preferRemoteDefault: true},
           );
         } catch (err) {
           throw placement === 'cloud' ? classifyCloudGitError(err) : err;
@@ -1278,6 +1276,99 @@ export function worktreeService(ctx: AppContext) {
     );
   };
 
+  const DEFAULT_CHECK_COOLDOWN_MS = 5 * 60_000;
+  const lastDefaultCheck = new Map<string, number>();
+
+  const checkDefaultBranch: Handlers['checkDefaultBranch'] = async (
+    projectId,
+    placement,
+    force,
+  ) => {
+    const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+    const p = store.project(projectId);
+    if (!p) return {fetched: false, pulled: false};
+
+    if (effective === 'cloud' && !p.cloud?.boxId) {
+      return {fetched: false, pulled: false};
+    }
+
+    const key = `${effective}:${projectId}`;
+    const now = Date.now();
+    const last = lastDefaultCheck.get(key) ?? 0;
+
+    if (!force && now - last < DEFAULT_CHECK_COOLDOWN_MS) {
+      return {fetched: false, pulled: false};
+    }
+
+    lastDefaultCheck.set(key, now);
+
+    const m = machineFor(projectId, effective);
+    const roots = await m.roots();
+    if (!roots.length) return {fetched: false, pulled: false};
+
+    await wt.fetchDefaultBranches(roots, m.g);
+
+    let pulled = false;
+
+    const isLocalIdle = () =>
+      !threadsIn(projectId, null, effective).some(
+        t => ctx.threads.status(t.id) !== 'idle',
+      );
+
+    if (
+      ctx.settings.autoPullDefaultBranch &&
+      !ctx.gitLocks.busy(GitLocks.project(projectId, effective)) &&
+      isLocalIdle()
+    ) {
+      try {
+        await exclusive(projectId, effective, async () => {
+          if (!isLocalIdle()) return;
+
+          for (const root of roots) {
+            const [branch, def, summary, unfinished] = await Promise.all([
+              m.g.currentBranch(root),
+              m.g.defaultBranch(root),
+              m.g.statusSummary(root),
+              m.g.integrationInProgress(root),
+            ]);
+
+            if (!branch || !def || branch !== def) continue;
+            if (summary.changed > 0 || summary.unmerged > 0 || unfinished)
+              continue;
+
+            const behind =
+              summary.upstreamBehind ??
+              (await m.g
+                .git(root, ['rev-list', '--count', `HEAD..origin/${def}`])
+                .then(out => Number.parseInt(out.trim(), 10))
+                .catch(() => 0));
+
+            if (!behind || Number.isNaN(behind)) continue;
+
+            const before = await m.g.headCommit(root);
+
+            try {
+              await m.g.git(root, ['merge', '--ff-only', `origin/${def}`]);
+            } catch {
+              // Diverged or no matching remote ref: leave the checkout untouched.
+              continue;
+            }
+
+            if ((await m.g.headCommit(root)) !== before) pulled = true;
+          }
+
+          if (pulled) {
+            changed(threadsIn(projectId, null, effective).map(t => t.id));
+          }
+        });
+      } catch {
+        // Best-effort: if another git op grabbed the lock, skip silently.
+      }
+    }
+
+    return {fetched: true, pulled};
+  };
+
   const merge: Handlers['mergeWorktree'] = (projectId, worktreeId, input) => {
     const w = worktree(project(projectId), worktreeId);
     const placement = placementOf(w);
@@ -1472,6 +1563,7 @@ export function worktreeService(ctx: AppContext) {
     sync,
     syncMain,
     pullMain,
+    checkDefaultBranch,
     merge,
     mergeMain,
     conflicts: conflictState,

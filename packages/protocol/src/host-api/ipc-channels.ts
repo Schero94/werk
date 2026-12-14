@@ -125,6 +125,7 @@ export const invokeChannels = {
   syncWorktree: 'worktree:sync',
   syncCurrent: 'worktree:sync-current',
   pullCurrent: 'worktree:pull-current',
+  checkDefaultBranch: 'worktree:check-default-branch',
   gitJob: 'worktree:git-job',
   mergeWorktree: 'worktree:merge',
   mergeCurrent: 'worktree:merge-current',

@@ -41,8 +41,27 @@ async function restore(
 }
 
 /**
- * A fresh worktree on a new branch, cut from `from` (a local or remote branch) or else each repository's current branch.
- * The branch's base is what it was cut from.
+ * Quietly fetches each repository's default branch from `origin` so new worktrees start from the latest remote commit
+ * without touching the local checkout. Never prompts and never throws when offline or when no `origin` exists.
+ */
+export async function fetchDefaultBranches(
+  roots: string[],
+  g: Git = localRepos,
+): Promise<void> {
+  await Promise.all(
+    roots.map(async root => {
+      const def = await g.defaultBranch(root).catch(() => null);
+      if (!def) return;
+      await g
+        .git(root, ['fetch', '-q', 'origin', def], {GIT_TERMINAL_PROMPT: '0'})
+        .catch(() => {});
+    }),
+  );
+}
+
+/**
+ * A fresh worktree on a new branch, cut from `from` (a local or remote branch) or else each repository's current branch
+ * (or `origin/<default>` when `preferRemoteDefault` is set). The branch's base is what it was cut from.
  */
 export async function createWorktrees(
   roots: string[],
@@ -52,21 +71,35 @@ export async function createWorktrees(
   g: Git = localRepos,
   /** Patterns of files git ignores to copy in from each main checkout; see `copyIgnored`. */
   copy: readonly string[] = [],
+  options?: {preferRemoteDefault?: boolean},
 ): Promise<WorktreeRepo[]> {
   return addWorktrees(g, roots, dir, copy, async root => {
-    const known =
-      from &&
-      ((await g.branchExists(root, from)) ||
-        (await g.remoteBranchExists(root, from)));
+    const localFrom = from ? await g.branchExists(root, from) : false;
+    const remoteFrom =
+      from && !localFrom ? await g.remoteBranchExists(root, from) : false;
 
     // Starting somewhere else than asked would put the work on the wrong base without anyone noticing.
-    if (from && !known)
+    if (from && !localFrom && !remoteFrom)
       throw new Error(`${name(root)} has no branch called ${from}.`);
 
-    const base =
-      (known ? from : null) ??
-      (await g.currentBranch(root)) ??
-      (await g.defaultBranch(root));
+    let base: string | null = localFrom || remoteFrom ? from! : null;
+    let isRemote = Boolean(remoteFrom);
+
+    if (!base && options?.preferRemoteDefault) {
+      const def = await g.defaultBranch(root);
+      const remoteDef = def ? `origin/${def}` : null;
+
+      if (remoteDef && (await g.remoteBranchExists(root, remoteDef))) {
+        base = remoteDef;
+        isRemote = true;
+      } else {
+        base = def ?? (await g.currentBranch(root));
+      }
+    }
+
+    if (!base) {
+      base = (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
+    }
 
     if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
     if (await g.branchExists(root, branch))
@@ -74,7 +107,16 @@ export async function createWorktrees(
 
     return {
       branch,
-      args: path => ['worktree', 'add', '-b', branch, path, base],
+      // --no-track keeps a new branch cut from a remote ref (e.g. origin/main) from tracking origin/main.
+      args: path => [
+        'worktree',
+        'add',
+        ...(isRemote ? ['--no-track'] : []),
+        '-b',
+        branch,
+        path,
+        base,
+      ],
       created: true,
       base,
     };
@@ -380,7 +422,11 @@ export async function syncWorktrees(
   };
 
   for (const r of repos) {
-    if (!r.baseBranch || !(await g.branchExists(r.repoRoot, r.baseBranch)))
+    if (
+      !r.baseBranch ||
+      (!(await g.branchExists(r.repoRoot, r.baseBranch)) &&
+        !(await g.remoteBranchExists(r.repoRoot, r.baseBranch)))
+    )
       continue;
     const {ahead, behind} = await g.aheadBehind(r.path, r.baseBranch, r.branch);
     if (behind === 0) continue;
@@ -822,6 +868,7 @@ interface CheckoutStatus {
   ahead: number;
   behind: number;
   unpushed: number;
+  upstreamBehind: number | null;
 }
 
 /**
@@ -888,6 +935,7 @@ async function checkoutStatus(
     unfinished: unfinished !== null,
     ...counts,
     unpushed,
+    upstreamBehind: files.upstreamBehind,
   };
 }
 
@@ -919,7 +967,27 @@ export async function currentStatus(
         ),
       ]);
 
-      return {root, branch, main, state};
+      let upstreamBehind = 0;
+      let headCommitAt: number | undefined;
+
+      if (branch && main && branch === main && state) {
+        if (state.upstreamBehind !== null) {
+          upstreamBehind = state.upstreamBehind;
+        } else {
+          const fromOrigin = await g
+            .git(root, ['rev-list', '--count', `HEAD..origin/${main}`])
+            .then(out => Number.parseInt(out.trim(), 10))
+            .catch(() => 0);
+
+          upstreamBehind = Number.isNaN(fromOrigin) ? 0 : fromOrigin;
+        }
+
+        if (upstreamBehind > 0) {
+          headCommitAt = (await g.headInfo(root))?.commitAt;
+        }
+      }
+
+      return {root, branch, main, state, upstreamBehind, headCommitAt};
     }),
   );
 
@@ -934,7 +1002,7 @@ export async function currentStatus(
 
   const anyOnBranch = read.some(r => r.branch);
 
-  for (const {branch, state} of read) {
+  for (const {branch, state, upstreamBehind, headCommitAt} of read) {
     current.conflicts += state?.conflicts ?? 0;
     current.unfinished ||= state?.unfinished ?? false;
     if (branch || !anyOnBranch) current.dirty += state?.dirty ?? 0;
@@ -944,6 +1012,18 @@ export async function currentStatus(
     current.behind += state?.behind ?? 0;
     if (state && state.unpushed > 0)
       current.unpushed = (current.unpushed ?? 0) + state.unpushed;
+
+    if (upstreamBehind > 0) {
+      current.upstreamBehind = (current.upstreamBehind ?? 0) + upstreamBehind;
+
+      if (
+        headCommitAt !== undefined &&
+        (current.headCommitAt === undefined ||
+          headCommitAt < current.headCommitAt)
+      ) {
+        current.headCommitAt = headCommitAt;
+      }
+    }
   }
 
   const repos =

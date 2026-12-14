@@ -26,6 +26,7 @@ import {
   createWorktrees,
   currentStatus,
   existingBranchWorktrees,
+  fetchDefaultBranches,
   removeWorktrees,
   swapWorktrees,
   syncWorktrees,
@@ -618,4 +619,78 @@ test('movedFromBase stays unset on a brand-new or fast-forwarded empty worktree,
   const merged = await branchStatus([r!]);
   assert.equal(merged.ahead, 0);
   assert.equal(merged.movedFromBase, true);
+});
+
+test('fetchDefaultBranches + preferRemoteDefault cuts from origin/main without touching stale local main, and sets no upstream', async () => {
+  const {base, root, dir} = repo();
+  const origin = path.join(base, 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', origin]);
+  sh(root, 'remote', 'add', 'origin', origin);
+  sh(root, 'push', '-q', '-u', 'origin', 'main');
+
+  // Another clone pushes a newer commit to origin/main while our local main stays behind.
+  const other = path.join(base, 'other');
+  execFileSync('git', ['clone', '-q', origin, other]);
+  sh(other, 'config', 'user.email', 't@t');
+  sh(other, 'config', 'user.name', 't');
+  commit(other, 'remote.txt', 'fresh\n', 'remote commit');
+  sh(other, 'push', '-q', 'origin', 'main');
+  const remoteHead = sh(other, 'rev-parse', 'HEAD');
+  const localHeadBefore = sh(root, 'rev-parse', 'main');
+
+  await fetchDefaultBranches([root]);
+  const [r] = await createWorktrees(
+    [root],
+    dir('fresh'),
+    'feat-fresh',
+    undefined,
+    localRepos,
+    [],
+    {preferRemoteDefault: true},
+  );
+
+  assert.equal(r!.baseBranch, 'origin/main');
+  assert.equal(sh(r!.path, 'rev-parse', 'HEAD'), remoteHead);
+  assert.ok(existsSync(path.join(r!.path, 'remote.txt')));
+  assert.equal(
+    sh(root, 'rev-parse', 'main'),
+    localHeadBefore,
+    'local main stays untouched',
+  );
+
+  assert.equal(
+    await localRepos.hasUpstream(r!.path),
+    false,
+    'new branch does not track origin/main',
+  );
+
+  const status = await branchStatus([r!]);
+  assert.equal(status.ahead, 0);
+  assert.equal(status.behind, 0);
+
+  // When origin/main advances again, syncWorktrees can merge from origin/main.
+  commit(other, 'remote2.txt', 'fresh2\n', 'remote commit 2');
+  sh(other, 'push', '-q', 'origin', 'main');
+  await fetchDefaultBranches([root]);
+  assert.equal((await branchStatus([r!])).behind, 1);
+  const report = await syncWorktrees([r!], 'merge');
+  assert.equal(report.updated, 1);
+  assert.ok(existsSync(path.join(r!.path, 'remote2.txt')));
+});
+
+test('preferRemoteDefault falls back to local default branch when there is no remote', async () => {
+  const {root, dir} = repo();
+  await fetchDefaultBranches([root]);
+  const [r] = await createWorktrees(
+    [root],
+    dir('local-only'),
+    'feat-local',
+    undefined,
+    localRepos,
+    [],
+    {preferRemoteDefault: true},
+  );
+
+  assert.equal(r!.baseBranch, 'main');
+  assert.equal(await currentBranch(r!.path), 'feat-local');
 });

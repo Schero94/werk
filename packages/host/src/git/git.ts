@@ -241,6 +241,7 @@ export class Git {
     unmerged: number;
     branch: string | null;
     upstreamAhead: number | null;
+    upstreamBehind: number | null;
   }> {
     try {
       return porcelainV2Summary(
@@ -251,7 +252,13 @@ export class Git {
         ]),
       );
     } catch {
-      return {changed: 0, unmerged: 0, branch: null, upstreamAhead: null};
+      return {
+        changed: 0,
+        unmerged: 0,
+        branch: null,
+        upstreamAhead: null,
+        upstreamBehind: null,
+      };
     }
   }
 
